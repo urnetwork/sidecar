@@ -29,6 +29,8 @@ func TestMailBlockStoreTakes(t *testing.T) {
 		evs := &EvsClient{settings: settings, format2Source: func() (bool, bool) { return test.admitted, test.known }}
 		if err := mailBlockStoreTakes(evs); !errors.Is(err, test.want) {
 			t.Errorf("a store that answers %t, %t to format %d: %v, not %v", test.admitted, test.known, test.maxFormat, err, test.want)
+		} else if errors.Is(err, ErrEvsFormat2GateUnknown) == test.known {
+			t.Errorf("a store that answers %t, %t to format %d: %v, which says that an answer is on its way: %t", test.admitted, test.known, test.maxFormat, err, test.known)
 		}
 	}
 	if err := mailBlockStoreTakes(nil); !errors.Is(err, ErrMailUnbound) {

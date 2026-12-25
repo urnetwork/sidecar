@@ -219,12 +219,18 @@ func (self *RecordApprovals) appendOne(draft *RecordDraft) (*RecordEntryRef, err
 
 // The request entry of approvalId in logId, read by this device's reader.
 func (self *RecordApprovals) requestEntry(logId Id, approvalId Id) (*RecordReadEntry, *protocol.ApprovalRequest, bool) {
+	return self.requestEntryWhere(logId, approvalId, func(request *protocol.ApprovalRequest) bool { return true })
+}
+
+// The first request entry of approvalId in logId that takes takes. A log holds whatever its writers file, so another's
+// request may stand under the same id.
+func (self *RecordApprovals) requestEntryWhere(logId Id, approvalId Id, takes func(request *protocol.ApprovalRequest) bool) (*RecordReadEntry, *protocol.ApprovalRequest, bool) {
 	for _, entry := range self.reader.Entries(logId) {
 		if entry.Kind() != RecordKindApproval || entry.Body == nil {
 			continue
 		}
 		request := &protocol.ApprovalRequest{}
-		if proto.Unmarshal(entry.Body, request) != nil || !bytes.Equal(request.GetApprovalId(), approvalId[:]) {
+		if proto.Unmarshal(entry.Body, request) != nil || !bytes.Equal(request.GetApprovalId(), approvalId[:]) || !takes(request) {
 			continue
 		}
 		return entry, request, true
@@ -288,7 +294,12 @@ func (self *RecordApprovals) fileAnswer(ctx context.Context, logId Id, approvalI
 	}
 	if kind == RecordKindApprovalCancel {
 		auth := self.writer.auth()
-		if memberId, ok := auth.Member(self.writer.sidecarId); !ok || !recordApprovalCancels(auth, request, memberId) {
+		memberId, member := auth.Member(self.writer.sidecarId)
+		// the request it closes, whatever else stands under its id
+		entry, request, ok = self.requestEntryWhere(logId, approvalId, func(request *protocol.ApprovalRequest) bool {
+			return member && recordApprovalCancels(auth, request, memberId)
+		})
+		if !ok {
 			return nil, fmt.Errorf("%w: %s", ErrRecordApprovalNotAsked, approvalId)
 		}
 	}

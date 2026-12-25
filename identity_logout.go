@@ -18,10 +18,12 @@
 // token to post with, so its state is wiped once a replaced client's removal has gone, by that one's own token, and its
 // devices see it revoked only when another device revokes it as lost. The client of a re-enrollment whose binding never
 // finished (identity_binding_retry.go) goes the same way, last: until the sign-out landed, a retry could still bind it.
+// Such a binding also leaves the Sidecar no identity and no token while no generation runs, though the device is still
+// admitted, so the logout takes both from the keychain to sign and post with.
 // Nor has a device the log holds removed, by another device or by a sign-out whose answer was lost: on hosted api ended
-// its client on that entry and refuses its token, so nothing more is posted, and the refusal ends the removal. Off
-// hosted api reads no log, and the signed removal may not have reached it, so a refused token ends the removal there only
-// where api refuses its refresh too (ownClientEnded).
+// its client on that entry and refuses its token, or answers that it holds no such client, so nothing more is posted, and
+// the refusal ends the removal. Off hosted api reads no log, and the signed removal may not have reached it, so a refusal
+// ends the removal there only where api refuses the token's refresh too (ownClientEnded).
 // Nothing here names a connect type, so it builds on every leg.
 
 package sidecar
@@ -76,6 +78,7 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		self.postReplacedRemovesBeforeWipe(ctx, secrets)
 	}
 	if record != nil && self.clientLive() {
+		self.holdForSignOut(*networkId, secrets, record.identity)
 		// the sign-out lands before the client goes, and it needs that client's token to post
 		removed, err := self.signOut(ctx, record.identity)
 		if err != nil {
@@ -94,8 +97,8 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			testHookBarrier("identity.logout.remove.before", record.identity.SidecarId.String())
 			err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, record.identity.ClientId)
 			testHookBarrier("identity.logout.remove.after", record.identity.SidecarId.String())
-			// with its removal in the log, a client whose token api refuses may be gone already
-			if err != nil && !(removed && sidecarBearerRefused(err) && self.ownClientEnded(ctx, record.keys, byJwt)) {
+			// with its removal in the log, a client whose token or removal api refuses may be gone already
+			if err != nil && !(removed && sidecarOwnRemoveRefused(err) && self.ownClientEnded(ctx, record.keys, byJwt)) {
 				return err
 			}
 		}
@@ -135,6 +138,8 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	if err := self.instance.forgetNetwork(*networkId); err != nil {
 		return err
 	}
+	// no generation runs to take away a token that this logout installed
+	self.sidecarApi.SetByJwt("")
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -162,6 +167,26 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	self.enqueueEvent(event)
 	self.log.Infof("[identity]logged out")
 	return nil
+}
+
+// Has the Sidecar hold what signs and posts its sign-out, the keychain's identity and that client's token, where it holds
+// no identity: the run loop takes it away at each pass in which a pending binding does not finish, which can be every one
+// for as long as api takes no bind. Where the sign-out does not land, the identity stays until the loop's next pass, and the
+// token until the next generation brings its own. A network restored from another machine's copy signs nothing: the
+// sidecar it names lives there. Called with enrollLock held, under which that pass takes the identity away.
+func (self *Sidecar) holdForSignOut(networkId Id, secrets SidecarSecrets, identity *SidecarIdentity) {
+	if self.currentIdentity() != nil || self.instance.networkRestored(&networkId) || !self.setIdentityOf(networkId, secrets, identity) {
+		return
+	}
+	if self.sidecarApi.currentByJwt() != "" {
+		return
+	}
+	byJwt, err := loadSidecarByJwt(secrets)
+	if err != nil {
+		self.log.Infof("[identity]no client token to post a sign-out with: %s", err)
+		return
+	}
+	self.sidecarApi.SetByJwt(byJwt)
 }
 
 // Waits until the pass the run loop is in, if any, has ended. A Sidecar whose loop has ended is in none.

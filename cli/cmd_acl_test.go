@@ -34,6 +34,11 @@ type testUrAclTarget struct {
 	logEntry     []sidecar.AclLogEntry
 	needMembers  []string
 	savedMembers map[string]sidecar.Id
+	document     *sidecar.AclPolicyDocument
+}
+
+func (self *testUrAclTarget) aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello) (*sidecar.AclPolicyDocument, error) {
+	return self.document, nil
 }
 
 func (self *testUrAclTarget) testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error) {
@@ -177,7 +182,7 @@ func TestAclPushNeedsATerminalAndAWriter(t *testing.T) {
 // acl.push is a Confirm method: only a confirmed control call saves, never MCP or an unconfirmed call.
 func TestAclPushIsConfirmOnly(t *testing.T) {
 	methods := urAclMethods(&testUrAclTarget{})
-	if len(methods) != 4 {
+	if len(methods) != 5 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, method := range methods {
@@ -261,6 +266,44 @@ func TestAclPushRefusesUnresolvedDirectoryRows(t *testing.T) {
 		if proposals, err := cli.aclMemberProposals(context.Background(), []string{email}); err == nil || len(proposals) != 0 {
 			t.Fatalf("unauthorized proposal: %v, %v", proposals, err)
 		}
+	}
+}
+
+// ur acl show prints the document and nothing else on stdout, so it can be edited and pushed as it came; what it is
+// goes to stderr, and says so where the network has none or its plan could not be read.
+func TestAclShowPrintsTheDocumentAlone(t *testing.T) {
+	target := &testUrAclTarget{plan: &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	for _, show := range []struct {
+		document sidecar.AclPolicyDocument
+		said     string
+	}{
+		{sidecar.AclPolicyDocument{Source: testUrAclPolicy, Saved: true, ConfigVersion: 7}, "config version 7"},
+		{sidecar.AclPolicyDocument{Source: string(sidecar.AclImplicitPolicySource())}, "no policy of its own yet"},
+		{sidecar.AclPolicyDocument{Source: "{ \"grants\": [] } // 100%d\n", PlanUnknown: true}, "your plan could not be read"},
+	} {
+		target.document = &show.document
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		if code := cli.main(context.Background(), []string{"ur", "acl", "show"}); code != urExitOk {
+			t.Fatalf("exit %d, %s", code, stderr)
+		}
+		if stdout.String() != show.document.Source {
+			t.Errorf("stdout is not the document as it stands: %q", stdout)
+		}
+		if !strings.Contains(stderr.String(), show.said) {
+			t.Errorf("stderr lacks %q: %q", show.said, stderr)
+		}
+	}
+	// the document as shown is what a push takes
+	target.document = &sidecar.AclPolicyDocument{Source: testUrAclPolicy, Saved: true}
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "acl", "show"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "acl", "push", testUrAclPolicyFile(t, stdout.String())}); code != urExitOk ||
+		!slices.Equal(target.saved, []string{testUrAclPolicy}) {
+		t.Fatalf("exit %d, saved %q", code, target.saved)
 	}
 }
 

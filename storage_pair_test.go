@@ -2364,3 +2364,40 @@ func TestStoragePairWindowClosesOverADevicesSleep(t *testing.T) {
 		t.Fatal("the window stood past the end shown to the person, by the time the device had slept")
 	}
 }
+
+// The check a device makes as it wakes follows the end of a window it slept past, once: the island is listed no longer
+// and the storage status hears of it, though the timer that would have said so slept too, and also where somebody asked
+// for the window first. A check inside the window ends nothing.
+func TestStoragePairWindowEndsAtTheCheckAfterASleep(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a := world.island("a")
+	at := time.Now()
+	world.clock.set(at)
+	until, err := a.engine.open(SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout := until.Sub(at)
+	timers := world.clock.timersWithin(timeout)
+	listed := func() bool {
+		a.stateLock.Lock()
+		defer a.stateLock.Unlock()
+		return a.listening
+	}
+
+	world.clock.set(testClockSlept(t, at, time.Second, timeout-2*time.Second))
+	a.engine.checkClock()
+	if !a.engine.isOpen() || !listed() || world.clock.timersWithin(timeout) != timers {
+		t.Fatal("a check inside the window ended it")
+	}
+	world.clock.set(testClockSlept(t, at, time.Second, timeout))
+	if a.engine.isOpen() || !listed() {
+		t.Fatal("a question for the window is not what ends its listing")
+	}
+	a.engine.checkClock()
+	a.await("the end of the island's listing", func() bool { return !listed() })
+	if left := world.clock.timersWithin(timeout); left != timers-1 {
+		t.Errorf("%d of %d timers left: the end would be followed twice", left, timers)
+	}
+	a.engine.checkClock()
+}

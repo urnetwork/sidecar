@@ -42,7 +42,8 @@
 //	             out of the catalog until a person reviews it, and the page's signal raised (QD-1475's guard, as §6.7
 //	             guards disputes: a few modified clients cannot take the only provider out)
 //
-// A settled or released call is forgotten: its hash, its index field, its request's pointer and its pending field.
+// A settled or released call is forgotten: its hash, its index field and its pending field, and a released one's request's
+// pointer. A settled one's pointer goes on for DirectCallTtl without its nonce, so the request is not signed again (§6.6).
 // Nothing here logs or meters a hash, a nonce, a tag or a receipt's content beyond the served model and its counts
 // (compute-1, IC-13): a log line names the provider, a metric its slug.
 //
@@ -440,7 +441,7 @@ func (self *computeDirectSettler) charge(ctx context.Context, flights *computeDi
 	default:
 		return nil, fmt.Errorf("compute direct: the ledger answered %q", answer.State)
 	}
-	self.forget(ctx, flights, call, networkId, requestId)
+	self.forgetServed(ctx, flights, call, networkId, requestId)
 	if answer.State == controller.ComputeSettleSettled {
 		// once, by the delivery that settled it
 		self.judge(ctx, flights, call, usage, target, served, networkId, opKey, now)
@@ -574,17 +575,25 @@ func (self *computeDirectSettler) release(ctx context.Context, flights *computeD
 	if err != nil {
 		return nil, err
 	}
-	self.forget(ctx, flights, call, networkId, requestId)
 	if state == controller.ComputeReleaseSettled {
 		// another delivery settled it first: the charge stands, and this one shows nothing more
+		self.forgetServed(ctx, flights, call, networkId, requestId)
 		return &computeDirectSettleResult{state: protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED}, nil
 	}
+	self.forget(ctx, flights, call, networkId, requestId)
 	return &computeDirectSettleResult{state: protocol.InferSettleState_INFER_SETTLE_STATE_RELEASED}, nil
 }
 
 // Forgets the call everywhere the broker kept it.
 func (self *computeDirectSettler) forget(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, networkId sidecar.Id, requestId sidecar.Id) {
 	flights.forget(ctx, call.nonce, networkId, requestId)
+	flights.forgetPending(ctx, call.nonce)
+}
+
+// Forgets the call, which was served, everywhere but in its request's pointer, which says so (forgetServed of the
+// flights).
+func (self *computeDirectSettler) forgetServed(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, networkId sidecar.Id, requestId sidecar.Id) {
+	flights.forgetServed(ctx, call.nonce, networkId, requestId)
 	flights.forgetPending(ctx, call.nonce)
 }
 
