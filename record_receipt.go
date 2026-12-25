@@ -119,7 +119,8 @@ type RecordReceiptRequest struct {
 type recordReceiptObject struct {
 	purpose RecordReadPurpose
 	id      string
-	store   recordReceiptStore
+	// The store's Genesis, zero for hosted. Its receipts move with it, so another holder needs none again.
+	store [sha256.Size]byte
 }
 
 // The holder and verified Genesis whose store a remote Community receipt covers.
@@ -258,7 +259,7 @@ func (self *recordReceiptDocument) objects() []recordReceiptObject {
 	objects := make([]recordReceiptObject, 0, len(self.ObjectIds))
 	store := self.storeScope()
 	for _, objectId := range self.ObjectIds {
-		objects = append(objects, recordReceiptObject{purpose: RecordReadPurpose(self.Purpose), id: string(objectId), store: store})
+		objects = append(objects, recordReceiptObject{purpose: RecordReadPurpose(self.Purpose), id: string(objectId), store: store.GenesisSha256})
 	}
 	return objects
 }
@@ -400,7 +401,7 @@ func (self *RecordReceipts) Deposit(ctx context.Context, request *RecordReceiptR
 		}
 	}
 	for i := range objects {
-		objects[i].store = source
+		objects[i].store = source.GenesisSha256
 	}
 	receiptLog := self.receiptLog(request.RepoId)
 	receiptLog.depositLock.Lock()
