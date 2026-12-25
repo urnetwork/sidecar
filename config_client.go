@@ -706,6 +706,12 @@ func (self *ConfigClient) WaitFor(ctx context.Context, n uint64) (*ConfigState, 
 	return self.waitApplied(ctx, n)
 }
 
+// Waits until the log has applied a position past n, for whoever follows the log's changes: unlike WaitFor it asks no
+// follow and hints at no entry api holds, since none may exist yet. Ends otherwise as WaitFor does.
+func (self *ConfigClient) WaitPast(ctx context.Context, n uint64) (*ConfigState, error) {
+	return self.waitApplied(ctx, n+1)
+}
+
 // Waits until the log applied the newest position this device was told api holds. The answer is false where the log
 // applied it already, where api withholds it, and where ctx ends or a fork stops the client first.
 func (self *ConfigClient) waitHinted(ctx context.Context) bool {

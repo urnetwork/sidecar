@@ -84,7 +84,7 @@ func (self *testTeamRoleNet) view() *bridgeFileView {
 
 func (self *testTeamRoleNet) plan(change *TeamRoleChange) (*TeamRolePlan, error) {
 	self.t.Helper()
-	return planTeamRole(change, self.net.log.State(), self.tip(), self.view(), self.planSave(self.head))
+	return planTeamRole(change, self.net.log.State(), self.tip(), self.view(), &TeamAddressMoves{}, self.planSave(self.head))
 }
 
 // Puts a plan made over base in force: its head, the settings signed as AclSave signs them, and a base with its rows.
@@ -412,7 +412,7 @@ func TestOnlyWhoSignsTheRecordPlansARole(t *testing.T) {
 		for _, device := range []testConfigDevice{network, it, member} {
 			view := team.view()
 			view.self = device.sidecarId
-			if _, err := planTeamRole(change, team.net.log.State(), team.tip(), view, team.planSave(team.head)); !errors.Is(err, ErrServiceSettingsSigner) {
+			if _, err := planTeamRole(change, team.net.log.State(), team.tip(), view, &TeamAddressMoves{}, team.planSave(team.head)); !errors.Is(err, ErrServiceSettingsSigner) {
 				t.Errorf("%+v by %s: %v", change, device.memberId, err)
 			}
 		}
