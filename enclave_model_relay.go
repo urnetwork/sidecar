@@ -67,8 +67,12 @@ type enclaveModelRelay struct {
 	authorize func(context.Context, Id) bool
 	listed    func(string) bool
 	open      FetchSessionOpener
-	timeout   time.Duration
-	refused   atomic.Uint64
+	clock     Clock
+	// How long an open may take, and how long its stream may then run: a whole answer, which a model that reasons
+	// streams for minutes.
+	dialTimeout   time.Duration
+	streamTimeout time.Duration
+	refused       atomic.Uint64
 }
 
 // Refuse an edge, a container socket, a restricted session, any ticket, or
@@ -117,8 +121,9 @@ func (self *enclaveModelRelay) connect(ctx context.Context, incoming *StreamInco
 // Accept owns the stream only on success. Stopping the role cancels a
 // pending connect as well as both halves of every live relay.
 func (self *enclaveModelRelay) accept(ctx context.Context, incoming *StreamIncoming) error {
-	dialCtx, cancel := context.WithTimeout(ctx, self.timeout)
+	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer self.clock.AfterFunc(self.dialTimeout, cancel)()
 	stop := context.AfterFunc(self.ctx, cancel)
 	defer stop()
 	conn, session, err := self.connect(dialCtx, incoming)
@@ -127,8 +132,9 @@ func (self *enclaveModelRelay) accept(ctx context.Context, incoming *StreamIncom
 	}
 	go func() {
 		defer session.Close()
-		relayCtx, cancel := context.WithTimeout(self.ctx, self.timeout)
+		relayCtx, cancel := context.WithCancel(self.ctx)
 		defer cancel()
+		defer self.clock.AfterFunc(self.streamTimeout, cancel)()
 		enclaveModelCopy(relayCtx, incoming.Stream, conn)
 	}()
 	return nil
@@ -165,8 +171,10 @@ func (self *Sidecar) StartEnclaveModelRelay(ctx context.Context, sidecarId Id) e
 		return ErrServiceEgressUnavailable
 	}
 	relay := &enclaveModelRelay{
-		ctx:     ctx,
-		timeout: self.planSettings().CallTimeout,
+		ctx:           ctx,
+		clock:         self.clock,
+		dialTimeout:   self.planSettings().CallTimeout,
+		streamTimeout: self.planSettings().ResponseMaxDuration,
 		authorize: func(ctx context.Context, deviceId Id) bool {
 			identity := self.Identity()
 			return identity != nil && identity.SidecarId == sidecarId && self.settledModelEnclavePair(ctx, deviceId, sidecarId) &&
