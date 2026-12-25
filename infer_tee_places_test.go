@@ -107,7 +107,7 @@ func TestTeePlacementUnreadEvidence(t *testing.T) {
 		{"SU for another chip", &inferTeeCustody{country: "SU", place: "a data center"}, "country-of-concern", "country-of-concern"},
 	} {
 		// where an anonymous holder would be paid
-		allowed := inferTeePlacement{outsideEuAndUk: true, anonymousPrivate: true}
+		allowed := inferTeePlacement{outsideEuAndUk: true}
 		for _, reason := range []string{c.custody.refusal(), allowed.refusal(c.custody)} {
 			if (reason == "") != (c.reason == "") || !strings.Contains(reason, c.reason) {
 				t.Errorf("%s: %q", c.name, reason)

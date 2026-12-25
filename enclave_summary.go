@@ -57,6 +57,9 @@ type EnclaveSummary struct {
 	Egress      string `json:"egress"`
 	Keeper      *Id    `json:"keeper,omitempty"`
 	Disclosure  string `json:"disclosure,omitempty"`
+	// Its pill, empty where no policy is current, and that its switch is off: it then takes no new task.
+	Tier    ModelTier `json:"tier,omitempty"`
+	TierOff bool      `json:"tier_off,omitempty"`
 }
 
 // The saved cards for this member only. A nonempty name must resolve uniquely.
@@ -76,10 +79,16 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 		line = registry.Line
 	}
 	cards, err := store.summaries(ctx, name, locale, inspector, line)
-	if launch == nil || err != nil && !errors.Is(err, ErrEnclaveNameMissing) {
-		return cards, err
+	var starts []*EnclaveSummary
+	if launch != nil && (err == nil || errors.Is(err, ErrEnclaveNameMissing)) {
+		starts = launch.startCards(cards, name)
 	}
-	starts := launch.startCards(cards, name)
+	if err == nil || 0 < len(starts) {
+		tiers := self.enclaveTiers(ctx)
+		for _, card := range slices.Concat(cards, starts) {
+			card.Tier, card.TierOff = tiers.of(card.Provider, ComputeLabel(card.Label))
+		}
+	}
 	if len(starts) == 0 {
 		return cards, err
 	}
