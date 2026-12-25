@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -46,7 +48,31 @@ func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
 		logId sidecar.Id
 		err   error
 	}
+	// Whatever a command answers whose run or store this world lacks, it answers once the log stands, never before.
+	standing := func(command func(ctx context.Context) error) func(ctx context.Context) (sidecar.Id, error) {
+		return func(ctx context.Context) (sidecar.Id, error) {
+			err := command(ctx)
+			if running.ConfigFollower().Client() == nil {
+				return sidecar.Id{}, fmt.Errorf("answered before the log stood: %v", err)
+			}
+			return vaultId, nil
+		}
+	}
 	commands := map[string]func(ctx context.Context) (sidecar.Id, error){
+		"attest": standing(func(ctx context.Context) error {
+			_, err := target.recordAttest(ctx, &urRecordAttestParams{
+				Statement: sidecar.RecordStatementReviewed.String(), Commits: []string{strings.Repeat("1", 40)},
+			}, os.Getpid(), true)
+			return err
+		}),
+		"harness show": standing(func(ctx context.Context) error {
+			_, err := target.harnessShow(ctx, &urHarnessShowParams{Run: sidecar.NewId().String()})
+			return err
+		}),
+		"harness continue": standing(func(ctx context.Context) error {
+			_, err := target.harnessContinuePlan(ctx, &sidecar.HarnessContinueParams{})
+			return err
+		}),
 		"export": func(ctx context.Context) (sidecar.Id, error) {
 			_, args, err := target.recordExportArgs(ctx, &urRecordExportParams{Log: sidecar.RecordLogNameVault, Format: "jsonl"}, 0, false, false)
 			if err != nil {

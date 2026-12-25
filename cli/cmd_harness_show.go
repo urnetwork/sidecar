@@ -87,7 +87,8 @@ func (self *urDaemonNetwork) harnessShowTaint(ctx context.Context, pid int) erro
 
 // The run's tree, or a call's rebuilt context, from the member's vault.
 func (self *urDaemonNetwork) harnessShow(ctx context.Context, params *urHarnessShowParams) (*urHarnessShowReply, error) {
-	running, err := self.onlySidecar()
+	// as every command that reads the record waits: before the log is read this member has no vault here
+	running, _, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, err
 	}
