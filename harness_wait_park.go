@@ -233,6 +233,8 @@ type harnessParkedCall struct {
 	// The leaf as the call first parked, beneath the message that made it. Its records hang there, however far the run
 	// has gone on, so that no later call of the same id is taken for it.
 	askedAt string
+	// Whether a record of it is journaled, from which the next daemon takes it up.
+	kept bool
 }
 
 // Every agent's parked calls.

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -346,5 +347,71 @@ func TestHarnessParkedCallChangedKeepsItsArguments(t *testing.T) {
 	}
 	if mine, its := string(first.toolCall.Arguments), string(other.toolCall.Arguments); mine != "{}" || its != `{"later":true}` {
 		t.Fatalf("the changed call is made with %s and the later one with %s", mine, its)
+	}
+}
+
+// A daemon can die once the message that ends a call is on record and before the call's thread closes. The next one
+// closes it, so that nothing asks the person for what they have decided.
+func TestHarnessParkedCallThreadClosesAfterCrash(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	// this daemon gets no further than the message
+	threads := daemon.harness.threads
+	daemon.harness.threads = nil
+	daemon.world.router.script(harnessTextCall("Understood."))
+	daemon.approval.approvals.decide(daemon.view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusDenied)
+	daemon.settled(t)
+	if thread := daemon.thread(t); !thread.State.Counted() {
+		t.Fatalf("the daemon closed the thread before it died: %+v", thread)
+	}
+	daemon.harness.threads = threads
+	daemon.restart(t)
+	daemon.settled(t)
+	if thread := daemon.thread(t); thread.State.Counted() {
+		t.Fatalf("the decided call's thread still waits: %+v", thread)
+	}
+}
+
+// A run its person closes is closed, though its host begins to stop before the run's work has ended. No daemon takes its
+// calls up, so their threads don't wait on.
+func TestHarnessParkedCallThreadOfClosedRun(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	closed := daemon.agent.closeAgentWhere(func() bool {
+		// the host stops once the person's close has begun
+		daemon.harness.stateLock.Lock()
+		defer daemon.harness.stateLock.Unlock()
+		daemon.harness.closed = true
+		return true
+	})
+	open, err := daemon.args.OpenRuns.List()
+	if !closed || err != nil || len(open) != 0 {
+		t.Fatalf("closed %t, with %d runs left open: %v", closed, len(open), err)
+	}
+	if thread := daemon.thread(t); thread.State.Counted() {
+		t.Fatalf("the closed run's thread still waits: %+v", thread)
+	}
+}
+
+// The next daemon knows a parked call from its record alone. Where the record was refused, the call's thread does not
+// wait on as its daemon stops, and that of a recorded call does.
+func TestHarnessParkedCallOffRecordClosesItsThread(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	daemon.refuses(func(node *HarnessJournalNode) error {
+		if harnessParkedEntry(node.Entry) {
+			return errors.New("the journal is full")
+		}
+		return nil
+	})
+	unrecorded := daemon.parksAnother(t, "unrecorded", "{}")
+	daemon.harness.Close()
+	versions, err := daemon.threads.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := map[string]bool{}
+	for _, version := range versions {
+		waits[version.Thread.Where.Message] = version.Thread.State.Counted()
+	}
+	if len(versions) != 2 || !waits[daemon.view.Id.String()] || waits[unrecorded.Id.String()] {
+		t.Fatalf("of %d threads these wait: %v", len(versions), waits)
 	}
 }
