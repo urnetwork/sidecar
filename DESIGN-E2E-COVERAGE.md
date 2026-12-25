@@ -524,6 +524,21 @@ What the schedule holds on 2026-12-24, from `server/sidecare2e/scheduled-tests.t
 
 ## Use cases outside the named flows
 
+*2026-12-24: the cases of INTEGRATION.md 10.10 that now run each section's use cases on the stack. Section 11 there says what of each is scheduled. The bullets below are as of December 5, and what they call open is of that day.*
+
+| Design | Cases | What no scheduled test gives |
+| --- | --- | --- |
+| §§5 to 10: identities, transport, teams, policy, sockets, keys | [START-1](INTEGRATION.md#start-1), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-4](INTEGRATION.md#team-4), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [LIFE-5](INTEGRATION.md#life-5) | a real sign-in service at another company; phones and MDM on real machines |
+| §11: storage, history, erasure, recovery | [STORE-2](INTEGRATION.md#store-2), [STORE-3](INTEGRATION.md#store-3), [STORE-4](INTEGRATION.md#store-4), [HOME-3](INTEGRATION.md#home-3), [HOME-4](INTEGRATION.md#home-4), [HOME-6](INTEGRATION.md#home-6), [LIFE-5](INTEGRATION.md#life-5) | real removable media and OS backups |
+| §12: the DNS authority | [WEB-6](INTEGRATION.md#web-6), [MAILDNS-1](INTEGRATION.md#maildns-1), [LIFE-5](INTEGRATION.md#life-5) | a public resolver outside the stack (T6) |
+| §§13 to 15: certificates, mail, abuse intake | [WEB-1](INTEGRATION.md#web-1), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-8](INTEGRATION.md#mail-8), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2) | mail with real providers (T6); a public CA |
+| §16: records and approvals | [REC-1](INTEGRATION.md#rec-1), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-4](INTEGRATION.md#rec-4), [REC-5](INTEGRATION.md#rec-5), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7) | the live harnesses |
+| §17: subnets, port maps, discovery | [NET-1](INTEGRATION.md#net-1), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [NET-5](INTEGRATION.md#net-5), [NET-7](INTEGRATION.md#net-7) | two real networks; a physical iPhone |
+| §18: the page Worker and the extension | [SITE-1](INTEGRATION.md#site-1), [SITE-3](INTEGRATION.md#site-3), [SITE-4](INTEGRATION.md#site-4), [SITE-5](INTEGRATION.md#site-5), [SITE-6](INTEGRATION.md#site-6) | an installed extension in a real browser |
+| §19: releases and updates | [LIFE-6](INTEGRATION.md#life-6), [UPD-1](INTEGRATION.md#upd-1), [UPD-3](INTEGRATION.md#upd-3), [UPD-4](INTEGRATION.md#upd-4) | the production deployment |
+| §20: quotas, downgrade, lapse | [HOME-7](INTEGRATION.md#home-7), [HOME-8](INTEGRATION.md#home-8), [PAY-6](INTEGRATION.md#pay-6), [TIER-21](INTEGRATION.md#tier-21), [TIER-23](INTEGRATION.md#tier-23) | a live store account |
+| §21: abuse, law, backup and restore | [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-3](INTEGRATION.md#life-3), [LIFE-4](INTEGRATION.md#life-4), [LIFE-5](INTEGRATION.md#life-5) | a restore of production's own backups |
+
 The named-flow registry does not enumerate every use case described elsewhere in the design. Keep the following requirements visible when adding a scenario or reporting coverage.
 
 - §§5–10 add identity lifecycle, transport, teams and SSO, policy, sockets, and group keys. The enrollment, write, admission, routing and removal rows cover portions of those journeys. SSO-provider and device-specific legs need their own evidence. On Community, islands, the store's holder as the log's sequencer and gates that check only membership are L1, L2 and L10 below, pairing two islands is L14, and finding a store's holder or the mail receiver through sockets' list of who listens is L15.

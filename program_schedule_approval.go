@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -88,10 +89,8 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 	}
 	// A later cancellation still counts. Look only in the same synced,
 	// verified vault that supplied the approval and the decision.
-	for _, answer := range approvals.reader.Entries(log) {
-		if answered, ok := recordAnswerApprovalId(answer); ok && answered == id && answer.Kind() == RecordKindApprovalCancel {
-			return nil, ErrProgramScheduleRefused
-		}
+	if programScheduleCancelled(auth, request, approvals.reader.Entries(log)) {
+		return nil, ErrProgramScheduleRefused
 	}
 	if protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE ||
 		!decision.Binds(request) || !bytes.Equal(decision.Decision.GetRequesterSidecarId(), requester[:]) {
@@ -115,4 +114,14 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	return &programScheduleApproval{action: bytes.Clone(request.Action.Bytes), member: owner, channel: protocol.ApprovalChannel(decision.Decision.GetChannel())}, ctx.Err()
+}
+
+// Whether entries, the log of request, hold a cancel of it by a member who
+// may give one (recordAnswerCloses). A sidecar that deposits in the vault can
+// file one in another's name, and that ends no schedule.
+func programScheduleCancelled(auth RecordAuthView, request *StoredApprovalRequest, entries []*RecordReadEntry) bool {
+	return slices.ContainsFunc(entries, func(answer *RecordReadEntry) bool {
+		answered, ok := recordAnswerApprovalId(answer)
+		return ok && answered == request.ApprovalId() && answer.Kind() == RecordKindApprovalCancel && recordAnswerCloses(auth, request, answer)
+	})
 }

@@ -6,7 +6,8 @@
 // any classifier error denied; each admitted stream reaches the service with the caller its Hello verified, its
 // StoreOpen header first; a header of another version or kind resets the stream RST_PROTOCOL and none within the
 // header timeout RST_PEER_TIMEOUT, neither reaching the service; StoreChanged resets with RST_REVOKED the streams whose
-// caller the store now refuses every route; Handle takes only the Sidecar's own routes; and Listen refuses evs/store.
+// caller the store now refuses every route; Handle takes only the Sidecar's own routes; Listen refuses evs/store; and an
+// island's registration follows its log at each pass of the join and is made anew once the service ended it.
 
 package sidecar
 
@@ -262,5 +263,134 @@ func TestStorageListenHandleTakesOnlyTheSidecarsRoutes(t *testing.T) {
 	}
 	if service.mounted[StorageStorePairRoute] != StorageRoutePairing || service.mounted[StorageRemoteMailPrefix] != StorageRoutePairedMail || len(service.mounted) != 2 {
 		t.Errorf("mounted %v", service.mounted)
+	}
+}
+
+// A paired island on fixture, listed on evs/store by its component as pairing asks, and its registration.
+func newTestListedIsland(t *testing.T, fixture *testListenFixture) (*storageComponent, *StorageListener) {
+	t.Helper()
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.SetCurrentStoreGenesis(testStoreGenesis)
+	networkId := testNetworkId
+	component := &storageComponent{sidecar: sidecar, networkId: &networkId, service: &StorageService{}}
+	leg := &sidecarConnectLeg{sidecar: sidecar}
+	for _, listed := range []SidecarComponent{fixture.component, component} {
+		if err := leg.addComponent(listed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sidecar.leg = leg
+	func() {
+		sidecar.storage.pairingLock.Lock()
+		defer sidecar.storage.pairingLock.Unlock()
+		sidecar.storage.pairing = newIslandPairingEngine(islandPairingDeps{
+			clock:       sidecar.clock,
+			settings:    func() *SidecarStoragePairingSettings { return sidecar.storageSettings().Pairing },
+			networkId:   testNetworkId,
+			journalLock: &sidecar.storage.pairingJournal,
+			allowed:     func() error { return nil },
+			admitted:    func() []PairedPeer { return []PairedPeer{{SidecarId: NewId()}} },
+			listen: func(ctx context.Context, wanted bool) error {
+				return component.syncPairingListen(ctx, networkId, wanted)
+			},
+		})
+	}()
+	if err := sidecar.islandPairings().syncListen(); err != nil {
+		t.Fatal(err)
+	}
+	listener := testListedIslandListener(component)
+	if listener == nil {
+		t.Fatal("the paired island is not listed")
+	}
+	t.Cleanup(func() {
+		if listener := testListedIslandListener(component); listener != nil {
+			listener.Close()
+		}
+	})
+	return component, listener
+}
+
+// The registration component holds for its island now.
+func testListedIslandListener(component *storageComponent) *StorageListener {
+	component.stateLock.Lock()
+	defer component.stateLock.Unlock()
+	return component.pairingListener
+}
+
+// An island whose registration the service ended is listed again by the join's next pass, which that end wakes: until the
+// next limits answer nobody could find it, and a person who opened pairing was told that it was listed. One the service
+// still refuses is tried again.
+func TestStorageIslandIsListedAgainOnceTheServiceEndedItsListing(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	component, listener := newTestListedIsland(t, fixture)
+	setStatus := func(status SocketRegistrationStatus) {
+		fixture.service.stateLock.Lock()
+		defer fixture.service.stateLock.Unlock()
+		fixture.service.status = status
+	}
+	setStatus(SocketRegistrationStatusRevoked)
+	listener.SocketListener().ended(SocketRegistrationStatusRevoked)
+	testSocketAwait(t, component.sidecar.storageJoin().wake, "a wake of the join's pass")
+	component.sidecar.storageJoinPass(t.Context())
+	awaitTestState(t, "the refused listing's next try", func() bool {
+		component.stateLock.Lock()
+		defer component.stateLock.Unlock()
+		return !component.relisting && 0 < component.relistRetry
+	})
+	if held := testListedIslandListener(component); held != listener {
+		t.Fatal("the island's ended registration is forgotten though none took its place")
+	}
+	setStatus(SocketRegistrationStatusOk)
+	component.sidecar.storageJoinPass(t.Context())
+	awaitTestState(t, "the island's new listing", func() bool {
+		held := testListedIslandListener(component)
+		return held != nil && held != listener && !held.ended()
+	})
+}
+
+// The join's pass, which each entry of the island's log wakes, resets the stream of a device the island's store refuses
+// since: its hints stream told an unpaired or a revoked device of the island's changes for as long as it stayed open.
+func TestStorageIslandResetsAStreamItsNewestStateRefuses(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	component, held := newTestListedIsland(t, fixture)
+	// the same registration over a scripted service, whose word on a caller the test changes
+	held.Close()
+	service := newTestStorageListenService()
+	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeIsland, testStoreGenesis, 1024, testStorageHeaderTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		component.stateLock.Lock()
+		defer component.stateLock.Unlock()
+		component.pairingListener = listener
+	}()
+	dialerEnd, err := fixture.open(listener.SocketListener(), fixture.request(testStorageTicket(t, fixture, listener.SocketListener())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := StoreOpenHeader(protocol.StoreOpenKind_STORE_OPEN_HINTS)
+	if _, err := dialerEnd.Write(header[:]); err != nil {
+		t.Fatal(err)
+	}
+	testSocketAwait(t, service.served, "a served stream")
+	component.sidecar.storageJoinPass(t.Context())
+	if listener.StreamCount() != 1 {
+		t.Fatal("a standing device lost its stream at a pass")
+	}
+	service.setRefuse(ErrStoragePeerRefused)
+	component.sidecar.storageJoinPass(t.Context())
+	var readBuffer [1]byte
+	_, readErr := dialerEnd.Read(readBuffer[:])
+	var resetErr *socketStreamResetError
+	if !errors.As(readErr, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED {
+		t.Fatalf("the stream of a device the island refuses since: %v", readErr)
 	}
 }

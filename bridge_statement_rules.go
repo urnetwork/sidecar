@@ -1938,15 +1938,19 @@ func (self *ConfigState) CheckBridgeApproval(statement *BridgeLogStatement, body
 
 // Whether a bridge_expose action covers the rule a statement filed under it, the action's shape fixing the statement's
 // type (QD-1184), so a decision a person signed for one kind of exposure files no other: a route only under an action
-// that names no target_port and no expiry, as bridgeRouteAction builds one, its prefixes each inside one of the
+// that names no target_port, no expiry and no host, as bridgeRouteAction builds one, its prefixes each inside one of the
 // action's cidrs, and none where it lists none but for an exit; a map only under an action that names no cidrs, as
-// bridgeMapAction builds one, its target_port the action's where it names one, and its expires set and no later than
-// the action's where it has one.
+// bridgeMapAction builds one, its target_port the action's where it names one, what it dials the action's host where it
+// names one (bridgeMapDial), which one stored before maps named it does not, and its expires set and no later than the
+// action's where it has one.
 func bridgeApprovalCovers(action *protocol.CanonicalAction, statement *BridgeLogStatement, body proto.Message) error {
 	switch typed := body.(type) {
 	case *bridge.BridgeRouteBody:
 		if action.GetTargetPort() != 0 || action.GetExpiresMillis() != 0 {
 			return errors.New("a route under an approved action that names a map's target_port or expiry")
+		}
+		if action.GetHost() != "" {
+			return errors.New("a route under an approved action that names what a map dials")
 		}
 		cidrs := []netip.Prefix{}
 		for _, cidr := range action.GetCidrs() {
@@ -1984,6 +1988,9 @@ func bridgeApprovalCovers(action *protocol.CanonicalAction, statement *BridgeLog
 		if action.GetTargetPort() != 0 && action.GetTargetPort() != typed.GetTargetPort() {
 			return errors.New("the approved action names another target_port")
 		}
+		if action.GetHost() != "" && action.GetHost() != bridgeMapDial(typed) {
+			return errors.New("the approved action names another address or protocol than the map dials")
+		}
 		if action.GetExpiresMillis() != 0 && (statement.Expires == 0 || action.GetExpiresMillis() < statement.Expires) {
 			return errors.New("the map outlives the approved action")
 		}
@@ -1991,4 +1998,24 @@ func bridgeApprovalCovers(action *protocol.CanonicalAction, statement *BridgeLog
 		return errors.New("no rule body")
 	}
 	return nil
+}
+
+// What a map dials, as its action's host names it for the person who approves it (bridgeMapAction): the target's
+// address, with /udp or /icmp after it for a map of either, /<protocol number> for any other, and nothing for TCP.
+// Empty for a target that is no address, which no filing carries.
+func bridgeMapDial(body *bridge.BridgeMapBody) string {
+	target, ok := netip.AddrFromSlice(body.GetTarget())
+	if !ok {
+		return ""
+	}
+	dial := target.Unmap().String()
+	switch body.GetProtocol() {
+	case aclIpProtocolTcp:
+		return dial
+	case aclIpProtocolUdp:
+		return dial + "/udp"
+	case aclIpProtocolIcmp:
+		return dial + "/icmp"
+	}
+	return fmt.Sprintf("%s/%d", dial, body.GetProtocol())
 }

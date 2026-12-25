@@ -63,7 +63,13 @@ func (self *ApprovalGate) standingRequest(ctx context.Context, action *SidecarAc
 		return Id{}, false, nil
 	}
 	proof, err := source.currentStanding(ctx, action)
-	if err != nil || proof == nil || proof.runner != self.args.SidecarId || proof.action != stored.PayloadSha256() {
+	if err != nil {
+		if ctx.Err() == nil {
+			self.log.Infof("[approval]a scheduled action of kind %d in run %s goes to the person: %s", action.Kind, *action.RunId, err)
+		}
+		return Id{}, false, ctx.Err()
+	}
+	if proof == nil || proof.runner != self.args.SidecarId || proof.action != stored.PayloadSha256() {
 		return Id{}, false, ctx.Err()
 	}
 	request, filed, err := self.router.findOrRecord(ctx, action, stored, false, answered)

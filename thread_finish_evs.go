@@ -29,6 +29,9 @@ type threadMemberFinish struct {
 	version   *ThreadVersion
 	prepared  *threadMemberMerge
 	checked   bool
+	// the merge this one builds on, in a Finish all (follow), and the target as this one's own merge left it
+	prior     *threadFinishPredecessor
+	published *EvsGitReplayState
 }
 
 // The two ref histories and the exact checked tree. Nothing here is shared between repositories.
@@ -166,8 +169,11 @@ func (self *threadMemberFinish) read(ctx context.Context, v *ThreadVersion) (*th
 		return nil, err
 	}
 	merged, err := newGitMergeGraph(snapshot.git.objects).reaches(ctx, *snapshot.target.Tip, *snapshot.branch.Tip)
-	if err != nil || merged {
-		return nil, fmt.Errorf("branch already reachable: %w", errors.Join(err, ErrThreadReviewChanged))
+	if err != nil {
+		return nil, errors.Join(err, ErrThreadReviewChanged)
+	}
+	if merged {
+		return nil, &threadFinishHeldError{target: *snapshot.target.Tip}
 	}
 	snapshot.updated, snapshot.conflict, snapshot.tree, err = threadMergeResult(ctx, snapshot.git, *snapshot.branch.Tip, *snapshot.target.Tip)
 	if err != nil {
@@ -217,7 +223,7 @@ func (self *threadMemberFinish) Prepare(ctx context.Context, s ThreadFinishStep,
 	if err != nil {
 		return err
 	}
-	if s.Base != snap.target.Tip.String() || s.Tip != snap.branch.Tip.String() || s.Target != string(snap.target.Name) ||
+	if !self.basedOn(s, snap.target) || s.Tip != snap.branch.Tip.String() || s.Target != string(snap.target.Name) ||
 		s.Branch != string(snap.branch.Name) || s.Repository != self.version.Thread.Where.Repository || s.Destination != self.destination(s) ||
 		s.Update != snap.updated || s.Conflict || snap.conflict {
 		return ErrThreadReviewChanged
@@ -229,6 +235,41 @@ func (self *threadMemberFinish) Prepare(ctx context.Context, s ThreadFinishStep,
 	self.checked = false
 	self.prepared = snap
 	return nil
+}
+
+// Whether target stands where s was reviewed to merge: at the reviewed commit, or for a linked step at the merge of the
+// step before it, on the ref that merge was published to (QD-2162).
+func (self *threadMemberFinish) basedOn(s ThreadFinishStep, target *EvsGitReplayState) bool {
+	if s.After == "" || self.prior == nil {
+		return s.After == "" && self.prior == nil && s.Base == target.Tip.String()
+	}
+	return s.After == self.prior.step.Thread && s.Base == self.prior.step.Base && target.RefId == self.prior.publication && *target.Tip == self.prior.commit
+}
+
+// See threadFinishMerger.
+func (self *threadMemberFinish) follow(prior *threadFinishPredecessor) {
+	self.prior = prior
+}
+
+// A scheduled program's own Finish is one step under its standing approval, and never one of a person's batch. See
+// threadFinishFollower.
+func (self *threadMemberFinish) linkableThreadFinish(first, next ThreadFinishStep) bool {
+	return self.program == nil && self.version != nil && threadReviewId(self.version.Thread.Id) == next.Thread && first.Session == "" && next.Session == ""
+}
+
+// The ref the merge at commit was published to, while it still stands there as this device left it.
+func (self *threadMemberFinish) checkedThreadFinish(ctx context.Context, step ThreadFinishStep, commit EvsGitOid) (Id, error) {
+	if self.published == nil || self.prepared == nil || self.version == nil || threadReviewId(self.version.Thread.Id) != step.Thread || *self.published.Tip != commit {
+		return Id{}, ErrThreadReviewChanged
+	}
+	head, err := self.prepared.vault.readHeadAlone(ctx, self.published.RefId, true)
+	if err != nil {
+		return Id{}, err
+	}
+	if head.Version != self.published.Passed || head.Chain != self.published.Chain || head.Gap {
+		return Id{}, ErrThreadReviewChanged
+	}
+	return self.published.RefId, nil
 }
 
 // Where s is published: the repository itself, or the origin a container's repository names.
@@ -315,7 +356,7 @@ func (self *threadMemberFinish) current(ctx context.Context) error {
 // Submit exactly the checked tree as a non-fast-forward merge and verify it with the receiving reader.
 func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep, permit *ThreadFinishPermit) (*ThreadFinishEvidence, error) {
 	snap := self.prepared
-	if !self.checked || snap == nil || permit != nil || s.Base != snap.target.Tip.String() || s.Tip != snap.branch.Tip.String() {
+	if !self.checked || snap == nil || permit != nil || !self.basedOn(s, snap.target) || s.Tip != snap.branch.Tip.String() {
 		return nil, ErrThreadReviewChanged
 	}
 	self.checked = false
@@ -373,6 +414,7 @@ func (self *threadMemberFinish) Publish(ctx context.Context, s ThreadFinishStep,
 	if err != nil || pushed == nil || after.Passed != pushed.Version || *after.Tip != merged {
 		return nil, errors.Join(err, ErrThreadReviewChanged)
 	}
+	self.published = after
 	return &ThreadFinishEvidence{Merged: true, Commit: &merged}, nil
 }
 

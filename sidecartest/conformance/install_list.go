@@ -19,10 +19,10 @@ import (
 // How a session's manifest says it was recorded: by a live run of the pinned build, which alone is evidence.
 const InstallListRecordedLive = "live"
 
-// ErrInstallListEvidence is an install list that names a harness with no live session of its own.
+// An install list that names a harness with no live session of its own.
 var ErrInstallListEvidence = errors.New("the install list names a harness without live conformance evidence")
 
-// InstallListFinding is one listed harness whose evidence does not stand, and why.
+// One listed harness whose evidence does not stand, and why.
 type InstallListFinding struct {
 	Harness string
 	Reason  string
@@ -40,7 +40,7 @@ type installListManifest struct {
 	Recorded string `json:"recorded"`
 }
 
-// InstallListFindings reads each listed harness's sessions under root, testdata/harness in the module, and gives one
+// Reads each listed harness's sessions under root, testdata/harness in the module, and gives one
 // finding for each harness that has no live one whole, in the list's order.
 func InstallListFindings(root string, listed []string) ([]*InstallListFinding, error) {
 	findings := []*InstallListFinding{}
@@ -56,7 +56,7 @@ func InstallListFindings(root string, listed []string) ([]*InstallListFinding, e
 	return findings, nil
 }
 
-// CheckInstallList refuses a list with any finding, naming every one: ErrInstallListEvidence.
+// Refuses a list with any finding, naming every one: ErrInstallListEvidence.
 func CheckInstallList(root string, listed []string) error {
 	findings, err := InstallListFindings(root, listed)
 	if err != nil || len(findings) == 0 {

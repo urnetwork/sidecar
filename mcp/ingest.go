@@ -209,7 +209,8 @@ type Ingest struct {
 
 	stateLock sync.Mutex
 	runs      map[restorePointKey]*ingestRun
-	// events seen while a network was Locked, by session, each a missed_event once its run binds
+	// events seen while a network was Locked, or whose run's state did not read, by session, each a missed_event once
+	// the run binds
 	lockedEvents map[restoreLockedKey]int
 	// each network's answers to its redactor's questions (ingest_private.go)
 	answers ingestAnswers
@@ -402,7 +403,13 @@ func (self *Ingest) runFor(ctx context.Context, network McpNetwork, networkId si
 	}
 	state := &ingestRunState{}
 	found, err := readRestoreJson(store, runId.String(), state, self.settings.IngestStateByteCount)
-	if err != nil {
+	if errors.Is(err, sidecar.ErrSidecarStoreFailed) {
+		// a state that does not read would lose the run's every later event: the run starts over, its transcript from the
+		// first line, since a line recorded twice loses nothing and one never read does
+		self.log.Warningf("[ingest]a run's state starts over: %s", err)
+		self.gap(ctx, network, networkId, runId, sidecar.RecordCoverageGapDowntime)
+		state = &ingestRunState{}
+	} else if err != nil {
 		return nil, err
 	}
 	if found && state.Version == ingestStateVersion {
@@ -583,6 +590,8 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	run, err := self.runFor(ctx, captured.Network, captured.NetworkId, captured.RunId)
 	if err != nil {
 		self.log.Warningf("[ingest]a run's state could not be read: %s", err)
+		// counted at the session's next event, or at the run's coverage
+		self.noteLockedEvent(captured)
 		return nil
 	}
 	// once the lock below is released
@@ -590,7 +599,6 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	run.runLock.Lock()
 	defer run.runLock.Unlock()
 	defer self.saveRunWithLock(run)
-	self.takeLockedGapsWithLock(ctx, run)
 	self.takeSpoolDropsWithLock(ctx, run)
 	now := self.clock.Now()
 	event := captured.Event
@@ -599,6 +607,8 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	if state.Harness == "" {
 		state.Harness = event.Harness
 	}
+	// the event's own session among them: a run's first event may follow others seen while Locked
+	self.takeLockedGapsWithLock(ctx, run, state.SessionId, event.SessionId)
 	state.SessionId = event.SessionId
 	if event.Cwd != "" {
 		state.Cwd = event.Cwd
@@ -674,7 +684,9 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		self.lifecycle.RunMoved(ctx, run.networkId, run.runId)
 	}
 	if event.Kind == HookEventSessionEnd {
-		self.coverWithLock(ctx, run, redactor)
+		if !self.coverWithLock(ctx, run, redactor) {
+			self.armIdleWithLock(run)
+		}
 		return nil
 	}
 	if reopened && self.lifecycle != nil && state.Started {
@@ -729,14 +741,21 @@ type restoreLockedKey struct {
 	session   runSessionKey
 }
 
-// Counts the run's events seen while Locked as missed_event gaps, once it binds.
-func (self *Ingest) takeLockedGapsWithLock(ctx context.Context, run *ingestRun) {
+// Counts the events of the run's sessions seen while Locked as missed_event gaps, once it binds.
+func (self *Ingest) takeLockedGapsWithLock(ctx context.Context, run *ingestRun, sessionIds ...string) {
 	count := func() int {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		key := restoreLockedKey{networkId: run.networkId, session: runSessionKey{harness: run.state.Harness, sessionId: run.state.SessionId}}
-		count := self.lockedEvents[key]
-		delete(self.lockedEvents, key)
+		count := 0
+		for _, sessionId := range sessionIds {
+			if sessionId == "" {
+				// an event that names no session is no run's
+				continue
+			}
+			key := restoreLockedKey{networkId: run.networkId, session: runSessionKey{harness: run.state.Harness, sessionId: sessionId}}
+			count += self.lockedEvents[key]
+			delete(self.lockedEvents, key)
+		}
 		return count
 	}()
 	for i := 0; i < count; i += 1 {

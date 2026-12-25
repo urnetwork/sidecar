@@ -10,7 +10,8 @@
 //	                (error_if_incomplete refusing the change where the card fails) and none changing the price from the
 //	                next renewal (D-BAL-8); DELETE a cancel, with prorate and invoice_now recorded and the unused part
 //	                credited to the customer's balance (SubscriptionCancelCredit), customer.subscription.deleted queued
-//	invoices        GET by id; GET /v1/invoice_payments?invoice= naming the PaymentIntent that paid it
+//	invoices        GET by id; GET /v1/invoice_payments?invoice= naming the PaymentIntent that paid it, or
+//	                ?payment[payment_intent]= the invoice it paid
 //	renewals        RenewSubscription bills the next month on the default card: invoice.paid, or invoice.payment_failed
 //	                with the subscription past_due, Stripe's billing retry; BeginRenewal and FinalizeInvoice are its two
 //	                halves, the draft Stripe leaves for about an hour between them; RetryInvoice pays a failed invoice
@@ -488,17 +489,47 @@ func (self *FakeStripe) serveInvoiceGet(writer http.ResponseWriter, request *htt
 	return http.StatusOK, self.renderInvoiceWithLock(invoice)
 }
 
-// List payments associated with the requested invoice.
+// The invoice that intentId pays, "" for a payment of none. Called with the lock.
+func (self *FakeStripe) invoiceOfIntentWithLock(intentId string) string {
+	for _, invoice := range self.invoices {
+		if invoice.paymentIntent == intentId {
+			return invoice.id
+		}
+	}
+	for _, account := range self.paygos {
+		for _, invoice := range account.invoices {
+			if invoice.paymentIntent == intentId {
+				return invoice.id
+			}
+		}
+	}
+	return ""
+}
+
+// List payments associated with the requested invoice, or with the PaymentIntent that made them.
 func (self *FakeStripe) serveInvoicePayments(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if intentId := form.Get("payment[payment_intent]"); intentId != "" && !form.Has("invoice") {
+		invoiceId := self.invoiceOfIntentWithLock(intentId)
+		if invoiceId == "" {
+			return http.StatusOK, fakeStripeList([]any{}, "/v1/invoice_payments")
+		}
+		form.Set("invoice", invoiceId)
+	}
+	var expanded any
 	id, status, intentId := "", "", ""
 	if invoice := self.invoiceWithLock(form.Get("invoice")); invoice != nil {
+		expanded = self.renderInvoiceWithLock(invoice)
 		id, status, intentId = invoice.id, invoice.status, invoice.paymentIntent
 	} else if _, metered := self.paygoInvoiceWithLock(form.Get("invoice")); metered != nil {
+		expanded = metered.renderWithLock(nil)
 		id, status, intentId = metered.id, metered.status, metered.paymentIntent
 	} else {
 		return fakeStripeMissing("invoice", form.Get("invoice"))
+	}
+	if !fakeStripeExpands(form, "data.invoice") {
+		expanded = id
 	}
 	payments := []any{}
 	if intentId != "" {
@@ -508,7 +539,7 @@ func (self *FakeStripe) serveInvoicePayments(writer http.ResponseWriter, request
 		payments = append(payments, map[string]any{
 			"id":      "inpay_" + strings.TrimPrefix(id, "in_"),
 			"object":  "invoice_payment",
-			"invoice": id,
+			"invoice": expanded,
 			"status":  status,
 			"payment": map[string]any{"type": "payment_intent", "payment_intent": map[string]any{"id": intentId, "object": "payment_intent"}},
 		})

@@ -91,8 +91,10 @@ func (self *ProgramFinishWorldForTest) Check(t *testing.T, ctx context.Context, 
 }
 
 // A real scheduler activation must verify both signed claims and their root journals.
-// The fixture does not invoke a model or contact any external provider.
-func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, journal *SessionJournal, store *ThreadStore, schedule, vault Id, fixture *GitEvsArgs, sessions *EvsClient, advance func(time.Time)) {
+// The fixture does not invoke a model or contact any external provider. beside runs a read while another device's
+// entries land in the vault at some of its listings, and answers how many it made.
+func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, journal *SessionJournal, store *ThreadStore, schedule, vault Id, fixture *GitEvsArgs, sessions *EvsClient,
+	advance func(time.Time), beside func(first, last int, read func()) int) {
 	t.Helper()
 	ctx := t.Context()
 	record, err := core.Record()
@@ -185,7 +187,7 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 			if err != nil || len(wait) != 1 {
 				t.Fatal("missing withheld history control", len(wait), err)
 			}
-			if _, err := core.programStandingReviewOf(ctx, run, HarnessToolGit, nil); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+			if _, err := core.programStandingReviewOf(ctx, run, HarnessToolGit, nil); !errors.Is(err, ErrProgramStandingHistoryUnproved) || errors.Is(err, errProgramScheduleMoved) {
 				t.Fatal("unreadable body did not fail closed", err)
 			}
 			caps, err := NewSessionCaps(&SessionCapsArgs{Record: record, Journal: journal, Clock: self.clock, Sources: &SessionCapSources{
@@ -213,6 +215,12 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 		}
 		if _, err := core.programStandingReviewOf(ctx, run, HarnessToolGit, nil); err != nil {
 			t.Fatal("active signed run", active, err)
+		}
+		if active == 1 {
+			checkReviewBesideEntries(t, "a tool's", beside, func() error {
+				_, err := core.programStandingReviewOf(ctx, run, HarnessToolGit, nil)
+				return err
+			})
 		}
 		// The network and Git transport here are isolated. The native member
 		// resolver still checks its owner, scope, access and exact remote on each use.
@@ -270,6 +278,7 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 		if err := proof.current(ctx); err != nil {
 			t.Fatal("previous run not verified", err)
 		}
+		checkReviewBesideEntries(t, "an earlier branch's", beside, func() error { return proof.current(ctx) })
 		stale := agent.lease
 		agent.lease = nil
 		if proof.current(ctx) == nil {
@@ -328,9 +337,22 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 			return runner
 		}
 		resolution := &InferCatalogResolution{Entry: &InferCatalogEntry{ContextWindow: 131072}}
-		if err := agent.openProgramThreads(ctx, resolution); err != nil {
-			t.Fatal("scheduled opening", err)
-		}
+		// An entry lands at every listing up to and past the view the earlier run's root is looked up in.
+		viewed := beside(0, 0, func() {
+			if _, err := agent.programThreadView(ctx, place); err != nil {
+				t.Fatal("the run's own view", err)
+			}
+		})
+		listed := beside(0, 0, func() {
+			if _, err := store.List(ctx); err != nil {
+				t.Fatal("the threads", err)
+			}
+		})
+		beside(1, 2*viewed+listed+1, func() {
+			if err := agent.openProgramThreads(ctx, resolution); err != nil {
+				t.Fatal("scheduled opening", err)
+			}
+		})
 		if called != 1 || runner.program == nil || runner.program.claimed == (Id{}) {
 			t.Fatal("no verified scheduled claim", called)
 		}
@@ -363,6 +385,22 @@ func (self *ProgramFinishWorldForTest) Exercise(t *testing.T, core *Sidecar, jou
 	rows, err := store.List(ctx)
 	if err != nil || len(rows) != 1 || rows[0].Thread.State != ThreadStateFinished || rows[0].Thread.Close == nil || rows[0].Thread.Close.Evidence != ThreadEvidenceReachable {
 		t.Fatal("scheduled branch remained unverified", err)
+	}
+}
+
+// Every run of the network writes to the one vault, so an entry can land beside any read of a review. Whichever it is,
+// the review reads again and answers as it did without the entry.
+func checkReviewBesideEntries(t *testing.T, whose string, beside func(first, last int, read func()) int, review func() error) {
+	t.Helper()
+	var err error
+	listings := beside(0, 0, func() { err = review() })
+	if err != nil || listings < 2 {
+		t.Fatalf("%s review alone read the vault %d times: %v", whose, listings, err)
+	}
+	for at := 1; at <= listings; at++ {
+		if again := beside(at, at, func() { err = review() }); err != nil || again < listings {
+			t.Fatalf("%s review with an entry landing at read %d of %d read the vault %d times: %v", whose, at, listings, again, err)
+		}
 	}
 }
 
@@ -425,7 +463,10 @@ func (self *ProgramFinishWorldForTest) checkTemplateRefusal(t *testing.T, ctx co
 		t.Fatal("missing active grant", err)
 	}
 	checked, err := standing.Check(ctx, origin.approval, grant.action, head.body)
-	if err != nil || !proof.admitted(ctx, view, head, checked, grant.member, proof.owner.Holder) {
+	if err != nil {
+		t.Fatal("the standing approval", err)
+	}
+	if err := proof.admitted(ctx, view, head, checked, grant.member, proof.owner.Holder); err != nil {
 		t.Fatal("signed branch was not eligible before scope controls", err)
 	}
 	for _, test := range []string{"kind", "definition", "approval", "narrowing", "version", "owner"} {
@@ -450,8 +491,8 @@ func (self *ProgramFinishWorldForTest) checkTemplateRefusal(t *testing.T, ctx co
 		case "owner":
 			member = NewId()
 		}
-		if proof.admitted(ctx, view, head, &candidate, member, proof.owner.Holder) {
-			t.Fatal("accepted altered eligibility", test)
+		if err := proof.admitted(ctx, view, head, &candidate, member, proof.owner.Holder); !errors.Is(err, ErrProgramScheduleRefused) {
+			t.Fatal("accepted altered eligibility", test, err)
 		}
 	}
 }

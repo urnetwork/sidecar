@@ -100,6 +100,10 @@ type testBridgeSink struct {
 	reachVersion uint64
 	// what SetState answers in place of taking a state, as a posture refuses one it cannot verify; nil takes it
 	refusal error
+	// what Revoke answers, as a device role refuses a denial past those it holds between states; nil takes it
+	revokeRefusal error
+	// has ApplyDeltas leave the sink pending, as a posture is that verified a denial past those it holds
+	deltasPend bool
 	// Holds a matching SetState before it takes effect, even as subsequent writes start failing.
 	installBlock atomic.Pointer[testBridgePairedInstallBlock]
 }
@@ -211,6 +215,9 @@ func (self *testBridgeSink) ApplyDeltas(log *BridgeStateLog) error {
 	if self.decision.Pin.GetVersion() < last {
 		self.decision.Pin = &bridge.AuthPin{Version: last, Chain: make([]byte, 32)}
 	}
+	if self.deltasPend {
+		self.decision.State = BridgeSinkPending
+	}
 	self.stateLock.Unlock()
 	self.events.add("deltas " + strings.Join(positions, ","))
 	return nil
@@ -233,7 +240,9 @@ func (self *testBridgeSink) Revoke(statementType bridge.SignedType, id []byte, n
 		return fmt.Errorf("%w: position 0", ErrBridgeComponentClosed)
 	}
 	self.events.add(fmt.Sprintf("revoke %s %x at %d", statementType, id, n))
-	return nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.revokeRefusal
 }
 
 func (self *testBridgeSink) EgressHook() connect.EgressHook {
@@ -1091,6 +1100,31 @@ func TestARevokedDevicesStateIsCompiledAgain(t *testing.T) {
 	world.events.waitFor(t, "the first state", func(event string) bool { return strings.HasPrefix(event, "state ") })
 	n := world.post(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	world.events.waitFor(t, "a state at the revocation", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d of ", n)) })
+}
+
+// A denial alone wants no compile, since the device role holds it beside its state. One the device role refuses, or that
+// leaves it waiting for a state, is compiled at once: no later entry may come to bring that state.
+func TestADenialTheDeviceRoleDoesNotHoldIsCompiled(t *testing.T) {
+	for name, prepare := range map[string]func(sink *testBridgeSink){
+		"refused": func(sink *testBridgeSink) { sink.revokeRefusal = errors.New("past the denials held between states") },
+		"pending": func(sink *testBridgeSink) { sink.deltasPend = true },
+	} {
+		world := newTestBridgeComponentWorld(t)
+		component := world.component()
+		if err := component.SetDeviceRole(world.sink); err != nil {
+			t.Fatal(err)
+		}
+		world.events.waitFor(t, "the first state", func(event string) bool { return strings.HasPrefix(event, "state ") })
+		func() {
+			world.sink.stateLock.Lock()
+			defer world.sink.stateLock.Unlock()
+			prepare(world.sink)
+		}()
+		n := world.post(world.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+			Header: world.net.header(), Subject: world.peer.sidecarId.Bytes(), SuspendId: aclTestSuspendId("denial not held " + name),
+		})
+		world.events.waitFor(t, "a state at the denial "+name, func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d of ", n)) })
+	}
 }
 
 // 12.2.5's gate: the generation's NAT is built with the device role's hook in its settings, and the provider only

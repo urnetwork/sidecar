@@ -312,6 +312,10 @@ func (self *Subprotocol) streamSessionProved(peerId connect.Id, clientPublicKey 
 		}
 		stream.releaseSession(session.epoch)
 	}
+	if self.streamSessionEpochMoved(peerId, session) {
+		// as a restarted peer's sessions do: whether it still holds the streams is asked (stream_restart.go)
+		self.probeStreams(peerId)
+	}
 }
 
 // The keepalive's wake for the streams' sessions (stream_keepalive.go), at now: resets each stream whose held frames

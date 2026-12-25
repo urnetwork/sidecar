@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -176,6 +177,90 @@ func TestScrubStreamHoldsAWrappedEncoding(t *testing.T) {
 	stream.accept(&InferEvent{Kind: InferEventText, Text: prose})
 	if shown < len(prose)-len(value) {
 		t.Errorf("%d of %d bytes of prose showed at once", shown, len(prose))
+	}
+}
+
+// The text a stream shows of these deltas.
+func testScrubStreamShown(check *ScrubLiveCheck, deltas []string) string {
+	var out strings.Builder
+	stream := &harnessScrubStream{check: check, receive: func(event *InferEvent) { out.WriteString(event.Text) }}
+	for _, delta := range deltas {
+		stream.accept(&InferEvent{Kind: InferEventText, Text: delta})
+	}
+	stream.accept(&InferEvent{Kind: InferEventEnd})
+	return out.String()
+}
+
+// text in deltas of size bytes.
+func testScrubDeltas(text string, size int) []string {
+	deltas := []string{}
+	for ; size < len(text); text = text[size:] {
+		deltas = append(deltas, text[:size])
+	}
+	return append(deltas, text)
+}
+
+// A stream shows no part of a value across two lines of an encoding also where a delta ends between a line's "\r" and its
+// "\n", where the value is one of ur's own tokens and no list applies, and where a short value has the check read shorter
+// lines than it would.
+func TestScrubStreamHoldsEveryWrappedEncoding(t *testing.T) {
+	listed, short := "orchard gate seven nine", "kq7-zt"
+	token := testScrubToken("ur_sk_", testScrubAlnum, 43, 90)
+	for name, test := range map[string]struct {
+		value string
+		// what stands before the value, and the form its encoding is printed in
+		before    string
+		width     int
+		lineBreak string
+		// how much of its encoding is a part of the value
+		partByteCount int
+	}{
+		"a listed value":           {value: listed, before: strings.Repeat("a", 28) + " ", width: 64, lineBreak: "\r\n    ", partByteCount: 8},
+		"a token":                  {value: token, before: strings.Repeat("a", 28) + " ", width: 64, lineBreak: "\r\n    ", partByteCount: 8},
+		"a token at the beginning": {value: token, width: 57, lineBreak: "\n", partByteCount: 8},
+		"a short listed value":     {value: short, before: "a b c ", width: 12, lineBreak: "\n", partByteCount: 6},
+	} {
+		var list *RedactionList
+		if test.value != token {
+			list = newTestRedactionList(t, nil, 76)
+			if _, err := list.Redact([]byte(test.value)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded := base64.StdEncoding.EncodeToString([]byte(test.before + test.value + " c d"))
+		first, last := (len(test.before)*8+5)/6, (len(test.before)+len(test.value))*8/6
+		text := "It says\n" + testScrubWrap(encoded, test.width, test.lineBreak) + "\nand no more."
+		if whole := check.RedactText(text, nil, nil, nil); strings.Count(whole, "[REDACTED:") != 1 {
+			t.Fatalf("%s: the whole text reads %q", name, whole)
+		}
+		for size := 1; size < len(text); size += 1 {
+			out := testScrubStreamShown(check, testScrubDeltas(text, size))
+			shown := strings.NewReplacer("\r", "", "\n", "", " ", "").Replace(out)
+			if part := testScrubPartOf(shown, encoded[first:last], test.partByteCount); part != "" || !strings.HasSuffix(out, "\nand no more.") {
+				t.Fatalf("%s in deltas of %d bytes shows %q of itself: %q", name, size, part, out)
+			}
+		}
+	}
+}
+
+// A line whose first word went ahead of the rest is as long as the two together: the stream holds it for the next.
+func TestScrubStreamCountsTheWordThatWentAhead(t *testing.T) {
+	check, err := NewScrubLiveCheck(nil, nil, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := testScrubToken("ur_sk_", testScrubAlnum, 43, 91)
+	ahead := "zxcvbnmqwert"
+	encoded := ahead + base64.StdEncoding.EncodeToString([]byte(" "+token+" c d"))
+	lines := strings.SplitAfter(testScrubWrap(encoded, 20, "\n"), "\n")
+	rest, _ := strings.CutPrefix(lines[0], ahead)
+	out := testScrubStreamShown(check, slices.Concat([]string{"It says\n" + ahead, rest}, lines[1:], []string{"\nand no more."}))
+	if part := testScrubPartOf(strings.ReplaceAll(out, "\n", ""), encoded[len(ahead)+2:len(ahead)+(1+len(token))*8/6], 8); part != "" {
+		t.Fatalf("it shows %q of the token: %q", part, out)
 	}
 }
 

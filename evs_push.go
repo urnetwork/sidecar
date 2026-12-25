@@ -63,6 +63,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -139,6 +140,8 @@ type evsPushAttempt struct {
 	beforeSeal func(*protocol.EvsPushRequest) error
 	// A confirmed file write's local check before each signed request, including a retry.
 	beforeSend func() error
+	// how often a guarded file write's request was handed to the store
+	sends atomic.Int64
 	// a git-mode push in parts: when it last took its seal lease, which renewLease takes again
 	leaseLock sync.Mutex
 	leaseAt   time.Time
@@ -343,7 +346,13 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 	}
 	attempt.built = built
 	if guard != nil {
-		attempt.beforeSend = func() error { return guard.beforeSend(built.Statement) }
+		attempt.beforeSend = func() error {
+			if err := guard.beforeSend(built.Statement); err != nil {
+				return err
+			}
+			attempt.sends.Add(1)
+			return nil
+		}
 	}
 	if len(built.Parts) == 0 {
 		attempt.staged = EvsEncodeStaged(allStaged)
@@ -545,6 +554,16 @@ func evsRefusalSettlesPush(err error, pushId Id) bool {
 		(refusal.Recorded || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE)
 }
 
+// Whether err says that nothing of the attempt landed or will: evs refused the one request it went out in, or its push id
+// for good. An earlier request with no answer may land after another one of the same push was refused.
+func (self *evsPushAttempt) refusedWhole(err error) bool {
+	if evsRefusalSettlesPush(err, self.pushId) {
+		return true
+	}
+	_, refused := EvsErrorOf(err)
+	return refused && self.sends.Load() == 1 && !evsPushMayHaveCommitted(err)
+}
+
 // Whether a push that failed with err may still have committed at the holder.
 func evsPushMayHaveCommitted(err error) bool {
 	if refusal, ok := EvsErrorOf(err); ok {
@@ -648,6 +667,7 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		reply, err := self.sendPush(ctx, attempt)
 		// the parts' blobs go once it is sent, whatever evs answered: a rebuild builds them again
 		attempt.built.Close()
+		guard.ended(attempt, err)
 		exact := sealed.Plan.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD) != 0
 		if exact && err == nil && (reply.GetVersion() == 0 || reply.GetVersion()-1 != sealed.Plan.BaseVersion) {
 			return pushId, nil, fmt.Errorf("%w: an exact-head commit did not land directly on its base", ErrEvsReplyInvalid)

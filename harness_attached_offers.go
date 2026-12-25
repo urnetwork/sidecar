@@ -182,15 +182,17 @@ func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths, redact: self.attachedRedact}, nil
 }
 
-// attachedVault.redact on this Sidecar. Nothing of text is left where the check cannot be made.
+// attachedVault.redact on this Sidecar. Where the check cannot be made nothing of text is left but the marker that says so,
+// since no words at all would read as a run that said nothing.
 func (self *Sidecar) attachedRedact(text string) string {
+	unavailable, _ := scrubUnavailable([]byte(text))
 	list, err := self.appliedRedactions()
 	if err != nil {
-		return ""
+		return string(unavailable)
 	}
 	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
 	if err != nil {
-		return ""
+		return string(unavailable)
 	}
 	return check.RedactText(text, nil, nil, nil)
 }
@@ -291,8 +293,10 @@ func (self *attachedVault) readOffers(ctx context.Context, hostId Id, info *EvsF
 		return nil
 	}
 	updated, err := parseAgentCardTime(file.Updated, "updated", false)
-	now := self.agents.clock.Now()
-	if err != nil || updated.After(now) || now.Sub(updated) >= settings.Attached.OfferExpiry {
+	// The writer's clock is not this device's, and one a little ahead had every session of its device gone after each
+	// write. A file from ahead is as old as it is far from now, so one a clock dates wrongly still greys and goes.
+	age := self.agents.clock.Now().Sub(updated).Abs()
+	if err != nil || age >= settings.Attached.OfferExpiry {
 		return nil
 	}
 	offers := []*attachedOffer{}
@@ -310,7 +314,7 @@ func (self *attachedVault) readOffers(ctx context.Context, hostId Id, info *EvsF
 			continue
 		}
 		offers = append(offers, &attachedOffer{hostId: hostId, agentId: read.Card.AgentId, device: file.Device, updated: updated,
-			stale: now.Sub(updated) >= settings.Attached.OfferStale, session: session})
+			stale: age >= settings.Attached.OfferStale, session: session})
 	}
 	return offers
 }

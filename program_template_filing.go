@@ -126,7 +126,9 @@ func (self *programTemplateFilings) pass(ctx context.Context, gate *ApprovalGate
 			case errors.Is(err, ErrProgramStandingNotCovered), errors.Is(err, ErrProgramStandingInvalid), errors.Is(err, ErrProgramNotFound), errors.Is(err, ErrProgramVersionConflict):
 				// what was approved is no longer what the program asks for, which waiting doesn't change
 			default:
-				self.device.log.V(1).Infof("[programs]an approved template is not scheduled yet: %s", err)
+				if log := self.device.log.V(1); log.Enabled() {
+					log.Infof("[programs]an approved template is not scheduled yet: %s", err)
+				}
 				waiting = true
 			}
 		}

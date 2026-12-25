@@ -390,6 +390,7 @@ func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 			return MarkServiceRead(ctx, run.runs, run.Id(), definition)
 		},
 		Authorize: run.Authorize,
+		Emit:      call.Emit,
 	}
 	if call.Attached() {
 		env.Ask = call.Ask
