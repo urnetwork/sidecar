@@ -479,7 +479,7 @@ func (self *Sidecar) repostPendingRemoves(ctx context.Context, read func() ([]*s
 // The retry interval of a pending remove.
 func (self *SidecarSettings) pendingRemoveRetryInterval() time.Duration {
 	if self.PendingRemoveRetryInterval <= 0 {
-		return 30 * time.Second
+		return DefaultSidecarSettings().PendingRemoveRetryInterval
 	}
 	return self.PendingRemoveRetryInterval
 }
@@ -487,7 +487,7 @@ func (self *SidecarSettings) pendingRemoveRetryInterval() time.Duration {
 // The time one removal of a replaced client has.
 func (self *SidecarSettings) replacedRemoveTimeout() time.Duration {
 	if self.ReplacedRemoveTimeout <= 0 {
-		return 10 * time.Second
+		return DefaultSidecarSettings().ReplacedRemoveTimeout
 	}
 	return self.ReplacedRemoveTimeout
 }
