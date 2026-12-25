@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/docopt/docopt-go"
@@ -91,6 +92,16 @@ type urSettings struct {
 	SpawnWaitTimeout time.Duration
 	// How often it dials again while it waits: 50 ms.
 	SpawnRetryInterval time.Duration
+	// How often a unit's daemon that waits for another one to end looks again: 1 s (daemon_once_free.go).
+	UnitWaitInterval time.Duration
+	// How long a unit's daemon that asked the running one to hand over waits before it asks again, for one spawned since:
+	// 20 min, past the keychain's auto-lock, which each question holds off as any request does.
+	HandOverAskInterval time.Duration
+	// How long an auto-spawned daemon asked to hand over was quiet before it ends: 5 s, so that the commands of one task,
+	// a script's or a person's, mostly find the same daemon.
+	HandOverQuietTimeout time.Duration
+	// How long ur uninstall-daemon --purge waits for the instance's daemon to end: 90 s, a unit's own time to stop one.
+	DaemonEndTimeout time.Duration
 	// How long a control call may take, a person's confirmation aside: SidecarLocalSettings.RequestTimeout's 30 s
 	// and a little more, so the daemon's own bound answers first, and so past an events call's wait, which the daemon
 	// caps at EventWaitTimeout's 25 s.
@@ -185,6 +196,10 @@ func defaultUrSettings() *urSettings {
 	return &urSettings{
 		SpawnWaitTimeout:         10 * time.Second,
 		SpawnRetryInterval:       50 * time.Millisecond,
+		UnitWaitInterval:         1 * time.Second,
+		HandOverAskInterval:      20 * time.Minute,
+		HandOverQuietTimeout:     5 * time.Second,
+		DaemonEndTimeout:         90 * time.Second,
 		CallTimeout:              35 * time.Second,
 		KeyStoreOperationTimeout: 4 * time.Second,
 		HostProbeTimeout:         10 * time.Second,
@@ -640,7 +655,56 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 		return err
 	}
 	defer client.Close()
-	return client.Call(callCtx, method, params, confirmed, result)
+	return self.callWaiting(ctx, callCtx, client, method, params, confirmed, result)
+}
+
+// Runs one call on client under callCtx's deadline, moved out by each wait for the network's log that the daemon tells of
+// (sidecar.DaemonLogWait), which the person reads on stderr: what is left of CallTimeout is the call's own work's. Ends
+// with ctx.
+func (self *urCli) callWaiting(ctx context.Context, callCtx context.Context, client *sidecar.DaemonClient, method string, params any,
+	confirmed bool, result any) error {
+	waitingCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	left := self.settings.CallTimeout
+	if deadline, ok := callCtx.Deadline(); ok {
+		left = time.Until(deadline)
+	}
+	var expired atomic.Bool
+	timer := time.AfterFunc(left, func() {
+		expired.Store(true)
+		cancel()
+	})
+	defer timer.Stop()
+	started := time.Now()
+	err := client.CallNotified(waitingCtx, method, params, confirmed, result, func(notified string, params json.RawMessage) {
+		wait := &sidecar.DaemonLogWait{}
+		if notified != sidecar.DaemonLogWaitMethod || json.Unmarshal(params, wait) != nil || wait.TimeoutMs <= 0 {
+			return
+		}
+		timeout := min(time.Duration(wait.TimeoutMs)*time.Millisecond, self.settings.CallTimeout)
+		if timer.Stop() {
+			left += timeout
+			timer.Reset(left - time.Since(started))
+		}
+		line := fmt.Sprintf("ur: waiting up to %d s for this device to read the network's log", int(timeout.Round(time.Second)/time.Second))
+		if wait.Reason != "" {
+			line += ": " + sidecar.HarnessSanitizeLine(wait.Reason)
+		}
+		fmt.Fprintln(self.stderr, line)
+	})
+	if errors.Is(err, context.Canceled) && expired.Load() && ctx.Err() == nil {
+		return context.DeadlineExceeded
+	}
+	return err
+}
+
+// err, a callDaemon's, with what the person does next where the daemon had not answered within CallTimeout: it finishes a
+// call its caller left, so what was asked for may stand all the same. Any other error, and one of a call ctx ended, is err.
+func (self *urCli) unansweredError(ctx context.Context, err error, next string) error {
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("the daemon had not answered after %s and may still do it: %s", self.settings.CallTimeout, next)
 }
 
 // callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one

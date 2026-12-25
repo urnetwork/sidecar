@@ -522,7 +522,7 @@ func (self *sshCommandCall) do(ctx context.Context) (*SshExecResult, error) {
 	}
 	if invokeErr != nil && core.log != nil {
 		// the run is told no more than that the enclave did not confirm it, or that it was refused
-		core.log.Infof("[ssh]enclave %s gave no result of a command, begun %t: %v", self.route.target.EnclaveId, begun.Load(), invokeErr)
+		core.log.Infof("[ssh]enclave %s gave no result of a command, begun %t: %v", self.route.target.EnclaveId, begun.Load(), sshEnclaveLogged(invokeErr))
 	}
 	if invokeErr != nil && !begun.Load() {
 		return nil, errSshCommandUnconfirmed

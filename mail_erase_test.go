@@ -821,6 +821,78 @@ func TestMailShredTrashErasesAfterRetentionAndGuardsASlowClock(t *testing.T) {
 	}
 }
 
+// One message holds back no other's erasure: a group message trashed in a member's mailbox, whose body is not here, and one
+// whose body is gone while its row stands are passed over, a month whose flags do not read is left, saying so, and what
+// can go of their months and the later ones goes. A segment cut short may have lost a message's way out of trash, so
+// nothing of its month goes.
+func TestMailShredTrashPassesOverWhatItCannotErase(t *testing.T) {
+	world := newMailEraseTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("Old trash", "Body gone", "Also old", "Kept")
+	groupId, unreadId := NewId(), NewId()
+	flags := func(month MailYearMonth, messageId Id) *MailFlagChange {
+		return &MailFlagChange{Month: month, MessageId: messageId, Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true}
+	}
+	writer := NewMailFlagWriter(world.eraseStore, NewMailHlc(world.clock), NewId(), DefaultMailStoreSettings())
+	// two months before the world's: one with a trashed group message alone, one whose segment is cut short
+	groupMonth, unreadMonth := MailYearMonth(202001), MailYearMonth(202002)
+	for _, change := range []*MailFlagChange{
+		flags(groupMonth, NewId()), flags(unreadMonth, unreadId),
+		flags(world.month, ids[0]), flags(world.month, ids[1]), flags(world.month, groupId), flags(world.month, ids[2]),
+	} {
+		if _, err := writer.Apply(ctx, []*MailFlagChange{change}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unreadPath := MailFlagPath(unreadMonth, 0)
+	whole := world.eraseStore.file(unreadPath).content
+	world.eraseStore.put(unreadPath, append(bytes.Clone(whole), whole[:len(whole)-1]...))
+	bodyPath := MailMessagePath(world.month, ids[1])
+	if err := world.eraseStore.Remove(ctx, bodyPath, world.eraseStore.file(bodyPath).version); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		// nothing of the body's history is left
+		world.eraseStore.vaultLock.Lock()
+		defer world.eraseStore.vaultLock.Unlock()
+		delete(world.eraseStore.versions, bodyPath)
+	}()
+	world.clock.now = world.clock.now.Add(31 * 24 * time.Hour)
+
+	shred, err := world.eraser().ShredTrash(ctx)
+	if !errors.Is(err, ErrMailSegmentInvalid) || shred == nil {
+		t.Fatalf("the shred: %+v, %v", shred, err)
+	}
+	if shred.Elsewhere != 2 || shred.Refused != 1 || shred.Waiting != 0 {
+		t.Errorf("%d elsewhere, %d refused, %d waiting", shred.Elsewhere, shred.Refused, shred.Waiting)
+	}
+	erased := []Id{}
+	for _, erasure := range shred.Erasures {
+		if erasure.State != MailErasureDone {
+			t.Errorf("an erasure %v", erasure.State)
+		}
+		erased = append(erased, erasure.MessageIds...)
+	}
+	want := []Id{ids[0], ids[2]}
+	slices.SortFunc(erased, mailIdCompare)
+	slices.SortFunc(want, mailIdCompare)
+	if !slices.Equal(erased, want) {
+		t.Errorf("%d erased, want the two whose bodies stand", len(erased))
+	}
+	for _, messageId := range want {
+		if versions := world.eraseStore.openableVersions(MailMessagePath(world.month, messageId)); len(versions) != 0 {
+			t.Errorf("%d versions of an erased body still open", len(versions))
+		}
+	}
+	if len(world.eraseStore.openableVersions(MailMessagePath(world.month, ids[3]))) == 0 {
+		t.Error("the kept message went")
+	}
+	// the cut segment holds its trash whole before the fault, and nothing of its month was judged by it
+	if again, err := world.eraser().ShredTrash(ctx); !errors.Is(err, ErrMailSegmentInvalid) || len(again.Erasures) != 0 {
+		t.Errorf("a second shred: %+v, %v", again, err)
+	}
+}
+
 // §11.13's bound at the floor: the ⌈bytes / floor⌉-th 00:00 UTC after the time to try again.
 func TestMailEraseFinishIsTheFloorsBound(t *testing.T) {
 	nextTry := time.Date(2026, time.November, 14, 9, 30, 0, 0, time.UTC)

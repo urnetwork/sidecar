@@ -319,8 +319,9 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 }
 
 // Runs renewer until ctx ends, and wakes it at each generation of the config the device takes: a signer certified for an
-// older one ends with it (DESIGN-DETAILS 12.2.7's renew row). A renewer that panics ends alone, logged: the daemon and
-// its other networks go on, and the signers it renewed last until their own end. follower is a SidecarConfigFollower.
+// older one ends with it (DESIGN-DETAILS 12.2.7's renew row). A renewal that panics is tried again as one that did not
+// land (BridgeShareSignerRenewer.RenewAll), and a renewer that panics outside one ends alone, logged: the daemon and its
+// other networks go on, and the signers it renewed last until their own end. follower is a SidecarConfigFollower.
 func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShareSignerRenewer, follower interface {
 	ConfigKeyTaken() <-chan struct{}
 }) {

@@ -1,5 +1,7 @@
 package sidecar
 
+// The signatures a client has verified and keeps (evs_verified_signatures.go).
+
 import (
 	"bytes"
 	"testing"

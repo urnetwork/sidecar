@@ -10,11 +10,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -110,6 +114,52 @@ func TestUrSocketListenAndDialForwardPrint(t *testing.T) {
 	daemon.lastParams(t, params)
 	if params.Listen != "15432" || params.Address != "db/primary" || params.Network != "" {
 		t.Errorf("params %+v", params)
+	}
+}
+
+// A call the daemon has not answered in time says that what it asks for may stand all the same, and what shows it and
+// ends it: a person who read a bare deadline took a forward on their LAN, or a share, for one that was never made.
+func TestUrSocketAndShareSayWhatAnUnansweredCallMayLeave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.bin")
+	if err := os.WriteFile(path, []byte("synthetic file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		method string
+		argv   []string
+		wants  []string
+	}{
+		{method: sidecar.DaemonMethodSocketListen, argv: []string{"ur", "socket", "listen", "db/primary", "5432"},
+			wants: []string{"ur socket shows whether it listens", "ur socket drain db/primary"}},
+		{method: sidecar.DaemonMethodSocketDial, argv: []string{"ur", "socket", "dial", "db/primary", "--listen=15432"},
+			wants: []string{"ur socket shows whether it forwards", "ur socket drain db/primary"}},
+		{method: sidecar.DaemonMethodShareAdd, argv: []string{"ur", "share", "add", path},
+			wants: []string{"ur share ls shows whether it is served", "ur share rm "}},
+		{method: sidecar.DaemonMethodShareRemove, argv: []string{"ur", "share", "rm", strings.Repeat("a", 26)},
+			wants: []string{"ur share ls shows whether its link still redeems"}},
+	} {
+		func() {
+			daemon := &testUrSocketDaemon{}
+			release := make(chan struct{})
+			// before the daemon's own end, which waits for the call
+			defer close(release)
+			cli, stdout, stderr := startTestUrSocketCli(t, daemon.method(c.method, func(params json.RawMessage) (any, error) {
+				<-release
+				return nil, errors.New("the call was given up")
+			}))
+			cli.settings.CallTimeout = 500 * time.Millisecond
+			if code := cli.main(context.Background(), c.argv); code != urExitFailed {
+				t.Errorf("%s: exit %d", c.method, code)
+			}
+			for _, want := range append([]string{"had not answered after 500ms and may still do it"}, c.wants...) {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("%s: stderr %q names no %q", c.method, stderr.String(), want)
+				}
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "#") {
+				t.Errorf("%s: a link was printed", c.method)
+			}
+		}()
 	}
 }
 

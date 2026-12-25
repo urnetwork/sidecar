@@ -178,6 +178,9 @@ type TeamDirectoryResult struct {
 	RepoId Id
 	// This call filed its RepoCreate; false when the state already held one, this device's or another's.
 	Filed bool
+	// This call's CreateRepo placed and activated the repo, or found it active; false for one left as it stood, another
+	// device's or a deleted one.
+	Active bool
 }
 
 // Files the team network's directory from this device, or finds the one that stands (see the file header). A
@@ -261,7 +264,7 @@ func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.Re
 	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: kind, ResumeRepoId: &repoId}); err != nil {
 		return &TeamDirectoryResult{RepoId: repoId, Filed: true}, fmt.Errorf("%s: the repo: %w", name, err)
 	}
-	return &TeamDirectoryResult{RepoId: repoId, Filed: true}, nil
+	return &TeamDirectoryResult{RepoId: repoId, Filed: true, Active: true}, nil
 }
 
 // The directory or team record that stands: resumed through CreateRepo where this device filed it, or finishes another's
@@ -280,6 +283,7 @@ func resumeTeamRepo(ctx context.Context, args *TeamDirectoryArgs, repo *protocol
 	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: repo.GetKind(), ResumeRepoId: &repoId}); err != nil {
 		return result, fmt.Errorf("%s: resuming the repo: %w", name, err)
 	}
+	result.Active = true
 	return result, nil
 }
 

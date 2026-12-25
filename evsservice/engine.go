@@ -872,19 +872,19 @@ func (self *EvsRequest) refuseDeleted() bool {
 		// a moving repo serves reads as before; a write route's own 5c answers its MOVING (§11.12's Migration)
 		return true
 	}
-	// arriving refuses every route but the migration's, which reads no guard of this row; moved answers MOVED naming
-	// the destination's mode
+	// arriving refuses every route but the migration's, which reads no guard of this row, and says where a whole move
+	// brings the repo; moved answers MOVED naming the destination's mode
 	self.RefuseRepo(repoStateRefusal(read.Object))
 	return false
 }
 
-// A repo/ state's refusal, MOVED's destination mode with it.
+// A repo/ state's refusal, with MOVED's destination mode and whether a whole move brings the repo.
 func (self *EvsRequest) RefuseRepo(refusal *EvsRepoRefusal) {
 	if refusal == nil {
 		self.Unavailable(nil)
 		return
 	}
-	self.Refuse(&protocol.EvsRefusalReply{Code: refusal.Code, MovedTo: refusal.MovedTo})
+	self.Refuse(&protocol.EvsRefusalReply{Code: refusal.Code, MovedTo: refusal.MovedTo, Arriving: refusal.Arriving})
 }
 
 // Notes ref ids for evs-7's line.
@@ -1118,6 +1118,8 @@ type evsMetrics struct {
 	// step 6's slot_foreign: a new slot another statement holds, or no statement, refused 409 SLOT_STALE
 	// (DESIGN-DETAILS 14.2.3), which no alarm follows since an honest retry meets one after a rollout
 	slotForeign sidecar.MetricsCounter
+	// a drop job's list file a read met failing its trailer or layout, which pages (§19.8's drop_index_corrupt)
+	dropIndexCorrupt sidecar.MetricsCounter
 }
 
 // Declares the series.
@@ -1129,6 +1131,8 @@ func newEvsMetrics(metrics sidecar.Metrics) *evsMetrics {
 		seconds:     metrics.Histogram("urnetwork_evs_request_seconds", "evs request time by route", nil, "route"),
 		alarms:      metrics.Counter("urnetwork_evs_alarms_total", "evs faults that alarm, by kind", "kind"),
 		slotForeign: metrics.Counter("urnetwork_evs_slot_foreign_total", "new slots step 6 found another statement's or no statement's"),
+
+		dropIndexCorrupt: newDropIndexCorrupt(metrics),
 	}
 }
 

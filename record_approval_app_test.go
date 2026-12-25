@@ -578,6 +578,7 @@ type testApproverVaultLog struct {
 	asks int
 }
 
+// Counts the ask.
 func (self *testApproverVaultLog) AskVault() bool {
 	self.asks += 1
 	return true

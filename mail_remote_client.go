@@ -500,7 +500,7 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		mayAsk:    mailSendMayAsk(binding, plan),
 	}
 	if err := binding.Gate.Authorize(ctx, action, args.Action.Decision); errors.Is(err, errMailSendStanding) {
-		return mailSendRefusedResult(plan), nil
+		return mailSendUnaskedResult(plan, MailSendInternetRefused), nil
 	} else if err != nil {
 		return nil, err
 	}

@@ -32,6 +32,10 @@ func TestFakeStripeYearlyCreditPaysTheMonthsThatFollow(t *testing.T) {
 		metadata["network_id"] != "net" || period[1] != start.AddDate(1, 0, 0).Unix() || first["amount_paid"] != int64(4000) {
 		t.Fatalf("the year's invoice: %d %s %v %v", subtotal, reason, metadata, period)
 	}
+	if paidAt := first["status_transitions"].(map[string]any)["paid_at"]; paidAt != start.Unix() ||
+		stripe.Subscription(subscriptionId)["billing_cycle_anchor"] != start.Unix() || stripe.Subscription(subscriptionId)["latest_invoice"] != firstInvoiceId {
+		t.Fatalf("the year begun at %d was paid at %v: %v", start.Unix(), paidAt, stripe.Subscription(subscriptionId))
+	}
 	item := stripe.Subscription(subscriptionId)["items"].(map[string]any)["data"].([]any)[0].(map[string]any)
 	if interval := item["price"].(map[string]any)["recurring"].(map[string]any)["interval"]; interval != "year" {
 		t.Fatalf("the year's price renews every %v", interval)
@@ -64,6 +68,22 @@ func TestFakeStripeYearlyCreditPaysTheMonthsThatFollow(t *testing.T) {
 	}
 	if balance, err := stripe.CustomerBalance(customerId); err != nil || balance != 1499-credit {
 		t.Fatalf("the customer's balance is %d, %v, want %d", balance, err, 1499-credit)
+	}
+	if after := stripe.Subscription(subscriptionId); after["billing_cycle_anchor"] != clock.Now().Unix() || after["latest_invoice"] != moved["id"] {
+		t.Fatalf("the months of the move are counted from %v, with the invoice %v", after["billing_cycle_anchor"], after["latest_invoice"])
+	}
+	// the balance changed by hand and back, each change listed with its metadata
+	for _, amount := range []string{"-250", "250"} {
+		if status, answer := testStripeCall(t, stripe, http.MethodPost, "/v1/customers/"+customerId+"/balance_transactions", url.Values{
+			"amount": {amount}, "currency": {"usd"}, "metadata[label]": {amount},
+		}, ""); status != http.StatusOK {
+			t.Fatalf("a balance transaction of %s: %d %v", amount, status, answer)
+		}
+	}
+	_, listed := testStripeCall(t, stripe, http.MethodGet, "/v1/customers/"+customerId+"/balance_transactions", nil, "")
+	if data, _ := listed["data"].([]any); len(data) != 2 || data[1].(map[string]any)["ending_balance"] != float64(1499-credit-250) ||
+		data[0].(map[string]any)["metadata"].(map[string]any)["label"] != "250" {
+		t.Fatalf("the balance transactions: %v", listed)
 	}
 
 	// the next month is paid in part by the balance, and the one after by the card alone

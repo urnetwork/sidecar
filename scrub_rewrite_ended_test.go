@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,6 +31,7 @@ type testShareIndexTap struct {
 	erases    []*sidecar.RecordStreamErase
 }
 
+// Stops the erasure before its push while stopped.
 func (self *testShareIndexTap) DepositRefs(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
 	self.stateLock.Lock()
 	stopped := self.stopped
@@ -40,6 +42,7 @@ func (self *testShareIndexTap) DepositRefs(ctx context.Context, repoId sidecar.I
 	return self.RecordStreams.DepositRefs(ctx, repoId)
 }
 
+// Names the keys again in the next ERASE, and counts those taken.
 func (self *testShareIndexTap) Erase(ctx context.Context, repoId sidecar.Id, erase *sidecar.RecordStreamErase) (*sidecar.RecordStreamCommit, error) {
 	named := *erase
 	self.stateLock.Lock()
@@ -55,6 +58,7 @@ func (self *testShareIndexTap) Erase(ctx context.Context, repoId sidecar.Id, era
 	return commit, err
 }
 
+// Has erasures stop before their push, or go on.
 func (self *testShareIndexTap) stop(stopped bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -270,6 +274,41 @@ func TestRedactionSaysWhatTheIndexHasNoRoomFor(t *testing.T) {
 	}
 	if count := len(taps[0].erases); count != 2 && count != 1 {
 		t.Fatalf("%d ERASEs", count)
+	}
+}
+
+// An erasure of another entry that the search index had no room for took nothing: it holds up no redaction, on the device
+// that asked for it as on any other, and the entry reads as before.
+func TestRedactionWaitsForNoRefusedErasure(t *testing.T) {
+	world, _, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	settings := sidecar.DefaultRecordEraserSettings()
+	settings.CutDocumentCount, settings.CutPartCount = 4, 2
+	for _, device := range devices {
+		device.record.SetEraserSettingsForTest(settings)
+	}
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	long := laptop.write(testEraseTurnsDraft(&runId, settings.CutDocumentCount*settings.CutPartCount+1))[0]
+	note := laptop.write(testRecordNote(nil, "the violet key"))[0]
+	if _, err := laptop.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{long.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); !errors.Is(err, sidecar.ErrRecordEraseTooLarge) {
+		t.Fatalf("an erasure the index has no room for: %v", err)
+	}
+	laptop.redact("violet key")
+	for range 6 {
+		laptop.attempt(1)
+		desktop.attempt(1)
+	}
+	if item := testEraseStored(world, laptop.sidecarId)[note.EntryId]; item == nil || item.body != nil {
+		t.Fatal("the old words still open")
+	}
+	if progress := laptop.progress(); !progress.Done {
+		t.Fatalf("the person reads %q: %+v", progress.Text(), progress)
+	}
+	if entry := laptop.shown(long.EntryId); entry.State != sidecar.RecordEntryLive || entry.Body == nil {
+		t.Fatalf("the entry of the refused erasure reads %s", entry.State)
 	}
 }
 

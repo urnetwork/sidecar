@@ -165,12 +165,14 @@ func (self *testRecordStreamsTap) setDown(down bool) {
 	self.down = down
 }
 
+// Whether repoId's pushes are refused.
 func (self *testRecordStreamsTap) refusesRepo(repoId sidecar.Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.refusedRepoIds[repoId]
 }
 
+// Has repoId's pushes refused, or taken again.
 func (self *testRecordStreamsTap) setRepoRefused(repoId sidecar.Id, refused bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -180,12 +182,14 @@ func (self *testRecordStreamsTap) setRepoRefused(repoId sidecar.Id, refused bool
 	self.refusedRepoIds[repoId] = refused
 }
 
+// Whether a listing gets no answer now.
 func (self *testRecordStreamsTap) isStalled() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.stalled
 }
 
+// Has listings go unanswered, or answered again.
 func (self *testRecordStreamsTap) setStalled(stalled bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

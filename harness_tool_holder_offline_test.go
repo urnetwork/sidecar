@@ -115,6 +115,23 @@ func TestHarnessHolderOfflineQuotesDeviceName(t *testing.T) {
 	}
 }
 
+// A repo that has yet to leave its old holder is said to be moving, and that holder, which is there and refuses this device,
+// is not said to be offline.
+func TestHarnessHolderOfflineSaysThatARepoStillMoves(t *testing.T) {
+	holderId := NewId()
+	for _, moving := range []bool{true, false} {
+		err := fmt.Errorf("evs: %w", &EvsHolderOfflineError{HolderId: holderId, Holder: "Kitchen Mac", Err: errors.New("no answer"), Moving: moving})
+		answer, ok := harnessHolderOfflineOf(err)
+		if !ok {
+			t.Fatal("no answer")
+		}
+		harnessHolderOfflineTestAnswer(t, answer, "Kitchen Mac", holderId, "")
+		if words := answer.Error(); strings.Contains(words, "is offline") == moving || strings.Contains(words, "still moving") != moving {
+			t.Errorf("moving %t reads as %q", moving, words)
+		}
+	}
+}
+
 // record_query of a log whose store's holder is away answers the holder-offline error naming the holder, not the
 // record's constant unavailable text.
 func TestHarnessRecordQueryHolderOfflineNamesHolder(t *testing.T) {

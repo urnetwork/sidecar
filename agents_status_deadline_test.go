@@ -2,6 +2,9 @@
 
 package sidecar
 
+// A run's deadline in its agent's status: the clock, how far the first pass is, and that a run without one says
+// nothing.
+
 import (
 	"errors"
 	"strings"

@@ -23,6 +23,7 @@ type testEnclaveIndexerKeys struct {
 	ran []*AdminCommand
 }
 
+// Records the command and answers a key, or that the sign-in is away.
 func (self *testEnclaveIndexerKeys) RunAdminCommand(ctx context.Context, command *AdminCommand) ([]byte, error) {
 	if self.away != nil {
 		return nil, self.away
@@ -42,6 +43,7 @@ type testEnclaveIndexerSource struct {
 	free      int64
 }
 
+// A broker's source on a Team, its sign-in scripted and its shapes the test's.
 func newTestEnclaveIndexerSource(t *testing.T) *testEnclaveIndexerSource {
 	t.Helper()
 	test := &testEnclaveIndexerSource{testEnclaveBrokerSource: newTestEnclaveBrokerSource(t), keys: &testEnclaveIndexerKeys{},

@@ -25,6 +25,8 @@ type DaemonMailStatus struct {
 	// The mail apps on other computers that connect without post-quantum protection, or were refused for their TLS
 	// (Daemon.MailApps, which the daemon sets).
 	MailApps []*MailAppConnection `json:"mail_apps,omitempty"`
+	// The receiver's MailClientReceiverStatus.OlderTlsSessionCount.
+	OlderTlsSessionCount uint64 `json:"older_tls_session_count,omitempty"`
 }
 
 // mail.status's sender part (MailClientSenderStatus): whether this device's sender runs, and why not where it does not.
@@ -47,6 +49,8 @@ func NewDaemonMailStatus(status *MailClientStatus) *DaemonMailStatus {
 		MailIndexerKnown: status.MailIndexerKnown,
 		Prompt:           status.Prompt,
 		IndexerNotice:    status.IndexerNotice,
+
+		OlderTlsSessionCount: status.Receiver.OlderTlsSessionCount,
 	}
 	if status.Network != nil {
 		reply.NetworkKnown = true

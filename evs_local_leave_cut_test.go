@@ -2,6 +2,10 @@
 
 package sidecar
 
+// The branches a device whose store left brings onto its island where the import is cut: by a full disk, a stop, a
+// power failure, a missing git-lfs object or a file the person wrote there. A push stays on the way, or is left over,
+// and never counts as come when it did not.
+
 import (
 	"bytes"
 	"context"
@@ -25,6 +29,7 @@ type evsTestLeftPush struct {
 	tip      EvsGitOid
 }
 
+// That push, queued before the store left, its tip in the clone.
 func newEvsTestLeftPush(t *testing.T, files map[string]string, own *evsTestPublisher) *evsTestLeftPush {
 	t.Helper()
 	publisher := newEvsTestPublisher(t)
@@ -297,6 +302,7 @@ type evsTestWaitingMounts struct {
 	*EvsMounts
 }
 
+// Every branch waits.
 func (self *evsTestWaitingMounts) carryGit(ctx context.Context, islandRepoId Id, records []*evsQueueRecord) error {
 	return errEvsQueuePending
 }
@@ -585,7 +591,7 @@ func TestEvsReplayLeavesNoHalfWrittenPack(t *testing.T) {
 	}
 	evsTestGit(t, filepath.Dir(bareDir), "init", "-q", "--bare", bareDir)
 	mount.BareDir = bareDir
-	store, err := newEvsLocalReplayStore(t.Context(), mount, 1<<20)
+	store, err := newEvsLocalReplayStore(t.Context(), mount, 1024*1024)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -717,6 +723,52 @@ func TestEvsMountHasGitSyncWhatItWrites(t *testing.T) {
 		if objects == 0 || refs == 0 {
 			t.Errorf("in a mount of %s build git synced %d objects and %d refs", build, objects, refs)
 		}
+	}
+}
+
+// A git that a stop cut off as it wrote a mount's settings leaves its lock of them behind. The next start still writes
+// them, and so does the next Add of a repo whose first one never came to its mount.
+func TestEvsMountSettingsOutliveACutOffGit(t *testing.T) {
+	receiver := newEvsTestReceiver(t, newEvsTestPublisher(t))
+	cut := func(bareDir string) {
+		for _, name := range []string{"config.lock", "HEAD.lock"} {
+			if err := os.WriteFile(filepath.Join(bareDir, name), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	synced := func(name string, bareDir string) {
+		if got := strings.TrimSpace(evsTestGit(t, bareDir, "config", "--get", "core.fsync")); got != "objects,reference" {
+			t.Errorf("%s: git syncs %q", name, got)
+		}
+	}
+	mount := receiver.mount
+	evsTestGit(t, mount.BareDir, "config", "--unset", "core.fsync")
+	cut(mount.BareDir)
+	if err := mount.sync.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	synced("a start", mount.BareDir)
+
+	for _, at := range []string{"git init", "git config"} {
+		repoId := evsTestId("a repo whose first mount was cut off at " + at)
+		unmounted, err := receiver.mounts.localRepo(repoId, &evsMountRecord{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(unmounted.BareDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if at == "git config" {
+			evsTestGit(t, unmounted.BareDir, "init", "-q", "--bare")
+		}
+		cut(unmounted.BareDir)
+		added, err := receiver.mounts.Add(t.Context(), repoId, &EvsMountArgs{})
+		if err != nil {
+			t.Errorf("after a stop at %s the mount is not added: %v", at, err)
+			continue
+		}
+		synced("an Add after a stop at "+at, added.BareDir)
 	}
 }
 

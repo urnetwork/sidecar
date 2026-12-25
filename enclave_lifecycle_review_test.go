@@ -215,18 +215,22 @@ func TestEnclaveLifecycleRemovesAnEnclaveThatNeverRan(t *testing.T) {
 	}
 }
 
-// §11.11: a removal cut off once the machine was deleted is asked for again. A deleted incarnation can be removed, and
-// neither stopped nor started.
+// §11.11: a removal cut off while the seller deletes the machine, or once it is deleted, is asked for again. Such an
+// incarnation can be removed, and neither stopped nor started.
 func TestEnclaveDeletedIncarnationCanStillBeRemoved(t *testing.T) {
-	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
-	world.facts.View.State, world.facts.Revoked = protocol.EnclaveState_ENCLAVE_STATE_DELETED, true
-	card, err := world.keeper.Card(t.Context(), world.enclaveId)
-	if err != nil || !card.CanRemove || card.CanStop || card.CanStart || card.Running {
-		t.Fatalf("a deleted incarnation's card: %+v, %v", card, err)
-	}
-	indexer := newTestKeeperWorld(t, true, EnclaveProviderCathedral)
-	indexer.facts.View.State, indexer.facts.Administrator = protocol.EnclaveState_ENCLAVE_STATE_DELETED, false
-	if card, err := indexer.keeper.Card(t.Context(), indexer.enclaveId); err != nil || card.CanRemove {
-		t.Errorf("the indexer's, to a member who is no administrator: %+v, %v", card, err)
+	for _, state := range []protocol.EnclaveState{
+		protocol.EnclaveState_ENCLAVE_STATE_DELETING, protocol.EnclaveState_ENCLAVE_STATE_DELETED,
+	} {
+		world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+		world.facts.View.State, world.facts.Revoked = state, true
+		card, err := world.keeper.Card(t.Context(), world.enclaveId)
+		if err != nil || !card.CanRemove || card.CanStop || card.CanStart || card.Running {
+			t.Errorf("the card of an incarnation at %s: %+v, %v", state, card, err)
+		}
+		indexer := newTestKeeperWorld(t, true, EnclaveProviderCathedral)
+		indexer.facts.View.State, indexer.facts.Administrator = state, false
+		if card, err := indexer.keeper.Card(t.Context(), indexer.enclaveId); err != nil || card.CanRemove {
+			t.Errorf("the indexer's at %s, to a member who is no administrator: %+v, %v", state, card, err)
+		}
 	}
 }
