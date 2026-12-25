@@ -1,4 +1,4 @@
-# metadata_list.yml v103; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v104; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -444,6 +444,8 @@
 # v102, updated 2026-12-25 for mail that an Owner or Admin turned off for the whole network (owner decisions 1166 and
 # 1257). mx-3 gains mail_network_off: which network, by whom and when, until an Owner or Admin turns mail on again.
 # v103, updated 2026-12-25 for the same burned labels (owner decision 1301), whose code is written: dns-1 says so.
+# v104, updated 2026-12-25 for an auth key's name (owner decision 1330). api-11 holds it sealed: we learn that a key has
+# one, and not what it says. Written, and in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -590,7 +592,7 @@ api-10:
   owner: §8.10
 api-11:
   service: api (issuer auth.bringyour.com)
-  store: network_auth_key, network_oauth_client, account_api_key (scopes, expiry, creator), auth_code (api_key_id), admin_token_use, oauth_authorization_code (ur_client_id, charge_grant_seal); Redis {dpop_<client_id>} (proof jti), {oauthdev_<device_code_sha256>} and {oauthuser_<user_code>} (device authorizations); Redis {oauth_end_<network_id>_<user_id>}, and the same with _<sha256 of the client id>, the second an application's access ended; Redis enrollment attempt histories; api's service log
+  store: network_auth_key (its name sealed_name, sealed by a device under a key of the config repo; §7.7), network_oauth_client, account_api_key (scopes, expiry, creator), auth_code (api_key_id), admin_token_use, oauth_authorization_code (ur_client_id, charge_grant_seal); Redis {dpop_<client_id>} (proof jti), {oauthdev_<device_code_sha256>} and {oauthuser_<user_code>} (device authorizations); Redis {oauth_end_<network_id>_<user_id>}, and the same with _<sha256 of the client id>, the second an application's access ended; Redis enrollment attempt histories; api's service log
   sees: auth keys (hashed secret, creator, tags, expiry, uses, ephemeral, pre-approved); network OAuth clients (hashed secret, scopes, creating member); API-key scopes, expiry and creator; token exchanges (client, subject client, sidecar, member, audience, scope such as repo:<id>:rw, projection version, act, the DPoP key); DPoP proofs' jti and key thumbprints; admin tokens (member, scopes, command digest, 1 h) and their uses (jti, member, command digest, result, time); edge logins for members, accounts and invited audiences (member or visitor user, network, network name and signing-in client, published origin, time, nonce); an authorization code's signing-in client, and for an accept-charge consent its charge grant sealed under a key derived from the code, until the code's redemption; device authorizations in progress (device code's SHA-256, user code, the ur-cli request with its DPoP key thumbprint and command digest, poll times, and once approved the user, network and sign-in time; 10 min, taken once); enrollment attempts per auth key and per caller address hash, for 10 minutes (§7.8's limits; keyed by the key's id and the address's peppered hash, no address held); a Community network's exchanges carry projection version 0 and no evs or gkm audience outside its downgrade's grace (§7.8; owner decision 816)
   why: authenticate and scope access (§7.8); proof of possession (§7.4); evs and gkm capabilities (owner decision 2); members-audience logins (owner decision 42)
   ttl: credentials until revoked or expired (auth keys at most 90 d, API keys 365 d, legacy API keys until revoked); auth codes die with their api_key_id; a code's seal until its redemption or expiry; tokens never stored; {dpop_} jti keys 120 s; {oauth_end_} marks 75 minutes; admin_token_use rows 1 h after the token's exp; exchanges and edge logins only in api's 7-day service log (ops-1); enrollment attempt histories 10 min
