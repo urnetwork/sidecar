@@ -346,12 +346,13 @@ func TestMcpFloorHoldsAServicesAnswer(t *testing.T) {
 	}
 }
 
-// A network with a Harness, whose threads the test's own opening stands for.
-type testMcpFloorThreadNetwork struct {
-	*fakeMcpToolNetwork
+// The network as the daemon hands it to a hook, *sidecar.Sidecar there: it has a Harness, whose threads the test's own
+// opening stands for, and answers no policy. The tools' view of it, which does, is the daemon's.
+type testMcpHookThreadNetwork struct {
+	*fakeMcpNetwork
 }
 
-func (self *testMcpFloorThreadNetwork) Harness() (*sidecar.Harness, error) {
+func (self *testMcpHookThreadNetwork) Harness() (*sidecar.Harness, error) {
 	return nil, sidecar.ErrHarnessThreadsUnavailable
 }
 
@@ -359,8 +360,12 @@ func (self *testMcpFloorThreadNetwork) Harness() (*sidecar.Harness, error) {
 // floor only to a harness that holds the gateway's handle, and never reads them for another.
 func TestMcpFloorHoldsASessionsOpenThreads(t *testing.T) {
 	env := newTestToolEnv(t)
-	network := &testMcpFloorThreadNetwork{fakeMcpToolNetwork: env.tools}
-	env.daemon.hostNetwork(env.networkId, network)
+	network := &testMcpHookThreadNetwork{fakeMcpNetwork: env.tools.fakeMcpNetwork}
+	for _, given := range []any{network, &sidecar.Sidecar{}} {
+		if _, ok := given.(McpToolNetwork); ok {
+			t.Fatalf("a hook's %T answers the policy itself", given)
+		}
+	}
 	const threads = "1 open thread here: renew the certificate"
 	readCount, taintCount := 0, 0
 	during := func() {}
