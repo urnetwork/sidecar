@@ -20634,8 +20634,8 @@ webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security c
   registration            no attestation, KeyRegister.attestation empty: one that carries any is labelled refused
   per use                 the signature is RSASSA-PKCS1-v1_5 with SHA-256 over authenticatorData ||
                           SHA-256(clientDataJSON), as WebAuthn has RS256; no other padding or hash is taken
-  asked for               second, after webauthn-es256, so a computer that makes both keeps the P-256 one (the check
-                          is built, ur's asking for it on Windows is not, 2026-12-24)
+  asked for               second, after webauthn-es256, so a computer that makes both keeps the P-256 one (built,
+                          not tried on a real Windows yet, 2026-12-24)
 ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUserPresence: the iOS app, and
                           the macOS ur bundle through purego (D-CORE-12); the iOS app's key is also made
                           with kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, under one name for each
