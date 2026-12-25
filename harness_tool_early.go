@@ -40,12 +40,22 @@ func (self *harnessEarlyRead) settle(cut bool) {
 	}
 }
 
-// Settles every read of one response before any is waited for: a read may wait for its turn at the crossing behind
-// another that waits here for the response.
+// Settles every read of one response before any is waited for: a read may wait behind another that waits here for the
+// response.
 func settleEarlyReads(reads []*harnessEarlyRead, cut bool) {
 	for _, read := range reads {
 		read.settle(cut)
 	}
+}
+
+// Whether the response stands. One that was cut is an error, and one still coming is neither.
+func (self *harnessEarlyRead) stands() (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.cut {
+		return false, fmt.Errorf("%w: its response was cut", ErrConnectionPrivateContainer)
+	}
+	return self.settled, nil
 }
 
 // Waits until the response stands, for a read that must ask its person first. A cut response discards the read, so
@@ -69,12 +79,8 @@ func (self *harnessEarlyRead) awaitResponse(ctx context.Context, call *HarnessCa
 			return err
 		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.cut {
-		return fmt.Errorf("%w: its response was cut", ErrConnectionPrivateContainer)
-	}
-	return nil
+	_, err := self.stands()
+	return err
 }
 
 // Advance in response order, even when several calls' argument chunks interleave.
