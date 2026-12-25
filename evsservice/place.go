@@ -475,8 +475,32 @@ func mergeArrivalDesignated(view sidecar.GkmAuthView, sidecarId sidecar.Id, sour
 		slices.ContainsFunc(hosted.HostedStorageSources(), func(source sidecar.ConfigIndexer) bool { return source.SidecarId == sidecarId })
 }
 
+// What a network's newest state says of the stores that were given over to this one (sidecar.ConfigState).
+type evsHostedMergeView interface {
+	HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool)
+}
+
+// Whether what came under migrationId from the log sourceGenesis begins may open here, by this network's state: only
+// while the entry stands that gives that very store over in this very move (owner decision 1347). Until then the store
+// at home takes writes, and two would. Once the entry's designation ended, what was left there is never merged.
+func mergeArrivalGivenOver(view sidecar.GkmAuthView, sourceGenesis []byte, migrationId sidecar.Id) bool {
+	merged, ok := view.(evsHostedMergeView)
+	if !ok || len(sourceGenesis) != sha256.Size || migrationId == (sidecar.Id{}) {
+		return false
+	}
+	entry, given := merged.HostedStoreMergeOf([sha256.Size]byte(sourceGenesis))
+	return given && entry.EndedAt == 0 && entry.MigrationId == migrationId
+}
+
 // Holds a merge arrival's placement to mergeArrivalDesignated; false once it has answered the refusal.
 func (self *EvsEngine) placeMergeArrival(request *EvsRequest, migration evsMigrationPlacement) bool {
+	return self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) bool {
+		return mergeArrivalDesignated(view, request.SidecarId, migration.sourceGenesis, migration.id)
+	})
+}
+
+// Whether the network's newest state says of a merge arrival what stated asks; false once it has answered the refusal.
+func (self *EvsEngine) mergeArrivalStated(request *EvsRequest, stated func(view sidecar.GkmAuthView) bool) bool {
 	if self.deps.GateViews == nil {
 		request.Unavailable(nil)
 		return false
@@ -486,7 +510,7 @@ func (self *EvsEngine) placeMergeArrival(request *EvsRequest, migration evsMigra
 		request.Unavailable(nil)
 		return false
 	}
-	if !mergeArrivalDesignated(view, request.SidecarId, migration.sourceGenesis, migration.id) {
+	if !stated(view) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
 		return false
 	}
