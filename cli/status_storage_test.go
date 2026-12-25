@@ -19,6 +19,8 @@ func TestUrStatusStorageLine(t *testing.T) {
 		"storage:    network on indexer, full, 12 changes waiting": {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true, Full: true, Queued: 12},
 		"storage:    network on indexer":                           {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true},
 		"storage:    network on indexer, offline":                  {Mode: "network", Holder: "indexer", HolderId: &indexerId},
+		"storage:    network on desk":                              {Mode: "network", Holder: "desk", HolderId: &indexerId, HolderUnasked: true},
+		"storage:    island on a device not known yet":             {Mode: "island"},
 		"storage:    island on this device\n            notes: its branches are coming over from the storage that left this device, and its other changes wait for them": {
 			Mode: "island", HolderThis: true, MovingRepo: "notes", MovingWait: sidecar.StorageMovingNow,
 		},
