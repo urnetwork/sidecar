@@ -9,9 +9,10 @@
 //	         outside address (I-8); ConfirmForward takes the code within CodeLifetime and CodeAttemptMaxCount tries and
 //	         writes the mailbox's signed forward entry, MailForward{address, burners, verified_time_ms}. An address
 //	         under <root> is refused, so forwards never go back into URnetwork's own zones
-//	waits    a code whose send waits on a person's approval, or failed, is kept in the sealed store until it is sent:
-//	         the approval is of that very message, so SetForward asked again after it sends the code approved. The
-//	         gate's refusal drops it, and the next SetForward asks with another
+//	waits    a code whose send waits on a person's approval, or failed before the approval was spent, is kept in the
+//	         sealed store until it is sent: the approval is of that very message, so SetForward asked again after it
+//	         sends the code approved. The gate's refusal drops it, and so does an approval spent on a send that never
+//	         went, both of which the gate would answer from its record, and the next SetForward asks with another
 //	stream   the original is read into a blob and the forward is written into one, one budget a forward, the
 //	         rebuilt header alone held in memory and the body read on at offsets through BURNER's rules, and the
 //	         outbox queues from that blob, so no copy of the message is held whole (R-EVS-14, owner decision 815)
@@ -231,8 +232,9 @@ func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs
 		Action:  args.Action,
 	})
 	if err != nil {
-		if mailSendGateRefused(err) {
-			// the refusal is of this very message: asked with it again, the gate would answer from its record
+		if mailSendGateRefused(err) || errors.Is(err, ErrSidecarEffectNotDone) || errors.Is(err, errMailSendNamesNone) {
+			// refused, or its approval spent on nothing: asked with this very message again, the gate would answer from
+			// its record
 			err = errors.Join(err, self.store.Remove(mailForwardUnsentFileName))
 		}
 		return nil, err
@@ -241,6 +243,10 @@ func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs
 	now := self.clock.Now()
 	answer := &MailForwardPending{Address: address, Burners: labels, ExpiresAt: now.Add(settings.CodeLifetime), Send: send}
 	if !send.replayed && !slices.ContainsFunc(send.Recipients, func(recipient *MailSendRecipient) bool { return recipient.Outcome == MailSendQueued }) {
+		// the gate has the use down as done, so this message is never sent again
+		if err := self.store.Remove(mailForwardUnsentFileName); err != nil {
+			return nil, err
+		}
 		return answer, nil
 	}
 	pending := &mailForwardPending{

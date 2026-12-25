@@ -887,11 +887,15 @@ func (self *MailClient) priorSend(ctx context.Context, plan *mailSendPlan, conte
 	return content.replayedSend(queued.SendId, queued.EffectKey)
 }
 
+// The gate holds a use of a draft as done and no record names what it sent, so the same draft asked again meets this for
+// good.
+var errMailSendNamesNone = errors.New("the recorded outcome names no send")
+
 // The result known on replay. A submission queued by an older version kept its client's Message-ID, and an old outcome
 // may omit send_id. A draft needs its committed id for GetSendResult.
 func (self *mailSendContent) replayedSend(sendId Id, effectKey []byte) (*MailSendResult, error) {
 	if sendId == (Id{}) && self.draft != nil {
-		return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
+		return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, errMailSendNamesNone)
 	}
 	return &MailSendResult{SendId: sendId, EffectKey: effectKey, replayed: true}, nil
 }

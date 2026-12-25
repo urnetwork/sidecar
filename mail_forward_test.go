@@ -180,6 +180,7 @@ func TestMailForwardSendsTheCodeAPersonApproved(t *testing.T) {
 	}{
 		{refusal: errors.New("the api is away"), kept: true},
 		{refusal: ErrApprovalDenied},
+		{refusal: ErrSidecarEffectNotDone},
 	} {
 		refuse(test.refusal)
 		if _, err := set(); !errors.Is(err, test.refusal) {
@@ -189,6 +190,53 @@ func TestMailForwardSendsTheCodeAPersonApproved(t *testing.T) {
 			t.Fatalf("after %q the code is kept %t: %v", test.refusal, found, err)
 		}
 	}
+}
+
+// An approval spent on a send no outbox took is spent: the gate answers that message from its record from then on, so the
+// next SetForward asks with another code, which goes. One whose device ended before it dropped the code learns so once.
+func TestMailForwardDrawsAnotherCodeAfterASendThatNeverWent(t *testing.T) {
+	world, _, _, label := newTestMailBurnerReplyWorld(t)
+	ctx := t.Context()
+	set := func() (*MailForwardPending, error) {
+		return world.client.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: []string{label}})
+	}
+	kept := &mailForwardUnsent{}
+	fail := func() {
+		testMailSendBindOutbox(world, newTestMailOutboxSigner(world.device), func(ctx context.Context) (*AbuseStatus, error) {
+			if found, err := world.client.readForwardFile(mailForwardUnsentFileName, kept); err != nil || !found {
+				t.Errorf("the code was not kept before its send: %v", err)
+			}
+			return nil, errors.New("the api is away")
+		})
+		failed, err := set()
+		if err != nil || len(failed.Send.Recipients) != 1 || failed.Send.Recipients[0].Outcome != MailSendFailed {
+			t.Fatalf("a code no outbox took: %+v, %v", failed, err)
+		}
+		if pending, err := world.client.forwardPending(); err != nil || pending != nil {
+			t.Fatalf("a code never sent is pending: %+v, %v", pending, err)
+		}
+		testMailSendBindOutbox(world, newTestMailOutboxSigner(world.device), testMailOutboxStanding(AbuseStandingStandard, true))
+	}
+	confirm := func() {
+		sent, err := set()
+		if err != nil {
+			t.Fatalf("the next code: %v", err)
+		}
+		if _, err := world.client.ConfirmForward(ctx, testMailForwardCode(t, world, sent)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail()
+	confirm()
+
+	fail()
+	if err := world.client.putForwardFile(mailForwardUnsentFileName, kept); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(); !errors.Is(err, ErrMailSendUncertain) {
+		t.Fatalf("the message the gate has down as done: %v", err)
+	}
+	confirm()
 }
 
 // Past CodeAttemptMaxCount wrong tries the code is spent, the right one refused with it.
