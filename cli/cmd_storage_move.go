@@ -1,11 +1,14 @@
-// The move of a network's storage from its own devices to URnetwork, which a Team needs (owner decision 1322), as
-// ur storage migrate and ur storage status show it. The settings and the list of devices move first and cost nothing, the
-// person then pays, and the files follow by themselves. The daemon does the work and goes on with it when ur ends.
+// The move of a network's storage from its own devices to URnetwork, which a Team needs and a paid plan may make (owner
+// decision 1322), as ur storage migrate and ur storage status show it. The settings and the list of devices move first and
+// cost nothing, for a Team the person then pays, and the files follow by themselves. The daemon does the work and goes on
+// with it when ur ends.
 //
-//	offer      no other move waits: what a Team needs, then y/N. Until the yes nothing is sent
+//	offer      no other move waits: what moves, and which devices get full access with it, then y/N. Until the yes
+//	           nothing is sent
 //	account    the settings move, about a minute
 //	unpaid     the files stay on this computer until the Team is paid, and where that is done
-//	the files  the wizard's own progress, or what the move waits for
+//	the files  the wizard's own progress, or what the move waits for; a session or a removed device that it waits for is
+//	           asked about
 //
 // On a device that doesn't do the moving it says which one does and when that was last heard from, and, once it counts as
 // lost, asks whether the move goes on without it (owner decision 1292).
@@ -22,36 +25,23 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// storage.migrations' log_step, "" once the files move.
-const (
-	urStorageMoveOffer   = "offer"
-	urStorageMoveAccount = "account"
-	urStorageMoveUnpaid  = "unpaid"
-)
-
-// storage.migrations' waits_for. The person has to do something about the first two.
-const (
-	urStorageMoveWaitsCredit     = "credit"
-	urStorageMoveWaitsRoom       = "room"
-	urStorageMoveWaitsConnection = "connection"
-	urStorageMoveWaitsServer     = "server"
-	urStorageMoveWaitsDevice     = "device"
-	urStorageMoveWaitsUnmetered  = "unmetered"
-)
-
 // A daemon's answer to a method it doesn't have.
 const urDaemonRpcMethodNotFound = -32601
 
 const (
-	urStorageMoveWhy          = "A Team keeps its settings, mail, sessions and files with URnetwork, encrypted so that only your devices can read them."
+	urStorageMoveEncrypted    = "Your mail, sessions and files are encrypted so that only your devices can read them."
+	urStorageMoveWhy          = "A Team's settings, mail, sessions and files are kept with URnetwork. " + urStorageMoveEncrypted
 	urStorageMoveAccountWords = "Your settings and your list of devices are moving to URnetwork. It takes about a minute."
 	urStorageMoveRunsWords    = "Keep this computer on and online until it's done: the files move only while ur runs on it."
 	urStorageMoveStartWords   = "To have ur start with this computer: ur install-daemon."
+	urStorageMoveInAppWords   = "Keep URnetwork open on this computer until it's done. If it closes, it goes on when you open it again."
+	urStorageMoveStaysWords   = "What hasn't moved yet stays on this computer and works as before."
 )
 
-// Whether a migration waits or runs. An offer nobody agreed to is neither.
+// Whether a migration waits or runs. A move to URnetwork that failed goes on from its record, so it waits too.
 func urStorageMigrationOpen(migration *sidecar.DaemonStorageMigration) bool {
-	return !urStorageMigrationEnded(migration) && migration.LogStep != urStorageMoveOffer
+	return !urStorageMigrationEnded(migration) ||
+		migration.State == string(sidecar.SidecarMigrationFailed) && (migration.Stage != "" || urStorageMoveElsewhere(migration))
 }
 
 // Whether another device does this move to URnetwork, of which only the sizes are known here.
@@ -59,10 +49,30 @@ func urStorageMoveElsewhere(migration *sidecar.DaemonStorageMigration) bool {
 	return migration.Holder != nil && migration.Reason == string(sidecar.SidecarMigrationUpgrade) && len(migration.Repos) == 0
 }
 
-// Whether the move goes no further before the person does something: pays, adds credit or frees up space.
+// Whether the move goes no further for now: the person pays, adds credit or frees up space, another admin approves, or
+// their first device is done.
 func urStorageMoveRests(migration *sidecar.DaemonStorageMigration) bool {
-	return !urStorageMigrationEnded(migration) && (migration.LogStep == urStorageMoveUnpaid ||
-		migration.WaitsFor == urStorageMoveWaitsCredit || migration.WaitsFor == urStorageMoveWaitsRoom)
+	if migration.State != string(sidecar.SidecarMigrationRunning) {
+		return false
+	}
+	switch sidecar.StorageMoveWait(migration.WaitsFor) {
+	case sidecar.StorageMoveWaitCredit, sidecar.StorageMoveWaitRoom, sidecar.StorageMoveWaitPayment, sidecar.StorageMoveWaitApproval:
+		return true
+	case sidecar.StorageMoveWaitNone:
+		return migration.LogStep == sidecar.StorageMoveUnpaid || migration.Stage == string(sidecar.StorageMoveStageWait)
+	}
+	return false
+}
+
+// What a move on this device asks the person, "" for nothing: the same text is the same question.
+func urStorageMoveQuestion(migration *sidecar.DaemonStorageMigration) string {
+	switch sidecar.StorageMoveWait(migration.WaitsFor) {
+	case sidecar.StorageMoveWaitSession, sidecar.StorageMoveWaitRemovedDevice:
+		if migration.State == string(sidecar.SidecarMigrationRunning) && !urStorageMoveElsewhere(migration) {
+			return urStorageMoveWaitsText(migration)
+		}
+	}
+	return ""
 }
 
 // The device that does the moving, as a sentence names it.
@@ -76,13 +86,21 @@ func urStorageMoveDevice(migration *sidecar.DaemonStorageMigration) string {
 	return "another device"
 }
 
-// What a move waits for, "" for nothing.
+// What a move waits for, or the step it is at where that isn't its files; "" for neither.
 func urStorageMoveWaitsText(migration *sidecar.DaemonStorageMigration) string {
 	device := urStorageMoveDevice(migration)
-	switch migration.WaitsFor {
-	case "":
+	switch sidecar.StorageMoveWait(migration.WaitsFor) {
+	case sidecar.StorageMoveWaitNone:
+		switch sidecar.StorageMoveStage(migration.Stage) {
+		case sidecar.StorageMoveStageWait:
+			return "What's on this computer follows once your first device's storage has moved."
+		case sidecar.StorageMoveStageSwitch:
+			return "This computer is changing over, which takes about a minute. You can read everything. What you write now is saved here and sent afterwards."
+		case sidecar.StorageMoveStageTogether:
+			return "Bringing your sessions, agents and mail together."
+		}
 		return ""
-	case urStorageMoveWaitsCredit:
+	case sidecar.StorageMoveWaitCredit:
 		credit := "credit"
 		if 0 < migration.NeedNanoUsd {
 			// never less than what is missing
@@ -90,66 +108,177 @@ func urStorageMoveWaitsText(migration *sidecar.DaemonStorageMigration) string {
 			credit = urComputeEstimateUsd((migration.NeedNanoUsd + cent - 1) / cent * cent)
 		}
 		return fmt.Sprintf("Your credit doesn't cover the storage yet. Add %s with ur compute buy, and the move goes on.", credit)
-	case urStorageMoveWaitsRoom:
+	case sidecar.StorageMoveWaitPayment:
+		return "Your plan isn't paid. What hasn't moved yet stays where it is and goes on working. The move goes on once you've paid."
+	case sidecar.StorageMoveWaitApproval:
+		return "The move waits for another admin to approve it."
+	case sidecar.StorageMoveWaitRoom:
 		return fmt.Sprintf("Free up some space on %s, and the move goes on: its disk is almost full.", device)
-	case urStorageMoveWaitsConnection:
+	case sidecar.StorageMoveWaitConnection:
 		return fmt.Sprintf("The move goes on when %s is online again.", device)
-	case urStorageMoveWaitsServer:
+	case sidecar.StorageMoveWaitServer:
 		return "URnetwork doesn't answer right now. The move tries again by itself."
-	case urStorageMoveWaitsDevice:
+	case sidecar.StorageMoveWaitDevice:
 		return fmt.Sprintf("The move waits for %s. Turn it on and start URnetwork there.", device)
-	case urStorageMoveWaitsUnmetered:
+	case sidecar.StorageMoveWaitUnmetered:
 		return fmt.Sprintf("The move waits until %s has Wi-Fi, so that its mobile data isn't used.", device)
+	case sidecar.StorageMoveWaitSession:
+		if 1 < migration.WaitsForCount {
+			return fmt.Sprintf("This computer changes over once these sessions are paused or finished: %s and %d more.", urLastingName(migration.WaitsForName), migration.WaitsForCount-1)
+		}
+		return fmt.Sprintf("This computer changes over once this session is paused or finished: %s.", urLastingName(migration.WaitsForName))
+	case sidecar.StorageMoveWaitRemovedDevice:
+		return fmt.Sprintf("You removed %s on this computer, but it's still in your network's list.", urStorageMoveNamed(migration.WaitsForName))
 	}
 	return "The move waits and goes on by itself."
 }
 
-// How a move to URnetwork stands, nil for one that hasn't begun or has ended and for every other migration.
+// A device of the move by the name our servers or its own record have for it.
+func urStorageMoveNamed(name string) string {
+	if name = urLastingName(name); name != "" {
+		return name
+	}
+	return "another device"
+}
+
+// How a move to URnetwork stands, nil for one that has ended and for every other migration.
 func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
-	if !urStorageMigrationOpen(migration) || migration.Reason != string(sidecar.SidecarMigrationUpgrade) && migration.WaitsFor == "" {
+	elsewhere, device := urStorageMoveElsewhere(migration), urStorageMoveDevice(migration)
+	if !urStorageMigrationOpen(migration) || !elsewhere && migration.Stage == "" {
 		return nil
 	}
-	elsewhere, device := urStorageMoveElsewhere(migration), urStorageMoveDevice(migration)
 	lines := []string{}
+	pay := fmt.Sprintf("Pay for it in the URnetwork app or at %s. Then the files follow by themselves.", urAdminTeamPageUrl)
 	switch {
-	case migration.LogStep == urStorageMoveAccount:
-		lines = append(lines, urStorageMoveAccountWords)
-	case migration.LogStep == urStorageMoveUnpaid:
-		lines = append(lines, fmt.Sprintf("Your settings and your list of devices are with URnetwork now. Your mail, sessions and files stay on %s until you've paid for the Team. Everything works as before.", device),
-			fmt.Sprintf("Pay for it in the URnetwork app or at %s. Then the files follow by themselves.", urAdminTeamPageUrl))
+	case migration.LogStep == sidecar.StorageMoveUnpaid:
+		lines = append(lines, fmt.Sprintf("Your settings and your list of devices are with URnetwork now. Your mail, sessions and files stay on %s until you've paid for the Team. Everything works as before.", device), pay)
+	case migration.State == string(sidecar.SidecarMigrationFailed) && elsewhere:
+		lines = append(lines, fmt.Sprintf("The move stopped on %s. Open URnetwork there to go on.", device))
+	case migration.State == string(sidecar.SidecarMigrationFailed):
+		lines = append(lines, "The move stopped: "+urLastingName(migration.Error), urStorageMoveStaysWords+" ur storage migrate tries again.")
 	default:
 		lines = append(lines, urStorageProgressLine(migration))
-		if elsewhere && migration.WaitsFor == "" {
+		switch {
+		case migration.WaitsFor == string(sidecar.StorageMoveWaitPayment):
+			lines = append(lines, pay)
+		case elsewhere && migration.State == string(sidecar.SidecarMigrationPaused):
+			lines = append(lines, fmt.Sprintf("Resume it on %s.", device))
+		case elsewhere && migration.WaitsFor == "":
 			lines = append(lines, fmt.Sprintf("%s does the moving. Keep URnetwork running there.", device))
 		}
 	}
 	if elsewhere && migration.HeardAtMs != 0 {
 		lines = append(lines, "Last heard from it: "+urLastingTime(migration.HeardAtMs))
 	}
+	if trash := urStorageMoveTrashLine(migration); trash != "" {
+		lines = append(lines, trash)
+	}
+	return append(lines, urStorageMoveDeviceLines(migration)...)
+}
+
+// What the person would lose from this device's trash as it changes over, "" for nothing.
+func urStorageMoveTrashLine(migration *sidecar.DaemonStorageMigration) string {
+	if len(migration.TrashNames) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("These are still in the trash on this computer and can't be restored once it has changed over: %s. Restore now what you want to keep.", urStorageMoveNames(migration.TrashNames))
+}
+
+func urStorageMoveNames(names []string) string {
+	clean := []string{}
+	for _, name := range names {
+		clean = append(clean, urLastingName(name))
+	}
+	return strings.Join(clean, ", ")
+}
+
+// Each device that brings a storage in, where there is more than one.
+func urStorageMoveDeviceLines(migration *sidecar.DaemonStorageMigration) []string {
+	if len(migration.Devices) < 2 {
+		return nil
+	}
+	lines := []string{"Your devices:"}
+	for _, device := range migration.Devices {
+		name, stands := urStorageMoveNamed(device.Name), ""
+		if device.This {
+			name = "this computer"
+		}
+		switch device.State {
+		case sidecar.StorageMoveDeviceMoving:
+			stands = fmt.Sprintf("%s of %s", urStorageSizeText(device.MovedByteCount), urStorageSizeText(device.ByteCount))
+		case sidecar.StorageMoveDeviceMoved:
+			stands = "moved"
+		case sidecar.StorageMoveDevicePaused:
+			stands = "paused"
+		case sidecar.StorageMoveDeviceFailed:
+			stands = "stopped"
+		case sidecar.StorageMoveDeviceWaiting:
+			stands = "starts once you've paid"
+			if device.WaitsFor == sidecar.StorageMoveWaitDevice {
+				stands = "starts when URnetwork is open there"
+			} else if device.This && migration.Stage == string(sidecar.StorageMoveStageWait) {
+				stands = "follows the first device"
+			}
+		default:
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("  %s: %s", name, stands))
+	}
 	return lines
 }
 
 // Why this device can't move the storage, from storage.look_for_team's blocked.
-func urStorageMoveBlockedText(blocked string, name string) string {
-	device := urLastingName(name)
+func urStorageMoveBlockedText(reply *sidecar.DaemonStorageLookForTeamReply, paid bool) string {
+	device := urLastingName(reply.BlockedName)
 	if device == "" {
 		device = "the device that holds it"
 	}
-	switch blocked {
-	case "device":
-		return fmt.Sprintf("Only %s can move yours. Open URnetwork there and choose Team, or run ur storage migrate there.", device)
-	case "owner":
+	switch reply.Blocked {
+	case sidecar.StorageMoveBlockedDevice:
+		choose := "choose Team"
+		if paid {
+			choose = "choose \"Move to URnetwork\" under Storage"
+		}
+		return fmt.Sprintf("Only %s can move it. Open URnetwork there and %s, or run ur storage migrate there.", device, choose)
+	case sidecar.StorageMoveBlockedOwner:
 		return "Only an Owner of this network can move its storage."
-	case "update":
+	case sidecar.StorageMoveBlockedUpdate:
 		return fmt.Sprintf("Update URnetwork on %s first.", device)
-	case "busy":
+	case sidecar.StorageMoveBlockedLetIn:
+		return fmt.Sprintf("Let %s into your network first, or remove it.", device)
+	case sidecar.StorageMoveBlockedRepoAdmin:
+		return fmt.Sprintf("First %s has to allow this computer to move some of your files.", device)
+	case sidecar.StorageMoveBlockedRoom:
+		room := "some space"
+		if 0 < reply.NeedByteCount {
+			room = urStorageSizeText(reply.NeedByteCount)
+		}
+		return fmt.Sprintf("Free up %s on this computer first. The move needs the space for a short time.", room)
+	case sidecar.StorageMoveBlockedBusy:
 		return "Another move isn't finished yet. Finish it first."
-	case urStorageMoveWaitsConnection:
+	case sidecar.StorageMoveBlockedConnection:
 		return "This computer is offline. Try again when it's online."
-	case urStorageMoveWaitsServer:
+	case sidecar.StorageMoveBlockedServer:
 		return "URnetwork doesn't answer right now. Try again later."
 	}
-	return "URnetwork can't take yours over. Nothing is lost, and it stays where it is."
+	return "URnetwork can't take this storage over. Nothing is lost, and it stays where it is."
+}
+
+// Whether the network has a paid plan, so that its files follow the settings without a payment. Without an answer it
+// hasn't, and the person reads that they pay first.
+func (self *urStorageWizard) paid(ctx context.Context) bool {
+	if self.plans == nil {
+		self.plans = &sidecar.ComputeTiers{}
+		if err := callUrCompute(ctx, self.cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{Network: self.network}, false, self.plans); err != nil {
+			self.plans = &sidecar.ComputeTiers{}
+		}
+	}
+	return self.plans.NetworkPlan != "" && self.plans.NetworkPlan != "community"
+}
+
+// Whether the walk ends here for now (urStorageMoveRests). The files of a paid plan start by themselves.
+func (self *urStorageWizard) rests(ctx context.Context, migration *sidecar.DaemonStorageMigration) bool {
+	return urStorageMoveRests(migration) && (migration.LogStep != sidecar.StorageMoveUnpaid || !self.paid(ctx))
 }
 
 // Looks whether the network's storage can move to URnetwork for a Team, and offers it.
@@ -168,42 +297,88 @@ func (self *urStorageWizard) lookForTeam(ctx context.Context) error {
 	case reply.Refusal != nil:
 		return urStorageRefusalError(reply.Refusal)
 	case reply.Blocked != "":
-		self.cli.printf("no migration waits\n%s %s\n", urStorageMoveWhy, urStorageMoveBlockedText(reply.Blocked, reply.BlockedName))
+		text, paid := "", self.paid(ctx)
+		if !paid {
+			text = urStorageMoveWhy + " "
+		}
+		self.cli.printf("no migration waits\n%s%s\n", text, urStorageMoveBlockedText(reply, paid))
 		return nil
 	case reply.Migration == nil:
 		self.cli.printf("no migration waits\n")
 		return nil
 	}
-	_, err = self.walk(ctx, reply.Migration)
+	migration, err := self.offerMove(ctx, reply)
+	if err != nil || migration == nil {
+		return err
+	}
+	_, err = self.walk(ctx, migration)
 	return err
 }
 
-// The offer, then the person's yes, which starts the move.
-func (self *urStorageWizard) offerMove(ctx context.Context, migration *sidecar.DaemonStorageMigration) (*sidecar.DaemonStorageMigration, error) {
-	size := urStorageSizeText(migration.ByteCount)
-	lines := []string{
-		"For a Team, your storage moves to URnetwork first.",
-		fmt.Sprintf("%s Yours are on this computer now (%s).", urStorageMoveWhy, size),
-		"  Your settings and your list of devices move now. It takes about a minute.",
+// Has the daemon ask whether a plan that was just paid lets the files go. It asks by itself too, only later.
+func (self *urStorageWizard) lookAgain(ctx context.Context) {
+	self.cli.callDaemon(ctx, sidecar.DaemonMethodStorageLookForTeam, &sidecar.DaemonStorageMigrationsParams{Network: self.network}, false, &sidecar.DaemonStorageLookForTeamReply{})
+}
+
+// The offer, then the person's yes, which starts the move; nil for a no.
+func (self *urStorageWizard) offerMove(ctx context.Context, reply *sidecar.DaemonStorageLookForTeamReply) (*sidecar.DaemonStorageMigration, error) {
+	migration, paid := reply.Migration, self.paid(ctx)
+	title, why, follow := "For a Team, your storage moves to URnetwork first.", urStorageMoveWhy, "follow after you've paid."
+	if paid {
+		title, why, follow = "Your storage can move to URnetwork.", urStorageMoveEncrypted, "follow right after."
 	}
-	follow := "  Your mail, sessions and files follow after you've paid."
 	if 0 < migration.EstimateMs {
 		follow += fmt.Sprintf(" It takes about %s, and you can use everything meanwhile.", (time.Duration(migration.EstimateMs) * time.Millisecond).Round(time.Second))
 	} else {
 		follow += " You can use everything meanwhile."
 	}
-	lines = append(lines, follow, "  "+urStorageMoveRunsWords)
-	if !urStartsWithComputer(self.cli) {
-		lines = append(lines, "  "+urStorageMoveStartWords)
+	lines := []string{
+		title,
+		fmt.Sprintf("%s They're on this computer now (%s).", why, urStorageSizeText(migration.ByteCount)),
+		"  Your settings and your list of devices move now. It usually takes about a minute. URnetwork can read the list, but not your settings' names or texts.",
+		"  Your mail, sessions and files " + follow,
+	}
+	for _, line := range urStorageMoveRunsLines(self.cli, migration) {
+		lines = append(lines, "  "+line)
+	}
+	if 0 < migration.IncludedByteCount {
+		lines = append(lines, fmt.Sprintf("  %s of storage with URnetwork is included in your plan.", urStorageSizeText(migration.IncludedByteCount)))
 	}
 	if 0 < migration.MonthNanoUsd {
-		cost := "about " + urComputeEstimateUsd(migration.MonthNanoUsd)
+		what, cost := "Storage with URnetwork", "about "+urComputeEstimateUsd(migration.MonthNanoUsd)
+		if 0 < migration.IncludedByteCount {
+			what = "What's above that"
+		}
 		if migration.MonthNanoUsd < urComputeNanoUsdPerUsd/100 {
 			cost = "less than $0.01"
 		}
-		lines = append(lines, fmt.Sprintf("  Storage with URnetwork is paid from your credit: %s a month for %s.", cost, size))
+		lines = append(lines, fmt.Sprintf("  %s is paid from your credit: %s a month.", what, cost))
 	}
-	lines = append(lines, "  It can't be moved back to your own devices yet.", "You pay nothing before your settings have arrived.")
+	lines = append(lines, "  When your plan ends, what you've stored stays readable, but new mail and files need credit.")
+	for _, device := range migration.Devices {
+		if name := urStorageMoveNamed(device.Name); !device.This && device.State == sidecar.StorageMoveDeviceWaiting {
+			lines = append(lines, fmt.Sprintf("  What's on %s follows as soon as URnetwork is open there. Until then, everything on it goes on working as before. What was deleted on %s in the last 7 days can't be restored after that.", name, name))
+		}
+	}
+	// the yes gives exactly these devices full access
+	for _, device := range migration.Devices {
+		if !device.LetIn {
+			continue
+		}
+		line := fmt.Sprintf("  %s gets full access: it can then read all your mail, sessions and files. To take that back, you remove the device.", urStorageMoveNamed(device.Name))
+		if 0 < device.PairedMillis {
+			line += " Paired on " + urLastingTime(device.PairedMillis) + "."
+		}
+		lines = append(lines, line)
+	}
+	if reply.NeedsSecond {
+		lines = append(lines, "  Another admin has to approve it too.")
+	}
+	last := "Nothing goes to URnetwork until you say yes."
+	if !paid {
+		last = "Nothing goes to URnetwork until you say yes, and you pay nothing before your settings have arrived. If you stop there, they stay with URnetwork, and your mail, sessions and files stay on this computer."
+	}
+	lines = append(lines, "  It can't be moved back to your own devices yet.", last)
 	self.cli.printf("%s\n", strings.Join(lines, "\n"))
 
 	confirmed, err := confirmOnTty(self.cli, "Move and continue?")
@@ -224,12 +399,47 @@ func (self *urStorageWizard) printMove(migration *sidecar.DaemonStorageMigration
 	for _, line := range urStorageMoveLines(migration) {
 		self.cli.printf("%s\n", line)
 	}
-	if migration.LogStep == urStorageMoveUnpaid && !urStorageMoveElsewhere(migration) {
-		self.cli.printf("%s\n", urStorageMoveRunsWords)
-		if !urStartsWithComputer(self.cli) {
-			self.cli.printf("%s\n", urStorageMoveStartWords)
-		}
+	if migration.WaitsFor == "" && !urStorageMoveElsewhere(migration) {
+		// the daemon may end meanwhile
+		self.cli.printf("%s\n", strings.Join(urStorageMoveRunsLines(self.cli, migration), "\n"))
 	}
+}
+
+// What has to stay on until the files have moved.
+func urStorageMoveRunsLines(cli *urCli, migration *sidecar.DaemonStorageMigration) []string {
+	switch {
+	case migration.InApp:
+		return []string{urStorageMoveInAppWords}
+	case urStartsWithComputer(cli):
+		return []string{urStorageMoveRunsWords}
+	}
+	return []string{urStorageMoveRunsWords, urStorageMoveStartWords}
+}
+
+// Asks what a move waits to hear from the person; nil where they gave no answer, and the move goes on waiting.
+func (self *urStorageWizard) answerMove(ctx context.Context, migration *sidecar.DaemonStorageMigration) (*sidecar.DaemonStorageMigration, error) {
+	self.cli.printf("%s\n", urStorageMoveWaitsText(migration))
+	id := migration.MigrationId.String()
+	if migration.WaitsFor == string(sidecar.StorageMoveWaitSession) {
+		confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Pause %s now?", urLastingName(migration.WaitsForName)))
+		if err != nil {
+			return nil, err
+		}
+		if !confirmed {
+			self.cli.printf("nothing paused; the move goes on once it has finished\n")
+			return nil, nil
+		}
+		return self.act(ctx, sidecar.DaemonMethodStoragePauseSession, &sidecar.DaemonStorageMigrationParams{Network: self.network, Migration: id})
+	}
+	index, err := chooseOnTty(self.cli, "Should it leave your network too?", []string{"Remove it", "Keep it in the network"})
+	if err != nil {
+		return nil, err
+	}
+	if index < 0 {
+		self.cli.printf("stopped; the move waits for an answer\n")
+		return nil, nil
+	}
+	return self.act(ctx, sidecar.DaemonMethodStorageAnswerRemoved, &sidecar.DaemonStorageAnswerRemovedParams{Network: self.network, Migration: id, Remove: index == 0})
 }
 
 // Another device's move: how it stands and, once that device counts as lost, whether it goes on without it.
@@ -256,12 +466,14 @@ func (self *urStorageWizard) moveElsewhere(ctx context.Context, migration *sidec
 		self.cli.printf("nothing changed; the move waits for %s\n", device)
 		return nil
 	}
-	answered, err := self.act(ctx, sidecar.DaemonMethodStorageGoOnWithout, &sidecar.DaemonStorageMigrationParams{Network: self.network, Migration: migration.MigrationId.String()})
+	answered, err := self.send(ctx, sidecar.DaemonMethodStorageGoOnWithout, &sidecar.DaemonStorageMigrationParams{Network: self.network, Migration: migration.MigrationId.String()})
 	if err != nil {
 		return err
 	}
 	self.cli.printf("the move goes on without %s\n", device)
-	self.printMove(answered)
+	if answered != nil {
+		self.printMove(answered)
+	}
 	return nil
 }
 

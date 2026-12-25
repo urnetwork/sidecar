@@ -279,14 +279,21 @@ ur storage restore --start-new    starts new storage instead
 - Only empty storage takes an export. This computer may read and write 72 hours after the restore. Once it is let in, the
   words, entered again, end every other device's access.
 
-## ur storage migrate, to URnetwork for a Team (owner decision 1322)
+## ur storage migrate, to URnetwork (owner decision 1322)
 
-- Where no other migration waits, `ur storage migrate` says what a Team needs and what the move takes, and asks. Until the
-  yes nothing is sent. Where this device can't move the storage it names the device that can, or what stands in the way.
-- The settings and the list of devices move first and cost nothing. Then the command ends: the files stay on this computer
-  until the Team is paid, in the app or on ur.io, and follow by themselves while `ur` runs.
-- `ur storage migrate` and `ur storage status` say how far it is and what it waits for: the payment, credit, room, a
-  connection, our servers, or the device that does the moving, with when it was last heard from.
+- Where no other migration waits, `ur storage migrate` says what moves and what it costs, and asks. A Team needs the move;
+  with a paid plan the person may make it. Until the yes nothing is sent. The offer names each device that follows and each
+  that gets full access with the yes. Where this device can't move the storage it names the device that can, or what
+  stands in the way.
+- The settings and the list of devices move first and cost nothing. For a Team the command ends there: the files stay on
+  this computer until it is paid, in the app or on ur.io, and follow by themselves while `ur` runs. With a paid plan they
+  follow at once.
+- `ur storage migrate` and `ur storage status` say how far it is and what it waits for: the payment, credit, room, another
+  admin, a connection, our servers, the person's first device, or the device that does the moving, with when it was last
+  heard from. With several devices each has its line.
+- A session that still runs, or a device that was removed here and still stands in the network's list, holds the move up:
+  `ur storage migrate` asks whether to pause the one, and whether to remove the other. Without an answer the move waits.
+- A move that failed goes on from where it stopped after a yes.
 - On another device, once the one that moves counts as lost, `ur storage migrate` says what would be gone without it and
   asks whether to go on (owner decision 1292). A no leaves everything as it is.
 
