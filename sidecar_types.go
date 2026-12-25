@@ -955,6 +955,9 @@ type SidecarStatus struct {
 	WitnessedAt time.Time
 	// The open UNVERIFIED auth pins (§6.4), as AuthPin bytes. Empty: none.
 	Unverified [][]byte
+	// core asserts a secure floor past this release's own secure_version (§6.4): api's unsigned word, which refuses no
+	// peer at this release or newer and asks the person to update.
+	SecureUpdateDue bool
 	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass (DnsWatch).
 	ZoneWatchDegraded bool
 	// "CT watch degraded": D-TLS-8's CT watch could not read a source, the rows or verified config at its last pass.

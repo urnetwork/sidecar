@@ -144,6 +144,8 @@ type urNetworkStatus struct {
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
 	// What keeps this device's record entries back: steps, logs, times and why, nothing secret. Absent while they go.
 	RecordHolds []sidecar.RecordHold `json:"record_holds,omitempty"`
+	// api asks for a newer release than this one, for security (§6.4's raised floor).
+	SecureUpdateDue bool `json:"secure_update_due,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -317,6 +319,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			IndexShare:  status.IndexShare,
 			RecordHolds: status.RecordHolds,
 		}
+		networkStatus.SecureUpdateDue = status.SecureUpdateDue
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}
