@@ -13,11 +13,13 @@
 //	         since, its evs with 401: such a call, one on a repo's keys too, says that the repo is still moving, and not that
 //	         it does not exist, nor that this device's token or right is refused
 //	reads    a call on a repo or a key group that the hosted store does not hold yet, 404, arriving, or moved there since an
-//	         earlier move down, goes to the old holder with no token on it, over evs/store as before the switch. The holder judges it by its own log and answers
-//	         what it still holds, and takes a write until the repo's cut. A repo that answers MOVED there is asked of the
-//	         hosted store again. While the holder is away such a call says so (EVS_HOLDER_OFFLINE), and not that the repo
-//	         does not exist. The hosted store's word comes first in every call, that of a repo the holder answered for last
-//	         too: a holder that came back from an older copy of its store still takes writes to a repo that left it
+//	         earlier move down, goes to the old holder with no token on it, over evs/store as before the switch. The holder
+//	         judges it by its own log and answers what it still holds, and takes a write until the repo's cut. A repo that
+//	         answers MOVED there is asked of the hosted store again, whose processes each keep for some seconds an answer that
+//	         it is not there or is arriving: a repo of the log is said to be still moving until they say otherwise. While the
+//	         holder is away such a call says so (EVS_HOLDER_OFFLINE), and not that the repo does not exist. The hosted store's
+//	         word comes first in every call, that of a repo the holder answered for last too: a holder that came back from an
+//	         older copy of its store still takes writes to a repo that left it
 //	keys     a key group's call goes where its repo is, which the hosted evs says before each one until it serves the repo:
 //	         gkm's own answers do not tell. The hosted gkm refuses a group whose repo is not there as it refuses one of no
 //	         right (403), answers an arriving repo from the keys that came so far, and the holder's gkm names no move
@@ -528,12 +530,15 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		left.Body.Close()
 		follow.setBehind(store, key, false)
 		switch {
-		case refused == nil:
-			return self.hosted.RoundTrip(request)
 		case left.StatusCode == http.StatusConflict:
 			// the repo moved after the hosted store had said that it is not there
-			refused.Body.Close()
-			return self.askHostedAgain(request)
+			if refused != nil {
+				refused.Body.Close()
+			}
+			closeRequestBody(request)
+			return self.askHostedMoved(sidecar, store, repoId, planned, request)
+		case refused == nil:
+			return self.hosted.RoundTrip(request)
 		}
 		return refused, nil
 	}
@@ -543,6 +548,34 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	closeRequestBody(request)
 	follow.setBehind(store, key, true)
 	return left, nil
+}
+
+// Sends the hosted store a call on a repo that has moved there, as its old holder says. An answer that the repo is not there,
+// or is arriving, is an earlier one that a process of that store still keeps, or is of what the repo lacks.
+func (self *storageFollowTransport) askHostedMoved(sidecar *Sidecar, store StorageStoreRef, repoId Id, planned bool, request *http.Request) (*http.Response, error) {
+	response, err := self.askHostedAgain(request)
+	if err != nil {
+		return nil, err
+	}
+	absent, err := self.absent(response, planned)
+	if err != nil {
+		response.Body.Close()
+		return nil, err
+	}
+	if !absent || !sidecar.logNamesRepo(repoId) {
+		return response, nil
+	}
+	served, err := self.serves(sidecar, request.Context(), repoId)
+	if err != nil && storageFollowedAnswered(err) {
+		// evs does not say, as to a device that only deposits in the repo: its answer to the call itself holds
+		return response, nil
+	}
+	response.Body.Close()
+	if err == nil && served {
+		sidecar.storageFollow().setLanded(store, repoId)
+		return self.askHostedAgain(request)
+	}
+	return nil, sidecar.stillMoving(store)
 }
 
 // Sends the hosted store a call that it has answered once, with its body from the start.

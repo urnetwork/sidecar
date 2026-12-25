@@ -495,6 +495,47 @@ func TestStorageFollowAnswersACallThatARepoMovedUnder(t *testing.T) {
 	}
 }
 
+// Each process of the hosted store keeps for some seconds its answer that a repo is not there, or is arriving, and one still
+// gives it after the repo moved, as the repo's holder says: the call says that the repo is moving, at first as after a read at
+// that holder, and is the hosted store's as soon as it serves the repo. What a repo lacks that came meanwhile is not there.
+func TestStorageFollowSaysThatARepoStillMovesUntilTheHostedStoreSaysThatItCame(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	for _, code := range []protocol.EvsRefusalCode{protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING} {
+		for _, readBefore := range []bool{false, true} {
+			world := newStorageFollowTestWorld(t)
+			path := "/evs/v1/repos/" + evsUrlId(world.named(t, newTestConfigNet(t)))
+			world.hosted.set(path, code)
+			if readBefore {
+				world.left.set(path, served)
+				if _, answer, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || answer != "left" {
+					t.Fatalf("a repo that has not moved: %q, %v", answer, err)
+				}
+			}
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+			var offline *EvsHolderOfflineError
+			if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); !errors.As(err, &offline) || !offline.Moving {
+				t.Fatalf("a repo that moved, the hosted store at its earlier %s, read before %t: %d, %v", code, readBefore, status, err)
+			}
+			world.hosted.set(path, served)
+			if _, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written"); err != nil || answer != "hosted" {
+				t.Fatalf("once the hosted store says that it holds the repo: %q, %v", answer, err)
+			}
+		}
+	}
+
+	world := newStorageFollowTestWorld(t)
+	path := "/evs/v1/repos/" + evsUrlId(world.named(t, newTestConfigNet(t)))
+	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	asked := 0
+	world.client.Transport.(*storageFollowTransport).serves = func(*Sidecar, context.Context, Id) (bool, error) {
+		asked += 1
+		return 1 < asked, nil
+	}
+	if status, _, err := world.call(t, http.MethodGet, path+"/refs/0/snapshot", ""); err != nil || status != http.StatusNotFound || asked != 2 {
+		t.Fatalf("a snapshot that a repo lacks which came under the call: %d, %v, after %d asks", status, err, asked)
+	}
+}
+
 // A holder at its cap or with no room left refuses a write to a repo that it holds: that is the call's answer, and not that
 // the repo is not there.
 func TestStorageFollowSaysThatItsHolderIsFull(t *testing.T) {
