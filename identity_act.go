@@ -386,6 +386,12 @@ func (self *Sidecar) statementTime() time.Time {
 	return self.clock.Now()
 }
 
+// Whether statementTime is the sequencer's time by now: before api's first answer it is what this device's clock shows,
+// which may be ahead or behind by any time.
+func (self *Sidecar) statementClockRead() bool {
+	return self.sidecarApi == nil || self.sidecarApi.clockRead()
+}
+
 // The clock of a network's key client, its MLS engine and its reader key's upkeep: this device's waits, and the time
 // its statements are dated by. A key delivery dated by a clock ten minutes fast stands at gkm, which takes one delivery
 // for a recipient, and the recipient judges none before its time has come (§10.9): a device admitted beside that one
