@@ -114,6 +114,19 @@ type mailForwardPending struct {
 	Attempts   int    `json:"attempts"`
 }
 
+// Whether code is the one pending, and whether the hash kept of it reads: neither for none pending.
+func (self *mailForwardPending) takes(code string) (taken bool, readable bool) {
+	if self == nil {
+		return false, false
+	}
+	salt, saltErr := hex.DecodeString(self.Salt)
+	want, wantErr := hex.DecodeString(self.CodeSha256)
+	if saltErr != nil || wantErr != nil {
+		return false, false
+	}
+	return subtle.ConstantTimeCompare(mailForwardCodeSha256(salt, code), want) == 1, true
+}
+
 // A code drawn and not sent yet, as this device keeps it: the digits, since the send still to come carries them.
 type mailForwardUnsent struct {
 	Address string   `json:"address"`
@@ -260,12 +273,15 @@ func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs
 		return nil, err
 	}
 	if err := self.store.Remove(mailForwardUnsentFileName); err != nil {
-		return nil, err
+		// the code went and is pending, which forwardCode reads
+		self.log.Warningf("[mail]a forwarding code's unsent file was not removed: %v", err)
 	}
 	return answer, nil
 }
 
-// The code to send to address for labels: the one kept unsent for just these, else one drawn and kept before its send.
+// The code to send to address for labels: the one kept unsent for just these, else one drawn and kept before its send. One
+// that is pending was sent, by a device that ended before it dropped it: asked with it again, the gate would answer from
+// its record and no mail would go.
 func (self *MailClient) forwardCode(address string, labels []string) (string, error) {
 	digitCount := self.forwardSettings().CodeDigitCount
 	unsent := &mailForwardUnsent{}
@@ -274,7 +290,13 @@ func (self *MailClient) forwardCode(address string, labels []string) (string, er
 		return "", err
 	}
 	if found && unsent.Address == address && slices.Equal(unsent.Burners, labels) && len(unsent.Code) == digitCount {
-		return unsent.Code, nil
+		pending, err := self.forwardPending()
+		if err != nil {
+			return "", err
+		}
+		if sent, _ := pending.takes(unsent.Code); !sent {
+			return unsent.Code, nil
+		}
 	}
 	code, err := newMailForwardCode(digitCount)
 	if err != nil {
@@ -379,12 +401,11 @@ func (self *MailClient) ConfirmForward(ctx context.Context, code string) (*proto
 		settings.CodeLifetime < now.Sub(time.UnixMilli(pending.SentMillis)) {
 		return nil, ErrMailForwardNoCode
 	}
-	salt, saltErr := hex.DecodeString(pending.Salt)
-	want, wantErr := hex.DecodeString(pending.CodeSha256)
-	if saltErr != nil || wantErr != nil {
+	taken, readable := pending.takes(strings.TrimSpace(code))
+	if !readable {
 		return nil, ErrMailForwardNoCode
 	}
-	if subtle.ConstantTimeCompare(mailForwardCodeSha256(salt, strings.TrimSpace(code)), want) != 1 {
+	if !taken {
 		pending.Attempts += 1
 		if err := self.putForwardPending(pending); err != nil {
 			return nil, err
@@ -415,6 +436,15 @@ func (self *MailClient) ConfirmForward(ctx context.Context, code string) (*proto
 			break
 		}
 		if !mailStoreConflictOn(err, MailForwardPath) || self.outboxSettings().WriteRetryCount <= attempt {
+			return nil, err
+		}
+	}
+	// a file of the code that a device ended before dropping goes first: with none pending it would read as one to send
+	unsent := &mailForwardUnsent{}
+	if found, err := self.readForwardFile(mailForwardUnsentFileName, unsent); err != nil {
+		return nil, err
+	} else if sent, _ := pending.takes(unsent.Code); found && sent {
+		if err := self.store.Remove(mailForwardUnsentFileName); err != nil {
 			return nil, err
 		}
 	}

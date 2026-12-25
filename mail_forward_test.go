@@ -239,6 +239,43 @@ func TestMailForwardDrawsAnotherCodeAfterASendThatNeverWent(t *testing.T) {
 	confirm()
 }
 
+// A device that ended between keeping the code it sent as pending and dropping it as unsent sends another at the next
+// SetForward, whether or not the first was confirmed meanwhile: the gate would answer the first from its record, and no
+// mail would go.
+func TestMailForwardSendsAnotherCodeAfterOneThatWent(t *testing.T) {
+	world, _, _, label := newTestMailBurnerReplyWorld(t)
+	ctx := t.Context()
+	burners := []string{label}
+	set := func() string {
+		entries := len(testMailSendOutbox(t, world))
+		sent, err := world.client.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: burners})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count := len(testMailSendOutbox(t, world)); count != entries+1 {
+			t.Fatalf("%d codes were mailed", count-entries)
+		}
+		code := testMailForwardCode(t, world, sent)
+		// as a device that ended before the Remove leaves it
+		if err := world.client.putForwardFile(mailForwardUnsentFileName, &mailForwardUnsent{Address: testMailForwardAddress, Burners: burners, Code: code}); err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	set()
+	code := set()
+	if _, err := world.client.ConfirmForward(ctx, code); err != nil {
+		t.Fatalf("the last code: %v", err)
+	}
+	code = set()
+	if _, err := world.client.ConfirmForward(ctx, code); err != nil {
+		t.Fatalf("the code after a confirmed one: %v", err)
+	}
+	if found, err := world.client.readForwardFile(mailForwardUnsentFileName, &mailForwardUnsent{}); err != nil || found {
+		t.Fatalf("a confirmed code is still kept as unsent: %v", err)
+	}
+}
+
 // Past CodeAttemptMaxCount wrong tries the code is spent, the right one refused with it.
 func TestMailForwardCodeIsSpentAfterItsTries(t *testing.T) {
 	world, _, _, label := newTestMailBurnerReplyWorld(t)
