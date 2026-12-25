@@ -1592,3 +1592,181 @@ func TestEvsLocalPublishPlansAgainAfterAnImport(t *testing.T) {
 		t.Errorf("alarms %v", alarms)
 	}
 }
+
+// A publisher whose main stands on a commit past an export, version 2, while the store in use holds the export and what
+// another device pushed after it, pushCount versions. The publisher's client is the one that made the commit, its import
+// settled, or, where fell is false, the other device, whose pin of main never fell. Answers the commit.
+func evsLocalPublishTestLostBase(t *testing.T, pushCount int, fell bool) (*evsTestPublisher, EvsGitOid) {
+	t.Helper()
+	publisher := newEvsTestPublisher(t)
+	writer := publisher.writer
+	world := writer.world
+	c1 := publisher.commit(map[string]string{"a.txt": "in the export\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	lost := publisher.commit(map[string]string{"a.txt": "after the export\n"}, c1)
+	if _, err := publisher.publish("main", &lost); err != nil {
+		t.Fatal(err)
+	}
+	// as the replay that applied it did, which raises the pin of main to it
+	if _, err := writer.repo.readHeadAlone(t.Context(), world.refId, true); err != nil {
+		t.Fatal(err)
+	}
+	own, ownRepo, ownState, base := writer.test, writer.repo, publisher.state, *publisher.ref("main")
+
+	evsLocalReseededTestLose(t, publisher, export, c1)
+	tip := c1
+	for index := range pushCount {
+		tip = publisher.commit(map[string]string{"a.txt": "in the export\n", "c.txt": fmt.Sprintf("another device's push %d\n", index)}, tip)
+		if _, err := publisher.publish("main", &tip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fell {
+		writer.test, writer.repo = own, ownRepo
+		evsLocalPublishTestSettle(t, publisher, version, chain)
+	}
+	publisher.state = ownState
+	*publisher.ref("main") = base
+	publisher.mount.evsTip(base.refId, lost)
+	return publisher, lost
+}
+
+// Has the publisher's client settle an import that ends main at version with chain (settleImport).
+func evsLocalPublishTestSettle(t *testing.T, publisher *evsTestPublisher, version uint64, chain [sha256.Size]byte) {
+	t.Helper()
+	world, test := publisher.writer.world, publisher.writer.test
+	pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+	if err := test.client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), test.clock.Now(), 1); err != nil {
+		t.Error(err)
+	}
+	test.client.forgetRefHead(world.repoId, world.refId, version)
+}
+
+// Calls before ahead of the publisher's client's first read of evs's log from now on.
+func evsLocalPublishTestBeforeLog(publisher *evsTestPublisher, before func()) {
+	var once sync.Once
+	server := publisher.writer.server
+	publisher.writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{
+		handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if evsTestIsLog(request) {
+				once.Do(before)
+			}
+			server.ServeHTTP(writer, request)
+		}),
+	})
+}
+
+// A git push of a ref whose base an import took, once the store in use has gone on past the base's version, is refused as
+// one whose tip moved, which has the person fetch first: nothing is sent, and nothing alarms. The versions were walked
+// from the lost base's chain, which they do not follow, and the push ended in a version rule alarm.
+func TestEvsLocalPublishPastABaseAnImportTook(t *testing.T) {
+	publisher, lost := evsLocalPublishTestLostBase(t, 2, true)
+	next := publisher.commit(map[string]string{"a.txt": "after the export\n", "b.txt": "on the lost commit\n"}, lost)
+	posted := publisher.posted()
+	if _, err := publisher.publish("main", &next); !errors.Is(err, ErrEvsGitTipMoved) {
+		t.Errorf("the push: %v", err)
+	}
+	if got := publisher.posted() - posted; got != 0 {
+		t.Errorf("%d pushes sent", got)
+	}
+	if alarms := publisher.writer.test.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}
+
+// An import that takes the base after the push's plan read a head past it, and before the versions between are read, is
+// judged at the head of the store in use: the tip moved, nothing is sent and nothing alarms.
+func TestEvsLocalPublishJudgesAgainAfterAnImport(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	world := publisher.writer.world
+	publish := func(files map[string]string, parents ...EvsGitOid) EvsGitOid {
+		t.Helper()
+		oid := publisher.commit(files, parents...)
+		if _, err := publisher.publish("main", &oid); err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	own, ownRepo, ownState := publisher.writer.test, publisher.writer.repo, publisher.state
+	c1 := publish(map[string]string{"a.txt": "in the export\n"})
+	export := world.snapshot()
+	version, chain := world.head()
+	lost := publish(map[string]string{"a.txt": "after the export\n"}, c1)
+	base := *publisher.ref("main")
+	publish(map[string]string{"a.txt": "after the export, again\n"}, lost)
+	before := world.snapshot()
+
+	evsLocalReseededTestLose(t, publisher, export, c1)
+	publish(map[string]string{"a.txt": "in the store in use, again\n"}, publish(map[string]string{"a.txt": "in the store in use\n"}, c1))
+	inUse := world.snapshot()
+
+	world.restore(before)
+	publisher.writer.test, publisher.writer.repo, publisher.state = own, ownRepo, ownState
+	*publisher.ref("main") = base
+	publisher.mount.evsTip(base.refId, lost)
+	next := publisher.commit(map[string]string{"a.txt": "after the export\n", "b.txt": "on the lost commit\n"}, lost)
+	posted, settled := publisher.posted(), false
+	evsLocalPublishTestBeforeLog(publisher, func() {
+		world.restore(inUse)
+		evsLocalPublishTestSettle(t, publisher, version, chain)
+		settled = true
+	})
+	if _, err := publisher.publish("main", &next); !errors.Is(err, ErrEvsGitTipMoved) || !settled {
+		t.Errorf("the push: %v, the import settled %t", err, settled)
+	}
+	if got := publisher.posted() - posted; got != 0 {
+		t.Errorf("%d pushes sent", got)
+	}
+	if alarms := own.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}
+
+// Versions that do not follow a push's base are refused with a version rule alarm, and never as a tip that moved, where
+// no pin of the ref fell, and where one fell before the base was applied and the log evs serves is not the head's.
+func TestEvsLocalPublishAlarmsOnAHistoryItsBaseIsNotOf(t *testing.T) {
+	check := func(label string, publisher *evsTestPublisher, next EvsGitOid) {
+		t.Helper()
+		posted := publisher.posted()
+		if _, err := publisher.publish("main", &next); !errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsGitTipMoved) {
+			t.Errorf("%s: the push: %v", label, err)
+		}
+		if got := publisher.posted() - posted; got != 0 {
+			t.Errorf("%s: %d pushes sent", label, got)
+		}
+		if alarms := publisher.writer.test.alarms(); len(alarms) != 1 || alarms[0].EvsAlarm != SidecarEvsAlarmVersionRule {
+			t.Errorf("%s: alarms %v", label, alarms)
+		}
+	}
+	publisher, lost := evsLocalPublishTestLostBase(t, 2, false)
+	check("no pin fell", publisher, publisher.commit(map[string]string{"a.txt": "after the export\n", "b.txt": "on the lost commit\n"}, lost))
+
+	publisher = newEvsTestPublisher(t)
+	world := publisher.writer.world
+	publish := func(content string, parents ...EvsGitOid) EvsGitOid {
+		t.Helper()
+		oid := publisher.commit(map[string]string{"a.txt": content}, parents...)
+		if _, err := publisher.publish("main", &oid); err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	c1 := publish("in the export\n")
+	export := world.snapshot()
+	version, chain := world.head()
+	publish("after the export, again\n", publish("after the export\n", c1))
+	before := world.snapshot()
+	world.restore(export)
+	evsLocalPublishTestSettle(t, publisher, version, chain)
+	publisher.apply("main", version, &c1)
+	c2 := publish("in the store in use\n", c1)
+	base := *publisher.ref("main")
+	publish("in the store in use, again\n", c2)
+	*publisher.ref("main") = base
+	evsLocalPublishTestBeforeLog(publisher, func() { world.restore(before) })
+	check("the pin fell before the base", publisher, publisher.commit(map[string]string{"a.txt": "in the store in use\n", "b.txt": "a sibling\n"}, c2))
+}
