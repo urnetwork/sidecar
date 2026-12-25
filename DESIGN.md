@@ -8436,7 +8436,11 @@ pair       with no store indexer two untagged member devices whose islands diffe
            the other device under the member with capability bit 5, paired, by its own authority (an Owner's
            device, k = 1) and on no server's word, the comparison being the only trust step, and files it once
            the other's request or answer says confirmed too, a mismatch on either cancelling both and an answer
-           never confirmed admitting nothing; a bit-5 admission is for reach alone: readers take its device as
+           never confirmed admitting nothing; a device whose own admission never landed, or that lost the answer
+           or stopped once it had told the other that its person confirmed, takes back what the other may have
+           recorded alone, by the route's unfiled form, again until the other takes it, and stays listed
+           meanwhile for the unpair form of one that ended its side first; a bit-5 admission is for reach alone:
+           readers take its device as
            the member's device for reach rules alone, dial, route, ssh and listener: rules and a remote
            Harness's attach (§8's D-ACL-29), and for nothing else, no kind default, grant, share, deposit, key,
            config read, signature or count toward k of n, so the island delivers it no key and it reads none of
