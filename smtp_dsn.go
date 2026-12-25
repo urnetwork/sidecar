@@ -34,7 +34,7 @@ type SmtpDsnRecipient struct {
 	Address string
 	// RFC 3463's enhanced status, a 5.x.x: 5.0.0 for the MX's own refusal, 5.7.10 for TLS that could not be
 	// authenticated (SmtpTlsRefusalStatus), 5.7.30 for a missing REQUIRETLS extension, 5.3.4 for a message
-	// too large, 4.4.7 for one that timed out.
+	// too large, 5.1.3 for an address no RCPT carries, 4.4.7 for one that timed out.
 	Status string
 	// The MX's reply code, when it refused the recipient; 0 otherwise.
 	ReplyCode uint32
@@ -178,6 +178,8 @@ func smtpDsnStatusOfReply(code uint32) string {
 const (
 	// RFC 8689: the MX did not advertise REQUIRETLS after STARTTLS.
 	smtpDsnStatusRequireTlsMissing = "5.7.30"
+	// An address no RCPT of ours carries: bad destination mailbox address syntax.
+	smtpDsnStatusBadAddress = "5.1.3"
 	// A message too large for the system: too_large.
 	smtpDsnStatusTooLarge = "5.3.4"
 	// Delivery time expired: given up at 5 days.

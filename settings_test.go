@@ -54,6 +54,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				PassAttemptCount:      5,
 				PassAttemptInterval:   10 * time.Minute,
 				AutoLockTimeout:       settings.KeychainSettings.AutoLockTimeout,
+				StoreRetryInterval:    settings.KeychainSettings.StoreRetryInterval,
 			},
 		},
 		// §16.4; the burst is a reading

@@ -244,6 +244,21 @@ func (self *mailBlockPublication) save(ctx context.Context, vault *MailVault) er
 	return nil
 }
 
+// Answers err, what making or reading the set's repo ended with. Where the repo of the receipt's id is never made, since
+// the device that filed it was removed before that or another creator holds the id, the receipt takes another id first,
+// and the publish goes again (publishMailBlockBook): every one of her devices would else fail on the first for good. Of
+// two that find so at once, one writes the receipt and the other goes again on its id.
+func (self *mailBlockPublication) renewRepo(ctx context.Context, vault *MailVault, err error) error {
+	if !errors.Is(err, errDeviceSealRepoAbandoned) && !IsEvsRepoPlaced(err) {
+		return err
+	}
+	self.Repo, self.SharesBy, self.SharesUntil = NewEvsRepoId(), Id{}, 0
+	if saveErr := self.save(ctx, vault); saveErr != nil {
+		return saveErr
+	}
+	return fmt.Errorf("%w: the block set takes another repo: %w", errDeviceSealConflict, err)
+}
+
 // The device cannot tell yet which devices receive the mailbox's mail.
 var errMailReceiversUnknown = fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
 
@@ -535,8 +550,8 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	}
 	repo := publication.Repo
 	if state.repos[repo] == nil {
-		_, err := binding.Evs.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &owner, Confirmed: true, proposedRepoId: &repo})
-		if err := mailBlockRepoCreated(err); err != nil {
+		err := self.sidecar.createSecretRepoAt(ctx, binding.Evs, repo, EvsCreateRepoArgs{OwnerMemberId: &owner, Confirmed: true})
+		if err := publication.renewRepo(ctx, book.vault, mailBlockRepoCreated(err)); err != nil {
 			return err
 		}
 		state = binding.Engine.State()
@@ -561,7 +576,7 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	}
 	store := deviceSealSidecarStore{sidecar: self.sidecar}
 	previous, err := store.readFile(ctx, repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
-	if err != nil {
+	if err := publication.renewRepo(ctx, book.vault, err); err != nil {
 		return err
 	}
 	sealer, err := newSidecarDeviceSealer(self.sidecar)

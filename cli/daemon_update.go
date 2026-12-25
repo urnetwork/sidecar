@@ -59,8 +59,10 @@ type urDaemonUpdate struct {
 	updater *urUpdater
 	args    *urDaemonUpdateArgs
 	clock   sidecar.Clock
-	// when the daemon started: a restart asked for before it is no ask of this daemon
-	startedAt time.Time
+	// when the daemon started, and the last `--restart now` kept then: a restart asked for before it is no ask of this
+	// daemon, nor is one a clock that ran ahead dated after it, which would restart every daemon until that time came
+	startedAt       time.Time
+	restartAskedFor time.Time
 	// the stable path that named this daemon's release at its start, and the file it resolved to; empty for none
 	stablePath string
 	stableInfo os.FileInfo
@@ -87,6 +89,9 @@ func newUrDaemonUpdate(cli *urCli, args *urDaemonUpdateArgs) *urDaemonUpdate {
 		clock = sidecar.RealClock{}
 	}
 	job := &urDaemonUpdate{updater: updater, args: args, clock: clock, startedAt: clock.Now()}
+	if state, err := updater.readState(); err == nil {
+		job.restartAskedFor = state.RestartAt
+	}
 	job.watchStablePath()
 	return job
 }
@@ -119,7 +124,7 @@ func (self *urDaemonUpdate) watchStablePath() {
 // Why this daemon restarts now, empty while it does not: `--restart now` after its start; or another release at its
 // stable path, at the idle minute or past RestartTimeout.
 func (self *urDaemonUpdate) restartReason(now time.Time) string {
-	if state, err := self.updater.readState(); err == nil && state.RestartAt.After(self.startedAt) {
+	if state, err := self.updater.readState(); err == nil && state.RestartAt.After(self.startedAt) && !state.RestartAt.Equal(self.restartAskedFor) {
 		return "ur update --restart now asked for it"
 	}
 	if self.stablePath == "" {

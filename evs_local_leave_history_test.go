@@ -71,6 +71,15 @@ func TestEvsLocalDamagedIsOfTheBranchsOwnHistory(t *testing.T) {
 			evsTestGit(t, mount.BareDir, "repack", "-adq")
 			return nil, evsTestBreakInPack(t, mount.BareDir, blob)
 		}},
+		{name: "a file broken inside a pack that git streams for its size", damaged: true, befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
+			evsTestGit(t, mount.BareDir, "config", "core.bigFileThreshold", "1")
+			evsTestGit(t, mount.BareDir, "repack", "-adq")
+			return nil, evsTestBreakInPack(t, mount.BareDir, blob)
+		}},
+		{name: "no memory to read it with, beside another branch's commit gone", waits: true, befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
+			mount.git = evsTestGitFailingOnce(t, "rev-list", "echo 'fatal: Out of memory, malloc failed (tried to allocate 8 bytes)' >&2; exit 128")
+			return nil, os.WriteFile(filepath.Join(mount.BareDir, "refs", "heads", "gone"), []byte(strings.Repeat("12", 20)+"\n"), 0o600)
+		}},
 		{name: "another branch's file broken inside a pack", befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
 			other := strings.TrimSpace(evsTestGit(t, mount.BareDir, "hash-object", "-w", "HEAD"))
 			evsTestGit(t, mount.BareDir, "update-ref", "refs/ur/other", other)

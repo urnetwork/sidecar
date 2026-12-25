@@ -411,7 +411,7 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 			return false, nil
 		case refused && gkmError.Status == http.StatusConflict:
 			return true, nil
-		case refused && gkmError.Status == http.StatusTooManyRequests && shedCount+1 < client.settings.CreateShedSendCount:
+		case refused && gkmError.Status == http.StatusTooManyRequests && shedCount+1 < client.settings.ShedSendCount:
 			shedCount += 1
 			if err := client.waitShed(ctx, gkmError); err != nil {
 				return false, err

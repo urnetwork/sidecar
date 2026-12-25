@@ -250,6 +250,35 @@ func TestARevocationThatNeverLandedIsTold(t *testing.T) {
 	}
 }
 
+// An alarm's revocation whose answer was lost is asked again as its time ends, and the person answers again. What this
+// device then reads of the first one leaves that newer answer alone.
+func TestAnAlarmAnsweredAgainIsNotAskedOnceMoreAsTheLogIsRead(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	byAdmin := NewId()
+	world.admit(byAdmin, world.memberId, world.n+1)
+	world.apply(func(entry *SidecarAuthorityEntry) {
+		entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, byAdmin, world.memberId, alarmTestSigner(NewId()))}
+	})
+	world.authority.edit(func() { world.authority.signatures[byAdmin] = 2 })
+	alarm := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)[0]
+	again := testAskedAgain(t, world.sidecar, world.deltaApi, world.clock, world.events, alarm, SidecarDecisionRevoke, true)
+	if err := world.sidecar.DecideApproval(t.Context(), again.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.settleOwnProposals(world.authority, nil, true)
+	if items := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm); len(items) != 0 {
+		t.Fatalf("asked a third time while the second answer waits for others: %+v", items)
+	}
+	outcomes := []string{}
+	for _, item := range testPendingOfKind(t, world.sidecar, SidecarApprovalProposal) {
+		outcomes = append(outcomes, item.Proposal.Outcome)
+	}
+	slices.Sort(outcomes)
+	if !slices.Equal(outcomes, []string{SidecarProposalLapsed, SidecarProposalWaiting}) {
+		t.Fatalf("the two revocations stand as %v", outcomes)
+	}
+}
+
 // The verified log names who signed an open proposal, whose signature still counts and how many it takes, and then that
 // it completed. The member an act is about signs none of it.
 func TestAProposalsProgressNamesWhoMaySign(t *testing.T) {
@@ -295,6 +324,12 @@ type ownProposalProgress struct {
 	SidecarAuthority
 	progress *SidecarProposalProgress
 	landedAt uint64
+	// the statements before it, in time, are forgotten
+	remembersFrom time.Time
+}
+
+func (self *ownProposalProgress) RemembersStatementsSince(at time.Time) bool {
+	return !at.Before(self.remembersFrom)
 }
 
 func (self *ownProposalProgress) StatementPosition(statementId []byte) (uint64, bool) {
@@ -335,6 +370,45 @@ func TestAProposalThatClosedWhileAwayIsToldFromTheState(t *testing.T) {
 		if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != test.outcome {
 			t.Errorf("%+v: %+v", test, standing)
 		}
+	}
+}
+
+// The state names the place of a proposal whose answer was lost before this device was handed its entry. The person
+// takes the notice of its end away, and the entry, which comes then, doesn't bring it back.
+func TestANoticeTakenAwayStaysAwayAsItsEntryComes(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	world.authority.edit(func() { world.authority.signatures[world.otherId] = 2 })
+	plan, err := world.sidecar.PreviewDeviceRevoke(t.Context(), world.otherId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.deltaApi.answersNext("lost")
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatal(err)
+	}
+	signed := world.posted(t)[0]
+	world.apply(nil)
+	world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+	if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.settleOwnProposals(&ownProposalProgress{SidecarAuthority: world.authority, progress: &SidecarProposalProgress{Missing: 1}, landedAt: world.n + 1}, nil, true)
+	item, standing := ownProposalStanding(t, world.sidecar)
+	if standing.Outcome != SidecarProposalLapsed || item.Position != world.n+1 {
+		t.Fatalf("read from the state: %+v %+v", item, standing)
+	}
+	if err := world.sidecar.DecideApproval(t.Context(), item.ApprovalId, SidecarDecisionDeny, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	// another act bounds the record meanwhile
+	other := world.sidecar.ownProposalItem(bytes.Repeat([]byte{3}, 32), bridge.SignedType_SIGNED_ADMIN_SET, []byte{1}, world.sidecar.statementNotAfterMs(), 1)
+	other.Decided, other.Proposal.Outcome = true, SidecarProposalEffective
+	if _, err := world.sidecar.openOwnProposal(other); err != nil {
+		t.Fatal(err)
+	}
+	world.apply(ownProposalEntry(world, signed))
+	if items := testPendingOfKind(t, world.sidecar, SidecarApprovalProposal); len(items) != 0 {
+		t.Fatalf("a notice taken away is back: %+v", items)
 	}
 }
 
@@ -411,6 +485,45 @@ func TestAStatementWhoseAnswerWasLostIsToldFromTheLog(t *testing.T) {
 		}
 		if events := world.events.of(SidecarEventApprovalPending)[before:]; len(events) != 1 {
 			t.Errorf("%+v: told %d times", test, len(events))
+		}
+	}
+}
+
+// The answer to a change of the Owners and Admins was lost, and the network signed so much since that no state remembers
+// whether it took it. The person is told to look, never that the roles are unchanged. A state that shows the act's own
+// effect says how it stands all the same.
+func TestAStatementTheLogMayHaveForgottenIsNotToldToHaveLapsed(t *testing.T) {
+	for _, test := range []struct {
+		signedType bridge.SignedType
+		statement  func(world *revokeTestWorld) proto.Message
+		forgotten  bool
+		outcome    string
+	}{
+		{signedType: bridge.SignedType_SIGNED_ADMIN_SET, statement: func(*revokeTestWorld) proto.Message { return &protocol.AdminSet{} }, outcome: SidecarProposalLapsed},
+		{signedType: bridge.SignedType_SIGNED_ADMIN_SET, statement: func(*revokeTestWorld) proto.Message { return &protocol.AdminSet{} }, forgotten: true, outcome: SidecarProposalClosed},
+		{signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, statement: func(world *revokeTestWorld) proto.Message {
+			return &bridge.SidecarRevoke{SidecarId: world.otherId.Bytes()}
+		}, forgotten: true, outcome: SidecarProposalLapsed},
+	} {
+		world := newRevokeTestWorld(t)
+		signedAt := world.clock.Now()
+		statement, err := proto.Marshal(test.statement(world))
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := world.sidecar.ownProposalItem(bytes.Repeat([]byte{1}, 32), test.signedType, statement, world.sidecar.statementNotAfterMs(), 0)
+		item.ProposalId = ""
+		if _, err := world.sidecar.openOwnProposal(item); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+		log := &ownProposalProgress{SidecarAuthority: world.authority}
+		if test.forgotten {
+			log.remembersFrom = signedAt.Add(time.Hour)
+		}
+		world.sidecar.settleOwnProposals(log, nil, true)
+		if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != test.outcome || strings.Contains(standing.Text, "unchanged") != (standing.Outcome == SidecarProposalLapsed && test.signedType == bridge.SignedType_SIGNED_ADMIN_SET) {
+			t.Errorf("%s, forgotten %t: %+v", test.signedType, test.forgotten, standing)
 		}
 	}
 }

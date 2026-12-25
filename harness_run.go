@@ -364,12 +364,12 @@ func (self *HarnessRun) TaintReasons() []RunTaintReason {
 // data that gave them leave only after. An error fails the caller's call.
 func (self *HarnessRun) Mark(ctx context.Context, marks HarnessMark) error {
 	if role := self.crossingRole(); role != nil && marks&HarnessMarkPrivate != 0 {
-		release, err := self.takeCrossing(ctx)
+		turn, err := self.takeCrossing(ctx)
 		if err != nil {
 			return err
 		}
-		defer release()
-		if err := self.crossing(ctx, role, true); err != nil {
+		defer turn.release()
+		if err := self.crossing(ctx, role, true, turn); err != nil {
 			return err
 		}
 	}

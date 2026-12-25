@@ -42,7 +42,7 @@ func CheckScheduledJournalForTest(t *testing.T, record *SidecarRecord, journal *
 	}
 	require(primary, RecordEntryDeferred)
 	require(unrelated, RecordEntryDeferred)
-	if err := view.scheduledRoot(ctx, run, agent, program, schedule); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+	if err := view.scheduledRoot(ctx, run, agent, program, schedule); !errors.Is(err, ErrProgramStandingHistoryUnproved) || errors.Is(err, errProgramScheduleMoved) {
 		t.Fatal("unread root was sufficient", err)
 	}
 	view, err = view.openScheduledRuns(ctx, map[Id]Id{run: NewId()})
@@ -60,8 +60,23 @@ func CheckScheduledJournalForTest(t *testing.T, record *SidecarRecord, journal *
 	if err := view.scheduledRoot(ctx, run, agent, program, schedule); err != nil {
 		t.Fatal("signed root", err)
 	}
-	if err := view.scheduledRoot(ctx, run, agent, program, NewId()); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+	if err := view.scheduledRoot(ctx, run, agent, program, NewId()); !errors.Is(err, ErrProgramStandingHistoryUnproved) || errors.Is(err, errProgramScheduleMoved) {
 		t.Fatal("accepted a different schedule", err)
+	}
+	// A third run's entry says nothing about this root: the view is out of date, and the next one proves it.
+	write(NewId())
+	if err := record.Reader().Sync(ctx, view.vaultId); err != nil {
+		t.Fatal("sync", err)
+	}
+	if err := view.scheduledRoot(ctx, run, agent, program, schedule); !errors.Is(err, errProgramScheduleMoved) {
+		t.Fatal("another run's entry was not told apart from an unproved root", err)
+	}
+	view, err = readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		t.Fatal("read again", err)
+	}
+	if err := view.scheduledRoot(ctx, run, agent, program, schedule); err != nil {
+		t.Fatal("signed root beside another run", err)
 	}
 }
 
@@ -78,7 +93,7 @@ func TestProgramStandingMissingJournalHeaders(t *testing.T) {
 		log.complete = true
 		log.ordered = []*RecordReadEntry{entry}
 		view := &programScheduleView{record: &SidecarRecord{reader: reader}, vaultId: vault, catalog: &programScheduleCatalog{revision: log.searchRevision}}
-		if err := view.scheduledRoot(t.Context(), NewId(), NewId(), NewId(), NewId()); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+		if err := view.scheduledRoot(t.Context(), NewId(), NewId(), NewId(), NewId()); !errors.Is(err, ErrProgramStandingHistoryUnproved) || errors.Is(err, errProgramScheduleMoved) {
 			t.Fatalf("missing header accepted or misclassified %v", err)
 		}
 	}
