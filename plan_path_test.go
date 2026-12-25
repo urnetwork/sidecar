@@ -703,7 +703,9 @@ func TestPlanModelsSlowListShowsTheLast(t *testing.T) {
 		models <- nil
 	}()
 	<-slow.asked
-	path.world.AwaitWait(waits, 5*time.Second)
+	for due, set := path.world.WaitDue(waits, 5*time.Second); !due; due, set = path.world.WaitDue(waits, 5*time.Second) {
+		<-set
+	}
 	path.world.Advance(5 * time.Second)
 	if entry := <-models; entry == nil || entry.Model != "plain" {
 		t.Fatalf("the picker beside a slow list: %+v", entry)

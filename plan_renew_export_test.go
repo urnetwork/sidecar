@@ -148,7 +148,7 @@ func (self *ConnectWorldForTest) WaitCount() int {
 	return count
 }
 
-// Blocks until a wait set after the clock's first count is due within timeout.
-func (self *ConnectWorldForTest) AwaitWait(count int, timeout time.Duration) {
-	self.world.clock.awaitWaitDue(count, self.world.clock.Now().Add(timeout))
+// Whether a wait set after the clock's first count is due within timeout, and a channel that closes at the next one set.
+func (self *ConnectWorldForTest) WaitDue(count int, timeout time.Duration) (bool, <-chan struct{}) {
+	return self.world.clock.waitDue(count, self.world.clock.Now().Add(timeout))
 }

@@ -812,7 +812,13 @@ func TestPlanRenewalAnswerWrittenAgain(t *testing.T) {
 	waits := fixture.world.WaitCount()
 	close(release)
 	interval := sidecar.DefaultOauthSettings().StrictAttemptPollInterval
-	fixture.world.AwaitWait(waits, interval)
+	for due, set := fixture.world.WaitDue(waits, interval); !due; due, set = fixture.world.WaitDue(waits, interval) {
+		select {
+		case <-set:
+		case result := <-results:
+			t.Fatalf("the answer was dropped: %v", result.err)
+		}
+	}
 	fixture.world.Advance(interval)
 	if result := <-results; result.err != nil || !result.fresh || !fixture.issuer.CheckAccessToken(string(result.token)) {
 		t.Fatalf("the call whose answer was not taken at first: %v", result.err)
