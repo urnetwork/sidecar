@@ -17,8 +17,8 @@
 //	empty     a branch evs does not hold yet leaves HEAD on it, unborn, as stock git clones an empty repository
 //	failure   a clone that fails removes what it made, as stock git's does, but never a taint it took. A full disk is
 //	          said in the same words on every system (gitNothingAdded)
-//
-// Not safe for concurrent use: one command's.
+//	at once   agents that share a workspace can ask for one directory at the same time: the first clone has it to itself
+//	          until it ends, and any other is refused as by a directory that holds something (gitClaimClone)
 
 package sidecar
 
@@ -28,10 +28,37 @@ import (
 	"errors"
 	"io/fs"
 	"path"
+	"sync"
 )
 
 // A clone's target that holds something already.
 var ErrGitCloneTargetNotEmpty = errors.New("git: the clone's directory is not empty")
+
+// The directories that clones of this process are at work in, by their absolute paths. No other process works in an
+// agent's workspace (harness_workspace_folder.go).
+var gitCloneDirectories = struct {
+	stateLock sync.Mutex
+	held      map[string]bool
+}{held: map[string]bool{}}
+
+// Takes directory for one clone, until the answered function is called: false while another is at work there. A worktree
+// with no directory on this host, "", is nobody else's.
+func gitClaimClone(directory string) (func(), bool) {
+	if directory == "" {
+		return func() {}, true
+	}
+	gitCloneDirectories.stateLock.Lock()
+	defer gitCloneDirectories.stateLock.Unlock()
+	if gitCloneDirectories.held[directory] {
+		return nil, false
+	}
+	gitCloneDirectories.held[directory] = true
+	return func() {
+		gitCloneDirectories.stateLock.Lock()
+		defer gitCloneDirectories.stateLock.Unlock()
+		delete(gitCloneDirectories.held, directory)
+	}, true
+}
 
 // What a clone is asked to do.
 type GitCloneArgs struct {
@@ -62,7 +89,7 @@ type GitCloneResult struct {
 
 // Clones args.Url into args.FileSystem: see the file header.
 func GitClone(ctx context.Context, args *GitCloneArgs) (*GitRepository, *GitCloneResult, error) {
-	url := args.Url
+	url, directory := args.Url, ""
 	if args.Host == nil {
 		remote, err := ParseGitRemoteUrl(args.Url)
 		if err != nil {
@@ -71,9 +98,11 @@ func GitClone(ctx context.Context, args *GitCloneArgs) (*GitRepository, *GitClon
 		if args.Evs == nil || args.Evs.Evs == nil {
 			return nil, nil, ErrGitNotConnected
 		}
-		url = remote.String()
+		url, directory = remote.String(), args.Evs.Directory
 	} else if !gitHostRemote(url) {
 		return nil, nil, ErrGitNotConnected
+	} else {
+		directory = args.Host.directory
 	}
 	branch := args.Branch
 	if branch == "" {
@@ -82,6 +111,11 @@ func GitClone(ctx context.Context, args *GitCloneArgs) (*GitRepository, *GitClon
 	if err := GitCheckRefName(GitBranchPrefix + branch); err != nil {
 		return nil, nil, err
 	}
+	release, claimed := gitClaimClone(directory)
+	if !claimed {
+		return nil, nil, ErrGitCloneTargetNotEmpty
+	}
+	defer release()
 	entries, err := args.FileSystem.ReadDir(".")
 	if err != nil {
 		return nil, nil, err
