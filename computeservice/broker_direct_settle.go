@@ -566,7 +566,7 @@ func computeDirectDayKey(hotkey []byte, day string, suffix string) string {
 	return ComputeDirectPendingRedisKey(hotkey) + ":d:" + day + ":" + suffix
 }
 
-// Releases the call at no charge and forgets it.
+// Releases the call at no charge and forgets it, or, where it is charged already, forgets it as one that was served.
 func (self *computeDirectSettler) release(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, networkId sidecar.Id, opKey sidecar.Id, requestId sidecar.Id) (*computeDirectSettleResult, error) {
 	barrierKey := sidecar.EvsKeyId(opKey)
 	testHookBarrier(BarrierComputeDirectReleaseBefore, barrierKey)
@@ -575,7 +575,19 @@ func (self *computeDirectSettler) release(ctx context.Context, flights *computeD
 	if err != nil {
 		return nil, err
 	}
-	if state == controller.ComputeReleaseSettled {
+	charged := state == controller.ComputeReleaseSettled
+	if state == controller.ComputeReleaseGone {
+		// booked, or released before by a broker that stopped before it forgot the call: the charge tells, and where it
+		// does not read the call stands
+		sidecarId, err := sidecar.ParseId(call.record.SidecarId)
+		if err != nil {
+			return nil, fmt.Errorf("compute direct: a call record names no device")
+		}
+		if charged, err = self.ledger.ChargedTo(ctx, networkId, opKey, sidecarId); err != nil {
+			return nil, err
+		}
+	}
+	if charged {
 		// another delivery settled it first: the charge stands, and this one shows nothing more
 		self.forgetServed(ctx, flights, call, networkId, requestId)
 		return &computeDirectSettleResult{state: protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED}, nil
@@ -593,8 +605,9 @@ func (self *computeDirectSettler) forget(ctx context.Context, flights *computeDi
 // Forgets the call, which was served, everywhere but in its request's pointer, which says so (forgetServed of the
 // flights).
 func (self *computeDirectSettler) forgetServed(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, networkId sidecar.Id, requestId sidecar.Id) {
-	flights.forgetServed(ctx, call.nonce, networkId, requestId)
-	flights.forgetPending(ctx, call.nonce)
+	if flights.forgetServed(ctx, call.nonce, networkId, requestId) {
+		flights.forgetPending(ctx, call.nonce)
+	}
 }
 
 // Keeps an open call whose hash is gone by nonce in the pending set, past the in-flight index's life.

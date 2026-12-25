@@ -368,6 +368,52 @@ func (self *mailIngestTestWorld) depositMessage(message []byte) *mailIngestTestD
 	return self.repo.deposit(self.receiverId, self.receiverId, testMailIngestPlaintext(self.t, message, testMailIngestTrailer(self.receiverId, message)))
 }
 
+// A mail store whose files at unopened are served and do not open, each read of one ending in err.
+type mailUnopenedTestStore struct {
+	mailStore
+	unopened []string
+	err      error
+}
+
+func (self *mailUnopenedTestStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if slices.Contains(self.unopened, path) {
+		return nil, 0, fmt.Errorf("%w: a file", self.err)
+	}
+	return self.mailStore.Read(ctx, path, maxByteCount)
+}
+
+// A file of the mailbox that does not open holds back no mail: the month's newest segment is closed, as one that does
+// not parse is, and the message is scored as by an untrained model. A read that fails still ends the pass, and leaves
+// the deposit for the next.
+func TestMailIngestPassesOverAFileThatDoesNotOpen(t *testing.T) {
+	month := MailYearMonthOf(testMailIngestReceiveMillis)
+	away := errors.New("the store is away")
+	for _, path := range []string{MailIndexPath(month, 0), MailSpamModelPath} {
+		for _, readErr := range []error{ErrEvsSealInvalid, ErrEvsObjectMissing, ErrEvsEntryRefused, away} {
+			world := newMailIngestTestWorld(t)
+			world.depositMessage(testMailIngestMessage("One", "body"))
+			world.ingest(world.ingestor(nil))
+			world.store.put(MailSpamModelPath, []byte("a model"))
+			second := world.depositMessage(testMailIngestMessage("Two", "body"))
+			store := &mailUnopenedTestStore{mailStore: world.store, unopened: []string{path}, err: readErr}
+			ingestor := newMailIngestor(world.repoId, world.repo, store, &MailIngestArgs{SidecarId: NewId(), Root: testMailIngestRoot, Authority: world.authority})
+			pass, err := ingestor.Ingest(t.Context())
+			if readErr == away {
+				if !errors.Is(err, away) || pass.Ingested != 0 || world.repo.standingCount(world.receiverId) != 1 {
+					t.Fatalf("%s: a read that fails: %+v, %v", path, pass, err)
+				}
+				continue
+			}
+			if err != nil || pass.Ingested != 1 || pass.Consumed != 1 {
+				t.Fatalf("%s, %v: %+v, %v", path, readErr, pass, err)
+			}
+			if entries := world.entries(month); len(entries) != 2 || !bytes.Equal(entries[1].GetId(), second.id.Bytes()) {
+				t.Fatalf("%s, %v: %d messages listed", path, readErr, len(entries))
+			}
+		}
+	}
+}
+
 // A deposit's plaintext splits back into its message and trailer, and each malformed tail is refused as its kind.
 func TestMailSplitDepositTakesTheTrailerFromTheTail(t *testing.T) {
 	message := testMailIngestMessage("Hello", "body")

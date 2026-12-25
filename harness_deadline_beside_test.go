@@ -18,12 +18,15 @@ import (
 // Hands a test each turn's start, on the turn's own goroutine.
 type testTurnStartHook func(agent *harnessAgent)
 
+// Hands over the agent whose turn starts.
 func (self testTurnStartHook) TurnStart(agent HarnessAgent) {
 	self(agent.(*harnessAgent))
 }
 
+// Nothing is told of a turn's end.
 func (self testTurnStartHook) TurnEnd(HarnessAgent) {}
 
+// Nothing is told of a slow call.
 func (self testTurnStartHook) ToolCallSlow(HarnessAgent, string, string) {}
 
 // A delivered run on a device whose children's items ended or still work, with the agreed items of these names.

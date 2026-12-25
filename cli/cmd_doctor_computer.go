@@ -217,7 +217,7 @@ func (self *urDoctor) named(places []string) string {
 		}
 	}
 	for _, name := range self.instances() {
-		if plan, err := unitPlanFor(self.env, name, self.executable, 0); err == nil && plan.path != "" {
+		if plan, err := unitPlanFor(self.env.standing(name, self.executable), name, self.executable, 0); err == nil && plan.path != "" {
 			if data, err := urReleaseReadBounded(plan.path, self.cli.ingest.HarnessConfigByteCount); err == nil {
 				add(urDoctorUnitExecutable(data), "the unit")
 			}

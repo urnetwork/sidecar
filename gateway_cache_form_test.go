@@ -93,6 +93,42 @@ func TestGatewayCacheFormDeferredToolHead(t *testing.T) {
 	}
 }
 
+// A harness's own breakpoint keeps its place on an account URnetwork pays for,
+// and the longer lifetime it asks for only where that costs no more or the
+// account is the person's own: Responses' usage tells the broker nothing of it.
+func TestGatewayCacheFormLongerBreakpoint(t *testing.T) {
+	const asked = `"prompt_cache_breakpoint":{"ttl":"12h"}`
+	request, _, refusal := gatewayTranslateResponses([]byte(`{"model":"test-synth","instructions":"fixed","input":[{"role":"user","content":"ask",` + asked + `}]}`))
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	for _, test := range []struct {
+		name     string
+		prices   []int64
+		personal bool
+		kept     bool
+	}{
+		{name: "a dearer longer write", prices: []int64{125, 250}},
+		{name: "a model with one lifetime", prices: []int64{125}},
+		{name: "both writes at one price", prices: []int64{125, 125}, kept: true},
+		{name: "the person's own account", prices: []int64{125, 250}, personal: true, kept: true},
+	} {
+		args := testCacheFormArgs(request)
+		args.Call.Entry.Kind = InferCatalogKindDirect
+		cache := args.Call.Entry.Remote.Cache
+		cache.Lifetimes = nil
+		for index, price := range test.prices {
+			cache.Lifetimes = append(cache.Lifetimes, &InferRemoteCacheLifetime{Seconds: []int64{30 * 60, 12 * 60 * 60}[index], WriteNanoUsdPerMillion: price})
+		}
+		form := &InferCacheForm{Api: InferApiResponses, Settings: DefaultInferCacheFormSettings(), PersonalAccount: test.personal}
+		body := testCacheFormBody(t, form, args)
+		if strings.Contains(body, asked) != test.kept || strings.Count(body, `"prompt_cache_breakpoint"`) != 1 ||
+			strings.Contains(body, `"prompt_cache_breakpoint":{"ttl":"30m"}`) == test.kept {
+			t.Fatalf("%s: %s", test.name, body)
+		}
+	}
+}
+
 // Instructions become a leading developer message. A shared account substitutes
 // the opaque key. The original breakpoint stays out of the record and hashes.
 func TestGatewayCacheFormCodexDeveloperHead(t *testing.T) {
@@ -131,39 +167,6 @@ func TestGatewayCacheFormCodexDeveloperHead(t *testing.T) {
 	without, err := InferCachePrefixOfBody([]byte(strings.Replace(shared, `"prompt_cache_breakpoint":{"ttl":"30m"},`, "", 1)))
 	if err != nil || prefix.SharedByteCount(without) != prefix.ByteCount() {
 		t.Fatalf("the breakpoint changed the hashed bytes: %v", err)
-	}
-}
-
-// A harness's own breakpoint at Responses' dearer lifetime keeps its place on a shared account and takes the shortest,
-// since the provider's one count of all writes could not say what it cost. On the person's own account it passes as it
-// came. Messages counts an hour's writes apart, so Claude Code's marker passes on either.
-func TestGatewayCacheFormSharedAccountTakesNoDearerResponsesWrite(t *testing.T) {
-	source := []byte(`{"model":"test-synth","instructions":"fixed","input":[{"role":"user","content":"ask","prompt_cache_breakpoint":{"ttl":"12h"}}]}`)
-	responses, _, refusal := gatewayTranslateResponses(source)
-	if refusal != nil {
-		t.Fatal(refusal)
-	}
-	messages, _, refusal := gatewayTranslateMessages([]byte(testGatewayMessagesBody(`[{"role":"user","content":"ask"}]`,
-		`"system":[{"type":"text","text":"fixed","cache_control":{"type":"ephemeral","ttl":"1h"}}]`)))
-	if refusal != nil {
-		t.Fatal(refusal)
-	}
-	for _, test := range []struct {
-		api      InferApiForm
-		request  *InferRequest
-		personal bool
-		want     string
-	}{
-		{api: InferApiResponses, request: responses, want: `"prompt_cache_breakpoint":{"ttl":"30m"}`},
-		{api: InferApiResponses, request: responses, personal: true, want: `"prompt_cache_breakpoint":{"ttl":"12h"}`},
-		{api: InferApiMessages, request: messages, want: `"cache_control":{"type":"ephemeral","ttl":"1h"}`},
-		{api: InferApiMessages, request: messages, personal: true, want: `"cache_control":{"type":"ephemeral","ttl":"1h"}`},
-	} {
-		form := &InferCacheForm{Api: test.api, Settings: DefaultInferCacheFormSettings(), PersonalAccount: test.personal}
-		body := testCacheFormBody(t, form, testCacheFormArgs(test.request))
-		if strings.Count(body, test.want) != 1 || strings.Contains(body, "12h") != strings.Contains(test.want, "12h") {
-			t.Errorf("%s, personal %t: %s", test.api, test.personal, body)
-		}
 	}
 }
 

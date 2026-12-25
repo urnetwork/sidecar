@@ -18,8 +18,9 @@
 // the model then back at its listed price until a later month's bill confirms one.
 //
 // The check reads only what URnetwork already holds: its own charge sums and the bill the seller sends anyway. It asks
-// the seller nothing, which keeps the owner's "After launch" on Q-TEE-5. A deployment reads the bills its operator files
-// (seller_bill_file.go); computetest's FakeSellerBill stands in for a seller's in tests.
+// the seller nothing, which keeps the owner's "After launch" on Q-TEE-5. Reading Chutes' real bill through URnetwork's
+// Chutes account is a deployment's adapter, which this file does not build; computetest's FakeSellerBill stands in for
+// it in tests.
 //
 // The check holds no state of its own, so it is safe for concurrent use as its readers are.
 
@@ -40,14 +41,14 @@ import (
 
 // A seller's bill export for one UTC month (D-CACHE-25): each model's cached input tokens and what it billed them,
 // which the seller sends URnetwork whatever the check does. ErrComputeNotOffered: the seller sends no such bill, so its
-// models keep the cached prices its catalog lists. ErrComputeSellerBillUnfiled: they keep them too, and a later run asks
-// again. Any other error: the month's bill is not whole yet, and a later run reads it again.
+// models keep the cached prices its catalog lists. ErrComputeSellerBillAwaited: nobody has entered the month's bill yet,
+// and the next run asks again. Any other error: the month's bill is not whole yet, and a later run reads it again.
 type ComputeSellerBill interface {
 	CachedBill(ctx context.Context, month time.Time) ([]*ComputeSellerBillLine, error)
 }
 
-// Nobody files this seller's bills here, though the seller may well send them.
-var ErrComputeSellerBillUnfiled = errors.New("no bill of this seller is filed")
+// The month's bill is still to be entered (compute_seller_bills.yml): no fault, and nothing to compare.
+var ErrComputeSellerBillAwaited = errors.New("the seller's bill for the month is not entered yet")
 
 // One line of a seller's monthly bill. A bill may carry several lines of one model, which the check sums.
 type ComputeSellerBillLine struct {
@@ -148,14 +149,15 @@ type ComputeCachedPriceCheckReport struct {
 	// Each model's month, by provider, then the catalog's order, then the bill's lines the catalog does not list, then
 	// served charges neither lists.
 	Models []*ComputeCachedPriceCheckModel
-	// The sellers whose bill was read, those that send no such bill, and those whose bill could not be read this time
-	// or did not read whole, to be read again later; each in provider order. A seller whose bills nobody files here is in
-	// none of them.
+	// The sellers whose bill was read, those that send no such bill, those whose bill is still to be entered, and those
+	// whose bill could not be read this time or did not read whole, the last two to be read again later; each in
+	// provider order.
 	Read        []ComputeProviderId
 	NotOffered  []ComputeProviderId
+	Awaited     []ComputeProviderId
 	Unavailable []ComputeProviderId
-	// Why each Unavailable seller's bill did not read.
-	Faults map[ComputeProviderId]error
+	// Why each of Unavailable did not read.
+	UnavailableErrs map[ComputeProviderId]error
 }
 
 // The month of a confirmed model of the report, by provider and seller's id; nil where it confirmed none.
@@ -227,9 +229,9 @@ type computeCachedPriceListed struct {
 }
 
 // The month's check for providers (nil: every seller with a bill) over answer's TEE models: each seller's bill read
-// once, and the month's served sums once where any of them reads. An error where the month is not a closed UTC month
-// whose delay has passed at asOf, or the served sums do not read; a seller's bill that does not read is reported
-// Unavailable, not an error.
+// once, then the month's served sums once where a bill was read, so a run that only waits scans no charge. An error
+// where the month is not a closed UTC month whose delay has passed at asOf, or the served sums do not read; a seller's
+// bill that does not read is reported Unavailable, not an error.
 func (self *ComputeCachedPriceCheck) Check(ctx context.Context, month time.Time, asOf time.Time, answer *protocol.InferCatalogAnswer, providers []ComputeProviderId) (*ComputeCachedPriceCheckReport, error) {
 	// Add calendar months in UTC even if the caller passed the same instant in another zone.
 	month = month.UTC()
@@ -239,9 +241,8 @@ func (self *ComputeCachedPriceCheck) Check(ctx context.Context, month time.Time,
 	if providers == nil {
 		providers = self.Providers()
 	}
-	report := &ComputeCachedPriceCheckReport{Month: month, Models: []*ComputeCachedPriceCheckModel{}, Faults: map[ComputeProviderId]error{}}
-	var served []*model.ComputeServedCachedTokens
-	servedRead := false
+	report := &ComputeCachedPriceCheckReport{Month: month, Models: []*ComputeCachedPriceCheckModel{}, UnavailableErrs: map[ComputeProviderId]error{}}
+	providerBilled := map[ComputeProviderId]map[string]*ComputeSellerBillLine{}
 	for _, provider := range providers {
 		bill := self.args.Bills[provider]
 		if bill == nil {
@@ -255,30 +256,33 @@ func (self *ComputeCachedPriceCheck) Check(ctx context.Context, month time.Time,
 			report.NotOffered = append(report.NotOffered, provider)
 			continue
 		}
-		if errors.Is(err, ErrComputeSellerBillUnfiled) {
+		if errors.Is(err, ErrComputeSellerBillAwaited) {
+			report.Awaited = append(report.Awaited, provider)
 			continue
 		}
 		billed, readable := computeCachedPriceBillOf(lines)
 		if err == nil && !readable {
-			err = errors.New("a line names no model, or its counts do not add up")
+			err = fmt.Errorf("%w: a bill line that names no model or does not sum", ErrComputeCachedPriceCheck)
 		}
 		if err != nil {
-			report.Unavailable, report.Faults[provider] = append(report.Unavailable, provider), err
+			report.Unavailable, report.UnavailableErrs[provider] = append(report.Unavailable, provider), err
 			continue
 		}
-		// the sums scan every network's charges of the month, so they wait for a bill to hold them to
-		if !servedRead {
-			sums, err := self.args.Served(ctx, month, month.AddDate(0, 1, 0))
-			if err != nil {
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return nil, ctxErr
-				}
-				return nil, fmt.Errorf("%w: the served sums did not read: %w", ErrComputeCachedPriceCheck, err)
-			}
-			served, servedRead = sums, true
-		}
 		report.Read = append(report.Read, provider)
-		report.Models = append(report.Models, self.checkProvider(provider, answer, served, billed)...)
+		providerBilled[provider] = billed
+	}
+	if len(report.Read) == 0 {
+		return report, nil
+	}
+	served, err := self.args.Served(ctx, month, month.AddDate(0, 1, 0))
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, fmt.Errorf("%w: the served sums did not read: %w", ErrComputeCachedPriceCheck, err)
+	}
+	for _, provider := range report.Read {
+		report.Models = append(report.Models, self.checkProvider(provider, answer, served, providerBilled[provider])...)
 	}
 	return report, nil
 }

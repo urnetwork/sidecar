@@ -11,8 +11,8 @@
 //	          and the statement's, or a refusal while the daemon posted it, goes again with the bytes the record keeps:
 //	          the log answers one it took with its entry, so it is never filed twice
 //	again     the person typed the words just now, so an ended recovery is filed anew in the same call and says why. Its
-//	          record replaces the ended one, so the gate of a device that recovers (checkRecoveryAnchorSign) never lifts
-//	          on the word of a log that no anchor has checked
+//	          record replaces the ended one, which stands again where the log refuses the new one, so the gate of a device
+//	          that recovers (checkRecoveryAnchorSign) never lifts on the word of a log that no anchor has checked
 //	code      an ended recovery takes the code in effect now, as after the rebind that voided it, and so does one that
 //	          admitted this device before a rebind: the anchor then holds the network to the newer code's genesis_sig.
 //	          While a recovery may still admit the device, another code is refused

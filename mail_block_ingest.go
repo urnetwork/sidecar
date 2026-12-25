@@ -86,12 +86,16 @@ func (self *MailVault) blockDelivery(ctx context.Context, deposit *protocol.Mail
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if err != nil {
+		unopened := mailStoreUnopened(err)
+		if err != nil && !unopened {
 			return answer, err
 		}
 		var record mailBlockDecision
-		if json.Unmarshal(content, &record) != nil || record.Sender != key {
-			return answer, errMailBlockInvalid
+		if unopened || json.Unmarshal(content, &record) != nil || record.Sender != key {
+			// An error here ends the pass, and the next read finds the same file: the mailbox would take no mail, this
+			// sender's or anyone's, for as long as it stands. It decides nothing, so the message is filed as any other.
+			self.log.Warningf("[mail]a block decision does not decode as its sender's, passed over")
+			continue
 		}
 		if record.blocked() {
 			return mailBlockDelivery{blocked: true}, nil

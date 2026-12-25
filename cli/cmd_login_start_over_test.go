@@ -81,6 +81,58 @@ func TestLoginStartsALostNetworkOverOnceConfirmed(t *testing.T) {
 	}
 }
 
+// A daemon target that also recovers by code.
+type testUrLostRecoverTarget struct {
+	testUrStartOverTarget
+	words string
+}
+
+func (self *testUrLostRecoverTarget) recoverWithCode(ctx context.Context, words []byte) (*sidecar.SidecarRecovery, error) {
+	self.words = string(words)
+	self.calls = append(self.calls, "recover")
+	return &sidecar.SidecarRecovery{Phase: sidecar.SidecarRecoveryPending, Waiting: "the admission is filed and not yet landed"}, nil
+}
+
+// A person who holds only the 12 words, on a device whose keys are lost: ur login --recover starts the network over
+// before it enrolls, as ur login does, since the daemon refuses an enrollment without that and the words would then let
+// nobody in. A no signs nobody in and reads no code.
+func TestLoginRecoverStartsALostNetworkOver(t *testing.T) {
+	networkId, sidecarId := sidecar.NewId(), sidecar.NewId()
+	lost := urNetworkStatus{NetworkId: networkId, Name: "k7q2m9", SidecarId: &sidecarId, State: string(sidecar.SidecarStateUnenrolled), Reason: string(sidecar.SidecarReasonKeystoreLost)}
+	words := testUrRecoveryWords(t)
+	for _, row := range []struct {
+		name    string
+		answers []string
+		want    []string
+	}{
+		{"confirmed", []string{"y", words}, []string{"sign in", "start over " + networkId.String(), "enroll " + networkId.String(), "recover"}},
+		{"declined", []string{""}, nil},
+	} {
+		cli, tty, _, state, _ := testInstallBatch(t, row.answers...)
+		testInstallFile(t, filepath.Join(state, "sidecar.json"), "{}", 0o600)
+		target := &testUrLostRecoverTarget{testUrStartOverTarget: testUrStartOverTarget{
+			testUrSetupTarget: testUrSetupTarget{
+				testUrDaemonTarget: testUrDaemonTarget{statusValue: sidecar.SidecarStatus{State: sidecar.SidecarStateUnenrolled, Reason: sidecar.SidecarReasonKeystoreLost}},
+				networks:           []urNetworkStatus{lost},
+			},
+			old: sidecarId,
+		}}
+		daemon := startTestControlDaemon(t, target, nil)
+		cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
+		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+			target.calls = append(target.calls, "sign in")
+			return "synthetic-key", nil, nil
+		}
+		code := cli.main(t.Context(), []string{"ur", "login", "--recover"})
+		if !slices.Equal(target.calls, row.want) || (code == urExitOk) != (row.want != nil) || (target.words == words) != (row.want != nil) {
+			t.Errorf("%s: exit %d after %q, want %q: %s%s", row.name, code, target.calls, row.want, tty.written.String(), cli.stderr)
+		}
+		if said := tty.written.String(); !strings.Contains(said, "start over as a new device? [y/N] ") {
+			t.Errorf("%s: ur asked %q", row.name, said)
+		}
+	}
+}
+
 // identity.start_over is a Confirm method: only a confirmed control call runs it.
 func TestStartOverIsConfirmOnly(t *testing.T) {
 	methods := urStartOverMethods(&testUrStartOverTarget{})

@@ -1441,7 +1441,7 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 
 // D-CACHE-25's month (broker_cached_price_check.go): where the job checks cached prices and a version stands, each
 // seller whose newest due month is unread has its bill read against the month's served sums, the month marked read for
-// it unless its bill could not be read, and the confirmations the check makes kept until a full build publishes them.
+// it unless its bill could not be read or is still to be entered, and the confirmations the check makes kept until a full build publishes them.
 // Answers every confirmation no published build carries yet. A check that fails is logged and read again next run.
 func (self *ComputeProviderPricesJob) checkCachedPrices(ctx context.Context, now time.Time, current *ComputeCatalogVersion) map[computeCatalogCachedKey]*computeCatalogCachedCheck {
 	if self.cachedCheck == nil {
@@ -1497,7 +1497,7 @@ func (self *ComputeProviderPricesJob) cachedPricesPublished(published map[comput
 func (self *ComputeProviderPricesJob) logCachedPriceReport(report *ComputeCachedPriceCheckReport) {
 	month := report.Month.Format("2006-01")
 	for _, provider := range report.Unavailable {
-		self.log.Warningf("[compute] compute_provider_prices: %s's bill for %s did not read; its cached prices stay as they are until it does: %s", provider, month, report.Faults[provider])
+		self.log.Warningf("[compute] compute_provider_prices: %s's bill for %s did not read; its cached prices stay as they are until it does: %v", provider, month, report.UnavailableErrs[provider])
 	}
 	for _, checked := range report.Models {
 		switch {

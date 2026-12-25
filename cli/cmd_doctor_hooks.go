@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +20,8 @@ const urMethodDoctorHooks = "status.hooks"
 type urDoctorActivity struct {
 	Open    int                         `json:"open,omitempty"`
 	Sources map[string]*urDoctorSources `json:"sources,omitempty"`
+	// A hosted network's runs are not known yet, so Open may be too few. Sources holds the others'.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // Keep timestamps separate so a hook before installation cannot hide a later MCP-only session.
@@ -62,6 +66,49 @@ func (self *urDoctorActivity) untrusted(name string, installedMillis int64) bool
 	return observed != nil && observed.ToolMillis >= installedMillis && observed.HookMillis < installedMillis
 }
 
+// Pages of runs, as *sidecar.RecordProjection gives them.
+type urDoctorCoverage interface {
+	Coverage(ctx context.Context, args *sidecar.RecordCoverageArgs) (*sidecar.RecordCoveragePage, error)
+}
+
+// Observes every run projection holds. A network whose config this device has not read yet, as offline since it joined,
+// says only that its runs are unread: what the daemon's other networks hold is still reported.
+func (self *urDoctorActivity) read(ctx context.Context, projection urDoctorCoverage, args *sidecar.RecordCoverageArgs) error {
+	for ctx.Err() == nil {
+		page, err := projection.Coverage(ctx, args)
+		if errors.Is(err, sidecar.ErrRecordLogUnread) {
+			self.Unread = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, row := range page.Rows {
+			self.observe(row)
+		}
+		if page.NextCursor == "" || page.NextCursor == args.Cursor {
+			break
+		}
+		args.Cursor = page.NextCursor
+	}
+	return ctx.Err()
+}
+
+// The restart warning's words on open runs: at least so many where a network's are unread, and none where nothing is known.
+func (self *urDoctorActivity) openRuns() string {
+	runs := "runs"
+	if self.Open == 1 {
+		runs = "run"
+	}
+	switch {
+	case !self.Unread:
+		return fmt.Sprintf("%d open %s. ", self.Open, runs)
+	case 0 < self.Open:
+		return fmt.Sprintf("At least %d open %s. ", self.Open, runs)
+	}
+	return ""
+}
+
 // A daemon without hosted networks has no record to inspect.
 func urDoctorHooksMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	hosting, ok := target.(urStatusCoverageTarget)
@@ -82,18 +129,8 @@ func urDoctorHooksMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				Untrusted: 0 < pid,
 				Taint:     func() error { return network.Sidecar.TaintAncestorRuns(ctx, pid) },
 			}
-			for ctx.Err() == nil {
-				page, err := projection.Coverage(ctx, args)
-				if err != nil {
-					return nil, err
-				}
-				for _, row := range page.Rows {
-					activity.observe(row)
-				}
-				if page.NextCursor == "" || page.NextCursor == args.Cursor {
-					break
-				}
-				args.Cursor = page.NextCursor
+			if err := activity.read(ctx, projection, args); err != nil {
+				return nil, err
 			}
 		}
 		return activity, ctx.Err()
@@ -107,6 +144,9 @@ func (self *urDoctor) hooks(ctx context.Context) []urDoctorFinding {
 		return []urDoctorFinding{urDoctorNote("No local hook activity report. Check ur status.")}
 	}
 	findings := []urDoctorFinding{}
+	if reply.Unread {
+		findings = append(findings, urDoctorNote("A network's config is not read yet, so its hook activity is not in this check. Check ur status."))
+	}
 	for _, name := range mcp.HarnessNamesReleased(self.cli.ingest) {
 		path := filepath.Join(self.state, "harness", name+".json")
 		info, err := os.Lstat(path)

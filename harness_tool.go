@@ -139,7 +139,9 @@ type HarnessCall struct {
 	commandPlace *harnessCommandPlace
 	// Set by a command the kernel ended for memory, for its own lease.
 	memoryKill harnessMemoryKill
-	readback   harnessReadback
+	// Whether a process of the bash tool's has started for the call, however the call ends.
+	commandStarted atomic.Bool
+	readback       harnessReadback
 	// A plan-first turn may execute only reads.
 	planFirst     bool
 	enclaveDir    string
