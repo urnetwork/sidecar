@@ -784,6 +784,8 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		return log.complete && (once.has(log) || asked < log.readSyncNumber)
 	}
 	if payloads == nil && whole() {
+		// that answer is newer than the check of ctx, whose later looks go by it too
+		once.read(log)
 		if then != nil {
 			return then(log)
 		}

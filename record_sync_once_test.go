@@ -208,6 +208,59 @@ func TestRecordSyncsAskedTogetherReadTheLogOnce(t *testing.T) {
 	}
 }
 
+// A context that holds the sync given it as it begins to wait for the one under way, once it told so, until let go.
+type testHeldSyncContext struct {
+	context.Context
+	waits chan struct{}
+	letGo chan struct{}
+	once  sync.Once
+}
+
+func (self *testHeldSyncContext) Err() error {
+	self.once.Do(func() {
+		self.waits <- struct{}{}
+		<-self.letGo
+	})
+	return self.Context.Err()
+}
+
+// A check that waited while another sync read the log has its first look in that one's answer: its later looks read
+// nothing again, as after a look it took itself.
+func TestRecordSyncOnceGoesByAnothersAnswer(t *testing.T) {
+	world, reader, record, counted := newTestCountedReader(t)
+	logId := world.auth.logId
+	streams := &testHeldStreams{testCountedStreams: counted, listing: make(chan struct{}), letGo: make(chan struct{})}
+	record.Bind(streams, func() RecordAuthView { return world.auth })
+	synced, looked := make(chan error, 2), make(chan error, 1)
+	go func() { synced <- reader.Sync(t.Context(), logId) }()
+	<-streams.listing
+
+	check, end := withRecordSyncOnce(t.Context())
+	defer end()
+	held := &testHeldSyncContext{Context: check, waits: make(chan struct{}), letGo: make(chan struct{})}
+	go func() { looked <- reader.Sync(held, logId) }()
+	<-held.waits
+	streams.letGo <- struct{}{}
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	// begun after the check asked, and over before it goes on
+	go func() { synced <- reader.Sync(t.Context(), logId) }()
+	<-streams.listing
+	streams.letGo <- struct{}{}
+	if err := <-synced; err != nil {
+		t.Fatal(err)
+	}
+	streams.listing = nil
+	close(held.letGo)
+	if err := <-looked; err != nil || counted.listed != 2 {
+		t.Fatalf("the check's first look listed the log's streams, %d times by now: %v", counted.listed, err)
+	}
+	if err := reader.Sync(check, logId); err != nil || counted.listed != 2 {
+		t.Fatalf("the check's second look listed the log's streams, %d times by now: %v", counted.listed, err)
+	}
+}
+
 // A sync judges what it reads by the rights it finds as it begins. A caller that asks once those have changed reads for
 // itself, though the sync from before ends whole while it waits.
 func TestRecordSyncAskedAfterTheRightsChangedReadsForItself(t *testing.T) {
