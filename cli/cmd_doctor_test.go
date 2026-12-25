@@ -324,6 +324,49 @@ func TestDoctorServiceTemplates(t *testing.T) {
 	}
 }
 
+// Run from a program that moved XDG_CONFIG_HOME for itself, as a snap's terminal does, doctor reads the unit where it
+// stands, and its repair writes that one: a second unit, which systemd never reads, would be all that it repaired.
+func TestDoctorFindsTheUnitWhereItStands(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	standing := doctor.env
+	moved := *standing
+	moved.xdgConfigHome = t.TempDir()
+	doctor.env = &moved
+	plan, err := unitPlanFor(standing, "default", doctor.executable, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := unitPlanFor(standing, "work", doctor.executable, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testInstallFile(t, plan.path, "stale", 0600)
+	testInstallFile(t, work.path, string(work.content), 0600)
+	if names := doctor.instances(); !slices.Contains(names, "work") {
+		t.Errorf("the unit of another instance is not seen: %v", names)
+	}
+	if said := doctor.named([]string{doctor.executable}); said != "The unit names "+doctor.executable+"." {
+		t.Error(said)
+	}
+	checks := []urDoctorCheck{{name: "unit", read: doctor.daemon}}
+	if err := doctor.report(t.Context(), checks, false, true); err != nil {
+		t.Fatal(err, output)
+	}
+	if strings.Contains(output.String(), "The unit is missing") {
+		t.Error(output)
+	}
+	if content, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(content, plan.content) {
+		t.Errorf("the unit that stands was not repaired: %q, %v", content, err)
+	}
+	second, err := unitPlanFor(&moved, "default", doctor.executable, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(second.path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a second unit was written: %v", err)
+	}
+}
+
 // An older daemon answers only its own release's ur: doctor asks as that one, and so says what a restart ends. One that
 // answers nobody is restarted with no count made up.
 func TestDoctorAsksAnOlderDaemon(t *testing.T) {
