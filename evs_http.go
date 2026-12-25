@@ -373,6 +373,9 @@ type evsCall struct {
 	retry bool
 	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
 	cutOnce bool
+	// Whether a token exchange that api refuses for now ends the call at once, its caller asking again in a wait of its
+	// own (PlaceWholeMigration).
+	tokenOnce bool
 	// Whether a 202 answers as a 200 does: a route that queues its work, as POST .../drops/preview does.
 	accepted bool
 	// A route with a smaller refusal envelope can enforce its bound before the shared protobuf decoder.
@@ -832,7 +835,7 @@ func (self *evsHttp) asksAgain(call *evsCall, err error, attempt int) bool {
 // answers until it has loaded the network's state, and the read may ask once more, after the wait it answers.
 func (self *evsHttp) asksTokenAgain(call *evsCall, err error, attempt int) (time.Duration, bool) {
 	var apiErr *SidecarApiError
-	if !call.retry || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
+	if !call.retry || call.tokenOnce || self.settings.ReadRetryCount <= attempt || !errors.Is(err, errEvsNoServiceToken) || !errors.As(err, &apiErr) {
 		return 0, false
 	}
 	refusal := sidecarServiceTokenRefusalOf(err)
