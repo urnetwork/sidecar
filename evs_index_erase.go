@@ -904,15 +904,15 @@ type IndexResumeArgs struct {
 	// The erasure's documents as its caller reads them from its ERASEs' notes, which the CUT lists where a crash or a
 	// full set left it missing; nil where the caller cannot, and then a missing CUT is ErrIndexEraseNotCut.
 	Documents []*IndexCutDocument
+	// As IndexRewriteArgs'.
+	Complete   bool
+	Note       []byte
+	Completion bool
 	// Every document of the erasure where it costs a look at the index to tell, asked for only when a CUT is this
 	// device's to make: it takes Documents' place. Nil where Documents are all.
 	Find func(ctx context.Context) ([]*IndexCutDocument, error)
 	// The most of Documents the set holds at once, as IndexCutPartsArgs'; 0 for one CUT of all.
 	DocumentCount int
-	// As IndexRewriteArgs'.
-	Complete   bool
-	Note       []byte
-	Completion bool
 }
 
 // What a resume did.
@@ -920,11 +920,11 @@ type IndexResumeResult struct {
 	// Not yet this device's: another device of the member resumes only from then.
 	NotBefore time.Time
 	// The CUT it committed, nil where the set listed the erasure.
-	Cut *IndexCutResult
+	Cut     *IndexCutResult
+	Rewrite *IndexRewriteResult
 	// Every document of the erasure was listed. False where a part of it waits (evs_index_parts.go), which Rewrite then
 	// tells of.
-	Listed  bool
-	Rewrite *IndexRewriteResult
+	Listed bool
 }
 
 // Resumes an erasure on this ref from evs's state (§11.12's reconcile row): the CUT where it is missing, then the
@@ -947,6 +947,11 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 	result := &IndexResumeResult{}
 	erasure := indexErasureOf(view.erasureSet, args.ErasureId)
 	parts := indexErasurePartsListed(view.erasureSet, args.ErasureId)
+	listed := erasure
+	if 0 < len(parts) {
+		// its own CUT, the last, is still to go, or went before it took more
+		erasure = nil
+	}
 	if erasure == nil && len(parts) == 0 && len(progress.erases) == 0 && len(progress.closures) == 0 && args.Role != IndexResumeEraser {
 		// an erasure that committed nothing never began: only its own device's journal retries it
 		return result, ErrIndexErasureNotBegun
@@ -956,8 +961,8 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 		for _, part := range parts {
 			lastMs = max(lastMs, part.GetCutMs())
 		}
-		if erasure != nil {
-			lastMs = max(lastMs, erasure.GetCutMs())
+		if listed != nil {
+			lastMs = max(lastMs, listed.GetCutMs())
 		}
 		notBefore := time.UnixMilli(lastMs).Add(self.settings.ResumeAfter)
 		if self.clock.Now().Before(notBefore) {
@@ -965,7 +970,7 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 			return result, nil
 		}
 	}
-	if (erasure == nil || 0 < len(parts)) && !progress.complete() {
+	if erasure == nil && !progress.complete() {
 		if len(args.Documents) == 0 {
 			return result, ErrIndexEraseNotCut
 		}
@@ -976,7 +981,7 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 			}
 		}
 		cut, err := self.CutParts(ctx, &IndexCutPartsArgs{
-			ErasureId: args.ErasureId, Documents: documents, DocumentCount: args.DocumentCount, Relisted: erasure != nil,
+			ErasureId: args.ErasureId, Documents: documents, DocumentCount: args.DocumentCount, Relisted: listed != nil,
 		})
 		if cut != nil {
 			result.Cut = cut.Cut

@@ -166,6 +166,12 @@ func (self *mailEraseIndexTestEraser) Cut(ctx context.Context, args *IndexCutArg
 	return &IndexCutResult{}, nil
 }
 
+// A mail erasure has no part of its own: a file erasure's alone, which this fake does not run.
+func (self *mailEraseIndexTestEraser) CutParts(ctx context.Context, args *IndexCutPartsArgs) (*IndexCutPartsResult, error) {
+	cut, err := self.Cut(ctx, &IndexCutArgs{ErasureId: args.ErasureId, Documents: args.Documents})
+	return &IndexCutPartsResult{Cut: cut, Through: err == nil}, err
+}
+
 func (self *mailEraseIndexTestEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*IndexResumeResult, error) {
 	world := self.world
 	self.resumes = append(self.resumes, args)

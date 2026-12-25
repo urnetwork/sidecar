@@ -326,15 +326,21 @@ type recordEraseJournal struct {
 	DeferredMillis int64 `json:"deferred_ms,omitempty"`
 }
 
-// Whether the documents name key.
-func (self *recordEraseJournal) lists(key []byte) bool {
-	return slices.ContainsFunc(self.Documents, func(document *recordEraseJournalDocument) bool { return bytes.Equal(document.Key, key) })
+// The keys the documents name.
+func (self *recordEraseJournal) listed() map[string]bool {
+	keys := map[string]bool{}
+	for _, document := range self.Documents {
+		keys[string(document.Key)] = true
+	}
+	return keys
 }
 
 // Adds turns, every version of each, to the documents and cards that do not name them.
 func (self *recordEraseJournal) list(turns []*recordEraseJournalCard) {
+	listed := self.listed()
 	for _, turn := range turns {
-		if !self.lists(turn.Key) {
+		if !listed[string(turn.Key)] {
+			listed[string(turn.Key)] = true
 			self.Documents = append(self.Documents, &recordEraseJournalDocument{Key: bytes.Clone(turn.Key), ThroughEpoch: true})
 			self.Cards = append(self.Cards, turn)
 		}
@@ -390,8 +396,6 @@ type recordEraseJournalCard struct {
 // the erasures this process ran or took up to their end, which a look passes over though no ERASE says complete (a
 // rewrite with no file to rewrite has no key left to say so).
 type recordErasing struct {
-	// what the record's erasers run by; nil takes DefaultRecordEraserSettings
-	settings          *RecordEraserSettings
 	stateLock         sync.Mutex
 	open              RecordEraseIndexOpen
 	cardStream        func(*indexRecordReaderStream) recordReenterStream
@@ -402,6 +406,8 @@ type recordErasing struct {
 	settledErasureIds map[Id]bool
 	// The bound EVS client's statement poster, nil for a client without one.
 	statements func() EvsFileStatementFunction
+	// What the record's erasers run by; nil takes DefaultRecordEraserSettings.
+	settings *RecordEraserSettings
 }
 
 // Whether erasureId ran to its end in this process.
@@ -1062,6 +1068,7 @@ func (self *RecordEraser) findTurns(ctx context.Context, index RecordEraseIndex,
 	if journal.TurnsNamed || !self.namesTurns(index, journal.LogId) {
 		return nil, nil
 	}
+	listed := journal.listed()
 	found := []*recordEraseJournalCard{}
 	for _, card := range journal.Cards {
 		if card.Turn {
@@ -1075,7 +1082,7 @@ func (self *RecordEraser) findTurns(ctx context.Context, index RecordEraseIndex,
 			return nil, err
 		}
 		for _, key := range keys {
-			if !journal.lists(key[:]) {
+			if !listed[string(key[:])] {
 				found = append(found, &recordEraseJournalCard{Key: bytes.Clone(key[:]), StreamSidecarId: card.StreamSidecarId, RefId: card.RefId, RunId: card.RunId, Turn: true})
 			}
 		}
@@ -2082,22 +2089,22 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 			ErasureId: erasureId, LogId: logId, Erased: entryIds,
 			Index: &RecordEraseIndexResult{},
 		}
+		index := &recordEraseTakenIndex{RecordEraseIndex: index, documentCount: self.settings.CutDocumentCount, find: func(ctx context.Context) ([]*IndexCutDocument, error) {
+			found, err := self.findTurns(ctx, index, journal, false)
+			if err != nil {
+				return nil, err
+			}
+			listed := journal.listed()
+			journal.list(found)
+			documents, err := journal.cutDocuments()
+			for _, document := range documents {
+				document.Held = !listed[string(document.Key[:])]
+			}
+			return documents, err
+		}}
 		testHookBarrier("record.erase.resume.before", recordChainIdText(logId))
 		resumed, err := index.Resume(ctx, &IndexResumeArgs{
-			ErasureId: erasureId, Role: role, Documents: cutDocuments, DocumentCount: self.settings.CutDocumentCount,
-			Complete: true, Note: bytes.Clone(first.SealedNote),
-			Find: func(ctx context.Context) ([]*IndexCutDocument, error) {
-				found, err := self.findTurns(ctx, index, journal, false)
-				if err != nil {
-					return nil, err
-				}
-				journal.list(found)
-				documents, err := journal.cutDocuments()
-				for _, document := range documents {
-					document.Held = slices.ContainsFunc(found, func(turn *recordEraseJournalCard) bool { return bytes.Equal(turn.Key, document.Key[:]) })
-				}
-				return documents, err
-			},
+			ErasureId: erasureId, Role: role, Documents: cutDocuments, Complete: true, Note: bytes.Clone(first.SealedNote),
 		})
 		testHookBarrier("record.erase.resume.after", recordChainIdText(logId))
 		result.Index.DocumentCount, result.Index.CardCount = len(journal.Documents), journal.cardCount()
@@ -2557,4 +2564,19 @@ func (self *recordEraseNewestStore) Progress(ctx context.Context, erasureId Id) 
 		reopened.erases = append(reopened.erases, &copied)
 	}
 	return reopened, nil
+}
+
+// An index an erasure another device began is taken up on (ResumeOthers): in parts, and asking find for the erasure's
+// documents only where a CUT is this device's to make, since what tells them reads the whole index.
+type recordEraseTakenIndex struct {
+	RecordEraseIndex
+	documentCount int
+	find          func(ctx context.Context) ([]*IndexCutDocument, error)
+}
+
+// See RecordEraseIndex.
+func (self *recordEraseTakenIndex) Resume(ctx context.Context, args *IndexResumeArgs) (*IndexResumeResult, error) {
+	taken := *args
+	taken.DocumentCount, taken.Find = self.documentCount, self.find
+	return self.RecordEraseIndex.Resume(ctx, &taken)
 }

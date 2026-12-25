@@ -38,7 +38,7 @@ type testEraseTurnsWorld struct {
 	index           *sidecar.RecordEraseTestIndex
 	laptop, desktop *sidecar.SidecarRecord
 	tap             *testEraseIndexTap
-	entry           *sidecar.RecordEntryRef
+	entry, note     *sidecar.RecordEntryRef
 	turns           [][16]byte
 }
 
@@ -61,7 +61,7 @@ func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *tes
 		record.SetEraserSettingsForTest(settings)
 	}
 	world.entry = testRecordAppend(t, world.laptop, testEraseTurnsDraft(&runId, turnCount))
-	testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
+	world.note = testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
 	if err := world.laptop.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +182,30 @@ func TestRecordEraseInPartsTakenUpByAnotherDevice(t *testing.T) {
 	if documentCount, idCount := world.index.ErasureParts(result.ErasureId); documentCount > 3 || idCount != 1 {
 		t.Fatalf("the first device, back again, lists %d documents under %d ids", documentCount, idCount)
 	}
+}
+
+// A run erased whole, an erasure an entry here: the first one's re-entry gives the index each turn back, for the entry
+// that still holds them, and the last one takes them all.
+func TestRecordEraseOfARunOfMoreTurnsThanTheSetHolds(t *testing.T) {
+	world := newTestEraseTurnsWorld(t, 11, 3)
+	settings := sidecar.DefaultRecordEraserSettings()
+	settings.CutDocumentCount, settings.CutPartCount, settings.EntryCount = 3, 6, 1
+	world.laptop.SetEraserSettingsForTest(settings)
+	args := world.args()
+	args.EntryIds = []sidecar.Id{world.note.EntryId, world.entry.EntryId}
+	results, err := world.laptop.Eraser().EraseAll(t.Context(), args)
+	if err != nil || len(results) != 2 {
+		t.Fatalf("%d erasures: %v", len(results), err)
+	}
+	for _, result := range results {
+		if result.Index == nil || !result.Index.Completed || result.Index.DocumentCount < 12 {
+			t.Fatalf("an erasure of the run: %+v", result.Index)
+		}
+	}
+	if held := world.held(); held != 0 {
+		t.Fatalf("the index still holds %d turns of the erased run", held)
+	}
+	world.index.Sweep()
 }
 
 // Past the bound of the whole nothing is erased, the entry's own turns counted, and the refusal names the bound.

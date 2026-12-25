@@ -433,10 +433,10 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	}
 	now := self.client.clock.Now()
 	byId := map[Id]*SidecarErasure{}
+	heads := map[indexErasurePartHead]Id{}
 	last := map[Id]time.Time{}
 	order := []Id{}
 	marks := map[Id]*evsErasureMark{}
-	heads := map[indexErasurePartHead]Id{}
 	for _, erasure := range erasures {
 		id, complete, applies := erasure.completionState()
 		if !applies {

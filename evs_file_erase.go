@@ -856,8 +856,8 @@ func (self *EvsRepo) fileEraseHistory(ctx context.Context, target *evsFileEraseT
 func (self *EvsRepo) fileEraseChunkCount(target *evsFileEraseTarget) (uint32, error) {
 	count := mailIndexChunkBound(target.paddedSize(), self.client.settings.FileEraseTextGrowthFactor, DefaultIndexFormatSettings())
 	settings := self.client.settings
-	if uint64(max(0, settings.FileEraseDocumentMaxCount))*uint64(max(1, settings.FileErasePartMaxCount)) < uint64(count) {
-		return 0, ErrEvsFileEraseTooLarge
+	if most := uint64(max(0, settings.FileEraseDocumentMaxCount)) * uint64(max(1, settings.FileErasePartMaxCount)); most < uint64(count) {
+		return 0, fmt.Errorf("%w: %d documents, at most %d", ErrEvsFileEraseTooLarge, count, most)
 	}
 	return count, nil
 }
