@@ -102,6 +102,11 @@ func TestMemberSearchListsAParkedDevicesOwnVaultAsConsentPending(t *testing.T) {
 		t.Fatalf("its search covers %d refs and leaves out %+v", len(scoped), excluded)
 	}
 
+	// an entry about something else leaves it waiting, and ends no search that says so
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false))
+	if !pending.valid() {
+		t.Fatal("the choice of an indexer ended the parked phone's search")
+	}
 	net.mustPost(laptop, bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{Header: net.header(), SidecarId: phone.sidecarId.Bytes()})
 	acl, err := net.log.State().Acl()
 	if err != nil {
@@ -110,6 +115,66 @@ func TestMemberSearchListsAParkedDevicesOwnVaultAsConsentPending(t *testing.T) {
 	if !acl.ConsentedFor(phone.sidecarId, dana) || memberSearchConsentPending(acl, phone.sidecarId, acl.Repo(vault)) || pending.valid() {
 		t.Fatal("the vault still waits for consent once Dana confirmed her phone")
 	}
+}
+
+// A search open while the config moves goes on unless the entry changes what this device may see of the repo it reads
+// (D-MCP-25): the choice of an indexer, another device's admission, another repo and a grant to somebody else end none,
+// and a lost read or a new set of path rules ends the search of its own repo alone.
+func TestMemberSearchOutlastsConfigEntriesAboutSomethingElse(t *testing.T) {
+	net := newTestConfigNet(t)
+	dana, phone := net.consentedMember("dana")
+	ben, benLaptop := net.consentedMember("ben")
+	create := func(signer testConfigDevice, label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(signer, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	grant := func(repoId Id, subject Id, role protocol.RepoGrantRole) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{Header: net.header(), RepoId: repoId.Bytes(), Subject: subject.Bytes(), Role: role})
+	}
+	farm := create(net.owner, "farm", protocol.RepoKind_REPO_KIND_GENERAL)
+	ruled := create(net.owner, "ruled", protocol.RepoKind_REPO_KIND_GENERAL)
+	inbox := create(net.owner, "drop box", protocol.RepoKind_REPO_KIND_GENERAL)
+	vault := create(phone, "dana vault", protocol.RepoKind_REPO_KIND_VAULT)
+	grant(farm, dana, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	grant(ruled, dana, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	grant(inbox, dana, protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT)
+	source, _ := newTestMemberReposOf(t, net, phone, testConfigId("directory repo"))
+	// what a search opened now holds of each repo
+	opened := map[Id]*SearchScopeRepo{}
+	for _, repoId := range []Id{farm, ruled, inbox, vault} {
+		opened[repoId] = testMemberRepoListed(t, source, repoId)
+	}
+	if !opened[farm].Readable || !opened[ruled].Readable || !opened[inbox].DepositOnly || !opened[vault].Readable {
+		t.Fatalf("the phone lists %+v", opened)
+	}
+	stand := func(what string, want ...Id) {
+		t.Helper()
+		for repoId, repo := range opened {
+			if repo.valid() != slices.Contains(want, repoId) {
+				t.Errorf("after %s the search of %s goes on: %t", what, repoId, repo.valid())
+			}
+		}
+	}
+	stand("nothing", farm, ruled, inbox, vault)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false))
+	stand("the choice of an indexer", farm, ruled, inbox, vault)
+	net.admitDevice(phone, net.device("dana laptop", dana), 0)
+	stand("the admission of another device", farm, ruled, inbox, vault)
+	create(benLaptop, "ben vault", protocol.RepoKind_REPO_KIND_VAULT)
+	stand("another repo", farm, ruled, inbox, vault)
+	grant(farm, ben, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	stand("a grant to somebody else", farm, ruled, inbox, vault)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_PREFIX_RULES, net.prefixRules(ruled))
+	stand("rules for the paths of one", farm, inbox, vault)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{Header: net.header(), RepoId: farm.Bytes(), Subject: dana.Bytes()})
+	stand("a lost read", inbox, vault)
+	grant(inbox, dana, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+	stand("a repo it can read now", vault)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	stand("the phone's own revocation")
 }
 
 // The search source of a device that has the keys of a general repo and never read it: the source, the repo, its ref key
