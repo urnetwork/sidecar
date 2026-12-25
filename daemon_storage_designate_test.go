@@ -305,7 +305,7 @@ func TestStoreRemovalSendsTheNamingThatWaitsFirst(t *testing.T) {
 }
 
 // A naming that the log refuses takes along what its act signed after it, the end of the holder's designation: alone, that
-// one would leave the network no store.
+// one would leave the network no store. A later refusal, of a naming its act said would go again, is told to the person.
 func TestStoreDesignationThatIsRefusedLeavesTheStoreWhereItIs(t *testing.T) {
 	for _, later := range []bool{false, true} {
 		sidecar, deltaApi, _, next := newStoreDesignationTest(t)
@@ -325,6 +325,17 @@ func TestStoreDesignationThatIsRefusedLeavesTheStoreWhereItIs(t *testing.T) {
 		pendings, err := sidecar.pendingStatements()
 		if posts := deltaApi.postsSoFar(); err != nil || len(pendings) != 0 || len(posts) != len(answers) {
 			t.Errorf("refused later %t: %d statements posted, not %d, and %d wait, %v", later, len(posts), len(answers), len(pendings), err)
+		}
+		if !later {
+			if items := testPendingOfKind(t, sidecar, SidecarApprovalProposal); len(items) != 0 {
+				t.Errorf("a refusal the act itself answered is told again: %+v", items)
+			}
+			continue
+		}
+		item, standing := ownProposalStanding(t, sidecar)
+		if standing.Outcome != SidecarProposalRefused || item.SidecarId == nil || *item.SidecarId != next.sidecarId ||
+			!strings.Contains(standing.Text, "as the holder of the network's storage") || !strings.Contains(standing.Text, "stays where") {
+			t.Errorf("a naming refused later is told as %+v %+v", item, standing)
 		}
 	}
 }

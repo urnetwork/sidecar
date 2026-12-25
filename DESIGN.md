@@ -5474,9 +5474,9 @@ waits     a proposal in the log is not its act. From its post on, the device tha
           command that signed, and §18.5's results carry them. The completing cosign, a veto, or a read
           of the log past its not_after, never the device's clock alone, ends it: the approvals event
           goes out, and the item says how it ended until the person takes it away. A revocation, a
-          member's removal or a change of the Owners and Admins, signed as no answer to an approval,
-          whose post was to go again and was then refused or lapsed is told by the same event and
-          item, unless another signature did it meanwhile
+          member's removal, a change of the Owners and Admins or a naming of the network's storage
+          holder, signed as no answer to an approval, whose post was to go again and was then refused
+          or lapsed is told by the same event and item, unless another signature did it meanwhile
 effects   from the revocation's position n', at k > 1 its completing cosign's (§7.10; §10.7's KF4):
           the target leaves every repo's key holders, so a write needs a generation covering n'
           (412; receivers 451); api removes its client, and evs and gkm refuse its tokens through

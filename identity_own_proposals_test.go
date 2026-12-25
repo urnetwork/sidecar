@@ -334,6 +334,8 @@ func TestEveryProposedActNamesWhatItIs(t *testing.T) {
 		bridge.SignedType_SIGNED_MEMBER_REVOKE: {statement: &bridge.MemberRevoke{MemberId: memberId.Bytes()}, act: "The removal of member", subject: &memberId},
 		bridge.SignedType_SIGNED_MEMBER_ADMIT:  {statement: &protocol.MemberAdmit{MemberId: memberId.Bytes()}, act: "The new role of member", subject: &memberId},
 		bridge.SignedType_SIGNED_ADMIN_SET:     {statement: &protocol.AdminSet{}, act: "Owners and Admins"},
+		bridge.SignedType_SIGNED_INDEXER_SET: {statement: &protocol.IndexerSet{SidecarId: deviceId.Bytes(), Store: true},
+			act: "as the holder of the network's storage", subject: &deviceId},
 		bridge.SignedType_SIGNED_RECOVERY_BIND: {statement: &protocol.AdminSet{}, act: "recovery code"},
 	} {
 		statement, err := proto.Marshal(test.statement)
