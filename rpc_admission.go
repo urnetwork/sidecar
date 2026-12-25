@@ -515,7 +515,7 @@ func (self *Subprotocol) peerAdmissionStands(sourceId connect.Id) bool {
 		return false
 	}
 	stateVersion := authority.Pin().GetVersion()
-	if stateVersion == peer.AdmissionVersion {
+	if stateVersion == peer.AdmissionVersion && authorityRemovedThrough(authority) == 0 {
 		// an agent's admission ends at its not_after whatever the state does (§7.9), so its Hello does
 		// too, read against the admission the Hello verified; one with no admission held stands for none
 		if peer.Admission == nil || peer.Admission.Row == nil {

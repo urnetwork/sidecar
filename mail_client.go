@@ -258,6 +258,9 @@ type MailClientReceiverStatus struct {
 	// A registration is held, and a key is live so it serves.
 	Listening bool
 	Serving   bool
+	// While no key is live, when the first one goes live and mail comes in; senders try again until then. Zero where that
+	// isn't known.
+	ServeTime time.Time
 	// When the permission it receives under ends, zero where it has no end: until mail is turned off here (Disable), this
 	// device is removed or an admin takes it back.
 	GrantEndTime time.Time
@@ -286,8 +289,8 @@ func (self MailClientReceiverStatus) equal(other *MailClientReceiverStatus) bool
 	if self.ApprovalId != nil && another.ApprovalId != nil && *self.ApprovalId == *another.ApprovalId {
 		another.ApprovalId = self.ApprovalId
 	}
-	if self.GrantEndTime.Equal(another.GrantEndTime) && self.ApprovalEndTime.Equal(another.ApprovalEndTime) {
-		another.GrantEndTime, another.ApprovalEndTime = self.GrantEndTime, self.ApprovalEndTime
+	if self.GrantEndTime.Equal(another.GrantEndTime) && self.ApprovalEndTime.Equal(another.ApprovalEndTime) && self.ServeTime.Equal(another.ServeTime) {
+		another.GrantEndTime, another.ApprovalEndTime, another.ServeTime = self.GrantEndTime, self.ApprovalEndTime, self.ServeTime
 	}
 	return self == another
 }
@@ -358,6 +361,7 @@ type MailClientArgs struct {
 // The mail on one device for one network. See the file header.
 type MailClient struct {
 	blocks    mailBlockCache
+	listRules mailListRuleParts
 	networkId Id
 	sidecarId Id
 	store     SidecarStore
@@ -417,6 +421,10 @@ type MailClient struct {
 	imapStores map[Id]*MailImapStore
 	// the member's vault, by mailbox, built at first use over the binding (mail_codes.go)
 	vaults map[Id]*MailVault
+	// the last end of each login that this process ran, or runs, and when it last looked for logins whose time in Trash
+	// ended (mail_login_end.go)
+	loginEnds   map[Id]*MailLoginEndState
+	trashPurged time.Time
 	// whether mail is on: this device's enable, kept in the store, or the network's status as last read
 	enabledLoaded  bool
 	enabledLocally bool

@@ -273,7 +273,7 @@ func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFin
 			}
 			display := *file
 			display.Path = remote + "/" + file.Path
-			candidates = append(candidates, &fileCandidate{scope: fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, file: &display, relative: strings.TrimPrefix(file.Path, prefix+"/"), folded: fileFoldName(file.Path)})
+			candidates = append(candidates, &fileCandidate{scope: fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, file: &display, relative: strings.TrimPrefix(file.Path, prefix+"/"), folded: fileFoldName(file.Path), repo: repo})
 		}
 	}
 	if !selected && args.Path != "" {
@@ -356,7 +356,7 @@ func (self *Sidecar) FindFiles(ctx context.Context, args FileFindArgs, taint fun
 	if err != nil {
 		return nil, err
 	}
-	for _, match := range out.Files {
+	for _, match := range slices.Concat(out.Files, out.Deleted) {
 		if matcher([]byte(match.Path)) || matcher([]byte(match.Why)) {
 			return nil, errHarnessDesignNotAllowed
 		}

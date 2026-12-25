@@ -100,7 +100,17 @@ type mailBlockDecision struct {
 	FirstAttempt int64              `json:"first_attempt,omitempty"`
 	LastExit     Id                 `json:"last_exit,omitempty"`
 	Trained      bool               `json:"trained,omitempty"`
-	version      uint64
+	// A rule's own record, and what a rule decided on one list (mail_list_rule.go).
+	Rule      *mailListRuleState `json:"rule,omitempty"`
+	RuleId    string             `json:"rule_id,omitempty"`
+	RuleGrant Id                 `json:"rule_grant,omitempty"`
+	// The person keeps this list, whatever the rule did with it.
+	Kept bool `json:"kept,omitempty"`
+	// When the person let the rule decide on it anew.
+	Released int64 `json:"released,omitempty"`
+	// The message whose link was used wears the rule's label.
+	Labeled bool `json:"labeled,omitempty"`
+	version uint64
 }
 
 // The choice in force while a replacement is still being edited.
@@ -289,7 +299,7 @@ func (self *mailBlockBook) start(ctx context.Context, candidates []*mailBlockCan
 // Replaces a draft choice, or stages a change from the history for confirmation.
 func (self *mailBlockBook) decide(ctx context.Context, key, choice string) error {
 	record := self.decisions[key]
-	if record == nil {
+	if record == nil || record.ruled() || record.Rule != nil {
 		return ErrMailBlockChoice
 	}
 	if record.Finished != 0 {
@@ -397,7 +407,7 @@ func (self *mailBlockBook) history() *MailBlockHistory {
 	history := &MailBlockHistory{Entries: []*MailBlockEntry{}}
 	for _, record := range self.decisions {
 		record = record.effective()
-		if record.Sender.Kind == "request" || record.Finished == 0 || record.Card.Decision == "later" {
+		if record.Sender.Kind == "request" || record.Finished == 0 || record.Card.Decision == "later" || record.Rule != nil || record.listRuleSilent() {
 			continue
 		}
 		if record.blocked() {
@@ -412,6 +422,7 @@ func (self *mailBlockBook) history() *MailBlockHistory {
 		}
 		entry := &MailBlockEntry{
 			Card: &record.Card, State: state, Time: max(record.Unblocked, record.Finished), SubscribeUrl: record.SubscribeUrl, Failure: record.Failure,
+			RuleId: record.RuleId, Kept: record.Kept,
 		}
 		if record.Card.Why == "website" {
 			entry.UnsubscribeUrl = record.Target
