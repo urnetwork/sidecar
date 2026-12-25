@@ -16,7 +16,7 @@ import (
 )
 
 // An act that ends repo admins, not signed yet: the removal of devices, or a change of roles, which ends those whom the
-// policy, or a Team record's rule, made admins by their role.
+// policy, or a Team record's rule, made admins by their role, and in a Team record those by a row of their own.
 type configMovedEnd struct {
 	// the devices it removes, none for a change of roles, and the member it removes with them, nil for devices alone
 	removedIds      []Id
@@ -97,8 +97,8 @@ func (self *ConfigState) movedRepoIds() []Id {
 }
 
 // The position at which sidecarId stopped administering the repo by its row there, or was revoked or parked; 0 where the
-// log names none, as for a device that still stands, one suspended, or one the policy or its member's role made an admin
-// until they changed.
+// log names none, as for a device that still stands, one suspended, one the policy or its member's role made an admin
+// until they changed, or one whose own row in the Team record ended with that role.
 func (self *ConfigState) movedAdminEnd(repoId Id, sidecarId Id) uint64 {
 	device := self.SidecarRow(sidecarId)
 	end := max(device.GetRevokedAt(), device.GetParkedAt())

@@ -5,7 +5,8 @@
 //
 //	removal  before the MemberRevoke of a person is signed, this device signs for what their devices moved in; what it
 //	         can't sign for holds the removal, unless the person read that and goes on (config_inbox_keys.go's rows)
-//	role     so it does before a change of roles, for the repos the member's devices administer by the old role alone
+//	role     so it does before a change of roles, for the repos the member's devices administer by the old role alone, by
+//	         a row that ends with it too, as the one of the Team record's maker does (aclTeamRecordOwnRow)
 //	lost     the revocation of a lost or stolen device is signed at once, and this device signs right after it landed,
 //	         before the base that its bridge block takes
 //	keep     every device looks once at each repo it may sign in, remembers who signed there, and looks again as a move of
@@ -259,7 +260,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 		hold = self.settings.MovedAgainHold
 	}
 	for _, repoId := range state.movedRepoIds() {
-		_, rowEnd := state.movedRowAdminsGone(repoId, nil)
+		goneIds, rowEnd := state.movedRowAdminsGone(repoId, nil)
 		rowGone := passed < rowEnd
 		if !state.movedReads(repoId, ownId) {
 			switch {
@@ -270,7 +271,10 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			}
 			continue
 		}
-		if looked, due := self.movedAgain.due(state, repoId); !due || !looked && !rowGone {
+		// a row that counted only while its device's member had a role, as the Team record's maker's does, says of no position
+		// that it ended there, so the store is asked once
+		roleGone := slices.ContainsFunc(goneIds, func(goneId Id) bool { return state.movedAdminEnd(repoId, goneId) == 0 })
+		if looked, due := self.movedAgain.due(state, repoId); !due || !looked && !rowGone && !roleGone {
 			continue
 		}
 		owed, err := self.lookMovedAgain(ctx, state, repoId, nil)

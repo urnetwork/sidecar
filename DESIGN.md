@@ -15859,7 +15859,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
           role      a change of roles goes the same way, for the repos that the member's devices administer by the old
                     role alone, by the policy or as a Team record's admins, and not by the new one: signed for first,
                     named and held as a removal is. A device that a RepoAdmin row names stays an admin whatever the
-                    role, but in the admin inbox
+                    role, but in the admin inbox, and in the Team record by a row it filed for itself (8.8), as the
+                    device that moved the record in did
           lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
                     signed at once, and the device that signed it signs for them as soon as it has read it, before the
                     base its bridge block takes. The plan asks the store within MovedAgainWait in all; where it can't,
@@ -15874,8 +15875,10 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again
-                    at each tip it plans at, so a removal that lands while it plans is seen. For a repo it does not
-                    read it holds its loop's alone. Nothing is held where nobody may sign or the store is an older one.
+                    at each tip it plans at, so a removal that lands while it plans is seen. The end of a row that
+                    counts only with a role has no position in the rows, so for such a one it asks the store once a
+                    start. For a repo it does not read it holds its loop's alone. Nothing is held where nobody may sign
+                    or the store is an older one.
                     A base that passed all the same costs nothing while a device with the proof above remains
 keys      repos keep their ids and keys: each moved repo's readers under the destination's config receive RK_g by
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
