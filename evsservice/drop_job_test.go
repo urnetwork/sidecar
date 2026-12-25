@@ -640,10 +640,11 @@ func TestDropJobCountsALateMarkByItsBound(t *testing.T) {
 	}
 }
 
-// A store whose segment cluster does not answer a HEAD of key.
+// A store whose segment cluster does not answer a HEAD of key, calling onHead at it where one is set.
 type unreadHeadBlobs struct {
 	sidecar.BlobStore
-	key string
+	key    string
+	onHead func()
 }
 
 func (self *unreadHeadBlobs) SegmentCluster() (sidecar.BlobCluster, error) {
@@ -651,19 +652,76 @@ func (self *unreadHeadBlobs) SegmentCluster() (sidecar.BlobCluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &unreadHeadCluster{BlobCluster: cluster, key: self.key}, nil
+	return &unreadHeadCluster{BlobCluster: cluster, key: self.key, onHead: self.onHead}, nil
 }
 
 type unreadHeadCluster struct {
 	sidecar.BlobCluster
-	key string
+	key    string
+	onHead func()
 }
 
 func (self *unreadHeadCluster) Head(ctx context.Context, key string) (*sidecar.BlobInfo, error) {
 	if key == self.key {
+		if self.onHead != nil {
+			self.onHead()
+		}
 		return nil, sidecar.ErrBlobHeld
 	}
 	return self.BlobCluster.Head(ctx, key)
+}
+
+// A run that stops while it counts verify's late marks, its lease or its process gone, tells of every one of them first:
+// one it had not read counts unread. The round that starts again marks them as any version's ids, and verify names them
+// no more, so nothing would tell of them later. They stay through both.
+func TestDropJobTellsOfLateMarksWhenItStopsAtTheirCount(t *testing.T) {
+	fixture := newDropJobFixture(t)
+	world := fixture.world
+	segmentCluster, err := world.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates := []DropScanId{DropSegmentId([32]byte{11}), DropSegmentId([32]byte{12}), DropSegmentId([32]byte{13})}
+	for _, id := range candidates {
+		if _, err := segmentCluster.PutIfNoneMatch(world.paidCtx, SegmentKey(world.repoId, id.Id), []byte("content"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.clock.Advance(24 * time.Hour)
+	fixture.resolver.candidates = candidates
+	fixture.appendDrop("drop-1", world.clock.Now())
+	fixture.verifier.result = func(request *DropVerifyRequest) *DropVerifyResult {
+		return &DropVerifyResult{Snapshot: request.Marked, LateMarks: candidates}
+	}
+	fixture.ripen()
+	ctx, cancel := context.WithCancel(world.ctx)
+	defer cancel()
+	blobs := fixture.job.host.Blobs
+	fixture.job.host.Blobs = &unreadHeadBlobs{BlobStore: blobs, key: SegmentKey(world.repoId, candidates[1].Id), onHead: cancel}
+	if _, err := fixture.job.Run(ctx, "meta-1", world.repoId); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the stopped run ended with %v", err)
+	}
+	for bound, want := range map[string]float64{dropLateMarkOpen: 0, dropLateMarkPassed: 1, dropLateMarkUnread: 2} {
+		if got := world.host.Metrics.Value(dropLateMarksMetricName, bound); got != want {
+			t.Errorf("%v late marks counted %s, want %v", got, bound, want)
+		}
+	}
+	if fixture.deleter.requests != nil {
+		t.Fatal("the stopped run deleted")
+	}
+
+	// the round again, whose mark finds the versions verify had met
+	fixture.job.host.Blobs = blobs
+	fixture.marker.marks = candidates
+	fixture.verifier.result = nil
+	fixture.run()
+	for _, request := range fixture.deleter.requests {
+		for _, candidate := range request.Candidates {
+			if slices.Contains(candidates, candidate.DropScanId) {
+				t.Errorf("the late mark %x was deleted", candidate.Id)
+			}
+		}
+	}
 }
 
 // §19.11's format2.drop: observe: executing ends after verify with D recorded, every outcome observed, nothing deleted;

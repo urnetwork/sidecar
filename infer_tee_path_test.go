@@ -263,6 +263,7 @@ type testTeeAnswerLine struct {
 	Text  string      `json:"text,omitempty"`
 	Usage *InferUsage `json:"usage,omitempty"`
 	Done  bool        `json:"done,omitempty"`
+	Cut   bool        `json:"cut,omitempty"`
 }
 
 // See InferProviderHalf.
@@ -283,7 +284,7 @@ func (self *testTeeHalf) ReadStream(ctx context.Context, answer *InferProviderAn
 			end.Usage = parsed.Usage
 		}
 		if parsed.Done {
-			end.Complete = true
+			end.Complete, end.CutByLength = true, parsed.Cut
 			return end, nil
 		}
 	}
@@ -371,6 +372,8 @@ type testTeeProvider struct {
 	breakEvidence bool
 	// its answer cut before its sealed end
 	truncate bool
+	// its answer's end names a token limit, as a provider's finish_reason length does
+	cut bool
 	// the instances that answer at capacity
 	busy map[string]bool
 	// the instances taken down after their admission, by id: each still verifies and answers 404
@@ -1367,7 +1370,7 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 			return
 		}
 	}
-	last, _ := json.Marshal(&testTeeAnswerLine{Usage: sealedUsage, Done: true})
+	last, _ := json.Marshal(&testTeeAnswerLine{Usage: sealedUsage, Done: true, Cut: provider.cut})
 	frames.frame(testTeeFrameData, append(last, '\n'))
 	if !provider.truncate {
 		frames.frame(testTeeFrameEnd, nil)

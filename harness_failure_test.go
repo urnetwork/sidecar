@@ -253,6 +253,56 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	}
 }
 
+// A refusal's own time holds a run at most RetryMaxWait: one a moment later ends the call at once with an error that
+// says the time, whether a provider at capacity or the broker's held named it, and one at the limit is waited for.
+func TestHarnessRetryWaitsNoLongerThanItsLimit(t *testing.T) {
+	limit := DefaultHarnessSettings().RetryMaxWait
+	for _, test := range []struct {
+		name   string
+		code   InferErrorCode
+		reason string
+		wait   time.Duration
+		calls  int
+	}{
+		{name: "capacity past the limit", code: InferErrorCapacity, wait: limit + time.Second, calls: 1},
+		{name: "capacity at the limit", code: InferErrorCapacity, wait: limit, calls: 2},
+		{name: "held past the limit", code: InferErrorInsufficientQuota, reason: InferQuotaReasonHeld, wait: limit + time.Second, calls: 1},
+		{name: "held at the limit", code: InferErrorInsufficientQuota, reason: InferQuotaReasonHeld, wait: limit, calls: 2},
+	} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		at := world.clock.Now().Add(test.wait)
+		router.script(&harnessScriptedCall{refuse: &InferError{Code: test.code, Reason: test.reason, RetryAtMs: at.UnixMilli(),
+			Model: harnessTestModel, Message: "not now"}}, harnessTextCall("done"))
+		if err := agent.Prompt(context.Background(), "go", nil); err != nil {
+			t.Fatal(err)
+		}
+		if test.calls == 2 {
+			<-router.called
+			if err := world.clock.AwaitTimers(context.Background(), 1); err != nil {
+				t.Fatal(err)
+			}
+			world.clock.Advance(test.wait)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		settled := events[len(events)-1]
+		errorMessage := ""
+		settled.Decode("errorMessage", &errorMessage)
+		want := HarnessStopEnded
+		if test.calls == 1 {
+			want = HarnessStopError
+		}
+		if calls := len(router.made()); calls != test.calls || harnessStopReason(settled) != want {
+			t.Fatalf("%s: %d calls, stop %q, %q", test.name, calls, harnessStopReason(settled), errorMessage)
+		}
+		if test.calls == 1 && !strings.Contains(errorMessage, at.UTC().Format(time.RFC3339)) {
+			t.Errorf("%s: the error names no time: %q", test.name, errorMessage)
+		}
+	}
+}
+
 // BAL's purchase rights as a test fixes them.
 type harnessTestPurchases struct {
 	mayBuy bool

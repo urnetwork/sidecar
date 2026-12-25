@@ -863,7 +863,9 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 				newInferError(InferErrorTeeUnverified, "the provider's answer sealed no usage"))
 		}
 	} else {
-		charge := self.finish(call, plan, relayed, end.Usage, emit)
+		sealed := *end.Usage
+		sealed.outputCut = end.CutByLength
+		charge := self.finish(call, plan, relayed, &sealed, emit)
 		if end.Complete && end.ServedModelId == scope.providerModelId && ctx.Err() == nil {
 			capture.end(call, plan, charge, end.Usage)
 		}

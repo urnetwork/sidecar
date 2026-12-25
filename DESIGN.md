@@ -14800,7 +14800,10 @@ vault      the member's one vault: every entry from both, in time order, each so
            deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
            is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose first push seals that name into the head (11.8's
            sealed_ref_name), by which readers find it, and whose last push files the EvsMoved as its one body
-           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream
+           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream.
+           Another repo admin's vouch for it (11.13.1's vouch row, vaults) is that admin's own owned ref,
+           ur/<sidecar_id>/merge-vouch/<migration_id>/<the ingester's sidecar_id>, of one push with that one body
+           file, which `ur evs export` leaves out as it does the stream
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
@@ -15998,6 +16001,14 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     key whatever became of the history: also where it can prove none, or the store takes no signature
                     for it. Keys that wait hold no base and shorten none's hold: a pass signs for every history first,
                     and the signing that a lost device's bridge block waits for leaves the keys to the keeper's turns
+          vaults    a vault that others were merged into holds their entries in merge streams (11.12's vault row), and a
+                    reader takes such a stream while a repo admin stands, in its newest state, who signed for its
+                    boundary: the ingester whose EvsMoved closes it, or another whose own EvsMoved of the same ref,
+                    head, migration and source Genesis stands beside it, since the ingester alone may push the stream.
+                    The rows above hold for it, with three differences. The proof is that a repo admin stands for the
+                    stream still, or that the device's own reader took it to that head before. A device looks at a vault
+                    each time any device ends, whether or not it held a merged stream before. And no base waits, since a
+                    reader judges no pin there. A reader that took a stream to its closed head keeps it whoever goes
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's
@@ -18430,7 +18441,7 @@ User records:
 | Route | Auth | Purpose |
 |---|---|---|
 | `GET /network/dns` | Network, read roles | label, alias, records, quota; each custom host's state, CAA mode and readiness, a pending one naming the lb interfaces not yet current for it (§13.4); each custom domain's owed DKIM CNAMEs, name and target, by api's own lookup at each read of whether the domain answers each published selector (§14.6; [owner decision 656](#od-656)); and each mail domain's records with the mail records check's state, a fresh check run first where the last is over 10 minutes old, and a custom domain's delegation and records to copy (§15.9.1) |
-| `POST /network/dns/records` | Network, DNS permission (§7.5) | `{expect_version, upserts, deletes}`, compare-and-swap; a value of which the zone would hold only a part, as a DKIM key outside quotes, whose `;` begins a comment there, or one copied over several lines, is refused, and `dns_set` asks no person for one |
+| `POST /network/dns/records` | Network, DNS permission (§7.5) | `{expect_version, upserts, deletes}`, compare-and-swap; a value of which the zone would hold only a part, as a DKIM key outside quotes, whose `;` begins a comment there, one copied over several lines, or an SPF record outside quotes, whose words readers join without the spaces, is refused, and `dns_set` asks no person for one |
 | `POST /dns/records` | service token, aud `dns` (§7.8); §8.10's gate for §8 `admin` on `dns:<host>` (I-8); on Community any sidecar client of the network, with no grant or spend check, its device's own `Authorize` holding I-8 (§8.10; [owner decision 816](#od-816)) | the same, for sidecars and §16's tools; under a decision rather than a grant, the gate first answers a retry with the stored result of a use committed under its `Idempotency-Key: <effect_key>` while that `approval_use` row lasts, even past `not_after` or with a stale `expect_version`; otherwise it runs §16.6's spend check (D-MCP-12), which needs the request's upserts and deletes to equal its `CanonicalAction`'s `dns_*` fields, and consumes a use in the write's own transaction (§16 D-MCP-11; §2.8 api-10) |
 | `POST /network/dns/alias-claim`, `/alias-release`, `/custom-host-add`, `/custom-host-remove` | Network, DNS permission; custom hosts on every plan | alias; map `<host>.<domain>`, or an apex `<domain>`, to a host owner of the network, never a network's, alias's or scope's `@`, a strong-mode host staying `pending` until step 3's checks pass; each change to the active rows raises the custom-host map's version, which §19.5's W1 loads on every lb interface on §13.4's schedule, and a host is ready for TLS-ALPN-01 once every interface that 12.6's probe passes is current for its version (§13.4) |
 | `POST /network/dns/label-reclaim` | Network, DNS permission | after a Postgres restore only: re-binds an ownerless `retiring` name (12.5) to the caller's network, given `("urnetwork-sidecar-v1/label-reclaim", name, network_id, nonce)` signed by the key of a CT-logged certificate naming it, the nonce being the restore's incident id (§19.10) |

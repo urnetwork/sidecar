@@ -203,7 +203,10 @@ func (self *RestorePoints) NoteEvent(ctx context.Context, network McpNetwork, ne
 	seq := self.takeSeq()
 	now := self.clock.Now()
 	activity := &restoreActivity{seq: seq, runId: runId, kind: restoreActivityTool}
-	if event.ToolKind == HookToolEdit {
+	if event.Failed {
+		// an edit that failed names no edit of its own: what it changed all the same, the scan finds as a tool's
+		point.dropHold(event.ToolUseId)
+	} else if event.ToolKind == HookToolEdit {
 		edits, err := point.recordEdits(ctx, seq, now, event, payload)
 		if err != nil {
 			return nil, err
