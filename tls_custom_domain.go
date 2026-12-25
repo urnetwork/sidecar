@@ -321,6 +321,33 @@ func (self *TlsCustomKeyFile) KeyFor(account *TlsCustomAccount) (*ecdsa.PrivateK
 	return nil, 0
 }
 
+// The file under account's own numbering, nil where neither of its keys is the one the row names. A row made anew for a
+// domain begins at key sequence 1, and the file it was made from is written with that number only after it
+// (CreateAccount), so a run that ended between the two leaves the row's key at another number. The thumbprint says that
+// it is the row's key; a next key the row does not record is left out.
+func (self *TlsCustomKeyFile) numberedFor(account *TlsCustomAccount) *TlsCustomKeyFile {
+	if self.AccountUri != account.AccountUri {
+		return nil
+	}
+	matches := func(der []byte, thumbprint []byte) bool {
+		key, err := tlsCustomParseKey(der)
+		return err == nil && bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), thumbprint)
+	}
+	numbered := *self
+	numbered.KeySeq, numbered.Next = account.KeySeq, nil
+	switch {
+	case matches(self.Key, account.KeyThumbprint):
+		if self.Next != nil && matches(self.Next.Key, account.NextKeyThumbprint) {
+			numbered.Next = &TlsCustomKeyFileNext{KeySeq: account.KeySeq + 1, Key: self.Next.Key}
+		}
+	case self.Next != nil && matches(self.Next.Key, account.KeyThumbprint):
+		numbered.Key = self.Next.Key
+	default:
+		return nil
+	}
+	return &numbered
+}
+
 // The desktop's own verified view (§8, the config projection): never a server's answer.
 type TlsCustomDevices interface {
 	// The identity key the projection admits sidecarId under in this network, and whether that sidecar holds an
@@ -531,7 +558,14 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 					}
 				}
 			}
-			continue
+			numbered := file.numberedFor(account)
+			if numbered == nil {
+				continue
+			}
+			if key, err = tlsCustomParseKey(numbered.Key); err != nil {
+				continue
+			}
+			file, keySeq, data = numbered, numbered.KeySeq, mustMarshalTlsCustomKeyFile(numbered)
 		}
 		self.deps.Keys.SetLocalKeyFile(account.Domain, data)
 		return file, key, keySeq, nil
@@ -1533,22 +1567,25 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 		KeyRepoId:     repoId,
 	})
 	var refusal *TlsCustomError
-	if errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists {
-		return self.existingAccount(ctx, domain, key, file.AccountUri)
+	existed := errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists
+	if existed {
+		account, err = self.existingAccount(ctx, domain, key, file.AccountUri)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if file.KeySeq != 1 || file.Next != nil {
-		// a new row begins at key sequence 1, whatever the file's was under the row before it
-		file.KeySeq = 1
-		if file.Key, err = x509.MarshalPKCS8PrivateKey(key); err != nil {
+	if held, _ := file.KeyFor(account); held == nil || !existed && file.Next != nil {
+		// a new row begins at key sequence 1, whatever the file's was under the row before it, and a run may have ended
+		// between that row and this
+		numbered := file.numberedFor(account)
+		if numbered == nil {
+			// the row went on to a key this file does not hold
+			return account, nil
+		}
+		if err := self.writeKeyFile(ctx, repoId, numbered); err != nil {
 			return nil, err
 		}
-		file.Next = nil
-		if err := self.writeKeyFile(ctx, repoId, file); err != nil {
-			return nil, err
-		}
+		file = numbered
 	}
 	self.deps.Keys.SetLocalKeyFile(domain, mustMarshalTlsCustomKeyFile(file))
 	return account, nil
@@ -1558,9 +1595,9 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 // before its row, or the domain's own where its row is one this desktop is not shown, whose keys a new file would
 // overwrite. With none of use there, this desktop's own copy of one (17.2.3), which a new file would overwrite as well
 // and which may be all that is left of the account's keys, once its repo went with its owner say: it is put in repoId
-// first, where the row will name it. nil for no file, and for one whose account takes neither of its keys, a creation's that lost to another
-// admin say. A CA that does not say, a repo that does not read and a file this build does not, a later one's say, are
-// the error: the file may hold the only keys of a live account.
+// first, where the row will name it. nil for no file, and for one whose account takes neither of its keys, a creation's
+// that lost to another admin say. A CA that does not say, a repo that does not read and a file this build does not, a
+// later one's say, are the error: the file may hold the only keys of a live account.
 func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain string, repoId Id) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
 	data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain)
 	switch {

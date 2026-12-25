@@ -418,3 +418,45 @@ func TestTlsCustomAccountCreateGoesOnFromTheLocalCopy(t *testing.T) {
 		t.Fatalf("after the account ended: %+v, %v", account, err)
 	}
 }
+
+// A creation from the file of the domain's row before it ends between the new row, at key sequence 1, and the file's own
+// new number, where the file is at another: the file still orders for the account, since its key is the row's, and the
+// next run numbers it. A key the row does not name is none of its keys at any number.
+func TestTlsCustomKeyFileLeftAtAnotherSequenceStillOrders(t *testing.T) {
+	ctx := context.Background()
+	for _, moved := range []bool{false, true} {
+		world := newTlsCustomAccountWorld(t)
+		der, thumbprint := tlsCustomAccountTestKey(t)
+		nextDer, nextThumbprint := tlsCustomAccountTestKey(t)
+		if moved {
+			thumbprint = nextThumbprint
+		}
+		uri := "https://ca.example/acct/9"
+		world.ca.accounts[uri] = thumbprint
+		world.put(t, &TlsCustomKeyFile{
+			Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", AccountUri: uri, KeySeq: 3, Key: der,
+			Next: &TlsCustomKeyFileNext{KeySeq: 4, Key: nextDer}, ShrunkAt: 7,
+		})
+		world.api.loseAnswer = true
+		if _, err := world.create(); !errors.Is(err, errTlsCustomTestAnswerLost) {
+			t.Fatal(err)
+		}
+		if held := world.file(t); held.KeySeq != 3 {
+			t.Fatalf("the file is at key sequence %d before the row is known", held.KeySeq)
+		}
+		file, key, keySeq, err := world.orderer.accountKey(ctx, world.api.row)
+		if err != nil || keySeq != 1 || file.KeySeq != 1 || file.Next != nil || !bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), thumbprint) {
+			t.Fatalf("next made %t: the file answers key sequence %d, %v", moved, keySeq, err)
+		}
+		if account, err := world.create(); err != nil || account.AccountUri != uri {
+			t.Fatalf("next made %t: the next run %+v, %v", moved, account, err)
+		}
+		if key, _ := world.file(t).KeyFor(world.api.row); key == nil || world.file(t).ShrunkAt != 7 {
+			t.Errorf("next made %t: the repo's file is still at another number", moved)
+		}
+		_, world.api.row.KeyThumbprint = tlsCustomAccountTestKey(t)
+		if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); !errors.Is(err, ErrTlsCustomKeyUnavailable) {
+			t.Errorf("next made %t: a key the row does not name: %v", moved, err)
+		}
+	}
+}
