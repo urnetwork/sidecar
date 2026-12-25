@@ -13,7 +13,8 @@
 //	links       a symbolic link is checked out as a link only when its target, resolved through the links the same
 //	            checkout writes, stays inside the worktree and passes through no .git, within
 //	            GitSettings.SymlinkHopCount links; else, and on a file system that makes none, as a small text file
-//	            holding the target, which status reads back as the link (git's core.symlinks=false)
+//	            holding the target, which status reads back as the link (git's core.symlinks=false). Where the file
+//	            system makes links, a file of any other content stands in the link's place and is a file
 //	collisions  where two paths fold to one name on this file system, the first in index order is written, the other
 //	            left unwritten with its entry marked (GitIndexEntry.Unwritten) and both named in the result; status
 //	            takes the unwritten side's missing file as unchanged, never as deleted
@@ -46,6 +47,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -896,7 +898,7 @@ func (self *GitWorktree) removeHeld(entry *GitIndexEntry) error {
 		return nil
 	}
 	info, err := self.fileSystem.Lstat(entry.Path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if gitNothingStands(err) {
 		self.pruneDirectories(path.Dir(entry.Path))
 		return nil
 	}
@@ -940,14 +942,14 @@ const (
 
 // The mode the worktree gives a file it holds, by the file header's modes row: a link 120000, a gitlink's directory
 // 160000, a regular file 100755 or 100644 by its executable bit where the file system keeps one, else by the held
-// entry's; a regular file where the entry holds a link checked out as text stays 120000.
+// entry's; a regular file where the entry holds a link checked out as text stays 120000 (linkAsText).
 func (self *GitWorktree) FileMode(info fs.FileInfo, held *GitIndexEntry) uint32 {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		return EvsGitModeSymlink
 	case info.IsDir():
 		return EvsGitModeGitlink
-	case held != nil && held.Mode == EvsGitModeSymlink:
+	case held != nil && held.Mode == EvsGitModeSymlink && self.linkAsText(info, held):
 		return EvsGitModeSymlink
 	case self.habits.ExecBit:
 		if info.Mode().Perm()&0o100 != 0 {
@@ -958,6 +960,16 @@ func (self *GitWorktree) FileMode(info fs.FileInfo, held *GitIndexEntry) uint32 
 		return EvsGitModeExecutable
 	}
 	return EvsGitModeFile
+}
+
+// Whether the regular file at held's path is the link held names, as a checkout writes it in text: always on a file
+// system that makes no links, else while it holds the target. Any other content is a file put in the link's place.
+func (self *GitWorktree) linkAsText(info fs.FileInfo, held *GitIndexEntry) bool {
+	if !self.habits.Symlinks {
+		return true
+	}
+	oid, err := self.HashFile(held.Path, info)
+	return err == nil && oid == held.Oid
 }
 
 // The blob oid of a worktree file: a link's target, a text-file link's or a regular file's content, held to
@@ -995,7 +1007,7 @@ func (self *GitWorktree) EntryState(ctx context.Context, entry *GitIndexEntry, i
 // EntryState with the stat values the file had before its content was hashed, nil where it was not hashed.
 func (self *GitWorktree) entryState(entry *GitIndexEntry, indexTime *GitStatData) (GitEntryState, *GitStatData, error) {
 	info, err := self.fileSystem.Lstat(entry.Path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if gitNothingStands(err) {
 		if entry.Unwritten {
 			return GitEntryUnchanged, nil, nil
 		}
@@ -1041,6 +1053,12 @@ func (self *GitWorktree) entryState(entry *GitIndexEntry, indexTime *GitStatData
 		return GitEntryModified, &stat, nil
 	}
 	return GitEntryUnchanged, &stat, nil
+}
+
+// Whether err, of a look at a tracked path, says that nothing stands there: beneath a file put in its folder's place too,
+// for which Unix has an error of its own.
+func gitNothingStands(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // Whether every component of name stands in its directory spelled exactly so, byte for byte, as a directory listing
