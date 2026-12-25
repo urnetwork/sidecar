@@ -694,11 +694,11 @@ func (self *storageFollowTransport) askHostedMoved(sidecar *Sidecar, store Stora
 // Sends the hosted store, by ask, a call on a repo that it was seen to serve. Each of its processes keeps for some seconds
 // what it read of a repo, so the one that this call comes to can still say that the repo is arriving, which it no longer is:
 // the call says that the repo is still moving, which holds a write for later, where that refusal ends it. An answer that the
-// repo moved stands, since a move down that began since says so too, and the client follows it.
+// repo moved stands, since a move down that began since says so too, and the client follows it, and so does a restore's.
 func (self *storageFollowTransport) askHostedLanded(sidecar *Sidecar, request *http.Request, ask func(request *http.Request) (*http.Response, error)) (*http.Response, error) {
 	response, err := ask(request)
-	if err != nil {
-		return nil, err
+	if err != nil || storageFollowedRestore(request) {
+		return response, err
 	}
 	arriving, err := self.arriving(response)
 	if err != nil {
@@ -796,6 +796,9 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 	}
 	if arriving && sidecar.storageFollow().hasLanded(store, repoId) {
 		// see askHostedLanded
+		if storageFollowedRestore(request) {
+			return false, false, nil
+		}
 		return false, false, sidecar.stillMoving(store)
 	}
 	// one that is arriving is no more there yet than one that is not there
@@ -1029,6 +1032,14 @@ func (self *Sidecar) logNamesCallRepo(request *http.Request, repoId Id) bool {
 // Whether a call is the DELETE of the repo itself (§11.12), and of nothing in it.
 func storageFollowedDelete(request *http.Request, repoId Id) bool {
 	return request.Method == http.MethodDelete && strings.HasSuffix(request.URL.Path, storageFollowedRepoPath+evsUrlId(repoId))
+}
+
+// Whether a call is the restore of a repo (§11.12). evs reads the repo's state from its cluster for it, so what it says is no
+// earlier answer that a process keeps, and the re-seed of a store goes on by its word that the repo has no keys yet
+// (ReseedPlace).
+func storageFollowedRestore(request *http.Request) bool {
+	key := storageFollowedCall(request.Method, request.URL.Path)
+	return key != "" && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, key+"/restore")
 }
 
 // Whether a repo's row names content that has to be somewhere: one there, and not deleted.
