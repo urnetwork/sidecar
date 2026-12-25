@@ -140,6 +140,6 @@ func runUrRecordCost(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err != nil {
 		return err
 	}
-	_, err = cli.stdout.Write(formatted)
+	_, err = cli.printed().Write(formatted)
 	return err
 }

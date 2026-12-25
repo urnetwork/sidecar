@@ -43,7 +43,7 @@ func runUrRg(ctx context.Context, cli *urCli, args []string) int {
 		err = cli.callDaemon(ctx, sidecar.DaemonMethodRg, &params, false, result)
 	}
 	if err != nil {
-		fmt.Fprintln(cli.stderr, err)
+		fmt.Fprintln(cli.stderr, urTerminalText(err.Error()))
 		return 2
 	}
 	print := func(out io.Writer, printed string, terminal bool) {
