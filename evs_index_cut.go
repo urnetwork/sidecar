@@ -387,8 +387,13 @@ func (self *IndexEraser) attempt(ctx context.Context, args *IndexCutArgs, result
 	}
 	result.Pushed, result.Version, result.Epoch, result.Set, result.DroppedCount = true, committed.version, epoch, next, droppedCount
 	testHookBarrier("evs.index.cut.pushed", self.barrierKey())
-	// its documents masked and unpublishable from here (§5.4's erasure event)
-	self.raise(&SidecarErasure{ErasureId: args.ErasureId, State: SidecarErasureFenced})
+	// its documents masked and unpublishable from here (§5.4's erasure event); a part's CUT is its erasure's, which is
+	// fenced only by its own, the last (evs_index_parts.go)
+	fenced := &SidecarErasure{ErasureId: whole, State: SidecarErasureFenced}
+	if whole != args.ErasureId {
+		fenced.State = SidecarErasureRewriting
+	}
+	self.raise(fenced)
 	if self.args.applyCut != nil {
 		if err := self.args.applyCut(ctx, self.args.repoId, self.args.refId, next); err != nil {
 			// the CUT stands; the next sync round's set masks what it lists
