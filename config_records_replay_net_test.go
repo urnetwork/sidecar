@@ -27,6 +27,8 @@ type testConfigRecordsSource struct {
 	// takes what the replay keeps after each base, nil for a replay that keeps nothing; the kept one it goes on from
 	save  func(saved *configReplaySaved) error
 	saved *configReplaySaved
+	// holds the signed records of the base's head that a start asks about, nil for none
+	head *ConfigHead
 }
 
 func (self *testConfigRecordsSource) CheckHead(check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
@@ -37,6 +39,11 @@ func (self *testConfigRecordsSource) CheckHead(check *ConfigHeadCheck) (*ConfigH
 		check.records.ctx = self.ctx
 	}
 	check.records.progress, check.records.save = self.progress, self.save
+	if self.head != nil {
+		if err := check.records.holdHead(self.head); err != nil {
+			return nil, err
+		}
+	}
 	if self.saved != nil && !check.records.goOn(self.saved) {
 		return nil, errors.New("the kept replay is of no use here")
 	}
@@ -90,8 +97,37 @@ func (self *testConfigNet) noteRowsByHand(entry *bridge.AuthEntry) {
 		return
 	}
 	held, err := self.log.foldRows(self.log.State(), header)
-	if err != nil || configCheckLogPart(self.source.rows[[sha256.Size]byte(header.GetRowsSha256())], held) != nil {
+	rowsBytes := self.source.rows[[sha256.Size]byte(header.GetRowsSha256())]
+	if err != nil || configCheckLogPart(rowsBytes, held) != nil {
 		self.rowsByHand = true
+		return
+	}
+	rows, aclRows := &bridge.ProjectionRows{}, &protocol.AclRows{}
+	timeMs := int64(0)
+	if folded := self.statesAt[header.GetFoldedThrough()]; folded != nil {
+		timeMs = folded.timeMs
+	}
+	if proto.Unmarshal(rowsBytes, rows) != nil || proto.Unmarshal(rows.GetAcl(), aclRows) != nil ||
+		configCompareAclPart(aclRows, configFoldedAclRows(held.AclStatements, 0, timeMs), self.log.State().genesis) != nil {
+		self.rowsByHand = true
+	}
+}
+
+// A base of the owner that folds through foldedThrough, over what an honest compile keeps of the Delegations and the access
+// rows there.
+func (self *testConfigNet) foldKept(foldedThrough uint64) {
+	self.t.Helper()
+	folded := self.statesAt[foldedThrough]
+	kept, err := self.log.foldRows(self.log.State(), &bridge.ProjectionHeader{FoldedThrough: foldedThrough})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	rows := folded.Rows()
+	rows.Delegations = kept.Delegations
+	rows.Acl = testConfigMarshal(self.t, configFoldedAclRows(kept.AclStatements, 0, folded.timeMs))
+	verdict := self.pushBase(self.owner, rows, foldedThrough, self.log.State().Base().GetConfigVersion()+1, folded.threshold)
+	if !verdict.Accepted() {
+		self.t.Fatalf("the base at %d: %v", verdict.Pin.GetVersion(), verdict.Refusal)
 	}
 }
 

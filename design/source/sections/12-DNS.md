@@ -251,7 +251,11 @@ _acme-challenge    TXT, <= 2 values; also under a live alias; writer certs      
                    with a copy of *'s records where <host> has none; writer certs
 mx                 A, AAAA: healthy router interfaces (12.6), or a direct MX's (12.8)   §15.4; mail on
 mx                 TXT "v=spf1 -all"                                              §15.9.1; mail on
-_25._tcp.mx        TLSA 3 1 1 per receiver key; writer /dns/key-record            §15.5; mail on
+_25._tcp.mx        TLSA 3 1 1 per receiver key; writer /dns/key-record            §15.5; from the receiver's
+                                                                                  first post, and it stays
+                                                                                  while mail is off
+mcp                MX 0 .; TXT "v=spf1 -all", beside its own A, AAAA and HTTPS,   §15.9.1; mail on or off
+                   where the network has a connector enclave of its own
 b                  MX 10 mx.<net>.<root>; TXT "v=spf1 include:_spf.<root> ~all"   §14.6; mail on
 _dmarc             TXT "v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s; aspf=s;
                         rua=mailto:<report_token>@rpt.bringyour.com"; never ruf or fo   §14.6
@@ -265,7 +269,7 @@ _dmarc             TXT "v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s
                    deleted with the last selector
 <blabel>           MX 0 . (null MX), from the burn on and for good, in place of   §15.9
                    *'s MX; written on the device's signed burn (owner decision 1301;
-                   being built, 2026-12-25)
+                   written, its tests not run yet, 2026-12-25)
 _mta-sts           TXT "v=STSv1; id=<the policy's UTC change time>"               §15; mail on, verified
 _smtp._tls         TXT "v=TLSRPTv1; rua=mailto:<report_token>@rpt.bringyour.com"  §15; mail on;
                    writer POST /mail/enable (§15.9.1)

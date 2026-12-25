@@ -68,6 +68,7 @@ type SmtpProofHold struct {
 	PartIndex uint32
 }
 
+// Says whether the day's proof octets are spent or the edge only couldn't check now.
 func (self *SmtpProofHold) Error() string {
 	if self.Quota {
 		return "smtp proof: the network's proof octets for the day are spent"
@@ -128,6 +129,7 @@ func NewSmtpProofStream(conn net.Conn, sendId []byte, settings *SmtpSenderSettin
 	return self
 }
 
+// Wakes whoever waits for the next record or for the end.
 func (self *SmtpProofStream) wakeWithLock() {
 	close(self.changed)
 	self.changed = make(chan struct{})
@@ -235,12 +237,19 @@ func (self *SmtpProofStream) Close() error {
 	return err
 }
 
-func (self *SmtpProofStream) LocalAddr() net.Addr  { return self.conn.LocalAddr() }
+// The addresses are conn's own.
+func (self *SmtpProofStream) LocalAddr() net.Addr { return self.conn.LocalAddr() }
+
+// See LocalAddr.
 func (self *SmtpProofStream) RemoteAddr() net.Addr { return self.conn.RemoteAddr() }
 
 // A deadline is conn's own. One that passes ends the reader, so it ends the stream for good, as a prover uses it.
-func (self *SmtpProofStream) SetDeadline(t time.Time) error     { return self.conn.SetDeadline(t) }
+func (self *SmtpProofStream) SetDeadline(t time.Time) error { return self.conn.SetDeadline(t) }
+
+// See SetDeadline.
 func (self *SmtpProofStream) SetReadDeadline(t time.Time) error { return self.conn.SetReadDeadline(t) }
+
+// See SetDeadline.
 func (self *SmtpProofStream) SetWriteDeadline(t time.Time) error {
 	return self.conn.SetWriteDeadline(t)
 }

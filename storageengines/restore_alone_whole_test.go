@@ -136,13 +136,17 @@ func (self *testIsland) everything(mail *sidecar.MailClient) map[string]string {
 // The mail of this device, once it is on.
 func (self *testIsland) mail() *sidecar.MailClient {
 	self.t.Helper()
-	var mail *sidecar.MailClient
-	var err error
+	mail, err := self.running.Mail()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	// it runs as one of the device's components, which the app adds
+	if _, err := self.running.AddComponent(mail); err != nil {
+		self.t.Fatalf("the mail's start: %v", err)
+	}
 	for {
-		if mail, err = self.running.Mail(); err == nil {
-			if _, err = mail.Enable(self.ctx); err == nil {
-				return mail
-			}
+		if _, err = mail.Enable(self.ctx); err == nil {
+			return mail
 		}
 		select {
 		case <-self.ctx.Done():
@@ -302,7 +306,10 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	defer func() { stopTime() }()
 
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
-	lost.until("nobody started the network", func() bool { return lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent })
+	lost.until("nobody started the network", func() bool {
+		_, open := lost.running.NetworkStartStore()
+		return open && lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent
+	})
 	if err := lost.running.StartNetwork(ctx, sidecar.SidecarActConfirmed, func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}); err != nil {

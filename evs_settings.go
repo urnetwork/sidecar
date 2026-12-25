@@ -204,8 +204,8 @@ type EvsSettings struct {
 	// 256 KiB on a phone. A larger one is read alone, so its bytes stay in the read's own budget.
 	ReadShareValueByteCount int64 `settings:"zero"`
 	// How long a caller waits for a read another caller has in flight while evs sends nothing of its answer, before it
-	// asks for itself: 2 s, longer than evs ordinarily takes to begin an answer, and little beside RequestTimeout, which
-	// a request with no answer takes.
+	// joins a newer one or asks for itself: 2 s, longer than evs ordinarily takes to begin an answer, and little beside
+	// RequestTimeout, which a request with no answer takes, and which it waits for others' reads in all.
 	ReadJoinTimeout time.Duration
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration

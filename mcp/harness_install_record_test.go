@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // The record of an install being written: what it says of a grant, and what a write that failed leaves.
 
 package mcp

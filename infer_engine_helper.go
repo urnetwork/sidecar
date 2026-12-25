@@ -94,17 +94,15 @@ type inferEngineRunning struct {
 	canceled     bool
 }
 
-// Stops the call: its context, and the send in flight.
+// Stops the call: its context, and the send in flight. The lock holds the conversation while it is told, since the send
+// that ends meanwhile may be followed by the conversation's close.
 func (self *inferEngineRunning) stop() {
 	self.cancel()
-	conversation := func() inferEngineConversation {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.canceled = true
-		return self.conversation
-	}()
-	if conversation != nil {
-		conversation.cancel()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.canceled = true
+	if self.conversation != nil {
+		self.conversation.cancel()
 	}
 }
 

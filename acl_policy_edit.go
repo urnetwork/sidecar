@@ -182,6 +182,7 @@ type aclPolicyRuleField struct {
 	value func(fields *AclPolicyRuleFields) []byte
 }
 
+// How a field reads an entry that parse takes and text writes back.
 func aclPolicyFieldTexts[T any](parse func(text string) (T, error), text func(T) string) func(text string) ([]string, error) {
 	return func(entry string) ([]string, error) {
 		value, err := parse(entry)
@@ -192,10 +193,12 @@ func aclPolicyFieldTexts[T any](parse func(text string) (T, error), text func(T)
 	}
 }
 
+// How a field reads an entry that names somebody or something at position.
 func aclPolicyFieldSelectors(position aclPosition) func(text string) ([]string, error) {
 	return aclPolicyFieldTexts(func(text string) (AclSelector, error) { return parseAclSelector(text, position) }, AclSelector.String)
 }
 
+// A text as the document writes it, nil for none.
 func aclPolicyFieldString(text string) []byte {
 	if text == "" {
 		return nil
@@ -346,6 +349,7 @@ func aclPolicyRuleSources(source []byte) (map[string][]aclPolicyRuleSource, erro
 	return sources, nil
 }
 
+// The first item of a list with a text, which an edit finds a moved rule by.
 type aclPolicyEditFirst struct {
 	item *aclEditItem
 	text string
@@ -366,6 +370,7 @@ type aclPolicyEditList struct {
 	changed bool
 }
 
+// Where item stands in the list, -1 for nowhere.
 func (self *aclPolicyEditList) place(item *aclEditItem) int {
 	return slices.Index(self.items, item)
 }
@@ -397,6 +402,7 @@ type aclPolicyEditor struct {
 	indentation []byte
 }
 
+// Notes why the edit at a place can't stand, for the page to say beside its field.
 func (self *aclPolicyEditor) refuse(edit int, field string, value string, reason string, err error) {
 	refusal := &AclPolicyEditRefusal{Edit: edit, Field: field, Value: value, Reason: reason}
 	if err != nil {
@@ -405,10 +411,12 @@ func (self *aclPolicyEditor) refuse(edit int, field string, value string, reason
 	self.edited.Refusals = append(self.edited.Refusals, refusal)
 }
 
+// Notes that somebody else changed what the edit at a place is about.
 func (self *aclPolicyEditor) conflict(edit int) {
 	self.edited.Conflicts = append(self.edited.Conflicts, edit)
 }
 
+// Notes what an edit did, before and after.
 func (self *aclPolicyEditor) change(change AclPolicyEditChange) {
 	self.edited.Changes = append(self.edited.Changes, &change)
 }
@@ -555,6 +563,7 @@ func (self *aclPolicyEditor) document() ([]byte, error) {
 	return document, nil
 }
 
+// Makes the edit at place i. An error is a document that can't be edited; what is wrong with the edit alone is noted.
 func (self *aclPolicyEditor) apply(i int, edit *AclPolicyEdit) error {
 	if edit == nil {
 		return errAclPolicyEditDocument
@@ -572,6 +581,7 @@ func (self *aclPolicyEditor) apply(i int, edit *AclPolicyEdit) error {
 	return fmt.Errorf("%w: an edit of no kind", errAclPolicyEditDocument)
 }
 
+// Adds, changes, moves or takes out one rule.
 func (self *aclPolicyEditor) applyRule(i int, edit *AclPolicyEdit) error {
 	fields := aclPolicyRuleFieldsOf[edit.Kind]
 	if fields == nil {
@@ -834,6 +844,7 @@ func aclPolicyMeanings(field aclPolicyRuleField, texts []string) []string {
 	return meanings
 }
 
+// Whether both hold the same entries, in whatever order.
 func aclPolicySameTexts(a []string, b []string) bool {
 	return len(a) == len(b) && !slices.ContainsFunc(a, func(text string) bool { return !slices.Contains(b, text) })
 }
@@ -963,6 +974,7 @@ func aclPolicyPersonPlace(people *aclEditList, email string) int {
 	})
 }
 
+// Adds or takes out a group, or one person of it.
 func (self *aclPolicyEditor) applyGroup(i int, edit *AclPolicyEdit) error {
 	group, err := parseAclSelector(edit.Group, aclPositionSrc)
 	if err != nil || group.Kind != AclSelectorGroup {
@@ -1178,6 +1190,7 @@ func (self *aclPolicyEditor) dropFromTests(i int, person AclSelector) error {
 	return nil
 }
 
+// Takes one line out of a test of the policy, and the test with its last one.
 func (self *aclPolicyEditor) applyCheck(i int, edit *AclPolicyEdit) error {
 	list, err := self.list("tests", false)
 	if err != nil {

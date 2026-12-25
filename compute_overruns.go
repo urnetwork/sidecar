@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Content-free event. The person-facing screen reads the authorized view.
