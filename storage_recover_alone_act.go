@@ -139,7 +139,7 @@ func (self *Sidecar) StorageRestoreAloneGoOn(ctx context.Context, code *Recovery
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActNoAuthority, err)
 		}
 	}
-	recovery, err := self.RecoverWithCode(ctx, code, origin)
+	recovery, err := self.recoverWithCodeOnceRead(ctx, code, origin, DefaultStorageRecoverAloneSettings())
 	if err != nil || recovery.Phase != SidecarRecoveryAnchored {
 		return recovery, err
 	}
@@ -381,6 +381,31 @@ func (self *Sidecar) awaitRecoveryAuthority(ctx context.Context, settings *Stora
 		case <-self.clock.After(settings.ReadInterval):
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+	}
+}
+
+// RecoverWithCode, again while this device's store does not serve the log's newest base yet, as right after the
+// admission or a start. Nothing of the words is kept, so the person would have to enter them again. The last error is
+// returned once settings.ReadTimeout is over.
+func (self *Sidecar) recoverWithCodeOnceRead(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin, settings *StorageRecoverAloneSettings) (*SidecarRecovery, error) {
+	if code == nil {
+		return self.RecoverWithCode(ctx, nil, origin)
+	}
+	defer code.Erase()
+	waiting, cancel := context.WithTimeout(ctx, settings.ReadTimeout)
+	defer cancel()
+	for {
+		// a try erases the code it is given
+		try := *code
+		recovery, err := self.RecoverWithCode(ctx, &try, origin)
+		if !errors.Is(err, ErrConfigHeadUnavailable) {
+			return recovery, err
+		}
+		select {
+		case <-self.clock.After(settings.ReadInterval):
+		case <-waiting.Done():
+			return recovery, err
 		}
 	}
 }

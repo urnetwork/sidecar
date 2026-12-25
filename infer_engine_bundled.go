@@ -63,6 +63,7 @@ func NewInferBundledHost(args *InferBundledHostArgs) (SidecarLocalInferenceHost,
 	return newInferBundledHost(args, backend, runtime.GOOS+"/"+runtime.GOARCH)
 }
 
+// The engine that an app carries itself, once its library and the device's memory are known.
 func newInferBundledHost(args *InferBundledHostArgs, backend inferEngineBackend, platform string) (*inferBundledHost, error) {
 	if args == nil || args.LibraryPath == "" || args.MemoryByteCount <= 0 {
 		return nil, errors.New("an app's engine needs its library and the device's memory")

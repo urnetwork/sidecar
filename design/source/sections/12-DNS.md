@@ -251,7 +251,11 @@ _acme-challenge    TXT, <= 2 values; also under a live alias; writer certs      
                    with a copy of *'s records where <host> has none; writer certs
 mx                 A, AAAA: healthy router interfaces (12.6), or a direct MX's (12.8)   §15.4; mail on
 mx                 TXT "v=spf1 -all"                                              §15.9.1; mail on
-_25._tcp.mx        TLSA 3 1 1 per receiver key; writer /dns/key-record            §15.5; mail on
+_25._tcp.mx        TLSA 3 1 1 per receiver key; writer /dns/key-record            §15.5; from the receiver's
+                                                                                  first post, and it stays
+                                                                                  while mail is off
+mcp                MX 0 .; TXT "v=spf1 -all", beside its own A, AAAA and HTTPS,   §15.9.1; mail on or off
+                   where the network has a connector enclave of its own
 b                  MX 10 mx.<net>.<root>; TXT "v=spf1 include:_spf.<root> ~all"   §14.6; mail on
 _dmarc             TXT "v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s; aspf=s;
                         rua=mailto:<report_token>@rpt.bringyour.com"; never ruf or fo   §14.6
