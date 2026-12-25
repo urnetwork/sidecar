@@ -594,7 +594,8 @@ func TestEvsLookupByContentLooksAgainAfterAnImport(t *testing.T) {
 	writer.seed(t)
 	world, client := writer.world, writer.test.client
 	path := "notes/own.txt"
-	if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+	exported, err := writer.write(t, path, []byte("in the export"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	export := world.snapshot()
@@ -624,7 +625,7 @@ func TestEvsLookupByContentLooksAgainAfterAnImport(t *testing.T) {
 		}
 		client.forgetRefHead(world.repoId, world.refId, version)
 	}
-	result, err := writer.repo.Lookup(t.Context(), &EvsLookupArgs{Path: path, BaseVersion: 1, ContentSha256: digest[:]})
+	result, err := writer.repo.Lookup(t.Context(), &EvsLookupArgs{Path: path, BaseVersion: exported.PathVersion, ContentSha256: digest[:]})
 	if err != nil || result.State != EvsLookupNone || result.HeadVersion != version || !fetched.Load() {
 		t.Errorf("after the import: %+v %v, the content fetched %t", result, err, fetched.Load())
 	}

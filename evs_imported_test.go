@@ -1191,7 +1191,8 @@ func TestEvsImportTakenBeforeAPlansBaseHasTheWritePlannedAgain(t *testing.T) {
 	writer.seed(t)
 	world, client := writer.world, writer.test.client
 	path := "notes/own.txt"
-	if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+	exported, err := writer.write(t, path, []byte("in the export"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	export := world.snapshot()
@@ -1221,13 +1222,14 @@ func TestEvsImportTakenBeforeAPlansBaseHasTheWritePlannedAgain(t *testing.T) {
 	}
 	posted := writer.server.postCount()
 	result, err := writer.write(t, path, []byte("saved after the import"))
-	if err != nil || result.PathVersion != 2 || !fetched.Load() {
+	// the version after the export's, by the head's next push: one on the version lost would be a version and a push later
+	if err != nil || result.PathVersion != exported.PathVersion+1 || result.Version != version+1 || !fetched.Load() {
 		t.Fatalf("the save: %+v %v, the content of what it saves over fetched %t", result, err, fetched.Load())
 	}
 	if got := writer.server.postCount() - posted; got != 1 {
 		t.Errorf("%d pushes sent", got)
 	}
-	if got, info, err := writer.read(t, path); err != nil || string(got) != "saved after the import" || info.Version != 2 {
+	if got, info, err := writer.read(t, path); err != nil || string(got) != "saved after the import" || info.Version != result.PathVersion {
 		t.Errorf("the file read back: %q %+v %v", got, info, err)
 	}
 	if alarms := writer.test.alarms(); len(alarms) != 0 {
