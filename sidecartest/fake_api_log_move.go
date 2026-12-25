@@ -45,6 +45,63 @@ func (self *FakeApi) LogMove(networkId sidecar.Id) (moveId sidecar.Id, state str
 	return sidecar.Id{}, "", nil
 }
 
+// What the api says of the network's storage moves (GET /network/storage/move), whose Moves become the last report of the
+// device that moves. Nothing is known at that route for a network of which nothing was set.
+func (self *FakeApi) SetStorageMoves(networkId sidecar.Id, moves *sidecar.StorageServedMoves) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.storageMoves == nil {
+		self.storageMoves = map[sidecar.Id]*sidecar.StorageServedMoves{}
+	}
+	self.storageMoves[networkId] = moves
+}
+
+// A copy of what the api says of the network's storage moves, nil for nothing.
+func (self *FakeApi) StorageMoves(networkId sidecar.Id) *sidecar.StorageServedMoves {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	moves := self.storageMoves[networkId]
+	if moves == nil {
+		return nil
+	}
+	copied := *moves
+	return &copied
+}
+
+// What the api says of the asking client's network, nil once a refusal is written.
+func (self *FakeApi) storageMovesOf(writer http.ResponseWriter, request *http.Request) (*fakeApiClient, *sidecar.StorageServedMoves) {
+	client := self.client(request)
+	if client == nil {
+		fakeApiRefuse(writer, http.StatusUnauthorized, "unauthorized", "Unauthorized.", nil)
+		return nil, nil
+	}
+	moves := self.StorageMoves(client.networkId)
+	if moves == nil {
+		http.NotFound(writer, request)
+	}
+	return client, moves
+}
+
+func (self *FakeApi) handleStorageMoves(writer http.ResponseWriter, request *http.Request) {
+	if _, moves := self.storageMovesOf(writer, request); moves != nil {
+		fakeApiWriteJson(writer, http.StatusOK, moves)
+	}
+}
+
+func (self *FakeApi) handleStorageMoveReport(writer http.ResponseWriter, request *http.Request) {
+	client, moves := self.storageMovesOf(writer, request)
+	if moves == nil {
+		return
+	}
+	report := &sidecar.StorageMoveReport{}
+	if !self.readJson(writer, request, report) {
+		return
+	}
+	moves.Moves = []*sidecar.StorageServedMove{{StorageMoveReport: *report, ClientId: client.clientId}}
+	self.SetStorageMoves(client.networkId, moves)
+	fakeApiWriteJson(writer, http.StatusOK, map[string]any{})
+}
+
 type fakeApiLogMoveArgs struct {
 	Step         string      `json:"step"`
 	MoveId       *sidecar.Id `json:"move_id"`

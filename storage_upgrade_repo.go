@@ -130,6 +130,7 @@ func (self *storageUpgradeRun) step(ctx context.Context, repo *SidecarMigrationR
 
 // Where a test stops the run, by the migration's own id.
 func (self *storageUpgradeRun) barrier(ctx context.Context, barrier StorageMigrateBarrier, repoId Id) error {
+	testHookBarrier("storage_upgrade.barrier", string(barrier)+" "+repoId.String())
 	if err := ctx.Err(); err != nil {
 		return err
 	}
