@@ -22,7 +22,9 @@
 //	          the first ERASE; its next erasure step runs a journaled erasure again under the same id (§11.12's
 //	          reconcile row: only its own device's journal retries it). With no journal store that crash leaves a CUT
 //	          no device finishes. Where another erasure took the messages meanwhile, no ERASE of this one will end it,
-//	          so the entry goes once the index's erasure set lists nothing of it (IndexEraser.Unlist)
+//	          so the entry goes once the index's erasure set lists nothing of it (IndexEraser.Unlist). That may take
+//	          several passes, each with ERASEs of index files under the erasure's id: their notes name no message, so
+//	          they are not its first ERASE, and the entry stays
 //	parts     after the first ERASE the index's files go first: IndexEraser.Resume commits the CUT where it is missing,
 //	          and again where a set too full for a late body's CUT lists the message below that body's version, then
 //	          rewrites each index file holding a listed document in CLOSURE and ERASE pairs, whose wait and finish
@@ -534,6 +536,16 @@ func (self *MailEraser) unlistJournaled(ctx context.Context, index *mailEraseInd
 	return self.journal.done(erasureId)
 }
 
+// Whether erasure is an ERASE of erasureId that names a message of mail's, as the first one of each mail erasure does and
+// Resume takes an erasure up by. The index's rewrites of its own files under the same id name none.
+func mailErasureBegan(erasure *EvsErasure, erasureId Id) bool {
+	if erasure.ErasureId != erasureId {
+		return false
+	}
+	messages, _, _ := parseMailErasureNote(erasure.Note)
+	return 0 < len(messages)
+}
+
 // Runs each journaled erasure again under its id: one whose first ERASE committed is dropped from the journal, and
 // one whose messages are gone leaves the index's erasure set. The first that fails, or does not end done, ends the pass.
 func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseIndex) ([]*MailErasure, error) {
@@ -547,7 +559,7 @@ func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseInd
 	}
 	resumed := []*MailErasure{}
 	for _, journaled := range pending {
-		began := slices.ContainsFunc(committed, func(erasure *EvsErasure) bool { return erasure.ErasureId == journaled.ErasureId })
+		began := slices.ContainsFunc(committed, func(erasure *EvsErasure) bool { return mailErasureBegan(erasure, journaled.ErasureId) })
 		fresh := []Id{}
 		for _, messageId := range journaled.MessageIds {
 			if _, erased := self.erased.erased(messageId); !erased && !slices.Contains(fresh, messageId) {
