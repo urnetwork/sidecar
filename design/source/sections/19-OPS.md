@@ -491,6 +491,9 @@ copies   the primary's physical copies are backups too (D-TRUST-7): edge-6's pg-
          tls_connection_record's and mail_connection_record's partitions are UNLOGGED, so pg_basebackup
          copies none of the 24 h edge records, which a primary crash loses, as a restore already does; every
          other table sits in a physical copy at most 7 d (ops-2; owner decision 210)
+access   the key of the host that keeps the off-site copies may fetch this one encrypted dump and write its mark
+         that a generation was checked, and nothing else; its old copies go on the schedule above. The owner puts
+         it in place before mail or storage goes live (owner decision 1379)
 check    planetoid verifies each generation's sha256; monitor warns when the newest verified off-site
          generation is older than 26 h; each Gn-out from M3 restores the newest one into a scratch instance
 RPO      these rows <= 24 h plus the run (<= 20 min) at a primary's loss (edge-6 intact), <= 26 h at the
