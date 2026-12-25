@@ -227,7 +227,13 @@ func TestLostCallOfARaceIsSaid(t *testing.T) {
 // A call with the person's own key that may have been paid stops the run and asks, like any other.
 func TestLostCallWithAnOwnKey(t *testing.T) {
 	cut, _, _ := strings.Cut(testProviderKeyMessagesStream, `data: {"type":"message_delta"`)
-	world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(cut), testProviderKeyStreams(testProviderKeyMessagesStream))
+	world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(cut), testProviderKeyStreams(testProviderKeyEvents(
+		`{"type":"message_start","message":{"id":"msg_2","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":12,"output_tokens":1}}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done."}}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":3}}`,
+		`{"type":"message_stop"}`)))
 	harness := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Router: world.router})
 	agent := harness.agent(t, &HarnessAgentSpec{Model: testProviderKeyOpus, Hedge: HarnessHedgeOff}).(*harnessAgent)
 	log := harnessCollect(t, agent)
