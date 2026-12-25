@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"io"
 	"net/http"
 	"slices"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The arriving repo's import over its one ref's head, signed by key as signerId at the state's pin.
@@ -116,5 +118,68 @@ func TestReadSaysARepoHasNoImport(t *testing.T) {
 	}
 	if held := world.askImported(); held != nil {
 		t.Fatalf("an import of %d bytes for a repo that came by none", len(held))
+	}
+}
+
+// A whole move brings a repo with its store's log: its driver files the import that store kept, whoever signed it and
+// whether or not the signer is still a repo admin, as the log judges it at its own pin. One of another log's pin, one whose
+// signer was no repo admin there, one of another repo and one filed by a driver that is no repo admin are refused.
+func TestMigrateWholeTakesTheImportTheStoreBeforeKept(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	check := world.check
+	repoId, refId, pin := check.repoId, check.refId, check.auth.Pin()
+	start := sidecar.EvsChainStart(repoId, refId)
+	refs := append(binary.BigEndian.AppendUint64(refId.Bytes(), 1), start[:]...)
+	importId := world.migrationId
+	sign := func(key ed25519.PrivateKey, signerId sidecar.Id, of sidecar.Id, at *bridge.AuthPin) *protocol.EvsImported {
+		t.Helper()
+		imported, err := sidecar.SignEvsImported(checkTestSign(key, signerId), of, at, &sidecar.EvsImportedArgs{
+			MigrationId: importId, SourceGenesisSha256: world.genesis[:], ExportTime: world.clock.Now().Add(-24 * time.Hour), Refs: refs,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return imported
+	}
+	kept := sign(check.otherKey, world.adminId, repoId, pin)
+	otherLog := proto.Clone(pin).(*bridge.AuthPin)
+	otherLog.Chain[0] ^= 1
+	refused := map[string]*protocol.EvsImported{
+		"another log's pin":               sign(check.otherKey, world.adminId, repoId, otherLog),
+		"a signer that was no repo admin": sign(check.signingKey, check.signerId, repoId, pin),
+		"another repo":                    sign(check.otherKey, world.adminId, testId("another repo"), pin),
+	}
+
+	// a newer admin drives the whole move, and the import's own driver is no repo admin any more
+	former := world.token
+	world.appendState(check.signingKey, []sidecar.Id{check.signerId}, check.signerId)
+	world.auth.grant(check.signerId, repoId, sidecar.AclEvsAdmin)
+	world.token = world.pushFixture.token(check.signerId, "admin")
+	world.migrationId = testId("the whole move")
+	world.wholeArriving()
+	world.bindWhole("/migrate?migration="+sidecar.EvsKeyId(world.migrationId), 1)
+	for what, imported := range refused {
+		t.Log(what)
+		requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Imported: imported}), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+	}
+	mover := world.token
+	world.token = former
+	if response := world.take(&protocol.EvsMigrateRequest{Imported: kept}); response.Code == http.StatusOK {
+		t.Error("a driver that is no repo admin filed an import")
+	}
+	world.token = mover
+	for range 2 {
+		if response := world.take(&protocol.EvsMigrateRequest{Imported: kept}); response.Code != http.StatusOK {
+			t.Fatalf("the import the store before kept: %d %s", response.Code, response.Body.String())
+		}
+	}
+	object, err := world.cluster.Get(world.ctx, ReseedImportKey(repoId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer object.Body.Close()
+	held := &protocol.EvsImported{}
+	if data, err := io.ReadAll(object.Body); err != nil || proto.Unmarshal(data, held) != nil || !proto.Equal(held, kept) {
+		t.Fatalf("the import kept is not the one carried: %v", err)
 	}
 }

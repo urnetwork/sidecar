@@ -15791,7 +15791,10 @@ older     an import merges a store as old as its export, so a device that went o
           that names the import. A pin at a row's version with another chain is another history: nothing falls, and
           the head is refused as forked. The device keeps the migration as settled, also where it lowered nothing or
           held no pin, and never lowers a pin by it again, so a later head below a pin is a rollback as ever. Nobody
-          files one for an active repo, and nothing but an import does. What the device had read past the export it
+          files one for an active repo, and nothing but an import does. A whole move of the store takes the statement
+          along: its driver files it as it was signed once the repo's copy is verified, and evs keeps it whoever
+          signed it, judged at its own pin of the log that comes along; one the destination refuses stays behind, and
+          the move goes on. What the device had read past the export it
           keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
