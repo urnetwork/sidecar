@@ -46,17 +46,28 @@ func (self *templateGuard) controlled(file string) bool {
 	}
 	leaf := path.Base(name)
 	switch leaf {
-	case "codeowners", "jenkinsfile", ".gitlab-ci.yml", "agents.md", "makefile", "cargo.toml", "pyproject.toml", "package.json",
-		"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg", ".coveragerc", "clippy.toml", "deny.toml", "ruff.toml", "biome.json",
-		"tsconfig.json", "go.mod", "go.sum", "package-lock.json", "pnpm-lock.yaml", "gradle-wrapper.properties":
+	case "codeowners", "jenkinsfile", ".gitlab-ci.yml", "agents.md", "makefile",
+		// manifests, which hold their tools' settings too, lockfiles and the tools' pinned versions
+		"cargo.toml", "pyproject.toml", "package.json", "package.swift", "package.resolved", "go.mod", "go.sum", "go.work", "go.work.sum",
+		"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", ".yarnrc.yml", "uv.toml", "libs.versions.toml",
+		"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradle.properties", "gradle-wrapper.properties",
+		"mise.toml", ".mise.toml", ".tool-versions", ".nvmrc", ".node-version", ".python-version", "rust-toolchain", "rust-toolchain.toml",
+		// what the checks and the tests read
+		"pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg", ".coveragerc", "clippy.toml", ".clippy.toml", "deny.toml", ".deny.toml",
+		"ruff.toml", ".ruff.toml", "mypy.ini", ".mypy.ini", "pyrightconfig.json", ".importlinter", ".flake8", "cosmic-ray.toml", "rustfmt.toml", ".rustfmt.toml",
+		"nextest.toml", "mutants.toml", "staticcheck.conf", ".editorconfig", ".swiftformat", ".swift-format", "sgconfig.yml", "sgconfig.yaml":
 		return true
 	}
-	for _, prefix := range []string{".golangci", ".dependency-cruiser", "stryker.", "stryker-", ".eslintrc", "eslint.config.", "swiftlint.", ".swiftlint", ".detekt", "detekt.", "knip.", "vitest.config.", "jest.config."} {
+	if strings.HasPrefix(name, ".cargo/config") || strings.Contains(name, "/.cargo/config") {
+		return true
+	}
+	for _, prefix := range []string{".golangci", ".gremlins", ".go-arch-lint", ".dependency-cruiser", "stryker.", "stryker-", ".eslintrc", ".eslintignore", "eslint.config.", "biome.json", ".prettierrc", ".prettierignore", "prettier.config.", "tsconfig.",
+		"swiftlint.", ".swiftlint", ".detekt", "detekt.", "knip.", ".knip.", "vitest.", "vite.config.", "jest.config.", ".mocharc"} {
 		if strings.HasPrefix(leaf, prefix) {
 			return true
 		}
 	}
-	for _, fragment := range []string{"baseline", "quarantine", "known-violations", "ignorelist"} {
+	for _, fragment := range []string{"baseline", "quarantine", "known-violations", "ignorelist", "eslint-suppressions"} {
 		if strings.Contains(leaf, fragment) {
 			return true
 		}
@@ -322,12 +333,17 @@ func (self *templateGuard) review(tree map[string]string) error {
 			}
 			continue
 		}
-		if !utf8.ValidString(content) || strings.IndexByte(content, 0) >= 0 || !utf8.ValidString(old) || strings.IndexByte(old, 0) >= 0 {
-			return fmt.Errorf("Refused: cannot inspect %s as source text.", file)
-		}
-		if err := self.inspect(file, old, content); err != nil {
+		if err := self.takes(file, old, content); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Refuses one source file's change by itself: text no one can inspect, or a new or wider directive.
+func (self *templateGuard) takes(file, before, after string) error {
+	if !utf8.ValidString(after) || strings.IndexByte(after, 0) >= 0 || !utf8.ValidString(before) || strings.IndexByte(before, 0) >= 0 {
+		return fmt.Errorf("Refused: cannot inspect %s as source text.", file)
+	}
+	return self.inspect(file, before, after)
 }

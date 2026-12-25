@@ -33,6 +33,19 @@ func TestStatusNamesAHeldLog(t *testing.T) {
 	}
 }
 
+// A floor api raised past this release asks its person for the update under the network it came from, and a network with
+// none says nothing of it (§6.4).
+func TestStatusAsksForTheUpdateARaisedFloorNeeds(t *testing.T) {
+	for _, due := range []bool{false, true} {
+		stdout := &bytes.Buffer{}
+		printUrStatus(&urCli{stdout: stdout}, &urStatusReply{Networks: []urNetworkStatus{{State: "online", SecureUpdateDue: due}}})
+		screen := stdout.String()
+		if asked := strings.Contains(screen, "asks for a newer ur than this one, for security; run ur update"); asked != due {
+			t.Errorf("due %t reads %q", due, screen)
+		}
+	}
+}
+
 // A device that refuses a recovery says where it stands, what it waits for and which device to revoke, not that it
 // follows on (§7.9's precedence row).
 func TestStatusNamesARefusedRecovery(t *testing.T) {

@@ -108,7 +108,7 @@ func TestEvsRekeyStatusShowsWhereTheJobStands(t *testing.T) {
 	}
 	shown := status()
 	for _, want := range []string{"generation 3, stopped", "2048 file(s) rewritten in 2 push(es)", "7 already of the generation", "1 gone",
-		"stopped: evs refused: 507", "again to go on from the last push that committed"} {
+		"stopped: evs refused: 507", "again to go on from the last push that committed", "or from the first file if the repo's keys have changed since"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("a stopped job does not show %q:\n%s", want, shown)
 		}

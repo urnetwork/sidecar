@@ -17,7 +17,8 @@
 //     an agents' enclave's agent repo it goes to its sponsor's devices, its admins, while that incarnation's
 //     admission stands (DESIGN-COMPUTE §16.6). A repo is watched for this from the state that first holds it until it
 //     has a form, is active, or is gone, or the enclave that created it ended, so one placed after its RepoCreate is
-//     still found. Work is driven by
+//     still found. A repo whose gate the store did not read is read again at its interval too, and a change of holders
+//     that read was for is hinted once it answers. Work is driven by
 //     the state's changes ({acl_<networkId>}v, through GkmReconcilerState.Watch) and those expiry times, never by a
 //     scan of every repo each minute; what a change costs is its own network's repos, and a gate's check reads its
 //     repo's newest form and generation.
@@ -371,6 +372,11 @@ type gkmClosedGate struct {
 	// a repo with no form yet, watched for a sidecar with no leaf having created it (QD-638), whose hint goes to the
 	// config writers and names no group
 	formless bool
+	// a repo whose gate the store did not read, which no hint has gone about since
+	unread bool
+	// a change of holders no hint has told of yet, and the signer of its entry, nil for none known
+	owed         bool
+	owedSignerId *sidecar.Id
 }
 
 // The reconciler. See the file header.
@@ -762,14 +768,21 @@ func (self *GkmReconciler) reconcileNetwork(change *GkmStateChange, wake bool) {
 		}
 		newRepo := previous != nil && previous.View.Repo(repoId) == nil
 		if previous == nil || newRepo || holdersChanged || shrinkMoved || wake || self.gateTracked(repoId) {
-			closed, groupId, known := self.gateClosed(state.View, repoId, now)
-			if known {
+			closed, groupId, known, err := self.gateClosed(state.View, repoId, now)
+			switch {
+			case err != nil:
+				self.trackUnread(networkId, repoId, holdersChanged, change.SignerId)
+			case known:
+				owed, signerId := self.gateOwed(repoId)
+				if holdersChanged || change.SignerId != nil {
+					signerId = change.SignerId
+				}
 				dropped := self.holderDroppedSinceNewestEpoch(state.View, repoId, groupId, now)
-				if holdersChanged || closed || dropped {
-					self.hintPending(state, repoId, groupId, change.SignerId, configWriterIds)
+				if holdersChanged || owed || closed || dropped {
+					self.hintPending(state, repoId, groupId, signerId, configWriterIds)
 				}
 				self.trackGate(networkId, repoId, closed, dropped, now)
-			} else {
+			default:
 				self.reconcileFormless(state, networkId, repoId, configWriterIds, now)
 			}
 		}
@@ -1278,7 +1291,7 @@ func (self *GkmReconciler) trackFormless(networkId sidecar.Id, repoId sidecar.Id
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !watch {
-		if gate, ok := self.closedGates[repoId]; ok && gate.formless {
+		if gate, ok := self.closedGates[repoId]; ok && (gate.formless || gate.unread) {
 			delete(self.closedGates, repoId)
 		}
 		return
@@ -1295,6 +1308,35 @@ func (self *GkmReconciler) gateTracked(repoId sidecar.Id) bool {
 	defer self.stateLock.Unlock()
 	_, ok := self.closedGates[repoId]
 	return ok
+}
+
+// The change of holders a repo's writers have not been hinted yet, and the signer of its entry.
+func (self *GkmReconciler) gateOwed(repoId sidecar.Id) (owed bool, signerId *sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if gate, ok := self.closedGates[repoId]; ok {
+		return gate.owed, gate.owedSignerId
+	}
+	return false, nil
+}
+
+// Keeps a repo whose gate the store did not read, so nothing is hinted on a guess and it is read again at the next
+// interval; owed keeps a change of holders, signerId's, for the hint that goes once it is.
+func (self *GkmReconciler) trackUnread(networkId sidecar.Id, repoId sidecar.Id, owed bool, signerId *sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	gate, ok := self.closedGates[repoId]
+	if !ok {
+		if self.settings.ClosedGateCount <= len(self.closedGates) {
+			return
+		}
+		// no hint went, so it is due at the next interval's pass
+		gate = &gkmClosedGate{networkId: networkId, interval: self.settings.PendingHintInterval, unread: true}
+		self.closedGates[repoId] = gate
+	}
+	if owed {
+		gate.owed, gate.owedSignerId = true, signerId
+	}
 }
 
 // Tracks a repo whose writers are owed a repeated hint, its last sent at hintedAt, or forgets it: its gate closed,
@@ -1343,14 +1385,19 @@ func (self *GkmReconciler) rehintClosedGates() {
 	}()
 	now := self.clock.Now()
 	for _, gate := range gates {
-		closed, groupId, known := self.gateClosed(gate.state.View, gate.repoId, now)
+		closed, groupId, known, err := self.gateClosed(gate.state.View, gate.repoId, now)
+		if err != nil {
+			// kept as it stands, and read again at the next interval
+			continue
+		}
 		if !known {
 			self.reconcileFormless(gate.state, gate.networkId, gate.repoId, gkmConfigWriters(gate.state), now)
 			continue
 		}
 		dropped := self.holderDroppedSinceNewestEpoch(gate.state.View, gate.repoId, groupId, now)
-		if closed || dropped {
-			self.hintPending(gate.state, gate.repoId, groupId, nil, gkmConfigWriters(gate.state))
+		owed, signerId := self.gateOwed(gate.repoId)
+		if closed || dropped || owed {
+			self.hintPending(gate.state, gate.repoId, groupId, signerId, gkmConfigWriters(gate.state))
 		}
 		self.trackGate(gate.networkId, gate.repoId, closed, dropped, now)
 	}
@@ -1387,23 +1434,26 @@ func (self *GkmReconciler) holderDroppedSinceNewestEpoch(view sidecar.GkmAuthVie
 
 // Whether a repo's write gate is closed at now in view: its newest group's newest generation does not cover a shrink
 // or an expiry the state shows, or its pin is a fork's (§10.6's gate; sidecar.GkmGateCheck). known is false when
-// gkm holds no form or generation of the repo yet, or a read failed, so nothing is hinted on its account.
-func (self *GkmReconciler) gateClosed(view sidecar.GkmAuthView, repoId sidecar.Id, now time.Time) (closed bool, groupId sidecar.Id, known bool) {
+// gkm holds no form or generation of the repo yet, so nothing is hinted on its account, and err is a read that failed.
+func (self *GkmReconciler) gateClosed(view sidecar.GkmAuthView, repoId sidecar.Id, now time.Time) (closed bool, groupId sidecar.Id, known bool, err error) {
 	ctx := self.ctx
 	cluster, _, err := self.places.Cluster(ctx, repoId)
+	if errors.Is(err, sidecar.ErrEvsRepoNotPlaced) {
+		return false, sidecar.Id{}, false, nil
+	}
 	if err != nil {
-		return false, sidecar.Id{}, false
+		return false, sidecar.Id{}, false, err
 	}
 	groupId, found, err := gkmNewestFormGroup(ctx, cluster, repoId, self.settings.Service)
 	if err != nil || !found {
-		return false, sidecar.Id{}, false
+		return false, sidecar.Id{}, false, err
 	}
 	facts, found, err := gkmNewestGenerationFacts(ctx, cluster, groupId, self.settings.Service)
 	if err != nil || !found {
-		return false, groupId, false
+		return false, groupId, false, err
 	}
-	err = sidecar.GkmGateCheck(view, repoId, facts.auth, time.UnixMilli(facts.timeMs), now)
-	return errors.Is(err, sidecar.ErrGkmGateClosed), groupId, true
+	gateErr := sidecar.GkmGateCheck(view, repoId, facts.auth, time.UnixMilli(facts.timeMs), now)
+	return errors.Is(gateErr, sidecar.ErrGkmGateClosed), groupId, true, nil
 }
 
 // The writers of the network's config repo, which a directory or listeners group's pending hint goes to (§10.9;

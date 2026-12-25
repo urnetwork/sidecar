@@ -116,7 +116,8 @@ func TestEvsLocalImportRunsOneAtATime(t *testing.T) {
 	if _, err := publisher.writer.repo.Import(context.Background(), &EvsImportArgs{Dir: dir}); err != nil {
 		t.Fatalf("the import that runs: %v", err)
 	}
-	if !errors.Is(second, ErrEvsImportRefused) || !strings.Contains(second.Error(), "running") {
+	// no refusal, at which a left device's carry would give its branch up
+	if !errors.Is(second, ErrEvsImportRunning) || errors.Is(second, ErrEvsImportRefused) {
 		t.Errorf("a second import meanwhile: %v", second)
 	}
 }

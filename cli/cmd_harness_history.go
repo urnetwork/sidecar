@@ -52,9 +52,10 @@ type urHarnessHistoryTarget interface {
 	harnessExport(ctx context.Context, params *sidecar.HarnessExportParams, pid int, confirmed bool) (*sidecar.HarnessExportReply, error)
 }
 
-// The network's continuer, once its log stands: before that the vault a run is read from has no name.
-func (self *urDaemonNetwork) sessionContinue(ctx context.Context) (*sidecar.Sidecar, *sidecar.SessionContinue, error) {
-	running, _, err := self.standingRecord(ctx)
+// The continuer of the network a call names, of the only one hosted where it names none, once its log stands: before that
+// the vault a run is read from has no name.
+func (self *urDaemonNetwork) sessionContinue(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.SessionContinue, error) {
+	running, _, err := self.standingRecordOf(ctx, network)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -66,7 +67,7 @@ func (self *urDaemonNetwork) sessionContinue(ctx context.Context) (*sidecar.Side
 }
 
 func (self *urDaemonNetwork) harnessContinuePlan(ctx context.Context, params *sidecar.HarnessContinueParams) (*sidecar.SessionContinuePlan, error) {
-	_, continues, err := self.sessionContinue(ctx)
+	_, continues, err := self.sessionContinue(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +76,7 @@ func (self *urDaemonNetwork) harnessContinuePlan(ctx context.Context, params *si
 
 // The person's act alone: confirmed, with no harness process among the caller's ancestors.
 func (self *urDaemonNetwork) harnessContinue(ctx context.Context, params *sidecar.HarnessContinueParams, pid int, confirmed bool) (*sidecar.SessionContinued, error) {
-	running, continues, err := self.sessionContinue(ctx)
+	running, continues, err := self.sessionContinue(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +98,7 @@ func (self *urDaemonNetwork) harnessContinue(ctx context.Context, params *sideca
 
 // A harness ancestor's runs tainted first, then the run exported under the network's capture redactor.
 func (self *urDaemonNetwork) harnessExport(ctx context.Context, params *sidecar.HarnessExportParams, pid int, confirmed bool) (*sidecar.HarnessExportReply, error) {
-	running, record, err := self.standingRecord(ctx)
+	running, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}

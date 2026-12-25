@@ -114,6 +114,10 @@ func TestPlanLimitOffersOnlyWhatTheDeviceHas(t *testing.T) {
 		if options := agent.planLimitOptions(t.Context()); !slices.Equal(options, test.want) {
 			t.Errorf("%s: the limit offers %q, want %q", test.name, options, test.want)
 		}
+		listing := InferModelsListingOf(catalogOf(test.memoryGib, test.entry), nil, nil, nil)
+		if choices := listing.PlanLimitChoices(); !slices.Equal(choices, test.want) {
+			t.Errorf("%s: an app's listing offers %q, want %q", test.name, choices, test.want)
+		}
 	}
 }
 
