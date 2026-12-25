@@ -119,8 +119,9 @@ type WatchRequest struct {
 	Folder string `json:"folder"`
 	// the version of the last event that the file handled, empty for from now on
 	Since string `json:"since,omitempty"`
-	// also what this process writes itself
-	Own bool `json:"own,omitempty"`
+	// leaves out what this process writes itself. What somebody else changed is told even where an own change of the same
+	// path came after it
+	SkipOwn bool `json:"skipOwn,omitempty"`
 }
 
 type WatchNext struct{}
@@ -139,6 +140,9 @@ type WatchEvent struct {
 	Path string `json:"path,omitempty"`
 	// what since takes to go on after this one
 	Version string `json:"version"`
+	// this process wrote it, which is its own sidecar: not another copy of the app. Of several changes of one path the
+	// newest is told, with its own mark. Never of WatchRescan
+	Own bool `json:"own,omitempty"`
 }
 
 const (
