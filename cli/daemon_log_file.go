@@ -69,6 +69,7 @@ type urDaemonLogFile struct {
 	byteCount int
 }
 
+// A log that keeps its lines in memory until at and start say where it stands and that it may write.
 func newUrDaemonLogFile(settings *urDaemonLogSettings, now func() time.Time) *urDaemonLogFile {
 	return &urDaemonLogFile{settings: settings, now: now, closed: settings.FileMaxCount < 1}
 }
