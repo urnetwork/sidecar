@@ -148,6 +148,8 @@ var (
 	// A format-2 log's erasure whose index side did not open, or a copy whose stream states no ref: the erasure
 	// stays journaled and its CUT, re-entry and rewrite wait for it.
 	ErrRecordEraseIndexUnavailable = errors.New("record erase: the log's search index is unavailable")
+	// A journaled erasure another device would take up and end as its own (ResumeOthers).
+	errRecordEraseJournaledIndex = fmt.Errorf("%w: a journaled erasure in a log whose index takes part", ErrRecordEraseInvalid)
 )
 
 // What the eraser runs by.
@@ -684,7 +686,15 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 		ErasureId: erasureId, LogId: args.LogId, EntryIds: entryIds, Reason: uint32(args.Reason), RequestId: args.RequestId,
 		Journaled: args.Journaled, Step: recordEraseStepPlanned, Source: uint32(args.Source),
 	}
-	self.nameTurns(ctx, journal)
+	// a side that does not answer names nothing and refuses nothing here: the run waits for it
+	if index, err := self.indexOf(ctx, args.LogId); err == nil && index != nil {
+		self.nameTurns(ctx, journal, index)
+		if args.Reason != RecordErasureReasonRedaction {
+			if err := self.refusal(ctx, journal, index); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := self.writeJournal(journal); err != nil {
 		return nil, err
 	}
@@ -1041,9 +1051,8 @@ func (self *RecordEraser) documentsOf(ctx context.Context, index RecordEraseInde
 // Keeps in journal the turns of its entries' runs as their bodies tell them, before this device's reader drops the
 // bodies: once an entry is erased nothing here names the turns that began in it. Where a body does not read, or the
 // index's side does not answer, the index's own rows tell them later (findTurns).
-func (self *RecordEraser) nameTurns(ctx context.Context, journal *recordEraseJournal) {
-	index, err := self.indexOf(ctx, journal.LogId)
-	if err != nil || index == nil || !self.namesTurns(index, journal.LogId) {
+func (self *RecordEraser) nameTurns(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) {
+	if !self.namesTurns(index, journal.LogId) {
 		return
 	}
 	for _, entryId := range journal.EntryIds {
@@ -1061,6 +1070,37 @@ func (self *RecordEraser) nameTurns(ctx context.Context, journal *recordEraseJou
 		}
 	}
 	journal.TurnsNamed = true
+}
+
+// What plan refuses journal's erasure for, nil for nothing, asked before the erasure begins: from its first step this
+// device's reader counts the entries erased, and nothing takes that back (RecordReader.noteErased). One refused later would
+// read erased here until the device starts again, over keys that stand. A redaction's is refused by its plan alone: it is
+// tried again under its own id, and the person reads what is left (scrubRewrite.erase).
+func (self *RecordEraser) refusal(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) error {
+	if journal.Journaled {
+		return errRecordEraseJournaledIndex
+	}
+	if _, err := self.listing(ctx, journal, index); errors.Is(err, ErrRecordEraseTooLarge) {
+		return err
+	}
+	return nil
+}
+
+// Whether the CUT of journal's erasure would list a document of index now, a late read adding at most a few.
+// ErrRecordEraseTooLarge where it would list more than one erasure takes.
+func (self *RecordEraser) listing(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) (bool, error) {
+	documents, cards, err := self.documentsOf(ctx, index, journal.LogId, journal.EntryIds, nil)
+	if err != nil {
+		return false, err
+	}
+	listing := &recordEraseJournal{Documents: documents, Cards: cards}
+	if 0 < len(documents) {
+		listing.list(journal.Turns)
+	}
+	if most := self.settings.CutDocumentCount * max(self.settings.CutPartCount, 1); most < len(listing.Documents) {
+		return false, fmt.Errorf("%w: %d documents, at most %d", ErrRecordEraseTooLarge, len(listing.Documents), most)
+	}
+	return 0 < len(documents), nil
 }
 
 // Whether the documents of index's log tell turns this device can name: a vault's, but not where it reads one page of
@@ -1118,7 +1158,7 @@ func (self *RecordEraser) drawErases(keys []*RecordSlotKey, complete bool) ([]*r
 // a log whose index takes part, which another device taking it up (ResumeOthers) would end as its own.
 func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal, index RecordEraseIndex) error {
 	if journal.Journaled && index != nil {
-		return fmt.Errorf("%w: a journaled erasure in a log whose index takes part", ErrRecordEraseInvalid)
+		return errRecordEraseJournaledIndex
 	}
 	writer := self.record.writer
 	reader := self.record.reader
@@ -1211,19 +1251,10 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 	}
 	keys = reader.keysStanding(logId, keys)
 	if index != nil {
-		// format 2: the documents its CUT would list now, a late read adding at most a few
-		documents, cards, err := self.documentsOf(ctx, index, logId, journal.EntryIds, nil)
-		if err != nil {
+		// format 2
+		if journal.Listing, err = self.listing(ctx, journal, index); err != nil {
 			return err
 		}
-		listing := &recordEraseJournal{Documents: documents, Cards: cards}
-		if 0 < len(documents) {
-			listing.list(journal.Turns)
-		}
-		if most := self.settings.CutDocumentCount * max(self.settings.CutPartCount, 1); most < len(listing.Documents) {
-			return fmt.Errorf("%w: %d documents, at most %d", ErrRecordEraseTooLarge, len(listing.Documents), most)
-		}
-		journal.Listing = 0 < len(documents)
 	}
 	// a deposit the ingest could not take: its slot goes, then the deposit, its other entries a gap
 	depositorIds := []Id{}
