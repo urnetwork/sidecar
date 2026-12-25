@@ -142,6 +142,7 @@ func (self *harnessAgent) closeThreadWorkspace() error {
 	}
 	again, err := self.saveThreadWorkspace(context.Background())
 	if err == nil {
+		self.workspaceSaved.Store(!stays)
 		return done()
 	}
 	err = fmt.Errorf("work retained locally: %w", err)
@@ -193,6 +194,7 @@ func (self *harnessThreads) keepWorkspace(agent *harnessAgent) bool {
 			}
 			again, err := agent.saveThreadWorkspace(ctx)
 			if err == nil {
+				agent.workspaceSaved.Store(true)
 				err = agent.workspace.Remove()
 			} else if again {
 				due = self.harness.clock.After(retry)
