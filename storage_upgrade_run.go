@@ -490,7 +490,8 @@ func storageUpgradeRepoFailed(err error) bool {
 			return false
 		}
 	}
-	return true
+	// an answer of api's or a connection to it, which the runner waits for too
+	return storageMoveAwayWait(err) == StorageMoveWaitNone
 }
 
 // Brings the record's repos up to the log: those that were made since come in, and one that was deleted before it opened
