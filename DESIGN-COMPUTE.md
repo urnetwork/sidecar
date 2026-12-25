@@ -18332,6 +18332,9 @@ reader     the Harness parses each check's output outside the agents' container,
            SARIF 2.1.0, the tool's own JSON, JUnit XML, Go's test2json, Bazel's build event JSON or the
            mutation-testing report; it counts findings, suppressions, skips, test ids, flaky results and
            surviving mutants, each against the base commit
+names      a file has the repository's name for it in every report: a tool that writes whole paths writes the
+           name of the one copy it ran in, which the Harness takes out before it reads or compares anything. A
+           formatter that prints a diff has one finding for each file, never one for each line
 exit       an exit code is evidence, never the verdict: exit 0 with findings in the output fails; a non-zero
            exit with no output the reader can parse is "check broken", which ends the run as broken (41.8)
 caps       display caps are off before any output is read: golangci-lint's per-linter and same-issue limits

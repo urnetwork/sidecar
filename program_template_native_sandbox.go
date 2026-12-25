@@ -412,6 +412,7 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 	})
 	self.checks++
 	dir := fmt.Sprintf("check-%d", self.checks)
+	defer func() { data = templateRelativeReport(data, path.Join(self.root, dir)) }()
 	if err := self.writeTree(ctx, dir, copied, base); err != nil {
 		return nil, 0, err
 	}
@@ -466,6 +467,22 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 		return nil, 0, errTemplateReport
 	}
 	return []byte(outcome.stdout), outcome.exitCode, nil
+}
+
+// A check's report with the names in it as the repository has them. ESLint, Ruff, staticcheck, SwiftLint, cargo and
+// Vitest write whole paths, and each copy has a directory of its own: a finding that stands, or a test that passes,
+// would have another name in every run. Swift's JSON writes each slash escaped.
+func templateRelativeReport(data []byte, dir string) []byte {
+	for _, slash := range []string{"/", `\/`} {
+		root := strings.ReplaceAll(dir, "/", slash)
+		if !bytes.Contains(data, []byte(root)) {
+			continue
+		}
+		for _, name := range [][2]string{{"file:" + slash + slash + root + slash, ""}, {root + slash, ""}, {root, "."}} {
+			data = bytes.ReplaceAll(data, []byte(name[0]), []byte(name[1]))
+		}
+	}
+	return data
 }
 
 // Whether find's -path pattern, its stars any run of bytes, takes a file of the copy.
