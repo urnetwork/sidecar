@@ -35,10 +35,12 @@ type goAppChanges struct {
 	updated chan struct{}
 }
 
+// Counts nothing yet, under an id that no other start has.
 func newGoAppChanges() *goAppChanges {
 	return &goAppChanges{id: NewId().String(), keyCounts: map[string]uint64{}, keyAppCounts: map[string]uint64{}, updated: make(chan struct{})}
 }
 
+// Counts one change of a Go app, "" for all of them, and wakes who waits.
 func (self *goAppChanges) note(key string, logOnly bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -68,6 +70,7 @@ func (self *goAppChanges) after(since uint64) (count uint64, all bool, changes [
 	return self.count, since < self.allCount, changes, self.updated
 }
 
+// A count as a caller keeps it, good for this start alone.
 func (self *goAppChanges) cursor(count uint64) string {
 	return self.id + "-" + strconv.FormatUint(count, 10)
 }

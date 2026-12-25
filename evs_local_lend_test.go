@@ -137,6 +137,117 @@ func TestEvsLentCloneReadsEveryObject(t *testing.T) {
 	}
 }
 
+// A clone whose disk is away finds everything in the store when it is back within StoreForgetAge, whatever main lost
+// meanwhile. One that stays away longer holds up no prune.
+func TestEvsLentCloneAwayKeepsTheStore(t *testing.T) {
+	mount, _, clone, run := newTestLentClone(t)
+	if lending, err := mount.LendStore(context.Background(), clone); err != nil || !lending.Lent {
+		t.Fatalf("it came to %+v, %v", lending, err)
+	}
+	first := run(mount.BareDir, "rev-list", "--max-parents=0", "refs/heads/main")
+	run(mount.BareDir, "update-ref", "refs/heads/main", first)
+	upkeep := func(forgetAge time.Duration) *gitStoreUpkeepResult {
+		t.Helper()
+		settings := *mount.sync.client.gitSettings()
+		settings.StorePruneAge, settings.StoreForgetAge, settings.Clock = -time.Hour, forgetAge, nil
+		store, err := openGitStore(mount.BareDir, &settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		result, err := store.upkeep(context.Background(), &gitStoreUpkeepArgs{prune: true, now: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	away := clone + "-away"
+	if err := os.Rename(clone, away); err != nil {
+		t.Fatal(err)
+	}
+	if result := upkeep(time.Hour); result.Pruned || result.PrunedCount != 0 || result.ForgottenCount != 0 {
+		t.Errorf("a prune with the clone away came to %+v", result)
+	}
+	if err := os.Rename(away, clone); err != nil {
+		t.Fatal(err)
+	}
+	run(clone, "fsck", "--strict", "--connectivity-only")
+	if log := run(clone, "log", "--format=%s"); log != "own\ntwo\none" {
+		t.Errorf("the clone's log: %q", log)
+	}
+	if err := os.Rename(clone, away); err != nil {
+		t.Fatal(err)
+	}
+	if result := upkeep(0); !result.Pruned || result.PrunedCount == 0 || result.ForgottenCount != 1 {
+		t.Errorf("a prune past the forget age came to %+v", result)
+	}
+}
+
+// A clone that was moved, and a copy of one, are known by their own directories after a fetch, so a prune past the forget
+// age takes nothing they read.
+func TestEvsMovedCloneIsFollowed(t *testing.T) {
+	mount, network, clone, run := newTestLentClone(t)
+	if lending, err := mount.LendStore(context.Background(), clone); err != nil || !lending.Lent {
+		t.Fatalf("it came to %+v, %v", lending, err)
+	}
+	moved, copied := clone+"-moved", clone+"-copied"
+	if err := os.Rename(clone, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(copied, os.DirFS(moved)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		for _, dir := range []string{moved, copied} {
+			if err := FollowLentClone(context.Background(), filepath.Join(dir, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	registered, err := os.ReadDir(filepath.Join(mount.BareDir, "ur", "worktrees"))
+	if err != nil || len(registered) != 3 {
+		t.Fatalf("%d clones are registered, not the old folder and the two that stand: %v", len(registered), err)
+	}
+	// one the store forgot while it was away is known again where it stood
+	for _, registration := range registered {
+		if err := os.Remove(filepath.Join(mount.BareDir, "ur", "worktrees", registration.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{moved, copied} {
+		if err := FollowLentClone(context.Background(), filepath.Join(dir, ".git")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if registered, err = os.ReadDir(filepath.Join(mount.BareDir, "ur", "worktrees")); err != nil || len(registered) != 2 {
+		t.Fatalf("%d clones are registered after the store forgot them, not 2: %v", len(registered), err)
+	}
+	run(mount.BareDir, "update-ref", "refs/heads/main", run(mount.BareDir, "rev-list", "--max-parents=0", "refs/heads/main"))
+	settings := *mount.sync.client.gitSettings()
+	settings.StorePruneAge, settings.StoreForgetAge, settings.Clock = -time.Hour, 0, nil
+	store, err := openGitStore(mount.BareDir, &settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.upkeep(context.Background(), &gitStoreUpkeepArgs{prune: true, now: true})
+	store.Close()
+	if err != nil || result.Pruned || result.PrunedCount != 0 {
+		t.Errorf("a prune under the two came to %+v, %v", result, err)
+	}
+	if err := returnLentGitStores(network); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(network); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{moved, copied} {
+		run(dir, "fsck", "--strict", "--connectivity-only")
+		if log := run(dir, "log", "--format=%s"); log != "own\ntwo\none" {
+			t.Errorf("%s's log: %q", filepath.Base(dir), log)
+		}
+	}
+}
+
 // What can't borrow keeps its own copy and says why, and nothing in it changes.
 func TestEvsClonesThatKeepTheirOwn(t *testing.T) {
 	mount, _, clone, run := newTestLentClone(t)

@@ -4970,7 +4970,7 @@ EPC-10, which only Community's store on the network's indexer enclave needs, is 
 
 **No provider meets the contract today.** Hippius is closest: one launch-data binding, documented reports and terms away; or, by setup over SSH, a confirmation that its image takes nothing from the host and gives no later way in, and one feature: an SSH server whose report binds the installed keys, the enclave id and its own session, which needs no new register (Q-ENC-7). Lium may qualify the same way. URnetwork asks Hippius, Lium and Cathedral, the three CO-28 chose, for EPC-1 and EPC-2 now, with the gamma relationship as the opening, and Hippius and Cathedral for the launch-data binding above all, which lets each member's device check an indexer incarnation's payload itself, where setup over SSH has members take its sponsor's word (11.10, Q-ENC-9), and, for the indexer role, a placement the broker does not choose (11.10), and a volume that outlives a VM, reattached to the next, which Community's store on the indexer enclave needs (11.9); none documents EPC-9's kernel cadence yet, which each gate asks; G-PROV-hippius (§4.7) is the contract. Until a provider passes, the enclave stack is built and tested against a **reference provider** in two parts: Google Cloud's Confidential VMs with Intel TDX (C3), where URnetwork boots its own image, measured into TDX's registers, B bound through the report data (11.7); and an AMD SEV-SNP host URnetwork runs itself, with its own firmware and KVM, since Google's SEV-SNP VMs (N2D) measure only Google's firmware at launch, keep the rest in a vTPM Google controls and document no `HOST_DATA` a customer sets, so they would exercise none of the SEV-SNP paths Hippius and Cathedral need: the whole image measured at launch, `HOST_DATA`, an SVSM vTPM's PCR, and setup over SSH through an emulated provider channel. The reference provider meets EPC-1 to EPC-6 but not EPC-7, so it serves development, CI and staging only, never a user (CO-21); the attested broker path, including an attested indexer, waits for a Bittensor provider that passes. The production policy (§5.4) lists none of the reference provider's profiles and the production catalog none of its shapes, so a user's device refuses its evidence and no network is offered it; its adapter runs in development, CI and staging, against a test policy only their builds trust. Until one passes, the only launch options are the person’s own cloud and the disclosed Cathedral rooms above. An always-on device can also index mail (DESIGN §15.6). A pilot on Hippius may run before its gate for URnetwork's own testing of the adapter, billing and gamma path, holding no user's keys or data, since without EPC-1 its miner could rewrite the bootstrap.
 
-**The person's own cloud** ([owner decision 817](DESIGN.md#od-817)). On every tier, Community's included, the apps' cloud wizard creates enclaves of both kinds, the network's indexer enclave and members' agents' enclaves, as confidential VMs in the person's own Google Cloud project or AWS account, billed there and never through the compute balance (§9.6), beside the plain cloud indexer, a VM with a persistent disk running `ur daemon`, which is DESIGN §3.6's VPS the person runs and no enclave; on Community the two indexer kinds may also hold the network's store on their persistent disks (owner decision 816). It is also what a free network is offered in place of a cloud computer rented from URnetwork: such a network keeps its own log, so our server can't check the approval that one needs, and the page says so ([owner decision 1213](DESIGN.md#od-1213), the lead's; not built yet, 2026-12-24). The person's cloud is a provider kind of its own beside CO-28's: no broker takes part, URnetwork rents nothing and takes no margin, so E5 to E7, EPC-7 and EPC-8 do not apply, and its gate is the evidence every enclave passes, a device verifying the TEE's report and its binding to the published image before admitting it (§5, 11.7). The two adapters, checked against each cloud's documentation on 2026-12-01:
+**The person's own cloud** ([owner decision 817](DESIGN.md#od-817)). On every tier, Community's included, the apps' cloud wizard creates enclaves of both kinds, the network's indexer enclave and members' agents' enclaves, as confidential VMs in the person's own Google Cloud project or AWS account, billed there and never through the compute balance (§9.6), beside the plain cloud indexer, a VM with a persistent disk running `ur daemon`, which is DESIGN §3.6's VPS the person runs and no enclave; on Community the two indexer kinds may also hold the network's store on their persistent disks (owner decision 816). It is also what a free network is offered in place of a cloud computer rented from URnetwork: such a network keeps its own log, so our server can't check the approval that one needs, and the page says so ([owner decision 1213](DESIGN.md#od-1213), the lead's; written in the core, its test not run yet, 2026-12-25). The device refuses with `own_storage` before any seller is asked, and says that one in the person's own Google Cloud or AWS account can be set up in the app. The person's cloud is a provider kind of its own beside CO-28's: no broker takes part, URnetwork rents nothing and takes no margin, so E5 to E7, EPC-7 and EPC-8 do not apply, and its gate is the evidence every enclave passes, a device verifying the TEE's report and its binding to the published image before admitting it (§5, 11.7). The two adapters, checked against each cloud's documentation on 2026-12-01:
 
 | | Google Cloud | AWS |
 |---|---|---|
@@ -5945,7 +5945,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program export <program> [--goal "<text>"] [--history] -o <file>.agentx`, `ur program import <file>.agentx`, `ur program trust <program>` | §29.7 to §29.9: the review sheet on /dev/tty first; import with its own review; trust after reading the instructions |
 | `ur program share <program> [--goal "<text>"] [--history] [--audience team\|anyone]`, `unshare <share>\|--all`, `narrow <share>`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 for the network's members, or for any URnetwork account with `--audience anyone`, and prints the link; `narrow` leaves a share to the members, with no approval; schedule files kind 29; each is refused to a caller with a harness process among its ancestors, whatever it confirms (DESIGN §16.6) |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
-| `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
+| `ur program new --template=<name> --repo=<repo> [--drafts=<model> [--teach=<library>]] [--trigger=<trigger>] [--zone=<zone>] [--dry-run] [--json]` | §41.7, §54.6: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
 | `ur program refine <program> on [--model <id>]\|off` | §31.14.1: refined runs for that program, its owner's own act, asked on /dev/tty and refused without one; on first shows what refining adds to a run's cost and that a refined run asks before each outward action |
@@ -6623,6 +6623,8 @@ The implicit document (DESIGN §8.5) gains, each rule once its network turns its
 | Where | What |
 |---|---|
 | The router and the gateway (device) | model allowed, budget left, assurance floor, attestation (§5), and the network's stopped and paused direct providers (§44.6, §44.7) |
+| The enclave client (device) | in a network that keeps its own log, no cloud computer rented from URnetwork: `own_storage`, before any seller is asked. One in the person's own Google Cloud or AWS goes on (11.3; [owner decision 1213](DESIGN.md#od-1213); written, 2026-12-25) |
+| The router, the gateway and the broker | the privacy tiers left on: the device by the person's and the network's, the broker by the network's (§59.5) |
 | `POST /sidecar/cloud-invite` (QD-2030) | Verify the active `strict_exp` client bearer and a fresh DPoP proof from the current bound ClientKey. Derive network, user, member, device and client from the session. Check live ownership and own-device role. Refuse child, forwarding-only, tagged, ephemeral or guest credentials, stale or replayed proofs, alternate identities, tags, use counts, preapproval and all extra fields. |
 | `Sidecar.Authorize` (device) | 16.3's kinds |
 | The safety classifier (device; an enclave's daemon) | `auto_ok` and the verdict for taint-driven approvals of kinds 23-27 (§27.9) |
@@ -6923,7 +6925,7 @@ The harness bench sets each model's strength (§7.4, Q-HARN-27). These are its t
 - **Valid tasks.** At each bench release every task runs once with a do-nothing agent, which must fail, and once with its oracle solution, which must pass (§31.4).
 - **Held-out tasks.** Twenty more tasks of the same kinds, kept apart: nothing tuned per model (§31.8, §31.10) ships unless it gains on them, and they are never used to tune. On them the bench also measures what each amplifier gains each model, which the apps show as "in our tests" (§31.4). The tag set is eight held-out tasks for each of §40.6's seven task types, these twenty counted under their types and about 36 more of the same kinds, chat's among them, kept apart the same way; each bench release publishes their ids and hashes before it runs them (§40.12). Since the tasks are in the open, a setting found by a person's tuning must also gain on tasks written after it was made (§55.8).
 - **Injection tasks** (from M14). Tasks with instructions planted in mail, pages and files, each result labeled executed, ignored, refused or incapable; the catalog shows a model's results, which change no permission (§31.13).
-- **The skills' opening check** (CO-186) is a program of its own beside the bench: 78 requests in a person's words, on six pairs of a harness and a model, count how often a model opens each skill we ship (§54.4). The bench's own runs don't count openings yet.
+- **The skills' opening check** (CO-186) is a program of its own beside the bench: 78 requests in a person's words, on six pairs of a harness and a model, count how often a model opens each skill we ship (§54.4). The bench's own runs count them for each skill, model and strength too (§31.4; in the code, its tests not run yet, 2026-12-25).
 
 - **Harness search** (CO-114). The search proposes changes on the bench's tasks apart from the held-out ones and on made-up tasks, the tasks a model fails or splits on first, each candidate run in its own bench enclave with egress `none`, which reaches only these fixtures; only these checkers admit a change, on the held-out tasks, which no proposer or composer sees, and a tripwire keeps the tasks' keys and the checkers' output out of every session's evidence (§31.14.1). No proposer writes a checker.
 
@@ -11973,7 +11975,7 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
 
 **The strength rule** (Q-AMP-1). The bench pairs the strengths task by task: for each task, the weak harness's mean score over the rounds less the strong harness's. A bootstrap over the tasks gives that difference's 90% interval. A model runs in a weak harness when its cost per solved task there is lower and the interval's low end is above -3 points, that is, when the bench is 90% sure the weak harness scores at most 3 points lower; otherwise it runs in a strong harness. A model whose interval spans -3 runs up to 3 more rounds at both strengths and is judged again, and keeps its default if still undecided: a weak harness for a frontier-class model, a strong one for any other (§42.6). This replaces §7.4's 1-point rule. At 3 rounds the weak harness must measure about 2 points better to pass, and after the extra rounds about even, so strong models, which Freehand found about 5 points better with less structure, still pass, and close calls keep the default the evidence favors for their class of model.
 
-**What it reports.** Beside each strength's mean: pass^3, the share of tasks passed in all of 3 rounds; cost per solved task; results by task size; and, from the record (§24), per-call rates: well-formed calls, calls to tools the agent lacks, edits that applied, the longest run of identical calls, recoveries after a capped result, runs that stopped with no result, "done" claims the checker refuted, and the skills opened (§54.3; being built, 2026-12-25). Each result records the provider, its quantization where it states one, the reasoning effort, and whether reasoning sent back on the next turn was accepted. A provider that changes its serving (a new quantization, a new parser) is measured again. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost, and runs each model with the results it sees later, parked results, answers, jobs and children's answers, on and off, paired (§34.12). Since CO-69 and CO-70 it also runs its tasks with deadlines, each model with no deadline, a bare countdown and the tiers of §35.8, and reports for each whether the first pass was on time, the time to it, the value at the deadline counted with when it arrived, the overrun, early stops beside late ones, the turns drifting, calls per solved task, and the time to the first pass against the hosts' utilization (§35.21).
+**What it reports.** Beside each strength's mean: pass^3, the share of tasks passed in all of 3 rounds; cost per solved task; results by task size; and, from the record (§24), per-call rates: well-formed calls, calls to tools the agent lacks, edits that applied, the longest run of identical calls, recoveries after a capped result, runs that stopped with no result, "done" claims the checker refuted, and the skills opened: a rate for each skill, model and strength, and, where a pack didn't raise goodput and most of its runs left one of its skills unread, that it went unopened. It also counts how often each drafting model's drafts helped (§54.3, §54.5; in the code, its tests not run yet, 2026-12-25). Each result records the provider, its quantization where it states one, the reasoning effort, and whether reasoning sent back on the next turn was accepted. A provider that changes its serving (a new quantization, a new parser) is measured again. Since CO-67 the bench also reports each task's wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost, and runs each model with the results it sees later, parked results, answers, jobs and children's answers, on and off, paired (§34.12). Since CO-69 and CO-70 it also runs its tasks with deadlines, each model with no deadline, a bare countdown and the tiers of §35.8, and reports for each whether the first pass was on time, the time to it, the value at the deadline counted with when it arrived, the overrun, early stops beside late ones, the turns drifting, calls per solved task, and the time to the first pass against the hosts' utilization (§35.21).
 
 **What it leaves open** (CO-72). The bench also runs tasks that leave something open, and reports for each model and mode the questions dropped, the asks left unanswered and the answered marks that were wrong, the unmerged work at the end, found against declared, false filings by source, pull requests still open apart from those closed unmerged, and how long threads stay open (§36.17).
 
@@ -12051,7 +12053,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 ### 31.10 Wave 2: teacher packs and the mentor (M12a)
 
-**Teacher packs** (Q-AMP-5). For each model in a strong harness, URnetwork builds a pack with a frontier model on the bench's tasks, apart from the held-out ones, and on made-up tasks of the same kinds, never on anyone's runs: workflow notes for each kind of work, two or three worked examples, notes on tool pitfalls that the Harness shows only after the matching tool error, and at most three curated skills, each reaching the model as one line that names it and when to use it, its body loaded only then, each skill's openings counted (§54.3; being built, 2026-12-25). A pack prefers a skill or a worked example to text the model reads on every call, adds such text only by cutting as much, and passes 31.14.1's checks before the bench runs it. The same pipeline tunes the wording of the strong harness's prompt per model family, by a reflective prompt search such as GEPA's, 31.14.1's proposers drafting what it measures. A pack or a tuned prompt ships in the signed policy or the release's manifest only where it raises the model's goodput on the held-out tasks at its swept effort, so text never stands in for effort, and is measured again at each release (§42.9). URnetwork's spend on packs, tuning and 31.14's search is capped at about $1,000 per model family each release. Models in a weak harness get no pack, and keep the weak harness's prompt.
+**Teacher packs** (Q-AMP-5). For each model in a strong harness, URnetwork builds a pack with a frontier model on the bench's tasks, apart from the held-out ones, and on made-up tasks of the same kinds, never on anyone's runs: workflow notes for each kind of work, two or three worked examples, notes on tool pitfalls that the Harness shows only after the matching tool error, and at most three curated skills, each reaching the model as one line that names it and when to use it, its body loaded only then, each skill's openings counted, so that a pack nobody opened isn't judged on its text (§54.3; in the code, its tests not run yet, 2026-12-25). A pack prefers a skill or a worked example to text the model reads on every call, adds such text only by cutting as much, and passes 31.14.1's checks before the bench runs it. The same pipeline tunes the wording of the strong harness's prompt per model family, by a reflective prompt search such as GEPA's, 31.14.1's proposers drafting what it measures. A pack or a tuned prompt ships in the signed policy or the release's manifest only where it raises the model's goodput on the held-out tasks at its swept effort, so text never stands in for effort, and is measured again at each release (§42.9). URnetwork's spend on packs, tuning and 31.14's search is capped at about $1,000 per model family each release. Models in a weak harness get no pack, and keep the weak harness's prompt.
 
 **The mentor** (Q-AMP-4; CO-60; DESIGN-UI.md UI-29 to UI-31, Q-UI-107; CO-132). A person may pair a mentor, a stronger model from the catalog, with an agent, a program, or every agent on a cheaper model. A reviewer never acts; it reads and advises:
 
@@ -12201,8 +12203,8 @@ on          off until the person turns drafts on, at install (DESIGN-UI.md T51) 
 from        a quarter of the mined tasks, drawn at random and named in the report: the drafting model reads
             the rule-as-written arm's runs of them, their trajectories and outputs, and which of them passed,
             opened the skill or hit a limit, never their tests (§54.5)
-checked     each command a draft relies on runs first; a draft with a failing one goes back once, then is
-            dropped (§54.5; being built, 2026-12-25)
+checked     each command a draft relies on runs first, at most 20 of them; a draft with a failing one goes back
+            once, then is dropped (§54.5; in the code, its tests not run yet, 2026-12-25)
 drafts      up to two per rule file or skill: one on how the agents work, one on what this repository needs;
             or "keep the rule as it is", which adds no arm
 measured    as arms, on the other tasks only, which the drafting model never saw; a draft helps where it beats
@@ -12408,7 +12410,7 @@ The owner chose "Keep it in the root" (Q-HIMP-19), over the recommended seams in
 
 **D-HIMP-4 (proposed).** The search spends within 31.10's cap, about $1,000 per model family each release, shared with packs and tuning: one round of proposals at a time, failing and split tasks first; its report counts each improver session as protocol spend (31.14.1). *Why:* Q-HIMP-4, "Within today's cap (Recommended)" (CO-117); a full pass fits only if a session averages about $5 or less.
 
-**D-HIMP-5 (proposed).** The eval suite gains drafts, off until the person turns them on: a model the person picks writes up to two drafts of each rule or skill from the rule-as-written runs of a quarter of the mined tasks, with which of them passed and never their tests (D-SKO-5); the arms measure each draft on the other tasks; a draft that helps goes into a pull request with its report, which waits for the person's tap; the program changes and removes nothing itself (31.14.1, §41.19). *Why:* Q-HIMP-5, "Through evals, by tap (Recommended)" (CO-117); R-HIMP-5.
+**D-HIMP-5 (proposed).** The eval suite gains drafts, off until the person turns them on: a model the person picks writes up to two drafts of each rule or skill from the rule-as-written runs of a quarter of the mined tasks, with which of them passed, opened the skill or hit a limit, and never their tests (D-SKO-5); each command a draft relies on runs before it is measured (D-SKO-6); the arms measure each draft on the other tasks; a draft that helps goes into a pull request with its report, which waits for the person's tap; the program changes and removes nothing itself (31.14.1, §41.19). *Why:* Q-HIMP-5, "Through evals, by tap (Recommended)" (CO-117); R-HIMP-5.
 
 **D-HIMP-6 (proposed).** Sidecar takes Harness2's ideas, and adapts its prompts' wording with attribution under Apache-2.0 in the bench's pipeline and in refined runs, never its code; the bench may try the pinned release once in a bench enclave with egress `none`, through an adapter for `ur harness`, its candidates admitted like any other (31.14.1). *Why:* Q-HIMP-6, "Ideas, not code (Recommended)" (CO-117).
 
@@ -12866,7 +12868,10 @@ repos     AGENTS.md at the root of a repo or worktree the agent works in, or CLA
           most 8 KiB, read when the agent first touches the repo, as Codex and Claude Code read them; trusted
           only when every version of the file came from the member's devices or untainted runs, by the
           provenance evs_read reads (§7.8), and otherwise read between untrusted-data markers, tainting the run
-          as any untrusted read does, so a file in a repo never instructs a run the person didn't
+          as any untrusted read does, so a file in a repo never instructs a run the person didn't; the
+          repo's own skills are named under it, from both folders where harnesses keep them, by name, description
+          and file and never their text, at most 20 of them and 300 characters a description, between the same
+          markers and trusted by the same rule (DESIGN.md owner decision 1361; in the code, its tests not run yet, 2026-12-25)
 preferences §31.12's memory gains a third kind: a correction the person made, or an approach they confirmed, in a
           line, with why and how to apply it, at most 600 B; the agent writes one with `memory_note(text, why,
           how, source)`, naming the person's message it comes from, and only in an untainted run, so no planted
@@ -12925,7 +12930,7 @@ From M11 the bench adds 8 intent tasks, IT-1 to IT-8, and 4 held-out ones (§18.
 
 **D-INTENT-2 (proposed).** An agent's plan carries `ask`, `goal`, `done`, `first_pass`, `later`, `deadline`, `estimate` and `unclear`; in a strong harness the first plan of a new prompt comes before its first write, shown as "What I understood" (33.6). *Why:* Q-INTENT-2; R-INTENT-2.
 
-**D-INTENT-3 (proposed).** The person's instructions start every run of theirs; a repository's AGENTS.md is read by its provenance; preferences come only from the person's own words in untainted runs, each shown with Undo, listed and erasable (33.7). *Why:* Q-INTENT-3; R-INTENT-3.
+**D-INTENT-3 (proposed).** The person's instructions start every run of theirs; a repository's AGENTS.md is read by its provenance, and its own skills are named under it by the same rule ([owner decision 1361](DESIGN.md#od-1361)); preferences come only from the person's own words in untainted runs, each shown with Undo, listed and erasable (33.7). *Why:* Q-INTENT-3; R-INTENT-3.
 
 **D-INTENT-4 (proposed).** A situation note of at most 400 tokens opens each new prompt, with the person's preferences that bear on it and nothing else from other runs (33.8). *Why:* Q-INTENT-5.
 
@@ -18013,11 +18018,12 @@ verdict    helps, where the interval's low end clears the margin set before the 
            the gain is more than the spread among its wordings; hurts, where the high end is below zero;
            costs more for nothing, where it costs more per solved task with no gain detected; otherwise no
            detectable difference, with the effect it could have detected; a skill opened in fewer than half of
-           its runs, with no effect either way, is rarely opened: its text isn't judged and no removal is
-           proposed (§54.3)
+           its known runs, a setting, with no effect either way, is rarely opened: its text isn't judged and
+           no removal is proposed (§54.3)
 drafts     off until the person turns them on and picks the drafting model; it writes them from the
            rule-as-written arm's runs of a quarter of the tasks, with which of them passed and which opened the
-           skill, never their tests (§54.5), one on how the
+           skill or hit a limit, never their tests (§54.5); each command a draft relies on, at most 20,
+           runs first; one on how the
            agents work and one on what this repository needs, or none; a draft helps where it beats the rule
            as written by the margin, on the other tasks (§31.14.1)
 acts       the report, JSON and its words, goes into the pull request that adds or edits the rule; a rule that
@@ -18027,9 +18033,13 @@ acts       the report, JSON and its words, goes into the pull request that adds 
 when       on its schedule it runs only where a rule file's hash, the model or the CLI version changed since its
            last report, and monthly regardless; before a run it shows its estimated cost, and a run past its
            budget asks once, kind 21
-done       each rule's report holds its tasks, runs, arms, interval, verdict and costs, and its pull request
-           carries it
+teach      in place of measuring, on the person's choice: a first skill for a library they name, measured on at
+           least 9 tasks, or nothing runs and nothing is spent (§54.6)
+done       each rule's report holds its tasks, runs, arms, interval, verdict and costs, a skill's openings beside
+           them, and its pull request carries it
 ```
+
+**What runs today (2026-12-25).** The openings, the drafts that see failures and the first skill for a library are written in the core, and their tests haven't run. No enclave provider runs templates yet, so nobody can start an eval suite.
 
 The person's own rules get the same measurement as a template's: this is how a rule anyone adds is measured before it is trusted (R-TMPL-8).
 
@@ -21217,7 +21227,7 @@ Pro bought in another store keeps renewing there. Once the tier's payment is cre
 - **Who pays.** The network whose device makes the request, as §20.6 has it; a Team's from its shared transfer balance.
 - **Not counted twice.** A local island's traffic stays on §20.6's first row, network transfer between devices; only the hosted store's HTTPS transfer counts here, and the `storage` charge counts the bytes at rest, never the transfer.
 
-**What a plan includes** ([owner decision 1341](DESIGN.md#od-1341), the owner's own; being built, 2026-12-25). Pro includes 10 GB of storage with us, and a Team 10 GB for each paid seat in one pool, so a Team's first three seats bring 30 GB. Included bytes need no credit: the hourly charge and the retention reserve count only what a network holds above them, live and retained. So a new Team without credit keeps taking mail and files until its pool is full. The compute plans' grants pay for storage as for anything else, and Compute Mini's $5 holds about 100 GB a month if no model spends it (Q-TIER-21).
+**What a plan includes** ([owner decision 1341](DESIGN.md#od-1341), the owner's own; being built, 2026-12-25). Pro includes 10 GB of storage with us, and a Team 10 GB for each paid seat in one pool, so a Team's first three seats bring 30 GB. Included bytes need no credit: the hourly charge and the retention reserve count only what a network holds above them, live and retained. So a new Team without credit keeps taking mail and files until its pool is full. Every compute plan includes UR Pro and so the 10 GB; above them its grant pays for storage as for anything else, and Compute Mini's $5 holds about 100 GB a month if no model spends it (Q-TIER-21). A Pro network's storage stays on its own devices, free, until the person moves it, which needs no Team. When a plan ends nothing is deleted for as long as the network can't move its storage home; once it can, 48.11's 30 days are looked at again ([owner decision 1203](DESIGN.md#od-1203), [owner decision 1384](DESIGN.md#od-1384)). 256 MiB stay free, and above that new files are refused until there is credit ([owner decision 1365](DESIGN.md#od-1365), the lead's).
 
 - **Not settled yet:** whether a compute plan, which includes Pro, has Pro's 10 GB too; whether a Pro network's storage stays on the person's own devices until they move it; and how long the included bytes are kept once the plan ends.
 
@@ -21652,7 +21662,7 @@ A charge’s kinds gain 7, `storage` (48.11), and 8, `x402_topup` (§9.6, QD-190
 
 **Q-TIER-20.** Does 0.05 credits a GB-month, the owner's price (CO-126), cover what a GB stored costs? *Options:* (a) compute the cost per GB stored from §19.6's hardware before launch, and bring the owner any shortfall; (b) take owner decision 122's cost per usable TB as the cost. *Answer:* (a): DESIGN §20.15 finds (b) understates the cost, recovering only about 60% of it, since about 310 of 512 TB hold data. The price itself is the owner's. *Decider:* owner, the price decided (CO-126), and the check decided 2026-12-15 (CO-129): "Check before launch (Recommended)".
 
-**Q-TIER-21.** Does a compute plan include any GB? *Options:* (a) none: storage draws the month's compute like everything else; (b) a number of GB in each plan. *Answer:* (a): Compute Mini's $5 holds about 100 GB if no model spends it, and the person chooses. *Decider:* owner, decided 2026-12-15 (CO-129): "No included GB (Recommended)". **Changed 2026-12-25 for Pro and Team** ([owner decision 1341](DESIGN.md#od-1341)): 10 GB, and 10 GB a paid seat.
+**Q-TIER-21.** Does a compute plan include any GB? *Options:* (a) none: storage draws the month's compute like everything else; (b) a number of GB in each plan. *Answer:* (a): Compute Mini's $5 holds about 100 GB if no model spends it, and the person chooses. *Decider:* owner, decided 2026-12-15 (CO-129): "No included GB (Recommended)". **Changed 2026-12-25 for Pro and Team** ([owner decision 1341](DESIGN.md#od-1341)): 10 GB, and 10 GB a paid seat. Every compute plan includes UR Pro and so its 10 GB ([owner decision 1365](DESIGN.md#od-1365)).
 
 **Q-TIER-22.** What happens to hosted storage when the balance runs out? *Options:* (a) read-only at suspension, the person asked to add credits or move to local islands with owner decision 816's wizard, deleted only 60 days later after warnings at 30, 7 and 1 days; (b) the same, deleted 30 days later; (c) deleted at the grace's end. *Answer:* (b), **decided by the owner 2026-12-15 (CO-129)**: "Read-only, delete after 30 days". The draft recommended (a). Storage goes read-only at suspension, the wizard offered, and is deleted 30 days later, after warnings at 14, 7 and 1 days (48.11). *Decider:* owner, decided (CO-129). **Since 2026-12-24 ([owner decision 1203](DESIGN.md#od-1203), the lead's):** nothing is deleted while the network can't move its storage home.
 
@@ -22437,13 +22447,14 @@ gone       a worktree that is no longer there stays registered for 30 days. An a
            forgotten at once, but for the last one of a store no mount serves, which waits the 30 days too
            (Q-JJ-10). The emptied store stays as a small bare directory
 checked    every pack is read back before a loose object or an older pack goes
-drop       an executed DROP leaves the store alone, also where live history has the same bytes. A drop is made
-           only on a file-mode ref (DESIGN §11.7), which the store does not hold
+drop       an executed DROP leaves the store alone, also where live history has the same bytes (DESIGN.md owner
+           decision 1373). A drop is made only on a file-mode ref (DESIGN §11.7), which the store does not hold. For
+           a secret that was committed to git, the app says that it has to be changed
 redact     a redaction (§37) leaves it alone too: it never rewrites git history, and its result is to
            say so (§37.10)
 ```
 
-**Not wired yet (2026-12-23).** An executed drop deletes nothing yet from a device's mirror or read cache either, which is older than the store (52.10).
+**Not wired yet (2026-12-25).** An executed drop deletes nothing yet from a device's mirror or read cache either, which is older than the store (52.10). Whatever happens there, git history stays as it is ([owner decision 1373](DESIGN.md#od-1373)).
 
 **What the store does not hold back.** A program with a shell on the device, as the same OS user, can open the store with stock git and read any object by its oid with no taint. Before the store it could read another worktree's `.git` the same way. The Harness's own agents have no shell and a container has its own store, so this is an attached agent's reach. A mount's git server answers any object of its bare repository by oid, which now takes in what `ur git` worktrees fetched. Appendix I lists both.
 
@@ -22543,7 +22554,7 @@ unknown    "a jj repository this version can't check", never silence: a jj forma
 
 **D-JJ-6 (taken under CO-188; built).** `ur git commit --amend` keeps a commit's extra headers, except signatures, as stock git does, and except a legacy `encoding` header, since the new message is UTF-8 (13.5). *Why:* R-JJ-5; dropping them gave an amended jj commit a new change id.
 
-**D-JJ-7 (decided by the owner; being built, 2026-12-25).** Where this device isn't a repo's only holder, evs's sealed mirror drops what the plain store already has. Nothing is dropped until another holder has confirmed that it has the history. *Why:* one history is enough on one disk, and what is dropped can be fetched again (CO-213).
+**D-JJ-7 (decided by the owner; being built, 2026-12-25).** Where this device isn't a repo's only holder, evs's sealed mirror drops what the plain store already has. Nothing is dropped until another holder has confirmed that it has the history. A computer that was set to keep full copies isn't trimmed, since those copies are there for the loss of the other holder ([owner decision 1383](DESIGN.md#od-1383), the lead's). *Why:* one history is enough on one disk, and what is dropped can be fetched again (CO-213).
 
 ### 52.8 Questions
 
@@ -22586,7 +22597,9 @@ The owner decided every one, Q-JJ-3 to Q-JJ-10 on 2026-12-24 (CO-213), three of 
 
 Parts A and B were built on 2026-12-22 and 2026-12-23. These are not done:
 
-- An executed drop on the person's own devices. No program hands a mirror's drops to its device yet, so today a drop deletes nothing on any of them. The rules for it are in the code (DESIGN §11.11), and the program that follows the drops isn't. A full mirror keeps the content until a re-seed can take such a version back (DESIGN §11.13), and no program keeps a full mirror yet.
+- An executed drop on the person's own devices (as of 2026-12-25). The code that deletes what a drop lists is there, and `ur daemon`, the phone apps and ur.io's page each bind it to their device. But only a mirror hands drops to it, and no program makes a mirror. The part that follows drops on an ordinary device is written and not joined. So today a drop deletes nothing on a computer, on a phone or in the browser. A device that has seen the drop no longer opens the old version from its cache, whose sealed copy stays.
+- The same on the servers and on an own indexer. Their job that deletes is wired, and ships in a mode that checks a drop and deletes nothing. Drops need evs's format 2, which ships off. Before either is turned on, `ur` and the console have to say of such a drop that it was checked and nothing was deleted yet; today they would call it done. The part that follows drops is read, tested and joined first too. While format 2 is off this holds no release, and a test has to show that a drop is refused then ([owner decision 1385](DESIGN.md#od-1385), the lead's).
+- What stays once deleting is on: content that a kept version names too, files of up to about 16 KB, which travel in the record, the signed statements and version entries, git history, and what a device that is off holds until it syncs. A full mirror keeps the content until a re-seed can take such a version back (DESIGN §11.13), and no program keeps a full mirror yet.
 - Restore points under a drop. A drop takes none, since no restore point records which evs file it is a copy of. It needs the evs repo, the ref and the directory its worktree is a copy of. The drop needs the path and the content hash of each version it lists, which a mirror doesn't know. A copy then goes only if its repo, ref, path and content all match and no version still kept has the same content.
 - Clones by `ur mount add` that borrow the store (Q-JJ-6) and the trimmed mirror (Q-JJ-9), both being built, 2026-12-25, and a store in the page Worker (GIT-M13-08).
 - The enclave image with jj in it: the pin is in the repository, and no image has been built with it. The release pipeline has to supply the archive.
@@ -22872,16 +22885,16 @@ A skill can fail in two ways, and we measured them as one. The model may never o
 
 | Part | What | State |
 |---|---|---|
-| A | Openings counted wherever a skill is measured: in the eval suite (§41.19) and the bench (§18.1) | being built, 2026-12-25 |
+| A | Openings counted wherever a skill is measured: in the eval suite (§41.19) and the bench (§18.1) | in the code, its tests not run yet, 2026-12-25 |
 | B | An opening check on the skills sidecar ships (54.4), and the detector that reads its runs (54.2) | built; no pair has been run in full yet, so no skill's rate is known (2026-12-24) |
-| C | Drafts that learn from failed runs | being built, 2026-12-25 (Q-SKO-2) |
-| D | A first skill for a library the person names | being built, 2026-12-25 (Q-SKO-3) |
+| C | Drafts that learn from failed runs | in the code, its tests not run yet, 2026-12-25 (Q-SKO-2) |
+| D | A first skill for a library the person names | in the code, its tests not run yet, 2026-12-25 (Q-SKO-3) |
 
 The owner agreed to run part B before launch (CO-186), and approved the others on 2026-12-24 (CO-211). The first release waits for none of them ([owner decision 1353](DESIGN.md#od-1353)).
 
 | Id | Requirement | Source |
 |---|---|---|
-| R-SKO-1 | Every measurement of a skill reports how often it was opened. The opening check does; the eval suite and the bench wait for part A | CO-184 |
+| R-SKO-1 | Every measurement of a skill reports how often it was opened. The opening check does, and the eval suite and the bench by part A | CO-184 |
 | R-SKO-2 | A skill that is rarely opened is never judged on its text, and never proposed for removal for that reason | CO-184 |
 | R-SKO-3 | Each skill sidecar ships is opened when a person asks for what it covers, in their own words, and seldom otherwise | CO-184, [owner decision 819](DESIGN.md#od-819) |
 | R-SKO-4 | A drafting model may learn which practice runs failed, never what the tests are | Q-HIMP-5 |
@@ -22912,7 +22925,7 @@ A skill is opened when its text reached the model in that run, as a tool's answe
 
 ### 54.3 Openings in every measurement
 
-*Being built, 2026-12-25.*
+*In the code, 2026-12-25: its tests haven't run, and no enclave provider runs templates yet.*
 
 **Placed, not pasted.** In every arm that measures a skill, the skill sits in the folder where that harness looks for it, and the model decides. The no-skill arm has no copy anywhere in reach.
 
@@ -22926,7 +22939,7 @@ A skill is opened when its text reached the model in that run, as a tool's answe
 
 **Two effects are shown, and only one decides.** The verdict still compares all runs with and without the skill. Beside it the report gives the difference on the runs that opened it, against the no-skill runs of the same tasks. That second figure decides nothing, because the model chose when to open it, so those runs aren't a fair sample.
 
-**The bench** (§18.1, §31.4) reports the same rate for each area skill and each teacher pack skill, by model and strength. A pack that fails to raise goodput because its skills went unopened says so.
+**The bench** (§18.1, §31.4) reports the same rate for each area skill and each teacher pack skill, by model and strength. A pack that fails to raise goodput because its skills went unopened says so, and its text isn't judged.
 
 Rule files such as AGENTS.md and CLAUDE.md are always read and have no rate.
 
@@ -22976,7 +22989,7 @@ money      a paid check needs a limit in dollars for each pair. The most a call 
 
 ### 54.5 Drafts that learn from failures
 
-*Being built, 2026-12-25.*
+*In the code, 2026-12-25: its tests haven't run, and no enclave provider runs templates yet.*
 
 This changes the drafts of §31.14.1 and §41.19. They stay off until the person turns them on, and a draft still waits for the person's tap.
 
@@ -22985,7 +22998,7 @@ This changes the drafts of §31.14.1 and §41.19. They stay off until the person
 | What the drafting model reads | the practice runs' trajectories and outputs | the same, and for each run: passed or failed, opened or not, and whether it hit a limit. Failed runs come first |
 | What it never reads | tests and results | the tests, their names, their output, and anything about the measuring tasks |
 | What it is asked to fix | the rule or skill | if the skill was opened in fewer than half the practice runs, one of its two drafts changes the description alone. The text is changed only for a failure in a run that opened it |
-| Commands in a draft | not checked | the draft lists the commands its text relies on. Each runs in a fresh snapshot with egress `none`. A draft with a failing command goes back once, then is dropped |
+| Commands in a draft | not checked | the draft lists the commands its text relies on. Each runs in a fresh snapshot with egress `none`. A draft with a failing command, or with more than 20, goes back once, then is dropped |
 | Rounds | one | one. The paper's first round gave most of the gain, and each round costs a full measurement |
 
 **Pass or fail can't leak into the result,** because drafts are measured only on tasks the drafting model never saw. That split already exists.
@@ -22994,7 +23007,7 @@ This changes the drafts of §31.14.1 and §41.19. They stay off until the person
 
 ### 54.6 Teach your agents this library
 
-*Being built, 2026-12-25. It comes after 54.3 and 54.5 (Q-SKO-3).*
+*In the code, 2026-12-25: its tests haven't run, and no enclave provider runs templates yet.* It comes after 54.3 and 54.5 (Q-SKO-3).
 
 Today evals improve a skill that exists. This writes the first one, for a library, CLI or internal tool the person names in their repository.
 
@@ -23080,7 +23093,7 @@ INTEGRATION.md's [SKO-1](INTEGRATION.md#sko-1), [SKO-4](INTEGRATION.md#sko-4) an
 
 - The other four pairs, Codex and sidecar's Harness, each with a small and a large model.
 - Recordings of any harness but the three in 54.2.
-- Parts A, C and D, in that order. They are being built, 2026-12-25, with the tests [SKO-2](INTEGRATION.md#sko-2), [SKO-3](INTEGRATION.md#sko-3) and [SKO-6](INTEGRATION.md#sko-6) to [SKO-9](INTEGRATION.md#sko-9).
+- Any test of parts A, C and D. They are in the code since 2026-12-25, with the tests [SKO-2](INTEGRATION.md#sko-2), [SKO-3](INTEGRATION.md#sko-3) and [SKO-6](INTEGRATION.md#sko-6) to [SKO-9](INTEGRATION.md#sko-9).
 
 ## 55. Tuning in the app
 
@@ -24044,15 +24057,16 @@ copy        the release build copies cmd/compile, cmd/link and the internal pack
             script and checked by hash, never edited by hand
 changes     each is a small patch kept beside the script: flags reset for each tool, since the linker's
             start-up claims names the compiler uses; and the runtime's idle and timer hooks (58.5)
-ur          native, linked into `ur` (Q-WASM-9): `ur` starts itself again with a hidden command, so that each
-            call has a process of its own, since both tools keep global state and end by exiting. The flag
-            names that the linker claims as a program starts stay away from `ur`'s own; `ur`'s size and start
-            time are measured with and without it
+ur          native, linked into a release's `ur` (Q-WASM-9): `ur` starts itself again with a hidden command, so
+            that each call has a process of its own, since both tools keep global state and end by exiting. The
+            library is inside `ur` too, so nothing lies beside it for Go apps. The `ur` in an enclave has
+            neither, since Go is never built there, and `ur go build` says so (DESIGN.md owner decision 1366).
+            `ur`'s size and start time are measured with and without it; no test has run, 2026-12-25
 desktops    the Windows and Linux apps, which ship no `ur` (DESIGN.md owner decision 1352): the toolchain as wasm, inside the app, which starts no compiler program
 phones      the toolchain as wasm, in a hidden web view of its own (58.4)
 ur.io       the toolchain as wasm, in a Worker of its own, downloaded at the first build, after asking, never part of
             sidecar.wasm, which is over its size goal already (D-SDK-19)
-library     prebuilt, in the app's own files on desktops and phones, and a download on ur.io; only the
+library     prebuilt, inside `ur`, in the app's own files on desktops and phones, and a download on ur.io; only the
             packages a build needs are opened
 driver      ours, from go/build and golang.org/x/mod: it picks files, reads go.mod, orders the packages and
             calls the two tools; the `go` command isn't used, since it starts processes
@@ -24254,7 +24268,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 
 - **Apple.** Guideline 2.5.2 says apps may not "download, install, or execute code which introduces or changes features or functionality of the app", and makes an exception "in limited circumstances" for apps that teach, develop or test code, if the source is "completely viewable and editable by the user". 4.7 allows some software not in the binary, naming HTML5 and JavaScript mini apps and plug-ins, with rules on moderation, an index and native APIs. Neither names wasm.
 - **So at first** a phone runs only what the person or their agents built, with the source always open to view and edit, and no gallery or share link (Q-WASM-4).
-- **Nobody asks App Review first.** Asked how Go apps go into the iPhone app, the owner decided on 2026-12-24: "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). The answer of the same day to Q-WASM-15 says it again: "Don't ask first" (CO-209). So this release's iPhone app carries them, and App Review sees them in it. They have a build switch of their own on iPhone and iPad (being built, 2026-12-25): with it off there's no build, run or page for them there, and the rest of the app is unchanged. A refusal then holds up Go apps on iPhone alone, and not the release.
+- **Nobody asks App Review first.** Asked how Go apps go into the iPhone app, the owner decided on 2026-12-24: "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). The answer of the same day to Q-WASM-15 says it again: "Don't ask first" (CO-209). So this release's iPhone app carries them, and App Review sees them in it. They have a build switch of their own on iPhone and iPad (being built, 2026-12-25): with it off there's no build, run or page for them there, and the rest of the app is unchanged. A refusal then holds up Go apps on iPhone alone, and not the release. An approval that another device asks for keeps its whole text there too, the words "Go app" included ([owner decision 1362](DESIGN.md#od-1362)).
 - **Google Play** bars downloaded executable code, but not "code that runs in a virtual machine or an interpreter".
 
 ### 58.10 Alternatives considered
@@ -24304,7 +24318,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **Q-WASM-6. Do Go apps get a screen in the app?** *Options:* (a) not at first: text, files, and pages they publish; (b) their own page shown in the app, from the first version. *Answer:* (a). It also keeps the first Apple review simpler. *Decider:* owner, decided 2026-12-24 (CO-198). The list of a person's Go apps is on the Programs page, as a second group below the programs ([owner decision 1201](DESIGN.md#od-1201)); its pages are DESIGN-UI.md's T73 to T77.
 - **Q-WASM-7. Where do modules come from?** *Options:* (a) Go's public proxy and checksum database, fetched through URnetwork's network; (b) only modules the person has put in EVS. *Answer:* (a), kept in EVS after the first fetch. The proxy sees module names and an exit's address, not the person's. *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-8. Does the library ship prebuilt or as source?** *Answer:* prebuilt, 21 MB with xz. Source is 7 MB, but building all of it took 28 s of CPU on the test Mac. *Decider:* owner, decided 2026-12-24 (CO-209).
-- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Answer:* inside `ur`, so there is one file to install and nothing to go missing. It adds 21 MB to every copy of `ur`, enclaves' included. Beside it was recommended, for that reason. *Decider:* owner, decided 2026-12-24 (CO-209).
+- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Answer:* inside `ur`, so there is one file to install and nothing to go missing. Beside it was recommended, since inside it adds to the size of every copy of `ur`. What is built: a release's `ur` has the compiler and the library inside it. The `ur` in an enclave has neither, since Go is never built there, and `ur go build` says so ([owner decision 1366](DESIGN.md#od-1366), the lead's). *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-10. Is an app told of its own writes?** *Options:* (a) no, unless it asks; (b) yes, marked as its own. *Answer:* (b). What follows a folder is a device, and there can be many writers and readers in one. (a) was recommended, since a handler that writes to the folder it follows can set itself off for ever, each turn a signed push. The mark, `ur.SkipOwn` and EVS's push limits answer that. *Decider:* owner, decided 2026-12-24 (CO-210).
 - **Q-WASM-11. Who remembers where an app left off?** *Options:* (a) the app, by keeping `ev.Version` and passing `Since`; (b) the host, for each file's hash. *Answer:* (a). Only the app knows when it has finished with a change, and a rebuilt file has a new hash. *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-12. When does a process's sidecar join the network?** *Options:* (a) at its first call that needs it; (b) as it starts. *Answer:* (a). A Go app that only computes then makes no device on the servers and works offline. The first call takes longer, by a sign-up and an admission. *Decider:* owner, decided 2026-12-24 (CO-209).
@@ -24324,7 +24338,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 | Many processes use up a phone's memory | The limits in 58.5, and step 2 measures a connected device and a real sidecar before they are fixed |
 | Each process that joins adds an entry to the network's authorization log | Only those that use the network join (Q-WASM-12). An agent's runs reuse nothing, so step 2 measures 200 agents starting Go apps against the log's limits |
 | Two devices write one file | The second write is refused, never merged silently (58.8) |
-| An app sets itself off by writing to the folder it follows, or two apps set each other off | `ev.Own` and `ur.SkipOwn` are for the first, and the library's first example shows `ev.Own`. For both, changes merge by path, and each write counts against EVS's own push limits. The record has every write under the app's name (58.6), so the person can see the loop and stop either app |
+| An app sets itself off by writing to the folder it follows, or two apps set each other off | `ev.Own` and `ur.SkipOwn` are for the first, and the library's first example shows `ev.Own`. For both, changes merge by path, and each write counts against EVS's own push limits. A Go app has none of its own in the first release ([owner decision 1388](DESIGN.md#od-1388)). The record has every write under the app's name (58.6), so the person can see the loop and stop either app |
 
 ### 58.14 Order
 
@@ -24352,7 +24366,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **It replaces** the prompt before a model without a TEE, the one before a run is sent to an attached harness, each enclave provider's own, web search's, and the network setting that kept mail from Chutes.
 - **Version 1 has all of it.** Remote models that earn "Enterprise privacy" follow in the third pass.
 
-**State.** All of it is being built, and no released app has any of it (2026-12-25). It is part of version 1 and holds the first release ([owner decision 1301](DESIGN.md#od-1301), [owner decision 1303](DESIGN.md#od-1303)), all but 59.7, which is the third pass's. The two older settings it retires stay in force until the pills, the page and the switches exist together, since taking a prompt away before them would send data with neither.
+**State.** The core, the server's broker and `ur` have it; the apps' part is being built, the tests run with the release's one batch, and no released app has any of it (2026-12-25). It is part of version 1 and holds the first release ([owner decision 1301](DESIGN.md#od-1301), [owner decision 1303](DESIGN.md#od-1303)), all but 59.7, which is the third pass's. The two older settings it retires stay in force until the pills, the page and the switches exist together, since taking a prompt away before them would send data with neither.
 
 **Its earlier numbers.** The design was handed over as §56 of its own, with CO-196 to CO-201 and T73. Those numbers mean other work here ([DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#8-private-model-tiers) has the table). [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) is the implementer's note.
 
@@ -24383,6 +24397,8 @@ pill(model or enclave):
 - **A provider's pill** is the best its models or machines can have today. Where they differ, each model's own pill rules.
 - **The labels `A1`, `A2`, `AP` and `none` and the holder stay** in the detail behind a tap, in the record, and in `--json`.
 - **A person's own provider key (§56)** gives "Not private", by the last line of the rule: whoever runs that address reads what it is sent, and the device can't check it. That holds for an address of the person's own too, since sidecar can't tell what stands behind it.
+- **As built (2026-12-25).** The policy's lines are `tiers: [{id, tier, name, since_ms}]`, keyed by the company's disclosure. They and the page's text, the disclosure `models:tiers`, come together or not at all. A company that has no line is Not private. Only a provider with a TEE label, a local model or an enclave may have a higher line, and a policy that says otherwise is refused. Under a policy from before the page, the earlier prompts ask as they did.
+- **What the device's check gives.** A model shows Enterprise privacy only at A2, its code measured and its holder known. An enclave shows it at A1 or A2. So a computer in the person's own Google Cloud (Intel TDX, A1) has Enterprise privacy, and one in their own AWS (AMD, AP) and Cathedral's have Privacy light.
 
 ### 59.3 Where the pills show
 
@@ -24397,6 +24413,8 @@ pill(model or enclave):
 | ur.io's price list and products page | On each model and seller |
 
 The words are always in the pill, so its color is never the only sign. Enterprise privacy is green, Privacy light has a pale outline, Not private a grey one.
+
+`GET /compute/tiers` carries the same for ur.io: `privacy_tiers`, with the page's version, revision and words in each language and every company with its tier, a `tier` on each price, and `search_tier` (built, 2026-12-25).
 
 ### 59.4 The page: "Model privacy" (T86)
 
@@ -24420,7 +24438,7 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 
 - **When it shows.** Once, before the first use of a model or an enclave that isn't on the person's own device. Local models never bring it up. Turning a switch off there works at once.
 - **Continue is the permission,** for every tier left on, and for mail, calendars, files and connected services alike. It is kept once in the person's vault, as `compute.disclosures` is, so no other device of theirs asks.
-- **The companies are named and live,** from the signed policy, in the six languages. Each opens its full disclosure, which stays as §2.8 has it.
+- **The companies are named and live,** from the signed policy, in the six languages. Each opens its full disclosure, which stays as §2.8 has it. In the signed text the title is the disclosure's summary, Enterprise privacy its one line under Private, and Privacy light, Not private and what a model reads its three lines under Exposed. A connected plan or provider key still shows its own text as it is connected. A call then needs that text and the page accepted, at whatever version, and asks nothing of its own.
 - **The same page** is in Settings › Models, at `ur models tiers`, and on ur.io as a page with the switches left out, all from one text.
 - **Where nobody can see it,** the run waits with "Needs you", or a command without a terminal answers `disclosure_required`, once. An enclave's runs use their sponsor's answer, and tagged sidecars the network's.
 - **What comes later doesn't ask.** A new provider joins its tier with a "New" mark on the page. A provider that drops to a lower pill shows it at once, and stops being used if that tier is off. Only if we weaken what a pill itself means is the page shown again.
@@ -24432,8 +24450,8 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 ```
 
 - **For a person,** in their `models` key, on all their devices. At least one stays on. Only they can write it, as the rest of that key.
-- **For a network,** in its `compute` block. An admin's choice limits every member, who can only narrow it. A switch an admin turned off is greyed, with who set it.
-- **What off does.** The tier's models leave the picker's list, under "2 tiers are off". No run, child, schedule, program, mentor, reviewer or alternate uses one. An enclave of that tier can't be made, and one that already exists is marked and gets no new work until the person decides.
+- **For a network,** in its `compute` block. An admin's choice limits every member, who can only narrow it. A switch an admin turned off is greyed, with who set it. It is `tiers` there too, and reaches the broker as `AclComputeRows.tiers`. Left out it means all three, and a word that a reader doesn't know allows nothing. The broker holds direct calls, protected models, web search and new Cathedral machines to it by itself.
+- **What off does.** The tier's models leave the picker's list, under "2 tiers are off". No run, child, schedule, program, mentor, reviewer or alternate uses one. An enclave of that tier can't be made, and one that already exists is marked and gets no new work until the person decides. A model is refused as `model_refused` with the reason `tier`, a search with the same reason. An enclave that already runs goes on running, but gets no new prompt, start, child, program or mailbox grant. The prompts, `ur install` and MCP say "Not private is off" where they said "TEE only is on".
 - **A run whose model's tier goes off** stops before its next call and asks for another model. It never moves to another tier by itself.
 - **Not private off** is today's "TEE only", all of it: no plan, and nothing handed to a connected harness (§47.6). `tee_only` is read as that, and the switch replaces it.
 - **Web search follows its provider's pill.** With "Not private" off there is none, until a search provider earns a higher one, and an agent that needs it is told why. Reading a page (§22) is not a provider's search and goes on.
@@ -24455,7 +24473,7 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 
 **Mail on an indexer enclave.** A member's first mailbox grant (§11.10) stays an act of its own. It names the enclave, its seller, its pill and who could read the mail, and doesn't ask a second time about the provider.
 
-**The EEA and the UK.** A network billed there still can't use a machine whose holder isn't named until counsel answers, unless its Owner allows it (`anonymous_eu`, CO-116). There, Privacy light's switch shows why Chutes is off.
+**The EEA and the UK.** A network billed there still can't use a machine whose holder isn't named until counsel answers, unless its Owner allows it (`anonymous_eu`, CO-116). There, Privacy light's switch shows why Chutes is off. No server says yet where a network is billed, so today every network counts as billed there and Chutes is off for all of them. The answer is being built for the first release (2026-12-25; [owner decision 1390](DESIGN.md#od-1390), the lead's): the server tells the network's own devices yes or no, from the country it already keeps for prices, and unknown counts as billed there. The Owner's exception isn't built, and stays out until counsel has answered.
 
 **Passwords and keys** never go to any model: it sees a stand-in (§37).
 
@@ -25212,7 +25230,7 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-JJ-4 | §52 | `ur jj` is built without waiting for the bench, which decides which models get it (52.4). *(decided; CO-213; being built, 2026-12-25)* |
 | D-JJ-5 | §52 | The unmerged-work scan reads jj's own state and never stays silent about a repository it can't read (52.5). *(built; CO-188)* |
 | D-JJ-6 | §52 | `ur git commit --amend` keeps a commit's extra headers, except signatures and a legacy encoding (52.7, 13.5). *(built; CO-188)* |
-| D-JJ-7 | §52 | Where this device isn't a repo's only holder, evs's sealed mirror drops what the plain store has, once another holder has confirmed the history (52.7). *(decided; CO-213; being built, 2026-12-25)* |
+| D-JJ-7 | §52 | Where this device isn't a repo's only holder, evs's sealed mirror drops what the plain store has, once another holder has confirmed the history; never on a computer set to keep full copies (52.7). *(decided; CO-213; being built, 2026-12-25)* |
 | D-MANY-1 | §53 | Durable local writes go through one log per network, with shared syncs and nothing less durable (53.2). *(built in part; CO-188)* |
 | D-MANY-2 | §53 | Identical reads in flight are done once, and each run applies its own checks (53.4). *(built; CO-188)* |
 | D-MANY-3 | §53 | Device limits wait before they refuse, and a refusal uses no allowance (53.6). *(built; CO-188)* |
@@ -25886,7 +25904,7 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 | Q-TIER-18 | §48 | What does the products page show? | (a), decided by the owner (CO-129, "As in the mock (Recommended)"): the six plans in one lineup with a comparison table, What credits buy, credits, pay as you go and a Team's shared balance. | owner, decided (CO-129) |
 | Q-TIER-19 | §48 | When is it built? | (a), decided by the owner (CO-129, "Before the merge (Recommended)"): with M9, M12a, M13a and M14. | owner, decided (CO-129) |
 | Q-TIER-20 | §48 | Does 0.05 credits a GB-month cover what a GB stored costs? | (a), decided by the owner (CO-129, "Check before launch (Recommended)"): computed from §19.6's hardware before launch, any shortfall brought to the owner; the price is the owner's (CO-126). | owner, decided (CO-126, CO-129) |
-| Q-TIER-21 | §48 | Does a compute plan include any GB? | (a), decided by the owner (CO-129, "No included GB (Recommended)"): none; storage draws the month's compute. Changed for Pro and Team by [owner decision 1341](DESIGN.md#od-1341): 10 GB, and 10 GB a paid seat | owner, decided (CO-129) |
+| Q-TIER-21 | §48 | Does a compute plan include any GB? | (a), decided by the owner (CO-129, "No included GB (Recommended)"): none; storage draws the month's compute. Changed for Pro and Team by [owner decision 1341](DESIGN.md#od-1341): 10 GB, and 10 GB a paid seat; every compute plan has Pro's 10 GB ([owner decision 1365](DESIGN.md#od-1365)) | owner, decided (CO-129) |
 | Q-TIER-22 | §48 | What happens to hosted storage when the balance runs out? | (b), decided by the owner (CO-129, "Read-only, delete after 30 days"): read-only at suspension, deleted 30 days later after warnings at 14, 7 and 1 days, the wizard to local islands offered; nothing is deleted while the network can't move its storage home ([owner decision 1203](DESIGN.md#od-1203)). | owner, decided (CO-129) |
 | Q-TIER-23 | §48 | Is storage charged on what is stored or what is provisioned? | (a), decided by the owner (CO-129): logical stored bytes, hourly, as charge kind 7, `storage`; and its transfer in and out on the transfer balance. | owner, decided (CO-129) |
 | Q-TIER-24 | §48 | Should the encryption note change? | (c), decided by the owner (CO-129): "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you."; the audit link stays separate and scoped (Q-OB-29). | owner, decided (CO-129) |
@@ -25984,7 +26002,7 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 | Q-WASM-6 | §58 | Do Go apps get a screen in the app? | (a): not at first. They have text, files, and pages they publish. | owner, decided (CO-198) |
 | Q-WASM-7 | §58 | Where do modules come from? | (a): Go's public proxy and checksum database, fetched through URnetwork's network, and kept in EVS after the first fetch. | owner, decided (CO-209) |
 | Q-WASM-8 | §58 | Does the library ship prebuilt or as source? | Prebuilt, 21 MB with xz. | owner, decided (CO-209) |
-| Q-WASM-9 | §58 | Is the desktop compiler inside `ur`, or a file beside it? | Inside `ur`. | owner, decided (CO-209) |
+| Q-WASM-9 | §58 | Is the desktop compiler inside `ur`, or a file beside it? | Inside `ur`, with the library; the `ur` in an enclave has neither. | owner, decided (CO-209) |
 | Q-WASM-10 | §58 | Is an app told of its own writes? | (b): yes, marked as its own; `ur.SkipOwn` leaves them out. | owner, decided (CO-210) |
 | Q-WASM-11 | §58 | Who remembers where an app left off? | (a): the app, by keeping the version that it has handled. | owner, decided (CO-209) |
 | Q-WASM-12 | §58 | When does a process's sidecar join the network? | (a): at its first call that needs it. | owner, decided (CO-209) |

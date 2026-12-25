@@ -43,6 +43,16 @@ func (self *testCloudEnclaveDaemonWorld) unfinished(t *testing.T, stackId Id) (l
 	return loses, status.Unfinished
 }
 
+// The Sidecar as the wizard's network, in one that has no store of its own: this world's Sidecar holds no config state to
+// read a holder from, and an unread one refuses a delete.
+type testCloudStoreless struct {
+	cloudWizardNetwork
+}
+
+func (self *testCloudStoreless) cloudStoreHolder() (Id, bool, error) {
+	return Id{}, false, nil
+}
+
 // While a verified enclave waits to be admitted no call runs, and ending the process would still lose it. A process
 // started again names it as unfinished, on the device that made it, and has nothing left to lose. Once the enclave is
 // admitted with its settings neither is so.
@@ -68,7 +78,8 @@ func TestCloudEnclaveUnfinishedIsToldBeforeAndAfterTheProcessEnds(t *testing.T) 
 			if loses, unfinished := world.unfinished(t, stackId); loses || !unfinished {
 				t.Fatalf("started again: loses %v, unfinished %v", loses, unfinished)
 			}
-			// what is left is deleted by the delete that exists
+			// what is left is deleted by the delete that exists, once this device knows who holds the network's store
+			world.currentWizard().network = &testCloudStoreless{cloudWizardNetwork: world.admit.sidecar}
 			if rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudDelete, &DaemonCloudDeleteParams{StackId: stackId}, true, nil); rpcErr != nil {
 				t.Fatalf("cloud.delete of the unfinished enclave: %+v", rpcErr)
 			}

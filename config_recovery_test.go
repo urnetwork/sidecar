@@ -666,3 +666,62 @@ func TestTheRecoveryWindowIsTheLogsSetting(t *testing.T) {
 		}
 	}
 }
+
+// A set of admins ended an Owner's waiting recovery before the feature was on, and it stays ended: the base that turns
+// team_roles on has no tail, which readers would apply again by the new rules. So a device that starts at a later base
+// replays the records to the same rows (config_records_replay.go).
+func TestTeamRolesTurnsOnWithNoTail(t *testing.T) {
+	team := newTestConfigTeam(t)
+	key := testConfigRecovery(team.ownerMemberId, "owner")
+	_, bindId := team.propose(team.owner, bridge.SignedType_SIGNED_RECOVERY_BIND, team.recoveryBind(key))
+	team.cosign(team.adminC, bindId)
+	phone := team.device("owner phone", team.ownerMemberId)
+	proposed := team.postByRecovery(key, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, team.longProposal(bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.admission(phone, nil, false, 0, 0)))
+	if !proposed.Accepted() {
+		t.Fatal(proposed.Refusal)
+	}
+	extra := testConfigId("extra admin")
+	team.admitMember(team.owner, extra, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	before := team.n
+	_, setId := team.propose(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, team.adminSet(0, extra))
+	team.cosign(team.adminC, setId)
+	voided := func() {
+		t.Helper()
+		if window, ok := team.log.State().RecoveryWindow(proposed.StatementId[:]); ok && window.Closed != ConfigProposalVoided {
+			t.Errorf("at %d the Owner's recovery is %+v", team.n, window)
+		}
+	}
+	voided()
+
+	api := team.apiAtTip()
+	version := team.log.State().Base().GetConfigVersion() + 1
+	team.source.settings[[sha256.Size]byte(testConfigHeadSha256(version))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureTeamRoles)}
+	check := func(foldedThrough uint64, configVersion uint64) error {
+		t.Helper()
+		folded := team.statesAt[foldedThrough]
+		return api.CheckBase(team.baseParts(team.makeBase(team.owner, folded.Rows(), foldedThrough, configVersion, folded.threshold)))
+	}
+	if err := check(before, version); !errors.Is(err, ErrConfigTipMoved) {
+		t.Errorf("a base with a tail turns team_roles on: %v", err)
+	}
+	if err := check(before, version+1); err != nil {
+		t.Errorf("the same tail under a base that turns nothing on: %v", err)
+	}
+	if err := check(team.n, version); err != nil {
+		t.Errorf("a base that folds through the tip: %v", err)
+	}
+
+	team.turnTeamRolesOn()
+	voided()
+	// each base has a new device start at it
+	for range 2 {
+		if verdict := team.fold(team.owner, team.n, team.log.State().Base().GetConfigVersion()); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+		voided()
+	}
+	if _, err := team.startsAt(team.recordsSource(), team.entries); err != nil {
+		t.Errorf("a new device at %d: %v", team.n, err)
+	}
+	team.everyReaderAgrees()
+}

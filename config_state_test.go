@@ -368,6 +368,7 @@ func (self *testConfigNet) makeBase(signer testConfigDevice, rows *bridge.Projec
 		RowsByteCount:    uint32(len(rowsBytes)),
 		Threshold:        threshold,
 		TailVerdicts:     self.tailVerdicts(foldedThrough),
+		AuthFeatures:     configHeaderAuthFeatures(AuthFeature(rows.Settings.GetAuthFeatures())),
 	}
 	if self.log.Fork() == nil && self.log.State().n == self.n {
 		if shrunkRepoIds, err := self.log.BaseShrunkRepoIds(header, rowsBytes, self.timeMs+1000); err == nil {

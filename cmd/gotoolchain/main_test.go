@@ -397,8 +397,8 @@ func testToolchainFiles(t *testing.T) fstest.MapFS {
 func writeTestEmbed(t *testing.T, toolchain fstest.MapFS) *embedFolders {
 	t.Helper()
 	directory := t.TempDir()
-	folders := &embedFolders{toolchain: filepath.Join(directory, "go-apps"), into: filepath.Join(directory, "cli", "ur", "gotool"), output: filepath.Join(directory, "out")}
-	files := map[string][]byte{"cli/go.mod": []byte("module sidecar.example/cli/v2026\n"), "cli/ur/gotool/linked.go": []byte("package gotool\n")}
+	folders := &embedFolders{toolchain: filepath.Join(directory, "go-apps"), into: filepath.Join(directory, "cli", "gotool"), output: filepath.Join(directory, "out")}
+	files := map[string][]byte{"cli/go.mod": []byte("module sidecar.example/cli/v2026\n"), "cli/gotool/linked.go": []byte("package gotool\n")}
 	for name, file := range toolchain {
 		files["go-apps/"+name] = file.Data
 	}
@@ -445,7 +445,10 @@ func TestEmbedPutsTheToolchainInsideUr(t *testing.T) {
 	if names := slices.Sorted(maps.Keys(pathContents)); !slices.Equal(names, []string{"cmd/link/asm.s", "linked.go", "tool/tool.go", "ur-go-library.zip"}) {
 		t.Fatalf("the overlay has %q", names)
 	}
-	const packagePath = "sidecar.example/cli/v2026/ur/gotool"
+	if entries, err := os.ReadDir(filepath.Join(folders.into, "cmd", "link")); err != nil || len(entries) != 0 {
+		t.Errorf("the assembler's folder: %v, %v", entries, err)
+	}
+	const packagePath = "sidecar.example/cli/v2026/gotool"
 	if want := strings.ReplaceAll(strings.Replace(string(testCopyFiles["tool/tool.go"]), "\"urgotool/cmd/link\"", "\""+packagePath+"/cmd/link\"", 1), "flags \"urgotool/flag\"", "flags \""+packagePath+"/flag\""); pathContents["tool/tool.go"] != want {
 		t.Errorf("moved\n%s", pathContents["tool/tool.go"])
 	}
@@ -491,7 +494,7 @@ func TestEmbedRefusesAnotherToolchain(t *testing.T) {
 
 // The committed package is the one that the overlay changes: its linked.go declares the same names.
 func TestLinkedFileFitsUrsPackage(t *testing.T) {
-	committed, err := os.ReadFile("../../cli/ur/gotool/linked.go")
+	committed, err := os.ReadFile("../../cli/gotool/linked.go")
 	if err != nil {
 		t.Fatal(err)
 	}

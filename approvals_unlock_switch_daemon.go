@@ -44,8 +44,10 @@ type DaemonApprovalsUnlockPolicyChange struct {
 	PreviewOnly bool `json:"preview_only,omitempty"`
 	// The document's own tests that fail, which refuse any save of it.
 	FailedTests int `json:"failed_tests,omitempty"`
-	// Records the save leaves out, their signers not ones who may sign them. The digest covers them.
+	// What the save leaves out, its signers or pushers not ones who may change it, and what others pushed that it
+	// publishes too (AclSavePlan). The digest covers both.
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
+	Pending []*ConfigLeftOutRecord `json:"pending,omitempty"`
 }
 
 // Both methods' reply.
@@ -93,7 +95,7 @@ func daemonApprovalsUnlockPolicy(ctx context.Context, call *DaemonCall) (any, er
 	}
 	reply.Change = &DaemonApprovalsUnlockPolicyChange{
 		On: *params.On, Digest: hex.EncodeToString(plan.Digest[:]), Unchanged: unchanged, PreviewOnly: plan.PreviewOnly,
-		FailedTests: len(plan.Tests.Failures), LeftOut: plan.LeftOut,
+		FailedTests: len(plan.Tests.Failures), LeftOut: plan.LeftOut, Pending: plan.Pending,
 	}
 	return reply, nil
 }

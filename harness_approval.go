@@ -226,9 +226,11 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		resumeWork()
 		if err := self.callStopped(ctx); err != nil {
 			// it asks for nothing more
+			self.emitLeft(announcedIds)
 			return nil, err
 		}
 		if !self.lease.admitsAction(ctx) {
+			self.emitLeft(announcedIds)
 			return nil, ErrSessionActionWaits
 		}
 		actVersion := self.openActs.judgedVersion()
@@ -245,6 +247,8 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 				self.emitGateDecisions(action.Outcome, announcedIds)
 			} else if self.emitApprovalGateRefusals(err, announcedIds) {
 				err = fmt.Errorf("%w: %w", ErrHarnessApprovalRefused, err)
+			} else {
+				self.emitLeft(announcedIds)
 			}
 			return action.Outcome, err
 		}
@@ -263,6 +267,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 		}
 		if err := self.callStopped(ctx); err != nil {
 			self.withdrawStopped(approvalId)
+			self.emitLeft(announcedIds)
 			return nil, err
 		}
 		status, err := self.approvals.Status(approvalId)
@@ -304,6 +309,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			}
 			if err := owner.Wait(ctx, wait, changed, func() error { return ErrHarnessApprovalRefused }); err != nil {
 				self.withdrawStopped(approvalId)
+				self.emitLeft(announcedIds)
 				return nil, err
 			}
 			now, err := self.approvals.Status(approvalId)
@@ -313,6 +319,7 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 			if now.State == ApprovalStatusCancelled {
 				// taken back, by the call's own agent or an approver: the gate would ask for the same action anew
 				if err := self.callStopped(ctx); err != nil {
+					self.emitLeft(announcedIds)
 					return nil, err
 				}
 				self.emitResolved(approvalId)
@@ -429,7 +436,37 @@ func (self *HarnessRun) emitPending(approvalId Id) {
 			pending.Earlier = render.Earlier
 		}
 	}
+	self.setCard(approvalId, true)
 	self.emit(self.agentId, NewHarnessApprovalPendingEvent(pending))
+}
+
+// Notes whether an approval's card is open in the thread, and answers whether it was.
+func (self *HarnessRun) setCard(approvalId Id, isOpen bool) bool {
+	self.cardLock.Lock()
+	defer self.cardLock.Unlock()
+	wasOpen := self.cardIds[approvalId]
+	if !isOpen {
+		delete(self.cardIds, approvalId)
+		return wasOpen
+	}
+	if self.cardIds == nil {
+		self.cardIds = map[Id]bool{}
+	}
+	self.cardIds[approvalId] = true
+	return wasOpen
+}
+
+// Emits approval_resolved for each approval of a call which ended whose card is still open in the thread, though it takes
+// no decision any more. One that still waits is left, since another call may wait on it.
+func (self *HarnessRun) emitLeft(approvalIds []Id) {
+	if self.approvals == nil {
+		return
+	}
+	for _, approvalId := range approvalIds {
+		if status, err := self.approvals.Status(approvalId); err == nil && status.State != ApprovalStatusPending && self.setCard(approvalId, false) {
+			self.emitResolved(approvalId)
+		}
+	}
 }
 
 // Emits approval_resolved: where the approval stands, the channels of its kept decisions, and for a decision the
@@ -460,6 +497,7 @@ func (self *HarnessRun) emitResolved(approvalId Id) {
 			}
 		}
 	}
+	self.setCard(approvalId, false)
 	self.emit(self.agentId, NewHarnessApprovalResolvedEvent(resolved))
 }
 

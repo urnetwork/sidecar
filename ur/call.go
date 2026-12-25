@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The file's end of the pipe.

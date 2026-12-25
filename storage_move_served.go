@@ -124,7 +124,7 @@ func storageMoveDeviceStateOf(state SidecarMigrationState, stage StorageMoveStag
 		return StorageMoveDeviceFailed
 	case state == SidecarMigrationPaused:
 		return StorageMoveDevicePaused
-	case stage == StorageMoveStagePay, stage == StorageMoveStageWait:
+	case stage == StorageMoveStagePay, stage == StorageMoveStageWait, stage == StorageMoveStageAsk:
 		return StorageMoveDeviceWaiting
 	}
 	return StorageMoveDeviceMoving
@@ -135,12 +135,10 @@ type StorageServedMoves struct {
 	Moves []*StorageServedMove `json:"moves"`
 	// A StorageServedLog.
 	Log string `json:"log"`
-	// Where the log is on a device: which, where our servers know it.
+	// Where the log is on a device: which, where our servers know it, as they do for a network of two devices.
 	LogClientId   *Id    `json:"log_client_id,omitempty"`
 	LogDeviceName string `json:"log_device_name,omitempty"`
 	LogPhone      bool   `json:"log_phone,omitempty"`
-	// Our servers looked at the log and can't take it over.
-	LogRefused bool `json:"log_refused,omitempty"`
 	// A StorageServedFiles, and the credit that is missing.
 	Files       string `json:"files"`
 	NeedNanoUsd int64  `json:"need_nano_usd,omitempty"`

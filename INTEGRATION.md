@@ -212,7 +212,7 @@ This document refers to it rather than repeating it.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-  SITE-8 gates it too. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
+  SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -1454,6 +1454,7 @@ parentheses.
 | [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
 | [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
 | [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
+| [SITE-11](#site-11) | ur.io asks for the sign-in again when it matters | P0 | this release, before setting up devices is opened to everybody | stack, headless |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -2675,6 +2676,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-191 | The products page's sample network is the owner's | [SITE-9](#site-9) |
 | UI-192 | The products page's last answers | [SITE-9](#site-9), [SITE-10](#site-10) |
 | UI-193 | An Owner's recovery code is enough by itself | [START-5](#start-5) |
+| UI-194 | A fresh sign-in on ur.io before what matters | [SITE-11](#site-11) |
+| UI-195 | The privacy page's words on a network's signed record | [SITE-8](#site-8) |
+| UI-196 | The privacy page's words on deleted Burner addresses | [SITE-8](#site-8) |
+| UI-197 | Compute pays for storage beyond what the plan includes | [TIER-18](#tier-18) |
+| UI-198 | A device that came in with a stolen code can't stop a recovery | [START-5](#start-5) |
+| UI-199 | A mail when an Owner's recovery code is used | [START-5](#start-5) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3443,6 +3450,7 @@ itself (10.1).
 | Privacy tiers | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | Five features of 2026-12-24 | [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
 | The desktop app's sign-in, once after each start | [HOME-12](#home-12) |
+| ur.io's sign-in, asked again when it matters | [SITE-11](#site-11) |
 | ur.io's privacy and products pages | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10) |
 
 ### 10.7 Order, cadence and gates
@@ -3473,7 +3481,7 @@ features a test needs, P0 before P1 before P2:
 | 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14), [WASM-15](#wasm-15), [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
 | 12 | The privacy tiers (DESIGN-COMPUTE §59), part of version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | 13 | The new privacy and products pages, and the five features of 2026-12-24 (DESIGN-UI.md) | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10), [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
-| 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the desktop app's sign-in (DESIGN.md owner decisions 1304, 1315, 1316 and 1322) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [TEAM-4](#team-4) |
+| 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the sign-in of the desktop app and of ur.io (DESIGN.md owner decisions 1304, 1315, 1316, 1322 and 1356) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [SITE-11](#site-11), [TEAM-4](#team-4) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -3513,6 +3521,7 @@ and fewer once the first runs measure real times.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
 - SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
+- SITE-11 gates opening the set-up of devices to everybody ([owner decision 1356](DESIGN.md#od-1356)).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -7776,7 +7785,7 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 
 *P1 · this release · stack (Node, headless) · from UI-138; DESIGN-UI.md, ur.io*
 
-**It holds when** — In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source. The terms and the vulnerability policy are unchanged.
+**It holds when** — In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source, and a section that isn't true yet isn't on the page. The terms and the vulnerability policy are unchanged.
 
 <a id="site-9"></a>
 
@@ -7793,6 +7802,16 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 *P1 · with the new products page · package tests · from UI-163; DESIGN-UI.md, ur.io*
 
 **It holds when** — Every number on the open source slice comes from the script: a second count at the same commits gives the same. Only public repositories appear. Each commit shown is in the repository, with those additions and deletions.
+
+<a id="site-11"></a>
+
+##### SITE-11. ur.io asks for the sign-in again when it matters
+
+*P0 · this release, before setting up devices is opened to everybody · stack, headless · from UI-194; DESIGN §18.7, D-SDK-11*
+
+**It holds when** — A person who signed in yesterday opens ur.io and is still signed in: the account, the plan, the sessions and the VPN work, and nothing asks. Setting up a device, a new key, a change of how one signs in, a deletion and a payout each ask "Sign in again" first, once per opening of the page. With the stored sign-in alone the api refuses each of these acts, and also a route that nobody has listed. A sign-in made before this rule counts as a stored one. No fresh sign-in is in any storage of the browser. An Owner deletes a Team in a browser that is no device of it, with the name typed and a fresh sign-in.
+
+*No code yet, 2026-12-25; no test of it has run.*
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -15534,8 +15553,8 @@ evs; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
 The eval suite mines tasks from merged pull requests whose tests the agent never sees, runs three arms, no rule, the
 rule and a rewording, at least 3 times each, computes a paired, clustered 95% interval with its smallest detectable
-effect stated first, and reports helps, hurts, costs more for nothing, or no detectable difference, with cost and time
-per solved task; the report goes into the rule's pull request.
+effect stated first, and reports helps, hurts, rarely opened, costs more for nothing, or no detectable difference, with
+cost and time per solved task; the report goes into the rule's pull request.
 
 **Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; two AGENTS.md rules, one naming
 the repository's test command and one saying "write clean code"; ScriptedModel arms scripted so the first rule raises
@@ -15554,6 +15573,8 @@ success and the second changes nothing but cost.
 - The statistics are the template's own: per-task means first, differences paired by task, errors clustered by module,
   never single runs pooled as independent.
 - The tasks' tests never enter the agent's context, and the runs stay in the enclave.
+- A skill opened in fewer than half of its known runs, with no effect either way, is *rarely opened*: its text isn't
+  judged, and no pull request proposes removing it (DESIGN-COMPUTE §54.3).
 
 **Also:** With 8 usable pull requests the report gives no verdict but "no detectable difference", with the effect it
 could have detected.
@@ -19799,7 +19820,8 @@ pack.
 *P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-114, CO-93, CO-59*
 
 With drafts on, the eval suite's drafting model writes up to two drafts of a rule from the rule-as-written arm's runs of
-a quarter of the tasks, with which of them passed and never their tests; the arms measure each draft on the other tasks; a draft that helps
+a quarter of the tasks, with which of them passed, opened the skill or hit a limit, and never their tests; each command
+a draft relies on runs first; the arms measure each draft on the other tasks; a draft that helps
 goes into a pull request with its report, and nothing changes until the person taps.
 
 **Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; an AGENTS.md rule, "run `npm test`
@@ -19808,8 +19830,8 @@ draft, which says where the fixtures live, raises success, and the other changes
 
 1. The preview shows the drafts' arms and what they add to the run's cost; the cost passes the run's budget, and Dana
    raises it once, kind 21.
-2. The drafting model reads the rule-as-written runs of 9 tasks, named in the report, and none of their tests or
-   results; it writes two drafts, one on how the agents work and one on what this repository needs.
+2. The drafting model reads the rule-as-written runs of 9 tasks, named in the report, the failed ones first, with
+   whether each passed and hit a limit, and none of their tests or the tests' output; it writes two drafts, one on how the agents work and one on what this repository needs.
 3. The arms run the other 27 tasks: the second draft helps against the rule as written, +9 points, its interval clear of
    the margin; the first is no detectable difference at a higher cost.
 4. A pull request on the template's own branch carries the helping draft's diff and its report, "Drafted from 9 tasks,
@@ -20593,6 +20615,8 @@ same prices and names.
 - The comparison's "Mail and indexing enclave" row reads "Self-service cloud, or on credits" for Community and Pro,
   their storage "Local islands", and under the table the note says every plan can buy credits for enclaves and models,
   and local models and self-hosting work on every plan.
+- Once people can use the storage their plan includes, "What is compute?" begins "Compute pays for remote models,
+  enclaves, web search, and storage beyond what your plan includes."
 - The stack shows L11 to L1, the phone's three layers on top, the SDK at L2 and IP routing last, opening into the
   person's own network of five devices; selecting a layer widens its gaps and compresses the rest, the layers above it
   rising and moving back so none covers it; at the bottom the beam's rings rise around the network and the phone,
@@ -23009,7 +23033,7 @@ model that caches by itself.
 
 ##### JJ-4. An executed drop leaves the git store alone
 
-*P0 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
+*P0 · third pass, on M13a · package tests · from CO-181, D-JJ-1; DESIGN.md owner decision 1373*
 
 **It holds when** — A drop is executed on a device whose store and worktrees hold live history with the same bytes. Every object is still there and every worktree still reads it: a drop is made on a file-mode ref, and the store holds none (DESIGN-COMPUTE §52.2).
 
