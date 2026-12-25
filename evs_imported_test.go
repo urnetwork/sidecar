@@ -789,6 +789,41 @@ func TestEvsImportOfAHeadReadAtTheStoreLeftIsNotAsked(t *testing.T) {
 	}
 }
 
+// Two reads of a repo at once can each be served a head below the pin, which a third call of the device raised while they
+// were under way: one asks for an import and the other waits for that answer. The word that evs keeps none lowers
+// nothing, so the one that waited goes on with its head; it was refused as stale, which a read of a file's content told
+// the person. Where the answer is an import that lowered the ref, it is read again.
+func TestEvsImportAskWaitedForLeavesAReadStaleOnlyWhereItsPinFell(t *testing.T) {
+	for _, imported := range []bool{false, true} {
+		check := newEvsImportedTestCase(t)
+		device := check.device(t, newEvsTestStore(t))
+		if imported {
+			check.bringBack(t, check.admin)
+		}
+		pins, repoId, refId := device.client.pins, check.world.repoId, check.world.refId
+		// what takeImportServed asks of a head served at the export's version
+		due := func() (bool, error) {
+			pin, held, err := pins.Pin(repoId, refId)
+			return err == nil && held && check.version < pin.Version && !pins.importAsked(repoId), err
+		}
+		looks := 0
+		fell, err := device.client.takeImport(t.Context(), repoId, refId, nil, func() (bool, error) {
+			looks += 1
+			ok, err := due()
+			if looks == 1 {
+				// the other read has its turn first, after this one saw its head
+				if otherFell, err := device.client.takeImport(t.Context(), repoId, refId, nil, due); err != nil || otherFell != imported {
+					t.Errorf("imported %t: the read that asked: fell %t, %v", imported, otherFell, err)
+				}
+			}
+			return ok, err
+		})
+		if err != nil || fell != imported || looks != 2 || check.site.asks() != 1 {
+			t.Errorf("imported %t: the read that waited: fell %t, %v, %d looks, %d asks", imported, fell, err, looks, check.site.asks())
+		}
+	}
+}
+
 // A store in use that answers no ask for a while, but whose heads hide nothing, is read on in, and the pins rise there.
 // Once it answers, the import takes none of that history for a loss, nor that of a ref made since, which the export does
 // not name: only what the old store alone held falls.
