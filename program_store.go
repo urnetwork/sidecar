@@ -339,6 +339,8 @@ type programJournalEntry struct {
 type programJournal struct {
 	head    RecordChainHead
 	entries []programJournalEntry
+	// The writer's session entries among the links, which programSchedulePending alone reads.
+	sessions []*programJournalSession
 }
 
 // Reads the signed links that a pending program must follow, including journal entries replayed at open.

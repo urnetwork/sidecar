@@ -233,6 +233,22 @@ func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSet
 	return client.waitHinted(ctx)
 }
 
+// checkFollowed for a check that has no enrolled key of this device yet.
+func sshCheckFollowed(ctx context.Context, client *ConfigClient, settings *SshSettings, check func() error) error {
+	for {
+		before := sshKeyConfigState(client)
+		err := check()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		// A change that arrived since the check is as good as one waited for.
+		followed := sshFollowConfig(ctx, client, settings)
+		if after := sshKeyConfigState(client); !followed && (after == nil || after == before) {
+			return err
+		}
+	}
+}
+
 // Whether this device waits for the consent of the member an Admin admitted it
 // for, by the configuration it last verified.
 func (self *Sidecar) DeviceUnconsented() bool {

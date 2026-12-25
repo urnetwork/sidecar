@@ -8,10 +8,14 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The preview is scoped to its own UI and device. Only a fingerprint
@@ -187,5 +191,93 @@ func TestHarnessRemoteDeviceKeyLostControl(t *testing.T) {
 	a.presence = func(*Sidecar) SidecarPresenceCheck { a.Close(); return nil }
 	if testHarnessConfirmKey(t, a, first, true) == nil || len(transport.posts) != 0 {
 		t.Fatal("registration after loss of control")
+	}
+}
+
+// Returns once the confirmation waits for a configuration its device was told of. An answer before that fails the test.
+func testAwaitHarnessKeyWait(t *testing.T, name string, confirmed <-chan error) {
+	t.Helper()
+	stacks := make([]byte, 1024*1024)
+	for {
+		select {
+		case err := <-confirmed:
+			t.Fatalf("%s: the confirmation did not wait for the configuration: %v", name, err)
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		default:
+		}
+		for _, stack := range bytes.Split(stacks[:runtime.Stack(stacks, true)], []byte("\n\n")) {
+			if bytes.Contains(stack, []byte("testHarnessConfirmKey(")) && bytes.Contains(stack, []byte(").waitApplied(")) {
+				return
+			}
+		}
+		runtime.Gosched()
+	}
+}
+
+// SITE-3. Sam registers the laptop's key and confirms the browser's right after, while the laptop's entry is still on
+// its way to the browser. The entry changes nothing the browser showed, so the confirmation waits for it and files the
+// key. One that never comes refuses, and so does one that takes the confirming device out.
+func TestHarnessRemoteDeviceKeyFollowsConfig(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		// the device knows of the entry when the person confirms, and follows it later
+		later bool
+		post  func(net *testEnclaveNet, laptop testConfigDevice)
+		want  error
+	}{
+		{name: "another device's key, followed", post: func(net *testEnclaveNet, laptop testConfigDevice) {
+			net.registerRemoteHarnessKey(laptop, "laptop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+		}},
+		{name: "another device's key, on its way", later: true, post: func(net *testEnclaveNet, laptop testConfigDevice) {
+			net.registerRemoteHarnessKey(laptop, "laptop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+		}},
+		{name: "an entry that never comes", later: true, want: ErrSshDeviceKeyRefused},
+		{name: "this device revoked", post: func(net *testEnclaveNet, _ testConfigDevice) {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.sponsorDevice, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}, want: ErrSshDeviceKeyRefused},
+	} {
+		device, net, client, transport := newTestSshRegistration(t)
+		testSshComponent(t, device)
+		laptop := net.admitRemoteHarnessDevice("laptop")
+		if err := transport.publish(); err != nil {
+			t.Fatal(err)
+		}
+		client.position = NewMonitorValue(net.n)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		if change.post == nil {
+			device.settings.Ssh.ConfigWaitTimeout = time.Millisecond
+		}
+		control := device.NewHarnessRemoteControl(t.Context())
+		preview := testHarnessKeyPreview(t, control)
+		follow := func() {
+			if change.post == nil {
+				return
+			}
+			change.post(net, laptop)
+			if err := transport.publish(); err != nil {
+				t.Fatal(err)
+			}
+			client.position.Set(net.n)
+		}
+		if change.later {
+			client.noteHint(net.n + 1)
+		} else {
+			follow()
+		}
+		confirmed := make(chan error, 1)
+		go func() { confirmed <- testHarnessConfirmKey(t, control, preview, true) }()
+		if change.later && change.post != nil {
+			testAwaitHarnessKeyWait(t, change.name, confirmed)
+			follow()
+		}
+		posts := 1
+		if change.want != nil {
+			posts = 0
+		}
+		if err := <-confirmed; !errors.Is(err, change.want) || len(transport.posts) != posts {
+			t.Fatalf("%s: the confirmation gave %v, want %v, after %d posts", change.name, err, change.want, len(transport.posts))
+		}
+		control.Close()
 	}
 }
