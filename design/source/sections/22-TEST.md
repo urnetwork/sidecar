@@ -1878,7 +1878,8 @@ FS-31  §14    a scripted MX with no CHUNKING, pre-TLS-only CHUNKING, no PIPELIN
               mismatch between proved and accepted fails before any effect, positive controls
               passing, a 100-recipient send and a 16 KiB header block among them; an honest
               TLS 1.2 MX answers 451 while the edge forges 250 and EHLO replies: the sender
-              keeps and retries the message, and the edge reads no MX reply
+              never takes the message for sent, a send whose last record went out ends
+              `unconfirmed` (§14.5's Never twice), and the edge reads no MX reply
 FS-32  §13    a customer pin, an empty alias target, then an operator CAA at the exact         FI-11       T2     M6-out
               target, wildcard and delegated-challenge cases included: strong mode refuses
               the topology; a customer-side ALIAS that also flattens CAA: certs' canary at

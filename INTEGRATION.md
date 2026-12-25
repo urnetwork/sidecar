@@ -2655,6 +2655,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-186 | The products page's sample network, which is the owner's | [SITE-9](#site-9) |
 | UI-187 | The storages of all of a person's own devices come into a Team | [PAY-6](#pay-6) |
 | UI-188 | Pro includes 10 GB with us and a Team 10 GB a paid seat, without credit | [TIER-19](#tier-19) |
+| UI-189 | A move that fails after the payment: Support decides, and no refund is promised | [PAY-6](#pay-6) |
+| UI-190 | Who may stop an Owner's recovery | [START-5](#start-5) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3823,6 +3825,8 @@ A person who lost every device gets their network, mail and files back, and a th
 - A network of one person recovers alone after the window. In a team the recovery key counts as one signature only
   after it.
 - The vetoed recovery admits nothing. The new code works and the old one doesn't.
+- In a team, an Owner's recovery is stopped by another Owner or by a device of that person. An Admin's device shows it
+  without the act, and a stop it signs is refused (UI-190; not in the code yet).
 
 **Also:** A mistyped word fails its checksum before any request. The words are read only from the terminal, never from
 arguments or the environment. A Community island recovers from an export and the words (HOME-6).
@@ -4986,10 +4990,10 @@ read it.
 
 **Holds**
 
-- The proof is the one of [owner decision 1214](DESIGN.md#od-1214), which isn't built yet (2026-12-24). It is made on a computer, on a
+- The proof is the one of [owner decision 1214](DESIGN.md#od-1214). It is made on a computer, on a
   phone and in a browser, each alone, with nothing downloaded first.
-- To a server without CHUNKING, a phone and a browser refuse a body above their limit of about 100 KB with the plain
-  sentence of DESIGN.md §14.5, before MAIL.
+- To a server without CHUNKING, every device refuses a mail above about 100 KB, headers and attachments included, before
+  MAIL, and shows its size and the limit (DESIGN.md §14.5).
 - No record leaves the edge before its proof verifies, no server without authentication is used unless Dana allowed
   that domain, and no message goes out without TLS.
 - The composer's prediction matches each outcome, per domain. A message too large for one domain is refused for that
@@ -6289,7 +6293,8 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
 devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged for
 a Team that can't be made (UI-185; being built). Sam's phone and laptop each kept a storage of their own: both come in, and
-nothing of either is missing (UI-187; being built).
+nothing of either is missing (UI-187; being built). Where the move fails after the payment, the page names Support and
+promises no refund (UI-189).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
