@@ -1305,8 +1305,19 @@ func (self *DirectoryEvsCards) PlanCards(ctx context.Context, repoId Id, afterVe
 
 // Opens the exact version a phone budgeted. A replacement triggers another listing. A version past its kind's limit
 // by its sealed size answers no bytes, read not at all, which the copy refuses as the phone's own plan leaves one
-// (the file header's cards row; owner decision 815).
+// (the file header's cards row; owner decision 815). Where the ref's pin fell before the card's content was read, the
+// card is read again at the head as it then stands, at most ReadStaleRetryCount times (errEvsRoundStale).
 func (self *DirectoryEvsCards) ReadPlannedCard(ctx context.Context, repoId Id, file *DirectoryCardFile) ([]byte, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		content, err := self.readPlannedCardOnce(ctx, repoId, file)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return content, err
+		}
+	}
+}
+
+// ReadPlannedCard's one read.
+func (self *DirectoryEvsCards) readPlannedCardOnce(ctx context.Context, repoId Id, file *DirectoryCardFile) ([]byte, error) {
 	repo := self.client.Repo(repoId)
 	ref, err := repo.RefIdOf(ctx, DirectoryCardsRefName())
 	if err != nil {
