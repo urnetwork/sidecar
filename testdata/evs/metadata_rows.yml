@@ -27,6 +27,7 @@ EvsRepoObject.migration_witness_revision: {number: 16, type: uint64, row: evs-1,
 EvsRepoObject.migration_group_forms: {number: 17, type: bytes, row: evs-1, sees: "frozen source's ordered GroupForm inventory"}
 EvsRepoObject.migration_activation_receipt: {number: 18, type: bytes, row: evs-1, sees: "activation identity, source Genesis, signed GroupForm and ref proof digests"}
 EvsRepoObject.migration_source_cut: {number: 19, type: bytes, row: evs-1, sees: "random identity of the protected source cut"}
+EvsRepoObject.moved_frees: {number: 20, type: EvsMovedFrees, row: evs-1, sees: "whether the removal of a moved repo's history has begun and ended"}
 
 EvsRepoPlacement.cluster_id: {number: 1, type: string, row: evs-25, sees: "which metadata cluster holds a repo's objects"}
 EvsRepoPlacement.creator_sidecar_id: {number: 2, type: bytes, row: evs-25, sees: "its creator's sidecar_id, set once at the repo's creation"}

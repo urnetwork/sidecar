@@ -1867,7 +1867,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-8 (proposed).** Adopt 18.10's gates. *Why:* 18.3's iOS headroom and 18.10's wasm sizes.
 
-**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` as `device` evidence for another sidecar's request, after the person confirms at the host, and as `unlock` evidence for one request of the computer's own, after `ur daemon` itself had the person unlock that computer (§16.6; owner decision 1151). *Why:* I-4, I-8; owner decisions 112, 126, 127, 149, 1151.
+**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` as `device` evidence for another sidecar's request, after the person confirms at the host, and as `unlock` evidence for one request of the computer's own, after `ur daemon`, or the app's own core where there is no `ur`, had the person unlock that computer (§16.6; owner decisions 1151, 1269). For the computer's own request that lasts and can be taken back, or for one act where the policy takes no unlock, it signs `presence` evidence with a key held there, after that unlock (owner decisions 1272, 1277, 1288). *Why:* I-4, I-8; owner decisions 112, 126, 127, 149, 1151, 1269, 1272, 1277, 1288.
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* owner decision 88; §2.8 ext-8.
 

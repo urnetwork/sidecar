@@ -114,7 +114,7 @@ func TestTeePlacementGpuPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document)
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, build.Document)
 	policy, err := keys.verifier(false).Verify(build.Document, signature, testAttestNow)
 	if err != nil {
 		t.Fatal(err)

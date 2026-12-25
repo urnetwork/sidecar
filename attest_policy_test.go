@@ -17,7 +17,7 @@ import (
 func testAttestVerifyDocument(t *testing.T, document []byte) (*ComputePolicy, error) {
 	t.Helper()
 	keys := newTestAttestKeys(t)
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, document)
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, document)
 	return keys.verifier(false).Verify(document, signature, testAttestNow)
 }
 
