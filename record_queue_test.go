@@ -69,6 +69,8 @@ type queuedRecordPosts struct {
 	requests [][]byte
 	pushes   []*protocol.EvsPush
 	refuseAt int
+	// what the refusal says, BASE_STALE where it is unset
+	refusal protocol.EvsRefusalCode
 }
 
 func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedRecordPosts {
@@ -100,9 +102,13 @@ func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedR
 		var reply proto.Message = &protocol.EvsPushReply{Version: version, DepositHead: head}
 		if seen.refuseAt == len(seen.pushes) {
 			response.WriteHeader(http.StatusConflict)
-			reply = &protocol.EvsRefusalReply{
+			refusal := &protocol.EvsRefusalReply{
 				PushId: statement.Push.GetPushId(), Code: protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, DepositHead: head,
 			}
+			if seen.refusal != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+				refusal.Code, refusal.DepositHead = seen.refusal, nil
+			}
+			reply = refusal
 		}
 		encoded, err := proto.Marshal(reply)
 		if err != nil {
@@ -229,17 +235,7 @@ func TestRecordQueueKeepsADepositWhoseHolderLeftBeforeItsAnswer(t *testing.T) {
 	record := queuedRecordDepositor(t, writer, store)
 	seen := captureQueuedRecordPosts(t, writer)
 	seen.refuseAt = 2
-	transport := writer.holder.next
-	left := false
-	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		response, err := transport.RoundTrip(request)
-		if err != nil || left || len(seen.requests) == 0 {
-			return response, err
-		}
-		left = true
-		response.Body.Close()
-		return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline, Unanswered: true}
-	})
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
 	note := queueRecordNote(t, record, "one deposit")
 	if err := record.Flush(t.Context()); !errors.Is(err, ErrEvsHolderOffline) || len(seen.requests) != 1 {
 		t.Fatalf("the holder left before its answer: %v, %d posts", err, len(seen.requests))
@@ -256,6 +252,54 @@ func TestRecordQueueKeepsADepositWhoseHolderLeftBeforeItsAnswer(t *testing.T) {
 	entry := writer.requireCommitted(t, plan.Order.QueueId)
 	if *entry.PushId != plan.PushId || len(seen.requests) != 3 || !bytes.Equal(seen.requests[0], seen.requests[2]) {
 		t.Fatalf("the deposit became a second one: %d posts", len(seen.requests))
+	}
+}
+
+// The holder leaves with the answer to the first request for which posted is true.
+func loseFirstAnswer(writer *evsQueueTestWriter, posted func() bool) {
+	transport := writer.holder.next
+	left := false
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		response, err := transport.RoundTrip(request)
+		if err != nil || left || !posted() {
+			return response, err
+		}
+		left = true
+		response.Body.Close()
+		return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline, Unanswered: true}
+	})
+}
+
+// A holder that comes back only once the lost deposit's time has passed never took it, and never will (I-EVS-3): the record
+// goes under a new push id, and the changes queued behind it go too.
+func TestRecordQueueRebuildsALostDepositWhoseTimeHasPassed(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt, seen.refusal = 2, protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+	note := queueRecordNote(t, record, "one deposit")
+	if err := record.Flush(t.Context()); !errors.Is(err, ErrEvsHolderOffline) || len(seen.requests) != 1 {
+		t.Fatalf("the holder left before its answer: %v, %d posts", err, len(seen.requests))
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	writer.holder.goAway()
+	later := writer.queue(t, "later.txt", []byte("later"), 2, nil)
+	writer.test.clock.advance(11 * time.Minute)
+	writer.restart(t)
+	writer.holder.comeBack()
+	record = queuedRecordDepositor(t, writer, store)
+	if err := writer.test.client.DeliverQueue(t.Context()); err == nil || len(seen.requests) != 2 || !bytes.Equal(seen.requests[0], seen.requests[1]) {
+		t.Fatalf("the lost deposit sent again: %v, %d posts", err, len(seen.requests))
+	}
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil || len(seen.requests) != 3 {
+		t.Fatalf("the deposit under a new push id: %v, %d posts", err, len(seen.requests))
+	}
+	entry := writer.requireCommitted(t, plan.Order.QueueId)
+	writer.requireCommitted(t, later)
+	if *entry.PushId == plan.PushId || !bytes.Equal(seen.pushes[2].GetPushId(), entry.PushId[:]) || !record.writer.landed(note.LogId, note.Seq) {
+		t.Fatalf("the record landed as %+v, first sent as %s", entry, plan.PushId)
 	}
 }
 

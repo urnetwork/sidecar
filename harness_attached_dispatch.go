@@ -432,10 +432,9 @@ func (self *attachedReservation) latest(ctx context.Context, vault *attachedVaul
 
 // latest, for a caller that gives the run up where its thread no longer
 // verifies. again says that this read decides nothing and the next one may: the
-// store did not answer, or it left the read halfway. That one does not verify
-// either, since the cards that vouch for the senders are read beside the thread.
-// Only a thread that stays so for as long as an attached session's work may take
-// a store is given up.
+// store did not answer, or it answered for only part of the cards that vouch for
+// the senders, and the thread does not verify. Only a thread that stays so for as
+// long as an attached session's work may take a store is given up.
 func (self *attachedReservation) reread(ctx context.Context, vault *attachedVault, now time.Time) (card *attachedCard, thread *AgentThreadRead, again bool, err error) {
 	card, thread, err = self.latest(ctx, vault)
 	if !errors.Is(err, errAttachedStale) {

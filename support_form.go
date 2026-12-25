@@ -5,9 +5,9 @@
 //	form     at most the format's 16 KiB of UTF-8 text; control characters other than newline and tab dropped; tag
 //	         characters, variation selectors not attached to an emoji and bidirectional controls refused, hidden_text,
 //	         since they hide text from the operator and from any model triage runs
-//	secrets  the record's redaction patterns and every credential the daemon holds (Sidecar.SecretMatcher), with any a
-//	         host adds (SupportSecretSource), in the text and each text file: a match refuses an agent's message,
-//	         secret_in_message, naming the pattern's class and where it starts, never the match; a person's own
+//	secrets  each credential the daemon holds, the record's redaction patterns with the person's redaction list, and
+//	         sign-in codes and links, in the text and each text file (support_scan.go): a match refuses an agent's
+//	         message, secret_in_message, naming the pattern's class and where it starts, never the match; a person's own
 //	         message is warned and the person decides (FB section 10.1)
 //	files    at most 3, each at most 10 MiB, UTF-8 text, which the scan reads whole, PNG or JPEG, which it cannot;
 //	         anything else is refused (§28.7)
@@ -82,8 +82,8 @@ var supportRefusalLogValues = map[SupportRefusal]SupportLogRefusal{
 // is in, or when to try again. Never the matched bytes, nor any of the message's text.
 type SupportRefusalError struct {
 	Refusal SupportRefusal
-	// secret_in_message: the pattern's class (SecretMatch.Class), its offset in the text or the file, and which file,
-	// -1 for the text.
+	// secret_in_message: the pattern's class (SecretMatch.Class), its offset in the text or the file, 0 for one in the
+	// file's name, and which file, -1 for the text.
 	SecretClass  string
 	SecretOffset int
 	FileIndex    int
@@ -246,49 +246,4 @@ func supportFileTypeOf(head []byte, text bool) (uint32, bool) {
 type SupportSecretSource interface {
 	// Each value to refuse, raw; a caller zeroes nothing it is given.
 	SupportSecrets() [][]byte
-}
-
-// The first secret in text and in each text file, by matcher and extra's forms: its class, its offset and which file,
-// -1 for the text; nil for none.
-func supportScan(matcher *SecretMatcher, extra *SecretMatcher, text string, files []*SupportFile, fileTypes []uint32) *SupportRefusalError {
-	refused, _ := supportScanFiles(matcher, extra, text, fileTypes, func(index int) ([]byte, func(), error) {
-		return files[index].Data, func() {}, nil
-	})
-	return refused
-}
-
-// supportScan's work over files read by index, in the message's order: read answers a text file's bytes whole, which
-// the scan reads whole (§28.7), and a release the scan calls once it is done with them, so a file read from storage
-// is held one at a time; read's error ends the scan with it. An image the scan cannot read is never read.
-func supportScanFiles(matcher *SecretMatcher, extra *SecretMatcher, text string, fileTypes []uint32, read func(index int) ([]byte, func(), error)) (*SupportRefusalError, error) {
-	scan := func(data []byte, fileIndex int) *SupportRefusalError {
-		for _, each := range []*SecretMatcher{matcher, extra} {
-			if each == nil {
-				continue
-			}
-			if match := each.Match(data); match != nil {
-				return &SupportRefusalError{Refusal: SupportRefusalSecretInMessage, SecretClass: match.Class, SecretOffset: match.Offset, FileIndex: fileIndex}
-			}
-		}
-		return nil
-	}
-	if refused := scan([]byte(text), -1); refused != nil {
-		return refused, nil
-	}
-	for i, fileType := range fileTypes {
-		if fileType != supportFileTypeText {
-			// an image the scan cannot read, which is why a file always asks the person (§28.7)
-			continue
-		}
-		data, release, err := read(i)
-		if err != nil {
-			return nil, err
-		}
-		refused := scan(data, i)
-		release()
-		if refused != nil {
-			return refused, nil
-		}
-	}
-	return nil, nil
 }

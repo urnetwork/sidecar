@@ -100,24 +100,33 @@ func (self *AgentsClient) depositMessage(ctx context.Context, repoId Id, data []
 	return err
 }
 
-// The keyed label check of a pass: K_label read once, at the first check, and every check after it on the same key.
-// A pass that derives no key confirms no label.
+// labelReader for a pass that confirms no label where it derives no key.
 func (self *AgentsClient) labeler(ctx context.Context, place *agentsPlace) func(memberId Id, name AgentName, repoId Id) bool {
-	var key *AgentRepoLabelKey
-	read := false
+	readLabel := self.labelReader(ctx, place)
 	return func(memberId Id, name AgentName, repoId Id) bool {
+		labeled, err := readLabel(memberId, name, repoId)
+		return err == nil && labeled
+	}
+}
+
+// The keyed label check of a pass: K_label read once, at the first check, and every check after it on the same key, or
+// failing as that read did.
+func (self *AgentsClient) labelReader(ctx context.Context, place *agentsPlace) func(memberId Id, name AgentName, repoId Id) (bool, error) {
+	var key *AgentRepoLabelKey
+	var keyErr error
+	read := self.args.LabelKey == nil
+	return func(memberId Id, name AgentName, repoId Id) (bool, error) {
+		if memberId == (Id{}) || repoId == (Id{}) {
+			return false, nil
+		}
 		if !read {
 			read = true
-			if self.args.LabelKey != nil {
-				if derived, err := self.args.LabelKey(ctx); err == nil {
-					key = derived
-				}
-			}
+			key, keyErr = self.args.LabelKey(ctx)
 		}
-		if key == nil || memberId == (Id{}) || repoId == (Id{}) {
-			return false
+		if keyErr != nil || key == nil {
+			return false, keyErr
 		}
-		return place.authority.MemberAgentRepoLabeled(memberId, repoId, key.Mac(name))
+		return place.authority.MemberAgentRepoLabeled(memberId, repoId, key.Mac(name)), nil
 	}
 }
 
@@ -462,7 +471,11 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) (*AgentMess
 			}
 		}
 	} else if self.labeled != nil {
-		repoHolds = self.labeled(from.MemberId, from.Name, from.RepoId)
+		labeled, err := self.labeled(from.MemberId, from.Name, from.RepoId)
+		if err != nil {
+			return nil, err
+		}
+		repoHolds = labeled
 	}
 	if repoHolds {
 		trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
