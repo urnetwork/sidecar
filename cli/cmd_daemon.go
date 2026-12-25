@@ -122,6 +122,8 @@ type urStatusReply struct {
 	// Ending this daemon now loses an enclave that was made in the person's own cloud and waits for their yes
 	// (sidecar's Daemon.EndingLosesEnclave).
 	EndingLosesEnclave bool `json:"ending_loses_enclave,omitempty"`
+	// One of Networks needs a newer version than this one.
+	UpdateRequired bool `json:"update_required,omitempty"`
 }
 
 // The networks that wait for the pass set before their keys were lost.
@@ -195,6 +197,8 @@ type urNetworkStatus struct {
 	WaitRecovers bool   `json:"wait_recovers,omitempty"`
 	// It is set up and can't tell yet where it stands.
 	LogUnread bool `json:"log_unread,omitempty"`
+	// The network needs a newer version than this one (sidecar.Sidecar.UpdateRequired).
+	UpdateRequired bool `json:"update_required,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -423,10 +427,11 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			Generation: status.Generation,
 			IndexShare: status.IndexShare,
 			// one whose Sidecar has not looked since the keys came back says nothing of them
-			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
-			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
-			TakeBackState: network.Sidecar.DaemonTakeBackState(),
-			StorageStart:  string(network.Sidecar.StorageStart()),
+			LostPassOpens:  status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
+			KeptDevices:    network.Sidecar.DaemonKeptDevices(),
+			TakeBackState:  network.Sidecar.DaemonTakeBackState(),
+			StorageStart:   string(network.Sidecar.StorageStart()),
+			UpdateRequired: network.Sidecar.UpdateRequired(),
 		}
 		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
@@ -806,6 +811,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				}
 				if networks, ok := target.(urNetworksTarget); ok {
 					reply.Networks = networks.networkStatuses()
+					reply.UpdateRequired = slices.ContainsFunc(reply.Networks, func(network urNetworkStatus) bool { return network.UpdateRequired })
 					reply.LocalListeners = networks.localListeners()
 				}
 				if host, ok := target.(urKeyStoreTarget); ok && (reply.PassOpens || 0 < len(reply.lostPassNetworks())) {
