@@ -408,6 +408,44 @@ func TestMailLabelNobodyBurnedTakesMailAgain(t *testing.T) {
 	}
 }
 
+// A member's device looks at its member's labels alone, and an Owner's at every member's.
+func TestMailTakeBackIsTheMembersOrAnOwners(t *testing.T) {
+	mine, others := NewId(), NewId()
+	burners := []*MailBurnerInfo{
+		{Label: "otter-4821", MailboxRepoId: mine, State: protocol.MailBurnerState_MAIL_BURNER_LIVE},
+		{Label: "heron-0007", MailboxRepoId: mine, State: protocol.MailBurnerState_MAIL_BURNER_BURNED},
+		{Label: "maple-1234", MailboxRepoId: others, State: protocol.MailBurnerState_MAIL_BURNER_PAUSED},
+		{Label: "cedar-0042", MailboxRepoId: others, State: protocol.MailBurnerState_MAIL_BURNER_BURNED},
+		{Label: "birch-0001", MailboxRepoId: mine, State: protocol.MailBurnerState_MAIL_BURNER_LIVE},
+	}
+	refused := []string{"otter-4821", "heron-0007", "maple-1234", "cedar-0042", "zebra-9999"}
+	if labels := mailUnburnedLabels(burners, refused, mine, false); !slices.Equal(labels, []string{"otter-4821"}) {
+		t.Errorf("a member's device: %v", labels)
+	}
+	if labels := mailUnburnedLabels(burners, refused, mine, true); !slices.Equal(labels, []string{"maple-1234", "otter-4821"}) {
+		t.Errorf("an Owner's device: %v", labels)
+	}
+
+	world := newAclMailWorld(t)
+	owner := world.fixture.admission(world.receiver).MemberId
+	tagged := world.fixture.invitedDevice(owner)
+	world.fixture.admission(tagged).MemberId, world.fixture.admission(tagged).TagIds = Id{}, []Id{NewId()}
+	state := world.fixture.state(t)
+	for name, c := range map[string]struct {
+		sidecarId Id
+		owners    bool
+	}{
+		"the Owner's device":    {world.receiver, true},
+		"another member's":      {world.scopeReceiver, false},
+		"a tagged device":       {tagged, false},
+		"a device never let in": {NewId(), false},
+	} {
+		if owners := mailOwnersDevice(state, c.sidecarId); owners != c.owners {
+			t.Errorf("%s: %t", name, owners)
+		}
+	}
+}
+
 // A refusal holds the next take-back for an hour and no burn; and a label whose burn by this device was taken back isn't
 // asked for at every pass.
 func TestMailTakeBackWaitsAloneAndEnds(t *testing.T) {
