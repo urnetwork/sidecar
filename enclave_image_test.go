@@ -116,13 +116,14 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 	}
 	requires("build.sh", script, `"$(sed -n 's/^sha256=//p' "$recipe/jj.lock")"`, `sha256sum --check --strict "$work/jj.sha256"`,
 		`"$container/usr/local/bin/jj"`, `"$container/usr/share/doc/jj/LICENSE"`)
+	requires("build.sh", script, `'*-updates' '*-security' '*-debug'`)
 
 	// HIMP-12: the image carries no PiG (DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20). Its staged inputs are ur, the
-	// Rust toolchain, jj's archive, the kernel package and the two package locks alone, no pin of PiG is left, and no
-	// file of the recipe or of the containers' definitions, the package lists among them, names it.
+	// Rust toolchain, jj's archive, the templates' check tools, the kernel package and the two package locks alone, no pin
+	// of PiG is left, and no file of the recipe or of the containers' definitions, the package lists among them, names it.
 	requires("build.sh", script,
-		"for artifact in ur rust-toolchain.tar jj.tar.gz linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do",
-		`test "$(wc -l < "$staged/artifacts.sha256")" -eq 6`)
+		"for artifact in ur rust-toolchain.tar jj.tar.gz template-tools.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do",
+		`test "$(wc -l < "$staged/artifacts.sha256")" -eq 7`)
 	if _, err := os.Stat(filepath.Join("enclave/image", "pig.lock")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the image still pins PiG: %v", err)
 	}
