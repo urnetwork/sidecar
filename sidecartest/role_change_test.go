@@ -6,6 +6,7 @@
 package sidecartest
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"testing"
@@ -350,5 +351,45 @@ func TestAnAdminsRemovalTakesASecondSignature(t *testing.T) {
 	}
 	if world.admission.State().Member(world.memberIds["sam"]) != nil {
 		t.Error("sam is still a member")
+	}
+}
+
+// A person who manages a Team of three gets a recovery code, and another in its place, once a second admin has signed
+// it; one who manages nothing gets theirs alone.
+func TestAManagersRecoveryCodeTakesASecondSignature(t *testing.T) {
+	world := newTestRoleWorld(t, 0, []string{"kim", "lin"}, []string{"sam"})
+	code := func(name string) []byte {
+		return world.admission.State().Member(world.memberIds[name]).GetRecoveryKeySha256()
+	}
+	rotation, err := world.hosts["sam"].RotateRecovery(false)
+	if err != nil || rotation.Entry == nil || len(rotation.ProposalId) != 0 || !bytes.Equal(code("sam"), rotation.KeySha256) {
+		t.Fatalf("sam's: %+v %v", rotation, err)
+	}
+	for _, turn := range []struct {
+		person      string
+		signer      string
+		compromised bool
+	}{{"owner", "kim", false}, {"owner", "lin", true}, {"lin", "owner", false}} {
+		before := code(turn.person)
+		rotation, err := world.hosts[turn.person].RotateRecovery(turn.compromised)
+		if err != nil || rotation.Entry != nil || len(rotation.ProposalId) == 0 {
+			t.Fatalf("%+v: %+v %v", turn, rotation, err)
+		}
+		proposalId := hex.EncodeToString(rotation.ProposalId)
+		own := world.waiting(turn.person, proposalId)
+		if own == nil || !own.Signed || own.MaySign || !bytes.Equal(code(turn.person), before) {
+			t.Fatalf("%+v: the person reads %+v", turn, own)
+		}
+		proposal := world.waiting(turn.signer, proposalId)
+		if proposal == nil || proposal.Change != sidecar.TeamAccessChangeRecoveryCode || !proposal.Shown || proposal.MemberId == nil ||
+			*proposal.MemberId != world.memberIds[turn.person] || proposal.Compromised != turn.compromised || !proposal.Completes {
+			t.Fatalf("%+v: the signer reads %+v", turn, proposal)
+		}
+		if err := world.cosign(turn.signer, proposal); err != nil {
+			t.Fatalf("%+v: %v", turn, err)
+		}
+		if !bytes.Equal(code(turn.person), rotation.KeySha256) {
+			t.Errorf("%+v: the code isn't in effect", turn)
+		}
 	}
 }
