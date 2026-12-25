@@ -116,6 +116,9 @@ func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCar
 		return self.fileTypedCards(ctx, args.Query, settings)
 	}
 	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount, Mail: FileFindMailPerson}
+	if args.Typing {
+		query.Mail = FileFindMailNone
+	}
 	if args.NamesOnly {
 		query.Limit = DefaultFileFindSettings().MaxResultCount
 	}

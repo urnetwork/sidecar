@@ -31,6 +31,7 @@ import (
 const (
 	mailIndexFileNameMaxCount      = 16
 	mailIndexFileNamesMaxByteCount = 1024
+	mailIndexFileNameMaxByteCount  = 512
 	mailIndexSentToMaxCount        = 32
 )
 
@@ -52,7 +53,7 @@ func mailFileNames(texts ...string) []string {
 				return names
 			}
 			name := strings.TrimRight(text[at[0]:at[1]], ".:")
-			if !mailFileNameFits(name) || slices.Contains(names, name) || mailIndexFileNamesMaxByteCount < byteCount+len(name) {
+			if mailIndexFileNameMaxByteCount < len(name) || !mailFileNameFits(name) || slices.Contains(names, name) || mailIndexFileNamesMaxByteCount < byteCount+len(name) {
 				continue
 			}
 			names = append(names, name)

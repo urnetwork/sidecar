@@ -71,6 +71,10 @@ type fileWrites struct {
 	agents map[Id]string
 }
 
+func newFileWrites() *fileWrites {
+	return &fileWrites{files: map[fileIdentity][]*fileWrite{}, paths: map[fileWritePath][]*fileWrite{}, agents: map[Id]string{}}
+}
+
 // The names and the writes that say who changed a file, as they stand now.
 type fileChanges struct {
 	deviceId Id
@@ -78,8 +82,11 @@ type fileChanges struct {
 	devices  map[Id]string
 	members  map[Id]string
 	state    *ConfigState
-	writes   *fileWrites
-	window   time.Duration
+	// nil where the record can't be read, or wasn't yet
+	writes *fileWrites
+	// a file changed after this may have a write that writes lacks
+	until  time.Time
+	window time.Duration
 }
 
 // A harness as a person knows it, empty for a name that is none.
@@ -93,98 +100,114 @@ func fileHarnessName(harness string) string {
 	return mailCleanLine(harness, 64)
 }
 
-// The writes of the person's record, read again once it has moved on and the file at changed may be in what is new.
-func (self *Sidecar) fileWrites(ctx context.Context, changed time.Time) *fileWrites {
+// Takes what one entry says of files, or of whose run it is.
+func (self *fileWrites) add(kind RecordKind, header *protocol.RecordHeader, body []byte) {
+	runId, _ := IdFromBytes(header.GetRunId())
+	deviceId, _ := IdFromBytes(header.GetWriterSidecarId())
+	links := func(links []*protocol.FileLink) {
+		for _, link := range links {
+			if key, ok := fileLinkIdentity(link); ok && 3 <= link.GetKind() && link.GetKind() <= 5 {
+				self.files[key] = append(self.files[key], &fileWrite{person: link.GetWho() == 1, runId: runId, millis: header.GetTimeMillis(), version: link.GetVersion(), sum: link.GetSha256()})
+			}
+		}
+	}
+	switch kind {
+	case RecordKindToolCall:
+		call := &protocol.ToolCallBody{}
+		if proto.Unmarshal(body, call) == nil {
+			links(call.GetLinks())
+		}
+	case RecordKindSessionEntry:
+		node := &protocol.SessionEntryBody{}
+		if proto.Unmarshal(body, node) == nil {
+			links(node.GetLinks())
+		}
+	case RecordKindTranscript:
+		lines := &protocol.TranscriptBody{}
+		if proto.Unmarshal(body, lines) == nil {
+			links(lines.GetLinks())
+		}
+	case RecordKindChange:
+		change := &protocol.ChangeBody{}
+		if proto.Unmarshal(body, change) != nil {
+			return
+		}
+		repoId, _ := IdFromBytes(change.GetRepoId())
+		for _, changed := range change.GetPaths() {
+			// 1 an edit and 2 a shell are the run's, 4 is the person's. Whose a foreign one is, nobody knows
+			if attribution := changed.GetAttribution(); attribution != 1 && attribution != 2 && attribution != 4 {
+				continue
+			}
+			key := fileWritePath{repoId: repoId, path: changed.GetPath()}
+			if repoId == (Id{}) {
+				key.deviceId = deviceId
+			}
+			self.paths[key] = append(self.paths[key], &fileWrite{person: changed.GetAttribution() == 4, runId: runId, millis: header.GetTimeMillis(), sum: changed.GetAfterSha256()})
+		}
+	case RecordKindContext:
+		run := &protocol.ContextBody{}
+		if proto.Unmarshal(body, run) != nil || runId == (Id{}) {
+			return
+		}
+		name := run.GetAgentLabel()
+		if name == "" {
+			name = fileHarnessName(run.GetHarness())
+		}
+		if name != "" {
+			self.agents[runId] = name
+		}
+	}
+}
+
+// The writes of the person's record, and until when it has them all. With read it is read again once it has moved on
+// and a file of changed may be in what is new; without, what was read before is taken.
+func (self *Sidecar) fileWrites(ctx context.Context, changed time.Time, read bool) (*fileWrites, time.Time) {
 	settings := DefaultFileFindSettings()
 	view := self.fileRecordView(ctx)
 	if view == nil {
-		return nil
+		return nil, time.Time{}
 	}
 	editors, now := self.editors(), self.clock.Now()
 	editors.stateLock.Lock()
 	held := editors.writes
 	editors.stateLock.Unlock()
-	if held != nil && held.logId == view.logId &&
-		(held.revision == view.revision || now.Sub(held.read) < settings.TypedNamesTimeout && changed.Add(settings.ChangeWindow).Before(held.read)) {
-		return held
+	if held != nil && held.logId == view.logId {
+		until := held.read.Add(-settings.ChangeWindow)
+		switch {
+		case held.revision == view.revision:
+			return held, now.Add(settings.ChangeWindow)
+		case !read || now.Sub(held.read) < settings.TypedNamesTimeout && changed.Before(until):
+			return held, until
+		}
 	}
-	writes := &fileWrites{logId: view.logId, revision: view.revision, read: now, files: map[fileIdentity][]*fileWrite{}, paths: map[fileWritePath][]*fileWrite{}, agents: map[Id]string{}}
+	if !read {
+		return nil, time.Time{}
+	}
+	writes := newFileWrites()
+	writes.logId, writes.revision, writes.read = view.logId, view.revision, now
 	if !view.visit(ctx, func(entry *RecordReadEntry, body []byte) {
 		if !slices.ContainsFunc(entry.Copies, func(copy *RecordEntryCopy) bool { return view.visible(entry.Kind(), copy) }) {
 			return
 		}
-		header := entry.Header.Header
-		runId, _ := IdFromBytes(header.GetRunId())
-		deviceId, _ := IdFromBytes(header.GetWriterSidecarId())
-		links := func(links []*protocol.FileLink) {
-			for _, link := range links {
-				if key, ok := fileLinkIdentity(link); ok && 3 <= link.GetKind() && link.GetKind() <= 5 {
-					writes.files[key] = append(writes.files[key], &fileWrite{person: link.GetWho() == 1, runId: runId, millis: header.GetTimeMillis(), version: link.GetVersion(), sum: link.GetSha256()})
-				}
-			}
-		}
-		switch entry.Kind() {
-		case RecordKindToolCall:
-			call := &protocol.ToolCallBody{}
-			if proto.Unmarshal(body, call) == nil {
-				links(call.GetLinks())
-			}
-		case RecordKindSessionEntry:
-			node := &protocol.SessionEntryBody{}
-			if proto.Unmarshal(body, node) == nil {
-				links(node.GetLinks())
-			}
-		case RecordKindTranscript:
-			lines := &protocol.TranscriptBody{}
-			if proto.Unmarshal(body, lines) == nil {
-				links(lines.GetLinks())
-			}
-		case RecordKindChange:
-			change := &protocol.ChangeBody{}
-			if proto.Unmarshal(body, change) != nil {
-				return
-			}
-			repoId, _ := IdFromBytes(change.GetRepoId())
-			for _, changed := range change.GetPaths() {
-				// 1 an edit and 2 a shell are the run's, 4 is the person's. Whose a foreign one is, nobody knows
-				if attribution := changed.GetAttribution(); attribution != 1 && attribution != 2 && attribution != 4 {
-					continue
-				}
-				key := fileWritePath{repoId: repoId, path: changed.GetPath()}
-				if repoId == (Id{}) {
-					key.deviceId = deviceId
-				}
-				writes.paths[key] = append(writes.paths[key], &fileWrite{person: changed.GetAttribution() == 4, runId: runId, millis: header.GetTimeMillis(), sum: changed.GetAfterSha256()})
-			}
-		case RecordKindContext:
-			run := &protocol.ContextBody{}
-			if proto.Unmarshal(body, run) != nil || runId == (Id{}) {
-				return
-			}
-			name := run.GetAgentLabel()
-			if name == "" {
-				name = fileHarnessName(run.GetHarness())
-			}
-			if name != "" {
-				writes.agents[runId] = name
-			}
-		}
+		writes.add(entry.Kind(), entry.Header.Header, body)
 	}, RecordKindSessionEntry, RecordKindToolCall, RecordKindTranscript, RecordKindChange, RecordKindContext) {
-		return nil
+		return nil, time.Time{}
 	}
 	editors.stateLock.Lock()
 	editors.writes = writes
 	editors.stateLock.Unlock()
-	return writes
+	return writes, now.Add(settings.ChangeWindow)
 }
 
-// What says who changed files, for one answer to the person. newest is the last change it is asked about.
-func (self *Sidecar) fileChanges(ctx context.Context, newest time.Time) *fileChanges {
+// What says who changed files, for one answer to the person. newest is the last change it is asked about, and read
+// whether the record may be read for it.
+func (self *Sidecar) fileChanges(ctx context.Context, newest time.Time, read bool) *fileChanges {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return &fileChanges{}
 	}
-	changes := &fileChanges{deviceId: identity.SidecarId, devices: self.deviceNames(), members: self.computeConfigMemberEmails(), writes: self.fileWrites(ctx, newest), window: DefaultFileFindSettings().ChangeWindow}
+	changes := &fileChanges{deviceId: identity.SidecarId, devices: self.deviceNames(), members: self.computeConfigMemberEmails(), window: DefaultFileFindSettings().ChangeWindow}
+	changes.writes, changes.until = self.fileWrites(ctx, newest, read)
 	changes.state, _, _ = self.computeConfigHead()
 	if changes.state != nil {
 		if own := changes.state.Sidecar(changes.deviceId); own != nil && len(own.TagIds) == 0 {
@@ -270,8 +293,8 @@ func (self *fileChanges) repo(repoId Id, refId Id, fileId Id, relative string, s
 	if write := self.write(key, fileWritePath{repoId: repoId, path: relative}, version, nil, changedSeconds); write != nil {
 		return self.by(write, device)
 	}
-	if isEnclave {
-		// nobody sits at an enclave, so another program of it did
+	if isEnclave || self.writes == nil || self.until.Before(time.Unix(changedSeconds, 0)) {
+		// nobody sits at an enclave, so another program of it did; and an agent's write may not be read yet
 		return fileChange{}
 	}
 	return fileChange{by: FileChangedByYou, device: device}
@@ -296,7 +319,7 @@ func (self *Sidecar) nameFileChange(ctx context.Context, version *fileEditorVers
 	if !ok {
 		return
 	}
-	changes := self.fileChanges(ctx, time.Unix(version.changedSeconds, 0))
+	changes := self.fileChanges(ctx, time.Unix(version.changedSeconds, 0), true)
 	if key.scope.where == 1 {
 		version.change = changes.repo(key.scope.repoId, key.scope.refId, key.id, version.link.GetPath(), version.signerId, version.link.GetVersion(), version.changedSeconds)
 	} else {
@@ -322,8 +345,6 @@ type fileTypedNames struct {
 	deviceId   Id
 	read       time.Time
 	candidates []*fileCandidate
-	coverage   []string
-	changes    *fileChanges
 }
 
 func (self *Sidecar) fileTypedNames(ctx context.Context) (*fileTypedNames, error) {
@@ -339,15 +360,15 @@ func (self *Sidecar) fileTypedNames(ctx context.Context) (*fileTypedNames, error
 		return held, nil
 	}
 	// the holder is asked once for all that is typed; whether the person may read a name is asked at every letter
-	candidates, coverage, err := fileRepoCandidates(ctx, FileFindArgs{}, harnessFindRepos(context.WithoutCancel(ctx), &harnessSidecarNetwork{sidecar: self}, self.clock))
+	candidates, _, err := fileRepoCandidates(ctx, FileFindArgs{}, harnessFindRepos(context.WithoutCancel(ctx), &harnessSidecarNetwork{sidecar: self}, self.clock))
 	if err != nil {
 		return nil, err
 	}
-	folders, partial, err := self.folderCandidates(ctx, FileFindArgs{})
+	folders, _, err := self.folderCandidates(ctx, FileFindArgs{})
 	if err != nil {
 		return nil, err
 	}
-	held = &fileTypedNames{deviceId: identity.SidecarId, read: now, candidates: append(candidates, folders...), coverage: append(coverage, partial...), changes: self.fileChanges(ctx, now)}
+	held = &fileTypedNames{deviceId: identity.SidecarId, read: now, candidates: append(candidates, folders...)}
 	editors.stateLock.Lock()
 	editors.typed = held
 	editors.stateLock.Unlock()
@@ -369,6 +390,8 @@ func (self *Sidecar) fileTypedCards(ctx context.Context, query string, settings 
 	if err != nil {
 		return nil, err
 	}
+	// who changed them, as far as the last whole answer read it
+	changes := self.fileChanges(ctx, self.clock.Now(), false)
 	result := &FileCardResult{Cards: []*FileCard{}, More: found.Remaining}
 	for _, match := range found.Files {
 		candidate := match.candidate
@@ -387,12 +410,12 @@ func (self *Sidecar) fileTypedCards(ctx context.Context, query string, settings 
 		var change fileChange
 		if candidate.repo != nil {
 			card.Location = strings.TrimSuffix(match.Path, "/"+candidate.relative)
-			change = held.changes.repo(candidate.scope.repoId, candidate.scope.refId, file.FileId, candidate.relative, file.WriterId, file.Version, file.ChangedSeconds)
+			change = changes.repo(candidate.scope.repoId, candidate.scope.refId, file.FileId, candidate.relative, file.WriterId, file.Version, file.ChangedSeconds)
 			if candidate.repo.Remote.RefMode == "git" {
 				card.ReadOnly = "Read only"
 			}
 		} else {
-			change = held.changes.disk(fileIdentity{scope: candidate.scope, id: file.FileId}, candidate.relative, candidate.digest, file.ChangedSeconds)
+			change = changes.disk(fileIdentity{scope: candidate.scope, id: file.FileId}, candidate.relative, candidate.digest, file.ChangedSeconds)
 		}
 		if uint64(settings.ReadByteCount) < file.Size {
 			card.ReadOnly = "Can't be edited here yet"
