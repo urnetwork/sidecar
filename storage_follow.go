@@ -32,7 +32,8 @@
 //	         of the log that this device reads stands there, but for those that the holder's last list left behind or never
 //	         held. A holder not heard for MovedAnswerTime is asked no more, since one whose move ended tells of it no longer:
 //	         the repos that never came were never placed, or left behind, or it is off for good. A call on one of them looks
-//	         for it anew, as the joined row's
+//	         for it anew, as the joined row's, and so does one on a repo that this device was let read only after its own
+//	         stood in the hosted store, which says nothing of the others
 //	own      a device that never used that store placed each repo it made in the hosted one. What the hosted store says of
 //	         such a repo stands, and no holder is asked for it: a creation that was cut off is told from a repo that is
 //	         still to move, and goes on. Once that store says that such a repo moved, the network's store was at home since
@@ -1149,7 +1150,8 @@ func (self *storageFollow) goesWithout(store StorageStoreRef, repoId Id) bool {
 }
 
 // Whether the hosted store holds each repo of the log that this device reads, so nothing of the store left is missing here.
-// left is whether that leaves out a repo that the holder's last list says the move goes on without.
+// left is whether that leaves out a repo: one that the holder's last list says the move goes on without, or one that this
+// device does not read, of which nothing tells here. It may be let read that one later, with the move still on.
 func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStoreRef) (landed bool, left bool, err error) {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
@@ -1163,7 +1165,11 @@ func (self *Sidecar) followedStoreLanded(ctx context.Context, store StorageStore
 	now := self.clock.Now()
 	follow := self.storageFollow()
 	for _, repoId := range acl.RepoIds() {
-		if !storageFollowedRepoStands(acl.Repo(repoId)) || !acl.EvsAccess(AclSubject{Kind: AclSubjectSidecar, Id: identity.SidecarId}, repoId, AclTokenAudienceEvs, now).Rights.Has(AclEvsRead) {
+		if !storageFollowedRepoStands(acl.Repo(repoId)) {
+			continue
+		}
+		if !acl.EvsAccess(AclSubject{Kind: AclSubjectSidecar, Id: identity.SidecarId}, repoId, AclTokenAudienceEvs, now).Rights.Has(AclEvsRead) {
+			left = true
 			continue
 		}
 		if follow.hasLanded(store, repoId) || self.madeRepoHosted(repoId) {

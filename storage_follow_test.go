@@ -1325,6 +1325,30 @@ func TestStorageFollowAsksNoHolderForARepoItsDeviceMade(t *testing.T) {
 	unfinished("after")
 }
 
+// Every repo that this device reads stands in the hosted store, so it stops asking a holder that is away. Whether the move
+// is over it knows only where it reads each repo of the log: one that it is let read later may still be at the holder.
+func TestStorageFollowKnowsNoEndOfWhatItDoesNotRead(t *testing.T) {
+	const least = 200 * time.Millisecond
+	for _, readsAll := range []bool{true, false} {
+		world := newStorageFollowTestWorld(t)
+		device := world.device
+		network := newTestConfigNet(t)
+		world.named(t, network)
+		if !readsAll {
+			guest := network.admitMemberDevice("guest")
+			device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+			device.setIdentity(nil, &SidecarIdentity{SidecarId: guest.sidecarId, IdentityPublicKey: guest.publicKey()})
+		}
+		device.storageFollow().serves = func(*Sidecar, context.Context, Id) (bool, error) { return true, nil }
+		world.listen()
+		wait, _ := device.followStoreMove(t.Context(), least, time.Minute)
+		storageFollowTestPass(device, wait)
+		if _, follows := device.followStoreMove(t.Context(), least, time.Minute); follows || world.over(t) != readsAll {
+			t.Errorf("a device that reads every repo %t: followed %t, over %t", readsAll, follows, world.over(t))
+		}
+	}
+}
+
 // A repo that comes to the hosted store right after that store said it is not there is read there, and nobody is followed
 // for it.
 func TestStorageFollowIsNotBegunForARepoThatJustCame(t *testing.T) {
