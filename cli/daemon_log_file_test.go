@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"bytes"
 	"errors"
 	"fmt"
@@ -153,6 +154,14 @@ func TestUrDaemonLogSaysWhyTheDaemonEnded(t *testing.T) {
 			strings.Count(contents, "\n") != 1 {
 			t.Errorf("a daemon that ended for %d leaves %q", reason, contents)
 		}
+	}
+	// a daemon that nothing used has stopped what it serves on before its log ends, which is no signal's stop
+	stopping, signal := context.WithCancel(t.Context())
+	defer signal()
+	_, stopServing := urDaemonServingContext(stopping, func(ctx context.Context) {})
+	stopServing()
+	if reason := urSupportStopReason(stopping, nil, true); reason != sidecar.SupportLogStopReasonIdle {
+		t.Errorf("a daemon that nothing used ended for %d", reason)
 	}
 	state := t.TempDir()
 	early := newUrDaemonLogFile(defaultUrDaemonLogSettings(), testUrDaemonLogNow)
