@@ -519,7 +519,7 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 			next := `{"idp_id":"` + nextIdpId.String() + `","issuer":"https://next.example","client_id":"next-client"}`
 			if strings.Contains(string(command.Body), "idp_id") {
 				if strings.Contains(string(command.Body), `"plan":true`) {
-					return `{"removed":false,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"freed_member_count":1,"members":[` + freed + `]}`
+					return `{"removed":false,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"freed_member_count":2,"members":[` + freed + `],"more_members":true}`
 				}
 				return `{"removed":true,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"unlinked_member_count":3,"freed_member_count":1,"lapsed_member_count":2,` +
 					`"members":[` + freed + `,` + unlinked + `],"more_members":true}`
@@ -612,7 +612,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		"whose access no longer ends by itself: 1; ur admin members remove takes out whoever the IdP had ended\n  " +
 			freedMemberId.String() + " riley@corp.example member, whose sign-in there held to 2026-12-26T08:00:00Z\n",
 		"who stay out: 2",
-		"more people than are named here",
+		"more people than are named here: the team's admin events name each whose access no longer ends by itself",
+		"more people than are named here: ur admin members reads everybody page by page",
 		"nothing is removed yet. Without " + idpId.String() + ":\nthe SCIM bearer goes with it",
 		nextIdpId.String() + " https://next.example, client_id next-client, where the team's domains lead, required\n",
 		"the team takes only its IdP's sign-ins from now on",
