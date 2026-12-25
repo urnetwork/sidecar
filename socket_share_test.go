@@ -766,12 +766,14 @@ type testShareFaults struct {
 	keepRow    bool
 	failRemove bool
 	goneToken  string
+	// the store is locked, so no record's directory opens
+	locked bool
 }
 
 func (self *testShareFaults) set(change func(faults *testShareFaults)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.failAppendAt, self.appendCount, self.keepRow, self.failRemove, self.goneToken = 0, 0, false, false, ""
+	self.failAppendAt, self.appendCount, self.keepRow, self.failRemove, self.goneToken, self.locked = 0, 0, false, false, "", false
 	if change != nil {
 		change(self)
 	}
@@ -792,6 +794,12 @@ type testShareFaultStore struct {
 }
 
 func (self *testShareFaultStore) Directory(name string, class string) (SidecarStore, error) {
+	self.faults.stateLock.Lock()
+	locked := self.faults.locked
+	self.faults.stateLock.Unlock()
+	if locked {
+		return nil, ErrSidecarStoreLocked
+	}
 	store, err := self.SidecarStore.Directory(name, class)
 	if err != nil {
 		return nil, err
@@ -978,6 +986,29 @@ func TestShareRmThatCannotBeSavedSaysSoAndServesNoMore(t *testing.T) {
 	fixture.shares.load()
 	if fixture.shares.liveCount() != 0 || fixture.record(link.Token) != nil || fixture.record(other.Token) != nil {
 		t.Error("a removed share outlived the store's fault")
+	}
+}
+
+// ur share rm in a daemon that started while the store was locked says that the store is, not that the share is none: it
+// would serve from the unlock on. After the unlock the rm ends it, whether or not a load has read the record by then.
+func TestShareRmFindsAShareNoLoadHasRead(t *testing.T) {
+	fixture, faults := newTestShareFaultFixture(t)
+	link := fixture.add(fixture.file("data.bin", testShareContent), 0, time.Hour)
+	faults.set(func(faults *testShareFaults) { faults.locked = true })
+	fixture.restart()
+	if removed, err := fixture.shares.remove(link.Token); removed || !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Errorf("rm while the store is locked: %v, %v", removed, err)
+	}
+	faults.set(nil)
+	if removed, err := fixture.shares.remove(link.Token); !removed || err != nil {
+		t.Errorf("rm once it is unlocked: %v, %v", removed, err)
+	}
+	fixture.shares.load()
+	if fixture.shares.liveCount() != 0 || fixture.net.listening(socketShareNamePrefix+link.Token) {
+		t.Error("the removed share serves")
+	}
+	if removed, err := fixture.shares.remove(link.Token); removed || !errors.Is(err, ErrShareNone) {
+		t.Errorf("a second rm: %v, %v", removed, err)
 	}
 }
 

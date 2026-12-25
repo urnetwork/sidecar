@@ -662,18 +662,20 @@ func (self *socketShares) load() {
 }
 
 // Reads each record not yet read, one load at a time: a live one is adopted, an ended or expired one deleted. A live
-// share whose last write was uncertain is read again, and a removed one's record deleted.
-func (self *socketShares) read() {
+// share whose last write was uncertain is read again, and a removed one's record deleted. The error is the store's, which
+// kept a record from being read for now.
+func (self *socketShares) read() error {
 	self.loadLock.Lock()
 	defer self.loadLock.Unlock()
 	ledger, err := self.openLedger()
 	if err != nil {
-		return
+		return err
 	}
 	tokens, err := ledger.tokens()
 	if err != nil {
-		return
+		return err
 	}
+	var unread error
 	nowMillis := self.clock.Now().UnixMilli()
 	for _, token := range tokens {
 		live, known, unremoved := func() (*socketShare, bool, bool) {
@@ -702,6 +704,8 @@ func (self *socketShares) read() {
 					self.failedTokens[token] = true
 				}()
 				self.log.Warningf("[share]a share record does not read, so nothing serves it: %s", err)
+			} else if !errors.Is(err, ErrSidecarStoreAbsent) {
+				unread = err
 			}
 			continue
 		}
@@ -712,10 +716,12 @@ func (self *socketShares) read() {
 		}
 		log, err := ledger.log(token)
 		if err != nil {
+			unread = err
 			continue
 		}
 		self.adopt(&socketShare{shares: self, token: token, log: log, state: state, conns: map[*SocketConn]bool{}})
 	}
+	return unread
 }
 
 // Deletes token's record, and keeps the token from every later load of this process until that has worked.
@@ -966,11 +972,20 @@ func (self *socketShares) remove(token string) (bool, error) {
 	if !validShareToken(token) {
 		return false, ErrShareInvalid
 	}
-	share, failed, unremoved := func() (*socketShare, bool, bool) {
+	held := func() (*socketShare, bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.tokenShares[token], self.failedTokens[token], self.unremovedTokens[token]
-	}()
+	}
+	share, failed, unremoved := held()
+	if share == nil && !failed && !unremoved {
+		// A daemon that started while the store was locked has read no record, and one it does not know yet would serve
+		// from the unlock on.
+		err := self.read()
+		if share, failed, unremoved = held(); err != nil && share == nil && !failed && !unremoved {
+			return false, err
+		}
+	}
 	if share == nil {
 		if !failed && !unremoved {
 			return false, ErrShareNone
