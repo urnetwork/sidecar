@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 )
@@ -417,11 +418,21 @@ func TestGenerationStartsOnAFullDiskThoughItsConnectIdentityIsNotKept(t *testing
 	sidecar.AddEventCallback(events.add)
 	// a pass after the callback, whatever the first one raised before it
 	sidecar.wake()
-	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool {
-		return sidecar.runningGeneration() != nil || len(events.of(SidecarEventRefused)) != 0
-	})
-	if sidecar.runningGeneration() == nil {
-		t.Fatalf("a full disk locked the network: %+v", status)
+	// the status names the generation before it runs, and no event follows once it does: its number is what tells
+	deadline := time.After(sidecarTestTimeout)
+	for {
+		number, changed := sidecar.runningGenerationNumber.Get()
+		if number == 1 {
+			break
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("a full disk kept the network's client from running: %+v", sidecar.Status())
+		}
+	}
+	if refused := events.of(SidecarEventRefused); len(refused) != 0 {
+		t.Fatalf("a full disk raised an alarm: %+v", refused)
 	}
 	if disk.refusedCount.Load() == 0 {
 		t.Fatal("the start wrote nothing to the full disk")
