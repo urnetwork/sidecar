@@ -7,20 +7,48 @@ package sidecar
 
 import (
 	"bytes"
+	"errors"
 	"time"
 )
 
 // Outcome values in the existing kind 59 last_outcome field. A claimed
 // run stays active until its terminal record, even across a daemon restart.
 const (
-	ProgramScheduleRunning       = "running"
-	ProgramScheduleCompleted     = "completed"
-	ProgramScheduleStopped       = "stopped"
-	ProgramSchedulePausedTimeout = "paused_timeout"
-	ProgramScheduleSkippedLate   = "skipped_late"
-	ProgramScheduleSkippedBusy   = "skipped_running"
-	ProgramScheduleSkippedLimit  = "skipped_daily_limit"
+	ProgramScheduleRunning   = "running"
+	ProgramScheduleCompleted = "completed"
+	ProgramScheduleStopped   = "stopped"
+	// Stopped by the personal plan its model runs on: the plan at its limit, or its login or model gone (§30.11, §46.13).
+	ProgramScheduleStoppedPlanLimit = "stopped_plan_limit"
+	ProgramScheduleStoppedPlanEnded = "stopped_plan_ended"
+	ProgramSchedulePausedTimeout    = "paused_timeout"
+	ProgramScheduleSkippedLate      = "skipped_late"
+	ProgramScheduleSkippedBusy      = "skipped_running"
+	ProgramScheduleSkippedLimit     = "skipped_daily_limit"
 )
+
+// The outcomes of a run that ended short of its own end.
+func programScheduleCutShort(outcome string) bool {
+	switch outcome {
+	case ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+		return true
+	}
+	return false
+}
+
+// The outcome of a run that ended with err, which the person reads long after the runner's notice of it is gone.
+func programScheduleOutcome(err error) string {
+	switch {
+	case err == nil:
+		return ProgramScheduleCompleted
+	case errors.Is(err, ErrProgramSchedulePausedTimeout):
+		return ProgramSchedulePausedTimeout
+	case errors.Is(err, ErrScheduledPlanLimit):
+		return ProgramScheduleStoppedPlanLimit
+	case errors.Is(err, ErrScheduledPlanEnded):
+		return ProgramScheduleStoppedPlanEnded
+	}
+	return ProgramScheduleStopped
+}
 
 // The next timer, the latest occurrence eligible for consideration and
 // whether earlier occurrences were skipped on this wake. Zero means absent.
@@ -164,7 +192,7 @@ func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool,
 		for v := head; v != nil; v = self.entries[recordIdOf(v.body.GetReplaces())] {
 			id := recordIdOf(v.body.GetLastRunId())
 			switch v.body.GetLastOutcome() {
-			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
 				if id == (Id{}) {
 					return 0, false, ErrProgramStandingHistoryUnproved
 				}

@@ -16,24 +16,38 @@ import (
 	"testing"
 )
 
-// A file the release's seds rewrite, as the model leaves it.
-type releaseRewrittenFile struct {
-	// its slash path from the repository's top
+// A quoted path of this repository in a file the release's seds rewrite, as the model leaves it.
+type releaseRewrittenPath struct {
+	// the file's slash path from the repository's top
 	displayPath string
-	rewritten   string
+	line        int
+	quotedPath  string
 }
 
-// Each file the release's seds rewrite that the rules read, as the model leaves it: every .go file of
-// every module, and every Makefile, which find(1) names by -iname 'Makefile'. testdata/, third_party/
-// and the documents stay out, as they do of every rule here. On a release branch the files already
-// carry the rewrite, and the model changes none of what it left.
-func (self *repository) releaseRewrittenFiles(t testing.TB) []*releaseRewrittenFile {
+// Each quoted path of this repository in the files the release's seds rewrite.
+func (self *repository) releaseRewrittenPaths(t testing.TB) []*releaseRewrittenPath {
 	t.Helper()
+	paths, err := self.releaseRewrittenPathsOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths
+}
+
+// Reads, by file and then line, the quoted paths of every file the release's seds rewrite that the rules
+// read: every .go file of every module, and every Makefile, which find(1) names by -iname 'Makefile'.
+// testdata/, third_party/ and the documents stay out, as they do of every rule here. On a release branch
+// the files already carry the rewrite, and the model changes none of what it left.
+func (self *repository) readReleaseRewrittenPaths() ([]*releaseRewrittenPath, error) {
+	sourceFiles, err := self.sourceFilesOnce()
+	if err != nil {
+		return nil, err
+	}
 	filePaths := []string{}
-	for _, file := range self.sourceFiles(t) {
+	for _, file := range sourceFiles {
 		filePaths = append(filePaths, file.path)
 	}
-	err := filepath.WalkDir(self.topDirectory, func(walkPath string, entry fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(self.topDirectory, func(walkPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -49,25 +63,27 @@ func (self *repository) releaseRewrittenFiles(t testing.TB) []*releaseRewrittenF
 		return nil
 	})
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	suffix := self.releaseSuffix
 	if suffix == "" {
 		suffix = releaseSuffix
 	}
-	files := []*releaseRewrittenFile{}
+	paths := []*releaseRewrittenPath{}
 	for _, filePath := range filePaths {
 		data, err := os.ReadFile(filePath)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		displayPath := self.displayPath(filePath)
-		files = append(files, &releaseRewrittenFile{
-			displayPath: displayPath,
-			rewritten:   releaseRewriteRepository(string(data), displayPath, suffix),
-		})
+		rewritten := releaseRewriteRepository(string(data), displayPath, suffix)
+		for index, line := range strings.Split(rewritten, "\n") {
+			for _, match := range quotedRepositoryPathPattern.FindAllStringSubmatch(line, -1) {
+				paths = append(paths, &releaseRewrittenPath{displayPath: displayPath, line: index + 1, quotedPath: match[1]})
+			}
+		}
 	}
-	return files
+	return paths, nil
 }
 
 // A quoted path of this repository that the release's rewrite leaves without its /vN: on a line naming
@@ -88,16 +104,11 @@ func (self *repository) unversionedReleasePathFindings(t testing.TB) []string {
 		keptPaths = append(keptPaths, sidecarBasePath+"/"+name)
 	}
 	findings := []string{}
-	for _, file := range self.releaseRewrittenFiles(t) {
-		for index, line := range strings.Split(file.rewritten, "\n") {
-			for _, match := range quotedRepositoryPathPattern.FindAllStringSubmatch(line, -1) {
-				quotedPath := match[1]
-				if slices.ContainsFunc(keptPaths, func(keptPath string) bool { return underPath(quotedPath, keptPath) }) {
-					continue
-				}
-				findings = append(findings, findingf("%s:%d: the release's rewrite leaves %q without %s, a path no module of the release has", file.displayPath, index+1, quotedPath, suffix))
-			}
+	for _, rewritten := range self.releaseRewrittenPaths(t) {
+		if slices.ContainsFunc(keptPaths, func(keptPath string) bool { return underPath(rewritten.quotedPath, keptPath) }) {
+			continue
 		}
+		findings = append(findings, findingf("%s:%d: the release's rewrite leaves %q without %s, a path no module of the release has", rewritten.displayPath, rewritten.line, rewritten.quotedPath, suffix))
 	}
 	return findings
 }
