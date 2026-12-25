@@ -13,9 +13,15 @@
 //	          GenerationFormGrace after the body's entry; and at a writer's fold alone, a body that would wait for a
 //	          generation above the reader's FormedThrough, not 0, once its entry is UnformedVoidWait before the entry at
 //	          the fold asked, which both of the fold's opens use. Nothing else ends a wait
-//	address   the first BridgeAddress in log order wins a host's bits; a second for an addressed host is void; a
-//	          released address is a tombstone for 30 days by the log's time (I-14); the upper /17 takes a host only
-//	          once the lower is full, and never inside an alias or an exposed prefix (§17.4, D-BRIDGE-20)
+//	address   the first BridgeAddress in log order wins a host's bits; a second for an addressed host is void, but a
+//	          move (below); a released address is a tombstone for 30 days by the log's time (I-14); the upper /17 takes
+//	          a host only once the lower is full, and never inside an alias or an exposed prefix (§17.4, D-BRIDGE-20)
+//	move      a BridgeAddress whose body names the address it replaces (§17.4's Role ranges; owner decisions 909, 911):
+//	          the one its sidecar holds then, by its host bits, at an address a claim could take or one the sidecar
+//	          itself moved from less than 30 days before. The old address is a tombstone from this entry on. So of two
+//	          moves of one address, two admins' at once or one posted twice, the first in log order moves it and the
+//	          other names an address no longer held, which is void. Void too before the base that turned address_moves
+//	          on (BridgeLogStatement.AddressMoves), where a build from before the field cannot read such a body
 //	route     D-BRIDGE-8: an identical prefix is an HA replica, the same non-empty site_id, or a remap, one of the two
 //	          carrying an exposed_prefix; nesting is allowed; anything else is void
 //	held id   a filing of a held id changes only weight, site_id and drain_seconds and activates nothing; the bodies
@@ -307,6 +313,12 @@ func readBridgeBlockInForce(head *ConfigHead, state *ConfigState) (*bridge.Bridg
 	return block, nil
 }
 
+// Registers address_moves as one this build implements: every reader of this build takes a move, and the feature adds no
+// implicit rule (§7.9's Authorization features).
+func init() {
+	registerAuthFeature(AuthFeatureAddressMoves, nil)
+}
+
 // What a reader made of one statement at body level.
 type BridgeDisposition int
 
@@ -381,8 +393,9 @@ type BridgeLedgerAddress struct {
 	// The claim that won it: its entry, and the statement for one past the fold, nil for a row the fold holds.
 	ClaimedAt uint64
 	Statement *BridgeLogStatement
-	// the release a folded tombstone carries, nil for an address live at the fold
-	folded *bridgeRelease
+	// the address's own release, whatever becomes of its sidecar: a folded tombstone's, or the move's that replaced it;
+	// nil for one its sidecar holds
+	released *bridgeRelease
 }
 
 // One released address no new holder may take yet.
@@ -558,6 +571,8 @@ type BridgeLedger struct {
 	upper      []bridgeUpperRange
 	byHostBits map[uint32]*BridgeLedgerAddress
 	bySidecar  map[Id]*BridgeLedgerAddress
+	// the addresses with a release of their own, which a sidecar moved from, by it, in no order
+	left       map[Id][]*BridgeLedgerAddress
 	lowerCount int
 	tombstones []*BridgeLedgerTombstone
 	// each sidecar's release as the reader answered it once, nil for one that holds its addresses
@@ -605,6 +620,7 @@ func newBridgeLedger(reader *BridgeLedgerReader, cutoffN uint64, timeMs int64, f
 		egress:     map[Id]*BridgeLedgerEgress{},
 		byHostBits: map[uint32]*BridgeLedgerAddress{},
 		bySidecar:  map[Id]*BridgeLedgerAddress{},
+		left:       map[Id][]*BridgeLedgerAddress{},
 		releases:   map[Id]*bridgeRelease{},
 		reader:     reader,
 		settings:   bridgeLedgerSettingsOrDefault(reader.Settings),
@@ -757,10 +773,10 @@ func (self *BridgeLedger) release(sidecarId Id) *bridgeRelease {
 	return release
 }
 
-// An address's release: a folded tombstone's own, else its sidecar's.
+// An address's release: its own, else its sidecar's.
 func (self *BridgeLedger) addressRelease(address *BridgeLedgerAddress) *bridgeRelease {
-	if address.folded != nil {
-		return address.folded
+	if address.released != nil {
+		return address.released
 	}
 	return self.release(address.SidecarId)
 }
@@ -828,12 +844,14 @@ func bridgeHostBitsValid(hostBits uint32) bool {
 // Takes an address into the maps, live or a tombstone.
 func (self *BridgeLedger) holdAddress(address *BridgeLedgerAddress) {
 	self.byHostBits[address.HostBits] = address
-	if address.folded == nil {
+	if address.released == nil {
 		self.bySidecar[address.SidecarId] = address
+	} else {
+		self.left[address.SidecarId] = append(self.left[address.SidecarId], address)
 	}
 	if address.HostBits < bridgeUpperHostBits {
 		self.lowerCount += 1
-		if address.folded != nil || self.release(address.SidecarId) != nil {
+		if address.released != nil || self.release(address.SidecarId) != nil {
 			self.releasing = append(self.releasing, address)
 		}
 	}
@@ -850,7 +868,15 @@ func (self *BridgeLedger) applyAddress(entry *BridgeLedgerEntry) error {
 	if release := self.release(statement.Subject); release != nil && release.n < statement.N {
 		return errors.New("an address for a released sidecar")
 	}
-	if self.bySidecar[statement.Subject] != nil {
+	held := self.bySidecar[statement.Subject]
+	switch moves := body.GetReplaces() != 0; {
+	case moves && !statement.AddressMoves:
+		return errors.New("a move before the network turned moves on")
+	case moves && held == nil:
+		return errors.New("a move for a host with no address")
+	case moves && (held.HostBits != body.GetReplaces()&0xffff || held.HostBits == hostBits):
+		return errors.New("a move from another address than the host holds, or to that one")
+	case !moves && held != nil:
 		return errors.New("a second address for an addressed host")
 	}
 	if !bridgeHostBitsValid(hostBits) {
@@ -861,8 +887,18 @@ func (self *BridgeLedger) applyAddress(entry *BridgeLedgerEntry) error {
 			return errors.New("on Community an address is a derivation of its sidecar's id")
 		}
 	}
-	if !self.hostBitsFree(hostBits, statement) {
+	// a tombstone of the host's own, which an earlier move left, is free to it alone: I-14 keeps a released address from
+	// another's hands, and a device that goes back and forth between two roles holds one address of each and no more
+	own := self.byHostBits[hostBits]
+	if held == nil || own == nil || own.SidecarId != statement.Subject || self.freeAt(own, statement) {
+		// one that ran out is free to anybody, as a fold that dropped it reads it
+		own = nil
+	}
+	if own == nil && !self.hostBitsFree(hostBits, statement) {
 		return errors.New("the address is held or a tombstone: the first claim in log order wins")
+	}
+	if held != nil && own == nil && self.settings.AddressMoveHoldMaxCount <= self.leftCount(statement) {
+		return errors.New("a move past the addresses its host may have left")
 	}
 	if bridgeUpperHostBits <= hostBits {
 		if self.lowerCount == bridgeLowerHostCount {
@@ -875,8 +911,33 @@ func (self *BridgeLedger) applyAddress(entry *BridgeLedgerEntry) error {
 			return errors.New("an address inside an alias or an exposed prefix")
 		}
 	}
+	if own != nil {
+		self.dropAddress(own)
+	}
+	if held != nil {
+		self.releaseMoved(held, statement)
+	}
 	self.holdAddress(&BridgeLedgerAddress{SidecarId: statement.Subject, HostBits: hostBits, ClaimedAt: statement.N, Statement: statement})
 	return nil
+}
+
+// Makes the address a move by statement replaces a tombstone from that entry on, as its sidecar's release would.
+func (self *BridgeLedger) releaseMoved(address *BridgeLedgerAddress, statement *BridgeLogStatement) {
+	delete(self.bySidecar, address.SidecarId)
+	address.released = &bridgeRelease{n: statement.N, timeMs: statement.TimeMs, timeMsKnown: true}
+	self.left[address.SidecarId] = append(self.left[address.SidecarId], address)
+	if address.HostBits < bridgeUpperHostBits {
+		self.releasing = append(self.releasing, address)
+	}
+}
+
+// How many addresses statement's subject left by moving that still hold at the statement's position and time.
+func (self *BridgeLedger) leftCount(statement *BridgeLogStatement) int {
+	left := slices.DeleteFunc(self.left[statement.Subject], func(address *BridgeLedgerAddress) bool {
+		return self.byHostBits[address.HostBits] != address || self.freeAt(address, statement)
+	})
+	self.left[statement.Subject] = left
+	return len(left)
 }
 
 // Whether a claim by statement finds hostBits free: nobody holds them, or their holder was released before the claim
@@ -1665,7 +1726,8 @@ func (self *BridgeLedger) Address(sidecarId Id) *BridgeLedgerAddress {
 	return self.bySidecar[sidecarId]
 }
 
-// The released addresses no new holder may take at the ledger's time, in host-bit order.
+// The released addresses no new holder may take at the ledger's time, in host-bit order: a gone sidecar's, and one a
+// standing sidecar moved from, which that sidecar alone may move back to.
 func (self *BridgeLedger) Tombstones() []*BridgeLedgerTombstone {
 	tombstones := slices.Clone(self.tombstones)
 	slices.SortFunc(tombstones, func(a *BridgeLedgerTombstone, b *BridgeLedgerTombstone) int {
@@ -1674,9 +1736,35 @@ func (self *BridgeLedger) Tombstones() []*BridgeLedgerTombstone {
 	return tombstones
 }
 
+// Whether sidecarId left as many addresses by moving as one host may at the ledger's time, so its next move goes back to
+// one of them or waits until one is free.
+func (self *BridgeLedger) MovesHeld(sidecarId Id) bool {
+	count := 0
+	for _, tombstone := range self.tombstones {
+		if tombstone.SidecarId == sidecarId {
+			count += 1
+		}
+	}
+	return self.settings.AddressMoveHoldMaxCount <= count
+}
+
 // Whether host bits are taken at the ledger's time: a live address or a tombstone.
 func (self *BridgeLedger) HostBitsTaken(hostBits uint32) bool {
 	return self.byHostBits[hostBits] != nil
+}
+
+// What a map in force matches: its body's match prefix, but a /32 that was its host's address when it was filed reads as
+// the address the host holds now, so an exposed port moves with its host (§17.4's Role ranges; every filer matches the
+// host's one address, §17.6). Only where the network turned moves on, before which no address moves; a /32 inside an
+// alias or an exposed prefix is no host's address and stays as filed.
+func (self *BridgeLedger) MapMatch(rule *BridgeLedgerRule) *bridge.BridgeIpv4Prefix {
+	match := rule.Map.GetMatchPrefix()
+	hostBits, held := match.GetAddress()&0xffff, self.bySidecar[rule.Owner]
+	if match.GetLength() != 32 || held == nil || held.HostBits == hostBits || self.reader.State == nil ||
+		!self.reader.State.AuthFeatureOn(AuthFeatureAddressMoves) || self.upperRangeHolding(hostBits, hostBits) != nil {
+		return match
+	}
+	return &bridge.BridgeIpv4Prefix{Address: match.GetAddress()&^0xffff | held.HostBits, Length: 32}
 }
 
 // How many of the lower /17's hosts are taken at the ledger's time, live or tombstones.
