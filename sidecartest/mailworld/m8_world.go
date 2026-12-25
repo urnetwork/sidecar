@@ -88,7 +88,7 @@ type M8WorldSettings struct {
 	Stores func(service string) *sidecar.ServiceHost
 	// Has DNS refuse mail at burned labels, as POST /mail/burned does for the device named (MailBinding.PublishBurned);
 	// nil binds none, and a burn then writes no DNS.
-	PublishBurned func(ctx context.Context, sidecarId sidecar.Id, labels []string) ([]string, error)
+	PublishBurned func(ctx context.Context, sidecarId sidecar.Id, labels []string, takenBack bool) (*sidecar.MailBurnedResult, error)
 }
 
 // GET /sidecar/limits, GET /mail/status and POST /mail/enable as api answers them, counted. Safe for concurrent use.
@@ -303,7 +303,7 @@ type M8World struct {
 	ReceiverEngine *sidecar.AclEngine
 	ReceiverConfig *sidecar.MailConfig
 
-	publishBurned func(ctx context.Context, sidecarId sidecar.Id, labels []string) ([]string, error)
+	publishBurned func(ctx context.Context, sidecarId sidecar.Id, labels []string, takenBack bool) (*sidecar.MailBurnedResult, error)
 
 	stateLock sync.Mutex
 	// every other device's engine, which Install keeps at the tip too
@@ -445,10 +445,10 @@ func (self *M8World) MailClient(sidecarId sidecar.Id, evs *sidecar.EvsClient, en
 		self.t.Fatal(err)
 	}
 	self.t.Cleanup(client.Close)
-	var publishBurned func(ctx context.Context, labels []string) ([]string, error)
+	var publishBurned func(ctx context.Context, labels []string, takenBack bool) (*sidecar.MailBurnedResult, error)
 	if self.publishBurned != nil {
-		publishBurned = func(ctx context.Context, labels []string) ([]string, error) {
-			return self.publishBurned(ctx, sidecarId, labels)
+		publishBurned = func(ctx context.Context, labels []string, takenBack bool) (*sidecar.MailBurnedResult, error) {
+			return self.publishBurned(ctx, sidecarId, labels, takenBack)
 		}
 	}
 	client.Bind(&sidecar.MailBinding{

@@ -84,19 +84,6 @@ type daemonContentRuns interface {
 
 var _ daemonCallGuard = (*daemonContentGuard)(nil)
 
-// HarnessAncestor, except while this network's keys are lost and its runs with them: then pid is under a harness where a
-// harness's own program stands above it or it has a harness's mark (agentAboveOn), and an ancestry that cannot be read
-// counts as one. For what a person needs of the daemon's other networks meanwhile, and for the way back to the keys. A
-// program that gives no mark is not known there, so it is a check against misuse, and a login's secret never asks it:
-// there every caller is refused until the keys are back (owner decision 1102).
-func (self *Sidecar) HarnessAncestorOrNamed(ctx context.Context, pid int) bool {
-	under, err := self.readHarnessAncestor(ctx, pid)
-	if !self.lostKeys(err) {
-		return under || err != nil
-	}
-	return agentAboveOn(ctx, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
-}
-
 // How the daemon reads the programs above a caller.
 func (self *Daemon) ingestSettings() *SidecarIngestSettings {
 	if self.settings != nil && self.settings.Ingest != nil {

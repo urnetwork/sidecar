@@ -1821,12 +1821,13 @@ func (x *MailBurner) GetEnds() uint64 {
 
 type MailBurned struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	//   device's identity key, in POST /mail/burned (15.9): what api publishes a null
-	//   MX at. It holds no site, name, category or time, and api keeps none of it but
-	//   the records
+	//   identity key, in POST /mail/burned (15.9): what api publishes a null MX at, or
+	//   takes one back from. It holds no site, name, category or time, and api keeps of
+	//   it the records, and which device burned which label and when
 	NetworkId     []byte   `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
-	SidecarId     []byte   `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // the signer
-	Labels        []string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty"`                        // word-number labels, sorted, none twice
+	SidecarId     []byte   `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`  // the signer
+	Labels        []string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty"`                         // word-number labels, sorted, none twice
+	TakenBack     bool     `protobuf:"varint,4,opt,name=taken_back,json=takenBack,proto3" json:"taken_back,omitempty"` // the labels are not burned: DNS takes mail at them again
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1880,6 +1881,13 @@ func (x *MailBurned) GetLabels() []string {
 		return x.Labels
 	}
 	return nil
+}
+
+func (x *MailBurned) GetTakenBack() bool {
+	if x != nil {
+		return x.TakenBack
+	}
+	return false
 }
 
 type IndexEntry struct {
@@ -2513,7 +2521,8 @@ type VaultEntry struct {
 	Created         uint64                 `protobuf:"varint,11,opt,name=created,proto3" json:"created,omitempty"` // ms since the epoch
 	Updated         uint64                 `protobuf:"varint,12,opt,name=updated,proto3" json:"updated,omitempty"` // ms since the epoch
 	State           VaultEntryState        `protobuf:"varint,13,opt,name=state,proto3,enum=urnetwork.sidecar.VaultEntryState" json:"state,omitempty"`
-	Passkey         *VaultPasskey          `protobuf:"bytes,14,opt,name=passkey,proto3" json:"passkey,omitempty"` // the site's one passkey (15.8), the vault's own: a Put never sets it
+	Passkey         *VaultPasskey          `protobuf:"bytes,14,opt,name=passkey,proto3" json:"passkey,omitempty"`  // the site's one passkey (15.8), the vault's own: a Put never sets it
+	Trashed         uint64                 `protobuf:"varint,15,opt,name=trashed,proto3" json:"trashed,omitempty"` // ms since the epoch the login went to Trash (15.9's end of a login), 0 while it stands: a Put never sets it
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2644,6 +2653,13 @@ func (x *VaultEntry) GetPasskey() *VaultPasskey {
 		return x.Passkey
 	}
 	return nil
+}
+
+func (x *VaultEntry) GetTrashed() uint64 {
+	if x != nil {
+		return x.Trashed
+	}
+	return 0
 }
 
 type VaultPasskey struct {
@@ -3878,14 +3894,16 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\tsuccessor\x18\b \x01(\tR\tsuccessor\x12\x18\n" +
 	"\arotated\x18\t \x01(\x04R\arotated\x12\x12\n" +
 	"\x04ends\x18\n" +
-	" \x01(\x04R\x04ends\"b\n" +
+	" \x01(\x04R\x04ends\"\x81\x01\n" +
 	"\n" +
 	"MailBurned\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12\x16\n" +
-	"\x06labels\x18\x03 \x03(\tR\x06labels\"\xff\x04\n" +
+	"\x06labels\x18\x03 \x03(\tR\x06labels\x12\x1d\n" +
+	"\n" +
+	"taken_back\x18\x04 \x01(\bR\ttakenBack\"\xff\x04\n" +
 	"\n" +
 	"IndexEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x18\n" +
@@ -3945,7 +3963,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\fMailGroupRef\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\fR\tmessageId\"\xf8\x03\n" +
+	"message_id\x18\x02 \x01(\fR\tmessageId\"\x92\x04\n" +
 	"\n" +
 	"VaultEntry\x12\x19\n" +
 	"\bentry_id\x18\x01 \x01(\fR\aentryId\x12\x18\n" +
@@ -3962,7 +3980,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\acreated\x18\v \x01(\x04R\acreated\x12\x18\n" +
 	"\aupdated\x18\f \x01(\x04R\aupdated\x128\n" +
 	"\x05state\x18\r \x01(\x0e2\".urnetwork.sidecar.VaultEntryStateR\x05state\x129\n" +
-	"\apasskey\x18\x0e \x01(\v2\x1f.urnetwork.sidecar.VaultPasskeyR\apasskey\"\xc1\x01\n" +
+	"\apasskey\x18\x0e \x01(\v2\x1f.urnetwork.sidecar.VaultPasskeyR\apasskey\x12\x18\n" +
+	"\atrashed\x18\x0f \x01(\x04R\atrashed\"\xc1\x01\n" +
 	"\fVaultPasskey\x12#\n" +
 	"\rcredential_id\x18\x01 \x01(\fR\fcredentialId\x12\x13\n" +
 	"\x05rp_id\x18\x02 \x01(\tR\x04rpId\x12\x1f\n" +

@@ -79,7 +79,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"member.review.devices", "member.review.devices.list", "member.review.devices.preview",
 		"member.review.network_disclosures", "member.review.pending", "member.review.personal_disclosures",
 		"members.join.state",
-		"models.egresses", "models.list", "models.settings", "network.unsaved_work", "network.waiting", "plan.ls", "program.finishes", "program.items",
+		"models.egresses", "models.list", "models.settings", "models.tiers.page", "network.unsaved_work", "network.waiting", "plan.ls", "program.finishes", "program.items",
 		"program.list", "program.show", "program.status", "program.template.checks", "program.template.finding",
 		"program.template.preview", "program.template.report", "record.cost", "record.disclose.plan",
 		"record.erase.plan", "record.log.status", "record.model.show", "record.retention.plan",
@@ -124,7 +124,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"provider_key.usage", "settings.review", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan",
 		"team.rights.plan", "team.roles.on.plan", "team.roles.plan", "tls.publish",
 		// plans of the person's own acts
-		"calendar.link.check", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
+		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
 		"enclave.launch_plan", "mail.indexer_plan",
 	},
 	daemonNeedsNoYesProof: {

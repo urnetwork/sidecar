@@ -99,6 +99,12 @@ func urEnclaveSummaryLines(card *sidecar.EnclaveSummary) []string {
 	if card.Badge != "" {
 		protection = value(card.Badge)
 	}
+	if tier := urModelTierWords(card.Tier); tier != "" {
+		protection += ", " + tier
+		if card.TierOff {
+			protection += " (this tier is off, so it gets no new work)"
+		}
+	}
 	price := "unavailable"
 	if card.HourNanoUsd > 0 {
 		price = sidecar.EnclavePriceText(uint64(card.HourNanoUsd)) + " an hour"
