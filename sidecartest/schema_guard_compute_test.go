@@ -43,6 +43,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 	"compute-4": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpe_}"}, {Kind: MetadataFamilyTable, Name: "compute_enclave"},
 		{Kind: MetadataFamilyTable, Name: "compute_enclave_event"},
+		// a network's one MCP enclave, and how many there ever were (DESIGN-MCP.md §51.6, §51.27)
+		{Kind: MetadataFamilyTable, Name: "compute_mcp_enclave"}, {Kind: MetadataFamilyTable, Name: "compute_mcp_enclave_count"},
 		// credit set aside, an enclave's month and a network's storage retention (DESIGN-SECOND-PASS.md §48.17, §48.19)
 		{Kind: MetadataFamilyTable, Name: "compute_reserve"},
 	},
