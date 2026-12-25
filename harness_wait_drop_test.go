@@ -121,6 +121,9 @@ func newHarnessDropWorld(t *testing.T) *harnessDropWorld {
 	if err := self.agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	if !self.laptop.harness.threadLog().waits(self.agent.id) {
+		t.Fatal("no approval stands in the thread of an action that waits")
+	}
 	versions, err := self.laptop.harness.threads.store.List(t.Context())
 	if err != nil || len(versions) != 1 || versions[0].Thread.What != ThreadWhatParkedCall || !versions[0].Thread.State.Counted() {
 		t.Fatalf("the waiting action's thread is %+v, %v", versions, err)
@@ -135,6 +138,8 @@ func (self *harnessDropWorld) start() {
 	self.t.Helper()
 	self.laptop = newHarnessTestWorld(self.t, nil, self.tools, &HarnessArgs{Gate: self.approval.gate,
 		Approvals: &harnessGateApprovals{gate: self.approval.gate}, Threads: newThreadStoreOn(self.vault, nil, self.clock)})
+	// kept from its first use on
+	self.laptop.harness.threadLog()
 }
 
 // The person drops the action on the phone.
@@ -248,9 +253,8 @@ func TestHarnessDropElsewhereOfAnActionThatStillWaits(t *testing.T) {
 				if got := world.approval.status(world.approvalId); got != ApprovalStatusCancelled {
 					t.Fatalf("the request is %s", got)
 				}
-				resolved := world.events.until(t, HarnessEventApprovalResolved)
-				if approvalId := ""; !resolved[len(resolved)-1].Decode("approvalId", &approvalId) || approvalId != world.approvalId.String() {
-					t.Fatalf("the approval resolved is %s", approvalId)
+				if world.laptop.harness.threadLog().waits(world.agent.id) {
+					t.Fatal("a thread opened after the Drop still shows an approval to answer")
 				}
 				// a Drop is no word to the agent: it doesn't go on, and asks no model
 				if world.agent.Running() || len(world.laptop.router.made()) != 2 {
