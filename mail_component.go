@@ -144,6 +144,8 @@ type mailComponentRun struct {
 	smtp             *mailComponentSmtp
 	// one pending look of the trash's goroutine (mail_component_trash.go)
 	trashWake chan struct{}
+	// one pending look of the rules' goroutine (mail_list_rule_run.go)
+	listRulesWake chan struct{}
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -417,6 +419,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
 	defer self.startTrash(run)()
 	defer self.watchMailBlocks(run)()
+	defer self.startListRules(run)()
 	// The push callback never touches storage and coalesces overlapping requests.
 	recordsWake := run.recordsWake
 	if self.settings.Profile.MayIndex() && run.env != nil && run.env.Subprotocol != nil {
@@ -459,6 +462,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			wait = self.settings.UnboundCheckInterval
 		} else {
 			run.wakeTrash()
+			run.wakeListRules()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
 			}

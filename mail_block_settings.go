@@ -48,6 +48,8 @@ type MailBlockSettings struct {
 	PostRetryIntervals []time.Duration
 	// Most sessions to try in search of a different provider on a retry.
 	ExitAttemptMaxCount int
+	// The rules that unsubscribe for the person (mail_list_rule.go). Nil uses their defaults.
+	Rule *MailListRuleSettings
 }
 
 // A fresh schedule per mailbox, including a private backoff slice.
@@ -74,7 +76,8 @@ func (self *MailBlockSettings) valid() bool {
 		self.SubjectMaxCount < 0 || self.ReferenceMaxCount <= 0 || self.DecisionMaxByteCount <= 0 || self.ListIdMaxByteCount <= 0 || self.SenderMaxCount <= 0 ||
 		self.TagMinCount <= 0 || self.TagMinCount&(self.TagMinCount-1) != 0 || self.TagMaxCount < self.TagMinCount || self.TagMaxCount&(self.TagMaxCount-1) != 0 ||
 		self.SenderMaxCount > self.TagMaxCount || self.FileMaxByteCount <= 0 || self.TagMaxCount > self.FileMaxByteCount/mailBlockTagSize || self.CountsMaxByteCount <= 0 ||
-		self.ClaimTimeout <= 0 || self.PostTimeout <= 0 || self.ReplyTimeout <= 0 || self.RetryInterval <= 0 || len(self.PostRetryIntervals) == 0 || self.ExitAttemptMaxCount <= 0 {
+		self.ClaimTimeout <= 0 || self.PostTimeout <= 0 || self.ReplyTimeout <= 0 || self.RetryInterval <= 0 || len(self.PostRetryIntervals) == 0 || self.ExitAttemptMaxCount <= 0 ||
+		self.Rule != nil && !self.Rule.valid() {
 		return false
 	}
 	for _, wait := range self.PostRetryIntervals {

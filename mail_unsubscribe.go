@@ -338,7 +338,12 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		status, err := post(ctx)
 		return mailUnsubscribeAnswer(status), err
 	}
-	action.Effect = &mailUnsubscribeEffect{entries: state.entries, post: post}
+	effect := &mailUnsubscribeEffect{entries: state.entries, post: post}
+	if job != nil && job.ruled() {
+		ruledJob := job
+		effect.rule = func(ctx context.Context) error { return self.listRuleCovers(ctx, ruledJob) }
+	}
+	action.Effect = effect
 	testHookBarrier("mail.unsubscribe.gate.before", "")
 	err = gate.Authorize(ctx, action, args.Decision)
 	testHookBarrier("mail.unsubscribe.gate.after", "")
@@ -688,9 +693,16 @@ func (self *MailClient) noteUnsubscribing() (ended func()) {
 type mailUnsubscribeEffect struct {
 	entries *fetchMemoryEffectEntries
 	post    func(ctx context.Context) (int, error)
+	// for a request that the person's rule decided on, whether the rule still covers it; nil for any other
+	rule func(ctx context.Context) error
 }
 
-var _ SidecarEffect = (*mailUnsubscribeEffect)(nil)
+var _ sidecarPersonRuleEffect = (*mailUnsubscribeEffect)(nil)
+
+// See sidecarPersonRuleEffect.
+func (self *mailUnsubscribeEffect) personRule() func(ctx context.Context) error {
+	return self.rule
+}
 
 // See SidecarEffect and the file header's effect row.
 func (self *mailUnsubscribeEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
