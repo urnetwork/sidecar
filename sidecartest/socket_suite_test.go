@@ -68,42 +68,9 @@ type socketSuiteSidecar struct {
 	token    string
 }
 
-// What a world runs, ended as its test's end would end it: the context first, then each part, the latest first. A test
-// that opens one world after another ends each itself, since a Net holds the process's test hooks; the others leave it to
-// their own end.
-type socketSuiteEnds struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	ends   []func()
-}
-
-func newSocketSuiteEnds(t *testing.T) *socketSuiteEnds {
-	ctx, cancel := context.WithCancel(t.Context())
-	self := &socketSuiteEnds{ctx: ctx, cancel: cancel}
-	t.Cleanup(self.end)
-	return self
-}
-
-// Has end called at the world's end, before what was added earlier.
-func (self *socketSuiteEnds) add(end func()) {
-	self.ends = append(self.ends, end)
-}
-
-// Ends the world, once: a second call finds nothing left.
-func (self *socketSuiteEnds) end() {
-	self.cancel()
-	for 0 < len(self.ends) {
-		last := len(self.ends) - 1
-		end := self.ends[last]
-		self.ends = self.ends[:last]
-		end()
-	}
-}
-
 // One sockets world: the Net, its admission world, the engine on the production gate, and the network's K_sock.
 type socketSuiteWorld struct {
 	t             *testing.T
-	ends          *socketSuiteEnds
 	ctx           context.Context
 	net           *sidecartest.Net
 	admission     *sidecartest.AdmissionNet
@@ -125,17 +92,16 @@ type socketSuiteWorld struct {
 // engine's settings.
 func newSocketSuiteWorld(t *testing.T, mutate func(settings *socketsservice.SocketsSettings)) *socketSuiteWorld {
 	t.Helper()
-	ends := newSocketSuiteEnds(t)
-	ctx := ends.ctx
+	ctx := t.Context()
 	net := sidecartest.NewNet(ctx, nil)
-	ends.add(net.Close)
+	t.Cleanup(net.Close)
 	tier, err := net.AdmissionTier()
 	if err != nil {
 		t.Fatal(err)
 	}
 	tier.AclCompile = sidecartest.AclAdmissionCompile
 	admission := sidecartest.NewAdmissionNet(t, tier)
-	ends.add(admission.Close)
+	t.Cleanup(admission.Close)
 	memberId, listenerDevice := admission.ConsentedMember("m")
 	dialerDevice := admission.Device("m second device", memberId)
 	admission.AdmitDevice(admission.Owner(), dialerDevice, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
@@ -164,7 +130,6 @@ func newSocketSuiteWorld(t *testing.T, mutate func(settings *socketsservice.Sock
 	}
 	world := &socketSuiteWorld{
 		t:             t,
-		ends:          ends,
 		ctx:           ctx,
 		net:           net,
 		admission:     admission,
@@ -200,7 +165,7 @@ func newSocketSuiteWorld(t *testing.T, mutate func(settings *socketsservice.Sock
 		t.Fatal(err)
 	}
 	world.engine = engine.(*socketsservice.SocketsService)
-	ends.add(world.gate.Close)
+	t.Cleanup(world.gate.Close)
 	world.client = net.EngineClient(socketSuiteEngine)
 	world.listener = world.sidecarOf(listenerDevice)
 	world.dialer = world.sidecarOf(dialerDevice)

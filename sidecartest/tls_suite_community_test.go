@@ -69,7 +69,7 @@ func newTlsCommunityWorld(t *testing.T) *tlsCommunityWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.ends.add(hooks.Close)
+	t.Cleanup(hooks.Close)
 	hooks.SetLiveNames(world.store)
 	world.hooks = hooks
 	if err := world.engine.RegisterNamespace(sidecar.SocketNamespaceTls, hooks); err != nil {
