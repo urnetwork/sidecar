@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1303 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1304 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1332,6 +1332,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1301"></a>1301 | 2026-12-25 | What happens with the owner’s new design of 2026-12-24? | All of it is built: the privacy tiers, Go apps’ new bridge, ur.io’s new pages and five features of the apps, tested in one batch. | §2, §3, §12, §15, §22, §23 |
 | <a id="od-1302"></a>1302 | 2026-12-25 | How are the questions settled that the design of 1301 left to the build? | All thirteen on their recommended answers, as the owner’s note allows. Taken by the lead. | §23 |
 | <a id="od-1303"></a>1303 | 2026-12-25 | Which parts of the new design hold the first release? | The privacy tiers, the privacy page’s heading and Go apps’ new bridge. The products page’s screens and the five features don’t. Taken by the lead. | §23 |
+| <a id="od-1304"></a>1304 | 2026-12-25 | May the desktop app on Windows and Linux ask for a sign-in once after each start? | “Yes, once per start (Recommended)”: the sign-in is held in memory, and an account page asks for it. On the Mac the sealed file keeps it. | §18 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -1738,7 +1739,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM ([owner decision 4
 | api's tokens and `rev/` objects (§7.8) | RSA-3072 and ML-DSA-65, both of which must verify (D-TEAM-43) | never; DPoP's proof, by the ClientKey, guards only a stolen token; an ID token for an outside relying party is RS256 |
 | Visitor tokens (§13.7) | HS256 only, a compact JWT with HMAC-SHA256 under a fresh 32-byte secret for each endpoint generation (QD-1781, QD-2170). It expires within five minutes and by the end of both the session and the grant. | never |
 | Socket tickets (§9.6) | HMAC-SHA256 under the listener's lease key (D-SOCK-23) | the Ed25519 signature beside it, kept as evidence, which admits nothing |
-| Presence keys (§16.6) | P-256, or RSA of 2,048 to 4,096 bits where Windows Hello makes no other kind, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
+| Presence keys (§16.6) | P-256, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
 | Published names' certificates, the mail host's, DNSSEC (§12.6, §13.8, §15.5) | ECDSA P-384 | a visitor's or a sender's own session where its software has no ML-KEM, and whatever CA that software trusts |
 | DKIM (§14.6) | RSA-2048 | never |
 | Mail's zero-knowledge proofs (§14.5) | BN254 in the code; SHA-256 with AES-128 or ChaCha12 and no curve once [owner decision 1214](#od-1214)'s proof is built | that a proof is true, so abuse control alone; what it hides stays hidden ([owner decision 821](#od-821)'s answer 8). Never, with the new proof |
@@ -5495,7 +5496,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 | sdk host | The device's token mints the child (`admin_refused: true`); the host's `TokenSource` refreshes it (§18.7), with the core's DPoP signer installed (`Api.SetDpopSigner`) | child |
 
 - **Enrollment.** The daemon generates the ClientKey seed, identity signing seed, ReaderKey and `sidecar_id`, calls `POST /network/enroll` (§7) or `/network/auth-client`, declaring no provider egress unless `ur proxy` or a public exit is set (§20.8), then `POST /sidecar/bind`, and persists the keychain only if the reply confirms `admin_refused`. The bind answers the generation alone, and enrollment, child enrollment and pairing keep the token they bound with: a service reads a sidecar from its service token's `ur_sidecar_id` (§7.8), sockets included, so the client token carries no `sidecar_id` claim, and the re-mint that [owner decision 286](#od-286) had the sidecar adopt, with the sdk host's `SidecarTokenSourceRemint`, is gone ([owner decision 588](#od-588)). An `--ephemeral` keychain stays in memory, but a cloud VM's sidecar, enrolled by `--token-file`, keeps its keychain in a mode 0600 file, since a paused VM loses its processes, so a restored VM rejoins until its client is reaped (§7.7, 30-36 min; §16.9); reaping revokes it (§7.10).
-- **Readable credentials (D-TRUST-3; [owner decision 283](#od-283)).** `ur` refuses to enroll, and an enrolled daemon alarms at each start and at each `SyncRefetchInterval` (the `credential_store` event, 5.4), while a store on its host holds a readable network `by_jwt`, whatever §7.4's stage. The check is by state, with no signal: no reply field, config key or other spoofable input turns it off, a host the app and extension releases cleaned passes by itself, and a later `ur` release drops the check once the fleet has moved. It reports a store only if this user can read it and it holds a token, and never copies, logs or sends a value. App stores: under `%LOCALAPPDATA%\URnetwork`, `$XDG_STATE_HOME/urnetwork`, `~/Documents` and the Documents of the macOS containers `network.ur` and `com.bringyour.urnetwork`, any `.by/.auth_state` whose JSON `by_jwt` is non-empty (sdk/local_state_auth.go:31-35), or a non-empty legacy `.by/.by_jwt`. Extension stores (extension/src/background/index.ts:134): a Chrome, Chromium, Edge or Brave profile's `Extensions/*/*/manifest.json` naming URnetwork, or a Firefox profile's `extensions.json` naming `urnetwork@bringyour.com`, at a version below D-SDK-11's first non-persisting release, which stays unset, so every version counts, until that release ships. No extension's storage is opened, and no LevelDB or IndexedDB is parsed.
+- **Readable credentials (D-TRUST-3; [owner decision 283](#od-283)).** `ur` refuses to enroll, and an enrolled daemon alarms at each start and at each `SyncRefetchInterval` (the `credential_store` event, 5.4), while a store on its host holds a readable network `by_jwt`, whatever §7.4's stage. The check is by state, with no signal: no reply field, config key or other spoofable input turns it off, a host the app and extension releases cleaned passes by itself, and a later `ur` release drops the check once the fleet has moved. It reports a store only if this user can read it and it holds a token, and never copies, logs or sends a value. App stores: under `%LOCALAPPDATA%\URnetwork`, `$XDG_DATA_HOME/urnetwork`, the Flatpak's own data folder, `$XDG_STATE_HOME/urnetwork`, `~/Documents` and the Documents of the macOS containers `network.ur` and `com.bringyour.urnetwork`, and in each network space's folder below them (`network_spaces/<host>/<environment>`), any `.by/.auth_state` whose JSON `by_jwt` is non-empty (sdk/local_state_auth.go:31-35), or a non-empty legacy `.by/.by_jwt`. Extension stores (extension/src/background/index.ts:134): a Chrome, Chromium, Edge or Brave profile's `Extensions/*/*/manifest.json` naming URnetwork, or a Firefox profile's `extensions.json` naming `urnetwork@bringyour.com`, at a version below D-SDK-11's first non-persisting release, which stays unset, so every version counts, until that release ships. The extension's versions are dates, so the number is known only then. While a browser keeps an older version's folder beside the new one, the older counts. The refusal, `ur status` and `ur doctor` say which app or browser it is and what to update, with no path. No extension's storage is opened, and no LevelDB or IndexedDB is parsed.
 - **Recovery setup.** `ur login`, once its device is admitted or has signed Genesis and base 1 and its member has no current binding, offers recovery setup on `/dev/tty` (5.9's recovery code). Once the computer's own unlock guards that step (§16.6; [owner decision 1151](#od-1151); not built, 2026-12-23), a computer without an unlock makes no code: the login goes through, and a sentence says what to do. `ur login --recover` is a code-only recovered device's command, reading the 12 words only from `/dev/tty`, as the pass is, never argv, env or stdin. `ur keychain open-vault`, read the same way, is for a device of M's that is let in and was given no key of M's vault: M's code in effect opens the vault there at once, whether or not another device holds the key ([owner decision 1180](#od-1180)). The recovery window doesn't apply, since it is there to let M's devices stop a stranger who has only the words, and one of them let this device in, so that any holder would give it the key. It takes M's own confirmation (`recovery.open_vault` over control mode, refused below an agent's program), a device whose row is M's and consented (§8.5; one that only an admin let in is refused until a device of M's approves it), and the binding in effect at the newest state, which it reads first; it opens the copy of the vault's key alone (§10.8), holds it to the generation's commitment before it keeps it, files nothing, and changes no device, binding or generation. `ur login --replace` and `ur connect --token <key> --replace` run on a restored state directory whose machine-id hash differs: they keep the `sidecar_id` and identity key, bind generation n+1 on the new client and remove the old client (5.9's backup).
 - **Admission (owner decisions [3](#od-3), [5](#od-5), [6](#od-6), [110](#od-110), [112](#od-112)-[114](#od-114), [126](#od-126)-[128](#od-128), [144](#od-144), [149](#od-149)).** Until a config-repo `SidecarAdmit` (§7.9) names it, a sidecar gets no peer, MLS group, wrap or grant. The rules:
 
@@ -6621,15 +6622,15 @@ A woken device resyncs with its holder, never with api, and api's resets and `ve
 message Signed {
   bytes body = 1; bytes signer_id = 2; bytes key_id = 3; bytes signature = 4;
   WebAuthnEvidence webauthn = 5;   // a presence key's evidence: for Signed's own signature
-                                   //   by a WebAuthn key, or, key_id set, §7.9's
+                                   //   by a webauthn-es256 key, or, key_id set, §7.9's
                                    //   presence countersignature beside an identity key's
   uint32 type = 6;                 // SignedType (§6.11)
   bytes public_key = 7;            // the signing key (below), where a verifier may hold only its hash
 }  // signed bytes: "urnetwork-sidecar-v1/" || purpose || 0x00 || u32be(type) || body
 message WebAuthnEvidence {
-  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 and webauthn-rs256 keys only
+  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 keys only
   bytes key_id = 3;              // countersignature: the presence key's KeyRegister key_id
-  bytes signature = 4;           // countersignature: its signature, as the key's profile has it (§16.6)
+  bytes signature = 4;           // countersignature: its DER ECDSA P-256 signature (§16.6)
   uint32 act_size = 5;           // m, the act's statements: 1 to 65,535
   uint32 act_index = 6;          // this statement's leaf, 0 to m - 1
   repeated bytes act_path = 7;   // its RFC 9162 §2.1.3 inclusion path, at most 16 hashes
@@ -7390,9 +7391,9 @@ RecoveryBind{member_id, xwing_public_key, signing_public_key,          the membe
              reason: routine | lost | compromise} succeeds it          prev_sha256 and the signing key's hash
                                                                        show, the rest sealed as rule bodies
                                                                        are (§17.8)
-KeyRegister{member_id, key_id, alg (webauthn-es256 | webauthn-rs256    the member's consented, approval-capable
-            | ecdsa-p256-sha256 | an ssh key's), public_key,            device after a device or presence
-            attestation, purpose (presence | sshsig), not_after}        decision, never harness (a first
+KeyRegister{member_id, key_id, alg (webauthn-es256 | ecdsa-p256-sha256 the member's consented, approval-capable
+            | an ssh key's), public_key, attestation,                   device after a device or presence
+            purpose (presence | sshsig), not_after}                     decision, never harness (a first
   | KeyRevoke{key_id}                                                    presence key: after a /dev/tty-
                                                                          confirmed command or in ur login),
                                                                          carrying the new key's own presence
@@ -7727,7 +7728,6 @@ enum KeyAlg {
   KEY_ALG_UNSPECIFIED = 0; KEY_ALG_WEBAUTHN_ES256 = 1; KEY_ALG_ECDSA_P256_SHA256 = 2; KEY_ALG_SSH_ED25519 = 3;
   KEY_ALG_SSH_RSA = 4; KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // RSA of 3,072 bits or more; OpenSSH's composite
                                        //   (owner decision 821): sshsig evidence alone
-  KEY_ALG_WEBAUTHN_RS256 = 6;          // webauthn-rs256 (§16.6): a presence key, public_key its RSA modulus
 }
 enum KeyPurpose { KEY_PURPOSE_UNSPECIFIED = 0; KEY_PURPOSE_PRESENCE = 1; KEY_PURPOSE_SSHSIG = 2;
   KEY_PURPOSE_SSH = 3;                 // own SSH key under enclaves (DESIGN-COMPUTE §§11.7, 12.5, QD-1243)
@@ -7961,7 +7961,7 @@ presence    (owner decisions 185, 187; D-TEAM-32) a statement listed in covers, 
             MTH(d_0..d_{m-1}), and the key signs, by its §16.6 profile with UV, the countersigned bytes
             "urnetwork-sidecar-v1/presence-act" || 0x00 || signer_id || u32be(m) || root, "presence-act"
             being no §6.11 purpose; each statement carries key_id, signature (with authenticator_data and
-            client_data_json for a WebAuthn key), m, its index and its inclusion path, so it verifies
+            client_data_json for webauthn-es256), m, its index and its inclusion path, so it verifies
             alone, whichever of the act's statements land and in whatever order
   verify    from its own leaf through its path to the root (RFC 9162 §2.1.3.2), then §16.6's countersign
             check over those bytes, UV set and signCount not compared, the statement's nonce and the replay
@@ -20703,17 +20703,6 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
                           wildcard; tests use fixture origins in testdata/
-webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
-                          webauthn-es256's rows hold, but for the key and its signature
-  key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
-                          to 4,096 bits, odd; the exponent is 65537 and is no part of the key, so one key has one
-                          form. The key's row fixes its kind: a key_id registers once, so a key of one kind never
-                          becomes another's, and what a key of one kind signed is refused under a row of any other
-  registration            no attestation, KeyRegister.attestation empty: one that carries any is labelled refused
-  per use                 the signature is RSASSA-PKCS1-v1_5 with SHA-256 over authenticatorData ||
-                          SHA-256(clientDataJSON), as WebAuthn has RS256; no other padding or hash is taken
-  asked for               second, after webauthn-es256, so a computer that makes both keeps the P-256 one (built,
-                          not tried on a real Windows yet, 2026-12-24)
 ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUserPresence: the iOS app, and
                           the macOS ur bundle through purego (D-CORE-12); the iOS app's key is also made
                           with kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, under one name for each
@@ -20724,8 +20713,8 @@ ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUser
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
 countersign               (§7.9's presence row; owner decisions 185, 187) a key's per-use check over an act's
-                          countersigned bytes in place of §6.9's signed bytes, a WebAuthn key's challenge being
-                          base64url(SHA-256(those bytes)), with UV: a WebAuthn key with UV set, and
+                          countersigned bytes in place of §6.9's signed bytes, the webauthn-es256 challenge being
+                          base64url(SHA-256(those bytes)), with UV: webauthn-es256 with UV set, and
                           ecdsa-p256-sha256 only from a key created with kSecAccessControlUserPresence, used
                           through a fresh LAContext with no reuse duration, so each act asks for biometry or the
                           passcode; signCount is not compared, each statement carrying its own nonce (§7.9's
@@ -25718,7 +25707,7 @@ host     in D's network, the device's hosted address, maps and served prefixes r
 | State, secrets | `StateDir` or IndexedDB; the app's `SidecarKeyStore` | `Store()`, re-sealing tokens on refresh; `KeyStore()` |
 | Conditions, foreground, background windows | the app's `SetConditions` and `SetForeground` on each change, `SetForeground` at start too, a page Worker's frame reporting tab visibility, and the app's OS window calling `RunBackgroundSync` (below); daemon hosts report no foreground, and an unreported state counts as background | the search engine's sync windows and the foreground row below (D-SDK-23) |
 
-**Network credential (I-6; [owner decision 45](#od-45)).** Same-user agents read `.auth_state` and the extension's `chrome.storage.local` (18.3), so two releases precede §7.4's stage 2 (M3): the desktop app's stops persisting `by_jwt` once the device client exists, re-authenticates for admin actions, seals `.auth_state` in an app-only OS keystore where one exists, and mints device clients `admin_refused`; the extension's stops persisting `by_jwt` in `chrome.storage.local` at each of 18.3's four writes, re-authenticating where it needs one.
+**Network credential (I-6; [owner decision 45](#od-45)).** Same-user agents read `.auth_state` and the extension's `chrome.storage.local` (18.3), so two releases precede §7.4's stage 2 (M3): the desktop app's keeps no network credential that another program can read, and mints device clients `admin_refused` ([owner decision 1304](#od-1304)). On the Mac, whose keychain has a store only the app reads, it seals `.auth_state` under a key there (`NewNetworkSpaceManagerWithLocalStateSealer`), and the sign-in stays in the file. On Windows and Linux, which have no such store, the sign-in is held in memory (`SessionOnlyNetworkCredential`): once the device client exists the file holds no `by_jwt`, and after each start of the app the first account page a person opens asks for a sign-in, which `NetworkSpace.KeepAccountSignIn` keeps until the app ends without signing the device out. The VPN and a set-up Bot or Burner go on without it, and there is no switch to stay signed in. A sign-in an earlier app left in the file, or in a folder no space uses any more, ends at the new app's start; one in use only once the server says that the account has a sign-in method, since a legacy guest's person could never sign in again. The extension's stops persisting `by_jwt` in `chrome.storage.local` at each of 18.3's four writes, re-authenticating where it needs one.
 
 **Search windows (D-SDK-23, D-SDK-27).**
 
@@ -26257,7 +26246,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* [owner decision 88](#od-88); §2.8 ext-8.
 
-**D-SDK-11 (proposed).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3). *Why:* I-6; [owner decision 45](#od-45); same-user agents read both stores.
+**D-SDK-11 (proposed; [[owner decision 1304](#od-1304)](#od-1304)).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3): they keep no network credential that another program can read. *Why:* I-6; [owner decision 45](#od-45); same-user agents read both stores.
 
 **D-SDK-12 (proposed).** ur.io's hosted DeviceLocal runs no sidecar or bridge, and 18.3's hosted check marks it for §8.10's gate. *Why:* I-10.
 
@@ -33903,7 +33892,7 @@ Every D- item, in section order: 613 items, 17 of them withdrawn and 26 decided 
 | D-SDK-8 | Adopt 18.10's size gates, set by 18.3's iOS headroom and 18.10's wasm sizes. | [§18](#1812-decisions-proposed) |
 | D-SDK-9 | Apps decide approvals, admissions, alarms and vetoes through `SidecarApprovals`; control mode signs only confirmed `device` evidence for others. | [§18](#1812-decisions-proposed) |
 | D-SDK-10 | Wake pushes carry only a topic class and version, from M8 ([owner decision 88](#od-88)). | [§18](#1812-decisions-proposed) |
-| D-SDK-11 | Desktop sdk hosts adopt 18.7's credential rules before §7.4's stage 2 (I-6; [owner decision 45](#od-45)). | [§18](#1812-decisions-proposed) |
+| D-SDK-11 | Desktop sdk hosts adopt 18.7's credential rules before §7.4's stage 2 (I-6; [owner decision 45](#od-45)). *(proposed; [[owner decision 1304](#od-1304)](#od-1304)* | [§18](#1812-decisions-proposed) |
 | D-SDK-12 | ur.io's hosted DeviceLocal runs no sidecar or bridge, and 18.3's hosted check marks it for §8.10's gate. | [§18](#1812-decisions-proposed) |
 | D-SDK-13 | The forwarding role compiles its rules, applies denials at once, opens only on compiled states, and signs its delegations. | [§18](#1812-decisions-proposed) |
 | D-SDK-14 | Transport rejections are generation-bound and map to Unenrolled with a reason; only a verified `SidecarRevoke` maps to Revoked. | [§18](#1812-decisions-proposed) |
