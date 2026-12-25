@@ -269,12 +269,12 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if logSettings.Log == nil {
 		logSettings.Log = self.log
 	}
-	// the keys the rows name by hash (§6.9's keys row): the forwarder's, kept across its compiles (signingKeys), api
-	// asked again this compile for any it did not answer before
+	// the keys the rows name by hash (§6.9's keys row), kept across its compiles (logSigningKeys), api asked again this
+	// compile for any it did not answer the forwarder's own store before
 	if logSettings.SigningKeys == nil {
-		logSettings.SigningKeys = self.signingKeys
 		self.keyFetcher.forget()
 	}
+	logSettings.SigningKeys = self.logSigningKeys()
 	// the head's rows are taken, never checked against a fold (4.2.1): no ReadHead
 	logSettings.BridgeBodyJudge = &BridgeBodyJudge{RepoKeyAt: repoKeyAt, Settings: self.settings.Ledger}
 	rowsSource := ConfigRowsOnlySource(func(networkId Id, rowsSha256 []byte) ([]byte, error) {
@@ -955,13 +955,22 @@ func (self *Forwarder) keepBindingWaits(wants []forwarderBindingWant, unanswered
 	}
 }
 
+// The store a compile's log keeps the keys its entries carry in, and finds them in by hash: the one the ConfigLog
+// settings name, else the forwarder's own. Between compiles a key is found there too (bindingWant).
+func (self *Forwarder) logSigningKeys() *SigningKeyStore {
+	if self.settings.ConfigLog != nil && self.settings.ConfigLog.SigningKeys != nil {
+		return self.settings.ConfigLog.SigningKeys
+	}
+	return self.signingKeys
+}
+
 // What a read of sidecarId's binding is verified under, off a compile: the identity key the last compile waited for it
 // with, else the held binding's, which a judged state admitted. False for a sidecar the last compile neither held a
 // binding of nor waited for. On run's goroutine.
 func (self *Forwarder) bindingWant(sidecarId Id) (forwarderBindingWant, bool) {
 	index := slices.IndexFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return wait.sidecarId == sidecarId })
 	if index != -1 {
-		identityKey, err := self.signingKeys.Lookup(self.ctx, self.bindingWaits[index].identityKeyHash)
+		identityKey, err := self.logSigningKeys().Lookup(self.ctx, self.bindingWaits[index].identityKeyHash)
 		if err != nil {
 			self.log.Warningf("[forward]%s the identity key of %s did not read: %v", self.args.NetworkId, sidecarId, err)
 			return forwarderBindingWant{}, false
