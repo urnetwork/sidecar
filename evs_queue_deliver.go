@@ -104,7 +104,7 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 			client.log.Infof("[evs]the write queue's round: %v", err)
 		}
 		var retry <-chan time.Time
-		if err != nil || 0 < queue.waitingCount.Load() {
+		if err != nil || 0 < queue.waitingCount.Load()-queue.keptCount.Load() {
 			retry = client.clock.After(client.settings.QueueRetryInterval)
 		}
 		select {

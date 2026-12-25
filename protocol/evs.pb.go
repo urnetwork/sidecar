@@ -1353,6 +1353,8 @@ const (
 	EvsReadObjectKind_EVS_READ_OBJECT_LOG_PAGE         EvsReadObjectKind = 4
 	EvsReadObjectKind_EVS_READ_OBJECT_BATCH_RECORD     EvsReadObjectKind = 5 // a push, part or seal record
 	EvsReadObjectKind_EVS_READ_OBJECT_RESEED           EvsReadObjectKind = 6 // the ref's Signed EvsReseed from reseed/<repo>/<ref>, after the head of a
+	// read whose pin is above it (11.13; QD-725)
+	EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED EvsReadObjectKind = 7 // the repo's EvsImported from reseed-import/<repo>/_, its id the repo's
 )
 
 // Enum value maps for EvsReadObjectKind.
@@ -1365,6 +1367,7 @@ var (
 		4: "EVS_READ_OBJECT_LOG_PAGE",
 		5: "EVS_READ_OBJECT_BATCH_RECORD",
 		6: "EVS_READ_OBJECT_RESEED",
+		7: "EVS_READ_OBJECT_IMPORTED",
 	}
 	EvsReadObjectKind_value = map[string]int32{
 		"EVS_READ_OBJECT_KIND_UNSPECIFIED": 0,
@@ -1374,6 +1377,7 @@ var (
 		"EVS_READ_OBJECT_LOG_PAGE":         4,
 		"EVS_READ_OBJECT_BATCH_RECORD":     5,
 		"EVS_READ_OBJECT_RESEED":           6,
+		"EVS_READ_OBJECT_IMPORTED":         7,
 	}
 )
 
@@ -2805,7 +2809,8 @@ type EvsReseed struct {
 	RefId         []byte                 `protobuf:"bytes,2,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
 	Version       uint64                 `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
 	Chain         []byte                 `protobuf:"bytes,4,opt,name=chain,proto3" json:"chain,omitempty"`                             // the re-seeded head: v and C_v
-	IncidentId    []byte                 `protobuf:"bytes,5,opt,name=incident_id,json=incidentId,proto3" json:"incident_id,omitempty"` // the recovery's identity (§19.10)
+	IncidentId    []byte                 `protobuf:"bytes,5,opt,name=incident_id,json=incidentId,proto3" json:"incident_id,omitempty"` // the recovery's identity (§19.10); an import's, its migration's id
+	Import        *EvsReseedImport       `protobuf:"bytes,6,opt,name=import,proto3" json:"import,omitempty"`                           // an import's alone (11.13.1's older row), over the whole repo: ref_id, version
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2875,6 +2880,91 @@ func (x *EvsReseed) GetIncidentId() []byte {
 	return nil
 }
 
+func (x *EvsReseed) GetImport() *EvsReseedImport {
+	if x != nil {
+		return x.Import
+	}
+	return nil
+}
+
+type EvsReseedImport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// by the import's driver, a repo admin there: a reader whose pin lies past it
+	// takes the older history as a loss, once (11.13.1's older row)
+	SourceGenesisSha256 []byte          `protobuf:"bytes,1,opt,name=source_genesis_sha256,json=sourceGenesisSha256,proto3" json:"source_genesis_sha256,omitempty"` // SHA-256 of the Signed Genesis of the store the export was taken from
+	ExportTimeMs        int64           `protobuf:"varint,2,opt,name=export_time_ms,json=exportTimeMs,proto3" json:"export_time_ms,omitempty"`                     // when the export read every ref's head
+	RefCount            uint64          `protobuf:"varint,3,opt,name=ref_count,json=refCount,proto3" json:"ref_count,omitempty"`                                   // the refs the export held a version of
+	RefsSha256          []byte          `protobuf:"bytes,4,opt,name=refs_sha256,json=refsSha256,proto3" json:"refs_sha256,omitempty"`                              // SHA-256 over EvsImported.refs
+	Auth                *bridge.AuthPin `protobuf:"bytes,5,opt,name=auth,proto3" json:"auth,omitempty"`                                                            // the destination log pin at which the driver signs as a repo admin
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *EvsReseedImport) Reset() {
+	*x = EvsReseedImport{}
+	mi := &file_protocol_evs_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EvsReseedImport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EvsReseedImport) ProtoMessage() {}
+
+func (x *EvsReseedImport) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_evs_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EvsReseedImport.ProtoReflect.Descriptor instead.
+func (*EvsReseedImport) Descriptor() ([]byte, []int) {
+	return file_protocol_evs_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *EvsReseedImport) GetSourceGenesisSha256() []byte {
+	if x != nil {
+		return x.SourceGenesisSha256
+	}
+	return nil
+}
+
+func (x *EvsReseedImport) GetExportTimeMs() int64 {
+	if x != nil {
+		return x.ExportTimeMs
+	}
+	return 0
+}
+
+func (x *EvsReseedImport) GetRefCount() uint64 {
+	if x != nil {
+		return x.RefCount
+	}
+	return 0
+}
+
+func (x *EvsReseedImport) GetRefsSha256() []byte {
+	if x != nil {
+		return x.RefsSha256
+	}
+	return nil
+}
+
+func (x *EvsReseedImport) GetAuth() *bridge.AuthPin {
+	if x != nil {
+		return x.Auth
+	}
+	return nil
+}
+
 type EvsMoved struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// (§8.8): a merged repo's boundary (11.13.1; owner decision 816)
@@ -2891,7 +2981,7 @@ type EvsMoved struct {
 
 func (x *EvsMoved) Reset() {
 	*x = EvsMoved{}
-	mi := &file_protocol_evs_proto_msgTypes[13]
+	mi := &file_protocol_evs_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2903,7 +2993,7 @@ func (x *EvsMoved) String() string {
 func (*EvsMoved) ProtoMessage() {}
 
 func (x *EvsMoved) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[13]
+	mi := &file_protocol_evs_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2916,7 +3006,7 @@ func (x *EvsMoved) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsMoved.ProtoReflect.Descriptor instead.
 func (*EvsMoved) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{13}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *EvsMoved) GetRepoId() []byte {
@@ -2984,7 +3074,7 @@ type EvsDropHistory struct {
 
 func (x *EvsDropHistory) Reset() {
 	*x = EvsDropHistory{}
-	mi := &file_protocol_evs_proto_msgTypes[14]
+	mi := &file_protocol_evs_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2996,7 +3086,7 @@ func (x *EvsDropHistory) String() string {
 func (*EvsDropHistory) ProtoMessage() {}
 
 func (x *EvsDropHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[14]
+	mi := &file_protocol_evs_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3009,7 +3099,7 @@ func (x *EvsDropHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDropHistory.ProtoReflect.Descriptor instead.
 func (*EvsDropHistory) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{14}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *EvsDropHistory) GetDropId() []byte {
@@ -3077,7 +3167,7 @@ type EvsDropPath struct {
 
 func (x *EvsDropPath) Reset() {
 	*x = EvsDropPath{}
-	mi := &file_protocol_evs_proto_msgTypes[15]
+	mi := &file_protocol_evs_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3089,7 +3179,7 @@ func (x *EvsDropPath) String() string {
 func (*EvsDropPath) ProtoMessage() {}
 
 func (x *EvsDropPath) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[15]
+	mi := &file_protocol_evs_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3102,7 +3192,7 @@ func (x *EvsDropPath) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDropPath.ProtoReflect.Descriptor instead.
 func (*EvsDropPath) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{15}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *EvsDropPath) GetLineage() []*EvsSourcePath {
@@ -3163,7 +3253,7 @@ type EvsUploadReceipt struct {
 
 func (x *EvsUploadReceipt) Reset() {
 	*x = EvsUploadReceipt{}
-	mi := &file_protocol_evs_proto_msgTypes[16]
+	mi := &file_protocol_evs_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3175,7 +3265,7 @@ func (x *EvsUploadReceipt) String() string {
 func (*EvsUploadReceipt) ProtoMessage() {}
 
 func (x *EvsUploadReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[16]
+	mi := &file_protocol_evs_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3188,7 +3278,7 @@ func (x *EvsUploadReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsUploadReceipt.ProtoReflect.Descriptor instead.
 func (*EvsUploadReceipt) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{16}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EvsUploadReceipt) GetRepoId() []byte {
@@ -3260,7 +3350,7 @@ type EvsPlace struct {
 
 func (x *EvsPlace) Reset() {
 	*x = EvsPlace{}
-	mi := &file_protocol_evs_proto_msgTypes[17]
+	mi := &file_protocol_evs_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3272,7 +3362,7 @@ func (x *EvsPlace) String() string {
 func (*EvsPlace) ProtoMessage() {}
 
 func (x *EvsPlace) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[17]
+	mi := &file_protocol_evs_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3285,7 +3375,7 @@ func (x *EvsPlace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPlace.ProtoReflect.Descriptor instead.
 func (*EvsPlace) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{17}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *EvsPlace) GetMinute() uint32 {
@@ -3339,7 +3429,7 @@ type EvsPidxEntry struct {
 
 func (x *EvsPidxEntry) Reset() {
 	*x = EvsPidxEntry{}
-	mi := &file_protocol_evs_proto_msgTypes[18]
+	mi := &file_protocol_evs_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3351,7 +3441,7 @@ func (x *EvsPidxEntry) String() string {
 func (*EvsPidxEntry) ProtoMessage() {}
 
 func (x *EvsPidxEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[18]
+	mi := &file_protocol_evs_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3364,7 +3454,7 @@ func (x *EvsPidxEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPidxEntry.ProtoReflect.Descriptor instead.
 func (*EvsPidxEntry) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{18}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *EvsPidxEntry) GetContainerKind() EvsContainerKind {
@@ -3429,7 +3519,7 @@ type EvsPidxRecord struct {
 
 func (x *EvsPidxRecord) Reset() {
 	*x = EvsPidxRecord{}
-	mi := &file_protocol_evs_proto_msgTypes[19]
+	mi := &file_protocol_evs_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3441,7 +3531,7 @@ func (x *EvsPidxRecord) String() string {
 func (*EvsPidxRecord) ProtoMessage() {}
 
 func (x *EvsPidxRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[19]
+	mi := &file_protocol_evs_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3454,7 +3544,7 @@ func (x *EvsPidxRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPidxRecord.ProtoReflect.Descriptor instead.
 func (*EvsPidxRecord) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{19}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EvsPidxRecord) GetVersion() uint64 {
@@ -3503,7 +3593,7 @@ type EvsPidxLogPage struct {
 
 func (x *EvsPidxLogPage) Reset() {
 	*x = EvsPidxLogPage{}
-	mi := &file_protocol_evs_proto_msgTypes[20]
+	mi := &file_protocol_evs_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3515,7 +3605,7 @@ func (x *EvsPidxLogPage) String() string {
 func (*EvsPidxLogPage) ProtoMessage() {}
 
 func (x *EvsPidxLogPage) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[20]
+	mi := &file_protocol_evs_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3528,7 +3618,7 @@ func (x *EvsPidxLogPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPidxLogPage.ProtoReflect.Descriptor instead.
 func (*EvsPidxLogPage) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{20}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EvsPidxLogPage) GetPage() uint64 {
@@ -3588,7 +3678,7 @@ type EvsHead struct {
 
 func (x *EvsHead) Reset() {
 	*x = EvsHead{}
-	mi := &file_protocol_evs_proto_msgTypes[21]
+	mi := &file_protocol_evs_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3600,7 +3690,7 @@ func (x *EvsHead) String() string {
 func (*EvsHead) ProtoMessage() {}
 
 func (x *EvsHead) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[21]
+	mi := &file_protocol_evs_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3613,7 +3703,7 @@ func (x *EvsHead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsHead.ProtoReflect.Descriptor instead.
 func (*EvsHead) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{21}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *EvsHead) GetVersion() uint64 {
@@ -3808,7 +3898,7 @@ type EvsOverlay struct {
 
 func (x *EvsOverlay) Reset() {
 	*x = EvsOverlay{}
-	mi := &file_protocol_evs_proto_msgTypes[22]
+	mi := &file_protocol_evs_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3820,7 +3910,7 @@ func (x *EvsOverlay) String() string {
 func (*EvsOverlay) ProtoMessage() {}
 
 func (x *EvsOverlay) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[22]
+	mi := &file_protocol_evs_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3833,7 +3923,7 @@ func (x *EvsOverlay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsOverlay.ProtoReflect.Descriptor instead.
 func (*EvsOverlay) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{22}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *EvsOverlay) GetRefId() []byte {
@@ -3860,7 +3950,7 @@ type EvsSealLease struct {
 
 func (x *EvsSealLease) Reset() {
 	*x = EvsSealLease{}
-	mi := &file_protocol_evs_proto_msgTypes[23]
+	mi := &file_protocol_evs_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3872,7 +3962,7 @@ func (x *EvsSealLease) String() string {
 func (*EvsSealLease) ProtoMessage() {}
 
 func (x *EvsSealLease) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[23]
+	mi := &file_protocol_evs_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3885,7 +3975,7 @@ func (x *EvsSealLease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSealLease.ProtoReflect.Descriptor instead.
 func (*EvsSealLease) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{23}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *EvsSealLease) GetPushId() []byte {
@@ -3916,7 +4006,7 @@ type EvsPathEpoch struct {
 
 func (x *EvsPathEpoch) Reset() {
 	*x = EvsPathEpoch{}
-	mi := &file_protocol_evs_proto_msgTypes[24]
+	mi := &file_protocol_evs_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3928,7 +4018,7 @@ func (x *EvsPathEpoch) String() string {
 func (*EvsPathEpoch) ProtoMessage() {}
 
 func (x *EvsPathEpoch) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[24]
+	mi := &file_protocol_evs_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3941,7 +4031,7 @@ func (x *EvsPathEpoch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPathEpoch.ProtoReflect.Descriptor instead.
 func (*EvsPathEpoch) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{24}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *EvsPathEpoch) GetCurrent() uint64 {
@@ -3996,7 +4086,7 @@ type EvsEpochSource struct {
 
 func (x *EvsEpochSource) Reset() {
 	*x = EvsEpochSource{}
-	mi := &file_protocol_evs_proto_msgTypes[25]
+	mi := &file_protocol_evs_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4008,7 +4098,7 @@ func (x *EvsEpochSource) String() string {
 func (*EvsEpochSource) ProtoMessage() {}
 
 func (x *EvsEpochSource) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[25]
+	mi := &file_protocol_evs_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4021,7 +4111,7 @@ func (x *EvsEpochSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsEpochSource.ProtoReflect.Descriptor instead.
 func (*EvsEpochSource) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{25}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EvsEpochSource) GetEpoch() uint64 {
@@ -4049,7 +4139,7 @@ type EvsCollect struct {
 
 func (x *EvsCollect) Reset() {
 	*x = EvsCollect{}
-	mi := &file_protocol_evs_proto_msgTypes[26]
+	mi := &file_protocol_evs_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4061,7 +4151,7 @@ func (x *EvsCollect) String() string {
 func (*EvsCollect) ProtoMessage() {}
 
 func (x *EvsCollect) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[26]
+	mi := &file_protocol_evs_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4074,7 +4164,7 @@ func (x *EvsCollect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsCollect.ProtoReflect.Descriptor instead.
 func (*EvsCollect) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{26}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *EvsCollect) GetDone() uint64 {
@@ -4110,7 +4200,7 @@ type EvsHeadChanged struct {
 
 func (x *EvsHeadChanged) Reset() {
 	*x = EvsHeadChanged{}
-	mi := &file_protocol_evs_proto_msgTypes[27]
+	mi := &file_protocol_evs_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4122,7 +4212,7 @@ func (x *EvsHeadChanged) String() string {
 func (*EvsHeadChanged) ProtoMessage() {}
 
 func (x *EvsHeadChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[27]
+	mi := &file_protocol_evs_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4135,7 +4225,7 @@ func (x *EvsHeadChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsHeadChanged.ProtoReflect.Descriptor instead.
 func (*EvsHeadChanged) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{27}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *EvsHeadChanged) GetRefId() []byte {
@@ -4196,7 +4286,7 @@ type EvsRepoObject struct {
 
 func (x *EvsRepoObject) Reset() {
 	*x = EvsRepoObject{}
-	mi := &file_protocol_evs_proto_msgTypes[28]
+	mi := &file_protocol_evs_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4208,7 +4298,7 @@ func (x *EvsRepoObject) String() string {
 func (*EvsRepoObject) ProtoMessage() {}
 
 func (x *EvsRepoObject) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[28]
+	mi := &file_protocol_evs_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4221,7 +4311,7 @@ func (x *EvsRepoObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsRepoObject.ProtoReflect.Descriptor instead.
 func (*EvsRepoObject) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{28}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *EvsRepoObject) GetRepoId() []byte {
@@ -4367,7 +4457,7 @@ type EvsRepoPlacement struct {
 
 func (x *EvsRepoPlacement) Reset() {
 	*x = EvsRepoPlacement{}
-	mi := &file_protocol_evs_proto_msgTypes[29]
+	mi := &file_protocol_evs_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4379,7 +4469,7 @@ func (x *EvsRepoPlacement) String() string {
 func (*EvsRepoPlacement) ProtoMessage() {}
 
 func (x *EvsRepoPlacement) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[29]
+	mi := &file_protocol_evs_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4392,7 +4482,7 @@ func (x *EvsRepoPlacement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsRepoPlacement.ProtoReflect.Descriptor instead.
 func (*EvsRepoPlacement) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{29}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *EvsRepoPlacement) GetClusterId() string {
@@ -4418,7 +4508,7 @@ type EvsSlotObject struct {
 
 func (x *EvsSlotObject) Reset() {
 	*x = EvsSlotObject{}
-	mi := &file_protocol_evs_proto_msgTypes[30]
+	mi := &file_protocol_evs_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4430,7 +4520,7 @@ func (x *EvsSlotObject) String() string {
 func (*EvsSlotObject) ProtoMessage() {}
 
 func (x *EvsSlotObject) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[30]
+	mi := &file_protocol_evs_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4443,7 +4533,7 @@ func (x *EvsSlotObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSlotObject.ProtoReflect.Descriptor instead.
 func (*EvsSlotObject) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{30}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *EvsSlotObject) GetKeys() []*EvsSlotKey {
@@ -4464,7 +4554,7 @@ type EvsSlotKey struct {
 
 func (x *EvsSlotKey) Reset() {
 	*x = EvsSlotKey{}
-	mi := &file_protocol_evs_proto_msgTypes[31]
+	mi := &file_protocol_evs_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4476,7 +4566,7 @@ func (x *EvsSlotKey) String() string {
 func (*EvsSlotKey) ProtoMessage() {}
 
 func (x *EvsSlotKey) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[31]
+	mi := &file_protocol_evs_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4489,7 +4579,7 @@ func (x *EvsSlotKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSlotKey.ProtoReflect.Descriptor instead.
 func (*EvsSlotKey) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{31}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *EvsSlotKey) GetKeyIndex() uint32 {
@@ -4529,7 +4619,7 @@ type EvsIndexEntry struct {
 
 func (x *EvsIndexEntry) Reset() {
 	*x = EvsIndexEntry{}
-	mi := &file_protocol_evs_proto_msgTypes[32]
+	mi := &file_protocol_evs_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4541,7 +4631,7 @@ func (x *EvsIndexEntry) String() string {
 func (*EvsIndexEntry) ProtoMessage() {}
 
 func (x *EvsIndexEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[32]
+	mi := &file_protocol_evs_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4554,7 +4644,7 @@ func (x *EvsIndexEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsIndexEntry.ProtoReflect.Descriptor instead.
 func (*EvsIndexEntry) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{32}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *EvsIndexEntry) GetVersions() []*EvsIndexVersion {
@@ -4621,7 +4711,7 @@ type EvsIndexVersion struct {
 
 func (x *EvsIndexVersion) Reset() {
 	*x = EvsIndexVersion{}
-	mi := &file_protocol_evs_proto_msgTypes[33]
+	mi := &file_protocol_evs_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4633,7 +4723,7 @@ func (x *EvsIndexVersion) String() string {
 func (*EvsIndexVersion) ProtoMessage() {}
 
 func (x *EvsIndexVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[33]
+	mi := &file_protocol_evs_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4646,7 +4736,7 @@ func (x *EvsIndexVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsIndexVersion.ProtoReflect.Descriptor instead.
 func (*EvsIndexVersion) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{33}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *EvsIndexVersion) GetPushId() []byte {
@@ -4706,7 +4796,7 @@ type EvsRemovalMarker struct {
 
 func (x *EvsRemovalMarker) Reset() {
 	*x = EvsRemovalMarker{}
-	mi := &file_protocol_evs_proto_msgTypes[34]
+	mi := &file_protocol_evs_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4718,7 +4808,7 @@ func (x *EvsRemovalMarker) String() string {
 func (*EvsRemovalMarker) ProtoMessage() {}
 
 func (x *EvsRemovalMarker) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[34]
+	mi := &file_protocol_evs_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4731,7 +4821,7 @@ func (x *EvsRemovalMarker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsRemovalMarker.ProtoReflect.Descriptor instead.
 func (*EvsRemovalMarker) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{34}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *EvsRemovalMarker) GetPushId() []byte {
@@ -4793,7 +4883,7 @@ type EvsDropMark struct {
 
 func (x *EvsDropMark) Reset() {
 	*x = EvsDropMark{}
-	mi := &file_protocol_evs_proto_msgTypes[35]
+	mi := &file_protocol_evs_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4805,7 +4895,7 @@ func (x *EvsDropMark) String() string {
 func (*EvsDropMark) ProtoMessage() {}
 
 func (x *EvsDropMark) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[35]
+	mi := &file_protocol_evs_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4818,7 +4908,7 @@ func (x *EvsDropMark) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDropMark.ProtoReflect.Descriptor instead.
 func (*EvsDropMark) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{35}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *EvsDropMark) GetDropId() []byte {
@@ -4849,7 +4939,7 @@ type EvsLogPage struct {
 
 func (x *EvsLogPage) Reset() {
 	*x = EvsLogPage{}
-	mi := &file_protocol_evs_proto_msgTypes[36]
+	mi := &file_protocol_evs_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4861,7 +4951,7 @@ func (x *EvsLogPage) String() string {
 func (*EvsLogPage) ProtoMessage() {}
 
 func (x *EvsLogPage) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[36]
+	mi := &file_protocol_evs_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4874,7 +4964,7 @@ func (x *EvsLogPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsLogPage.ProtoReflect.Descriptor instead.
 func (*EvsLogPage) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{36}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *EvsLogPage) GetPage() uint64 {
@@ -4926,7 +5016,7 @@ type EvsSealedFields struct {
 
 func (x *EvsSealedFields) Reset() {
 	*x = EvsSealedFields{}
-	mi := &file_protocol_evs_proto_msgTypes[37]
+	mi := &file_protocol_evs_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4938,7 +5028,7 @@ func (x *EvsSealedFields) String() string {
 func (*EvsSealedFields) ProtoMessage() {}
 
 func (x *EvsSealedFields) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[37]
+	mi := &file_protocol_evs_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4951,7 +5041,7 @@ func (x *EvsSealedFields) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSealedFields.ProtoReflect.Descriptor instead.
 func (*EvsSealedFields) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{37}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *EvsSealedFields) GetFileId() []byte {
@@ -5016,7 +5106,7 @@ type EvsSealedMetadata struct {
 
 func (x *EvsSealedMetadata) Reset() {
 	*x = EvsSealedMetadata{}
-	mi := &file_protocol_evs_proto_msgTypes[38]
+	mi := &file_protocol_evs_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5028,7 +5118,7 @@ func (x *EvsSealedMetadata) String() string {
 func (*EvsSealedMetadata) ProtoMessage() {}
 
 func (x *EvsSealedMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[38]
+	mi := &file_protocol_evs_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5041,7 +5131,7 @@ func (x *EvsSealedMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSealedMetadata.ProtoReflect.Descriptor instead.
 func (*EvsSealedMetadata) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{38}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *EvsSealedMetadata) GetGroup() *GroupHead {
@@ -5123,7 +5213,7 @@ type EvsGitUpdate struct {
 
 func (x *EvsGitUpdate) Reset() {
 	*x = EvsGitUpdate{}
-	mi := &file_protocol_evs_proto_msgTypes[39]
+	mi := &file_protocol_evs_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5135,7 +5225,7 @@ func (x *EvsGitUpdate) String() string {
 func (*EvsGitUpdate) ProtoMessage() {}
 
 func (x *EvsGitUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[39]
+	mi := &file_protocol_evs_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5148,7 +5238,7 @@ func (x *EvsGitUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsGitUpdate.ProtoReflect.Descriptor instead.
 func (*EvsGitUpdate) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{39}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *EvsGitUpdate) GetShape() EvsGitShape {
@@ -5214,7 +5304,7 @@ type EvsSealedBlob struct {
 
 func (x *EvsSealedBlob) Reset() {
 	*x = EvsSealedBlob{}
-	mi := &file_protocol_evs_proto_msgTypes[40]
+	mi := &file_protocol_evs_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5226,7 +5316,7 @@ func (x *EvsSealedBlob) String() string {
 func (*EvsSealedBlob) ProtoMessage() {}
 
 func (x *EvsSealedBlob) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[40]
+	mi := &file_protocol_evs_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5239,7 +5329,7 @@ func (x *EvsSealedBlob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSealedBlob.ProtoReflect.Descriptor instead.
 func (*EvsSealedBlob) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{40}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *EvsSealedBlob) GetGitOid() []byte {
@@ -5288,7 +5378,7 @@ type EvsHistoryLocator struct {
 
 func (x *EvsHistoryLocator) Reset() {
 	*x = EvsHistoryLocator{}
-	mi := &file_protocol_evs_proto_msgTypes[41]
+	mi := &file_protocol_evs_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5300,7 +5390,7 @@ func (x *EvsHistoryLocator) String() string {
 func (*EvsHistoryLocator) ProtoMessage() {}
 
 func (x *EvsHistoryLocator) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[41]
+	mi := &file_protocol_evs_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5313,7 +5403,7 @@ func (x *EvsHistoryLocator) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsHistoryLocator.ProtoReflect.Descriptor instead.
 func (*EvsHistoryLocator) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{41}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *EvsHistoryLocator) GetSegment() uint32 {
@@ -5353,7 +5443,7 @@ type EvsProvenance struct {
 
 func (x *EvsProvenance) Reset() {
 	*x = EvsProvenance{}
-	mi := &file_protocol_evs_proto_msgTypes[42]
+	mi := &file_protocol_evs_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5365,7 +5455,7 @@ func (x *EvsProvenance) String() string {
 func (*EvsProvenance) ProtoMessage() {}
 
 func (x *EvsProvenance) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[42]
+	mi := &file_protocol_evs_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5378,7 +5468,7 @@ func (x *EvsProvenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsProvenance.ProtoReflect.Descriptor instead.
 func (*EvsProvenance) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{42}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *EvsProvenance) GetAgentId() []byte {
@@ -5435,7 +5525,7 @@ type EvsSealedCommit struct {
 
 func (x *EvsSealedCommit) Reset() {
 	*x = EvsSealedCommit{}
-	mi := &file_protocol_evs_proto_msgTypes[43]
+	mi := &file_protocol_evs_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5447,7 +5537,7 @@ func (x *EvsSealedCommit) String() string {
 func (*EvsSealedCommit) ProtoMessage() {}
 
 func (x *EvsSealedCommit) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[43]
+	mi := &file_protocol_evs_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5460,7 +5550,7 @@ func (x *EvsSealedCommit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSealedCommit.ProtoReflect.Descriptor instead.
 func (*EvsSealedCommit) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{43}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *EvsSealedCommit) GetObject() []byte {
@@ -5494,7 +5584,7 @@ type EvsSealedTree struct {
 
 func (x *EvsSealedTree) Reset() {
 	*x = EvsSealedTree{}
-	mi := &file_protocol_evs_proto_msgTypes[44]
+	mi := &file_protocol_evs_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5506,7 +5596,7 @@ func (x *EvsSealedTree) String() string {
 func (*EvsSealedTree) ProtoMessage() {}
 
 func (x *EvsSealedTree) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[44]
+	mi := &file_protocol_evs_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5519,7 +5609,7 @@ func (x *EvsSealedTree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSealedTree.ProtoReflect.Descriptor instead.
 func (*EvsSealedTree) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{44}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *EvsSealedTree) GetPath() [][]byte {
@@ -5547,7 +5637,7 @@ type EvsSealedChange struct {
 
 func (x *EvsSealedChange) Reset() {
 	*x = EvsSealedChange{}
-	mi := &file_protocol_evs_proto_msgTypes[45]
+	mi := &file_protocol_evs_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5559,7 +5649,7 @@ func (x *EvsSealedChange) String() string {
 func (*EvsSealedChange) ProtoMessage() {}
 
 func (x *EvsSealedChange) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[45]
+	mi := &file_protocol_evs_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5572,7 +5662,7 @@ func (x *EvsSealedChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSealedChange.ProtoReflect.Descriptor instead.
 func (*EvsSealedChange) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{45}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *EvsSealedChange) GetPath() [][]byte {
@@ -5610,7 +5700,7 @@ type EvsPushRequest struct {
 
 func (x *EvsPushRequest) Reset() {
 	*x = EvsPushRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[46]
+	mi := &file_protocol_evs_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5622,7 +5712,7 @@ func (x *EvsPushRequest) String() string {
 func (*EvsPushRequest) ProtoMessage() {}
 
 func (x *EvsPushRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[46]
+	mi := &file_protocol_evs_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5635,7 +5725,7 @@ func (x *EvsPushRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPushRequest.ProtoReflect.Descriptor instead.
 func (*EvsPushRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{46}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *EvsPushRequest) GetStatement() []byte {
@@ -5692,7 +5782,7 @@ type EvsPartRequest struct {
 
 func (x *EvsPartRequest) Reset() {
 	*x = EvsPartRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[47]
+	mi := &file_protocol_evs_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5704,7 +5794,7 @@ func (x *EvsPartRequest) String() string {
 func (*EvsPartRequest) ProtoMessage() {}
 
 func (x *EvsPartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[47]
+	mi := &file_protocol_evs_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5717,7 +5807,7 @@ func (x *EvsPartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPartRequest.ProtoReflect.Descriptor instead.
 func (*EvsPartRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{47}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *EvsPartRequest) GetStatement() []byte {
@@ -5769,7 +5859,7 @@ type EvsReseedRequest struct {
 
 func (x *EvsReseedRequest) Reset() {
 	*x = EvsReseedRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[48]
+	mi := &file_protocol_evs_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5781,7 +5871,7 @@ func (x *EvsReseedRequest) String() string {
 func (*EvsReseedRequest) ProtoMessage() {}
 
 func (x *EvsReseedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[48]
+	mi := &file_protocol_evs_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5794,7 +5884,7 @@ func (x *EvsReseedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReseedRequest.ProtoReflect.Descriptor instead.
 func (*EvsReseedRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{48}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *EvsReseedRequest) GetStatement() []byte {
@@ -5863,7 +5953,7 @@ type EvsReseedDrop struct {
 
 func (x *EvsReseedDrop) Reset() {
 	*x = EvsReseedDrop{}
-	mi := &file_protocol_evs_proto_msgTypes[49]
+	mi := &file_protocol_evs_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5875,7 +5965,7 @@ func (x *EvsReseedDrop) String() string {
 func (*EvsReseedDrop) ProtoMessage() {}
 
 func (x *EvsReseedDrop) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[49]
+	mi := &file_protocol_evs_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5888,7 +5978,7 @@ func (x *EvsReseedDrop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReseedDrop.ProtoReflect.Descriptor instead.
 func (*EvsReseedDrop) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{49}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *EvsReseedDrop) GetStatement() []byte {
@@ -5924,14 +6014,15 @@ type EvsMigrateRequest struct {
 	PartPlaces []*EvsPlace `protobuf:"bytes,7,rep,name=part_places,json=partPlaces,proto3" json:"part_places,omitempty"`
 	Moved      []byte      `protobuf:"bytes,8,opt,name=moved,proto3" json:"moved,omitempty"` // alone: a merge's Signed EvsMoved for one ref, by a repo admin in this store, which
 	// evs keeps at reseed/<repo>/<ref> and serves with the head (11.13.1's boundary row)
-	Drops         []*EvsReseedDrop `protobuf:"bytes,9,rep,name=drops,proto3" json:"drops,omitempty"` // as EvsReseedRequest's
+	Drops         []*EvsReseedDrop `protobuf:"bytes,9,rep,name=drops,proto3" json:"drops,omitempty"`        // as EvsReseedRequest's
+	Imported      *EvsImported     `protobuf:"bytes,10,opt,name=imported,proto3" json:"imported,omitempty"` // alone: an import's EvsReseed over the whole repo and the refs it covers, by the
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EvsMigrateRequest) Reset() {
 	*x = EvsMigrateRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[50]
+	mi := &file_protocol_evs_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5943,7 +6034,7 @@ func (x *EvsMigrateRequest) String() string {
 func (*EvsMigrateRequest) ProtoMessage() {}
 
 func (x *EvsMigrateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[50]
+	mi := &file_protocol_evs_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5956,7 +6047,7 @@ func (x *EvsMigrateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsMigrateRequest.ProtoReflect.Descriptor instead.
 func (*EvsMigrateRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{50}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *EvsMigrateRequest) GetStatement() []byte {
@@ -6022,6 +6113,65 @@ func (x *EvsMigrateRequest) GetDrops() []*EvsReseedDrop {
 	return nil
 }
 
+func (x *EvsMigrateRequest) GetImported() *EvsImported {
+	if x != nil {
+		return x.Imported
+	}
+	return nil
+}
+
+type EvsImported struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Statement     []byte                 `protobuf:"bytes,1,opt,name=statement,proto3" json:"statement,omitempty"` // the Signed EvsReseed whose import field names the refs
+	Refs          []byte                 `protobuf:"bytes,2,opt,name=refs,proto3" json:"refs,omitempty"`           // a row a ref the export held a version of, ascending by ref id: the ref id, 16 B,
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EvsImported) Reset() {
+	*x = EvsImported{}
+	mi := &file_protocol_evs_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EvsImported) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EvsImported) ProtoMessage() {}
+
+func (x *EvsImported) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_evs_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EvsImported.ProtoReflect.Descriptor instead.
+func (*EvsImported) Descriptor() ([]byte, []int) {
+	return file_protocol_evs_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *EvsImported) GetStatement() []byte {
+	if x != nil {
+		return x.Statement
+	}
+	return nil
+}
+
+func (x *EvsImported) GetRefs() []byte {
+	if x != nil {
+		return x.Refs
+	}
+	return nil
+}
+
 type EvsObjectsReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// repo's objects by logical key in the mirror layout's names (stmt, rec, seg, slot,
@@ -6035,7 +6185,7 @@ type EvsObjectsReply struct {
 
 func (x *EvsObjectsReply) Reset() {
 	*x = EvsObjectsReply{}
-	mi := &file_protocol_evs_proto_msgTypes[51]
+	mi := &file_protocol_evs_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6047,7 +6197,7 @@ func (x *EvsObjectsReply) String() string {
 func (*EvsObjectsReply) ProtoMessage() {}
 
 func (x *EvsObjectsReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[51]
+	mi := &file_protocol_evs_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6060,7 +6210,7 @@ func (x *EvsObjectsReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsObjectsReply.ProtoReflect.Descriptor instead.
 func (*EvsObjectsReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{51}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *EvsObjectsReply) GetObjects() []*EvsListedObject {
@@ -6089,7 +6239,7 @@ type EvsListedObject struct {
 
 func (x *EvsListedObject) Reset() {
 	*x = EvsListedObject{}
-	mi := &file_protocol_evs_proto_msgTypes[52]
+	mi := &file_protocol_evs_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6101,7 +6251,7 @@ func (x *EvsListedObject) String() string {
 func (*EvsListedObject) ProtoMessage() {}
 
 func (x *EvsListedObject) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[52]
+	mi := &file_protocol_evs_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6114,7 +6264,7 @@ func (x *EvsListedObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsListedObject.ProtoReflect.Descriptor instead.
 func (*EvsListedObject) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{52}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *EvsListedObject) GetKey() string {
@@ -6157,7 +6307,7 @@ type EvsMoveRequest struct {
 
 func (x *EvsMoveRequest) Reset() {
 	*x = EvsMoveRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[53]
+	mi := &file_protocol_evs_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6169,7 +6319,7 @@ func (x *EvsMoveRequest) String() string {
 func (*EvsMoveRequest) ProtoMessage() {}
 
 func (x *EvsMoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[53]
+	mi := &file_protocol_evs_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6182,7 +6332,7 @@ func (x *EvsMoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsMoveRequest.ProtoReflect.Descriptor instead.
 func (*EvsMoveRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{53}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *EvsMoveRequest) GetMigrationId() []byte {
@@ -6219,7 +6369,7 @@ type EvsStoreObjectsReply struct {
 
 func (x *EvsStoreObjectsReply) Reset() {
 	*x = EvsStoreObjectsReply{}
-	mi := &file_protocol_evs_proto_msgTypes[54]
+	mi := &file_protocol_evs_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6231,7 +6381,7 @@ func (x *EvsStoreObjectsReply) String() string {
 func (*EvsStoreObjectsReply) ProtoMessage() {}
 
 func (x *EvsStoreObjectsReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[54]
+	mi := &file_protocol_evs_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6244,7 +6394,7 @@ func (x *EvsStoreObjectsReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsStoreObjectsReply.ProtoReflect.Descriptor instead.
 func (*EvsStoreObjectsReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{54}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *EvsStoreObjectsReply) GetObjects() []*EvsListedObject {
@@ -6272,7 +6422,7 @@ type EvsLeaseRequest struct {
 
 func (x *EvsLeaseRequest) Reset() {
 	*x = EvsLeaseRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[55]
+	mi := &file_protocol_evs_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6284,7 +6434,7 @@ func (x *EvsLeaseRequest) String() string {
 func (*EvsLeaseRequest) ProtoMessage() {}
 
 func (x *EvsLeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[55]
+	mi := &file_protocol_evs_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6297,7 +6447,7 @@ func (x *EvsLeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsLeaseRequest.ProtoReflect.Descriptor instead.
 func (*EvsLeaseRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{55}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *EvsLeaseRequest) GetRefId() []byte {
@@ -6331,7 +6481,7 @@ type EvsPathMapRequest struct {
 
 func (x *EvsPathMapRequest) Reset() {
 	*x = EvsPathMapRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[56]
+	mi := &file_protocol_evs_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6343,7 +6493,7 @@ func (x *EvsPathMapRequest) String() string {
 func (*EvsPathMapRequest) ProtoMessage() {}
 
 func (x *EvsPathMapRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[56]
+	mi := &file_protocol_evs_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6356,7 +6506,7 @@ func (x *EvsPathMapRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPathMapRequest.ProtoReflect.Descriptor instead.
 func (*EvsPathMapRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{56}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *EvsPathMapRequest) GetPathMapSha256() []byte {
@@ -6383,7 +6533,7 @@ type EvsPathEpochBlockRequest struct {
 
 func (x *EvsPathEpochBlockRequest) Reset() {
 	*x = EvsPathEpochBlockRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[57]
+	mi := &file_protocol_evs_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6395,7 +6545,7 @@ func (x *EvsPathEpochBlockRequest) String() string {
 func (*EvsPathEpochBlockRequest) ProtoMessage() {}
 
 func (x *EvsPathEpochBlockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[57]
+	mi := &file_protocol_evs_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6408,7 +6558,7 @@ func (x *EvsPathEpochBlockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPathEpochBlockRequest.ProtoReflect.Descriptor instead.
 func (*EvsPathEpochBlockRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{57}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *EvsPathEpochBlockRequest) GetRefId() []byte {
@@ -6437,7 +6587,7 @@ type EvsSubscriptionRequest struct {
 
 func (x *EvsSubscriptionRequest) Reset() {
 	*x = EvsSubscriptionRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[58]
+	mi := &file_protocol_evs_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6449,7 +6599,7 @@ func (x *EvsSubscriptionRequest) String() string {
 func (*EvsSubscriptionRequest) ProtoMessage() {}
 
 func (x *EvsSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[58]
+	mi := &file_protocol_evs_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6462,7 +6612,7 @@ func (x *EvsSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*EvsSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{58}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *EvsSubscriptionRequest) GetRepoId() []byte {
@@ -6505,7 +6655,7 @@ type EvsSubscription struct {
 
 func (x *EvsSubscription) Reset() {
 	*x = EvsSubscription{}
-	mi := &file_protocol_evs_proto_msgTypes[59]
+	mi := &file_protocol_evs_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6517,7 +6667,7 @@ func (x *EvsSubscription) String() string {
 func (*EvsSubscription) ProtoMessage() {}
 
 func (x *EvsSubscription) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[59]
+	mi := &file_protocol_evs_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6530,7 +6680,7 @@ func (x *EvsSubscription) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSubscription.ProtoReflect.Descriptor instead.
 func (*EvsSubscription) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{59}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *EvsSubscription) GetRefId() []byte {
@@ -6570,7 +6720,7 @@ type EvsSubscriptionsReply struct {
 
 func (x *EvsSubscriptionsReply) Reset() {
 	*x = EvsSubscriptionsReply{}
-	mi := &file_protocol_evs_proto_msgTypes[60]
+	mi := &file_protocol_evs_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6582,7 +6732,7 @@ func (x *EvsSubscriptionsReply) String() string {
 func (*EvsSubscriptionsReply) ProtoMessage() {}
 
 func (x *EvsSubscriptionsReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[60]
+	mi := &file_protocol_evs_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6595,7 +6745,7 @@ func (x *EvsSubscriptionsReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsSubscriptionsReply.ProtoReflect.Descriptor instead.
 func (*EvsSubscriptionsReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{60}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *EvsSubscriptionsReply) GetSubscriptions() []*EvsSubscription {
@@ -6616,7 +6766,7 @@ type EvsPushReply struct {
 
 func (x *EvsPushReply) Reset() {
 	*x = EvsPushReply{}
-	mi := &file_protocol_evs_proto_msgTypes[61]
+	mi := &file_protocol_evs_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6628,7 +6778,7 @@ func (x *EvsPushReply) String() string {
 func (*EvsPushReply) ProtoMessage() {}
 
 func (x *EvsPushReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[61]
+	mi := &file_protocol_evs_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6641,7 +6791,7 @@ func (x *EvsPushReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPushReply.ProtoReflect.Descriptor instead.
 func (*EvsPushReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{61}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *EvsPushReply) GetVersion() uint64 {
@@ -6683,7 +6833,7 @@ type EvsRefusalReply struct {
 
 func (x *EvsRefusalReply) Reset() {
 	*x = EvsRefusalReply{}
-	mi := &file_protocol_evs_proto_msgTypes[62]
+	mi := &file_protocol_evs_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6695,7 +6845,7 @@ func (x *EvsRefusalReply) String() string {
 func (*EvsRefusalReply) ProtoMessage() {}
 
 func (x *EvsRefusalReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[62]
+	mi := &file_protocol_evs_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6708,7 +6858,7 @@ func (x *EvsRefusalReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsRefusalReply.ProtoReflect.Descriptor instead.
 func (*EvsRefusalReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{62}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *EvsRefusalReply) GetPushId() []byte {
@@ -6794,7 +6944,7 @@ type EvsQuotaRefusal struct {
 
 func (x *EvsQuotaRefusal) Reset() {
 	*x = EvsQuotaRefusal{}
-	mi := &file_protocol_evs_proto_msgTypes[63]
+	mi := &file_protocol_evs_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6806,7 +6956,7 @@ func (x *EvsQuotaRefusal) String() string {
 func (*EvsQuotaRefusal) ProtoMessage() {}
 
 func (x *EvsQuotaRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[63]
+	mi := &file_protocol_evs_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6819,7 +6969,7 @@ func (x *EvsQuotaRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsQuotaRefusal.ProtoReflect.Descriptor instead.
 func (*EvsQuotaRefusal) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{63}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *EvsQuotaRefusal) GetLimitKey() string {
@@ -6868,7 +7018,7 @@ type EvsDepositHead struct {
 
 func (x *EvsDepositHead) Reset() {
 	*x = EvsDepositHead{}
-	mi := &file_protocol_evs_proto_msgTypes[64]
+	mi := &file_protocol_evs_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6880,7 +7030,7 @@ func (x *EvsDepositHead) String() string {
 func (*EvsDepositHead) ProtoMessage() {}
 
 func (x *EvsDepositHead) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[64]
+	mi := &file_protocol_evs_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6893,7 +7043,7 @@ func (x *EvsDepositHead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDepositHead.ProtoReflect.Descriptor instead.
 func (*EvsDepositHead) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{64}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *EvsDepositHead) GetVersion() uint64 {
@@ -6918,25 +7068,28 @@ func (x *EvsDepositHead) GetConsumedThrough() uint64 {
 }
 
 type EvsReadRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RefId         []byte                 `protobuf:"bytes,1,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
-	PinVersion    uint64                 `protobuf:"varint,2,opt,name=pin_version,json=pinVersion,proto3" json:"pin_version,omitempty"` // 0 if none
-	Fresh         bool                   `protobuf:"varint,3,opt,name=fresh,proto3" json:"fresh,omitempty"`                             // no cached head
-	Paths         []*EvsReadPath         `protobuf:"bytes,4,rep,name=paths,proto3" json:"paths,omitempty"`                              // at most 64
-	Ranges        []*EvsReadRange        `protobuf:"bytes,5,rep,name=ranges,proto3" json:"ranges,omitempty"`                            // at most 64, 32 MiB in all
-	SlotIds       [][]byte               `protobuf:"bytes,6,rep,name=slot_ids,json=slotIds,proto3" json:"slot_ids,omitempty"`
-	Maps          []*EvsReadMap          `protobuf:"bytes,7,rep,name=maps,proto3" json:"maps,omitempty"`
-	LogPages      []uint64               `protobuf:"varint,8,rep,packed,name=log_pages,json=logPages,proto3" json:"log_pages,omitempty"`
-	Pushes        []*EvsReadPush         `protobuf:"bytes,9,rep,name=pushes,proto3" json:"pushes,omitempty"`                                 // push records and parts
-	Refs          []*EvsReadRef          `protobuf:"bytes,10,rep,name=refs,proto3" json:"refs,omitempty"`                                    // a streams read's, alone in its request: at most 64 (11.9's streams row)
-	HeldDrops     []uint64               `protobuf:"varint,11,rep,packed,name=held_drops,json=heldDrops,proto3" json:"held_drops,omitempty"` // format 2: DROP pushes of this ref, by ref version, whose body the reader
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	RefId      []byte                 `protobuf:"bytes,1,opt,name=ref_id,json=refId,proto3" json:"ref_id,omitempty"`
+	PinVersion uint64                 `protobuf:"varint,2,opt,name=pin_version,json=pinVersion,proto3" json:"pin_version,omitempty"` // 0 if none
+	Fresh      bool                   `protobuf:"varint,3,opt,name=fresh,proto3" json:"fresh,omitempty"`                             // no cached head
+	Paths      []*EvsReadPath         `protobuf:"bytes,4,rep,name=paths,proto3" json:"paths,omitempty"`                              // at most 64
+	Ranges     []*EvsReadRange        `protobuf:"bytes,5,rep,name=ranges,proto3" json:"ranges,omitempty"`                            // at most 64, 32 MiB in all
+	SlotIds    [][]byte               `protobuf:"bytes,6,rep,name=slot_ids,json=slotIds,proto3" json:"slot_ids,omitempty"`
+	Maps       []*EvsReadMap          `protobuf:"bytes,7,rep,name=maps,proto3" json:"maps,omitempty"`
+	LogPages   []uint64               `protobuf:"varint,8,rep,packed,name=log_pages,json=logPages,proto3" json:"log_pages,omitempty"`
+	Pushes     []*EvsReadPush         `protobuf:"bytes,9,rep,name=pushes,proto3" json:"pushes,omitempty"`                                 // push records and parts
+	Refs       []*EvsReadRef          `protobuf:"bytes,10,rep,name=refs,proto3" json:"refs,omitempty"`                                    // a streams read's, alone in its request: at most 64 (11.9's streams row)
+	HeldDrops  []uint64               `protobuf:"varint,11,rep,packed,name=held_drops,json=heldDrops,proto3" json:"held_drops,omitempty"` // format 2: DROP pushes of this ref, by ref version, whose body the reader
+	// holds and has checked, so evs sends none of them again; at most 64
+	// (DESIGN-DETAILS 10.2.3)
+	Imported      bool `protobuf:"varint,12,opt,name=imported,proto3" json:"imported,omitempty"` // the repo's EvsImported too, or the word that evs keeps none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EvsReadRequest) Reset() {
 	*x = EvsReadRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[65]
+	mi := &file_protocol_evs_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6948,7 +7101,7 @@ func (x *EvsReadRequest) String() string {
 func (*EvsReadRequest) ProtoMessage() {}
 
 func (x *EvsReadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[65]
+	mi := &file_protocol_evs_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6961,7 +7114,7 @@ func (x *EvsReadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadRequest.ProtoReflect.Descriptor instead.
 func (*EvsReadRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{65}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *EvsReadRequest) GetRefId() []byte {
@@ -7041,6 +7194,13 @@ func (x *EvsReadRequest) GetHeldDrops() []uint64 {
 	return nil
 }
 
+func (x *EvsReadRequest) GetImported() bool {
+	if x != nil {
+		return x.Imported
+	}
+	return false
+}
+
 type EvsReadPath struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	TokenPaths []*EvsSourcePath       `protobuf:"bytes,1,rep,name=token_paths,json=tokenPaths,proto3" json:"token_paths,omitempty"` // the path in the head's current epoch, and in any other epoch the reader
@@ -7055,7 +7215,7 @@ type EvsReadPath struct {
 
 func (x *EvsReadPath) Reset() {
 	*x = EvsReadPath{}
-	mi := &file_protocol_evs_proto_msgTypes[66]
+	mi := &file_protocol_evs_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7067,7 +7227,7 @@ func (x *EvsReadPath) String() string {
 func (*EvsReadPath) ProtoMessage() {}
 
 func (x *EvsReadPath) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[66]
+	mi := &file_protocol_evs_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7080,7 +7240,7 @@ func (x *EvsReadPath) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadPath.ProtoReflect.Descriptor instead.
 func (*EvsReadPath) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{66}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *EvsReadPath) GetTokenPaths() []*EvsSourcePath {
@@ -7115,7 +7275,7 @@ type EvsReadRange struct {
 
 func (x *EvsReadRange) Reset() {
 	*x = EvsReadRange{}
-	mi := &file_protocol_evs_proto_msgTypes[67]
+	mi := &file_protocol_evs_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7127,7 +7287,7 @@ func (x *EvsReadRange) String() string {
 func (*EvsReadRange) ProtoMessage() {}
 
 func (x *EvsReadRange) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[67]
+	mi := &file_protocol_evs_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7140,7 +7300,7 @@ func (x *EvsReadRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadRange.ProtoReflect.Descriptor instead.
 func (*EvsReadRange) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{67}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *EvsReadRange) GetSegmentId() []byte {
@@ -7175,7 +7335,7 @@ type EvsReadMap struct {
 
 func (x *EvsReadMap) Reset() {
 	*x = EvsReadMap{}
-	mi := &file_protocol_evs_proto_msgTypes[68]
+	mi := &file_protocol_evs_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7187,7 +7347,7 @@ func (x *EvsReadMap) String() string {
 func (*EvsReadMap) ProtoMessage() {}
 
 func (x *EvsReadMap) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[68]
+	mi := &file_protocol_evs_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7200,7 +7360,7 @@ func (x *EvsReadMap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadMap.ProtoReflect.Descriptor instead.
 func (*EvsReadMap) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{68}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *EvsReadMap) GetPathEpoch() uint64 {
@@ -7235,7 +7395,7 @@ type EvsReadPush struct {
 
 func (x *EvsReadPush) Reset() {
 	*x = EvsReadPush{}
-	mi := &file_protocol_evs_proto_msgTypes[69]
+	mi := &file_protocol_evs_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7247,7 +7407,7 @@ func (x *EvsReadPush) String() string {
 func (*EvsReadPush) ProtoMessage() {}
 
 func (x *EvsReadPush) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[69]
+	mi := &file_protocol_evs_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7260,7 +7420,7 @@ func (x *EvsReadPush) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadPush.ProtoReflect.Descriptor instead.
 func (*EvsReadPush) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{69}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *EvsReadPush) GetPushId() []byte {
@@ -7294,7 +7454,7 @@ type EvsReadRef struct {
 
 func (x *EvsReadRef) Reset() {
 	*x = EvsReadRef{}
-	mi := &file_protocol_evs_proto_msgTypes[70]
+	mi := &file_protocol_evs_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7306,7 +7466,7 @@ func (x *EvsReadRef) String() string {
 func (*EvsReadRef) ProtoMessage() {}
 
 func (x *EvsReadRef) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[70]
+	mi := &file_protocol_evs_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7319,7 +7479,7 @@ func (x *EvsReadRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadRef.ProtoReflect.Descriptor instead.
 func (*EvsReadRef) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{70}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *EvsReadRef) GetRefId() []byte {
@@ -7353,7 +7513,7 @@ type EvsReadFrame struct {
 
 func (x *EvsReadFrame) Reset() {
 	*x = EvsReadFrame{}
-	mi := &file_protocol_evs_proto_msgTypes[71]
+	mi := &file_protocol_evs_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7365,7 +7525,7 @@ func (x *EvsReadFrame) String() string {
 func (*EvsReadFrame) ProtoMessage() {}
 
 func (x *EvsReadFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[71]
+	mi := &file_protocol_evs_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7378,7 +7538,7 @@ func (x *EvsReadFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadFrame.ProtoReflect.Descriptor instead.
 func (*EvsReadFrame) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{71}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *EvsReadFrame) GetHead() *EvsHeadSummary {
@@ -7463,7 +7623,7 @@ type EvsHeadSummary struct {
 
 func (x *EvsHeadSummary) Reset() {
 	*x = EvsHeadSummary{}
-	mi := &file_protocol_evs_proto_msgTypes[72]
+	mi := &file_protocol_evs_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7475,7 +7635,7 @@ func (x *EvsHeadSummary) String() string {
 func (*EvsHeadSummary) ProtoMessage() {}
 
 func (x *EvsHeadSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[72]
+	mi := &file_protocol_evs_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7488,7 +7648,7 @@ func (x *EvsHeadSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsHeadSummary.ProtoReflect.Descriptor instead.
 func (*EvsHeadSummary) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{72}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *EvsHeadSummary) GetRefId() []byte {
@@ -7627,7 +7787,7 @@ type EvsReadStatement struct {
 
 func (x *EvsReadStatement) Reset() {
 	*x = EvsReadStatement{}
-	mi := &file_protocol_evs_proto_msgTypes[73]
+	mi := &file_protocol_evs_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7639,7 +7799,7 @@ func (x *EvsReadStatement) String() string {
 func (*EvsReadStatement) ProtoMessage() {}
 
 func (x *EvsReadStatement) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[73]
+	mi := &file_protocol_evs_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7652,7 +7812,7 @@ func (x *EvsReadStatement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadStatement.ProtoReflect.Descriptor instead.
 func (*EvsReadStatement) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{73}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *EvsReadStatement) GetVersion() uint64 {
@@ -7702,7 +7862,7 @@ type EvsReadPathReply struct {
 
 func (x *EvsReadPathReply) Reset() {
 	*x = EvsReadPathReply{}
-	mi := &file_protocol_evs_proto_msgTypes[74]
+	mi := &file_protocol_evs_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7714,7 +7874,7 @@ func (x *EvsReadPathReply) String() string {
 func (*EvsReadPathReply) ProtoMessage() {}
 
 func (x *EvsReadPathReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[74]
+	mi := &file_protocol_evs_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7727,7 +7887,7 @@ func (x *EvsReadPathReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadPathReply.ProtoReflect.Descriptor instead.
 func (*EvsReadPathReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{74}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *EvsReadPathReply) GetTokenPath() [][]byte {
@@ -7879,7 +8039,7 @@ type EvsDeltaProof struct {
 
 func (x *EvsDeltaProof) Reset() {
 	*x = EvsDeltaProof{}
-	mi := &file_protocol_evs_proto_msgTypes[75]
+	mi := &file_protocol_evs_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7891,7 +8051,7 @@ func (x *EvsDeltaProof) String() string {
 func (*EvsDeltaProof) ProtoMessage() {}
 
 func (x *EvsDeltaProof) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[75]
+	mi := &file_protocol_evs_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7904,7 +8064,7 @@ func (x *EvsDeltaProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDeltaProof.ProtoReflect.Descriptor instead.
 func (*EvsDeltaProof) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{75}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *EvsDeltaProof) GetProof() []*EvsMerkleProof {
@@ -7926,7 +8086,7 @@ type EvsMerkleProof struct {
 
 func (x *EvsMerkleProof) Reset() {
 	*x = EvsMerkleProof{}
-	mi := &file_protocol_evs_proto_msgTypes[76]
+	mi := &file_protocol_evs_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7938,7 +8098,7 @@ func (x *EvsMerkleProof) String() string {
 func (*EvsMerkleProof) ProtoMessage() {}
 
 func (x *EvsMerkleProof) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[76]
+	mi := &file_protocol_evs_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7951,7 +8111,7 @@ func (x *EvsMerkleProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsMerkleProof.ProtoReflect.Descriptor instead.
 func (*EvsMerkleProof) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{76}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *EvsMerkleProof) GetLeaf() []byte {
@@ -7995,7 +8155,7 @@ type EvsAbsenceProof struct {
 
 func (x *EvsAbsenceProof) Reset() {
 	*x = EvsAbsenceProof{}
-	mi := &file_protocol_evs_proto_msgTypes[77]
+	mi := &file_protocol_evs_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8007,7 +8167,7 @@ func (x *EvsAbsenceProof) String() string {
 func (*EvsAbsenceProof) ProtoMessage() {}
 
 func (x *EvsAbsenceProof) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[77]
+	mi := &file_protocol_evs_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8020,7 +8180,7 @@ func (x *EvsAbsenceProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsAbsenceProof.ProtoReflect.Descriptor instead.
 func (*EvsAbsenceProof) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{77}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *EvsAbsenceProof) GetVersion() uint64 {
@@ -8072,7 +8232,7 @@ type EvsReadObject struct {
 
 func (x *EvsReadObject) Reset() {
 	*x = EvsReadObject{}
-	mi := &file_protocol_evs_proto_msgTypes[78]
+	mi := &file_protocol_evs_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8084,7 +8244,7 @@ func (x *EvsReadObject) String() string {
 func (*EvsReadObject) ProtoMessage() {}
 
 func (x *EvsReadObject) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[78]
+	mi := &file_protocol_evs_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8097,7 +8257,7 @@ func (x *EvsReadObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsReadObject.ProtoReflect.Descriptor instead.
 func (*EvsReadObject) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{78}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *EvsReadObject) GetKind() EvsReadObjectKind {
@@ -8158,7 +8318,7 @@ type EvsRefsReply struct {
 
 func (x *EvsRefsReply) Reset() {
 	*x = EvsRefsReply{}
-	mi := &file_protocol_evs_proto_msgTypes[79]
+	mi := &file_protocol_evs_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8170,7 +8330,7 @@ func (x *EvsRefsReply) String() string {
 func (*EvsRefsReply) ProtoMessage() {}
 
 func (x *EvsRefsReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[79]
+	mi := &file_protocol_evs_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8183,7 +8343,7 @@ func (x *EvsRefsReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsRefsReply.ProtoReflect.Descriptor instead.
 func (*EvsRefsReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{79}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *EvsRefsReply) GetFormat() uint32 {
@@ -8224,7 +8384,7 @@ type EvsLogReply struct {
 
 func (x *EvsLogReply) Reset() {
 	*x = EvsLogReply{}
-	mi := &file_protocol_evs_proto_msgTypes[80]
+	mi := &file_protocol_evs_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8236,7 +8396,7 @@ func (x *EvsLogReply) String() string {
 func (*EvsLogReply) ProtoMessage() {}
 
 func (x *EvsLogReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[80]
+	mi := &file_protocol_evs_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8249,7 +8409,7 @@ func (x *EvsLogReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsLogReply.ProtoReflect.Descriptor instead.
 func (*EvsLogReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{80}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *EvsLogReply) GetStatements() []*EvsReadStatement {
@@ -8279,7 +8439,7 @@ type EvsPurgeList struct {
 
 func (x *EvsPurgeList) Reset() {
 	*x = EvsPurgeList{}
-	mi := &file_protocol_evs_proto_msgTypes[81]
+	mi := &file_protocol_evs_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8291,7 +8451,7 @@ func (x *EvsPurgeList) String() string {
 func (*EvsPurgeList) ProtoMessage() {}
 
 func (x *EvsPurgeList) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[81]
+	mi := &file_protocol_evs_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8304,7 +8464,7 @@ func (x *EvsPurgeList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPurgeList.ProtoReflect.Descriptor instead.
 func (*EvsPurgeList) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{81}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *EvsPurgeList) GetCandidates() []*EvsPurgeCandidate {
@@ -8341,7 +8501,7 @@ type EvsPurgeCandidate struct {
 
 func (x *EvsPurgeCandidate) Reset() {
 	*x = EvsPurgeCandidate{}
-	mi := &file_protocol_evs_proto_msgTypes[82]
+	mi := &file_protocol_evs_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8353,7 +8513,7 @@ func (x *EvsPurgeCandidate) String() string {
 func (*EvsPurgeCandidate) ProtoMessage() {}
 
 func (x *EvsPurgeCandidate) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[82]
+	mi := &file_protocol_evs_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8366,7 +8526,7 @@ func (x *EvsPurgeCandidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsPurgeCandidate.ProtoReflect.Descriptor instead.
 func (*EvsPurgeCandidate) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{82}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *EvsPurgeCandidate) GetTokenPath() [][]byte {
@@ -8424,7 +8584,7 @@ type EvsDropStatus struct {
 
 func (x *EvsDropStatus) Reset() {
 	*x = EvsDropStatus{}
-	mi := &file_protocol_evs_proto_msgTypes[83]
+	mi := &file_protocol_evs_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8436,7 +8596,7 @@ func (x *EvsDropStatus) String() string {
 func (*EvsDropStatus) ProtoMessage() {}
 
 func (x *EvsDropStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[83]
+	mi := &file_protocol_evs_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8449,7 +8609,7 @@ func (x *EvsDropStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDropStatus.ProtoReflect.Descriptor instead.
 func (*EvsDropStatus) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{83}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *EvsDropStatus) GetDropId() []byte {
@@ -8545,7 +8705,7 @@ type EvsDropsReply struct {
 
 func (x *EvsDropsReply) Reset() {
 	*x = EvsDropsReply{}
-	mi := &file_protocol_evs_proto_msgTypes[84]
+	mi := &file_protocol_evs_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8557,7 +8717,7 @@ func (x *EvsDropsReply) String() string {
 func (*EvsDropsReply) ProtoMessage() {}
 
 func (x *EvsDropsReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[84]
+	mi := &file_protocol_evs_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8570,7 +8730,7 @@ func (x *EvsDropsReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDropsReply.ProtoReflect.Descriptor instead.
 func (*EvsDropsReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{84}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *EvsDropsReply) GetDrops() []*EvsDropStatus {
@@ -8590,7 +8750,7 @@ type EvsDropPreviewRequest struct {
 
 func (x *EvsDropPreviewRequest) Reset() {
 	*x = EvsDropPreviewRequest{}
-	mi := &file_protocol_evs_proto_msgTypes[85]
+	mi := &file_protocol_evs_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8602,7 +8762,7 @@ func (x *EvsDropPreviewRequest) String() string {
 func (*EvsDropPreviewRequest) ProtoMessage() {}
 
 func (x *EvsDropPreviewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[85]
+	mi := &file_protocol_evs_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8615,7 +8775,7 @@ func (x *EvsDropPreviewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDropPreviewRequest.ProtoReflect.Descriptor instead.
 func (*EvsDropPreviewRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{85}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *EvsDropPreviewRequest) GetRefId() []byte {
@@ -8652,7 +8812,7 @@ type EvsDropPreviewReply struct {
 
 func (x *EvsDropPreviewReply) Reset() {
 	*x = EvsDropPreviewReply{}
-	mi := &file_protocol_evs_proto_msgTypes[86]
+	mi := &file_protocol_evs_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8664,7 +8824,7 @@ func (x *EvsDropPreviewReply) String() string {
 func (*EvsDropPreviewReply) ProtoMessage() {}
 
 func (x *EvsDropPreviewReply) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[86]
+	mi := &file_protocol_evs_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8677,7 +8837,7 @@ func (x *EvsDropPreviewReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDropPreviewReply.ProtoReflect.Descriptor instead.
 func (*EvsDropPreviewReply) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{86}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *EvsDropPreviewReply) GetPreviewId() []byte {
@@ -8777,7 +8937,7 @@ type EvsDropPreviewPath struct {
 
 func (x *EvsDropPreviewPath) Reset() {
 	*x = EvsDropPreviewPath{}
-	mi := &file_protocol_evs_proto_msgTypes[87]
+	mi := &file_protocol_evs_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8789,7 +8949,7 @@ func (x *EvsDropPreviewPath) String() string {
 func (*EvsDropPreviewPath) ProtoMessage() {}
 
 func (x *EvsDropPreviewPath) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_evs_proto_msgTypes[87]
+	mi := &file_protocol_evs_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8802,7 +8962,7 @@ func (x *EvsDropPreviewPath) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvsDropPreviewPath.ProtoReflect.Descriptor instead.
 func (*EvsDropPreviewPath) Descriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{87}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *EvsDropPreviewPath) GetListMatch() bool {
@@ -8960,14 +9120,22 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x06ref_id\x18\x02 \x01(\fR\x05refId\x12\x17\n" +
 	"\atip_oid\x18\x03 \x01(\fR\x06tipOid\x12&\n" +
 	"\x0foid_list_sha256\x18\x04 \x01(\fR\roidListSha256\x12\x14\n" +
-	"\x05count\x18\x05 \x01(\rR\x05count\"\x8c\x01\n" +
+	"\x05count\x18\x05 \x01(\rR\x05count\"\xc8\x01\n" +
 	"\tEvsReseed\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12\x15\n" +
 	"\x06ref_id\x18\x02 \x01(\fR\x05refId\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\x04R\aversion\x12\x14\n" +
 	"\x05chain\x18\x04 \x01(\fR\x05chain\x12\x1f\n" +
 	"\vincident_id\x18\x05 \x01(\fR\n" +
-	"incidentId\"\xf1\x01\n" +
+	"incidentId\x12:\n" +
+	"\x06import\x18\x06 \x01(\v2\".urnetwork.sidecar.EvsReseedImportR\x06import\"\xd9\x01\n" +
+	"\x0fEvsReseedImport\x122\n" +
+	"\x15source_genesis_sha256\x18\x01 \x01(\fR\x13sourceGenesisSha256\x12$\n" +
+	"\x0eexport_time_ms\x18\x02 \x01(\x03R\fexportTimeMs\x12\x1b\n" +
+	"\tref_count\x18\x03 \x01(\x04R\brefCount\x12\x1f\n" +
+	"\vrefs_sha256\x18\x04 \x01(\fR\n" +
+	"refsSha256\x12.\n" +
+	"\x04auth\x18\x05 \x01(\v2\x1a.urnetwork.sidecar.AuthPinR\x04auth\"\xf1\x01\n" +
 	"\bEvsMoved\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12\x15\n" +
 	"\x06ref_id\x18\x02 \x01(\fR\x05refId\x12\x18\n" +
@@ -9253,7 +9421,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x05drops\x18\b \x03(\v2 .urnetwork.sidecar.EvsReseedDropR\x05drops\"A\n" +
 	"\rEvsReseedDrop\x12\x1c\n" +
 	"\tstatement\x18\x01 \x01(\fR\tstatement\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\fR\x04body\"\xbb\x02\n" +
+	"\x04body\x18\x02 \x01(\fR\x04body\"\xf7\x02\n" +
 	"\x11EvsMigrateRequest\x12\x1c\n" +
 	"\tstatement\x18\x01 \x01(\fR\tstatement\x12\x18\n" +
 	"\apayload\x18\x02 \x01(\fR\apayload\x12\x14\n" +
@@ -9265,7 +9433,12 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\vpart_places\x18\a \x03(\v2\x1b.urnetwork.sidecar.EvsPlaceR\n" +
 	"partPlaces\x12\x14\n" +
 	"\x05moved\x18\b \x01(\fR\x05moved\x126\n" +
-	"\x05drops\x18\t \x03(\v2 .urnetwork.sidecar.EvsReseedDropR\x05drops\"e\n" +
+	"\x05drops\x18\t \x03(\v2 .urnetwork.sidecar.EvsReseedDropR\x05drops\x12:\n" +
+	"\bimported\x18\n" +
+	" \x01(\v2\x1e.urnetwork.sidecar.EvsImportedR\bimported\"?\n" +
+	"\vEvsImported\x12\x1c\n" +
+	"\tstatement\x18\x01 \x01(\fR\tstatement\x12\x12\n" +
+	"\x04refs\x18\x02 \x01(\fR\x04refs\"e\n" +
 	"\x0fEvsObjectsReply\x12<\n" +
 	"\aobjects\x18\x01 \x03(\v2\".urnetwork.sidecar.EvsListedObjectR\aobjects\x12\x14\n" +
 	"\x05after\x18\x02 \x01(\tR\x05after\"{\n" +
@@ -9333,7 +9506,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x0eEvsDepositHead\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x12\x14\n" +
 	"\x05chain\x18\x02 \x01(\fR\x05chain\x12)\n" +
-	"\x10consumed_through\x18\x03 \x01(\x04R\x0fconsumedThrough\"\xc2\x03\n" +
+	"\x10consumed_through\x18\x03 \x01(\x04R\x0fconsumedThrough\"\xde\x03\n" +
 	"\x0eEvsReadRequest\x12\x15\n" +
 	"\x06ref_id\x18\x01 \x01(\fR\x05refId\x12\x1f\n" +
 	"\vpin_version\x18\x02 \x01(\x04R\n" +
@@ -9348,7 +9521,8 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x04refs\x18\n" +
 	" \x03(\v2\x1d.urnetwork.sidecar.EvsReadRefR\x04refs\x12\x1d\n" +
 	"\n" +
-	"held_drops\x18\v \x03(\x04R\theldDrops\"\x91\x01\n" +
+	"held_drops\x18\v \x03(\x04R\theldDrops\x12\x1a\n" +
+	"\bimported\x18\f \x01(\bR\bimported\"\x91\x01\n" +
 	"\vEvsReadPath\x12A\n" +
 	"\vtoken_paths\x18\x01 \x03(\v2 .urnetwork.sidecar.EvsSourcePathR\n" +
 	"tokenPaths\x12\x18\n" +
@@ -9705,7 +9879,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x1fEVS_READ_PATH_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17EVS_READ_PATH_COLLECTED\x10\x01\x12\x1e\n" +
 	"\x1aEVS_READ_PATH_DROP_PENDING\x10\x02\x12\x19\n" +
-	"\x15EVS_READ_PATH_DROPPED\x10\x03*\xea\x01\n" +
+	"\x15EVS_READ_PATH_DROPPED\x10\x03*\x88\x02\n" +
 	"\x11EvsReadObjectKind\x12$\n" +
 	" EVS_READ_OBJECT_KIND_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17EVS_READ_OBJECT_SEGMENT\x10\x01\x12\x18\n" +
@@ -9713,7 +9887,8 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x18EVS_READ_OBJECT_MAP_PART\x10\x03\x12\x1c\n" +
 	"\x18EVS_READ_OBJECT_LOG_PAGE\x10\x04\x12 \n" +
 	"\x1cEVS_READ_OBJECT_BATCH_RECORD\x10\x05\x12\x1a\n" +
-	"\x16EVS_READ_OBJECT_RESEED\x10\x06*\xb4\x01\n" +
+	"\x16EVS_READ_OBJECT_RESEED\x10\x06\x12\x1c\n" +
+	"\x18EVS_READ_OBJECT_IMPORTED\x10\a*\xb4\x01\n" +
 	"\fEvsDropState\x12\x1e\n" +
 	"\x1aEVS_DROP_STATE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10EVS_DROP_PENDING\x10\x01\x12\x16\n" +
@@ -9754,7 +9929,7 @@ func file_protocol_evs_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_evs_proto_enumTypes = make([]protoimpl.EnumInfo, 25)
-var file_protocol_evs_proto_msgTypes = make([]protoimpl.MessageInfo, 88)
+var file_protocol_evs_proto_msgTypes = make([]protoimpl.MessageInfo, 90)
 var file_protocol_evs_proto_goTypes = []any{
 	(EvsPushFlag)(0),                 // 0: urnetwork.sidecar.EvsPushFlag
 	(EvsLocatorKind)(0),              // 1: urnetwork.sidecar.EvsLocatorKind
@@ -9794,88 +9969,90 @@ var file_protocol_evs_proto_goTypes = []any{
 	(*EvsSourcePath)(nil),            // 35: urnetwork.sidecar.EvsSourcePath
 	(*EvsImport)(nil),                // 36: urnetwork.sidecar.EvsImport
 	(*EvsReseed)(nil),                // 37: urnetwork.sidecar.EvsReseed
-	(*EvsMoved)(nil),                 // 38: urnetwork.sidecar.EvsMoved
-	(*EvsDropHistory)(nil),           // 39: urnetwork.sidecar.EvsDropHistory
-	(*EvsDropPath)(nil),              // 40: urnetwork.sidecar.EvsDropPath
-	(*EvsUploadReceipt)(nil),         // 41: urnetwork.sidecar.EvsUploadReceipt
-	(*EvsPlace)(nil),                 // 42: urnetwork.sidecar.EvsPlace
-	(*EvsPidxEntry)(nil),             // 43: urnetwork.sidecar.EvsPidxEntry
-	(*EvsPidxRecord)(nil),            // 44: urnetwork.sidecar.EvsPidxRecord
-	(*EvsPidxLogPage)(nil),           // 45: urnetwork.sidecar.EvsPidxLogPage
-	(*EvsHead)(nil),                  // 46: urnetwork.sidecar.EvsHead
-	(*EvsOverlay)(nil),               // 47: urnetwork.sidecar.EvsOverlay
-	(*EvsSealLease)(nil),             // 48: urnetwork.sidecar.EvsSealLease
-	(*EvsPathEpoch)(nil),             // 49: urnetwork.sidecar.EvsPathEpoch
-	(*EvsEpochSource)(nil),           // 50: urnetwork.sidecar.EvsEpochSource
-	(*EvsCollect)(nil),               // 51: urnetwork.sidecar.EvsCollect
-	(*EvsHeadChanged)(nil),           // 52: urnetwork.sidecar.EvsHeadChanged
-	(*EvsRepoObject)(nil),            // 53: urnetwork.sidecar.EvsRepoObject
-	(*EvsRepoPlacement)(nil),         // 54: urnetwork.sidecar.EvsRepoPlacement
-	(*EvsSlotObject)(nil),            // 55: urnetwork.sidecar.EvsSlotObject
-	(*EvsSlotKey)(nil),               // 56: urnetwork.sidecar.EvsSlotKey
-	(*EvsIndexEntry)(nil),            // 57: urnetwork.sidecar.EvsIndexEntry
-	(*EvsIndexVersion)(nil),          // 58: urnetwork.sidecar.EvsIndexVersion
-	(*EvsRemovalMarker)(nil),         // 59: urnetwork.sidecar.EvsRemovalMarker
-	(*EvsDropMark)(nil),              // 60: urnetwork.sidecar.EvsDropMark
-	(*EvsLogPage)(nil),               // 61: urnetwork.sidecar.EvsLogPage
-	(*EvsSealedFields)(nil),          // 62: urnetwork.sidecar.EvsSealedFields
-	(*EvsSealedMetadata)(nil),        // 63: urnetwork.sidecar.EvsSealedMetadata
-	(*EvsGitUpdate)(nil),             // 64: urnetwork.sidecar.EvsGitUpdate
-	(*EvsSealedBlob)(nil),            // 65: urnetwork.sidecar.EvsSealedBlob
-	(*EvsHistoryLocator)(nil),        // 66: urnetwork.sidecar.EvsHistoryLocator
-	(*EvsProvenance)(nil),            // 67: urnetwork.sidecar.EvsProvenance
-	(*EvsSealedCommit)(nil),          // 68: urnetwork.sidecar.EvsSealedCommit
-	(*EvsSealedTree)(nil),            // 69: urnetwork.sidecar.EvsSealedTree
-	(*EvsSealedChange)(nil),          // 70: urnetwork.sidecar.EvsSealedChange
-	(*EvsPushRequest)(nil),           // 71: urnetwork.sidecar.EvsPushRequest
-	(*EvsPartRequest)(nil),           // 72: urnetwork.sidecar.EvsPartRequest
-	(*EvsReseedRequest)(nil),         // 73: urnetwork.sidecar.EvsReseedRequest
-	(*EvsReseedDrop)(nil),            // 74: urnetwork.sidecar.EvsReseedDrop
-	(*EvsMigrateRequest)(nil),        // 75: urnetwork.sidecar.EvsMigrateRequest
-	(*EvsObjectsReply)(nil),          // 76: urnetwork.sidecar.EvsObjectsReply
-	(*EvsListedObject)(nil),          // 77: urnetwork.sidecar.EvsListedObject
-	(*EvsMoveRequest)(nil),           // 78: urnetwork.sidecar.EvsMoveRequest
-	(*EvsStoreObjectsReply)(nil),     // 79: urnetwork.sidecar.EvsStoreObjectsReply
-	(*EvsLeaseRequest)(nil),          // 80: urnetwork.sidecar.EvsLeaseRequest
-	(*EvsPathMapRequest)(nil),        // 81: urnetwork.sidecar.EvsPathMapRequest
-	(*EvsPathEpochBlockRequest)(nil), // 82: urnetwork.sidecar.EvsPathEpochBlockRequest
-	(*EvsSubscriptionRequest)(nil),   // 83: urnetwork.sidecar.EvsSubscriptionRequest
-	(*EvsSubscription)(nil),          // 84: urnetwork.sidecar.EvsSubscription
-	(*EvsSubscriptionsReply)(nil),    // 85: urnetwork.sidecar.EvsSubscriptionsReply
-	(*EvsPushReply)(nil),             // 86: urnetwork.sidecar.EvsPushReply
-	(*EvsRefusalReply)(nil),          // 87: urnetwork.sidecar.EvsRefusalReply
-	(*EvsQuotaRefusal)(nil),          // 88: urnetwork.sidecar.EvsQuotaRefusal
-	(*EvsDepositHead)(nil),           // 89: urnetwork.sidecar.EvsDepositHead
-	(*EvsReadRequest)(nil),           // 90: urnetwork.sidecar.EvsReadRequest
-	(*EvsReadPath)(nil),              // 91: urnetwork.sidecar.EvsReadPath
-	(*EvsReadRange)(nil),             // 92: urnetwork.sidecar.EvsReadRange
-	(*EvsReadMap)(nil),               // 93: urnetwork.sidecar.EvsReadMap
-	(*EvsReadPush)(nil),              // 94: urnetwork.sidecar.EvsReadPush
-	(*EvsReadRef)(nil),               // 95: urnetwork.sidecar.EvsReadRef
-	(*EvsReadFrame)(nil),             // 96: urnetwork.sidecar.EvsReadFrame
-	(*EvsHeadSummary)(nil),           // 97: urnetwork.sidecar.EvsHeadSummary
-	(*EvsReadStatement)(nil),         // 98: urnetwork.sidecar.EvsReadStatement
-	(*EvsReadPathReply)(nil),         // 99: urnetwork.sidecar.EvsReadPathReply
-	(*EvsDeltaProof)(nil),            // 100: urnetwork.sidecar.EvsDeltaProof
-	(*EvsMerkleProof)(nil),           // 101: urnetwork.sidecar.EvsMerkleProof
-	(*EvsAbsenceProof)(nil),          // 102: urnetwork.sidecar.EvsAbsenceProof
-	(*EvsReadObject)(nil),            // 103: urnetwork.sidecar.EvsReadObject
-	(*EvsRefsReply)(nil),             // 104: urnetwork.sidecar.EvsRefsReply
-	(*EvsLogReply)(nil),              // 105: urnetwork.sidecar.EvsLogReply
-	(*EvsPurgeList)(nil),             // 106: urnetwork.sidecar.EvsPurgeList
-	(*EvsPurgeCandidate)(nil),        // 107: urnetwork.sidecar.EvsPurgeCandidate
-	(*EvsDropStatus)(nil),            // 108: urnetwork.sidecar.EvsDropStatus
-	(*EvsDropsReply)(nil),            // 109: urnetwork.sidecar.EvsDropsReply
-	(*EvsDropPreviewRequest)(nil),    // 110: urnetwork.sidecar.EvsDropPreviewRequest
-	(*EvsDropPreviewReply)(nil),      // 111: urnetwork.sidecar.EvsDropPreviewReply
-	(*EvsDropPreviewPath)(nil),       // 112: urnetwork.sidecar.EvsDropPreviewPath
-	(*bridge.AuthPin)(nil),           // 113: urnetwork.sidecar.AuthPin
-	(RepoKind)(0),                    // 114: urnetwork.sidecar.RepoKind
-	(*GroupHead)(nil),                // 115: urnetwork.sidecar.GroupHead
+	(*EvsReseedImport)(nil),          // 38: urnetwork.sidecar.EvsReseedImport
+	(*EvsMoved)(nil),                 // 39: urnetwork.sidecar.EvsMoved
+	(*EvsDropHistory)(nil),           // 40: urnetwork.sidecar.EvsDropHistory
+	(*EvsDropPath)(nil),              // 41: urnetwork.sidecar.EvsDropPath
+	(*EvsUploadReceipt)(nil),         // 42: urnetwork.sidecar.EvsUploadReceipt
+	(*EvsPlace)(nil),                 // 43: urnetwork.sidecar.EvsPlace
+	(*EvsPidxEntry)(nil),             // 44: urnetwork.sidecar.EvsPidxEntry
+	(*EvsPidxRecord)(nil),            // 45: urnetwork.sidecar.EvsPidxRecord
+	(*EvsPidxLogPage)(nil),           // 46: urnetwork.sidecar.EvsPidxLogPage
+	(*EvsHead)(nil),                  // 47: urnetwork.sidecar.EvsHead
+	(*EvsOverlay)(nil),               // 48: urnetwork.sidecar.EvsOverlay
+	(*EvsSealLease)(nil),             // 49: urnetwork.sidecar.EvsSealLease
+	(*EvsPathEpoch)(nil),             // 50: urnetwork.sidecar.EvsPathEpoch
+	(*EvsEpochSource)(nil),           // 51: urnetwork.sidecar.EvsEpochSource
+	(*EvsCollect)(nil),               // 52: urnetwork.sidecar.EvsCollect
+	(*EvsHeadChanged)(nil),           // 53: urnetwork.sidecar.EvsHeadChanged
+	(*EvsRepoObject)(nil),            // 54: urnetwork.sidecar.EvsRepoObject
+	(*EvsRepoPlacement)(nil),         // 55: urnetwork.sidecar.EvsRepoPlacement
+	(*EvsSlotObject)(nil),            // 56: urnetwork.sidecar.EvsSlotObject
+	(*EvsSlotKey)(nil),               // 57: urnetwork.sidecar.EvsSlotKey
+	(*EvsIndexEntry)(nil),            // 58: urnetwork.sidecar.EvsIndexEntry
+	(*EvsIndexVersion)(nil),          // 59: urnetwork.sidecar.EvsIndexVersion
+	(*EvsRemovalMarker)(nil),         // 60: urnetwork.sidecar.EvsRemovalMarker
+	(*EvsDropMark)(nil),              // 61: urnetwork.sidecar.EvsDropMark
+	(*EvsLogPage)(nil),               // 62: urnetwork.sidecar.EvsLogPage
+	(*EvsSealedFields)(nil),          // 63: urnetwork.sidecar.EvsSealedFields
+	(*EvsSealedMetadata)(nil),        // 64: urnetwork.sidecar.EvsSealedMetadata
+	(*EvsGitUpdate)(nil),             // 65: urnetwork.sidecar.EvsGitUpdate
+	(*EvsSealedBlob)(nil),            // 66: urnetwork.sidecar.EvsSealedBlob
+	(*EvsHistoryLocator)(nil),        // 67: urnetwork.sidecar.EvsHistoryLocator
+	(*EvsProvenance)(nil),            // 68: urnetwork.sidecar.EvsProvenance
+	(*EvsSealedCommit)(nil),          // 69: urnetwork.sidecar.EvsSealedCommit
+	(*EvsSealedTree)(nil),            // 70: urnetwork.sidecar.EvsSealedTree
+	(*EvsSealedChange)(nil),          // 71: urnetwork.sidecar.EvsSealedChange
+	(*EvsPushRequest)(nil),           // 72: urnetwork.sidecar.EvsPushRequest
+	(*EvsPartRequest)(nil),           // 73: urnetwork.sidecar.EvsPartRequest
+	(*EvsReseedRequest)(nil),         // 74: urnetwork.sidecar.EvsReseedRequest
+	(*EvsReseedDrop)(nil),            // 75: urnetwork.sidecar.EvsReseedDrop
+	(*EvsMigrateRequest)(nil),        // 76: urnetwork.sidecar.EvsMigrateRequest
+	(*EvsImported)(nil),              // 77: urnetwork.sidecar.EvsImported
+	(*EvsObjectsReply)(nil),          // 78: urnetwork.sidecar.EvsObjectsReply
+	(*EvsListedObject)(nil),          // 79: urnetwork.sidecar.EvsListedObject
+	(*EvsMoveRequest)(nil),           // 80: urnetwork.sidecar.EvsMoveRequest
+	(*EvsStoreObjectsReply)(nil),     // 81: urnetwork.sidecar.EvsStoreObjectsReply
+	(*EvsLeaseRequest)(nil),          // 82: urnetwork.sidecar.EvsLeaseRequest
+	(*EvsPathMapRequest)(nil),        // 83: urnetwork.sidecar.EvsPathMapRequest
+	(*EvsPathEpochBlockRequest)(nil), // 84: urnetwork.sidecar.EvsPathEpochBlockRequest
+	(*EvsSubscriptionRequest)(nil),   // 85: urnetwork.sidecar.EvsSubscriptionRequest
+	(*EvsSubscription)(nil),          // 86: urnetwork.sidecar.EvsSubscription
+	(*EvsSubscriptionsReply)(nil),    // 87: urnetwork.sidecar.EvsSubscriptionsReply
+	(*EvsPushReply)(nil),             // 88: urnetwork.sidecar.EvsPushReply
+	(*EvsRefusalReply)(nil),          // 89: urnetwork.sidecar.EvsRefusalReply
+	(*EvsQuotaRefusal)(nil),          // 90: urnetwork.sidecar.EvsQuotaRefusal
+	(*EvsDepositHead)(nil),           // 91: urnetwork.sidecar.EvsDepositHead
+	(*EvsReadRequest)(nil),           // 92: urnetwork.sidecar.EvsReadRequest
+	(*EvsReadPath)(nil),              // 93: urnetwork.sidecar.EvsReadPath
+	(*EvsReadRange)(nil),             // 94: urnetwork.sidecar.EvsReadRange
+	(*EvsReadMap)(nil),               // 95: urnetwork.sidecar.EvsReadMap
+	(*EvsReadPush)(nil),              // 96: urnetwork.sidecar.EvsReadPush
+	(*EvsReadRef)(nil),               // 97: urnetwork.sidecar.EvsReadRef
+	(*EvsReadFrame)(nil),             // 98: urnetwork.sidecar.EvsReadFrame
+	(*EvsHeadSummary)(nil),           // 99: urnetwork.sidecar.EvsHeadSummary
+	(*EvsReadStatement)(nil),         // 100: urnetwork.sidecar.EvsReadStatement
+	(*EvsReadPathReply)(nil),         // 101: urnetwork.sidecar.EvsReadPathReply
+	(*EvsDeltaProof)(nil),            // 102: urnetwork.sidecar.EvsDeltaProof
+	(*EvsMerkleProof)(nil),           // 103: urnetwork.sidecar.EvsMerkleProof
+	(*EvsAbsenceProof)(nil),          // 104: urnetwork.sidecar.EvsAbsenceProof
+	(*EvsReadObject)(nil),            // 105: urnetwork.sidecar.EvsReadObject
+	(*EvsRefsReply)(nil),             // 106: urnetwork.sidecar.EvsRefsReply
+	(*EvsLogReply)(nil),              // 107: urnetwork.sidecar.EvsLogReply
+	(*EvsPurgeList)(nil),             // 108: urnetwork.sidecar.EvsPurgeList
+	(*EvsPurgeCandidate)(nil),        // 109: urnetwork.sidecar.EvsPurgeCandidate
+	(*EvsDropStatus)(nil),            // 110: urnetwork.sidecar.EvsDropStatus
+	(*EvsDropsReply)(nil),            // 111: urnetwork.sidecar.EvsDropsReply
+	(*EvsDropPreviewRequest)(nil),    // 112: urnetwork.sidecar.EvsDropPreviewRequest
+	(*EvsDropPreviewReply)(nil),      // 113: urnetwork.sidecar.EvsDropPreviewReply
+	(*EvsDropPreviewPath)(nil),       // 114: urnetwork.sidecar.EvsDropPreviewPath
+	(*bridge.AuthPin)(nil),           // 115: urnetwork.sidecar.AuthPin
+	(RepoKind)(0),                    // 116: urnetwork.sidecar.RepoKind
+	(*GroupHead)(nil),                // 117: urnetwork.sidecar.GroupHead
 }
 var file_protocol_evs_proto_depIdxs = []int32{
 	27,  // 0: urnetwork.sidecar.EvsPush.changes:type_name -> urnetwork.sidecar.EvsChange
-	113, // 1: urnetwork.sidecar.EvsPush.auth:type_name -> urnetwork.sidecar.AuthPin
+	115, // 1: urnetwork.sidecar.EvsPush.auth:type_name -> urnetwork.sidecar.AuthPin
 	26,  // 2: urnetwork.sidecar.EvsPush.changed_prefixes:type_name -> urnetwork.sidecar.EvsTokenPath
 	27,  // 3: urnetwork.sidecar.EvsPushPart.changes:type_name -> urnetwork.sidecar.EvsChange
 	32,  // 4: urnetwork.sidecar.EvsEntryVersion.chain:type_name -> urnetwork.sidecar.EvsLocator
@@ -9883,107 +10060,110 @@ var file_protocol_evs_proto_depIdxs = []int32{
 	31,  // 6: urnetwork.sidecar.EvsNameTable.names:type_name -> urnetwork.sidecar.EvsName
 	34,  // 7: urnetwork.sidecar.EvsPathMap.moves:type_name -> urnetwork.sidecar.EvsPathMove
 	35,  // 8: urnetwork.sidecar.EvsPathMove.sources:type_name -> urnetwork.sidecar.EvsSourcePath
-	113, // 9: urnetwork.sidecar.EvsMoved.auth:type_name -> urnetwork.sidecar.AuthPin
-	40,  // 10: urnetwork.sidecar.EvsDropHistory.paths:type_name -> urnetwork.sidecar.EvsDropPath
-	35,  // 11: urnetwork.sidecar.EvsDropPath.lineage:type_name -> urnetwork.sidecar.EvsSourcePath
-	11,  // 12: urnetwork.sidecar.EvsPidxEntry.container_kind:type_name -> urnetwork.sidecar.EvsContainerKind
-	44,  // 13: urnetwork.sidecar.EvsPidxEntry.records:type_name -> urnetwork.sidecar.EvsPidxRecord
-	45,  // 14: urnetwork.sidecar.EvsPidxEntry.log_pages:type_name -> urnetwork.sidecar.EvsPidxLogPage
-	12,  // 15: urnetwork.sidecar.EvsPidxRecord.type:type_name -> urnetwork.sidecar.EvsBatchRecordType
-	42,  // 16: urnetwork.sidecar.EvsPidxRecord.place:type_name -> urnetwork.sidecar.EvsPlace
-	47,  // 17: urnetwork.sidecar.EvsHead.base:type_name -> urnetwork.sidecar.EvsOverlay
-	113, // 18: urnetwork.sidecar.EvsHead.auth:type_name -> urnetwork.sidecar.AuthPin
-	49,  // 19: urnetwork.sidecar.EvsHead.path_epoch:type_name -> urnetwork.sidecar.EvsPathEpoch
-	48,  // 20: urnetwork.sidecar.EvsHead.lease:type_name -> urnetwork.sidecar.EvsSealLease
-	51,  // 21: urnetwork.sidecar.EvsHead.collect:type_name -> urnetwork.sidecar.EvsCollect
-	50,  // 22: urnetwork.sidecar.EvsPathEpoch.sources:type_name -> urnetwork.sidecar.EvsEpochSource
-	114, // 23: urnetwork.sidecar.EvsRepoObject.kind:type_name -> urnetwork.sidecar.RepoKind
-	15,  // 24: urnetwork.sidecar.EvsRepoObject.state:type_name -> urnetwork.sidecar.EvsRepoState
-	16,  // 25: urnetwork.sidecar.EvsRepoObject.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
-	56,  // 26: urnetwork.sidecar.EvsSlotObject.keys:type_name -> urnetwork.sidecar.EvsSlotKey
-	58,  // 27: urnetwork.sidecar.EvsIndexEntry.versions:type_name -> urnetwork.sidecar.EvsIndexVersion
-	30,  // 28: urnetwork.sidecar.EvsIndexEntry.names:type_name -> urnetwork.sidecar.EvsNameTable
-	59,  // 29: urnetwork.sidecar.EvsIndexEntry.marker:type_name -> urnetwork.sidecar.EvsRemovalMarker
-	60,  // 30: urnetwork.sidecar.EvsIndexEntry.drop_mark:type_name -> urnetwork.sidecar.EvsDropMark
-	10,  // 31: urnetwork.sidecar.EvsSealedFields.oid_kind:type_name -> urnetwork.sidecar.EvsOidKind
-	115, // 32: urnetwork.sidecar.EvsSealedMetadata.group:type_name -> urnetwork.sidecar.GroupHead
-	67,  // 33: urnetwork.sidecar.EvsSealedMetadata.provenance:type_name -> urnetwork.sidecar.EvsProvenance
-	68,  // 34: urnetwork.sidecar.EvsSealedMetadata.commits:type_name -> urnetwork.sidecar.EvsSealedCommit
-	64,  // 35: urnetwork.sidecar.EvsSealedMetadata.git:type_name -> urnetwork.sidecar.EvsGitUpdate
-	47,  // 36: urnetwork.sidecar.EvsSealedMetadata.base:type_name -> urnetwork.sidecar.EvsOverlay
-	6,   // 37: urnetwork.sidecar.EvsGitUpdate.shape:type_name -> urnetwork.sidecar.EvsGitShape
-	47,  // 38: urnetwork.sidecar.EvsGitUpdate.sources:type_name -> urnetwork.sidecar.EvsOverlay
-	65,  // 39: urnetwork.sidecar.EvsGitUpdate.blobs:type_name -> urnetwork.sidecar.EvsSealedBlob
-	66,  // 40: urnetwork.sidecar.EvsSealedBlob.records:type_name -> urnetwork.sidecar.EvsHistoryLocator
-	70,  // 41: urnetwork.sidecar.EvsSealedCommit.changes:type_name -> urnetwork.sidecar.EvsSealedChange
-	69,  // 42: urnetwork.sidecar.EvsSealedCommit.trees:type_name -> urnetwork.sidecar.EvsSealedTree
-	41,  // 43: urnetwork.sidecar.EvsPushRequest.receipts:type_name -> urnetwork.sidecar.EvsUploadReceipt
-	42,  // 44: urnetwork.sidecar.EvsPushRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
-	41,  // 45: urnetwork.sidecar.EvsPartRequest.receipts:type_name -> urnetwork.sidecar.EvsUploadReceipt
-	42,  // 46: urnetwork.sidecar.EvsReseedRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
-	74,  // 47: urnetwork.sidecar.EvsReseedRequest.drops:type_name -> urnetwork.sidecar.EvsReseedDrop
-	42,  // 48: urnetwork.sidecar.EvsMigrateRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
-	74,  // 49: urnetwork.sidecar.EvsMigrateRequest.drops:type_name -> urnetwork.sidecar.EvsReseedDrop
-	77,  // 50: urnetwork.sidecar.EvsObjectsReply.objects:type_name -> urnetwork.sidecar.EvsListedObject
-	15,  // 51: urnetwork.sidecar.EvsMoveRequest.to:type_name -> urnetwork.sidecar.EvsRepoState
-	16,  // 52: urnetwork.sidecar.EvsMoveRequest.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
-	77,  // 53: urnetwork.sidecar.EvsStoreObjectsReply.objects:type_name -> urnetwork.sidecar.EvsListedObject
-	26,  // 54: urnetwork.sidecar.EvsSubscriptionRequest.prefixes:type_name -> urnetwork.sidecar.EvsTokenPath
-	26,  // 55: urnetwork.sidecar.EvsSubscription.prefix:type_name -> urnetwork.sidecar.EvsTokenPath
-	84,  // 56: urnetwork.sidecar.EvsSubscriptionsReply.subscriptions:type_name -> urnetwork.sidecar.EvsSubscription
-	42,  // 57: urnetwork.sidecar.EvsPushReply.place:type_name -> urnetwork.sidecar.EvsPlace
-	89,  // 58: urnetwork.sidecar.EvsPushReply.deposit_head:type_name -> urnetwork.sidecar.EvsDepositHead
-	17,  // 59: urnetwork.sidecar.EvsRefusalReply.code:type_name -> urnetwork.sidecar.EvsRefusalCode
-	26,  // 60: urnetwork.sidecar.EvsRefusalReply.paths:type_name -> urnetwork.sidecar.EvsTokenPath
-	18,  // 61: urnetwork.sidecar.EvsRefusalReply.outcome:type_name -> urnetwork.sidecar.EvsPushOutcome
-	88,  // 62: urnetwork.sidecar.EvsRefusalReply.quota:type_name -> urnetwork.sidecar.EvsQuotaRefusal
-	89,  // 63: urnetwork.sidecar.EvsRefusalReply.deposit_head:type_name -> urnetwork.sidecar.EvsDepositHead
-	16,  // 64: urnetwork.sidecar.EvsRefusalReply.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
-	91,  // 65: urnetwork.sidecar.EvsReadRequest.paths:type_name -> urnetwork.sidecar.EvsReadPath
-	92,  // 66: urnetwork.sidecar.EvsReadRequest.ranges:type_name -> urnetwork.sidecar.EvsReadRange
-	93,  // 67: urnetwork.sidecar.EvsReadRequest.maps:type_name -> urnetwork.sidecar.EvsReadMap
-	94,  // 68: urnetwork.sidecar.EvsReadRequest.pushes:type_name -> urnetwork.sidecar.EvsReadPush
-	95,  // 69: urnetwork.sidecar.EvsReadRequest.refs:type_name -> urnetwork.sidecar.EvsReadRef
-	35,  // 70: urnetwork.sidecar.EvsReadPath.token_paths:type_name -> urnetwork.sidecar.EvsSourcePath
-	97,  // 71: urnetwork.sidecar.EvsReadFrame.head:type_name -> urnetwork.sidecar.EvsHeadSummary
-	98,  // 72: urnetwork.sidecar.EvsReadFrame.statement:type_name -> urnetwork.sidecar.EvsReadStatement
-	99,  // 73: urnetwork.sidecar.EvsReadFrame.path:type_name -> urnetwork.sidecar.EvsReadPathReply
-	103, // 74: urnetwork.sidecar.EvsReadFrame.object:type_name -> urnetwork.sidecar.EvsReadObject
-	87,  // 75: urnetwork.sidecar.EvsReadFrame.error:type_name -> urnetwork.sidecar.EvsRefusalReply
-	4,   // 76: urnetwork.sidecar.EvsHeadSummary.ref_kind:type_name -> urnetwork.sidecar.EvsRefKind
-	5,   // 77: urnetwork.sidecar.EvsHeadSummary.ref_mode:type_name -> urnetwork.sidecar.EvsRefMode
-	47,  // 78: urnetwork.sidecar.EvsHeadSummary.base:type_name -> urnetwork.sidecar.EvsOverlay
-	113, // 79: urnetwork.sidecar.EvsHeadSummary.auth:type_name -> urnetwork.sidecar.AuthPin
-	49,  // 80: urnetwork.sidecar.EvsHeadSummary.path_epoch:type_name -> urnetwork.sidecar.EvsPathEpoch
-	58,  // 81: urnetwork.sidecar.EvsReadPathReply.version:type_name -> urnetwork.sidecar.EvsIndexVersion
-	101, // 82: urnetwork.sidecar.EvsReadPathReply.proof:type_name -> urnetwork.sidecar.EvsMerkleProof
-	102, // 83: urnetwork.sidecar.EvsReadPathReply.absences:type_name -> urnetwork.sidecar.EvsAbsenceProof
-	59,  // 84: urnetwork.sidecar.EvsReadPathReply.removal:type_name -> urnetwork.sidecar.EvsRemovalMarker
-	47,  // 85: urnetwork.sidecar.EvsReadPathReply.base:type_name -> urnetwork.sidecar.EvsOverlay
-	30,  // 86: urnetwork.sidecar.EvsReadPathReply.names:type_name -> urnetwork.sidecar.EvsNameTable
-	58,  // 87: urnetwork.sidecar.EvsReadPathReply.deltas:type_name -> urnetwork.sidecar.EvsIndexVersion
-	19,  // 88: urnetwork.sidecar.EvsReadPathReply.state:type_name -> urnetwork.sidecar.EvsReadPathState
-	100, // 89: urnetwork.sidecar.EvsReadPathReply.delta_proofs:type_name -> urnetwork.sidecar.EvsDeltaProof
-	101, // 90: urnetwork.sidecar.EvsDeltaProof.proof:type_name -> urnetwork.sidecar.EvsMerkleProof
-	101, // 91: urnetwork.sidecar.EvsAbsenceProof.below:type_name -> urnetwork.sidecar.EvsMerkleProof
-	101, // 92: urnetwork.sidecar.EvsAbsenceProof.above:type_name -> urnetwork.sidecar.EvsMerkleProof
-	101, // 93: urnetwork.sidecar.EvsAbsenceProof.present:type_name -> urnetwork.sidecar.EvsMerkleProof
-	20,  // 94: urnetwork.sidecar.EvsReadObject.kind:type_name -> urnetwork.sidecar.EvsReadObjectKind
-	97,  // 95: urnetwork.sidecar.EvsRefsReply.refs:type_name -> urnetwork.sidecar.EvsHeadSummary
-	98,  // 96: urnetwork.sidecar.EvsLogReply.statements:type_name -> urnetwork.sidecar.EvsReadStatement
-	107, // 97: urnetwork.sidecar.EvsPurgeList.candidates:type_name -> urnetwork.sidecar.EvsPurgeCandidate
-	21,  // 98: urnetwork.sidecar.EvsDropStatus.state:type_name -> urnetwork.sidecar.EvsDropState
-	22,  // 99: urnetwork.sidecar.EvsDropStatus.phase:type_name -> urnetwork.sidecar.EvsDropPhase
-	23,  // 100: urnetwork.sidecar.EvsDropStatus.reason:type_name -> urnetwork.sidecar.EvsDropRefusal
-	108, // 101: urnetwork.sidecar.EvsDropsReply.drops:type_name -> urnetwork.sidecar.EvsDropStatus
-	40,  // 102: urnetwork.sidecar.EvsDropPreviewRequest.paths:type_name -> urnetwork.sidecar.EvsDropPath
-	24,  // 103: urnetwork.sidecar.EvsDropPreviewReply.state:type_name -> urnetwork.sidecar.EvsDropPreviewState
-	112, // 104: urnetwork.sidecar.EvsDropPreviewReply.paths:type_name -> urnetwork.sidecar.EvsDropPreviewPath
-	105, // [105:105] is the sub-list for method output_type
-	105, // [105:105] is the sub-list for method input_type
-	105, // [105:105] is the sub-list for extension type_name
-	105, // [105:105] is the sub-list for extension extendee
-	0,   // [0:105] is the sub-list for field type_name
+	38,  // 9: urnetwork.sidecar.EvsReseed.import:type_name -> urnetwork.sidecar.EvsReseedImport
+	115, // 10: urnetwork.sidecar.EvsReseedImport.auth:type_name -> urnetwork.sidecar.AuthPin
+	115, // 11: urnetwork.sidecar.EvsMoved.auth:type_name -> urnetwork.sidecar.AuthPin
+	41,  // 12: urnetwork.sidecar.EvsDropHistory.paths:type_name -> urnetwork.sidecar.EvsDropPath
+	35,  // 13: urnetwork.sidecar.EvsDropPath.lineage:type_name -> urnetwork.sidecar.EvsSourcePath
+	11,  // 14: urnetwork.sidecar.EvsPidxEntry.container_kind:type_name -> urnetwork.sidecar.EvsContainerKind
+	45,  // 15: urnetwork.sidecar.EvsPidxEntry.records:type_name -> urnetwork.sidecar.EvsPidxRecord
+	46,  // 16: urnetwork.sidecar.EvsPidxEntry.log_pages:type_name -> urnetwork.sidecar.EvsPidxLogPage
+	12,  // 17: urnetwork.sidecar.EvsPidxRecord.type:type_name -> urnetwork.sidecar.EvsBatchRecordType
+	43,  // 18: urnetwork.sidecar.EvsPidxRecord.place:type_name -> urnetwork.sidecar.EvsPlace
+	48,  // 19: urnetwork.sidecar.EvsHead.base:type_name -> urnetwork.sidecar.EvsOverlay
+	115, // 20: urnetwork.sidecar.EvsHead.auth:type_name -> urnetwork.sidecar.AuthPin
+	50,  // 21: urnetwork.sidecar.EvsHead.path_epoch:type_name -> urnetwork.sidecar.EvsPathEpoch
+	49,  // 22: urnetwork.sidecar.EvsHead.lease:type_name -> urnetwork.sidecar.EvsSealLease
+	52,  // 23: urnetwork.sidecar.EvsHead.collect:type_name -> urnetwork.sidecar.EvsCollect
+	51,  // 24: urnetwork.sidecar.EvsPathEpoch.sources:type_name -> urnetwork.sidecar.EvsEpochSource
+	116, // 25: urnetwork.sidecar.EvsRepoObject.kind:type_name -> urnetwork.sidecar.RepoKind
+	15,  // 26: urnetwork.sidecar.EvsRepoObject.state:type_name -> urnetwork.sidecar.EvsRepoState
+	16,  // 27: urnetwork.sidecar.EvsRepoObject.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
+	57,  // 28: urnetwork.sidecar.EvsSlotObject.keys:type_name -> urnetwork.sidecar.EvsSlotKey
+	59,  // 29: urnetwork.sidecar.EvsIndexEntry.versions:type_name -> urnetwork.sidecar.EvsIndexVersion
+	30,  // 30: urnetwork.sidecar.EvsIndexEntry.names:type_name -> urnetwork.sidecar.EvsNameTable
+	60,  // 31: urnetwork.sidecar.EvsIndexEntry.marker:type_name -> urnetwork.sidecar.EvsRemovalMarker
+	61,  // 32: urnetwork.sidecar.EvsIndexEntry.drop_mark:type_name -> urnetwork.sidecar.EvsDropMark
+	10,  // 33: urnetwork.sidecar.EvsSealedFields.oid_kind:type_name -> urnetwork.sidecar.EvsOidKind
+	117, // 34: urnetwork.sidecar.EvsSealedMetadata.group:type_name -> urnetwork.sidecar.GroupHead
+	68,  // 35: urnetwork.sidecar.EvsSealedMetadata.provenance:type_name -> urnetwork.sidecar.EvsProvenance
+	69,  // 36: urnetwork.sidecar.EvsSealedMetadata.commits:type_name -> urnetwork.sidecar.EvsSealedCommit
+	65,  // 37: urnetwork.sidecar.EvsSealedMetadata.git:type_name -> urnetwork.sidecar.EvsGitUpdate
+	48,  // 38: urnetwork.sidecar.EvsSealedMetadata.base:type_name -> urnetwork.sidecar.EvsOverlay
+	6,   // 39: urnetwork.sidecar.EvsGitUpdate.shape:type_name -> urnetwork.sidecar.EvsGitShape
+	48,  // 40: urnetwork.sidecar.EvsGitUpdate.sources:type_name -> urnetwork.sidecar.EvsOverlay
+	66,  // 41: urnetwork.sidecar.EvsGitUpdate.blobs:type_name -> urnetwork.sidecar.EvsSealedBlob
+	67,  // 42: urnetwork.sidecar.EvsSealedBlob.records:type_name -> urnetwork.sidecar.EvsHistoryLocator
+	71,  // 43: urnetwork.sidecar.EvsSealedCommit.changes:type_name -> urnetwork.sidecar.EvsSealedChange
+	70,  // 44: urnetwork.sidecar.EvsSealedCommit.trees:type_name -> urnetwork.sidecar.EvsSealedTree
+	42,  // 45: urnetwork.sidecar.EvsPushRequest.receipts:type_name -> urnetwork.sidecar.EvsUploadReceipt
+	43,  // 46: urnetwork.sidecar.EvsPushRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
+	42,  // 47: urnetwork.sidecar.EvsPartRequest.receipts:type_name -> urnetwork.sidecar.EvsUploadReceipt
+	43,  // 48: urnetwork.sidecar.EvsReseedRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
+	75,  // 49: urnetwork.sidecar.EvsReseedRequest.drops:type_name -> urnetwork.sidecar.EvsReseedDrop
+	43,  // 50: urnetwork.sidecar.EvsMigrateRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
+	75,  // 51: urnetwork.sidecar.EvsMigrateRequest.drops:type_name -> urnetwork.sidecar.EvsReseedDrop
+	77,  // 52: urnetwork.sidecar.EvsMigrateRequest.imported:type_name -> urnetwork.sidecar.EvsImported
+	79,  // 53: urnetwork.sidecar.EvsObjectsReply.objects:type_name -> urnetwork.sidecar.EvsListedObject
+	15,  // 54: urnetwork.sidecar.EvsMoveRequest.to:type_name -> urnetwork.sidecar.EvsRepoState
+	16,  // 55: urnetwork.sidecar.EvsMoveRequest.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
+	79,  // 56: urnetwork.sidecar.EvsStoreObjectsReply.objects:type_name -> urnetwork.sidecar.EvsListedObject
+	26,  // 57: urnetwork.sidecar.EvsSubscriptionRequest.prefixes:type_name -> urnetwork.sidecar.EvsTokenPath
+	26,  // 58: urnetwork.sidecar.EvsSubscription.prefix:type_name -> urnetwork.sidecar.EvsTokenPath
+	86,  // 59: urnetwork.sidecar.EvsSubscriptionsReply.subscriptions:type_name -> urnetwork.sidecar.EvsSubscription
+	43,  // 60: urnetwork.sidecar.EvsPushReply.place:type_name -> urnetwork.sidecar.EvsPlace
+	91,  // 61: urnetwork.sidecar.EvsPushReply.deposit_head:type_name -> urnetwork.sidecar.EvsDepositHead
+	17,  // 62: urnetwork.sidecar.EvsRefusalReply.code:type_name -> urnetwork.sidecar.EvsRefusalCode
+	26,  // 63: urnetwork.sidecar.EvsRefusalReply.paths:type_name -> urnetwork.sidecar.EvsTokenPath
+	18,  // 64: urnetwork.sidecar.EvsRefusalReply.outcome:type_name -> urnetwork.sidecar.EvsPushOutcome
+	90,  // 65: urnetwork.sidecar.EvsRefusalReply.quota:type_name -> urnetwork.sidecar.EvsQuotaRefusal
+	91,  // 66: urnetwork.sidecar.EvsRefusalReply.deposit_head:type_name -> urnetwork.sidecar.EvsDepositHead
+	16,  // 67: urnetwork.sidecar.EvsRefusalReply.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
+	93,  // 68: urnetwork.sidecar.EvsReadRequest.paths:type_name -> urnetwork.sidecar.EvsReadPath
+	94,  // 69: urnetwork.sidecar.EvsReadRequest.ranges:type_name -> urnetwork.sidecar.EvsReadRange
+	95,  // 70: urnetwork.sidecar.EvsReadRequest.maps:type_name -> urnetwork.sidecar.EvsReadMap
+	96,  // 71: urnetwork.sidecar.EvsReadRequest.pushes:type_name -> urnetwork.sidecar.EvsReadPush
+	97,  // 72: urnetwork.sidecar.EvsReadRequest.refs:type_name -> urnetwork.sidecar.EvsReadRef
+	35,  // 73: urnetwork.sidecar.EvsReadPath.token_paths:type_name -> urnetwork.sidecar.EvsSourcePath
+	99,  // 74: urnetwork.sidecar.EvsReadFrame.head:type_name -> urnetwork.sidecar.EvsHeadSummary
+	100, // 75: urnetwork.sidecar.EvsReadFrame.statement:type_name -> urnetwork.sidecar.EvsReadStatement
+	101, // 76: urnetwork.sidecar.EvsReadFrame.path:type_name -> urnetwork.sidecar.EvsReadPathReply
+	105, // 77: urnetwork.sidecar.EvsReadFrame.object:type_name -> urnetwork.sidecar.EvsReadObject
+	89,  // 78: urnetwork.sidecar.EvsReadFrame.error:type_name -> urnetwork.sidecar.EvsRefusalReply
+	4,   // 79: urnetwork.sidecar.EvsHeadSummary.ref_kind:type_name -> urnetwork.sidecar.EvsRefKind
+	5,   // 80: urnetwork.sidecar.EvsHeadSummary.ref_mode:type_name -> urnetwork.sidecar.EvsRefMode
+	48,  // 81: urnetwork.sidecar.EvsHeadSummary.base:type_name -> urnetwork.sidecar.EvsOverlay
+	115, // 82: urnetwork.sidecar.EvsHeadSummary.auth:type_name -> urnetwork.sidecar.AuthPin
+	50,  // 83: urnetwork.sidecar.EvsHeadSummary.path_epoch:type_name -> urnetwork.sidecar.EvsPathEpoch
+	59,  // 84: urnetwork.sidecar.EvsReadPathReply.version:type_name -> urnetwork.sidecar.EvsIndexVersion
+	103, // 85: urnetwork.sidecar.EvsReadPathReply.proof:type_name -> urnetwork.sidecar.EvsMerkleProof
+	104, // 86: urnetwork.sidecar.EvsReadPathReply.absences:type_name -> urnetwork.sidecar.EvsAbsenceProof
+	60,  // 87: urnetwork.sidecar.EvsReadPathReply.removal:type_name -> urnetwork.sidecar.EvsRemovalMarker
+	48,  // 88: urnetwork.sidecar.EvsReadPathReply.base:type_name -> urnetwork.sidecar.EvsOverlay
+	30,  // 89: urnetwork.sidecar.EvsReadPathReply.names:type_name -> urnetwork.sidecar.EvsNameTable
+	59,  // 90: urnetwork.sidecar.EvsReadPathReply.deltas:type_name -> urnetwork.sidecar.EvsIndexVersion
+	19,  // 91: urnetwork.sidecar.EvsReadPathReply.state:type_name -> urnetwork.sidecar.EvsReadPathState
+	102, // 92: urnetwork.sidecar.EvsReadPathReply.delta_proofs:type_name -> urnetwork.sidecar.EvsDeltaProof
+	103, // 93: urnetwork.sidecar.EvsDeltaProof.proof:type_name -> urnetwork.sidecar.EvsMerkleProof
+	103, // 94: urnetwork.sidecar.EvsAbsenceProof.below:type_name -> urnetwork.sidecar.EvsMerkleProof
+	103, // 95: urnetwork.sidecar.EvsAbsenceProof.above:type_name -> urnetwork.sidecar.EvsMerkleProof
+	103, // 96: urnetwork.sidecar.EvsAbsenceProof.present:type_name -> urnetwork.sidecar.EvsMerkleProof
+	20,  // 97: urnetwork.sidecar.EvsReadObject.kind:type_name -> urnetwork.sidecar.EvsReadObjectKind
+	99,  // 98: urnetwork.sidecar.EvsRefsReply.refs:type_name -> urnetwork.sidecar.EvsHeadSummary
+	100, // 99: urnetwork.sidecar.EvsLogReply.statements:type_name -> urnetwork.sidecar.EvsReadStatement
+	109, // 100: urnetwork.sidecar.EvsPurgeList.candidates:type_name -> urnetwork.sidecar.EvsPurgeCandidate
+	21,  // 101: urnetwork.sidecar.EvsDropStatus.state:type_name -> urnetwork.sidecar.EvsDropState
+	22,  // 102: urnetwork.sidecar.EvsDropStatus.phase:type_name -> urnetwork.sidecar.EvsDropPhase
+	23,  // 103: urnetwork.sidecar.EvsDropStatus.reason:type_name -> urnetwork.sidecar.EvsDropRefusal
+	110, // 104: urnetwork.sidecar.EvsDropsReply.drops:type_name -> urnetwork.sidecar.EvsDropStatus
+	41,  // 105: urnetwork.sidecar.EvsDropPreviewRequest.paths:type_name -> urnetwork.sidecar.EvsDropPath
+	24,  // 106: urnetwork.sidecar.EvsDropPreviewReply.state:type_name -> urnetwork.sidecar.EvsDropPreviewState
+	114, // 107: urnetwork.sidecar.EvsDropPreviewReply.paths:type_name -> urnetwork.sidecar.EvsDropPreviewPath
+	108, // [108:108] is the sub-list for method output_type
+	108, // [108:108] is the sub-list for method input_type
+	108, // [108:108] is the sub-list for extension type_name
+	108, // [108:108] is the sub-list for extension extendee
+	0,   // [0:108] is the sub-list for field type_name
 }
 
 func init() { file_protocol_evs_proto_init() }
@@ -9999,7 +10179,7 @@ func file_protocol_evs_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_evs_proto_rawDesc), len(file_protocol_evs_proto_rawDesc)),
 			NumEnums:      25,
-			NumMessages:   88,
+			NumMessages:   90,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

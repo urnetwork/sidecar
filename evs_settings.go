@@ -350,6 +350,18 @@ type EvsSettings struct {
 	TeamRepoRetryWait    time.Duration
 	TeamRepoMaxRetryWait time.Duration
 	TeamRepoTierWait     time.Duration
+	// Signing a merged repo's EvsMoved again after the device that signed it (sidecar_moved_again.go). A removal, its
+	// review and a base each give it MovedAgainWait, 10 s. Of several devices that may, each after the first waits its
+	// place times MovedAgainTurnWait, 1 min. One that fails goes again after MovedAgainRetryWait, 10 s, doubled to at
+	// most MovedAgainMaxRetryWait, 10 min, until it stands. A config writer holds a base over one that is owed
+	// still, from when it saw the end: its own loop's for MovedAgainHold, 1 h, and one a person's change or a removal
+	// waits for for MovedAgainSaveHold, 1 min, so a store that takes none ends no network's log.
+	MovedAgainWait         time.Duration
+	MovedAgainTurnWait     time.Duration
+	MovedAgainRetryWait    time.Duration
+	MovedAgainMaxRetryWait time.Duration
+	MovedAgainHold         time.Duration
+	MovedAgainSaveHold     time.Duration
 	// How many times CreateRepo files and places again under another id after evs answers 409 REPO_PLACED, another
 	// creator having placed its id first (§11.8's place row; QD-927): 2. Each files a RepoCreate of its own.
 	RepoPlacedRetryCount int
@@ -427,6 +439,12 @@ type EvsSettings struct {
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
 	PinChainCount int
+	// What evs may serve of a repo's import, its refs with it (evs_imported.go), in bytes: 1 MiB, some 18,000 refs, which
+	// is also the most a driver signs for.
+	ImportedMaxByteCount int64
+	// How long after a try that did not send every ERASE an import predates a read of the repo tries again
+	// (evs_erase_kept.go): 1 min.
+	ImportedAgainInterval time.Duration
 	// How long a reader waits for its authorization log to reach a statement's pin above the newest state it holds,
 	// before it withholds the statement as ErrConfigPinAhead (QD-1202, as §10.9's judged row has it for gkm: one above
 	// my tip waits until I reach it, one I cannot reach being withheld): one follow's bound,
@@ -675,6 +693,12 @@ func DefaultEvsSettings() *EvsSettings {
 		TeamRepoRetryWait:              10 * time.Second,
 		TeamRepoMaxRetryWait:           10 * time.Minute,
 		TeamRepoTierWait:               time.Minute,
+		MovedAgainWait:                 10 * time.Second,
+		MovedAgainTurnWait:             time.Minute,
+		MovedAgainRetryWait:            10 * time.Second,
+		MovedAgainMaxRetryWait:         10 * time.Minute,
+		MovedAgainHold:                 time.Hour,
+		MovedAgainSaveHold:             time.Minute,
 		RepoPlacedRetryCount:           2,
 		ReseedDeleteWait:               time.Second,
 		ReseedDeleteWaitCount:          30,
@@ -700,6 +724,8 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadStaleRetryCount:            4,
 		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
+		ImportedMaxByteCount:           1024 * 1024,
+		ImportedAgainInterval:          time.Minute,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,
 		LfsObjectMaxByteCount:          2 * 1024 * 1024 * 1024,

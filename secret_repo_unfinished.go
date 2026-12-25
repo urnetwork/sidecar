@@ -20,6 +20,7 @@ func (self *unfinishedSecretRepos) begin(repoId Id) {
 	self.beginWithLock(repoId)
 }
 
+// Notes that this process is making repoId, for a caller that holds the lock.
 func (self *unfinishedSecretRepos) beginWithLock(repoId Id) {
 	if self.making == nil {
 		self.making = map[Id]bool{}

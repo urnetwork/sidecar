@@ -1359,7 +1359,7 @@ func (self *DirectoryEvsCards) readCardsOnce(ctx context.Context, repo *EvsRepo,
 	if headVersion < afterVersion {
 		// below what the copy holds: the pin rule at the pin the read asked at refuses it, and the copy keeps what it
 		// verified (I-16)
-		if err := self.client.verifier.checkAsked(repoId, refId, ask, headVersion, headChain); err != nil {
+		if err := self.client.verifier.checkAsked(ctx, repoId, refId, ask, headVersion, headChain); err != nil {
 			return nil, err
 		}
 		return nil, fmt.Errorf("%w: the cards ref's head below the version held", ErrEvsHeadForked)
@@ -1396,7 +1396,7 @@ func (self *DirectoryEvsCards) readCardsOnce(ctx context.Context, repo *EvsRepo,
 		if walked[len(walked)-1].Chain != headChain {
 			return nil, fmt.Errorf("%w: the statements do not chain to the head", ErrEvsChainBroken)
 		}
-		if err := self.client.verifier.checkAsked(repoId, refId, ask, headVersion, headChain); err != nil {
+		if err := self.client.verifier.checkAsked(ctx, repoId, refId, ask, headVersion, headChain); err != nil {
 			return nil, err
 		}
 		if err := self.client.verifier.Pin(&EvsVerifiedHead{

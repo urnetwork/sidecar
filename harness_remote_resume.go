@@ -9,6 +9,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // The view's own session now, or nil where the view only manages.
@@ -70,16 +73,22 @@ func (self *harnessRemoteControlView) away() bool {
 	return self.undialed != nil && self.undialed == self.session
 }
 
+// What the ssh package says where the host takes none of this device's keys. It
+// has no error value for that.
+const sshUnauthenticatedText = "ssh: unable to authenticate"
+
 // Whether err is a host's or this device's no to a session, which another dial
 // would meet again. Any other error of a dial is of the way to the host.
 func harnessSessionRefused(err error) bool {
 	for _, refusal := range []error{ErrHarnessRpcRefused, ErrHarnessRpcMalformed, ErrHarnessRpcLineTooLong,
-		ErrHarnessAttachOriginRefused, ErrRemoteHarnessUnavailable, ErrSshDeviceKeyRefused, ErrEnclaveEvidenceInvalid} {
+		ErrHarnessAttachOriginRefused, ErrRemoteHarnessUnavailable, ErrSshDeviceKeyRefused, ErrSshCommandRefused,
+		ErrDeviceUnconsented, ErrEnclaveEvidenceInvalid, ErrEnclaveEvidenceRefused} {
 		if errors.Is(err, refusal) {
 			return true
 		}
 	}
-	return false
+	var channel *ssh.OpenChannelError
+	return errors.As(err, &channel) || err != nil && strings.Contains(err.Error(), sshUnauthenticatedText)
 }
 
 // Attaches to the same run again. The host, its key and its incarnation, this

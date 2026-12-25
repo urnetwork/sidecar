@@ -143,7 +143,7 @@ func TestMetadataListReadsHyphenatedObjectFamilies(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := testFamilyNames(list, MetadataFamilyObject)
-	for _, name := range []string{"reseed/", "reseed-update/", "migrate-pmap/"} {
+	for _, name := range []string{"reseed/", "reseed-update/", "reseed-import/", "migrate-pmap/"} {
 		if !slices.Contains(names, name) {
 			t.Errorf("no row names %s, among %q", name, names)
 		}

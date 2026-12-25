@@ -93,6 +93,7 @@ type SidecarRefusalAuthority interface {
 	PastRefusal() SidecarAuthority
 }
 
+// What the authority judges by: the state it was made at where it has one, else the client's newest.
 func (self *ConfigAuthority) state() *ConfigState {
 	if self.past != nil {
 		return self.past
@@ -100,10 +101,12 @@ func (self *ConfigAuthority) state() *ConfigState {
 	return self.client.State()
 }
 
+// Hands this device's own signed veto to the config client, which holds it.
 func (self *ConfigAuthority) HoldOwnVeto(signedVeto []byte, late bool) error {
 	return self.client.HoldOwnVeto(signedVeto, late)
 }
 
+// See SidecarRefusalAuthority.
 func (self *ConfigAuthority) PastRefusal() SidecarAuthority {
 	past := self.client.refusedState()
 	if past == nil {

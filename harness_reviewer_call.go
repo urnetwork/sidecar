@@ -212,11 +212,12 @@ type harnessDeliveryReviewer struct {
 	// The enclave checkout before the worker's first turn, and the tree the last verdict judged.
 	checkout *harnessReviewCheckout
 	tree     string
-	// What the person asked, while a later item's own words or a wake's stand in the task.
+	// What the person asked, while the words of a later item, a wake or a follow-up stand in the task.
 	request string
 	// The delivery of the turns in hand is behind them: what a later item changes from here on has no other review.
 	judged bool
-	// The turns in hand were started by a wake, as by the end of an item's child, after a delivery this run already made.
+	// The run has a first pass that the delivery of the turns in hand doesn't show whole: they follow one it already made, or
+	// a prompt before them or a step's child wrote part of it.
 	follows bool
 	// What the run's reviews took before this prompt, while a later item stands: they count against the same two checks (§49.12).
 	earlierChecks int

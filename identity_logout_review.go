@@ -124,9 +124,6 @@ func (self *Sidecar) logoutInboxes(state *ConfigState, sidecarId Id) []*InboxKey
 		handOn = self.handOnInboxKey
 	}
 	leaving := state.inboxesLosingDevices([]Id{sidecarId}, nil, Id{})
-	if len(leaving) == 0 {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(self.ctx, self.inboxKeyWait())
 	defer cancel()
 	inboxes := []*InboxKeys{}
@@ -143,7 +140,13 @@ func (self *Sidecar) logoutInboxes(state *ConfigState, sidecarId Id) []*InboxKey
 		}
 		inboxes = append(inboxes, inbox)
 	}
-	return inboxes
+	movedCtx, cancelMoved := context.WithTimeout(self.ctx, self.inboxKeyWait())
+	defer cancelMoved()
+	moved, err := self.movedReposAfter(movedCtx, state, []Id{sidecarId}, nil)
+	if err != nil {
+		self.log.Infof("[identity]the repos this device moved something into were not looked at: %s", err)
+	}
+	return append(inboxes, moved...)
 }
 
 // Whether this device's store in use holds nothing of a vault: it lists no object, so no statement of any of its refs

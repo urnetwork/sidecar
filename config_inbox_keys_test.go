@@ -175,6 +175,26 @@ func TestInboxKeysAfterWaitsForTheKeyOnItsWay(t *testing.T) {
 	if err != nil || len(inboxes) != 1 || inboxes[0].RepoId != adminInbox || inboxes[0].Keys != InboxKeysWaiting || inboxKeysHold(inboxes) == nil {
 		t.Fatalf("a key that did not come: %+v %v", inboxes, err)
 	}
+
+	// a key server that never answers ends neither the wait of a removal nor the one look of a device's revocation with an
+	// error: the person reads what may be lost
+	sidecar.revokePlans.settings.inboxKeyLook = time.Millisecond
+	sidecar.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	defer cancel()
+	for _, wait := range []time.Duration{time.Millisecond, 0} {
+		inboxes, err = sidecar.inboxKeysAfter(ctx, state, []Id{admin.sidecarId}, nil, wait)
+		if err != nil || len(inboxes) != 1 || inboxes[0].RepoId != adminInbox || inboxes[0].Keys != InboxKeysWaiting {
+			t.Fatalf("a key server that does not answer for %v: %+v %v", wait, inboxes, err)
+		}
+	}
+	cancel()
+	if _, err := sidecar.inboxKeysAfter(ctx, state, []Id{admin.sidecarId}, nil, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a plan nobody waits for: %v", err)
+	}
 }
 
 // A device signing itself out hands each shared inbox's keys on first, and its review names the inboxes nobody else
