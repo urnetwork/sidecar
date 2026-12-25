@@ -271,10 +271,23 @@ type sidecarCoreAnswer struct {
 	core     *SidecarSyncCore
 }
 
+// How a device stands in its network's log for what a core answer tells it, lowest first: api names the member's waiting
+// devices to one the log admits alone, lists the sidecars that lack a feature to an Owner's or Admin's alone, and keeps
+// what a device stated of its own release only while the log holds it (sidecar_core_standing.go).
+type sidecarCoreStanding int32
+
+const (
+	sidecarCoreUnadmitted sidecarCoreStanding = iota
+	sidecarCoreAdmitted
+	sidecarCoreManaging
+)
+
 // Tracks one generation's requested core revision, cached reply and reader lifetime.
 type sidecarCoreSync struct {
 	requests *MonitorValue[sidecarCoreRequest]
 	answer   atomic.Pointer[sidecarCoreAnswer]
+	// The sidecarCoreStanding of the device as the last request was made, or the higher one that has it ask again.
+	asked atomic.Int32
 	// Created under Sidecar.stateLock, before the generation can be removed and joined.
 	done chan struct{}
 }
@@ -289,7 +302,8 @@ func (self *sidecarGeneration) receiveCoreNotice(notice PushNotice) {
 	self.sidecar.receiveCoreHint(self.generation, notice.Hint)
 }
 
-// A credential change asks again without resetting the core version. A clock fall comes from the push feed.
+// A credential change asks again without resetting the core version, and so does a device that comes to stand higher in
+// its network's log. A clock fall comes from the push feed.
 func (self *sidecarGeneration) refreshCore() {
 	self.core.requests.Update(func(request sidecarCoreRequest) sidecarCoreRequest {
 		request.revision++
@@ -326,6 +340,8 @@ func (self *sidecarGeneration) runCoreSync() {
 			start := clock.Now()
 			ctx, cancel := context.WithCancel(self.ctx)
 			stop := clock.AfterFunc(self.sidecar.settings.ProtocolSettings.DefaultCallTimeout, cancel)
+			// before the request, so a rise of the standing while it is under way asks again
+			self.core.asked.Store(int32(self.sidecar.coreStanding()))
 			core, err := self.sidecar.sidecarApi.syncCore(ctx, self.identity)
 			stop()
 			valid := err == nil && ctx.Err() == nil && core.Version >= request.version
