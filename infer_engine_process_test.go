@@ -212,6 +212,35 @@ func TestEngineHelperCrashAnswersEngineFailed(t *testing.T) {
 	}
 }
 
+// A request past the protocol's bound is one that the conversation is too long for, which its caller compacts: the helper
+// and the model in it stay.
+func TestEngineProcessRefusesARequestPastItsBound(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	world.process.settings.EngineRequestMaxByteCount = 64 * 1024
+	helpers := func() []*inferEngineHelperProcess {
+		helpers := []*inferEngineHelperProcess{}
+		for _, model := range world.process.models {
+			helpers = append(helpers, model.helper)
+		}
+		return helpers
+	}
+	emitted := &testInferEmitted{}
+	if err := world.process.Generate(context.Background(), world.callWith("before"), emitted.emit); err != nil {
+		t.Fatal(err)
+	}
+	before := helpers()
+	err := world.process.Generate(context.Background(), world.callWith(strings.Repeat("a", 64*1024)), emitted.emit)
+	if code := InferErrorCodeOf(err); code != InferErrorContextLength {
+		t.Fatalf("a request past the bound answered %v", err)
+	}
+	if err := world.process.Generate(context.Background(), world.callWith("after"), emitted.emit); err != nil {
+		t.Fatalf("the next call: %v", err)
+	}
+	if len(before) != 1 || !slices.Equal(helpers(), before) || before[0].ended() {
+		t.Errorf("the helper did not stay")
+	}
+}
+
 // The daemon's look at its helper: one that answers changes nothing; one that ends at its start, as where a sandbox
 // refuses a step of the confinement, or that the system does not run, leaves this device with no model of its own, each
 // with its reason; and one that did not answer in time is looked at again for the next caller.
