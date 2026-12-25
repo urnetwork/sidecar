@@ -305,15 +305,18 @@ type recordEraseJournal struct {
 	Note []byte `json:"note,omitempty"`
 	// When the record's loop goes on with an erasure that waits or that a failure stopped, in Unix ms; 0 for none.
 	NextTryMillis int64 `json:"next_try_ms,omitempty"`
+	// When that was set, 0 in an older build's journal: later than now, the clock was set back since.
+	DeferredMillis int64 `json:"deferred_ms,omitempty"`
 }
 
 // Whether the record's loop goes on with the erasure at nowMillis. One whose ERASEs are drawn and that names no next try
-// was cut off by a kill, and Resume did not come to it where an earlier one failed.
+// was cut off by a kill, and Resume did not come to it where an earlier one failed. A wait that a clock ahead of this one
+// set is over: it would last as long as that clock was ahead.
 func (self *recordEraseJournal) due(nowMillis int64) bool {
 	if self.NextTryMillis == 0 {
 		return self.Step != recordEraseStepPlanned || 0 < len(self.Erases)
 	}
-	return self.NextTryMillis <= nowMillis
+	return self.NextTryMillis <= nowMillis || nowMillis < self.DeferredMillis
 }
 
 // One ERASE of an erasure.
@@ -732,7 +735,7 @@ func (self *RecordEraser) tend(ctx context.Context) {
 		looked := func() bool {
 			erasing.stateLock.Lock()
 			defer erasing.stateLock.Unlock()
-			if lookedAt, ok := erasing.othersLogIdLooks[logId]; ok && now.Before(lookedAt.Add(self.settings.RetryInterval)) {
+			if lookedAt, ok := erasing.othersLogIdLooks[logId]; ok && now.Before(lookedAt.Add(self.settings.RetryInterval)) && !now.Before(lookedAt) {
 				return true
 			}
 			erasing.othersLogIdLooks[logId] = now
@@ -1284,7 +1287,7 @@ func (self *RecordEraser) deferJournal(journal *recordEraseJournal, nextTry time
 	if nextTry.Before(now.Add(self.settings.RetryInterval)) {
 		nextTry = now.Add(self.settings.RetryInterval)
 	}
-	journal.NextTryMillis = nextTry.UnixMilli()
+	journal.NextTryMillis, journal.DeferredMillis = nextTry.UnixMilli(), now.UnixMilli()
 	if err := self.writeJournal(journal); err != nil {
 		self.record.writer.log.Warningf("[record]an erasure's next try was not journaled: %s", err)
 	}

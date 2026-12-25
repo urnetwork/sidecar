@@ -635,7 +635,7 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 		return err
 	}
 	now := writer.clock.Now()
-	if asks := wants || merged.missing; !now.Before(self.keysAt) || asks && !self.keysAsked {
+	if asks := wants || merged.missing; !now.Before(self.keysAt) || now.Before(self.keysAt.Add(-settings.ShareInterval)) || asks && !self.keysAsked {
 		_, err := self.keys(ctx, list, confirmed)
 		if err != nil {
 			failed = errors.Join(failed, err)
@@ -672,10 +672,11 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 	return failed
 }
 
-// Reads the vault where something said that it moved, or it was last read an interval ago.
+// Reads the vault where something said that it moved, or it was last read an interval ago, or after now, by a clock that
+// was set back since.
 func (self *scrubShare) sync(ctx context.Context, vault Id, interval time.Duration) error {
 	now := self.record.writer.clock.Now()
-	if !self.syncDue && self.synced(vault) && now.Before(self.syncAt) {
+	if !self.syncDue && self.synced(vault) && now.Before(self.syncAt) && !now.Before(self.syncAt.Add(-interval)) {
 		return nil
 	}
 	self.syncDue = true

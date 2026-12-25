@@ -109,3 +109,22 @@ func TestRecordEraseCutOffGoesOnBehindAnotherThatFails(t *testing.T) {
 		t.Fatalf("the cut off erasure waits %t, the one that failed %t", device.erasing(erasureIds[1]), device.erasing(erasureIds[0]))
 	}
 }
+
+// A wait that a clock a year ahead set is over once the clock is set back.
+func TestRecordEraseGoesOnOnceTheClockIsSetBack(t *testing.T) {
+	world, device, _, record, erasureIds := testEraseWaiting(t, 1)
+	if err := record.Eraser().ResumeDueForTest(t.Context()); err != nil || !device.erasing(erasureIds[0]) {
+		t.Fatalf("the erasure did not wait: %v", err)
+	}
+	device.changeErasure(erasureIds[0], func(journal map[string]any) {
+		ahead := world.clock.Now().Add(365 * 24 * time.Hour)
+		journal["deferred_ms"] = ahead.UnixMilli()
+		journal["next_try_ms"] = ahead.Add(10 * time.Minute).UnixMilli()
+	})
+	if err := record.Eraser().ResumeDueForTest(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if device.erasing(erasureIds[0]) {
+		t.Fatal("the erasure still waits once the clock is right")
+	}
+}
