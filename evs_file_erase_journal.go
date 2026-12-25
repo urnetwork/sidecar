@@ -21,10 +21,13 @@
 //	         a directory at the path since holds back nothing, a lock or a lost right only while it lasts. A try names
 //	         the ERASE's keys to evs again, clears the search index of the erased versions and says the erasure complete
 //	         (fileEraseCarryOn), which every device lists as unfinished until then. It touches nothing of what stands at
-//	         the path
+//	         the path. Without the right, the record goes once another device completed the erasure
 //	earlier  an erasure takes the path's earlier versions with it, so once it ends the records of their erasures go,
 //	         but one whose own ERASE committed, which its own try ends. Where another device began that one and evs
 //	         still lists it unfinished, this device keeps a record of it too, so it ends though that device is gone
+//	stalled  so it does where a person lists the repo's erasures here, this device may erase there, and evs shows one
+//	         with no ERASE for ErasureStallAfter: nobody need erase the file at the path since, which its own words would
+//	         have them do, and nobody can where a later erasure of the path is complete (fileEraseTakeUp)
 //	listed   Erasures shows a record evs lists no erasure for yet as waiting with its next try, and as stalled once
 //	         held or on a client that runs no tries (ResumeFileErasures' callers)
 //
@@ -272,9 +275,8 @@ func (self *evsFileEraseJournal) begin(repoId Id, target *evsFileEraseTarget) (*
 	return record, self.write(record)
 }
 
-// Records the path's earlier erasures that evs lists unfinished and this device has no record of, each for its own try:
-// the device that began it may be gone, and nothing but a person's act on the path names it to another. target is the
-// path's newest erasure, whose versions hold theirs.
+// Records the erasures of target's path that evs lists unfinished and this device has no record of, each for its own try:
+// the device that began it may be gone. target's versions hold theirs.
 func (self *evsFileEraseJournal) adopt(repoId Id, target *evsFileEraseTarget, unfinished []*evsFileEraseNote) error {
 	records, err := self.records()
 	if err != nil {
@@ -527,7 +529,12 @@ func (self *EvsRepo) resumeFileErase(ctx context.Context, record *evsFileEraseRe
 				return
 			}
 		case committed.erase != nil && refused:
-			later(err)
+			if committed.complete {
+				// another device ended it, and this one can do no more
+				self.fileEraseForget(record)
+			} else {
+				later(err)
+			}
 			return
 		case committed.erase != nil && refId == record.refId:
 			self.resumeFileEraseKeys(ctx, record, committed)
@@ -586,6 +593,40 @@ func (self *EvsRepo) resumeFileEraseKeys(ctx context.Context, record *evsFileEra
 	default:
 		self.fileEraseSettle(ctx, record, erased)
 	}
+}
+
+// Takes up the file erasures of notes, which evs lists unfinished with no ERASE for ErasureStallAfter: see the file
+// header's stalled row. One whose path this device cannot read now stays stalled, for the next listing.
+func (self *EvsRepo) fileEraseTakeUp(ctx context.Context, notes []*evsFileEraseNote) error {
+	journal := self.client.fileEraseJournal()
+	records, err := journal.records()
+	if err != nil {
+		return err
+	}
+	kept := map[Id]bool{}
+	for _, record := range records {
+		kept[record.erasureId()] = true
+	}
+	for _, note := range notes {
+		if kept[evsFileErasureId(self.repoId, note.refId, note.path, note.version)] {
+			continue
+		}
+		target := &evsFileEraseTarget{refId: note.refId, path: note.path, route: EvsFileEraseKeys}
+		if target.refName, err = self.prefixRefName(ctx, note.refId); err != nil {
+			self.client.log.Warningf("[evs]the ref of a stalled file erasure was not read: %s", err)
+			continue
+		}
+		history, err := self.History(ctx, &EvsReadArgs{RefName: target.refName, Path: note.path, Fresh: true})
+		if err != nil {
+			self.client.log.Warningf("[evs]the path of a stalled file erasure was not read: %s", err)
+			continue
+		}
+		target.versions = history.Versions
+		if err := journal.adopt(self.repoId, target, []*evsFileEraseNote{note}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Takes away the record of an erasure that ended, and those of the path's earlier ones whose versions went with it. One

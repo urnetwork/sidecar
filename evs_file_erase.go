@@ -273,17 +273,29 @@ func (self *evsFileEraseTarget) paddedSize() uint64 {
 	return size
 }
 
+// Whether this device may erase a file of the repo now: see the file header's who.
+func (self *EvsRepo) fileEraseSigner() error {
+	repo, err := self.repoRow()
+	if err != nil {
+		return err
+	}
+	if err := evsFileEraseRepo(repo); err != nil {
+		return err
+	}
+	if err := self.dropSigner(false); err != nil {
+		return fmt.Errorf("%w: %w", ErrEvsFileEraseRefused, err)
+	}
+	return nil
+}
+
 // The ref whose file at path this device may erase now, whatever stands at the path: see the file header's who and where.
 func (self *EvsRepo) fileEraseRef(ctx context.Context, refName []byte, path string) (*protocol.AclRepo, Id, error) {
+	if err := self.fileEraseSigner(); err != nil {
+		return nil, Id{}, err
+	}
 	repo, err := self.repoRow()
 	if err != nil {
 		return nil, Id{}, err
-	}
-	if err := evsFileEraseRepo(repo); err != nil {
-		return nil, Id{}, err
-	}
-	if err := self.dropSigner(false); err != nil {
-		return nil, Id{}, fmt.Errorf("%w: %w", ErrEvsFileEraseRefused, err)
 	}
 	names, err := evsDropPathNames(refName, path)
 	if err != nil {
@@ -588,11 +600,11 @@ func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarg
 	if err != nil {
 		return nil, err
 	}
-	if committed.erase != nil {
-		return self.fileEraseCarryOn(ctx, target, erasureId, committed)
-	}
 	if err := self.client.fileEraseJournal().adopt(self.repoId, target, committed.unfinished); err != nil {
 		return nil, err
+	}
+	if committed.erase != nil {
+		return self.fileEraseCarryOn(ctx, target, erasureId, committed)
 	}
 	index, err := self.fileEraseIndex(ctx, target, erasureId)
 	if err != nil {
@@ -653,7 +665,8 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 			for _, key := range erasure.Keys {
 				committed.others[*key] = true
 			}
-			if note, ok := parseEvsFileEraseNote(erasure.Note); ok && notes[id] == nil {
+			// one whose id is not its note's has no ERASE under the id a record of it would carry on
+			if note, ok := parseEvsFileEraseNote(erasure.Note); ok && notes[id] == nil && id == evsFileErasureId(self.repoId, note.refId, note.path, note.version) {
 				notes[id] = note
 				order = append(order, id)
 			}
