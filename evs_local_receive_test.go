@@ -112,7 +112,7 @@ func newEvsTestReceiver(t *testing.T, publisher *evsTestPublisher) *evsTestRecei
 func (self *evsTestReceiver) clone() string {
 	self.t.Helper()
 	dir := filepath.Join(self.t.TempDir(), "clone")
-	evsTestGit(self.t, filepath.Dir(dir), "clone", "-q", self.mount.BareDir, dir)
+	evsTestGit(self.t, filepath.Dir(dir), "clone", "-q", "--template=", self.mount.BareDir, dir)
 	evsTestGit(self.t, dir, "config", "user.name", "agent one")
 	evsTestGit(self.t, dir, "config", "user.email", self.publisher.email)
 	evsTestGit(self.t, dir, "config", "committer.name", "agent one")

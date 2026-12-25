@@ -1082,15 +1082,19 @@ func (self *sidecarSessionLiveness) RunState(ctx context.Context, agentId Id, ru
 	return client.runState(ctx, agentId, runId)
 }
 
-// RunState of the member's agent agentId, its card's own error where it may be one that was not given.
+// RunState of the member's agent agentId, its card's own error where it may be one that was not given. A retired card is
+// read too: it says that its agent holds none any more, which a card not given beside it leaves true.
 func (self *AgentsClient) runState(ctx context.Context, agentId Id, runId Id) (AgentState, error) {
-	cards, left, err := self.cardsLeaving(ctx, false)
+	cards, left, err := self.cardsLeaving(ctx, true)
 	if err != nil {
 		return "", err
 	}
 	for _, card := range cards {
 		if card == nil || card.AgentCardRead == nil || card.Card == nil || card.Card.AgentId != agentId {
 			continue
+		}
+		if card.Card.IsRetired() {
+			return "", nil
 		}
 		status, err := self.Status(ctx, card.Card.Name)
 		if err != nil {

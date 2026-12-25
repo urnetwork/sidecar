@@ -386,6 +386,48 @@ func TestUrBridgePrintsTheListingAndItsFilings(t *testing.T) {
 	}
 }
 
+// A subnet remapped into the block prints the prefix that reaches it, once filed and in the listing: the person who asked
+// for the remap has no other way to learn which addresses to dial.
+func TestUrBridgePrintsWhereARemappedSubnetIsReached(t *testing.T) {
+	setTestUrBridgeWait(t, defaultUrBridgeSettings())
+	daemon := &testUrBridgeDaemon{}
+	owner := sidecar.NewId()
+	cli, out, _ := startTestUrSocketCli(t,
+		daemon.method(sidecar.DaemonMethodBridgeExpose, false, func(callCount int) (any, error) {
+			return &sidecar.DaemonBridgeFilingReply{RuleId: "dd04", Exposed: "100.80.128.0/24"}, nil
+		}),
+		daemon.method(sidecar.DaemonMethodBridgeStatus, false, func(callCount int) (any, error) {
+			return &sidecar.DaemonBridgeStatusReply{List: &sidecar.DaemonBridgeList{
+				NetworkId: sidecar.NewId(), State: "enforcing_doc", Block: "100.80.0.0/16",
+				Rules: []*sidecar.DaemonBridgeRule{
+					{RuleId: "dd04", Kind: "route", Owner: owner, Own: true, State: "active", Prefixes: []string{"192.168.7.0/24"}, Exposed: "100.80.128.0/24"},
+					{RuleId: "ee05", Kind: "route", Owner: owner, State: "active", Prefixes: []string{"0.0.0.0/0"}},
+				},
+			}}, nil
+		}),
+	)
+	for _, c := range []struct {
+		arguments []string
+		wants     []string
+	}{
+		{arguments: []string{"ur", "bridge", "expose", "--remap", "192.168.7.0/24"}, wants: []string{"exposed    192.168.7.0/24 as 100.80.128.0/24, rule dd04"}},
+		{arguments: []string{"ur", "bridge"}, wants: []string{
+			"route      192.168.7.0/24 as 100.80.128.0/24 by this host (active), dd04",
+			"route      0.0.0.0/0 by " + owner.String() + " (active), ee05",
+		}},
+	} {
+		out.Reset()
+		if code := cli.main(context.Background(), c.arguments); code != urExitOk {
+			t.Fatalf("%v: exit %d", c.arguments, code)
+		}
+		for _, want := range c.wants {
+			if printed := out.String(); !strings.Contains(printed, want) {
+				t.Errorf("%v prints no %q in:\n%s", c.arguments, want, printed)
+			}
+		}
+	}
+}
+
 // ur bridge egress --require-default-egress asks the person about the requirement too and sends it with exits
 // (QD-1053); with auto or none it is refused before any question.
 func TestUrBridgeEgressRequiresDefaultEgress(t *testing.T) {

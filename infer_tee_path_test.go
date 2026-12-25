@@ -2234,12 +2234,7 @@ func TestTeePathAcceptsAnAnswerThatSealedZeroUsage(t *testing.T) {
 	}
 	clear := world.provider("teeone").clearUsage
 	charge := (clear.InputTokens + clear.OutputTokens) * 1000
-	_, invokes := world.broker.asked()
-	if len(invokes) != 1 || invokes[0].RequestId == (Id{}) {
-		t.Fatalf("%d invokes, or one with no request id", len(invokes))
-	}
-	want := InferUsage{catalogVersion: testTeeCatalogVersion, requestId: invokes[0].RequestId,
-		ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
+	want := InferUsage{catalogVersion: testTeeCatalogVersion, ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
 	usages := testTeeEventsOf(events, InferEventUsage)
 	if len(usages) != 1 || *usages[0].Usage != want {
 		t.Fatal("the usage event did not carry the sealed zero counts and the broker's charge")

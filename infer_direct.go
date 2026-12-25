@@ -521,8 +521,8 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 		} else {
 			shown.chargeUnknown = true
 		}
-		// the version the broker authorized the call under and its request id, which every recorder of the usage names (§6.8)
-		shown.catalogVersion, shown.requestId = result.catalogVersion, plan.requestId
+		// the version the broker authorized the call under, which every recorder of the usage names (§6.8)
+		shown.catalogVersion = result.catalogVersion
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
 	}
 	if refused != nil {

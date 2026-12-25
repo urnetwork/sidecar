@@ -438,7 +438,7 @@ func newTestGatewayUninstall(t *testing.T) *testGatewayUninstallFixture {
 	if runtime.GOOS == "windows" {
 		t.Skip("the harness fixtures use POSIX paths")
 	}
-	home, state := t.TempDir(), t.TempDir()
+	home, state := syncedTestDirectory(t), syncedTestDirectory(t)
 	configPath := filepath.Join(home, ".codex", "config.toml")
 	if err := os.Mkdir(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -536,7 +536,7 @@ type testCodexRemoval struct {
 func newTestCodexRemoval(t *testing.T) *testCodexRemoval {
 	t.Helper()
 	cli, _, _ := newTestUrCli("")
-	home := t.TempDir()
+	home := syncedTestDirectory(t)
 	fixture := &testCodexRemoval{
 		cli:     cli,
 		harness: "codex",
@@ -544,7 +544,7 @@ func newTestCodexRemoval(t *testing.T) *testCodexRemoval {
 		hooks:   filepath.Join(home, ".codex", "hooks.json"),
 		skill:   filepath.Join(home, ".agents", "skills", sidecar.SkillName, "SKILL.md"),
 	}
-	fixture.useState(t.TempDir())
+	fixture.useState(syncedTestDirectory(t))
 	executable, homeDirectory := urHarnessExecutable, urHarnessHome
 	t.Cleanup(func() { urHarnessExecutable, urHarnessHome = executable, homeDirectory })
 	urHarnessExecutable = func() (string, error) { return filepath.Join(home, "ur"), nil }
@@ -671,7 +671,7 @@ func TestUninstallCodexKeepsIdenticalEntries(t *testing.T) {
 	fixture := newTestCodexRemoval(t)
 	fixture.run(t, "test", "install", "yes", urExitOk)
 	files := fixture.snapshot(t)
-	fixture.useState(t.TempDir())
+	fixture.useState(syncedTestDirectory(t))
 	original := []byte("{\n  \"other\": \"user value\"\n}\n")
 	if err := os.WriteFile(fixture.hooks, original, 0o600); err != nil {
 		t.Fatal(err)
@@ -896,7 +896,7 @@ func TestUninstallCodexRefusesChangedOwnership(t *testing.T) {
 		fixture := newTestCodexRemoval(t)
 		fixture.run(t, "test", "install", "yes", urExitOk)
 		// Start a new installation alongside existing, byte-identical config and skill files.
-		fixture.useState(t.TempDir())
+		fixture.useState(syncedTestDirectory(t))
 		if err := os.Remove(fixture.hooks); err != nil {
 			t.Fatal(err)
 		}
@@ -993,7 +993,7 @@ func TestUninstallCodexKeepsSharedSkill(t *testing.T) {
 func TestUninstallCodexLeavesProjectInstall(t *testing.T) {
 	fixture := newTestCodexRemoval(t)
 	fixture.run(t, "test", "install", "yes", urExitOk)
-	project := t.TempDir()
+	project := syncedTestDirectory(t)
 	fixture.cli.cwd = func() (string, error) { return project, nil }
 	fixture.run(t, "test", "install", "yes", urExitOk, "--project")
 	projectFiles := map[string][]byte{}

@@ -184,7 +184,8 @@ func TestDeviceSealRepoOfARemovedDevice(t *testing.T) {
 	}
 }
 
-// An id that evs holds for another creator is never this device's to place: the reads after the refusal ask no more.
+// An id that evs holds for another creator is never this device's to place: the reads after the refusal ask no more, and each
+// says so, for the block set takes another id by that answer and may fail to keep it.
 func TestDeviceSealRepoGivenUpIsAskedForOnce(t *testing.T) {
 	net := newTestConfigNet(t)
 	repoId := testConfigId("an id another creator placed")
@@ -202,13 +203,29 @@ func TestDeviceSealRepoGivenUpIsAskedForOnce(t *testing.T) {
 	for readCount := range 4 {
 		finished, err := store.finishRepo(t.Context(), test.client, repoId, errGkmGroupUnformed)
 		// the first read finds it, the second asks for it
-		if refused := readCount == 1; finished || refused != IsEvsRepoPlaced(err) || refused != connectionRepoHoldsNone(err) {
+		if refused := 0 < readCount; finished || refused != IsEvsRepoPlaced(err) || refused != connectionRepoHoldsNone(err) {
 			t.Errorf("read %d answered %t, %v", readCount+1, finished, err)
 		}
 		test.clock.advance(2 * DefaultDeviceSealSettings().RepoFinishWait)
 	}
 	if putCount != 1 {
 		t.Errorf("evs was asked %d times for an id that another creator holds", putCount)
+	}
+
+	// refused as this device makes it, under an id drawn before
+	drawnId, memberId := testConfigId("a drawn id another creator placed"), net.ownerMemberId
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: drawnId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET})
+	config.configLog.Store(net.log)
+	if err := store.sidecar.createSecretRepoAt(t.Context(), test.client, drawnId, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: true}); !IsEvsRepoPlaced(err) {
+		t.Fatalf("a creation under an id that another creator holds answered %v", err)
+	}
+	for range 2 {
+		if finished, err := store.finishRepo(t.Context(), test.client, drawnId, errGkmGroupUnformed); finished || !IsEvsRepoPlaced(err) || !connectionRepoHoldsNone(err) {
+			t.Errorf("a read after the refusal answered %t, %v", finished, err)
+		}
+	}
+	if putCount != 2 {
+		t.Errorf("evs was asked %d times for two ids that another creator holds", putCount)
 	}
 }
 
