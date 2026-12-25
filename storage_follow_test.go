@@ -1221,6 +1221,40 @@ func TestStorageFollowIsBegunByADeviceThatJoinsInTheMiddle(t *testing.T) {
 	}
 }
 
+// A holder as its store answers a device that its log does not admit: its evs with 401, which is no word on the hosted store's
+// token, and its gkm with 401, or with 403 where that log has the device's member. The repo and its keys are said to be moving,
+// at each call. What the gkm's checks refuse at a holder that still has the repo for the device stays refused.
+func TestStorageFollowSaysThatARepoStillMovesToADeviceItsHolderDoesNotAdmit(t *testing.T) {
+	for _, keysStatus := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		world := newStorageFollowTestWorld(t)
+		repoId := world.named(t, newTestConfigNet(t))
+		path := "/evs/v1/repos/" + evsUrlId(repoId)
+		// it joined since the move began
+		world.record(t, func(record *StorageStateRecord) { record.StoreFollowed, record.StoreFollowedHeardMs = nil, 0 })
+		world.device.storageFollow().beginAgain()
+		world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+		no := false
+		world.hosted.gkm = storageFollowTestGkm("hosted", repoId, repoId, &no, &no)
+		world.left.gkm = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(keysStatus) }
+		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED)
+		for i := range 2 {
+			var offline *EvsHolderOfflineError
+			if status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written"); !errors.As(err, &offline) || !offline.Moving {
+				t.Fatalf("write %d at a holder that does not admit this device: %d, %v", i, status, err)
+			}
+			if _, err := world.keys.Generations(t.Context(), repoId, repoId, 0); !errors.As(err, &offline) || !offline.Moving || !gkmUnreachable(t.Context(), err) {
+				t.Fatalf("read %d of the keys at a holder whose gkm answers %d: %v", i, keysStatus, err)
+			}
+		}
+
+		world.left.gkm = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }
+		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+		if err := world.keys.CommitEpoch(t.Context(), repoId, repoId, 1, &protocol.GkmEpochRequest{}); !IsGkmStatus(err, http.StatusForbidden) {
+			t.Fatalf("a commit that the holder's gkm refuses to a device it admits: %v", err)
+		}
+	}
+}
+
 // Once the move is known to be over, what the hosted store does not have is nowhere: no holder is looked for, but for a
 // repo that the store says is to come back up.
 func TestStorageFollowIsNotBegunOnceItsMoveIsOver(t *testing.T) {

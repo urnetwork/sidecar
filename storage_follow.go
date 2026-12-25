@@ -10,7 +10,8 @@
 //	         store indexer, for as long as nobody designates another: at the first call on a repo of the log that the
 //	         hosted store does not hold, it follows that store as one that went over does, unless its move is known to be
 //	         over. The holder judges by its own log, which stopped as the move began, so it refuses a device admitted
-//	         since: such a call says that the repo is still moving, and not that it does not exist
+//	         since, its evs with 401: such a call, one on a repo's keys too, says that the repo is still moving, and not that
+//	         it does not exist, nor that this device's token or right is refused
 //	reads    a call on a repo or a key group that the hosted store does not hold yet, 404, arriving, or moved there since an
 //	         earlier move down, goes to the old holder with no token on it, over evs/store as before the switch. The holder judges it by its own log and answers
 //	         what it still holds, and takes a write until the repo's cut. A repo that answers MOVED there is asked of the
@@ -233,10 +234,11 @@ func (self *storageFollowTransport) absent(response *http.Response, planned bool
 }
 
 // Whether the old holder's evs says that it no longer holds the repo: moved, never there, or refused to this device. A store
-// at its cap or its disk's reserve holds the repo, and its 403 is what the person has to read.
+// at its cap or its disk's reserve holds the repo, and its 403 is what the person has to read. Its 401 is of this device,
+// which its log does not admit, and not of the hosted store's token, which it was never sent.
 func (self *storageFollowTransport) gone(response *http.Response) (bool, error) {
 	switch response.StatusCode {
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusUnauthorized:
 		return true, nil
 	case http.StatusForbidden:
 		code, err := self.refusal(response)
@@ -276,6 +278,13 @@ func storageFollowedKeysWait(request *http.Request, err error) *http.Response {
 // call would have written, and are the answer.
 func storageFollowedKeysRefused(response *http.Response) bool {
 	return response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusForbidden
+}
+
+// Whether an answer of the old holder's refuses this device, or a right of its. That store judges by its log, which stopped as
+// the move began: a device admitted since has no admission there, which its evs answers 401 and its gkm 401 or 403, and a
+// right given since is none, 403.
+func storageFollowedDeviceRefused(response *http.Response) bool {
+	return response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden
 }
 
 // Whether err, of an ask whether the hosted evs serves a repo, is that store's own refusal, as to a device with no right to
@@ -323,7 +332,7 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 	}
 	left, leftErr := self.askLeft(sidecar, store, request)
 	if leftErr == nil {
-		if !storageFollowedKeysRefused(left) {
+		if !storageFollowedKeysRefused(left) && !storageFollowedDeviceRefused(left) {
 			if refused != nil {
 				refused.Body.Close()
 			}
@@ -345,12 +354,41 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 			return nil, err
 		}
 	}
-	if storageFollowedKeysRefused(refused) && leftErr != nil && sidecar.logNamesRepo(repoId) {
+	if !storageFollowedKeysRefused(refused) || !sidecar.logNamesRepo(repoId) {
+		return refused, nil
+	}
+	switch {
+	case leftErr != nil:
 		// away, or gone with the call in hand, which it may have done
 		refused.Body.Close()
 		return nil, leftErr
+	case self.leftWithholds(sidecar, store, repoId, left, request):
+		// the repo is there, on its way, as an evs call says of it
+		refused.Body.Close()
+		return nil, sidecar.stillMoving(store)
 	}
 	return refused, nil
+}
+
+// Whether left, the old holder's gkm's refusal of request, is of the device that asks or of a repo that left, and not of what
+// is asked. A 401 is. A 403 is also gkm's for a call that its checks refuse, which the flow that made the call has to read as
+// such, so the holder's evs says whether that store still has the repo for this device.
+func (self *storageFollowTransport) leftWithholds(sidecar *Sidecar, store StorageStoreRef, repoId Id, left *http.Response, request *http.Request) bool {
+	if left.StatusCode != http.StatusForbidden {
+		return left.StatusCode == http.StatusUnauthorized
+	}
+	read, err := http.NewRequestWithContext(request.Context(), http.MethodGet, StorageServiceUrl+storageFollowedRepoPath+evsUrlId(repoId)+"/refs", nil)
+	if err != nil {
+		return false
+	}
+	answer, err := self.askLeft(sidecar, store, read)
+	if err != nil {
+		return false
+	}
+	defer answer.Body.Close()
+	gone, err := self.gone(answer)
+	// one that was never there is a repo made since, whose keys are the hosted store's to refuse
+	return err == nil && gone && answer.StatusCode != http.StatusNotFound
 }
 
 // See the file header's hints row: a lease, or the end of one, in a repo that the hosted store does not hold yet goes to the
@@ -476,7 +514,7 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		return nil, err
 	}
 	gone, err := self.gone(left)
-	if err == nil && gone && left.StatusCode == http.StatusForbidden && sidecar.logNamesRepo(repoId) {
+	if err == nil && gone && storageFollowedDeviceRefused(left) && sidecar.logNamesRepo(repoId) {
 		// the hosted store refused this device no right, neither the call nor the ask ahead of it, and the holder judges by a
 		// log that stopped as its move began, before this device or its right came: the repo is there, on its way
 		left.Body.Close()
