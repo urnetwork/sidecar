@@ -596,7 +596,7 @@ func (self *evsQueue) postRecord(
 	}
 	if record.Record.Deposit && refusal.DepositHead != nil {
 		repo := self.client.Repo(record.RepoId)
-		if saveErr := repo.keepDepositHeadAt(source, attempt.RefId, refusal.DepositHead); saveErr != nil {
+		if saveErr := repo.takeDepositHeadAt(source, attempt.RefId, refusal.DepositHead); saveErr != nil {
 			return nil, saveErr
 		}
 	}

@@ -574,6 +574,41 @@ func TestRecordQueueDepositsOnTheNextHoldersHead(t *testing.T) {
 	writer.requireCommitted(t, later)
 }
 
+// A store brought back from an older copy stands before the head this device kept of its own deposits, so a deposit goes
+// by the head the refusal names, lower as it is: a record's, and one made straight to the repo.
+func TestDepositsFollowAStoreThatWentBack(t *testing.T) {
+	for _, straight := range []bool{false, true} {
+		writer := newEvsQueueTestWriter(t)
+		record := queuedRecordDepositor(t, writer, testRecordStore(t))
+		seen := captureQueuedRecordPosts(t, writer)
+		seen.head = &protocol.EvsDepositHead{}
+		deposit := func(text string) error {
+			if straight {
+				_, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: strings.NewReader(text), Size: int64(len(text))})
+				return err
+			}
+			queueRecordNote(t, record, text)
+			err := record.Flush(t.Context())
+			for round := 0; round < 3 && err != nil; round += 1 {
+				err = writer.test.client.DeliverQueue(t.Context())
+			}
+			return err
+		}
+		for _, text := range []string{"one", "two", "three"} {
+			if err := deposit(text); err != nil {
+				t.Fatalf("straight %v, %s: %v", straight, text, err)
+			}
+		}
+		if seen.head.GetVersion() != 3 {
+			t.Fatalf("straight %v: the ref stands at %v", straight, seen.head)
+		}
+		seen.head = &protocol.EvsDepositHead{Version: 1, Chain: evsTestBytes("record queue head", 32)}
+		if err := deposit("after the older copy"); err != nil || seen.head.GetVersion() != 2 {
+			t.Fatalf("straight %v: %v, the ref stands at %v after %d posts", straight, err, seen.head, len(seen.pushes))
+		}
+	}
+}
+
 // A plan predating shared admission relies on its source-qualified short journal. A newer direct request may
 // run journal collection while this plan is behind a FILE, but must never evict the old exact request.
 func TestRecordQueuePinsAPriorJournalAcrossUpgrade(t *testing.T) {
