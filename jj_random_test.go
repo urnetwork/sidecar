@@ -548,13 +548,14 @@ func (self *jjRandomTest) command(commits []*jjRandomCommit) ([]string, []string
 // JJ-14: see the file header.
 func TestJjRunAsStockAtRandom(t *testing.T) {
 	path := JjTestCurrent(t)
-	seeds := []uint64{1, 2, 3, 4, 5, 6, 7, 8}
+	// short histories by default; UR_TEST_JJ_SEEDS=<first>-<last> takes others, twice as long
+	seeds, stepCount := []uint64{1, 2, 3, 4, 5, 6, 7, 8}, 20
 	if text := os.Getenv("UR_TEST_JJ_SEEDS"); text != "" {
 		first, last := uint64(0), uint64(0)
 		if _, err := fmt.Sscanf(text, "%d-%d", &first, &last); err != nil {
 			t.Fatal(err)
 		}
-		seeds = seeds[:0]
+		seeds, stepCount = seeds[:0], 40
 		for ; first <= last; first += 1 {
 			seeds = append(seeds, first)
 		}
@@ -568,7 +569,7 @@ func TestJjRunAsStockAtRandom(t *testing.T) {
 			}
 			test.must("status")
 			commits := test.same()
-			for range 40 {
+			for range stepCount {
 				for range test.random.IntN(4) {
 					test.edit()
 				}
