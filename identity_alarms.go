@@ -117,9 +117,12 @@ type sidecarApprovalRecord struct {
 	// the proof of the invite an invited person's first device joins by
 	Join *sidecarMemberJoinProof `json:"join,omitempty"`
 	// an admission proposal's, from the verified state at each read (openApprovals), never kept: the signatures that
-	// count so far, and whether this device's member's is one
-	signatureCount int
-	signed         bool
+	// count so far, how many it takes, whether this device's member's is one, and when the window began that a recovery
+	// key's waits out
+	signatureCount   int
+	signaturesNeeded int
+	signed           bool
+	windowTimeMs     int64
 }
 
 // The persisted record.
