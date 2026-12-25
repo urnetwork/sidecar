@@ -224,11 +224,14 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		deviceSpec = sidecarDefaultDeviceSpec
 	}
 	testHookBarrier("identity.enroll.before", sidecarId.String())
-	result, err := self.sidecarApi.Enroll(ctx, &SidecarEnrollArgs{
-		AuthKey:          authKey.Bearer(),
-		ClientPublicKey:  keys.clientPublicKey(),
-		DeviceSpec:       deviceSpec,
-		DeclaresNoEgress: !credential.DeclaresEgress,
+	asks := self.newEnrollmentAsks()
+	result, err := askEnrollment(ctx, asks, enrollmentMintUnanswered, func() (*SidecarEnrollResult, error) {
+		return self.sidecarApi.Enroll(ctx, &SidecarEnrollArgs{
+			AuthKey:          authKey.Bearer(),
+			ClientPublicKey:  keys.clientPublicKey(),
+			DeviceSpec:       deviceSpec,
+			DeclaresNoEgress: !credential.DeclaresEgress,
+		})
 	})
 	testHookBarrier("identity.enroll.after", sidecarId.String())
 	if err != nil {
@@ -299,7 +302,9 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		}
 	}
 	testHookBarrier("identity.bind.before", sidecarId.String())
-	boundGeneration, err := enrollApi.BindJoining(ctx, signedBinding, join)
+	boundGeneration, err := askEnrollment(ctx, asks, bundleReadUnanswered, func() (int64, error) {
+		return enrollApi.BindJoining(ctx, signedBinding, join)
+	})
 	testHookBarrier("identity.bind.after", sidecarId.String())
 	if err != nil {
 		return abandon(err)
