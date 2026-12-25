@@ -15162,7 +15162,7 @@ A repo put back to a day before a key change that has not ended holds the curren
 
 **When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. It is due too where the file holds a `next` and the row records none, a change's that ended between R3 and R4 or was given up: the file's `shrunk_at` is then the next key's, and no longer says that a removed holder knows K_s. A desktop that sees it due and may not make it sends `rollover_due`.
 
-**Who makes it.** A network admin's ordering desktop: one of R's owner, while the owner is a member; any that holds the key, from R or from its local copy, once the owner is not. The second kind moves the key into its own user's secret repo T, since a share's subject cannot write R. For the first kind T is R.
+**Who makes it.** A network admin's ordering desktop: one of R's owner, while the owner is a member; any that holds the key, from R or from its local copy, once the owner is not. The second kind moves the key into its own user's secret repo T, since a share's subject cannot write R. For the first kind T is R. R2's repo and shares are statements a person confirms, so a pass makes no change of the second kind: it leaves the change due and sends `rollover_due`, and `tls account roll <domain>`, confirmed on the terminal, makes it. Each share is given to T with its own end; the user, their own devices, and a device or member who left get none.
 
 ```text
 R1  POST /tls/custom-claim {purpose: rollover, key_seq: s}. No order is in flight under a held rollover lock
