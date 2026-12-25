@@ -64,9 +64,17 @@ func TestPrivacyChunksHoldOnceWhatAServerRepeats(t *testing.T) {
 		}
 		return findings
 	}
-	// the same findings at the same offsets, as many in each answer that holds the key
-	if want, got := found(whole), found(chunked); len(want) == 0 || len(want)%49 != 0 || !slices.Equal(want, got) {
-		t.Errorf("the scan of the chunked bodies found the key %d times, of the whole ones %d, in 49 answers that hold it", len(got), len(want))
+	// the same findings at the same offsets, one in each answer that holds the key and one more in each view of it that the
+	// random bytes around the key open: an "=" before a line feed or two hex digits reads as quoted-printable
+	want, got, inItself := found(whole), found(chunked), 0
+	for _, finding := range want {
+		if finding.View == "" {
+			inItself++
+		}
+	}
+	if inItself != 49 || !slices.Equal(want, got) {
+		t.Errorf("the scan of the chunked bodies found the key %d times, of the whole ones %d, %d of these in the 49 answers that hold it",
+			len(got), len(want), inItself)
 	}
 	// what followed the same in an answer before is not read again, but where the key stands
 	if read := chunked.matcher.readByteCount.Load(); int64(answerByteCount/5) < read || whole.matcher.readByteCount.Load() < int64(answerByteCount) {
