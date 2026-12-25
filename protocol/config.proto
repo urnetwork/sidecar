@@ -68,6 +68,9 @@ enum IndexerScope {
   INDEXER_SCOPE_UNSPECIFIED = 0;
   INDEXER_SCOPE_NETWORK = 1;
   INDEXER_SCOPE_MEMBER = 2;
+  // no indexer: the network's storage belongs to the hosted store, and what hasn't arrived there is with the subject,
+  // whose store it was (§7.9's upgrade row). store and services empty
+  INDEXER_SCOPE_HOSTED = 3;
 }
 
 // Readers ignore a value they do not know; embed comes later.
@@ -91,6 +94,22 @@ message IndexerSet {                   // network: an Owner or Admin; member: a 
   // enclaves feature, an enclave's 16-byte id in place of sidecar_id, which is then empty: network scope only, by an
   // Owner's or Admin's device, readers resolving it to the enclave's running incarnation
   bytes enclave_id = 7;
+  // under INDEXER_SCOPE_HOSTED alone (decision 1347): the subject's own word that its store is given over; a retirement
+  // of a designation that has one names it by migration_id alone
+  HostedMerge merge = 8;
+}
+
+// A device's own store given over to the hosted store, whose log this is (§7.9's merge row). From its entry on the
+// hosted store alone takes that store's writes.
+message HostedMerge {
+  bytes source_genesis_sha256 = 1;     // SHA-256 of that store's Signed Genesis
+  bytes migration_id = 2;              // the move's identity, 16 random bytes
+  repeated HostedMergeWriter writers = 3;   // ascending by sidecar_id, at most 256
+}
+
+message HostedMergeWriter {            // a sidecar that wrote sessions in that store and that this log never admitted
+  bytes sidecar_id = 1;
+  bytes identity_key_sha256 = 2;       // its identity key's hash (§6.9), as that store's log held it
 }
 
 message IndexerServices {
@@ -131,8 +150,8 @@ message KeyRegister {                  // the member's consented, approval-capab
   int64 not_after = 8;                 // ms since the epoch
   // protos-bridge-presence-gaps #3 (QD-086): purpose presence only, written last, 9 then 10. The new key
   // signs the received body before field 9's first byte, as §6.9's signed bytes with purpose key-proof
-  // and type SIGNED_KEY_REGISTER, which a verifier slices and never re-marshals: a DER signature here for
-  // both §16.6 profiles, and for webauthn-es256 its authenticator_data and client_data_json in field 10,
+  // and type SIGNED_KEY_REGISTER, which a verifier slices and never re-marshals: its signature here, as its
+  // §16.6 profile has it, and for a WebAuthn key its authenticator_data and client_data_json in field 10,
   // the challenge being those bytes' SHA-256. Nothing may follow them.
   bytes key_signature = 9;
   WebAuthnEvidence key_webauthn = 10;
@@ -154,6 +173,9 @@ message Delegation {                   // owner, admin, or tag-owning network ad
   ForwardScope forward = 7;            // set means a forwarding Delegation (D-TEAM-33, owner decision 197):
                                        //   no tag_ids, max_admits 0 and not_after 0, so a reader that does
                                        //   not know this field refuses the statement for its missing not_after
+  bytes go_app = 8;                    // 16 random bytes: a Go app's Delegation (DESIGN-COMPUTE.md §58.6; CO-200,
+                                       //   CO-201), signed by any member's own device, never with forward; its
+                                       //   one tag is derived from the signer's member and these bytes
 }
 
 message DelegationRevoke {
@@ -191,6 +213,12 @@ enum SelfAdmitMode {                   // owner decision 112; device-signed self
   SELF_ADMIT_MODE_UNSPECIFIED = 0;     // on
   SELF_ADMIT_MODE_ON = 1;
   SELF_ADMIT_MODE_OFF = 2;
+}
+
+enum GoAppsMode {                      // whether the members' Go apps join the network (CO-201)
+  GO_APPS_MODE_UNSPECIFIED = 0;        // on
+  GO_APPS_MODE_ON = 1;
+  GO_APPS_MODE_OFF = 2;
 }
 
 enum DirectoryRunsMode {
@@ -257,6 +285,7 @@ message ServiceSettings {
   // Admin's activation of implicit_tag_owners reviewed, which a head with no document must still hold for its compile
   // to project the direct-admission list (AclRows.implicit_admission_tag_ids); empty for none
   bytes implicit_tag_inventory_sha256 = 12;
+  GoAppsMode go_apps = 13;             // on (CO-201)
 }
 
 enum VersioningMode {

@@ -7,7 +7,7 @@
 //	                        allowed on their cloud computers, another one of the list in a session that has read
 //	                        something untrusted, or one they didn't choose for a scheduled program (git_host_open.go)
 //	34  git_push            one push, whole: the repository, each ref's old and new commit, and what that changes
-//	                        (git_host_push.go)
+//	                        (approval_git_host_push.go)
 //
 // Both are the person's alone. The answer comes from an approval-capable device or by their presence, for one use: never
 // from the safety classifier, a harness's own prompt, a schedule's standing approval or a rule. The body is the record
@@ -99,6 +99,7 @@ func (self *GitRepositoryUse) Lines() []string {
 	return append(lines, gitHostAlsoReadLines(self.AlsoRead)...)
 }
 
+// The action a device is asked to approve: letting agents use a repository.
 func (self *GitRepositoryUse) deviceAction() (*protocol.DeviceActionFields, error) {
 	if err := self.check(DefaultGitHostSettings()); err != nil {
 		return nil, err
@@ -147,6 +148,7 @@ func (self *GitHostPush) title() string {
 	return "Push to a git host"
 }
 
+// The action a device is asked to approve: a push to a git host.
 func (self *GitHostPush) deviceAction() (*protocol.DeviceActionFields, error) {
 	if err := self.check(DefaultGitHostSettings()); err != nil {
 		return nil, ErrCanonicalActionInvalid

@@ -68,6 +68,7 @@ func DaemonApprovalsUnlockPolicyMethods() []*DaemonMethod {
 	}
 }
 
+// Where the unlock switch stands, as the daemon answers it.
 func daemonApprovalsUnlockPolicyReply(sidecar *Sidecar) (*DaemonApprovalsUnlockPolicyReply, error) {
 	view, err := sidecar.ApprovalUnlockSwitch()
 	if err != nil {
@@ -76,6 +77,7 @@ func daemonApprovalsUnlockPolicyReply(sidecar *Sidecar) (*DaemonApprovalsUnlockP
 	return &DaemonApprovalsUnlockPolicyReply{State: view.State, NoPolicy: view.NoPolicy, Rules: view.Rules}, nil
 }
 
+// Answers where the unlock switch stands and, when asked about a change, what saving it would do, without saving it.
 func daemonApprovalsUnlockPolicy(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &DaemonApprovalsUnlockPolicyParams{}
 	if err := decodeDaemonSocketParams(call, params); err != nil || params.Digest != "" {
@@ -96,6 +98,7 @@ func daemonApprovalsUnlockPolicy(ctx context.Context, call *DaemonCall) (any, er
 	return reply, nil
 }
 
+// Saves a previewed change to the unlock switch; only the app may ask, and the digest names the preview.
 func daemonApprovalsUnlockPolicySet(ctx context.Context, call *DaemonCall) (any, error) {
 	if !daemonCallFromApp(call) {
 		return nil, ErrSidecarActMode

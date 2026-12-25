@@ -107,7 +107,8 @@ func TestTheDaemonRestoresAnExportByTheWordsAlone(t *testing.T) {
 	}
 	networkId := sidecar.NewId()
 	api.SetPersonalOwner(networkId, sidecar.NewId())
-	defer passTestTime(ctx, net)()
+	stopTime := passTestTimeAt(ctx, net, restoreTestSecond)
+	defer func() { stopTime() }()
 
 	newWords := func() []byte {
 		t.Helper()
@@ -215,7 +216,9 @@ func TestTheDaemonRestoresAnExportByTheWordsAlone(t *testing.T) {
 	}
 	alone.open()
 	daemon.until("it still waits after a restart", waits)
-	net.Clock().Advance(73 * time.Hour)
+	stopTime()
+	net.Clock().AdvanceTo(time.UnixMilli(waiting.AdmitsAtMs))
+	stopTime = passTestTimeAt(ctx, net, restoreTestSecond)
 	daemon.until("this computer is let in", func(status *sidecar.DaemonStorageRestoreStatus) bool { return status.Admitted })
 	goOn := sidecar.DaemonMethodStorageRestoreContinue
 	if status, refusal := daemon.act(goOn, &sidecar.DaemonStorageRestoreWordsParams{Words: newWords()}); refusal == "" || !status.Admitted {

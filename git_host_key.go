@@ -33,10 +33,12 @@ type GitHostKeyUnknownError struct {
 	Pin      GitHostKeyPin
 }
 
+// Says that the host's key is unknown.
 func (self *GitHostKeyUnknownError) Error() string {
 	return ErrGitHostKeyUnknown.Error()
 }
 
+// Matches ErrGitHostKeyUnknown.
 func (self *GitHostKeyUnknownError) Unwrap() error {
 	return ErrGitHostKeyUnknown
 }

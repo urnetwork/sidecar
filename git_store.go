@@ -979,17 +979,25 @@ type gitStoreWorktree struct {
 	Directory string `json:"directory"`
 	// Whether it goes with an agent's workspace, so a directory gone means a worktree gone.
 	Temporary bool `json:"temporary,omitempty"`
+	// Whether stock git or jj made it (evs_local_lend.go): what it reaches can't be told, so nothing is pruned while it
+	// stands.
+	Stock bool `json:"stock,omitempty"`
 	// When a command last registered it, or gc last found it.
 	SeenMs int64 `json:"seen_ms"`
 }
 
 // Keeps a worktree's registration and the tips it reaches in the store: every tip a ref before any superseded one goes.
 func (self *GitStore) register(id Id, worktree *gitStoreWorktree, tips []EvsGitOid) error {
+	name, held := gitStoreWorktreesDirectory+"/"+id.String(), &gitStoreWorktree{}
+	if content, err := gitReadFile(self.fileSystem, name, self.settings.StateFileByteCount); err == nil && json.Unmarshal(content, held) == nil {
+		// a command of ours in a clone that stock git made leaves it one
+		worktree.Stock = worktree.Stock || held.Stock
+	}
 	content, err := json.Marshal(worktree)
 	if err != nil {
 		return err
 	}
-	if err := gitWriteFileAtomic(self.fileSystem, gitStoreDirectory, gitStoreWorktreesDirectory+"/"+id.String(), content, 0o600, true); err != nil {
+	if err := gitWriteFileAtomic(self.fileSystem, gitStoreDirectory, name, content, 0o600, true); err != nil {
 		return err
 	}
 	directory := ".git/" + gitStoreWorktreeRefs + id.String()

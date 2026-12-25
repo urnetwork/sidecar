@@ -70,6 +70,9 @@ var errInferEngineConfinementInvalid = errors.New("engine helper: what to confin
 // The engine helper is not confined, so it runs nothing (§6.5).
 var ErrInferEngineUnconfined = errors.New("the engine helper is not confined")
 
+// The helper's program is there and this system does not run it: another processor's, or no loader for it.
+var errInferEngineNotRunnable = errors.New("this system does not run the ur-engine helper")
+
 // The helper's program is not at its place beside ur or in the app, or an app's own engine library is not: what is
 // installed is not whole.
 var ErrInferEngineMissing = errors.New("no ur-engine helper at its place")

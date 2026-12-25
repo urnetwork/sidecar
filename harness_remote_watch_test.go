@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -26,6 +27,13 @@ func TestHarnessRemoteWatchProjection(t *testing.T) {
 	} {
 		if project(event, false) != nil || project(event, true) != nil {
 			t.Fatalf("forwarded %s", event.Type)
+		}
+	}
+	secret, yes := "a secret", true
+	for _, response := range []*HarnessUiResponse{{Id: "e", Value: &secret}, {Id: "e", Confirmed: &yes}, {Id: "e", Cancelled: true}, {Id: "e", Acknowledged: true}} {
+		event := project(NewHarnessUiResponseEvent(response), false)
+		if event == nil || !slices.Equal(event.FieldNames(), []string{"id"}) || project(NewHarnessUiResponseEvent(response), true) != nil {
+			t.Fatalf("of an answer %+v is told", event)
 		}
 	}
 	for _, request := range []*HarnessUiRequest{

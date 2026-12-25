@@ -24,7 +24,7 @@ type testUrApprovalsTarget struct {
 	revokePlan *sidecar.DeviceRevokePlan
 }
 
-func (self *testUrApprovalsTarget) pendingApprovals() ([]*sidecar.SidecarApprovalItem, error) {
+func (self *testUrApprovalsTarget) pendingApprovals(ctx context.Context) ([]*sidecar.SidecarApprovalItem, error) {
 	return self.items, nil
 }
 
@@ -33,7 +33,7 @@ func (self *testUrApprovalsTarget) decideApproval(ctx context.Context, approvalI
 	return nil
 }
 
-func (self *testUrApprovalsTarget) approvalRevokePlan(approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
+func (self *testUrApprovalsTarget) approvalRevokePlan(ctx context.Context, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
 	if self.revokePlan == nil {
 		return nil, &sidecar.DeviceRevokeError{Code: sidecar.DeviceRevokeCodeNotCapable}
 	}

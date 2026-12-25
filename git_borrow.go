@@ -756,7 +756,8 @@ func (self *GitRepository) settle(ctx context.Context) error {
 		own = append(own, oid)
 		queue.push(names...)
 	}
-	// what an object names goes before it, so whatever stands in the store has all it names, even where this stops
+	// the last met goes first, so most of what an object names stands before it; one that is named at two depths may come
+	// after the deeper tree. Nothing names any of them in the store before all stand and the tips are registered below
 	copied := own[:0:0]
 	for at := len(own) - 1; 0 <= at; at -= 1 {
 		if err := ctx.Err(); err != nil {

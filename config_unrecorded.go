@@ -1,9 +1,9 @@
 // What a head's records don't say (DESIGN §7.9's check row; owner decision 1174): the network's settings and its access
 // policy at each position, which stand in the config heads of that time and not in the log. A few rules read them:
-// self_admit, scim_signer, the authorization features, who owns a tag. A replay of the records alone
-// (config_records_replay.go) judges such a statement twice, once with every answer that lets it through and once with
-// every one that doesn't. Where both come to the same, the log decides it; where they differ, only the base being
-// checked can say what came of it, and the replay asks its rows (config_records_evidence.go).
+// self_admit, scim_signer, the authorization features, who owns a tag, which agent may create a repo. A replay of the
+// records alone (config_records_replay.go) judges such a statement twice, once with every answer that lets it through
+// and once with every one that doesn't. Where both come to the same, the log decides it; where they differ, only the
+// base being checked can say what came of it, and the replay asks its rows (config_records_evidence.go).
 //
 // Every other state has unrecorded nil, and reads its own rows as it always did.
 
@@ -46,6 +46,7 @@ type configUnrecorded struct {
 	indexed configUnrecordedAcl
 }
 
+// What was read of the access document for one state and its signers.
 type configUnrecordedAcl struct {
 	state   *ConfigState
 	signers []ConfigSigner
@@ -79,28 +80,94 @@ func (self *ConfigState) aclOf(signers []ConfigSigner) (*AclState, error) {
 	}) {
 		return last.acl, last.err
 	}
+	sidecarIds := []Id{}
+	for _, signer := range signers {
+		sidecarIds = append(sidecarIds, signer.SidecarId)
+	}
+	acl, err := self.aclView(sidecarIds, nil).Acl()
+	unrecorded.indexed = configUnrecordedAcl{state: self, signers: signers, acl: acl, err: err}
+	return acl, err
+}
+
+// The access state that a repo statement's rule reads: this state's own, and in a replay one over the people of its
+// signer and of the device it names, and over the repo it names. A RepoCreate also reads the repos that a network has
+// one of.
+func (self *ConfigState) aclOfStatement(statement *configStatement) (*AclState, error) {
+	named, ofRepo := statement.body.(interface{ GetRepoId() []byte })
+	if self.unrecorded == nil || !ofRepo {
+		return self.Acl()
+	}
+	sidecarIds := []Id{}
+	for _, signer := range statement.signers {
+		sidecarIds = append(sidecarIds, signer.SidecarId)
+	}
+	creates := false
+	switch body := statement.body.(type) {
+	case *protocol.RepoCreate:
+		creates = true
+	case *protocol.RepoAdmin:
+		sidecarIds = append(sidecarIds, configIdOrZero(body.GetSidecarId()))
+	case *protocol.RepoRevoke:
+		sidecarIds = append(sidecarIds, configIdOrZero(body.GetSubject()))
+	}
+	repos := []*protocol.AclRepo{}
+	for _, repo := range self.aclRows.GetRepos() {
+		kind := repo.GetKind()
+		single := kind == protocol.RepoKind_REPO_KIND_DIRECTORY || aclRepoKindListeners(kind) ||
+			repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_NONE ||
+			kind == protocol.RepoKind_REPO_KIND_MAILCFG && len(repo.GetOwnerMemberId()) == 0
+		if creates && single || bytes.Equal(repo.GetRepoId(), named.GetRepoId()) {
+			repos = append(repos, repo)
+		}
+	}
+	return self.aclView(sidecarIds, repos).Acl()
+}
+
+// This state with those repos alone, and with no devices but the named ones, every device of their people, and whoever
+// let one of those in or confirmed it: a compromise of theirs voids what they signed (CascadeVoids).
+func (self *ConfigState) aclView(sidecarIds []Id, repos []*protocol.AclRepo) *ConfigState {
 	view := configCopyState(self)
+	view.aclRows = &protocol.AclRows{}
+	if self.aclRows != nil {
+		view.aclRows = aclRowsCopy(self.aclRows)
+	}
+	view.aclRows.Repos = repos
 	view.sidecars = map[Id]*bridge.SidecarRow{}
 	add := func(sidecarId Id) {
 		if row := self.sidecars[sidecarId]; row != nil {
 			view.sidecars[sidecarId] = row
 		}
 	}
+	addSigner := func(signer []byte) {
+		if delegation := self.delegations[string(signer)]; delegation != nil {
+			signer = delegation.GetSigner()
+		}
+		add(configIdOrZero(signer))
+	}
 	for key := range self.indexers {
 		// whether a store indexer stands says what a pairing gives
 		add(key.sidecarId)
 	}
-	for _, signer := range signers {
-		add(signer.SidecarId)
-		if memberId, err := IdFromBytes(self.sidecars[signer.SidecarId].GetMemberId()); err == nil {
-			for _, sidecarId := range unrecorded.devices[memberId] {
-				add(sidecarId)
+	for _, namedId := range sidecarIds {
+		add(namedId)
+		memberId, err := IdFromBytes(self.sidecars[namedId].GetMemberId())
+		if err != nil {
+			continue
+		}
+		for _, binding := range self.members[memberId].GetBindings() {
+			addSigner(binding.GetSigner())
+		}
+		for _, sidecarId := range self.unrecorded.devices[memberId] {
+			add(sidecarId)
+			for _, signer := range self.sidecars[sidecarId].GetAdmissionSigners() {
+				addSigner(signer)
+			}
+			for _, confirmation := range self.sidecars[sidecarId].GetConfirmations() {
+				addSigner(confirmation.GetSigner())
 			}
 		}
 	}
-	acl, err := view.Acl()
-	unrecorded.indexed = configUnrecordedAcl{state: self, signers: signers, acl: acl, err: err}
-	return acl, err
+	return view
 }
 
 // The answer to one question, which asBase gives for the base being checked.
@@ -167,10 +234,14 @@ func (self *ConfigState) tagUnowned(acl *AclState, tagId Id) bool {
 	return !acl.tagOwned(tagId)
 }
 
-// AuthFeatureOn, for RequireAuthFeature. A feature never turns off again (§16.6), so one that the base being checked
-// lacks was never on.
+// AuthFeatureOn, for RequireAuthFeature. From the base that turns team_roles on, the header of the newest base says every
+// feature that is on (ProjectionHeader.auth_features), so that one itself is never unrecorded. For the others before it:
+// a feature never turns off again (§16.6), so one that the base being checked lacks was never on.
 func (self *ConfigState) recordedFeatureOn(feature AuthFeature) bool {
 	if unrecorded := self.asksUnrecorded(); unrecorded != nil {
+		if features := AuthFeature(self.base.header.GetAuthFeatures()); features != 0 || feature == AuthFeatureTeamRoles {
+			return features&feature == feature
+		}
 		if !unrecorded.base.AuthFeatureOn(feature) {
 			unrecorded.rested = true
 			return false
@@ -194,13 +265,15 @@ func (self *ConfigState) designationDoubted(key configIndexerKey) bool {
 	return unrecorded != nil && unrecorded.doubted[key] && unrecorded.lets(func(base *ConfigState) bool { return true })
 }
 
-// Whether a replay of the records judges the type. The others, the access statements of a repo and of a grant and
-// §17.8's bridge statements, need the policy, the repos or a sealed body to judge, and write none of what the log alone
-// gives (configLogPart).
+// Whether a replay of the records judges the type. The others, a grant's statements and §17.8's bridge statements, need
+// the policy or a sealed body to judge, and write none of what a base's rows are held to (configRecordsReplay.checkRows).
 func configRecordsJudge(signedType bridge.SignedType) bool {
 	switch signedType {
 	case bridge.SignedType_SIGNED_SUSPEND, bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_OWNER_CONFIRM,
-		bridge.SignedType_SIGNED_AUDIT_OPT_IN, bridge.SignedType_SIGNED_AUDIT_OPT_OUT:
+		bridge.SignedType_SIGNED_AUDIT_OPT_IN, bridge.SignedType_SIGNED_AUDIT_OPT_OUT, bridge.SignedType_SIGNED_EVS_SHARE,
+		bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_ADMIN, bridge.SignedType_SIGNED_REPO_GRANT,
+		bridge.SignedType_SIGNED_REPO_REVOKE, bridge.SignedType_SIGNED_REPO_DELETE, bridge.SignedType_SIGNED_REPO_RESTORE,
+		bridge.SignedType_SIGNED_REPO_VERSIONING, bridge.SignedType_SIGNED_REPO_PREFIX_RULES:
 		return true
 	}
 	return signedType>>8 == 0x12

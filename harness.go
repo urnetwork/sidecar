@@ -923,10 +923,13 @@ func (self *Harness) Close() {
 	self.subscribers.close()
 }
 
+// The error type for a send to an agent that is stopping.
 type harnessAgentStopping struct{}
 
+// Asks for the send to be made again shortly.
 func (harnessAgentStopping) Error() string {
 	return "the agent is stopping: send it again in a moment"
 }
 
+// Matches ErrHarnessAgentRunning.
 func (harnessAgentStopping) Unwrap() error { return ErrHarnessAgentRunning }

@@ -301,6 +301,7 @@ func (self *harnessManagementHost) shutdownWithLock() {
 	self.grant = nil
 }
 
+// Stops an owner and takes it out of the host.
 func (self *harnessManagementHost) dropWithLock(owner *HarnessManagement) {
 	owner.stop()
 	owner.listener = nil
@@ -432,6 +433,7 @@ func (self *HarnessManagement) ask(ctx context.Context, limit time.Duration, cal
 	return self.askInTurn(ctx, &harnessLinkTurn{limit: self.answerTimeout()}, limit, call)
 }
 
+// Makes a call over the link when its turn comes, connecting again for a stop that waited on a call never answered.
 func (self *HarnessManagement) askInTurn(ctx context.Context, turn *harnessLinkTurn, limit time.Duration, call func(ctx context.Context, link *HarnessRemoteSession) error) error {
 	host := self.host
 	end, ok := host.turn(ctx, turn)
@@ -513,8 +515,24 @@ func (self *HarnessManagement) Agents(ctx context.Context) ([]HarnessManageAgent
 	return agents, nil
 }
 
+// Whether this host may take a new task: an enclave of the person's whose tier is on (§59.5). A device always may, by
+// its own rules.
+func (self *HarnessManagement) workAllowed(ctx context.Context) error {
+	name, isEnclave := enclaveOfTarget(self.host.name)
+	if !isEnclave || self.host.core == nil {
+		return nil
+	}
+	return self.host.core.enclaveWorkAllowed(ctx, name)
+}
+
 // Direct a single operation to one agent on this host.
 func (self *HarnessManagement) Command(ctx context.Context, agent Id, operation, text string) error {
+	switch operation {
+	case HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp:
+		if err := self.workAllowed(ctx); err != nil {
+			return err
+		}
+	}
 	turn := &harnessLinkTurn{agent: agent, limit: self.answerTimeout()}
 	if operation == HarnessRpcAbort {
 		turn.isStop, turn.limit = true, 0
@@ -527,6 +545,9 @@ func (self *HarnessManagement) Command(ctx context.Context, agent Id, operation,
 
 // Start an ordinary root as this device's person.
 func (self *HarnessManagement) Launch(ctx context.Context, spec *HarnessAgentSpec) (Id, error) {
+	if err := self.workAllowed(ctx); err != nil {
+		return Id{}, err
+	}
 	var agent Id
 	err := self.ask(ctx, self.startTimeout(), func(ctx context.Context, link *HarnessRemoteSession) (err error) {
 		agent, err = link.LaunchAgent(ctx, spec)

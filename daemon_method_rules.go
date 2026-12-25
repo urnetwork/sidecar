@@ -125,26 +125,32 @@ func daemonCallGuardOf(daemon *Daemon, hello *DaemonHello) daemonCallGuard {
 // The guard of a build that links none: every caller counts as an agent's, and nothing can be opened or tainted for it.
 type daemonNoGuard struct{}
 
+// No content is admitted without a guard.
 func (self daemonNoGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
 	return ErrDaemonMethodUnruled
 }
 
+// Nothing can be tainted without a guard.
 func (self daemonNoGuard) taintContent(ctx context.Context) error {
 	return ErrDaemonMethodUnruled
 }
 
+// Nothing is tainted without a guard.
 func (self daemonNoGuard) contentTainted() bool {
 	return false
 }
 
+// Taken as tainted and of limited use.
 func (self daemonNoGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
 	return true, true
 }
 
+// Every caller counts as a harness.
 func (self daemonNoGuard) harness(ctx context.Context) bool {
 	return true
 }
 
+// Nothing can be marked private without a guard.
 func (self daemonNoGuard) markPrivate(ctx context.Context) error {
 	return ErrDaemonMethodUnruled
 }
@@ -254,7 +260,8 @@ func (self *DaemonCall) admitRepo(ctx context.Context, repo *EvsRepo) error {
 var daemonMethodRules = map[string]DaemonMethodRule{
 	"acl.log":                   methodPlain,
 	"acl.push":                  methodConfirm,
-	"acl.push.plan":             methodPlain,
+	"acl.push.plan":             methodContent | methodPersonOnly,
+	"acl.source":                methodContent | methodPersonOnly,
 	"acl.test":                  methodPlain,
 	"admin.agents.act":          methodConfirm,
 	"admin.agents.plan":         methodPlain,
@@ -417,6 +424,10 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"directory.runs.show":               methodPlain,
 	"directory.withdraw":                methodPlain,
 	"directory.worker":                  methodPlain,
+	"enclave.again":                     methodAsksAncestry | methodConfirm,
+	"enclave.again_cancel":              methodAsksAncestry | methodConfirm,
+	"enclave.again_offer":               methodContent | methodAsksAncestry | methodPersonOnly,
+	"enclave.again_wait":                methodAsksAncestry | methodPersonOnly,
 	"enclave.change":                    methodAsksAncestry | methodConfirm,
 	"enclave.change_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.egress":                    methodAsksAncestry | methodConfirm,
@@ -650,6 +661,11 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.keep_draft":                         methodPersonOnly | methodAsksAncestry,
 	"mail.list":                               methodContent | methodPersonOnly | methodTaints,
 	"mail.load_pictures":                      methodContent | methodPersonOnly | methodAsksAncestry,
+	"mail.login_end":                          methodContent | methodAsksAncestry | methodUnlock | methodConfirm,
+	"mail.login_end.review":                   methodContent | methodAsksAncestry | methodConfirm,
+	"mail.login_end.state":                    methodAsksAncestry | methodConfirm,
+	"mail.login_put_back":                     methodAsksAncestry | methodConfirm,
+	"mail.login_trash":                        methodContent | methodAsksAncestry | methodConfirm,
 	"mail.on_approval.address":                methodAsksAncestry | methodConfirm,
 	"mail.on_approval.send":                   methodAsksAncestry | methodConfirm,
 	"mail.on_approval.wait":                   methodAsksAncestry,
@@ -667,6 +683,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.recipients.rm":                      methodConfirm,
 	"mail.records":                            methodPlain,
 	"mail.records.fix":                        methodAsksAncestry | methodConfirm,
+	"mail.rule":                               methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.secret.reveal":                      methodSecret | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.send":                               methodPersonOnly,
 	"mail.send_result":                        methodPlain,
@@ -711,6 +728,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"models.remove":                           methodPlain,
 	"models.set":                              methodAsksAncestry | methodConfirm,
 	"models.settings":                         methodPlain,
+	"models.tiers.page":                       methodPlain,
 	"network.erase":                           methodConfirm,
 	"network.erase_unenrolled":                methodConfirm,
 	"network.start":                           methodUnlock | methodConfirm,
@@ -846,12 +864,15 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"status.telemetry":                        methodPlain,
 	"status.versionless":                      methodPlain,
 	"storage.cache":                           methodPlain,
+	"storage.answer_removed_device":           methodConfirm,
 	"storage.cap":                             methodConfirm,
 	"storage.designate":                       methodConfirm,
 	"storage.export":                          methodPlain,
+	"storage.go_on_without":                   methodConfirm,
 	"storage.import":                          methodConfirm,
 	"storage.kept":                            methodPlain,
 	"storage.kept.delete":                     methodConfirm,
+	"storage.look_for_team":                   methodPlain,
 	"storage.migrate":                         methodConfirm,
 	"storage.migrations":                      methodPlain,
 	"storage.pair":                            methodConfirm,
@@ -859,10 +880,12 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.pair.finish":                     methodConfirm,
 	"storage.pairings":                        methodPlain,
 	"storage.pause":                           methodConfirm,
+	"storage.pause_session":                   methodConfirm,
 	"storage.restore.cancel":                  methodConfirm,
 	"storage.restore.check":                   methodConfirm,
 	"storage.restore.continue":                methodConfirm,
 	"storage.restore.give_up":                 methodConfirm,
+	"storage.restore.let_go":                  methodConfirm,
 	"storage.restore.start":                   methodConfirm,
 	"storage.restore.start_new":               methodConfirm,
 	"storage.restore.status":                  methodPlain,
@@ -896,11 +919,26 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"support.watch":                           methodContent | methodTaints,
 	"team.access":                             methodContent | methodPersonOnly,
 	"team.access.check":                       methodContent | methodPersonOnly,
+	"team.access.edit.plan":                   methodContent | methodPersonOnly,
+	"team.access.edit.save":                   methodAsksAncestry | methodConfirm,
 	"team.access.sessions.plan":               methodContent | methodPersonOnly,
 	"team.access.sessions.save":               methodAsksAncestry | methodConfirm,
+	"team.changes.sign":                       methodConfirm,
+	"team.changes.sign.begin":                 methodConfirm,
+	"team.changes.sign.finish":                methodConfirm,
 	"team.read.roles":                         methodPlain,
 	"team.read.scope":                         methodPlain,
 	"team.read.wait":                          methodPlain,
+	"team.rights.change":                      methodConfirm,
+	"team.rights.change.begin":                methodConfirm,
+	"team.rights.change.finish":               methodConfirm,
+	"team.rights.plan":                        methodContent | methodPersonOnly,
+	"team.roles.change":                       methodConfirm,
+	"team.roles.change.begin":                 methodConfirm,
+	"team.roles.change.finish":                methodConfirm,
+	"team.roles.on":                           methodAsksAncestry | methodConfirm,
+	"team.roles.on.plan":                      methodContent | methodPersonOnly,
+	"team.roles.plan":                         methodContent | methodPersonOnly,
 	"telemetry.reload":                        methodPlain,
 	"threads.ack":                             methodContent | methodAsksAncestry,
 	"threads.apply":                           methodContent | methodAsksAncestry | methodConfirm,

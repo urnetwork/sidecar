@@ -79,7 +79,8 @@ func evsGitEntryKind(entry EvsGitRawEntry) protocol.EvsEntryKind {
 // removed; a directory whose children's names or kinds differ given a delta, created with every child when it is new;
 // a directory gone removed, with every path below it; a path whose kind changes created as its new kind over the old
 // (8.2.2's kinds row), what stood below a replaced directory removed. The root takes a delta when a top-level name
-// comes, goes or changes kind; stood nil is the empty tree. It descends only where oids differ.
+// comes, goes or changes kind; stood nil is the empty tree. It descends only where oids differ, and without a limit: only
+// for trees that a replay of evs's pushes built. Trees of a run's own repository take evsGitNetChangeWithin.
 func evsGitNetChange(ctx context.Context, source EvsGitObjectSource, stood *EvsGitOid, next EvsGitOid) ([]*EvsGitPathChange, error) {
 	// a replay built both trees from the paths its pushes listed, so they hold no more than was read
 	return evsGitNetChangeWithin(ctx, source, stood, next, nil)

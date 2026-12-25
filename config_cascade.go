@@ -20,7 +20,8 @@
 // other in P parked at the entry, each holding a span [from, entry) in rows; what each signed inside its span void
 // until a signer outside P signs it again (CascadeVoids): its recovery bindings, so a member whose binding in effect is
 // one of them has none from here, nothing earlier restored (QD-1034), until one of its devices outside P binds a fresh
-// code; its registered keys, its EvsShares (ACL's VoidEvsShares) and its Delegations, which end; while grants,
+// code; its registered keys, its EvsShares (ACL's VoidEvsShares), the rights it helped give an own role
+// (config_rights.go) and its Delegations, which end; while grants,
 // approvals, suspensions, access-log statements, SponsorSets, IndexerSets, MemberAdmits and config heads it signed
 // stand. The plan lists what stands, a repo's prefix rule sets among them, which stay in force until an admin files the
 // next (DESIGN-DETAILS 16.2.3, QD-795).
@@ -399,6 +400,7 @@ func configApplyCompromise(next *configStateBuilder, statement *configStatement,
 			configEndDelegation(next.delegationForWrite(delegation.GetDelegationId()), statement.n)
 		}
 	}
+	configRoleRightsVoid(next, closure, statement.n)
 	configVoidBindings(next)
 	configCloseVoidedProposals(next, statement.n)
 	return nil
@@ -507,6 +509,8 @@ type ConfigCascadePlan struct {
 	VoidedShares []AclVoidedShare
 	// The Delegations the revocation ends: each P signed, and the one that admitted the revoked sidecar.
 	EndedDelegationIds [][]byte
+	// The own roles whose rights P helped sign, which nobody has from here until they are given again.
+	VoidedRoleRights []*bridge.RoleRightsRow
 	// What P signed that stands.
 	Stands []ConfigCascadeStanding
 	// The devices that sealed to a voided binding.
@@ -587,6 +591,7 @@ func (self *ConfigState) CascadePlan(targetId Id, sinceN uint64) (*ConfigCascade
 		}
 	}
 
+	plan.VoidedRoleRights = configRoleRightsVoided(self, closure)
 	plan.Stands = configCascadeStands(self.aclRows, closure)
 	return plan, nil
 }
@@ -648,6 +653,9 @@ func (self *ConfigCascadePlan) Items() []DeviceRevokeItem {
 	}
 	for _, delegationId := range self.EndedDelegationIds {
 		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "delegation", Id: bytes.Clone(delegationId)})
+	}
+	for _, row := range self.VoidedRoleRights {
+		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "role_rights", Id: bytes.Clone(row.GetRoleId()), Position: row.GetAt()})
 	}
 	for _, standing := range self.Stands {
 		items = append(items, DeviceRevokeItem{Effect: "stands", Kind: standing.Kind, Id: standing.Id.Bytes(), Position: standing.At})

@@ -169,6 +169,7 @@ type memberSetting struct {
 	isText bool
 }
 
+// The setting's path joined with dots.
 func (self *memberSetting) name() string {
 	return strings.Join(self.path, ".")
 }
@@ -178,6 +179,7 @@ var memberSettings = func() []*memberSetting {
 	settings := []*memberSetting{
 		{path: []string{harnessApprovalsKey}, floor: harnessModelsJson(map[string]string{"mode": safetyApprovalModeAsk}), stricter: stricterApprovals},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldAllow}, stricter: stricterAllow, isAsked: true},
+		{path: []string{harnessModelsKeyName, harnessModelsFieldTiers}, stricter: stricterTiers, isAsked: true},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldTeeOnly}, stricter: stricterFlag(true, false), isAsked: true},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldResidency}, stricter: stricterResidency, isAsked: true},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldEgress}, stricter: stricterEgress, isAsked: true, isBare: true},
@@ -195,6 +197,7 @@ var memberSettings = func() []*memberSetting {
 	return settings
 }()
 
+// The setting of that name, or nil.
 func memberSettingOf(name string) *memberSetting {
 	for _, setting := range memberSettings {
 		if setting.name() == name {
@@ -682,6 +685,7 @@ func (self *Sidecar) MemberSettingsReview(ctx context.Context) (*MemberSettingsR
 	return read.review(), nil
 }
 
+// A copy of what a read passed over, left unconfirmed or didn't use.
 func (self *MemberHarnessConfigRead) review() *MemberSettingsReview {
 	return &MemberSettingsReview{PassedOver: slices.Clone(self.PassedOverDevices), Unconfirmed: slices.Clone(self.Unconfirmed), NotUsed: slices.Clone(self.NotUsed)}
 }
@@ -705,6 +709,7 @@ func (self *Sidecar) ConfirmMemberSettings(ctx context.Context, args *MemberHarn
 	return read.review(), nil
 }
 
+// Turns the person's answers into edits of the config, refusing unknown names and bad values.
 func memberSettingsAnswerChange(answers []MemberSettingAnswer) (MemberHarnessConfigChange, error) {
 	edits := []*MemberHarnessConfigEdit{}
 	for _, answer := range answers {
@@ -749,6 +754,7 @@ func (self *MemberHarnessConfigRead) unconfirmed(name string) *MemberHarnessConf
 	return nil
 }
 
+// The stricter of two approvals settings: only asking tightens what is held.
 func stricterApprovals(a json.RawMessage, b json.RawMessage) (json.RawMessage, bool, error) {
 	if b == nil {
 		return a, true, nil
@@ -785,6 +791,28 @@ func stricterFlag[T comparable](strict T, unset T) func(json.RawMessage, json.Ra
 		}
 		return b, true, nil
 	}
+}
+
+// The tiers both have on. Two that share none have no stricter one, since one always stays on.
+func stricterTiers(a json.RawMessage, b json.RawMessage) (json.RawMessage, bool, error) {
+	wanted, err := harnessModelsFieldOf(harnessModelsFieldTiers, b)
+	if err != nil {
+		return a, true, err
+	}
+	held, err := harnessModelsFieldOf(harnessModelsFieldTiers, a)
+	if err != nil {
+		return a, true, err
+	}
+	on := modelTiersOnOf(held.Tiers, wanted.Tiers)
+	switch len(on) {
+	case 0:
+		return nil, false, nil
+	case len(held.TiersOn()):
+		return a, true, nil
+	case len(wanted.TiersOn()):
+		return b, true, nil
+	}
+	return harnessModelsJson(on), true, nil
 }
 
 // A field of the models key that reads as one, empty for one left out.

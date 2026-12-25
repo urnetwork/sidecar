@@ -29,14 +29,22 @@ func (self *Sidecar) StandingApprovals() (*StandingApprovals, error) {
 			if err != nil {
 				return nil, err
 			}
-			return record.Approvals().standingFacts(ctx)
+			// nil while the policy can't be read: a template that was answered is unread then
+			states := SpendState(nil)
+			if current, err := self.approvalUnlockStates(); err == nil {
+				states = current
+			}
+			return record.Approvals().standingFacts(ctx, states)
 		},
 		cancel: func(ctx context.Context, approvalId Id) error {
 			return self.cancelStandingApproval(ctx, approver, approvalId)
 		},
-		standing: func() error {
-			_, _, _, err := approver.standing()
-			return err
+		standing: func() (Id, error) {
+			_, _, own, err := approver.standing()
+			if err != nil {
+				return Id{}, err
+			}
+			return own.MemberId, nil
 		},
 		names: self.deviceNames,
 	}

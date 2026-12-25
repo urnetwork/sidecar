@@ -304,35 +304,35 @@ func TestEvsJjSetupRefusesGitLfs(t *testing.T) {
 	}
 }
 
-// A clone ur makes has git beside jj, one clone's worth of settings and no change to restate; in an agents' enclave jj
-// leaves an untracked file alone until it is added by name (Q-JJ-5).
+// A clone ur makes has git beside jj, one clone's worth of settings and no change to restate, and jj takes a new file by
+// itself, as it does for anybody (Q-JJ-5). Borrowing the mount's store changes nothing jj sees (Q-JJ-6).
 func TestEvsJjClone(t *testing.T) {
 	forEachJj(t, func(t *testing.T, jjPath string) {
 		answered, admin, device := newEvsJjWorld(t)
 		jj := device.OpenJj(jjPath)
-		for _, enclave := range []bool{false, true} {
-			dir := filepath.Join(t.TempDir(), "clone")
-			identity := device.JjIdentity()
-			identity.Enclave = enclave
-			result, err := jj.Clone(t.Context(), device.UrRemote(), dir, identity)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.RestatedCount != 0 {
-				t.Errorf("a new clone restated %d changes", result.RestatedCount)
-			}
-			if out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err != nil || filepath.Base(strings.TrimSpace(string(out))) != "clone" {
-				t.Errorf("no git beside jj: %s %v", out, err)
-			}
-			writeEvsJj(t, dir, "notes.txt", "secret\n")
-			status := device.MustJj(jjPath, dir, "status")
-			if tracked := strings.Contains(status, "A notes.txt"); tracked == enclave {
-				t.Errorf("in an enclave %v, jj status: %s", enclave, status)
-			}
-			device.MustJj(jjPath, dir, "file", "track", "notes.txt")
-			device.MustJj(jjPath, dir, "describe", "-m", "notes")
-			device.MustJj(jjPath, dir, "git", "push", "-c", "@")
-			awaitEvsJjRef(t, answered, admin, "ur/"+device.SidecarId.String()+"/"+evsJjField(device, jjPath, dir, "change_id.short()"), evsJjField(device, jjPath, dir, "commit_id"))
+		dir := filepath.Join(t.TempDir(), "clone")
+		result, err := jj.Clone(t.Context(), device.UrRemote(), dir, device.JjIdentity())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.RestatedCount != 0 {
+			t.Errorf("a new clone restated %d changes", result.RestatedCount)
+		}
+		if out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err != nil || filepath.Base(strings.TrimSpace(string(out))) != "clone" {
+			t.Errorf("no git beside jj: %s %v", out, err)
+		}
+		if lending, err := device.Mount.LendStore(t.Context(), dir); err != nil || !lending.Lent {
+			t.Errorf("the clone doesn't borrow: %+v, %v", lending, err)
+		}
+		writeEvsJj(t, dir, "notes.txt", "notes\n")
+		if status := device.MustJj(jjPath, dir, "status"); !strings.Contains(status, "A notes.txt") {
+			t.Errorf("jj left a new file out: %s", status)
+		}
+		device.MustJj(jjPath, dir, "describe", "-m", "notes")
+		device.MustJj(jjPath, dir, "git", "push", "-c", "@")
+		awaitEvsJjRef(t, answered, admin, "ur/"+device.SidecarId.String()+"/"+evsJjField(device, jjPath, dir, "change_id.short()"), evsJjField(device, jjPath, dir, "commit_id"))
+		if out, err := exec.Command("git", "-C", dir, "fsck", "--connectivity-only").CombinedOutput(); err != nil {
+			t.Errorf("the clone's history: %v, %s", err, out)
 		}
 	})
 }

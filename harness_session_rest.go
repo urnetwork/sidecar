@@ -61,6 +61,7 @@ func (self *harnessSessionLease) hold() (release func()) {
 	})
 }
 
+// Whether the lease rests; a nil lease doesn't.
 func (self *harnessSessionLease) isResting() bool {
 	if self == nil {
 		return false
@@ -147,6 +148,7 @@ func (self *harnessSessionLease) rest(ctx context.Context) {
 	}
 }
 
+// Sets the lease to resting, if it may rest now.
 func (self *harnessSessionLease) markResting() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

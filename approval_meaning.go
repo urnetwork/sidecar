@@ -21,10 +21,17 @@ import (
 const (
 	// A device that waits to join the network, which is no request of the record (ApprovalAdmissionMeaning).
 	ApprovalNoteDoesAdmitDevice = "does_admit_device"
+	// A recovery that somebody started (ApprovalRecoveryMeaning): an Owner's, whose code lets one device in by itself, and
+	// anybody else's, which takes the other signatures too.
+	ApprovalNoteDoesRecoverOwner  = "does_recover_owner"
+	ApprovalNoteDoesRecoverSigned = "does_recover_signed"
 	// The program's schedule asks, whatever the act is.
 	ApprovalNoteDoesScheduled = "does_scheduled"
 	// Mail: it is sent, an address is made, a list is left, and mail goes to a server that can't prove who it is.
-	ApprovalNoteDoesSendMail       = "does_send_mail"
+	ApprovalNoteDoesSendMail = "does_send_mail"
+	// Beside it, what the yes leaves standing: its recipients outside the network are approved (mail_approved.go, owner
+	// decision 280), except by a computer's unlock.
+	ApprovalNoteDoesMailAgain      = "does_mail_again"
 	ApprovalNoteDoesCreateAddress  = "does_create_address"
 	ApprovalNoteDoesUnsubscribe    = "does_unsubscribe"
 	ApprovalNoteDoesMailUnverified = "does_mail_unverified"
@@ -86,8 +93,11 @@ const (
 // The English sentences by id.
 var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesAdmitDevice:    "The new device gets access to your network. Approve only if it shows the same safety number.",
+	ApprovalNoteDoesRecoverOwner:   "The new device gets in three days after the recovery started, unless an Owner or another device of this person stops it.",
+	ApprovalNoteDoesRecoverSigned:  "The new device gets in once three days have passed and enough admins have signed, unless an Owner or an admin stops it.",
 	ApprovalNoteDoesScheduled:      "The program's schedule asks for your approval here.",
 	ApprovalNoteDoesSendMail:       "Approving sends this email.",
+	ApprovalNoteDoesMailAgain:      "After this, agents can send email from this address to these addresses outside your network without asking you again, unless they have read text from outside. Approving with a computer’s unlock allows this email only.",
 	ApprovalNoteDoesCreateAddress:  "Approving creates this address.",
 	ApprovalNoteDoesUnsubscribe:    "This asks the list to stop its mail to the address the message came to. The list learns nothing else, not even your IP address.",
 	ApprovalNoteDoesMailUnverified: "Mail to this domain is sent even though its server can't prove who it is. Someone in between could read it.",
@@ -144,6 +154,18 @@ func ApprovalAdmissionMeaning() *ApprovalNote {
 	return approvalDoes(ApprovalNoteDoesAdmitDevice)
 }
 
+// What becomes of a recovery that nobody stops, and who can stop it (SidecarApprovalItem.StopBy and Alone, owner
+// decisions 1343 and 1355). Nil for an item that says neither, as an older daemon's does.
+func ApprovalRecoveryMeaning(stopBy string, alone bool) *ApprovalNote {
+	switch {
+	case stopBy == "owner" && alone:
+		return approvalDoes(ApprovalNoteDoesRecoverOwner)
+	case stopBy == "admin" && !alone:
+		return approvalDoes(ApprovalNoteDoesRecoverSigned)
+	}
+	return nil
+}
+
 // What approving request does, the sentences in the order they are said; none for a kind whose name says it: a file.
 // detail is what version 5's sealed detail opened to, nil where it did not.
 func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.CanonicalActionDetail5) []*ApprovalNote {
@@ -158,6 +180,8 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 	switch kind := SidecarActionKind(action.GetKind()); kind {
 	case SidecarActionMail:
 		add(ApprovalNoteDoesSendMail, request.Request.GetVersion() == approvalRequestVersion3)
+		// a template's yes approves no recipient for later (MailApprovedRecipients.Record)
+		add(ApprovalNoteDoesMailAgain, request.Request.GetVersion() == approvalRequestVersion3 && !action.GetScope())
 	case SidecarActionAliasCreate:
 		add(ApprovalNoteDoesCreateAddress, request.Request.GetVersion() == approvalRequestVersion3)
 	case SidecarActionMailUnsubscribe:

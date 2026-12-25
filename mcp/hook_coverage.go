@@ -67,7 +67,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	if !isNew && hookFileCaller(self.server.processes, event, previous, caller.harness) {
 		event.fileCaller = previous
 	}
-	runId, err := self.bindEvent(ctx, runs, index, adapter, caller, event)
+	runId, err := self.bindEvent(ctx, network, runs, index, adapter, caller, event)
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	}
 	members := self.members(index, runId, caller)
 	if event.WebTool {
-		if err := self.taintMembers(ctx, runs, members, sidecar.RunTaintWebTool); err != nil {
+		if err := errors.Join(self.taintMembers(ctx, runs, members, sidecar.RunTaintWebTool), taintBeside(ctx, network, caller, sidecar.RunTaintWebTool)); err != nil {
 			return err
 		}
 	}
@@ -108,8 +108,12 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	if event.Kind == HookEventPreToolUse {
 		// the captures before it first, whose scans read the files as the last tool left them: this call's tool starts
 		// at the answer, whether or not it names a path
-		if err := self.server.hooks.followers.wait(ctx, restorePointKey{networkId: networkId, runId: runId}); err != nil {
-			self.server.log.Warningf("[mcp]a PreToolUse did not wait for the captures before it: %s", err)
+		if done := self.server.hooks.followers.newest(restorePointKey{networkId: networkId, runId: runId}); done != nil {
+			// `ur hook` waits only so long and then lets the tool begin
+			if err := waitFollower(ctx, done); err != nil {
+				self.server.log.Warningf("[mcp]a PreToolUse did not wait for the captures before it: %s", err)
+				self.server.hookOvertaken(ctx, network, networkId, runId, done)
+			}
 		}
 		holds := func() HookHolds {
 			self.server.hooks.stateLock.Lock()
@@ -134,7 +138,8 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 			event.attached = nil
 		} else if event.attached != nil {
 			event.attached.taint = func(ctx context.Context) error {
-				return self.taintMembers(ctx, runs, self.members(index, runId, caller), sidecar.RunTaintUntrustedData)
+				return errors.Join(self.taintMembers(ctx, runs, self.members(index, runId, caller), sidecar.RunTaintUntrustedData),
+					taintBeside(ctx, network, caller, sidecar.RunTaintUntrustedData))
 			}
 		}
 		event.noteAttachedNow(ctx)
@@ -142,7 +147,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	followers := &self.server.hooks.followers
 	key := restorePointKey{networkId: networkId, runId: runId}
 	if self.server.captureFollows(network, event, isNew) &&
-		followers.follow(key, self.server.settings.Ingest.HookFollowCount, func() { captureNow(context.WithoutCancel(ctx), true) }) {
+		followers.follow(key, int64(len(payload)), self.server.hookFollowLimit(), func() { captureNow(context.WithoutCancel(ctx), true) }) {
 		return nil
 	}
 	// in its place among the run's captures, however long the hook itself waits

@@ -1,0 +1,14 @@
+--- a/net/dial.go
++++ b/net/dial.go
+@@ -530,6 +530,11 @@
+ 	ctx, cancel := d.dialCtx(ctx)
+ 	defer cancel()
+ 
++	// sidecar: an address outside of a Go app's file is dialled by the app around it
++	if outside, ok := hostAddress(network, address); ok {
++		return hostDial(ctx, network, outside)
++	}
++
+ 	// Shadow the nettrace (if any) during resolve so Connect events don't fire for DNS lookups.
+ 	resolveCtx := ctx
+ 	if trace, _ := ctx.Value(nettrace.TraceKey{}).(*nettrace.Trace); trace != nil {

@@ -313,6 +313,15 @@ func (self *authFeatureTurnOn) run(ctx context.Context, args *AuthFeatureTurnOnA
 // the newest verified state, on once the base lands; one already on files nothing. A refusal is an
 // *AuthFeatureRequiredError naming who can, or the act's own refusal, with nothing signed.
 func (self *Sidecar) TurnOnAuthFeature(ctx context.Context, args *AuthFeatureTurnOnArgs) (*AuthFeatureStatus, error) {
+	if args != nil && args.Feature == AuthFeatureTeamRoles && (harnessSavesInBrowser || self.savePresence.Load() != nil) {
+		// a browser's key confirms the plan, which TurnTeamRolesOn alone asks for (team_roles_on.go)
+		return nil, ErrSidecarActPresence
+	}
+	return self.turnOnAuthFeature(ctx, args)
+}
+
+// TurnOnAuthFeature for a caller that had a browser's key confirm it.
+func (self *Sidecar) turnOnAuthFeature(ctx context.Context, args *AuthFeatureTurnOnArgs) (*AuthFeatureStatus, error) {
 	turnOn := &authFeatureTurnOn{
 		core:        self.authFeatureCore(),
 		sidecarId:   self.authFeatureSidecarId(),

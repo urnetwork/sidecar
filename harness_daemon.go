@@ -260,6 +260,7 @@ func (self *Daemon) HarnessMethods() []*DaemonMethod {
 	return harnessDaemonMethods(self.harnessSource())
 }
 
+// What the harness daemon methods are served from, with this daemon's prompts and device links.
 func (self *Daemon) harnessSource() *harnessDaemonSource {
 	source := harnessDaemonSourceOver(self.Sidecars)
 	source.presence = self.PresencePrompt

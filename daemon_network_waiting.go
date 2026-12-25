@@ -15,6 +15,7 @@ func (self *Daemon) NetworkWaitingMethod() *DaemonMethod {
 	return &DaemonMethod{Name: DaemonMethodNetworkWaiting, Network: true, Handler: daemonNetworkWaiting}
 }
 
+// Answers what this device is waiting on, first posting or reading the network's log when asked to.
 func daemonNetworkWaiting(ctx context.Context, call *DaemonCall) (any, error) {
 	if call.Sidecar == nil {
 		return nil, ErrSidecarNoIdentity

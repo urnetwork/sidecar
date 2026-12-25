@@ -60,7 +60,7 @@ func TestAttachedPolicyChangesDuringRecording(t *testing.T) {
 		t.Fatal("a new receipt bypassed policy")
 	}
 	card := d.card(t)
-	if card.started || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") {
+	if card.started || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: Not private is off") {
 		t.Fatalf("wrong final state %s: %q", card.State, card.Reason)
 	}
 }
@@ -164,7 +164,7 @@ func testAttachedQueuedFloorChange(t *testing.T, first string, rule ComputeModel
 	switch rule {
 	case ComputeModelRuleTeeOnly:
 		key.Key.TeeOnly = true
-		explanation = "TEE only is on"
+		explanation = "Not private is off"
 	case ComputeModelRuleFloor:
 		key.Key.TeeOnly = true
 		network.Floor = ComputeLabelAp

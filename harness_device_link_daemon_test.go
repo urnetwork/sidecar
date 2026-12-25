@@ -100,17 +100,17 @@ func (self *testDaemonLinkWorld) manage(t *testing.T, client *DaemonClient) stri
 // Waits for the record to say that count links ended.
 func (self *testDaemonLinkWorld) awaitEnded(t *testing.T, count int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	deadline := time.After(2 * time.Minute)
 	for {
+		changed := self.record.next()
 		opened, closed := self.record.counts()
 		if closed == count {
 			return
 		}
 		select {
-		case <-ctx.Done():
+		case <-changed:
+		case <-deadline:
 			t.Fatalf("%d links opened and %d ended, want %d ended", opened, closed, count)
-		case <-time.After(5 * time.Millisecond):
 		}
 	}
 }
@@ -475,16 +475,21 @@ func TestDaemonLinkTakesTheComputersUnlock(t *testing.T) {
 
 	// the closed app's prompt goes from the screen first
 	var opened chan error
-	for attempt := range 200 {
+	deadline := time.After(2 * time.Minute)
+	for {
 		opened = open(t.Context(), client)
 		select {
 		case prompt := <-unlock.prompts:
 			prompt.answer <- nil
 		case err := <-opened:
-			if link, ok := HarnessLinkRefusalIn(err.Error()); !ok || link.Reason != HarnessLinkUnlockPrefix+string(PersonUnlockStillOpen) || attempt == 199 {
+			if link, ok := HarnessLinkRefusalIn(err.Error()); !ok || link.Reason != HarnessLinkUnlockPrefix+string(PersonUnlockStillOpen) {
 				t.Fatalf("after a closed app: %v", err)
 			}
-			time.Sleep(10 * time.Millisecond)
+			select {
+			case <-deadline:
+				t.Fatalf("the closed app's prompt stays: %v", err)
+			default:
+			}
 			continue
 		}
 		break

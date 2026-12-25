@@ -799,7 +799,10 @@ func TestApprovalMeanings(t *testing.T) {
 		detail  *protocol.CanonicalActionDetail5
 		want    []string
 	}{
-		{action: kind(SidecarActionMail, nil), version: approvalRequestVersion3, want: []string{ApprovalNoteDoesSendMail}},
+		{action: kind(SidecarActionMail, nil), version: approvalRequestVersion3, want: []string{ApprovalNoteDoesSendMail, ApprovalNoteDoesMailAgain}},
+		// a template's yes leaves no recipient approved
+		{action: kind(SidecarActionMail, func(action *protocol.CanonicalAction) { action.Scope = true }), version: approvalRequestVersion3,
+			want: []string{ApprovalNoteDoesSendMail}},
 		{action: kind(SidecarActionMail, nil), want: []string{}},
 		{action: kind(SidecarActionAliasCreate, nil), version: approvalRequestVersion3, want: []string{ApprovalNoteDoesCreateAddress}},
 		{action: kind(SidecarActionMailUnsubscribe, nil), want: []string{ApprovalNoteDoesUnsubscribe}},

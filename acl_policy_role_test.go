@@ -8,12 +8,15 @@
 //	hosted  an IT admin's device in ur daemon's shape: the plan, the save, the rule on a blocked endpoint and the
 //	        sign-in rules of a public name are refused with nothing saved, and the document's tests still run
 //	browser an owner's device that has somebody ask the person's key adds a rule only with its yes (owner decision 1165)
+//	people  a rule goes into a policy that names people by address, whose addresses stay as they are
 
 package sidecar_test
 
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -237,6 +240,7 @@ func TestAnItAdminsHostedDeviceEditsNoPolicy(t *testing.T) {
 func TestARuleIsAddedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	world := newTestCarryFollowWorld(t)
 	network := world.networks[0]
+	testTeamLimits(world, network)
 	running := world.host(network, nil)
 	client := world.standing(running, network)
 	base := &sidecar.ListenersRuleBase{Version: client.State().Base().GetConfigVersion()}
@@ -270,5 +274,63 @@ func TestARuleIsAddedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	}
 	if after := network.Heads().Version(); after <= version {
 		t.Errorf("the app's rule left the head at %d", after)
+	}
+}
+
+// A rule on a blocked endpoint in a Team whose policy names people by address, in a group and in a rule of their own. The
+// addresses stay whose the policy in force has them, and nobody looks one up. One that the document names for the first
+// time, or whose member left, is in no save.
+func TestARuleIsAddedToAPolicyThatNamesPeople(t *testing.T) {
+	world := newTestTeamAccessWorld(t)
+	client := world.standing(world.running, world.network)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	base := func() (*sidecar.ListenersRuleBase, string) {
+		held := &sidecar.ListenersRuleBase{Version: client.State().Base().GetConfigVersion()}
+		copy(held.Chain[:], client.State().Base().GetConfigHeadSha256())
+		return held, string(testCarryBaseHead(t, world.configFollowWorld, world.network, client.State()).File(sidecar.ConfigHeadPolicyPath))
+	}
+	withRule := func(source string, rule string) []byte {
+		return []byte(strings.Replace(source, `"grants": [`, `"grants": [ `+rule+`,`, 1))
+	}
+	named := func(when string, key string, people ...string) {
+		t.Helper()
+		access, err := world.running.TeamAccess()
+		if err != nil {
+			t.Fatal(err)
+		}
+		emails := []string{}
+		for _, person := range testTeamAccessRole(t, access, key).People {
+			if person.InForce {
+				emails = append(emails, person.Email)
+			}
+		}
+		if !slices.Equal(emails, people) {
+			t.Errorf("%s %s holds %v, not %v", when, key, emails, people)
+		}
+	}
+	named("before the rule", "group:design", "dana@team.example", "sam@team.example")
+
+	held, source := base()
+	rule := `{ "src": ["group:design"], "dst": ["autogroup:member"], "allow": ["dial"], "ip": ["tcp:5432"] }`
+	if err := sidecar.ListenersRulesSaveForTest(ctx, world.running, withRule(source, rule), held); err != nil {
+		t.Fatalf("a rule for a group of people: %v", err)
+	}
+	world.standing(world.running, world.network)
+	named("after the rule", "group:design", "dana@team.example", "sam@team.example")
+	held, source = base()
+	if !strings.Contains(source, rule) {
+		t.Errorf("the policy in force has no such rule:\n%s", source)
+	}
+
+	version := world.network.Heads().Version()
+	var required *sidecar.AclMemberLookupRequired
+	newcomer := `{ "src": ["user:ada@team.example"], "dst": ["autogroup:self"], "allow": ["dial"] }`
+	if err := sidecar.ListenersRulesSaveForTest(ctx, world.running, withRule(source, newcomer), held); !errors.As(err, &required) ||
+		!slices.Equal(required.Emails, []string{"ada@team.example"}) {
+		t.Errorf("an address that the policy never named: %v", err)
+	}
+	if after := world.network.Heads().Version(); after != version {
+		t.Errorf("the refused rule moved the head from %d to %d", version, after)
 	}
 }

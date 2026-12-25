@@ -173,6 +173,7 @@ func (self *storageJoin) switchingChanged() {
 	}
 }
 
+// How long a change of storage goes unanswered before its status says it waits, by the settings or the default.
 func (self *Sidecar) storageSwitchingWaitsAfter() time.Duration {
 	if device := self.storageSettings().Device; device != nil && 0 < device.SwitchingWaitsAfter {
 		return device.SwitchingWaitsAfter

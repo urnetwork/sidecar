@@ -216,6 +216,10 @@ func (self *mailSendOutboxQueue) queue(ctx context.Context, args *mailSendQueueA
 	}, true, self.sent)
 	switch {
 	case err == nil:
+		if runner := self.outbox.client.outboxRunner(); runner != nil && queued.Created {
+			// it counts from now on, not from the runner's next look (Sidecar.EndingStopsMail)
+			runner.setSending(args.effectKey, true)
+		}
 		return queued, MailSendQueued, nil
 	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed):
 		return nil, "", err

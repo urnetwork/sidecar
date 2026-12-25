@@ -153,13 +153,18 @@ func FuzzVerifyPresenceCountersign(f *testing.F) {
 			f.Add(encoded, statements[i].purpose, int(profile.alg))
 			f.Add(encoded[:len(encoded)/2], statements[i].purpose, int(profile.alg))
 		}
+	}
+	for _, profile := range testP256PresenceProfiles(f) {
 		for _, vector := range testBuildRefusalVectors(f, profile) {
 			f.Add(testFromHex(f, vector.Signed), vector.Purpose, int(profile.alg))
 		}
 	}
 	f.Add([]byte{}, "authority", 0)
 
-	publicKey := profiles[0].publicKey
+	publicKeys := map[SignedKeyAlg][]byte{}
+	for _, profile := range profiles {
+		publicKeys[profile.alg] = profile.publicKey
+	}
 	f.Fuzz(func(t *testing.T, encoded []byte, purpose string, alg int) {
 		signed := &Signed{}
 		if proto.Unmarshal(encoded, signed) != nil {
@@ -169,7 +174,7 @@ func FuzzVerifyPresenceCountersign(f *testing.F) {
 		// A key record is input too, so this must not panic, whatever it answers: an input may hold its own key.
 		_ = verifyPresenceCountersign(signed, purpose, keyAlg, signed.GetWebauthn().GetKeyId(), origins)
 
-		if err := verifyPresenceCountersign(signed, purpose, keyAlg, publicKey, origins); err != nil {
+		if err := verifyPresenceCountersign(signed, purpose, keyAlg, publicKeys[keyAlg], origins); err != nil {
 			return
 		}
 		evidence := signed.GetWebauthn()

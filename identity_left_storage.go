@@ -79,6 +79,7 @@ func (self *SidecarInstance) removeStoreAt(networkId Id, placeId Id) error {
 	return backend.eraseNetworkStoreAt(networkId, placeId)
 }
 
+// The host's way to remove stores it keeps outside the instance directory, or nil.
 func (self *Sidecar) storesElsewhere() func(networkId Id, inUse []Id) error {
 	if sidecarStoresElsewhere == nil {
 		return nil

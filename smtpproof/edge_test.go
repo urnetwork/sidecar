@@ -713,13 +713,66 @@ func TestE3CutsARecordUnequalToWhatItsPartProved(t *testing.T) {
 	}
 }
 
+// A record the MX sends late, as a ticket would be, size octets of ciphertext that hold nothing. A server uses each 1.2
+// explicit nonce once, so this one's is no real record's, and number tells a connection's late ones apart.
+func testLateServerRecord(number byte, size int) []byte {
+	payload := make([]byte, size)
+	payload[0], payload[tlsExplicitNonceBytes-1] = 0xff, number
+	return tlsFrameRecord(tlsRecordApplicationData, tlsVersion12, payload)
+}
+
+func TestE3RefusesAServerNonceUsedTwiceIn12(t *testing.T) {
+	for _, leg := range testTlsLegs() {
+		for _, c := range []struct {
+			name   string
+			record func(open *testOpenGate) []byte
+		}{
+			{name: "the first reply's record again", record: func(open *testOpenGate) []byte { return bytes.Clone(open.gate.serverRecords[0]) }},
+			{name: "other octets under its nonce", record: func(open *testOpenGate) []byte {
+				again := bytes.Clone(open.gate.serverRecords[0])
+				again[len(again)-1] ^= 1
+				return again
+			}},
+			{name: "a late record again", record: func(open *testOpenGate) []byte { return testLateServerRecord(1, 64) }},
+			{name: "the Finished's nonce", record: func(open *testOpenGate) []byte {
+				late := testLateServerRecord(2, 64)
+				if finished := open.gate.serverFinishedRecord; finished != nil {
+					copy(late[tlsRecordHeaderBytes:], finished[tlsRecordHeaderBytes:tlsRecordHeaderBytes+tlsExplicitNonceBytes])
+				}
+				return late
+			}},
+		} {
+			open := testOpen(t, testBdatGateCapture(t, leg), &testFixedVerifier{})
+			open.verifyThrough(t, 3)
+			if err := open.gate.ServerRecord(testLateServerRecord(1, 64)); err != nil {
+				t.Fatalf("%s: a late record: %v", leg.name, err)
+			}
+			err := open.gate.ServerRecord(c.record(open))
+			if open.gate.version == tlsVersion13 {
+				// its nonce is its number's, whatever it holds
+				if err != nil {
+					t.Errorf("%s: %s: %v", leg.name, c.name, err)
+				}
+				continue
+			}
+			testExpectCheck(t, leg.name+": "+c.name, err, checkE3)
+			if errors.Is(err, sidecar.ErrSmtpRecordCut) {
+				t.Errorf("%s: %s: counted as the sender's cut", leg.name, c.name)
+			}
+			if err := open.gate.ServerRecord(testLateServerRecord(3, 64)); err == nil {
+				t.Errorf("%s: %s: the gate goes on", leg.name, c.name)
+			}
+		}
+	}
+}
+
 func TestE3HoldsAMessageRecordBehindAnUncoveredServerRecord(t *testing.T) {
 	// a late ticket relayed after the msg part's count: its records wait, are not cut, and go once a part
 	// that opens no client record covers it (DESIGN-DETAILS 3.2.5)
 	for _, leg := range testTlsLegs() {
 		open := testOpen(t, testBdatGateCapture(t, leg), &testFixedVerifier{})
 		open.verifyThrough(t, 3)
-		late := tlsFrameRecord(tlsRecordApplicationData, tlsVersion12, make([]byte, 64))
+		late := testLateServerRecord(1, 64)
 		if err := open.gate.ServerRecord(late); err != nil {
 			t.Fatal(err)
 		}
@@ -1062,7 +1115,7 @@ func TestE3RefusesAReprovenPartThatChangesItsRecords(t *testing.T) {
 		fixture := testBdatGateCapture(t, leg)
 		open := testOpen(t, fixture, &testFixedVerifier{})
 		open.verifyThrough(t, 3)
-		late := tlsFrameRecord(tlsRecordApplicationData, tlsVersion12, make([]byte, 64))
+		late := testLateServerRecord(1, 64)
 		if err := open.gate.ServerRecord(late); err != nil {
 			t.Fatal(err)
 		}

@@ -109,10 +109,6 @@ func defaultCurveUses() map[string]curveUse {
 			row: "ssh",
 			why: "a member's ssh-ed25519 sshsig key, which the record says rests on a 256-bit curve (SshKeyRestsOn256BitCurve)",
 		},
-		"config_keys.go p-256": {
-			row: "presence",
-			why: "a presence key's registration, a P-256 point",
-		},
 		"daemon_rpc.go ed25519": {
 			row: curveUseRestsOnNothing,
 			why: "names Ed25519's private key type among those the daemon's JSON-RPC never carries",
@@ -257,6 +253,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "presence",
 			why: "ecdsa-p256-sha256's check, which VerifySigned takes only for a presence key's own KeyRegister proof (D-MCP-43)",
 		},
+		"protocol/bridge/signed.go rsa-2048": {
+			row: "presence",
+			why: "webauthn-rs256's check, the least modulus it takes: Windows Hello's key on many computers, taken where a P-256 one is (D-MCP-43)",
+		},
 		"protocol/bridge/signed_ticket_evidence.go ed25519": {
 			row: "socket-tickets",
 			why: "VerifyTicketEvidence, the one check of an Ed25519 signature over a Signed's bytes, a socket ticket's",
@@ -332,10 +332,6 @@ func defaultCurveUses() map[string]curveUse {
 		"smtpedgeservice/report_dkim.go ed25519": {
 			row: "outside",
 			why: "a report's ed25519-sha256 DKIM signature, the sender's choice",
-		},
-		"smtpproof/bench/main.go p-256": {
-			row: curveUseRestsOnNothing,
-			why: "the bench's own scripted MX's throwaway certificate key; the bench is run by hand and ships in no release",
 		},
 		"smtpproof/checker/transcript.go ed25519": {
 			row: "outside",

@@ -26,12 +26,13 @@
 //	          from, applies nothing from there: its log stops there through the fork stop, a ConfigForkError whose
 //	          UpgradeRequired names the features it lacks, so every path the fork stop stops stops, but with no fork
 //	          alarm: the client raises upgrade_required instead (SidecarEventUpgradeRequired), and what it holds stays
-//	          readable
+//	          readable. A base whose policy holds a word its release does not know holds it the same way (owner decision
+//	          1247). Past the hold it reads on for the people and devices the network removed (config_held.go)
 //	older     a build from before the reservation compiles rows without field 3, so it fails the compile check of the
 //	          base that turns a feature on and goes no further, before any entry uses the feature
-//	update    the hold lives in memory alone, so an updated build resumes where its kept log stopped, below the base,
-//	          and applies that base as any reader does, its rows checked against its head's compile, before it judges
-//	          on; a build whose kept log holds a base it did not implement, a faulty one, re-derives from the newest
+//	update    the log is kept as it stood below the base, with the hold and what was removed since beside it, so an
+//	          updated build resumes there and applies that base as any reader does, its rows checked against its head's
+//	          compile, before it judges on; a build whose kept log holds a base it did not implement, a faulty one, re-derives from the newest
 //	          base it keeps and writes nothing until its next base's rows and tail verdicts agree (ConfigClient)
 //
 // AuthFeaturesImplemented is this build's identifier set, never a tunable: a feature's owner registers it from its own
@@ -84,6 +85,10 @@ const (
 	// The default policies' mail rules (acl_mail_rules.go): each member's own addresses, an Owner's or Admin's groups and
 	// admin's, a receiver's ask with no end, and the forms mail:autogroup:self and mail:autogroup:groups.
 	AuthFeatureMailRules AuthFeature = 32
+	// A network's own roles and the rights they give (RoleRights, config_rights.go), the policy document's roles block,
+	// and the rules that come with them: what a base's signer may change (config_base_changes.go), an Owner's signature to
+	// give or take Billing admin, and an Owner's to make or remove an Owner.
+	AuthFeatureTeamRoles AuthFeature = 64
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -97,11 +102,12 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureEnclaves, name: "enclaves"},
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
 	{feature: AuthFeatureMailRules, name: "mail_rules"},
+	{feature: AuthFeatureTeamRoles, name: "team_roles"},
 }
 
 // Every bit the format names.
 const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
-	AuthFeatureImplicitTagOwners | AuthFeatureMailRules
+	AuthFeatureImplicitTagOwners | AuthFeatureMailRules | AuthFeatureTeamRoles
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"
@@ -114,9 +120,10 @@ var (
 	ErrAuthFeatureUnsupported = fmt.Errorf("%w: an authorization feature this release does not implement", ErrConfigRefused)
 	// A base whose rows clear a feature the base before set: every reader withholds it, the log staying where it is.
 	ErrAuthFeatureCleared = fmt.Errorf("%w: the base clears an authorization feature", ErrConfigHeadUnavailable)
-	// The log holds at a base turning on a feature this release does not implement (§16.6's hold): it applies
-	// nothing from there until an update. A held ConfigForkError unwraps to it, never to ErrConfigFork.
-	ErrConfigUpgradeRequired = errors.New("config log held: this release lacks an authorization feature the network turned on")
+	// The log holds at a base this release cannot read, one turning on a feature it does not implement or whose policy
+	// holds a word it does not know (§16.6's hold): it admits and grants nothing from there until an update. A held
+	// ConfigForkError unwraps to it, never to ErrConfigFork.
+	ErrConfigUpgradeRequired = errors.New("config log held: this release cannot read what the network turned on")
 	// A name that is no feature's.
 	ErrAuthFeatureUnknown = errors.New("not an authorization feature")
 	// The log re-derives its state after a faulty build applied a base turning on a feature it did not implement
@@ -126,8 +133,8 @@ var (
 )
 
 // A reader that lacks a feature the network turned on holds, applying nothing from that base until it is updated
-// (§16.6's hold): AuthFeatures names what it lacks. A kind beside head_alarm, which `ur status` and the apps show with
-// the update that ends it.
+// (§16.6's hold): AuthFeatures names what it lacks, and nothing where the policy holds a word it does not know. A kind
+// beside head_alarm, which `ur status` and the apps show with the update that ends it.
 const SidecarEventUpgradeRequired SidecarEventKind = "upgrade_required"
 
 // The feature's names, in bit order; a bit the format does not name reads as bit<n>.
@@ -315,18 +322,55 @@ func configRowsAuthFeatures(rows []byte) (AuthFeature, error) {
 // §16.6's base rows for a base at kept whose rows are rowsBytes, landing on state: a bit this log's release does not
 // implement holds the log there (the hold row), with nothing applied; a bit the base before set and these rows clear
 // withholds the base (bits only accumulate). Nil where the base goes on to its checks.
-func (self *ConfigLog) checkBaseAuthFeatures(state *ConfigState, kept *configKeptEntry, rowsBytes []byte) error {
+func (self *ConfigLog) checkBaseAuthFeatures(state *ConfigState, kept *configKeptEntry, header *bridge.ProjectionHeader, rowsBytes []byte) error {
 	features, err := configRowsAuthFeatures(rowsBytes)
 	if err != nil {
 		return self.baseFork(kept, "rows: %v", err)
 	}
-	return self.checkBaseFeatures(state, kept, features)
+	return self.checkBaseFeatures(state, kept, header, features)
 }
 
-// Holds the log on unsupported features and withholds a base that clears an earlier feature.
-func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEntry, features AuthFeature) error {
+// What a base's header says of its rows' features: all of them from the one that turns team_roles on, and nothing before.
+func configHeaderAuthFeatures(features AuthFeature) uint32 {
+	if features&AuthFeatureTeamRoles == 0 {
+		return 0
+	}
+	return uint32(features)
+}
+
+// ProjectionHeader.auth_features for a base of these rows, for a signer of one outside this package.
+func ProjectionHeaderAuthFeatures(rows []byte) (uint32, error) {
+	features, err := configRowsAuthFeatures(rows)
+	return configHeaderAuthFeatures(features), err
+}
+
+// Refuses a header that says other features than its base's rows, or fewer than the header before.
+func configCheckHeaderAuthFeatures(previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader, features AuthFeature) error {
+	if header.GetAuthFeatures() != configHeaderAuthFeatures(features) {
+		return fmt.Errorf("%w: the header says features %d, its rows %d", ErrConfigRule, header.GetAuthFeatures(), uint32(features))
+	}
+	return configCheckHeaderFeaturesKept(previous, header)
+}
+
+func configCheckHeaderFeaturesKept(previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader) error {
+	if cleared := previous.GetAuthFeatures() &^ header.GetAuthFeatures(); cleared != 0 {
+		return fmt.Errorf("%w: the header clears %s, which the base before set", ErrConfigRule, AuthFeature(cleared))
+	}
+	return nil
+}
+
+// Holds the log on unsupported features and withholds a base that clears an earlier feature. A header that says others
+// than the rows is a fork.
+func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEntry, header *bridge.ProjectionHeader, features AuthFeature) error {
 	if lacking := features &^ self.authFeatures; lacking != 0 {
 		return self.holdAtBase(kept, lacking)
+	}
+	var previous *bridge.ProjectionHeader
+	if state.base != nil {
+		previous = state.base.header
+	}
+	if err := configCheckHeaderAuthFeatures(previous, header, features); err != nil {
+		return self.baseFork(kept, "%v", err)
 	}
 	if cleared := state.AuthFeatures() &^ features; state.base != nil && cleared != 0 {
 		self.log.Errorf("[config]%s base %d clears %s, which the base before set: withheld", self.networkId, kept.n, cleared)
@@ -339,7 +383,7 @@ func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEnt
 // implemented outside implemented, api's own release's, and ErrConfigRule for rows clearing a bit the base before set,
 // so neither base reaches the log. Whether every gate serving the network implements a feature is api's to check
 // beside this (CACL-M11-03's feature_unsupported).
-func configCheckBaseAuthFeatures(state *ConfigState, rowsBytes []byte, implemented AuthFeature) error {
+func configCheckBaseAuthFeatures(state *ConfigState, header *bridge.ProjectionHeader, rowsBytes []byte, implemented AuthFeature) error {
 	features, err := configRowsAuthFeatures(rowsBytes)
 	if err != nil {
 		return fmt.Errorf("%w: rows: %w", ErrConfigRule, err)
@@ -350,26 +394,42 @@ func configCheckBaseAuthFeatures(state *ConfigState, rowsBytes []byte, implement
 	if cleared := state.AuthFeatures() &^ features; state.base != nil && cleared != 0 {
 		return fmt.Errorf("%w: the base clears %s, which the base before set", ErrConfigRule, cleared)
 	}
-	return nil
+	var previous *bridge.ProjectionHeader
+	if state.base != nil {
+		previous = state.base.header
+	}
+	return configCheckHeaderAuthFeatures(previous, header, features)
 }
 
 // Holds the log at the base kept, which turns on lacking, features this release does not implement (§16.6's hold):
 // the fork stop with UpgradeRequired set, so every later entry is refused as at a fork and every path the stop stops
 // stops, logged as a warning, never a fork's error, and alarmed by the client as upgrade_required, never head_alarm.
 func (self *ConfigLog) holdAtBase(kept *configKeptEntry, lacking AuthFeature) error {
-	hold := &ConfigForkError{
-		N:               kept.n,
-		RemoteChain:     kept.chain,
-		Entry:           append([]byte{}, kept.entryBytes...),
+	return self.hold(kept, &ConfigForkError{
 		Reason:          fmt.Sprintf("the base turns on %s, which this release does not implement", lacking),
 		UpgradeRequired: lacking,
-	}
+	})
+}
+
+// Holds the log at the base kept, whose policy holds a word this release does not know, as at a feature it lacks (owner
+// decision 1247). A writer saves only what its own release reads, so such a word is a newer release's and no fault of the
+// base. The reason names neither the word nor its place (I-13).
+func (self *ConfigLog) holdAtWord(kept *configKeptEntry) error {
+	return self.hold(kept, &ConfigForkError{
+		Reason:      "the base's policy holds a word this release does not know",
+		UnknownWord: true,
+	})
+}
+
+// Stops the log at the base kept with hold, which it completes.
+func (self *ConfigLog) hold(kept *configKeptEntry, hold *ConfigForkError) error {
+	hold.N, hold.RemoteChain, hold.Entry = kept.n, kept.chain, append([]byte{}, kept.entryBytes...)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.fork = hold
 	}()
-	self.log.Warningf("[config]%s held at base %d: this release lacks %s", self.networkId, kept.n, lacking)
+	self.log.Warningf("[config]%s held at base %d: %s", self.networkId, kept.n, hold.Reason)
 	return hold
 }
 

@@ -179,6 +179,7 @@ func (self *Sidecar) ReleaseNetworkStart(origin SidecarActOrigin) error {
 	return nil
 }
 
+// Lifts the hold that keeps this device from starting a network.
 func (self *Sidecar) dropNetworkStartHold() error {
 	networkId := self.enrolledNetworkId()
 	if self.instance == nil || networkId == nil {

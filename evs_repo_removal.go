@@ -15,6 +15,7 @@ import (
 	"time"
 )
 
+// The context key for the removal check.
 type evsRemovalCheckKey struct{}
 
 // ctx for a removal's deletes: check answers the time a delete it allows must land by, or why the removal ends.

@@ -57,6 +57,9 @@ var (
 	ErrStorageRecoverCodeUnknown = errors.New("storage: the export's log does not know the recovery code")
 )
 
+// ErrStorageRecoveryUnfinished of a restore alone, which whatever device comes next on this disk goes on with or gives up.
+var errStorageRecoveryAloneUnfinished = fmt.Errorf("%w: a device alone began it", ErrStorageRecoveryUnfinished)
+
 // Who restores a store alone (StorageRecoverRestoreArgs.Alone), as its record keeps it.
 type StorageRecoverAlone struct {
 	// This device, which holds the store from now on.
@@ -71,7 +74,12 @@ func (self *StorageRecoverAlone) equal(other *StorageRecoverAlone) bool {
 	if self == nil || other == nil {
 		return self == other
 	}
-	return self.SidecarId == other.SidecarId && self.MemberId == other.MemberId && bytes.Equal(self.KeySha256, other.KeySha256)
+	return self.SidecarId == other.SidecarId && self.sameWords(other)
+}
+
+// Whether both name the same member and code.
+func (self *StorageRecoverAlone) sameWords(other *StorageRecoverAlone) bool {
+	return self != nil && other != nil && self.MemberId == other.MemberId && bytes.Equal(self.KeySha256, other.KeySha256)
 }
 
 // What an export's log says of itself, for the person to read before the restore.
@@ -190,6 +198,8 @@ func openStorageAloneLock(ctx context.Context, control storageRecoveryControl, n
 		return nil, nil
 	case err != nil:
 		return nil, err
+	case record.Phase != StorageRecoveryRestored && record.Alone != nil:
+		return nil, errStorageRecoveryAloneUnfinished
 	case record.Phase != StorageRecoveryRestored:
 		return nil, ErrStorageRecoveryUnfinished
 	case record.Alone == nil:
@@ -208,6 +218,15 @@ func (self *storageAloneLock) isOn() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.on
+}
+
+// Whom the lock-down waits for, nil where none stands.
+func (self *storageAloneLock) waitsFor() *StorageRecoverAlone {
+	if !self.isOn() {
+		return nil
+	}
+	alone := self.alone
+	return &alone
 }
 
 // Whether the store serves peer: any, once no lock-down stands, else this device alone, in process.

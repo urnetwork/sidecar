@@ -42,6 +42,7 @@ func (self *Sidecar) PublishTlsListen(ctx context.Context, settings *TlsPublishS
 	})
 }
 
+// Publishes a name that this process serves itself and returns the listener for it.
 func (self *tlsPublisher) publishListen(ctx context.Context, settings *TlsPublishSettings, granted func() error,
 	listen func(ctx context.Context, name string) (*TlsListener, error)) (*TlsPublishedListener, *TlsPublishResult, error) {
 	if settings == nil {

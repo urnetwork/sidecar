@@ -24,7 +24,7 @@ func startUrGoApps(running *sidecar.Sidecar, stateDirectory string, log sidecar.
 	}
 	builder, err := newUrGoAppBuilder(apps.Context(), running, stateDirectory)
 	if err != nil {
-		log.Warningf("[ur]the Go compiler beside ur doesn't open, so no Go app is built here: %s", err)
+		log.Warningf("[ur]the Go compiler of this program doesn't open, so no Go app is built here: %s", err)
 	}
 	apps.SetHost(&sidecar.GoAppsHost{
 		Engine:  goappengine.NewDesktopEngine(apps.Context(), &goappengine.DesktopArgs{NetworkId: running.NetworkId, StateDirectory: stateDirectory}),

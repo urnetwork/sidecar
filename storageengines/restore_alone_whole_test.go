@@ -1,3 +1,5 @@
+//go:build !js
+
 package storageengines
 
 import (
@@ -21,6 +23,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -133,16 +136,35 @@ func (self *testIsland) everything(mail *sidecar.MailClient) map[string]string {
 	return held
 }
 
+// The person's yes to their own address, which a host's gate would ask for.
+type testYesGate struct{}
+
+func (testYesGate) Authorize(ctx context.Context, action *sidecar.SidecarAction, decision *bridge.Signed) error {
+	key := action.PayloadSha256()
+	effectRef, err := action.Effect.Run(ctx, key[:])
+	if err != nil {
+		return err
+	}
+	action.Outcome = &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeDone, EffectRef: effectRef}
+	return nil
+}
+
 // The mail of this device, once it is on.
 func (self *testIsland) mail() *sidecar.MailClient {
 	self.t.Helper()
-	var mail *sidecar.MailClient
-	var err error
+	mail, err := self.running.Mail()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	// it runs as one of the device's components, which the app adds, and so does what reads the network's name
+	for _, component := range []sidecar.SidecarComponent{mail, self.running.NewNetworkLabelRefreshComponent(nil)} {
+		if _, err := self.running.AddComponent(component); err != nil {
+			self.t.Fatalf("the mail's start: %v", err)
+		}
+	}
 	for {
-		if mail, err = self.running.Mail(); err == nil {
-			if _, err = mail.Enable(self.ctx); err == nil {
-				return mail
-			}
+		if _, err = mail.Enable(self.ctx); err == nil {
+			return mail
 		}
 		select {
 		case <-self.ctx.Done():
@@ -155,7 +177,13 @@ func (self *testIsland) mail() *sidecar.MailClient {
 // Three messages, which came in: one with a file, and one that the person put in Trash.
 func (self *testIsland) receiveMail(mail *sidecar.MailClient) {
 	self.t.Helper()
-	address, err := mail.CreateAlias(self.ctx, &sidecar.MailAliasCreateArgs{LocalPart: "ann"})
+	defer self.running.InstallGate(testYesGate{})()
+	var address *sidecar.MailAddressLookup
+	var err error
+	self.until("the network has its name", func() bool {
+		address, err = mail.CreateAlias(self.ctx, &sidecar.MailAliasCreateArgs{LocalPart: "ann"})
+		return !errors.Is(err, sidecar.ErrMailConfigNoZone)
+	})
 	if err != nil {
 		self.t.Fatalf("the address: %v", err)
 	}
@@ -298,10 +326,14 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	}
 	networkId := sidecar.NewId()
 	api.SetPersonalOwner(networkId, sidecar.NewId())
-	defer passTestTime(ctx, net)()
+	stopTime := passTestTimeAt(ctx, net, restoreTestSecond)
+	defer func() { stopTime() }()
 
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
-	lost.until("nobody started the network", func() bool { return lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent })
+	lost.until("nobody started the network", func() bool {
+		_, open := lost.running.NetworkStartStore()
+		return open && lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent
+	})
 	if err := lost.running.StartNetwork(ctx, sidecar.SidecarActConfirmed, func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}); err != nil {
@@ -453,11 +485,16 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	if err := restore(words); err != nil || run.State().Export != nil {
 		t.Fatalf("the restore that went on: %v, %+v", err, run.State())
 	}
-	alone.untilPhase(sidecar.StorageRestoreAloneLocked)
+	waiting := alone.untilPhase(sidecar.StorageRestoreAloneLocked)
+	if waiting.AdmitsAt == nil {
+		t.Fatalf("while it waits: %+v", waiting)
+	}
 	if err := run.GiveUp(ctx, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageRecoveryAbsent) {
 		t.Fatalf("a give-up of the restored store: %v", err)
 	}
-	net.Clock().Advance(73 * time.Hour)
+	stopTime()
+	net.Clock().AdvanceTo(*waiting.AdmitsAt)
+	stopTime = passTestTimeAt(ctx, net, restoreTestSecond)
 	alone.until("the device is let in", func() bool {
 		_, status, err := alone.running.StorageRestoreAloneStatus(ctx)
 		return err == nil && status != nil && status.Admitted

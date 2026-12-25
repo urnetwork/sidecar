@@ -4,6 +4,7 @@ package cli
 // session leads to a stand-in proxy: goapp's own tests hold the build itself.
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/x509"
@@ -45,7 +46,7 @@ func (self *testUrGoRunner) RunTool(ctx context.Context, call *goapp.ToolCall) (
 	return &goapp.ToolResult{PathOutputs: map[string][]byte{call.OutputPaths[0]: []byte(testUrGoFile)}}, nil
 }
 
-// Puts the stand-in compiler in place of the one beside ur, and an empty folder in place of the person's cache.
+// Puts the stand-in compiler in place of the one inside ur, and an empty folder in place of the person's cache.
 func setTestUrGoToolchain(t *testing.T, runner goapp.ToolRunner) {
 	t.Helper()
 	toolchain, err := goapp.ReadToolchain([]byte(testUrGoManifest))
@@ -196,10 +197,49 @@ func TestUrGoHandsTheRestToTheHost(t *testing.T) {
 	}
 }
 
-// The compiler is looked for beside ur itself, and a ur without it says where one comes from.
-func TestUrGoToolchainIsBesideUr(t *testing.T) {
+// The compiler is inside ur itself, and a ur that was built without it says where one comes from.
+func TestUrGoToolchainIsInsideUr(t *testing.T) {
 	if _, err := openUrGoToolchain(); !errors.Is(err, errUrGoNoToolchain) {
-		t.Errorf("beside the test program: %v", err)
+		t.Errorf("the test program: %v", err)
+	}
+	socketPath := urContainerSocketPath
+	urContainerSocketPath = "/run/ur.sock"
+	_, err := openUrGoToolchain()
+	urContainerSocketPath = socketPath
+	if !errors.Is(err, errUrGoNotInEnclave) {
+		t.Errorf("an enclave's: %v", err)
+	}
+	library := bytes.Buffer{}
+	writer := zip.NewWriter(&library)
+	entry, err := writer.Create("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Write([]byte(testUrGoManifest))
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { urLinkedGoToolchain = nil })
+	LinkGoToolchain(&LinkedGoToolchain{Arguments: []string{"__go-tool", "h1:test"}, ChangedExitCode: 86, Library: library.String()})
+	toolchain, err := openUrGoToolchain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(toolchain.Manifest) != testUrGoManifest || toolchain.Close() != nil {
+		t.Errorf("manifest %s", toolchain.Manifest)
+	}
+	// the program that a call starts is this one, wherever it lies by now
+	program, err := urItsOwnProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, startedErr := os.Stat(program)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running, err := os.Stat(executable); err != nil || startedErr != nil || !os.SameFile(started, running) {
+		t.Errorf("%s isn't this program: %v, %v", program, startedErr, err)
 	}
 }
 
@@ -262,7 +302,8 @@ func testUrGoModuleCli(t *testing.T, proxy *testUrGoProxy) (*urCli, *bytes.Buffe
 	settings := goapp.DefaultBuildSettings()
 	settings.ModuleProxyUrl = "https://example.com"
 	downloads := newUrGoModuleDownloads(&urGoModuleDownloadsArgs{
-		Settings: settings, IdleTimeout: 50 * time.Millisecond,
+		// longer than a busy machine takes between two downloads: the stand-in has one session, which closes once
+		Settings: settings, IdleTimeout: 2 * time.Second,
 		Open: func(ctx context.Context, running *sidecar.Sidecar) (goapp.ModuleSession, error) {
 			proxy.note("open")
 			return proxy.session, nil
@@ -340,7 +381,7 @@ func TestUrGoBuildSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
-// An app's own toolchain comes before one beside its program, and is told by its manifest and its compiler's file.
+// An app's own toolchain is taken and never one of ur's, and is told by its manifest and its compiler's file.
 func TestUrGoDaemonOpensTheAppsToolchain(t *testing.T) {
 	setTestUrGoToolchain(t, &testUrGoRunner{})
 	t.Cleanup(func() { urInAppArgs.Store(nil) })
@@ -370,11 +411,11 @@ func TestUrGoDaemonOpensTheAppsToolchain(t *testing.T) {
 		t.Fatalf("an app with the compiler: %v, %v", builder, err)
 	}
 	if _, err := builder.BuildGoApp(ctx, &sidecar.GoAppBuildRun{Source: fstest.MapFS{"main.go": {Data: []byte(testUrGoMain)}}}); err == nil {
-		t.Error("the compiler beside ur was taken")
+		t.Error("ur's compiler was taken")
 	}
 }
 
-func TestUrGoDaemonBuildsWithTheCompilerBesideUr(t *testing.T) {
+func TestUrGoDaemonBuildsWithTheCompilerInsideUr(t *testing.T) {
 	opened := openUrGoToolchain
 	t.Cleanup(func() { openUrGoToolchain = opened })
 	openUrGoToolchain = func() (*goappbuilder.DesktopToolchain, error) { return nil, errUrGoNoToolchain }

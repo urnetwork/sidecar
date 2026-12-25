@@ -282,7 +282,7 @@ func (self *agentsWalks) readSummary(ctx context.Context, repo AgentsRepoAccess,
 	return read, nil
 }
 
-// readSummary at place.
+// A card's summary, read from the agents repo at place.
 func (self *AgentsClient) readSummary(ctx context.Context, place *agentsPlace, card *AgentCard) (*AgentSummaryRead, error) {
 	return self.walks.readSummary(ctx, place.agentsRepo, place.agentsRepoId, self.cardJudge(place), card)
 }

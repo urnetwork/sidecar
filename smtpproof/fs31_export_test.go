@@ -9,10 +9,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/hex"
 	"net"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -35,15 +33,9 @@ type ExportedFs31EdgeArgs struct {
 	backend         *fs31Backend
 }
 
-// A Verifier holding FS-31's key set over the row's backend, its clock now.
-func (self *ExportedFs31EdgeArgs) NewVerifier(now func() time.Time) sidecar.SmtpProofVerifier {
-	return &Verifier{
-		settings: DefaultVerifierSettings(),
-		now:      now,
-		keySets: map[string]*verifierKeySet{
-			hex.EncodeToString(fs31KeySetId): {id: bytes.Clone(fs31KeySetId), proof: DefaultProofSettings(), backend: self.backend},
-		},
-	}
+// A Verifier taking FS-31's key set over the row's backend.
+func (self *ExportedFs31EdgeArgs) NewVerifier() sidecar.SmtpProofVerifier {
+	return &Verifier{settings: DefaultVerifierSettings(), version: bytes.Clone(fs31KeySetId), backend: self.backend}
 }
 
 // fs31Declared, as the external package reads it.

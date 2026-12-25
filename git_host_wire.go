@@ -51,10 +51,12 @@ type GitHostRefusedError struct {
 	Words string
 }
 
+// Says that the host refused.
 func (self *GitHostRefusedError) Error() string {
 	return ErrGitHostRefused.Error()
 }
 
+// Matches ErrGitHostRefused.
 func (self *GitHostRefusedError) Unwrap() error {
 	return ErrGitHostRefused
 }
@@ -83,6 +85,7 @@ type gitHostPacketReader struct {
 	buffer    [gitHostPacketByteCount]byte
 }
 
+// A reader of the host's packets, under the settings' bounds.
 func newGitHostPacketReader(reader io.Reader, settings *GitHostSettings) *gitHostPacketReader {
 	return &gitHostPacketReader{reader: bufio.NewReaderSize(reader, gitHostPacketByteCount), settings: settings}
 }
@@ -352,6 +355,7 @@ type gitHostBandReader struct {
 	err  error
 }
 
+// Reads the data band, handing the host's messages aside, until a flush ends it.
 func (self *gitHostBandReader) Read(p []byte) (int, error) {
 	for len(self.held) == 0 {
 		if self.err != nil {

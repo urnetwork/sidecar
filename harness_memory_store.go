@@ -111,6 +111,7 @@ func (self *Sidecar) memoryStore() (*harnessMemoryStore, error) {
 	return &harnessMemoryStore{current: self.readHarnessMemory, write: self.writeHarnessMemory, store: store, place: place, redactor: spool.Redactor()}, nil
 }
 
+// The place of the member's config, or why memory can't be written there.
 func harnessMemoryPlace(store *MemberHarnessConfig) (*memberHarnessConfigPlace, error) {
 	place, missing, err := store.place()
 	if err != nil {
@@ -167,6 +168,7 @@ func (self *Sidecar) HarnessMemory(ctx context.Context) (*HarnessMemory, error) 
 	})
 }
 
+// Reads memory, answering empty memory when the member never held a vault.
 func harnessMemoryView(ctx context.Context, read func(context.Context) (*HarnessMemory, error), neverHeldVault func() (bool, error)) (*HarnessMemory, error) {
 	memory, err := read(ctx)
 	if errors.Is(err, errHarnessMemoryUnopened) {

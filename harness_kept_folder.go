@@ -59,6 +59,7 @@ func (self *harnessKept) take(ctx context.Context, name string) (context.Context
 	return ctx, true
 }
 
+// Ends the act that has taken the folder and wakes whoever waits for it.
 func (self *harnessKept) leave(name string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

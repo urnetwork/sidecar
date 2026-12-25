@@ -43,10 +43,12 @@ type SessionActDoneError struct {
 	Began  time.Time
 }
 
+// Says that the act was already done.
 func (self *SessionActDoneError) Error() string {
 	return ErrSessionActDone.Error()
 }
 
+// Matches ErrSessionActDone.
 func (self *SessionActDoneError) Unwrap() error {
 	return ErrSessionActDone
 }
@@ -58,6 +60,7 @@ type harnessRunFollower interface {
 
 var _ harnessRunFollower = (*harnessSidecarRunReader)(nil)
 
+// Reads the run's nodes after a position from the sidecar's record and returns where to read on from.
 func (self *harnessSidecarRunReader) readAfter(ctx context.Context, runId Id, after uint64, take func(node *HarnessJournalNode)) (uint64, error) {
 	record, err := self.sidecar.Record()
 	if err != nil {
@@ -131,6 +134,7 @@ type harnessOldRun struct {
 	isUnread  bool
 }
 
+// Starts what is known of an old run from the open acts this run took over from it.
 func (self *harnessAgent) oldRunOf(away *harnessOpenAct) *harnessOldRun {
 	old := &harnessOldRun{runId: away.runId, after: away.after, open: &harnessOpenActs{}, taken: map[Id]bool{}, markedIds: map[Id]bool{}}
 	for _, act := range self.run.openActs.all() {

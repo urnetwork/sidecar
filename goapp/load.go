@@ -5,9 +5,14 @@ package goapp
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 )
+
+// The package that Go apps call sidecar with, and that the toolchain's net dials by (cmd/gotoolchain/library/net). It is
+// put together here because a release rewrites quoted paths of the root module, and the toolchain's keeps this one.
+const bridgeImportPath = "github.com/urnetwork/" + "sidecar/ur"
 
 type packageLoader struct {
 	settings  *BuildSettings
@@ -52,7 +57,31 @@ func loadPackages(ctx context.Context, graph *moduleGraph, directory string, too
 	if main.name != "main" {
 		return nil, sourceErrorf("", "%s is package %s, and a Go app is package main", importPath, main.name)
 	}
+	if err := loader.linkBridge(main); err != nil {
+		return nil, err
+	}
 	return loader, nil
+}
+
+// Has main import the bridge where the program has net, whose dials end there. The linker keeps of it what the program can
+// reach.
+func (self *packageLoader) linkBridge(main *sourcePackage) error {
+	if self.toolchain.importPathPackages[bridgeImportPath] == nil {
+		return nil
+	}
+	closure, err := self.toolchain.closure(slices.Collect(maps.Keys(self.libraryImportPaths)))
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(closure, func(libraryPackage *LibraryPackage) bool { return libraryPackage.ImportPath == "net" }) {
+		return nil
+	}
+	self.libraryImportPaths[bridgeImportPath] = true
+	main.linksBridge = true
+	if !slices.Contains(main.imports, bridgeImportPath) {
+		main.imports = append(main.imports, bridgeImportPath)
+	}
+	return nil
 }
 
 // Notes a fault of the source or a failed download and reports true, or false for an error that ends the build.

@@ -98,6 +98,10 @@ type storageComponent struct {
 	stateLock sync.Mutex
 	networkId *Id
 	service   *StorageService
+	// this generation's api
+	api *SidecarApi
+	// ends the held store's reading on where its log went, and waits for it (storage_log_hosted_follow.go)
+	stopFollow func()
 	// the held store's wakes through api, closed with it (storage_backend_wake.go)
 	wake *StorageWake
 	// the store held is the network store
@@ -151,10 +155,12 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	return component
 }
 
+// Lets the sidecar tell its storage component that the app opened.
 func init() {
 	sidecarStorageAppOpen = func(sidecar *Sidecar) {
 		if storage := sidecar.storageComponent(); storage != nil {
 			storage.syncAppOpen()
+			sidecar.wakeStorageMoves()
 		}
 	}
 }
@@ -183,6 +189,9 @@ func (self *storageComponent) Name() string {
 // Asks api for the limits on the generation's api, then each refresh interval, opening or closing the store as the
 // mode moves.
 func (self *storageComponent) Attach(env *SidecarEnv) error {
+	self.stateLock.Lock()
+	self.api = env.SidecarApi
+	self.stateLock.Unlock()
 	go self.sidecar.runStorageLimits(env.Ctx, env.SidecarApi, self.limitsAnswered)
 	return nil
 }
@@ -204,11 +213,15 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	}
 }
 
-// At Lock: closes the grace's source, then drains, fsyncs and closes the held store.
+// At Lock: ends a restore, closes the grace's source, then drains, fsyncs and closes the held store.
 func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
 	self.stateLock.Unlock()
+	if self.restoreRun != nil {
+		// one that went on would finish for a device that may be gone
+		self.restoreRun.locked(self.sidecar.enrolledNetworkId() == nil)
+	}
 	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeStore()
@@ -263,6 +276,8 @@ func (self *storageComponent) limitsAnswered() {
 			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
 		}
 	}
+	// the Team may be paid since, and a move that the last process left goes on
+	self.sidecar.wakeStorageMoves()
 }
 
 // Starts the downgrade grace's source and warnings for the open instance, once an Open transition: on an Owner's
@@ -520,6 +535,16 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.releaseHold = releaseHold
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
+	followCtx, cancelFollow := context.WithCancel(context.Background())
+	followed := make(chan struct{})
+	self.stopFollow = func() {
+		cancelFollow()
+		<-followed
+	}
+	go func() {
+		defer close(followed)
+		self.followHostedLog(followCtx, service)
+	}()
 	self.stateLock.Unlock()
 	self.sidecar.ownStoreOpened()
 	// after the store is published, so a report that came while it opened is not lost
@@ -537,6 +562,8 @@ func (self *storageComponent) closeStore() {
 	removeSource := self.removeSource
 	closeDriver := self.closeDriver
 	pairingListener := self.pairingListener
+	stopFollow := self.stopFollow
+	self.stopFollow = nil
 	self.service = nil
 	self.wake = nil
 	self.network = false
@@ -551,6 +578,9 @@ func (self *storageComponent) closeStore() {
 	}
 	if service == nil {
 		return
+	}
+	if stopFollow != nil {
+		stopFollow()
 	}
 	if removeSource != nil {
 		removeSource()

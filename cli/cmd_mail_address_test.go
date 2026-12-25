@@ -104,6 +104,32 @@ func TestUrMailWaitsForADaemonThatJustStarted(t *testing.T) {
 	list(0, urExitFailed, errUrMailUnready.Error())
 }
 
+// Mail that gets ready near the end of the wait still has a whole call's time for what was asked: an act that was done
+// is never told as nothing done.
+func TestUrMailWaitGivesTheActItsWholeTime(t *testing.T) {
+	callTimeout, started := 4*time.Second, time.Now()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urMethodMailList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if time.Since(started) < callTimeout*3/4 {
+				return nil, sidecar.ErrMailUnbound
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(callTimeout / 2):
+			}
+			return &sidecar.MailInboxPage{}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = callTimeout
+	if code := cli.main(t.Context(), []string{"ur", "mail", "ls"}); code != urExitOk {
+		t.Errorf("exit %d: %q", code, stderr)
+	}
+}
+
 // Where another device began to turn mail on and never finished, and this one may not start again, the person reads what
 // to do, and no address is made.
 func TestUrMailAddressAddNamesTheDeviceThatBeganMail(t *testing.T) {
@@ -117,6 +143,26 @@ func TestUrMailAddressAddNamesTheDeviceThatBeganMail(t *testing.T) {
 			!strings.Contains(stderr, "turn mail on again on that device") || strings.Contains(stderr, "holds no key") {
 			t.Errorf("%v: exit %d, made %v: %q %q", args, code, client.created, stdout, stderr)
 		}
+	}
+}
+
+// Mail that an Owner or Admin turned off for the whole network: whoever tries to turn it on here reads who can, nobody is
+// asked anything, no address is made, and the status says the same.
+func TestUrMailEnableAfterTheNetworksOffNamesWhoTurnsItOn(t *testing.T) {
+	client := newTestUrMailTerminalClient()
+	client.enableErr = sidecar.ErrMailTurnedOff
+	status := &sidecar.MailClientStatus{DisabledHere: true, Network: &sidecar.MailNetworkStatus{TurnedOffTime: time.UnixMilli(1798156800000)}}
+	client.setStatus(status)
+	cli, terminal := startTestUrMailTerminal(t, client, nil, "yes", "yes")
+	for _, args := range [][]string{{"ur", "mail", "enable"}, {"ur", "mail", "address", "add", "bo"}} {
+		code := cli.main(t.Context(), args)
+		if _, stderr := terminal.output(); code != urExitFailed || len(client.created) != 0 || terminal.tty.written.Len() != 0 || !strings.Contains(stderr, "ur admin mail enable") {
+			t.Errorf("%v: exit %d, made %v, asked %q: %q", args, code, client.created, terminal.tty.written.String(), stderr)
+		}
+	}
+	reply := urMailStatusReplyOf(status)
+	if line := formatUrMailStatus(reply, "")[0]; reply.TurnedOffTimeMillis != 1798156800000 || !strings.Contains(line, "off (an Owner or Admin turned it off") || strings.Contains(line, "on this device") {
+		t.Errorf("the status says %q", line)
 	}
 }
 

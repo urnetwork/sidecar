@@ -132,7 +132,7 @@ func (self *fileSessionVersion) fits(command *HarnessRpcCommand, limit int) bool
 // A read that fits still has the old single-response representation.
 // A continued read always repeats the full identity and size.
 func fileSessionReply(command *HarnessRpcCommand, version *fileEditorVersion, offset int, settings *FileEditorSettings) (*HarnessRpcResponse, int, error) {
-	wire := &fileSessionVersion{Name: version.path, File: version.link, Bytes: version.data, ChangedSeconds: version.changedSeconds, Writer: version.writer, ReadOnly: version.viewOnly}
+	wire := &fileSessionVersion{Name: version.path, File: version.link, Bytes: version.data, ChangedSeconds: version.changedSeconds, ChangedBy: version.change.by, Writer: version.change.writer, WriterDevice: version.change.device, ReadOnly: version.viewOnly}
 	if len(version.data) > settings.ReadByteCount || offset < 0 || offset != 0 && offset >= len(version.data) {
 		return nil, 0, ErrHarnessRpcMalformed
 	}
@@ -177,7 +177,7 @@ func (self *fileRemoteTarget) completeRead(ctx context.Context, first *fileSessi
 		}
 		if part.Name != first.Name || !proto.Equal(part.File, first.File) || part.Total != first.Total ||
 			part.Offset == nil || *part.Offset != len(data) || len(part.Bytes) != min(chunk, first.Total-len(data)) ||
-			part.ReadOnly != first.ReadOnly || part.Writer != first.Writer || part.ChangedSeconds != first.ChangedSeconds {
+			part.ReadOnly != first.ReadOnly || part.ChangedSeconds != first.ChangedSeconds {
 			return ErrHarnessRpcMalformed
 		}
 		data = append(data, part.Bytes...)

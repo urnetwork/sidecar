@@ -9,11 +9,15 @@
 //	         device's own push, before a notice that the ref may have moved (evs_hint.go's joined row), or before
 //	         another read raised the pin its answer is judged against. Nothing of it is kept: every call still reads a
 //	         head. A caller that asks fresh joins nothing, since it asks for what evs holds from that moment on
-//	own      a caller has all it would have had of a request of its own, at most EvsSettings.ReadJoinTimeout later
-//	         (WorkJoin's own row). It leaves another's work once evs has sent nothing of its answer for that long, as
-//	         when the device has changed networks since. It takes no failure of it but a refusal that is evs's judgment
-//	         of the request (evsSharesRefusal): a 503 that ended a read after its few tries is no answer to a write's
-//	         plan, which asks for as long as a push does (evsWritePlanningKey). It then asks for itself
+//	own      a caller has all it would have had of a request of its own (WorkJoin's own row). It leaves another's work once
+//	         evs has sent nothing of its answer for EvsSettings.ReadJoinTimeout, as when the device has changed networks
+//	         since. It takes no failure of it but a refusal that is evs's judgment of the request (evsSharesRefusal): a
+//	         503 that ended a read after its few tries is no answer to a write's plan, which asks for as long as a push
+//	         does (evsWritePlanningKey). It then asks for itself
+//	slow     where evs takes longer than ReadJoinTimeout to begin its answers, callers that leave one request share the
+//	         next (WorkJoin's chain row), for EvsSettings.RequestTimeout in all. A head that evs answers to a request
+//	         they left is theirs where it is not below what this device knows of the ref by then: the pin, this
+//	         device's own pushes, and no reseed since they asked. Below that it is no answer, and they wait on
 //	file     a version's content, by repo, ref, path, version, commit and its entry's bytes. A caller comes here only
 //	         with the version the head it just verified names, so a version no head names is never served. A version
 //	         with a slot is read alone: an ERASE destroys a slot's key and moves no ref head, so nothing a caller has
@@ -82,6 +86,8 @@ type evsSharedObjects struct {
 // A request's reply, which no caller changes. objects is nil where they are past the bound, and each caller then asks
 // alone.
 type evsSharedReply struct {
+	repoId  Id
+	refId   Id
 	reply   *evsReadReply
 	objects *evsSharedObjects
 }
@@ -110,22 +116,50 @@ type evsReadShares struct {
 
 // A client's shared reads, nothing in flight or kept.
 func newEvsReadShares(client *EvsClient) *evsReadShares {
-	clock, joinTimeout := client.clock, client.settings.ReadJoinTimeout
 	return &evsReadShares{
-		client:  client,
-		kept:    newSearchDecodedCache(client.settings.ReadShareByteCount),
-		replies: NewWorkJoinWithin[evsSharedKey, *evsSharedReply](clock, joinTimeout, evsSharesRefusal),
-		files:   NewWorkJoinWithin[evsSharedKey, *evsSharedFile](clock, joinTimeout, evsSharesRefusal),
-		pushes:  NewWorkJoinWithin[evsSharedKey, []byte](clock, joinTimeout, evsSharesRefusal),
+		client: client,
+		kept:   newSearchDecodedCache(client.settings.ReadShareByteCount),
+		replies: newEvsWorkJoin(client, func(key evsSharedKey, shared *evsSharedReply) bool {
+			return client.replyStands(key.known, shared)
+		}),
+		// a version's content and a push's metadata never change
+		files:  newEvsWorkJoin(client, func(key evsSharedKey, file *evsSharedFile) bool { return true }),
+		pushes: newEvsWorkJoin(client, func(key evsSharedKey, sealed []byte) bool { return true }),
 	}
 }
 
-// Whether err is evs's judgment of a request, the same for whoever sends it: a 4xx but a 401 and a 429. A 503, an answer
-// cut short or a request that got none says nothing of the next one.
+// A join of client's reads, whose callers wait as its settings say. stands is WorkJoinWithin's.
+func newEvsWorkJoin[V any](client *EvsClient, stands func(key evsSharedKey, value V) bool) *WorkJoin[evsSharedKey, V] {
+	return NewWorkJoinWithin(&WorkJoinWithin[evsSharedKey, V]{
+		Clock: client.clock, JoinTimeout: client.settings.ReadJoinTimeout, WaitTimeout: client.settings.RequestTimeout,
+		SharesError: evsSharesRefusal, Stands: stands,
+	})
+}
+
+// Whether a caller that knew known of the ref as it asked, and has left this reply's request for a newer one, may still
+// take the reply: see the file header's slow row.
+func (self *EvsClient) replyStands(known evsReadKnown, shared *evsSharedReply) bool {
+	ask, err := self.pins.ask(shared.repoId, shared.refId)
+	if err != nil {
+		return false
+	}
+	now, version := self.readKnown(shared.repoId, shared.refId, ask), shared.reply.head.GetVersion()
+	return now.reseeds == known.reseeds && max(now.pinVersion, now.ownFloor) <= version
+}
+
+// Whether err is evs's judgment of a request, the same for whoever sends it: a 4xx but a 401 and a 429, and but a 408 and
+// a 425, which a load balancer sends for how one request came. A 503, an answer cut short or a request that got none says
+// nothing of the next one.
 func evsSharesRefusal(err error) bool {
 	refusal, ok := EvsErrorOf(err)
-	return ok && 400 <= refusal.Status && refusal.Status < 500 &&
-		refusal.Status != http.StatusUnauthorized && refusal.Status != http.StatusTooManyRequests
+	if !ok || refusal.Status < 400 || 500 <= refusal.Status {
+		return false
+	}
+	switch refusal.Status {
+	case http.StatusUnauthorized, http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+		return false
+	}
+	return true
 }
 
 // join's answer to key, its work heard of at each answer of evs's and as its bytes come.
@@ -237,7 +271,7 @@ func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, r
 			return nil, err
 		}
 		defer objects.close()
-		shared := &evsSharedReply{reply: reply}
+		shared := &evsSharedReply{repoId: repo.repoId, refId: refId, reply: reply}
 		if shared.objects, err = evsShareObjects(objects, client.settings.ReadShareValueByteCount); err != nil {
 			return nil, err
 		}

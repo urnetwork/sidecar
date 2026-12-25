@@ -74,7 +74,7 @@ func (self *testListenGateWorld) alignTo(clock *mailReceiverTestClock) {
 	}
 }
 
-// The gate's listen on the receiver's name; its own registration ends with the test.
+// The gate's listen on the receiver's name; its own registration ends with the app's run (endRun) or the test.
 func (self *testListenGateWorld) receiverListen(listener MailReceiverListener) func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error) {
 	return func(ctx context.Context, address string, settings *SocketListenSettings) (MailReceiverListener, error) {
 		registered, err := self.listen(address, settings)
@@ -82,8 +82,26 @@ func (self *testListenGateWorld) receiverListen(listener MailReceiverListener) f
 			return nil, err
 		}
 		self.t.Cleanup(func() { registered.Close() })
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.registered = append(self.registered, registered)
 		return listener, nil
 	}
+}
+
+// The app's run ends: what it registered goes with it, and the next run asks its actions anew.
+func (self *testListenGateWorld) endRun() {
+	registered := func() []*SocketListener {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		taken := self.registered
+		self.registered = nil
+		return taken
+	}()
+	for _, listener := range registered {
+		listener.Close()
+	}
+	self.component.listenActions = NewGrantActionKeeper[socketListenActionKey]()
 }
 
 // A person whose one computer receives their mail says yes there, by its unlock, and once: the log takes the grant and
@@ -507,7 +525,7 @@ func TestMailReceiverKeepsWhatItAskedOverARestart(t *testing.T) {
 		t.Helper()
 		gate.advance(passed)
 		world.clock.Advance(passed)
-		gate.component.listenActions = NewGrantActionKeeper[socketListenActionKey]()
+		gate.endRun()
 		receiver := world.newReceiver(func(args *MailReceiverArgs) { args.Listen = gate.receiverListen(world.listener) })
 		_, err := receiver.listen(world.ctx)
 		return receiver, err

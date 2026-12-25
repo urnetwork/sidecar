@@ -266,6 +266,42 @@ func TestEngineDefaultHelperPath(t *testing.T) {
 	}
 }
 
+// A platform no engine is built for, Windows on arm64 among them, misses no helper: its picker says that a device of its
+// kind runs no model, not that what is installed is not whole.
+func TestEngineProcessUnbuiltPlatformIsUnsupported(t *testing.T) {
+	for _, platform := range inferUnbuiltPlatforms {
+		confinement := testInferEngineConfinement(t)
+		process, err := NewInferEngineProcess(&InferEngineProcessArgs{
+			HelperPath:      filepath.Join(confinement.DeniedDirectory, "absent", inferEngineHelperName()),
+			EngineDirectory: confinement.EngineDirectory,
+			ModelDirectory:  confinement.ModelDirectory,
+			StateDirectory:  confinement.DeniedDirectory,
+			Manifest:        testInferManifest(),
+			Capabilities:    testInferDevice(platform, InferDeviceClassDesktop, 64, false),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer process.Close()
+		process.confineAvailable = func() error { return ErrInferEngineUnconfined }
+		if _, err := process.Capabilities(t.Context()); err != nil {
+			t.Errorf("%s: %v", platform, err)
+		}
+		router, err := newInferRouter(&inferRouterArgs{Settings: DefaultInferSettings(), Manifest: testInferManifest(), Checker: &testInferPassChecker{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		router.setLocalEngine(process)
+		catalog, err := router.Catalog(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if catalog.LocalNone() != InferLocalNoneUnsupported || len(catalog.Entries()) != 0 {
+			t.Errorf("%s: %d entries, and it says %q", platform, len(catalog.Entries()), catalog.LocalNone())
+		}
+	}
+}
+
 // A daemon whose helper is not at its place says so, and lists no local model, rather than failing each call.
 func TestEngineProcessCapabilitiesNeedTheHelper(t *testing.T) {
 	confinement := testInferEngineConfinement(t)

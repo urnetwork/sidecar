@@ -119,6 +119,7 @@ const (
 	MailRemoteCallVaultUpdate       = "vault_update"
 	MailRemoteCallVaultDelete       = "vault_delete"
 	MailRemoteCallUsedAt            = "used_at"
+	MailRemoteCallLoginEnd          = "login_end"
 	MailRemoteCallOneTimeCodes      = "one_time_codes"
 	MailRemoteCallGroups            = "groups"
 	MailRemoteCallGroupMemberAdd    = "group_member_add"
@@ -154,21 +155,22 @@ type MailRemoteSendMode string
 
 const (
 	// The receiver queues the send in its own outbox, an o/ entry it signs itself, which a prover host of its
-	// member, the receiver among them, sends (§14.4, §15.10's step 4).
+	// member, the receiver among them, sends (§14.4, §15.10's step 4): a phone while its app is open.
 	MailRemoteSendReceiverOutbox MailRemoteSendMode = "receiver_outbox"
 	// The paired desktop proves the send itself (§14.5) and the receiver files its sent copy and or/ outcomes, so a
 	// network whose receiver is a phone sends through a paired desktop.
 	MailRemoteSendPairedProves MailRemoteSendMode = "paired_proves"
 )
 
-// The one choice of a paired device's internet send's route (D-MAIL-22's phone clause, adopted by QD-1683): a
-// receiver that proves queues it in its outbox; one that does not, a phone, has the paired device prove it, where it
-// proves, a desktop. Where neither proves, ErrMailRemoteSendInternet: the queued wait for a prover host is not built,
-// so the send fails closed, nothing kept or queued. Both ends ask it with the same answers, the receiver of its own
-// proving and the paired device of its own, so neither takes a route the other would not.
-func mailRemoteSendModeFor(receiverProves bool, pairedProves bool) (MailRemoteSendMode, error) {
+// The one choice of a paired device's internet send's route (D-MAIL-22's phone clause, adopted by QD-1683; owner
+// decision 1090): a paired device that proves, a desktop, proves its own send where the receiver is a phone or a page,
+// which would send only while it is open (receiverAlwaysOn false). Any other send waits in the outbox of a receiver that
+// proves. Where neither proves, ErrMailRemoteSendInternet: the queued wait for a prover host is not built, so the send
+// fails closed, nothing kept or queued. Both ends ask it with the same answers, the receiver of its own proving and the
+// paired device of its own, so neither takes a route the other would not.
+func mailRemoteSendModeFor(receiverProves bool, receiverAlwaysOn bool, pairedProves bool) (MailRemoteSendMode, error) {
 	switch {
-	case receiverProves:
+	case receiverProves && (receiverAlwaysOn || !pairedProves):
 		return MailRemoteSendReceiverOutbox, nil
 	case pairedProves:
 		return MailRemoteSendPairedProves, nil
@@ -199,7 +201,7 @@ func mailRemoteAppCallIsRead(call string) bool {
 func mailRemoteAppCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallBurnerCreate, MailRemoteCallBurn, MailRemoteCallBurnerPause, MailRemoteCallVaultPut, MailRemoteCallVaultUpdate,
-		MailRemoteCallVaultDelete, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
+		MailRemoteCallVaultDelete, MailRemoteCallLoginEnd, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
 		return true
 	}
 	return mailRemoteAppCallIsRead(call)
@@ -515,6 +517,7 @@ type mailRemoteLoadReply struct {
 	Load Id `json:"load"`
 }
 
+// read_loaded_picture's request: a picture of a message under the load that fetched it.
 type mailRemoteLoadedPictureRequest struct {
 	mailRemoteSentPictureRequest
 	Load Id `json:"load"`
@@ -525,6 +528,7 @@ type mailRemoteErasedRequest struct {
 	Refs []*mailRemoteMessageRequest `json:"refs"`
 }
 
+// erased's answer, one for each message asked about.
 type mailRemoteErasedReply struct {
 	Erased []bool `json:"erased"`
 }
@@ -737,7 +741,7 @@ func (self *mailRemoteSendResult) result() *MailSendResult {
 	return &MailSendResult{SendId: self.SendId, Recipients: self.Recipients, SentCopy: self.SentCopy, EffectKey: self.EffectKey}
 }
 
-// send_mode's request: whether the paired device proves its own sends, a desktop with a prover.
+// send_mode's request: whether the paired device proves its own sends, a desktop with a prover (remoteProves).
 type mailRemoteSendModeRequest struct {
 	Proves bool `json:"proves"`
 }

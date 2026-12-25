@@ -126,6 +126,7 @@ type mailSentBuilder struct {
 	textByteCount int
 }
 
+// Starts an empty message to build from HTML, under the settings' limits.
 func newMailSentBuilder(ctx context.Context, settings *MailSentSettings, parts map[string]*mailSentPart) *mailSentBuilder {
 	return &mailSentBuilder{
 		ctx: ctx, settings: settings, parts: parts, message: newMailSentMessage(), linkNumbers: map[string]int{},

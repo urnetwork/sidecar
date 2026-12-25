@@ -21,6 +21,15 @@
 // enclaves feature a designation by enclave_id never carries it: that form's bit-4 check, on the incarnation the
 // designation follows (D-TEAM-35, D-ENC-19), is not built, so it is refused (the closed direction).
 //
+// INDEXER_SCOPE_HOSTED is no indexer's (owner decision 1322; §7.9's upgrade row): it names the device a network's
+// storage comes from while it moves to the hosted store. An Owner's device signs it before that device's log stops, and
+// it carries neither store nor services. One stands for each device: the earliest names the device whose log this is, a
+// later one a device whose own store merges into it afterwards (owner decisions 1259, 1329 and 1339). No list of
+// indexers has it, so pairing and the store at home go on beside it. It holds whatever becomes of its device, revoked,
+// parked or suspended, since what hasn't arrived is there and nowhere else, and ends only by its own retirement: by that
+// device once its store is empty, or by an Owner's device. HostedStorageSource and HostedStorageSources alone read it. A
+// later one's device gives its store over by an entry of its own on it (config_hosted_merge.go).
+//
 // A designation grants no key, grant or read: it names who runs a service within what it already reads. api sees its
 // signer, subject, scope, retire and store; services is sealed to the config's current generation (IndexerServices,
 // plan-TEAM-sealed-field-format), and readers ignore a value they do not know. Rows carry each designation that holds
@@ -78,12 +87,18 @@ type configIndexerKey struct {
 // designate at that scope, or the subject itself retiring.
 func configCheckIndexerSet(state *ConfigState, statement *configStatement) error {
 	designation := statement.body.(*protocol.IndexerSet)
+	if designation.GetMerge() != nil && designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_HOSTED {
+		return fmt.Errorf("%w: a store is given over under the hosted designation alone", ErrConfigRule)
+	}
 	if len(designation.GetEnclaveId()) != 0 {
 		return configCheckEnclaveIndexerSet(state, statement)
 	}
 	subjectId, err := IdFromBytes(designation.GetSidecarId())
 	if err != nil {
 		return fmt.Errorf("%w: a sidecar_id of %d bytes", ErrConfigRule, len(designation.GetSidecarId()))
+	}
+	if designation.GetScope() == protocol.IndexerScope_INDEXER_SCOPE_HOSTED {
+		return state.checkHostedIndexerSet(statement, subjectId)
 	}
 	subject := state.sidecars[subjectId]
 	store := designation.GetStore() && !designation.GetRetire()
@@ -138,7 +153,7 @@ func configCheckIndexerSet(state *ConfigState, statement *configStatement) error
 
 // A store designation's verdicts beside configCheckIndexerSet's (Indexers; owner decision 816), on every tier: network
 // scope; no agents' enclave's incarnation (bit 3); an indexer enclave, an admission under tag:enclave-<id>, only with
-// bit 4, its data disk outliving it; and an Owner's device as its one signer.
+// bit 4, its data disk outliving it; and as its one signer an Owner's device by that Owner's own consent.
 func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subject *bridge.SidecarRow) error {
 	designation := statement.body.(*protocol.IndexerSet)
 	enclave, isEnclave := ConfigRowEnclaveAdmission(subject)
@@ -150,12 +165,96 @@ func (self *ConfigState) checkStoreIndexerSet(statement *configStatement, subjec
 	case isEnclave && subject.GetCapabilities()&configCapabilityPersistentDisk == 0:
 		return fmt.Errorf("%w: an indexer enclave holds the store only with bit 4", ErrConfigRule)
 	}
+	acl, err := self.aclOf(statement.signers)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrConfigRule, err)
+	}
 	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !configRowStorePaired(self.sidecars[signerId])
+		return role == bridge.MemberRole_MEMBER_ROLE_OWNER && !configRowStorePaired(self.sidecars[signerId]) && acl.ConsentedFor(signerId, memberId)
 	}); !ok {
 		return fmt.Errorf("%w: a store designation needs an Owner's device", ErrConfigAuthority)
 	}
 	return nil
+}
+
+// The hosted designation's verdicts (the file header): neither store nor services; one device's signature, an Owner's
+// device by that Owner's own consent, or its own subject's to retire it; one for each device, naming a standing device of
+// an Owner's own that keeps a store: neither ephemeral, read_only, paired nor an enclave's incarnation. A retirement that
+// an Owner's device signs asks nothing of the subject, which may be gone by then; the subject's own takes a standing one.
+// It ends no designation newer than its own pin, so one that lands late leaves a later designation alone. With a merge
+// it is the subject's store given over, or the end of that (config_hosted_merge.go).
+func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subjectId Id) error {
+	designation := statement.body.(*protocol.IndexerSet)
+	switch {
+	case designation.GetStore() || len(designation.GetSealedServices()) != 0:
+		return fmt.Errorf("%w: the hosted designation carries no store and no service", ErrConfigRule)
+	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
+		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
+	}
+	source, moving := self.hostedStorageSourceOf(subjectId)
+	if designation.GetRetire() {
+		if !moving || designation.GetHeader().GetAt().GetVersion() < source.At {
+			return fmt.Errorf("%w: no hosted designation of that device stands, or a newer one", ErrConfigRule)
+		}
+		if err := self.checkHostedMergeEnd(designation, subjectId); err != nil {
+			return err
+		}
+		if _, standing := self.standingSidecar(subjectId, statement.timeMs); standing && !self.Suspended(subjectId) &&
+			statement.signers[0].SidecarId == subjectId {
+			return nil
+		}
+	} else if designation.GetMerge() != nil {
+		return self.checkHostedMerge(statement, subjectId)
+	} else {
+		subject := self.sidecars[subjectId]
+		_, isEnclave := ConfigRowEnclaveAdmission(subject)
+		switch {
+		case moving:
+			return fmt.Errorf("%w: a hosted designation of that device stands", ErrConfigRule)
+		case subject == nil || subject.GetRevokedAt() != 0:
+			return fmt.Errorf("%w: a designation of no admitted sidecar", ErrConfigRule)
+		case subject.GetEphemeral() || configRowReadOnly(subject) || configRowPaired(subject) || configRowEnclave(subject) || isEnclave:
+			return fmt.Errorf("%w: storage comes from a lasting device of the network's own", ErrConfigRule)
+		case !self.ownersOwnDevice(subjectId, statement.timeMs):
+			return fmt.Errorf("%w: storage comes from a device that its Owner agreed to", ErrConfigRule)
+		}
+	}
+	if !self.ownersOwnDevice(statement.signers[0].SidecarId, statement.timeMs) {
+		return fmt.Errorf("%w: a hosted designation needs a device that an Owner agreed to", ErrConfigAuthority)
+	}
+	return nil
+}
+
+// The device whose store the network's storage comes from now while it moves to the hosted store, false where none moves
+// (the file header): what the hosted store doesn't hold open yet is with that device alone, whatever became of it.
+func (self *ConfigState) HostedStorageSource() (ConfigIndexer, bool) {
+	sources := self.HostedStorageSources()
+	if len(sources) == 0 {
+		return ConfigIndexer{}, false
+	}
+	return sources[0], true
+}
+
+// Every hosted designation that stands, the earliest first: the order the devices' stores move in.
+func (self *ConfigState) HostedStorageSources() []ConfigIndexer {
+	sources := []ConfigIndexer{}
+	for key, row := range self.indexers {
+		if key.scope == protocol.IndexerScope_INDEXER_SCOPE_HOSTED {
+			sources = append(sources, self.configIndexer(key, row))
+		}
+	}
+	slices.SortFunc(sources, func(a ConfigIndexer, b ConfigIndexer) int { return cmp.Compare(a.At, b.At) })
+	return sources
+}
+
+// The hosted designation of one device, false where none stands.
+func (self *ConfigState) hostedStorageSourceOf(sidecarId Id) (ConfigIndexer, bool) {
+	key := configIndexerKey{sidecarId: sidecarId, scope: protocol.IndexerScope_INDEXER_SCOPE_HOSTED}
+	row := self.indexers[key]
+	if row == nil {
+		return ConfigIndexer{}, false
+	}
+	return self.configIndexer(key, row), true
 }
 
 // An IndexerSet's effect: the designation for (sidecar_id, scope) is this one, or none once it retires.
@@ -169,6 +268,13 @@ func configApplyIndexerSet(next *configStateBuilder, statement *configStatement)
 		return fmt.Errorf("%w: a designation of no sidecar", ErrConfigRule)
 	}
 	key := configIndexerKey{sidecarId: subjectId, scope: designation.GetScope()}
+	if designation.GetMerge() != nil {
+		configApplyHostedMerge(next, statement, subjectId)
+		if !designation.GetRetire() {
+			// the designation stands as it was
+			return nil
+		}
+	}
 	if designation.GetRetire() {
 		next.putIndexer(key, nil)
 		return nil
@@ -251,25 +357,30 @@ func (self *ConfigState) Indexers() []ConfigIndexer {
 	for _, key := range self.indexerKeys() {
 		row := self.indexers[key]
 		subject := self.sidecars[key.sidecarId]
-		if subject == nil || subject.GetRevokedAt() != 0 || subject.GetParkedAt() != 0 || acl.Suspended(key.sidecarId) {
+		if key.scope == protocol.IndexerScope_INDEXER_SCOPE_HOSTED ||
+			subject == nil || subject.GetRevokedAt() != 0 || subject.GetParkedAt() != 0 || acl.Suspended(key.sidecarId) {
 			continue
 		}
-		// copies, so no caller writes through to this immutable state's rows
-		indexer := ConfigIndexer{
-			SidecarId:      key.sidecarId,
-			Scope:          key.scope,
-			Store:          row.GetStore(),
-			At:             row.GetAt(),
-			SealedServices: bytes.Clone(row.GetSealedServices()),
-			NetworkId:      self.networkId,
-			Nonce:          bytes.Clone(row.GetNonce()),
-		}
-		if signerId, err := IdFromBytes(row.GetSigner()); err == nil {
-			indexer.Signer = signerId
-		}
-		indexers = append(indexers, indexer)
+		indexers = append(indexers, self.configIndexer(key, row))
 	}
 	return indexers
+}
+
+// row's designation, in copies, so no caller writes through to this immutable state's rows.
+func (self *ConfigState) configIndexer(key configIndexerKey, row *bridge.IndexerRow) ConfigIndexer {
+	indexer := ConfigIndexer{
+		SidecarId:      key.sidecarId,
+		Scope:          key.scope,
+		Store:          row.GetStore(),
+		At:             row.GetAt(),
+		SealedServices: bytes.Clone(row.GetSealedServices()),
+		NetworkId:      self.networkId,
+		Nonce:          bytes.Clone(row.GetNonce()),
+	}
+	if signerId, err := IdFromBytes(row.GetSigner()); err == nil {
+		indexer.Signer = signerId
+	}
+	return indexer
 }
 
 // The first standing Store row in this state, not proof of its authority. Only CommunityEvsStoreTarget exposes

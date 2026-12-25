@@ -1,8 +1,9 @@
 //go:build sidecar_check
 
 // make size (§4.9, §18.10, DESIGN-DETAILS 4.2.3): what the forwarding leg adds to the ios_extension leg,
-// stripped as sdk/build/Makefile ships it, and how big the sidecar_http js leg is, unstripped as §18.10's
-// goal reads. These hold the verdicts and the measuring; make check proves the verdicts, and make size,
+// stripped as sdk/build/Makefile ships it, and how big the sidecar_http js leg is, stripped and packed as
+// ur.io serves its page program, against §18.10's goal. These hold the verdicts and the measuring; make
+// check proves the verdicts, and make size,
 // under the sidecar_size tag, runs the builds (size_gate_test.go).
 //
 // A program that only imports a package links its init functions and little else, because the
@@ -18,6 +19,7 @@
 package check
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -53,10 +55,10 @@ func (self *checkSettings) sidecarHttpSizeFindings(byteCount int64) []string {
 		return nil
 	}
 	if byteCount > self.sidecarHttpMissByteCount {
-		return []string{findingf("the sidecar_http js leg is %d B unstripped, over the %d B sdk.wasm gate that §18.10's miss rule leaves", byteCount, self.sidecarHttpMissByteCount)}
+		return []string{findingf("the sidecar_http js leg is %d B stripped and packed, over the %d B sdk.wasm gate that §18.10's miss rule leaves", byteCount, self.sidecarHttpMissByteCount)}
 	}
 	if !self.sidecarHttpGoalSlipRecorded {
-		return []string{findingf("the sidecar_http js leg is %d B unstripped, over the %d B goal, and no Gn-in has recorded the slip (D-SDK-19)", byteCount, self.sidecarHttpGoalByteCount)}
+		return []string{findingf("the sidecar_http js leg is %d B stripped and packed, over the %d B goal, and no Gn-in has recorded the slip (D-SDK-19)", byteCount, self.sidecarHttpGoalByteCount)}
 	}
 	return nil
 }
@@ -175,6 +177,16 @@ func (self *repository) sizeProbeSource(leg *buildLeg, packages []sizeProbePacka
 // program lives in an overlay inside the leg's module, so its build list is the leg's and the tree stays untouched.
 func (self *repository) measureSizeProbe(t testing.TB, leg *buildLeg, environment []string, linkerFlags string, packages []sizeProbePackage) int64 {
 	t.Helper()
+	info, err := os.Stat(self.buildSizeProbe(t, leg, environment, linkerFlags, packages))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Size()
+}
+
+// Builds that program and answers where it is.
+func (self *repository) buildSizeProbe(t testing.TB, leg *buildLeg, environment []string, linkerFlags string, packages []sizeProbePackage) string {
+	t.Helper()
 	directory, err := self.legDirectory(leg)
 	if err != nil {
 		t.Fatal(err)
@@ -200,11 +212,7 @@ func (self *repository) measureSizeProbe(t testing.TB, leg *buildLeg, environmen
 	if _, err := runGo(directory, environment, append(arguments, "./checksizeprobe")...); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(binaryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return info.Size()
+	return binaryPath
 }
 
 // The leg's environment with the C toolchain ios needs: the linker refuses ios/arm64 without cgo,
@@ -311,15 +319,27 @@ func (self *repository) measureIosExtension(t testing.TB) (baselineByteCount int
 	return baselineByteCount, withSidecarByteCount
 }
 
-// Measures the sidecar_http js leg, unstripped: the root and protocol, which §18.10's main imports. That main,
-// sdk/js/cmd/sidecarwasm, belongs to sdk and links less than this whole surface, so this reads high.
+// Measures the sidecar_http js leg, stripped and then packed by sdk's cmd/packwasm, as ur.io serves its page program: the
+// root and protocol, which §18.10's main imports. That main, sdk/js/cmd/sidecarwasm, belongs to sdk and links less than
+// this whole surface, so this reads high.
 func (self *repository) measureSidecarHttp(t testing.TB) int64 {
 	t.Helper()
 	leg := self.leg(t, "sidecar_http js/wasm")
-	return self.measureSizeProbe(t, leg, leg.environment(), "", []sizeProbePackage{
+	binaryPath := self.buildSizeProbe(t, leg, leg.environment(), self.settings.sidecarPageLinkerFlags, []sizeProbePackage{
 		wholeSizeProbePackage(self.modulePath), wholeSizeProbePackage(self.modulePath + "/protocol"),
 		wholeSizeProbePackage(self.modulePath + "/protocol/bridge"),
 	})
+	packedPath := binaryPath + ".packed.wasm"
+	output, err := runGo(self.siblingPath(sidecarPageMainModule), goEnvironment(), "run", sidecarPagePackPattern, "pack", binaryPath, packedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("packed: %s", bytes.TrimSpace(output))
+	info, err := os.Stat(packedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Size()
 }
 
 // The linker flags sdk/build/Makefile's ios_extension bind passes, read from its -ldflags line: the block that names
@@ -423,6 +443,10 @@ func TestSizeGateReadsTheExtensionBindsFlags(t *testing.T) {
 // Past the goal fails until a Gn-in records the slip, and the record is what lets it through.
 func TestSizeFailsOnSidecarHttpOverItsGoal(t *testing.T) {
 	settings := defaultCheckSettings()
+	if !settings.sidecarHttpGoalSlipRecorded {
+		t.Errorf("the settings don't record the slip that D-SDK-19 records")
+	}
+	settings.sidecarHttpGoalSlipRecorded = false
 	wantFindings(t, settings.sidecarHttpSizeFindings(41943041), "no Gn-in has recorded the slip")
 	settings.sidecarHttpGoalSlipRecorded = true
 	wantFindings(t, settings.sidecarHttpSizeFindings(41943041))
@@ -433,7 +457,7 @@ func TestSizeFailsOnSidecarHttpOverItsGoal(t *testing.T) {
 func TestSizeFailsOnSidecarHttpOverItsMissGate(t *testing.T) {
 	settings := defaultCheckSettings()
 	wantFindings(t, settings.sidecarHttpSizeFindings(74965629), "over the 74965628 B sdk.wasm gate")
-	settings.sidecarHttpGoalSlipRecorded = true
+	settings.sidecarHttpGoalSlipRecorded = false
 	wantFindings(t, settings.sidecarHttpSizeFindings(74965629), "over the 74965628 B sdk.wasm gate")
 }
 

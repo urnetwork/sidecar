@@ -232,6 +232,7 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 		ingestDue:  true,
 	}
 	writer.addCommitHook(func(logId Id) { self.markIngestDue() })
+	writer.setDrained(self.approvals.noteDrained)
 	self.log = newRecordLog(self, args.Witness)
 	reader.addSyncHook(self.log.monitor)
 	self.export = newRecordExport(self)

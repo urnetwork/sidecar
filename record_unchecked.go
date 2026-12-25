@@ -64,6 +64,7 @@ const (
 	RecordEntryRightUnchecked
 )
 
+// The right as a word, for logs and messages.
 func (self RecordEntryRight) String() string {
 	switch self {
 	case RecordEntryRightJudged:
@@ -318,6 +319,7 @@ func (self *recordJudgedChain) valid() bool {
 		self.UnjudgedTo <= self.Seq && self.VouchedSeq <= self.Seq
 }
 
+// Whether two records of a chain say the same.
 func (self *recordJudgedChain) equal(other *recordJudgedChain) bool {
 	return self.WriterId == other.WriterId && self.Seq == other.Seq && slices.Equal(self.Leaf, other.Leaf) &&
 		self.UnjudgedFrom == other.UnjudgedFrom && self.UnjudgedTo == other.UnjudgedTo && self.VouchedSeq == other.VouchedSeq

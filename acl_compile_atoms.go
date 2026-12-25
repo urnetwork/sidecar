@@ -249,21 +249,7 @@ func (self *aclCompiler) tagOwners(tag AclSelector) [][]byte {
 		if entry.Tag != tag {
 			continue
 		}
-		for _, owner := range entry.Owners {
-			switch owner.Kind {
-			case AclSelectorUser:
-				if memberId, err := self.userMember(owner); err == nil && self.members[memberId] != nil {
-					memberIds = append(memberIds, memberId)
-				}
-			case AclSelectorGroup:
-				groupMemberIds, err := self.groupMembers(owner)
-				if err == nil {
-					memberIds = append(memberIds, groupMemberIds...)
-				}
-			case AclSelectorAutogroup:
-				memberIds = append(memberIds, self.autogroupMembers(owner.Autogroup)...)
-			}
-		}
+		memberIds = append(memberIds, self.namedMembers(entry.Owners)...)
 	}
 	slices.SortFunc(memberIds, Id.Cmp)
 	memberIds = slices.Compact(memberIds)
@@ -272,6 +258,28 @@ func (self *aclCompiler) tagOwners(tag AclSelector) [][]byte {
 		owners = append(owners, memberId.Bytes())
 	}
 	return owners
+}
+
+// The members that selectors name as people, each once and in id order.
+func (self *aclCompiler) namedMembers(selectors []AclSelector) []Id {
+	memberIds := []Id{}
+	for _, selector := range selectors {
+		switch selector.Kind {
+		case AclSelectorUser:
+			if memberId, err := self.userMember(selector); err == nil && self.members[memberId] != nil {
+				memberIds = append(memberIds, memberId)
+			}
+		case AclSelectorGroup:
+			groupMemberIds, err := self.groupMembers(selector)
+			if err == nil {
+				memberIds = append(memberIds, groupMemberIds...)
+			}
+		case AclSelectorAutogroup:
+			memberIds = append(memberIds, self.autogroupMembers(selector.Autogroup)...)
+		}
+	}
+	slices.SortFunc(memberIds, Id.Cmp)
+	return slices.Compact(memberIds)
 }
 
 // The members an autogroup names as people: every member for autogroup:member, else those of its roles

@@ -92,13 +92,11 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 		return Id{}, err
 	}
 	// before anything is signed, so a refusal leaves this device as it was
-	storage, err := self.logoutStorage(ctx, *networkId)
+	storage, release, err := self.agreedLogoutStorage(ctx, *networkId, args)
 	if err != nil {
 		return Id{}, err
 	}
-	if err := storage.refusal(args); err != nil {
-		return Id{}, err
-	}
+	defer release()
 	if record != nil && self.clientLive() {
 		// the sign-out lands before the client goes, and it needs that client's token to post
 		if err := self.signOut(ctx, record.identity); err != nil {

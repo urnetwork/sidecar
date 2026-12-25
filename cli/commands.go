@@ -482,7 +482,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
 	}
-	return self.commandExit(command.name, command.run(ctx, self, options))
+	code := self.commandExit(command.name, command.run(ctx, self, options))
+	self.sayNewerVersion(ctx, command.name)
+	return code
 }
 
 // Reports a command's error after its view has returned and released its terminal.
@@ -710,11 +712,8 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 		return err
 	}
 	defer client.Close()
-	for waited := false; ; waited = true {
-		err := client.Call(callCtx, method, params, confirmed, result)
-		if unready := isUrMailUnready(err); !self.waitsForMail || !unready && !(waited && callCtx.Err() != nil) {
-			return err
-		}
+	err = client.Call(callCtx, method, params, confirmed, result)
+	for self.waitsForMail && isUrMailUnready(err) {
 		select {
 		case <-callCtx.Done():
 			if ctx.Err() != nil {
@@ -723,7 +722,14 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 			return errUrMailUnready
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
+		// each with its whole time: a call that finds mail ready must not be cut short and told as nothing done
+		err = func() error {
+			againCtx, cancelAgain := context.WithTimeout(ctx, timeout)
+			defer cancelAgain()
+			return client.Call(againCtx, method, params, confirmed, result)
+		}()
 	}
+	return err
 }
 
 // callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as the prompt may

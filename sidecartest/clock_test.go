@@ -159,6 +159,17 @@ func TestFakeClockRefusesToMoveBack(t *testing.T) {
 	NewFakeClock(DefaultClockStart()).Advance(-1 * time.Second)
 }
 
+// A second move during a first one, as when two goroutines pass the time: the first doesn't take back what the second passed.
+func TestFakeClockMovedTwiceAtOnceStaysAtTheLater(t *testing.T) {
+	clock := NewFakeClock(DefaultClockStart())
+	start := clock.Now()
+	clock.AfterFunc(time.Second, func() { clock.Advance(time.Hour) })
+	clock.Advance(time.Minute)
+	if passed, want := clock.Now().Sub(start), time.Hour+time.Second; passed != want {
+		t.Fatalf("%s passed, want %s", passed, want)
+	}
+}
+
 func TestFakeClockAwaitTimersSeesAWaiterArrive(t *testing.T) {
 	clock := NewFakeClock(DefaultClockStart())
 	woke := make(chan struct{})

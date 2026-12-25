@@ -8,7 +8,8 @@
 // A webauthn-es256 key is attested when its attestation is packed with a certificate chain, tpm, android-key or apple,
 // verifies, and chains to a root the release pins for that format. It is asserted for fmt none, for an empty
 // attestation, and for packed self attestation, which proves only that the key signed, as its KeyRegister's own proof
-// already does. An ecdsa-p256-sha256 key, a Secure Enclave's or an Android Keystore's, is always asserted and carries no
+// already does. A webauthn-rs256 key is asserted and carries no attestation, as nothing asks for one (owner decision
+// 608). An ecdsa-p256-sha256 key, a Secure Enclave's or an Android Keystore's, is always asserted and carries no
 // attestation: none exists for a Secure Enclave key's access control on an unmanaged device, and the Android Keystore's
 // is not asked for, as no key's is (owner decision 608).
 //
@@ -238,7 +239,7 @@ func presenceReleaseAttestationRoots() *presenceAttestationRoots {
 //
 // KeyRegister.attestation is read as QD-730's map (the file header): an empty field and fmt none label a webauthn-es256
 // key asserted, and packed, tpm, android-key and apple are checked over SHA-256 of the map's client data against the
-// release's roots. An ecdsa-p256-sha256 key is asserted and carries none.
+// release's roots. An ecdsa-p256-sha256 or webauthn-rs256 key is asserted and carries none.
 //
 // Nothing stores the label: a reader runs this again over the logged KeyRegister, so a release that pins a root labels
 // attested a key an earlier release labelled asserted (QD-885).
@@ -297,9 +298,9 @@ func verifyPresenceRegisterAttestation(
 	}
 	attestation := register.GetAttestation()
 	switch register.GetAlg() {
-	case bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256:
+	case bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256:
 		if len(attestation) != 0 {
-			return 0, fmt.Errorf("%w: an ecdsa-p256-sha256 key with an attestation", ErrPresenceAttestation)
+			return 0, fmt.Errorf("%w: a key of algorithm %s with an attestation", ErrPresenceAttestation, register.GetAlg())
 		}
 		return PresenceLabelAsserted, nil
 	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256:

@@ -12,7 +12,8 @@
 //
 // protocol/bridge holds the checks that need no state, the rp id, flags, client data, origin table and signatures,
 // because the keyless device role verifies there; this file adds what a key's row gives: the algorithm from the KeyRow
-// and never from the message (§6.9's algorithm), so an ES256 assertion presented to an ecdsa-p256-sha256 key fails. No
+// and never from the message (§6.9's algorithm), so an ES256 assertion presented to an ecdsa-p256-sha256 key fails, and
+// a key registered as one kind never verifies as another. No
 // check here compares a signCount: a countersignature's never is (D-MCP-19), each statement carrying its own nonce
 // (§7.9's replay), and a registration's has no count before it.
 //
@@ -62,9 +63,9 @@ var (
 	ErrPresenceRegistration = errors.New("presence registration refused")
 )
 
-// §6.9's SignedKeyAlg for a presence key's row, which the row's alg fixes, never the message: webauthn-es256 or
-// ecdsa-p256-sha256. Refuses a row that is missing, of another purpose, revoked at the state it was read from, or of
-// any other algorithm. A row's not_after and void are the caller's, at the verifying state.
+// §6.9's SignedKeyAlg for a presence key's row, which the row's alg fixes, never the message: webauthn-es256,
+// webauthn-rs256 or ecdsa-p256-sha256. Refuses a row that is missing, of another purpose, revoked at the state it was
+// read from, or of any other algorithm. A row's not_after and void are the caller's, at the verifying state.
 func PresenceKeyAlg(key *bridge.KeyRow) (bridge.SignedKeyAlg, error) {
 	if key == nil {
 		return 0, fmt.Errorf("%w: no key row", ErrPresenceKey)
@@ -83,6 +84,8 @@ func presenceSignedKeyAlg(keyAlg bridge.KeyAlg) (bridge.SignedKeyAlg, error) {
 	switch keyAlg {
 	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256:
 		return bridge.SignedKeyAlgWebAuthnEs256, nil
+	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256:
+		return bridge.SignedKeyAlgWebAuthnRs256, nil
 	case bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256:
 		return bridge.SignedKeyAlgEcdsaP256, nil
 	}
@@ -139,9 +142,9 @@ func VerifyPresenceCountersignature(signed *bridge.Signed, purpose string, key *
 //
 // The proof is KeyRegister's fields 9 and 10, written last: the body is sliced at field 9's first byte, never
 // re-marshaled or emptied, and the new key's signature covers §6.9's signed bytes over what comes before, purpose
-// key-proof and type SIGNED_KEY_REGISTER. Field 9 holds a DER signature for both profiles; webauthn-es256 adds field 10,
-// its authenticator data and client data, whose challenge is those signed bytes' SHA-256, with UP and UV set and an
-// origin on the release table, checked by bridge.VerifySigned like any webauthn-es256 statement. ecdsa-p256-sha256 has
+// key-proof and type SIGNED_KEY_REGISTER. Field 9 holds the signature as the key's profile has it; the WebAuthn
+// profiles add field 10, their authenticator data and client data, whose challenge is those signed bytes' SHA-256, with
+// UP and UV set and an origin on the release table, checked by bridge.VerifySigned. ecdsa-p256-sha256 has
 // no field 10. Anything after the proof, a repeat of either field or field 10 first is refused.
 //
 // The key's algorithm and public key are register's, which must be what the sliced bytes give, so a register parsed
@@ -187,9 +190,9 @@ func VerifyPresenceRegistration(register *protocol.KeyRegister, signed *bridge.S
 		if keyWebAuthn != nil {
 			return fmt.Errorf("%w: webauthn evidence beside an ecdsa-p256-sha256 key's proof", ErrPresenceRegistration)
 		}
-	case bridge.SignedKeyAlgWebAuthnEs256:
+	case bridge.SignedKeyAlgWebAuthnEs256, bridge.SignedKeyAlgWebAuthnRs256:
 		if keyWebAuthn == nil {
-			return fmt.Errorf("%w: a webauthn-es256 key's proof without its evidence", ErrPresenceRegistration)
+			return fmt.Errorf("%w: a WebAuthn key's proof without its evidence", ErrPresenceRegistration)
 		}
 		evidence := &bridge.WebAuthnEvidence{}
 		if err := proto.Unmarshal(keyWebAuthn, evidence); err != nil {
@@ -275,4 +278,24 @@ func presenceRegistrationProof(body []byte) (int, []byte, []byte, error) {
 		return 0, nil, nil, fmt.Errorf("%w: %d bytes after the proof", ErrPresenceRegistration, len(body)-offset)
 	}
 	return prefixSize, keySignature, keyWebAuthn, nil
+}
+
+// §16.6's profile names as the keys methods carry a key's algorithm.
+const (
+	DaemonPresenceAlgWebAuthnEs256   = "webauthn-es256"
+	DaemonPresenceAlgWebAuthnRs256   = "webauthn-rs256"
+	DaemonPresenceAlgEcdsaP256Sha256 = "ecdsa-p256-sha256"
+)
+
+// The key algorithm a keys call names.
+func daemonPresenceKeyAlg(name string) (bridge.KeyAlg, bool) {
+	switch name {
+	case DaemonPresenceAlgWebAuthnEs256:
+		return bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, true
+	case DaemonPresenceAlgWebAuthnRs256:
+		return bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256, true
+	case DaemonPresenceAlgEcdsaP256Sha256:
+		return bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, true
+	}
+	return 0, false
 }

@@ -93,7 +93,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 	}
 	for {
-		request := &HarnessUiRequest{waitRow: "K-17", unwatched: !watched, waitDeadline: until,
+		// a call that may have been paid pauses the run; a child has no more than its parent's time
+		pauses := failure.MaybeCharged() && self.parent == nil
+		request := &HarnessUiRequest{waitRow: "K-17", unwatched: !watched, waitDeadline: until, pausesRun: pauses,
 			Method:  HarnessUiSelect,
 			Title:   fmt.Sprintf("%s failed: %s", failure.Model, failure.Code),
 			Message: message,
@@ -103,6 +105,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 		var response *HarnessUiResponse
 		var err error
+		askedAt := self.harness.clock.Now()
 		if watched {
 			response, err = self.harness.ui.Ask(ctx, self.run.Id(), self.id, request)
 		} else {
@@ -117,6 +120,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 		if response.Cancelled || response.Value == nil {
 			return false, stop
+		}
+		if pauses {
+			self.resumeDeadline(askedAt)
 		}
 		switch *response.Value {
 		case HarnessFailureRetry:

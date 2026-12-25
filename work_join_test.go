@@ -9,11 +9,14 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -28,10 +31,19 @@ type testWorkJoinAnswer struct {
 func (self *WorkJoin[K, V]) callerCount(key K) int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if current := self.keyWorks[key]; current != nil {
-		return current.callerCount
+	if works := self.keyWorks[key]; 0 < len(works) {
+		return works[len(works)-1].callerCount
 	}
 	return 0
+}
+
+// A join whose callers leave work silent for a second, wait a minute in all and take no failure of another's but one
+// sharesError names. A value always stands.
+func newTestWorkJoinWithin(clock Clock, sharesError func(err error) bool) *WorkJoin[string, string] {
+	return NewWorkJoinWithin(&WorkJoinWithin[string, string]{
+		Clock: clock, JoinTimeout: time.Second, WaitTimeout: time.Minute,
+		SharesError: sharesError, Stands: func(key string, value string) bool { return true },
+	})
 }
 
 // Waits until count callers wait for key.
@@ -330,7 +342,7 @@ func (self *evsTestTimerClock) awaitTimers(t *testing.T, count int) {
 // long the callers that joined it do it themselves, later callers join theirs, and its own caller still has its answer.
 func TestWorkJoinWithinLeavesSilentWork(t *testing.T) {
 	clock := newEvsTestTimerClock()
-	join := NewWorkJoinWithin[string, string](clock, time.Second, func(err error) bool { return false })
+	join := newTestWorkJoinWithin(clock, func(err error) bool { return false })
 	hears := make(chan func(), 1)
 	first, own := make(chan string), make(chan string)
 	workCtxs := make(chan context.Context, 1)
@@ -395,7 +407,7 @@ func TestWorkJoinWithinLeavesSilentWork(t *testing.T) {
 // The caller that began the work gives up: its ended context ends its own wait alone, and the others still get the
 // answer of the same work.
 func TestWorkJoinWithinOutlivesItsFirstCaller(t *testing.T) {
-	join := NewWorkJoinWithin[string, string](newEvsTestTimerClock(), time.Second, func(err error) bool { return false })
+	join := newTestWorkJoinWithin(newEvsTestTimerClock(), func(err error) bool { return false })
 	answers := make(chan string)
 	workCtxs := make(chan context.Context, 2)
 	work := func(ctx context.Context) (string, error) {
@@ -433,7 +445,7 @@ func TestWorkJoinWithinOutlivesItsFirstCaller(t *testing.T) {
 func TestWorkJoinWithinTakesNoOthersFailure(t *testing.T) {
 	judged, failed := errors.New("judged"), errors.New("failed")
 	for _, shared := range []bool{false, true} {
-		join := NewWorkJoinWithin[string, string](newEvsTestTimerClock(), time.Second, func(err error) bool { return errors.Is(err, judged) })
+		join := newTestWorkJoinWithin(newEvsTestTimerClock(), func(err error) bool { return errors.Is(err, judged) })
 		failure := failed
 		if shared {
 			failure = judged
@@ -473,6 +485,196 @@ func TestWorkJoinWithinTakesNoOthersFailure(t *testing.T) {
 			t.Errorf("another's failure: %+v and %+v after %d runs", joiner, fails, count.Load())
 		}
 	}
+}
+
+// A synctest bubble's time from when evsTestClock starts, so what the world signed is not of the future.
+type evsTestBubbleClock struct {
+	offset time.Duration
+}
+
+func newEvsTestBubbleClock() evsTestBubbleClock {
+	return evsTestBubbleClock{offset: newEvsTestClock().Now().Sub(time.Now())}
+}
+
+func (self evsTestBubbleClock) Now() time.Time {
+	return time.Now().Add(self.offset)
+}
+
+func (self evsTestBubbleClock) After(timeout time.Duration) <-chan time.Time {
+	return time.After(timeout)
+}
+
+func (self evsTestBubbleClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	return time.AfterFunc(timeout, function).Stop
+}
+
+// A join in a synctest bubble whose callers leave work silent for a second, and take no failure but their own.
+func newTestWorkJoinSlow(waitTimeout time.Duration, stands bool) *WorkJoin[string, string] {
+	return NewWorkJoinWithin(&WorkJoinWithin[string, string]{
+		Clock: newEvsTestBubbleClock(), JoinTimeout: time.Second, WaitTimeout: waitTimeout,
+		SharesError: func(err error) bool { return false }, Stands: func(key string, value string) bool { return stands },
+	})
+}
+
+// Work that is silent for timeout and then answers with its number, from 1, or fails at ends with its context.
+type testSlowWork struct {
+	timeout    time.Duration
+	failure    error
+	beginCount atomic.Int64
+	endCount   atomic.Int64
+}
+
+func (self *testSlowWork) do(ctx context.Context) (string, error) {
+	order := self.beginCount.Add(1)
+	defer self.endCount.Add(1)
+	select {
+	case <-time.After(self.timeout):
+		if self.failure != nil && order == 1 {
+			return "", self.failure
+		}
+		return strconv.FormatInt(order, 10), nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// What count callers at once end with, and after how long, in the order they ended.
+func testWorkJoinAtOnce(t *testing.T, join *WorkJoin[string, string], count int, work func(ctx context.Context) (string, error)) string {
+	ends := make(chan string, count)
+	startTime := time.Now()
+	for range count {
+		go func() {
+			value, _, err := join.Do(t.Context(), "a", work)
+			ends <- fmt.Sprintf("%s%v at %s", value, err, time.Since(startTime))
+		}()
+	}
+	seen := []string{}
+	for range count {
+		seen = append(seen, <-ends)
+	}
+	return strings.Join(seen, ", ")
+}
+
+// Many callers of slow work: those that leave it together do it once more between them, and its value answers them all
+// where it still stands. Where it does not, each has the value of the newer work it waits for. A failure is its own
+// caller's alone. The works that nobody waits for any longer end.
+func TestWorkJoinWithinSharesSlowWork(t *testing.T) {
+	for _, slow := range []struct {
+		name    string
+		stands  bool
+		failure error
+		ends    string
+	}{
+		{name: "stands", stands: true, ends: "1<nil> at 3.5s, 1<nil> at 3.5s, 1<nil> at 3.5s, 1<nil> at 3.5s, 1<nil> at 3.5s, 1<nil> at 3.5s"},
+		{name: "does not stand", ends: "1<nil> at 3.5s, 2<nil> at 4.5s, 3<nil> at 5.5s, 4<nil> at 6.5s, 5<nil> at 7.5s, 6<nil> at 8.5s"},
+		{name: "fails", stands: true, failure: errors.New("broken"), ends: "broken at 3.5s, 2<nil> at 4.5s, 2<nil> at 4.5s, 2<nil> at 4.5s, 2<nil> at 4.5s, 2<nil> at 4.5s"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			join := newTestWorkJoinSlow(time.Minute, slow.stands)
+			work := &testSlowWork{timeout: 3500 * time.Millisecond, failure: slow.failure}
+			if ends := testWorkJoinAtOnce(t, join, 6, work.do); ends != slow.ends {
+				t.Errorf("%s: %s", slow.name, ends)
+			}
+			synctest.Wait()
+			if begun, ended := work.beginCount.Load(), work.endCount.Load(); begun != ended || (slow.stands && slow.failure == nil && begun != 4) {
+				t.Errorf("%s: %d works, %d ended", slow.name, begun, ended)
+			}
+			if len(join.keyWorks) != 0 {
+				t.Errorf("%s: %d works still named", slow.name, len(join.keyWorks["a"]))
+			}
+		})
+	}
+}
+
+// Work that never answers: every caller has waited for others' for WaitTimeout at the most when it does the work itself,
+// once and with all the work's own time. Work that is heard of is waited for past that, and once it is silent the
+// caller does it itself.
+func TestWorkJoinWithinEndsAChain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		join := newTestWorkJoinSlow(5*time.Second, true)
+		work := &testSlowWork{timeout: time.Hour}
+		limited := func(ctx context.Context) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			defer cancel()
+			return work.do(ctx)
+		}
+		late := "context deadline exceeded at "
+		if ends := testWorkJoinAtOnce(t, join, 8, limited); ends != late+"20s, "+late+"21s, "+late+"22s, "+late+"23s, "+late+"24s, "+late+"25s, "+late+"25s, "+late+"25s" {
+			t.Errorf("silent work: %s", ends)
+		}
+		if count := work.beginCount.Load(); count != 8 || len(join.keyWorks) != 0 {
+			t.Errorf("%d works of 8 callers, %d keys named", count, len(join.keyWorks))
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		join := newTestWorkJoinSlow(5*time.Second, true)
+		beginCount := atomic.Int64{}
+		heard := func(ctx context.Context) (string, error) {
+			if beginCount.Add(1) == 1 {
+				for range 16 {
+					time.Sleep(time.Second / 2)
+					workHeard(ctx)()
+				}
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
+			return "own", nil
+		}
+		ctx, giveUp := context.WithCancel(t.Context())
+		first := startWorkJoinCaller(ctx, join, "a", heard)
+		synctest.Wait()
+		startTime := time.Now()
+		answers := []chan *testWorkJoinAnswer{startWorkJoinCaller(t.Context(), join, "a", heard), startWorkJoinCaller(t.Context(), join, "a", heard)}
+		for _, answer := range answers {
+			if got, after := <-answer, time.Since(startTime); got.value != "own" || got.err != nil || after != 9*time.Second {
+				t.Errorf("work heard of for 8 s: %+v after %s", got, after)
+			}
+		}
+		if count := beginCount.Load(); count != 3 {
+			t.Errorf("%d works, wanted each caller's own", count)
+		}
+		giveUp()
+		<-first
+	})
+}
+
+// The last caller to leave the newest work, which ends it, begins its own while older work goes on: it does not turn to
+// work that began before what it left, and whose answer need not stand for it.
+func TestWorkJoinWithinDoesNotTurnToOlderWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		join := newTestWorkJoinSlow(time.Minute, false)
+		held := make(chan string)
+		hears := make(chan func(), 1)
+		first := startWorkJoinCaller(t.Context(), join, "a", func(ctx context.Context) (string, error) {
+			hears <- workHeard(ctx)
+			return <-held, nil
+		})
+		synctest.Wait()
+		silent := func(ctx context.Context) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		ctx, giveUp := context.WithCancel(t.Context())
+		second := startWorkJoinCaller(ctx, join, "a", silent)
+		synctest.Wait()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		// joins the second caller's work, and is soon alone with it
+		third := startWorkJoinCaller(t.Context(), join, "a", func(ctx context.Context) (string, error) { return "own", nil })
+		synctest.Wait()
+		giveUp()
+		<-second
+		time.Sleep(900 * time.Millisecond)
+		(<-hears)()
+		startTime := time.Now()
+		if answer := <-third; answer.value != "own" || !answer.first || time.Since(startTime) != 100*time.Millisecond {
+			t.Errorf("the third caller got %+v after %s", answer, time.Since(startTime))
+		}
+		held <- "older"
+		if answer := <-first; answer.value != "older" {
+			t.Errorf("the first caller got %+v", answer)
+		}
+	})
 }
 
 // Work that panics panics every caller with its value and stack, and frees the key.

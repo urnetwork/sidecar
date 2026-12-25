@@ -5,6 +5,7 @@ package sidecar
 
 import "os"
 
+// The environment's home directory alone.
 func personHomes() ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

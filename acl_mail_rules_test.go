@@ -117,7 +117,18 @@ func TestAclMailRulesReceivingTakesAnUnlock(t *testing.T) {
 		{name: "no policy", takes: true},
 		{name: "Team's starting document", source: string(AclTeamStartDocumentFor(AuthFeatureMailRules))},
 	} {
-		local, rows := testAutoMustLocal(t, c.source, AuthFeatureMailRules)
+		world := newAclCompileWorld("receiving takes an unlock")
+		// the tag a Team's starting document names
+		world.tag("sidecar")
+		world.authFeatures = AuthFeatureMailRules
+		if c.source != "" {
+			world.setPolicy(t, c.source)
+		}
+		local, err := CompileAclLocal(world.input())
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		rows := world.compile(t)
 		requests := slices.DeleteFunc(slices.Clone(rows.GetRequests()), func(request *protocol.AclRequestRule) bool {
 			return request.GetMaxExpirySeconds() != int64(AclMaxExpiryNone/time.Second)
 		})

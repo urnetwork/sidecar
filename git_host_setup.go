@@ -545,6 +545,7 @@ func (self *GitHostSetup) Person(ctx context.Context) (*GitPerson, error) {
 	return self.person(ctx, mainRepoId, memberId)
 }
 
+// The name and email kept for a member in the repo, or nil when none is kept.
 func (self *GitHostSetup) person(ctx context.Context, mainRepoId Id, memberId Id) (*GitPerson, error) {
 	content, _, err := self.readRow(ctx, mainRepoId, memberId, gitHostPersonFileName)
 	if content == nil || err != nil {

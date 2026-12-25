@@ -164,6 +164,7 @@ func (self *MailClient) picturesEgress() (*FetchClient, FetchSessionOpener, erro
 	return self.mailEgress((*Sidecar).fetchExitOpener)
 }
 
+// The fetch client and session opener for unsubscribing, on the fetch route that openerOf opens.
 func (self *MailClient) mailEgress(openerOf func(sidecar *Sidecar, route *ComputeRoutePolicy) FetchSessionOpener) (*FetchClient, FetchSessionOpener, error) {
 	state := self.unsubscribeState()
 	state.stateLock.Lock()
@@ -338,7 +339,12 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		status, err := post(ctx)
 		return mailUnsubscribeAnswer(status), err
 	}
-	action.Effect = &mailUnsubscribeEffect{entries: state.entries, post: post}
+	effect := &mailUnsubscribeEffect{entries: state.entries, post: post}
+	if job != nil && job.ruled() {
+		ruledJob := job
+		effect.rule = func(ctx context.Context) error { return self.listRuleCovers(ctx, ruledJob) }
+	}
+	action.Effect = effect
 	testHookBarrier("mail.unsubscribe.gate.before", "")
 	err = gate.Authorize(ctx, action, args.Decision)
 	testHookBarrier("mail.unsubscribe.gate.after", "")
@@ -372,13 +378,22 @@ func mailUnsubscribeOutcome(outcome *SidecarOutcome) (*MailUnsubscribeResult, er
 
 // The file header's scope row, from what ingest sealed of the message and the person's flags.
 func mailUnsubscribeScope(viewEntry *MailViewEntry, message *MailInboxMessage) error {
-	entry := viewEntry.Entry
-	if entry == nil || message == nil || message.BurnerLabel != "" || slices.Contains(message.Labels, MailLabelSent) || message.Spam {
+	if message == nil || message.BurnerLabel != "" {
 		return ErrMailUnsubscribeScope
 	}
 	switch message.AddressKind {
 	case "admin", "id":
 	default:
+		return ErrMailUnsubscribeScope
+	}
+	return mailUnsubscribeEvidence(viewEntry, message)
+}
+
+// The scope row's part that holds at any address of the person's: a received message that isn't spam, whose sealed
+// evidence says that DMARC and a DKIM signature passed.
+func mailUnsubscribeEvidence(viewEntry *MailViewEntry, message *MailInboxMessage) error {
+	entry := viewEntry.Entry
+	if entry == nil || message == nil || slices.Contains(message.Labels, MailLabelSent) || message.Spam {
 		return ErrMailUnsubscribeScope
 	}
 	switch entry.GetTlsLabel() {
@@ -688,9 +703,16 @@ func (self *MailClient) noteUnsubscribing() (ended func()) {
 type mailUnsubscribeEffect struct {
 	entries *fetchMemoryEffectEntries
 	post    func(ctx context.Context) (int, error)
+	// for a request that the person's rule decided on, whether the rule still covers it; nil for any other
+	rule func(ctx context.Context) error
 }
 
-var _ SidecarEffect = (*mailUnsubscribeEffect)(nil)
+var _ sidecarPersonRuleEffect = (*mailUnsubscribeEffect)(nil)
+
+// See sidecarPersonRuleEffect.
+func (self *mailUnsubscribeEffect) personRule() func(ctx context.Context) error {
+	return self.rule
+}
 
 // See SidecarEffect and the file header's effect row.
 func (self *mailUnsubscribeEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {

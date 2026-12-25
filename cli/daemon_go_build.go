@@ -1,5 +1,5 @@
 // The daemon's builder of Go apps (DESIGN-COMPUTE.md §58.3, Q-WASM-9; CO-193), for the source that a network keeps in EVS:
-// in ur the compiler beside it, as for ur go build, and in an app that runs this daemon in its own process the app's own
+// in ur the compiler inside it, as for ur go build, and in an app that runs this daemon in its own process the app's own
 // one, which runs inside that process (goappbuilder's desktop.go and folder.go; owner decisions 1227, 1258).
 
 package cli
@@ -17,7 +17,7 @@ import (
 func newUrGoAppBuilder(ctx context.Context, host *sidecar.Sidecar, stateDirectory string) (sidecar.GoAppBuilder, error) {
 	open := openUrGoToolchain
 	if urInAppArgs.Load() != nil {
-		// an app starts no program, so never the compiler beside an installed ur
+		// an app starts no program, so never the compiler of an installed ur
 		open = func() (*goappbuilder.DesktopToolchain, error) {
 			folder, err := urInAppGoAppsFolder()
 			if err != nil {
@@ -27,7 +27,7 @@ func newUrGoAppBuilder(ctx context.Context, host *sidecar.Sidecar, stateDirector
 		}
 	}
 	toolchain, err := open()
-	if errors.Is(err, errUrGoNoToolchain) || errors.Is(err, goappbuilder.ErrNoDesktopToolchain) {
+	if errors.Is(err, errUrGoNoToolchain) || errors.Is(err, errUrGoNotInEnclave) || errors.Is(err, goappbuilder.ErrNoDesktopToolchain) {
 		return nil, nil
 	}
 	if err != nil {
