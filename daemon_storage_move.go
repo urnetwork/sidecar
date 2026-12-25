@@ -2,12 +2,13 @@
 
 // A move to a Team's hosted storage over the daemon's socket (owner decision 1322). It is one of storage.migrations'
 // rows, of the reason upgrade, and storage.migrate, storage.pause and storage.resume take it by its id; the runner is
-// the Sidecar's own (storage_move_run.go), which goes on by itself. The two methods here are what no other migration
+// the Sidecar's own (storage_move_run.go), which goes on by itself. The methods here are what no other migration
 // has:
 //
 //	storage.look_for_team   what would move, a pending migration at log_step offer that nothing records, or what is in
 //	                        the way; neither where the storage is with our servers already
 //	storage.go_on_without   Confirm: {migration}, going on without the device that did the moving (owner decision 1292)
+//	storage.answer_removed_device   Confirm: {migration, remove}, the answer to waits_for removed_device
 //
 // A move that another device makes is a row too, with its holder, the holder's name in source.name and no repos: our
 // servers know counts alone.
@@ -21,9 +22,18 @@ import (
 
 // The methods.
 const (
-	DaemonMethodStorageLookForTeam = "storage.look_for_team"
-	DaemonMethodStorageGoOnWithout = "storage.go_on_without"
+	DaemonMethodStorageLookForTeam   = "storage.look_for_team"
+	DaemonMethodStorageGoOnWithout   = "storage.go_on_without"
+	DaemonMethodStorageAnswerRemoved = "storage.answer_removed_device"
 )
+
+// storage.answer_removed_device's params.
+type DaemonStorageAnswerRemovedParams struct {
+	Network   string `json:"network,omitempty"`
+	Migration string `json:"migration"`
+	// The device leaves the network too; false leaves it in.
+	Remove bool `json:"remove"`
+}
 
 // storage.look_for_team's reply.
 type DaemonStorageLookForTeamReply struct {
@@ -38,7 +48,7 @@ type DaemonStorageLookForTeamReply struct {
 	Refusal     *DaemonStorageRefusal `json:"refusal,omitempty"`
 }
 
-// The two methods, beside DaemonStorageMigrateMethods.
+// The methods, beside DaemonStorageMigrateMethods.
 func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 	return []*DaemonMethod{
 		{
@@ -61,6 +71,26 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 					return nil, err
 				}
 				return self.goOnWithout(ctx, call.Sidecar, params, daemonStorageOrigin(call))
+			},
+		},
+		{
+			Name:    DaemonMethodStorageAnswerRemoved,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonStorageAnswerRemovedParams{}
+				if err := decodeDaemonStorageParams(call, params); err != nil {
+					return nil, err
+				}
+				if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+					return nil, err
+				}
+				migrationId, err := ParseId(params.Migration)
+				if err != nil {
+					return nil, errDaemonStorageParams
+				}
+				migration, err := call.Sidecar.StorageMoves().AnswerRemovedDevice(ctx, migrationId, params.Remove, daemonStorageOrigin(call))
+				return self.moveReply(call.Sidecar, migration, err)
 			},
 		},
 	}
@@ -98,7 +128,8 @@ func (self *daemonStorageJobs) offerOf(running *Sidecar, look *StorageTeamLook) 
 		ByteCount: look.ByteCount, RoomByteCount: -1, Estimate: look.Estimate, Whole: true,
 	}, daemonStorageDriver(running), nil)
 	wire.LogStep, wire.RepoCount = StorageMoveOffer, len(look.Repos)
-	wire.MonthNanoUsd, wire.InApp, wire.Devices = look.MonthNanoUsd, self.inApp, look.Devices()
+	wire.IncludedByteCount, wire.MonthNanoUsd = look.IncludedByteCount, look.MonthNanoUsd
+	wire.InApp, wire.Devices = self.inApp, look.Devices()
 	return wire
 }
 
@@ -147,7 +178,8 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 		return false
 	}
 	view := moves.View(wire.MigrationId)
-	wire.WaitsFor, wire.NeedNanoUsd, wire.Running = string(view.WaitsFor), view.NeedNanoUsd, view.Active
+	wire.WaitsFor, wire.WaitsForName = string(view.WaitsFor), view.WaitsForName
+	wire.NeedNanoUsd, wire.Running = view.NeedNanoUsd, view.Active
 	wire.InApp = self.inApp
 	return true
 }

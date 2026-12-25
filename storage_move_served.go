@@ -124,7 +124,7 @@ func storageMoveDeviceStateOf(state SidecarMigrationState, stage StorageMoveStag
 		return StorageMoveDeviceFailed
 	case state == SidecarMigrationPaused:
 		return StorageMoveDevicePaused
-	case stage == StorageMoveStagePay:
+	case stage == StorageMoveStagePay, stage == StorageMoveStageWait:
 		return StorageMoveDeviceWaiting
 	}
 	return StorageMoveDeviceMoving
@@ -144,7 +144,9 @@ type StorageServedMoves struct {
 	// A StorageServedFiles, and the credit that is missing.
 	Files       string `json:"files"`
 	NeedNanoUsd int64  `json:"need_nano_usd,omitempty"`
-	// What a decimal GB costs a month out of the credit, 0 for nothing.
+	// What the plan includes without credit (owner decision 1341), and what a decimal GB above it costs a month out of the
+	// credit, 0 for nothing.
+	IncludedByteCount int64 `json:"included_byte_count,omitempty"`
 	MonthNanoUsdPerGb int64 `json:"month_nano_usd_per_gb,omitempty"`
 }
 

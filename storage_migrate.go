@@ -292,6 +292,9 @@ type SidecarMigration struct {
 	Whole bool `json:"whole,omitempty"`
 	// Where a move to a Team's storage is, "" for every other migration (storage_move_run.go).
 	Stage StorageMoveStage `json:"stage,omitempty"`
+	// What stays on this device because it couldn't be read or compared.
+	KeptByteCount int64 `json:"kept_byte_count,omitempty"`
+	KeptCount     int64 `json:"kept_count,omitempty"`
 }
 
 // A deep copy, which a caller may change without changing the engine's record.

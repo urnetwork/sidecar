@@ -42,6 +42,12 @@ const (
 	StorageMoveStagePay StorageMoveStage = "pay"
 	// The files move, one repo after the other.
 	StorageMoveStageFiles StorageMoveStage = "files"
+	// The person's second device alone (owner decision 1339): it waits for the first one's storage to be there, then its
+	// files move as files; it changes over while new writes wait; and its sessions, agents and mail are brought together
+	// with what is there.
+	StorageMoveStageWait     StorageMoveStage = "wait"
+	StorageMoveStageSwitch   StorageMoveStage = "switch"
+	StorageMoveStageTogether StorageMoveStage = "together"
 	// Every repo is with our servers, and what this device kept of them goes, which may take days.
 	StorageMoveStageCleaning StorageMoveStage = "cleaning"
 )
@@ -86,6 +92,11 @@ const (
 	StorageMoveWaitPayment StorageMoveWait = "payment"
 	// Another admin's signature under what this device signed.
 	StorageMoveWaitApproval StorageMoveWait = "approval"
+	// The end of the sessions that run on this device.
+	StorageMoveWaitSession StorageMoveWait = "session"
+	// The person's answer about a device that was removed here and still stands in the network's list
+	// (StorageMoves.AnswerRemovedDevice).
+	StorageMoveWaitRemovedDevice StorageMoveWait = "removed_device"
 )
 
 // Why a move to a Team's storage can't be made from this device now (StorageTeamLook.Blocked).
@@ -118,7 +129,19 @@ var (
 	ErrStorageMoveApproval = errors.New("storage: another admin has to approve the move")
 	// The plan that keeps the files ended while they moved. The repo at hand is finished first.
 	ErrStorageMoveUnpaid = errors.New("storage: the plan that keeps the files isn't paid")
+	// This device changes over once no session runs on it.
+	ErrStorageMoveSession = errors.New("storage: a session still runs on this device")
 )
+
+// A device that was removed on this device still stands in the network's list: the person says whether it goes there too.
+type StorageMoveRemovedDeviceError struct {
+	ClientId Id
+	Name     string
+}
+
+func (self *StorageMoveRemovedDeviceError) Error() string {
+	return "storage: a device that was removed here still stands in the network's list"
+}
 
 // A device that a move is about beside this one: another that holds a storage (Others), or a paired one that the move
 // lets in, with the keys that it had no part in until now (LetIn). The last can't be made a paired device again, so the
@@ -140,8 +163,10 @@ type StorageTeamLook struct {
 	Repos     []*SidecarMigrationRepo
 	ByteCount int64
 	Estimate  time.Duration
-	// What they cost a month out of the network's credit, 0 for nothing or not known. The runner fills it.
-	MonthNanoUsd int64
+	// What the plan keeps without credit, 0 for not known, and what the rest costs a month out of the network's credit, 0
+	// for nothing or not known. The runner fills both.
+	IncludedByteCount int64
+	MonthNanoUsd      int64
 	// The person's other devices that hold a storage of their own, which follows by itself once each is open (owner
 	// decision 1339).
 	Others []StorageTeamDevice
@@ -175,6 +200,8 @@ type StorageTeamMover interface {
 	// This device's part of a move that was agreed to on another device (owner decision 1339): the record that has to run
 	// here, as the log says, running and without a new yes; nil for none. It asks nobody.
 	Next(ctx context.Context) (*SidecarMigration, error)
+	// The person's answer to a *StorageMoveRemovedDeviceError: the device leaves the network, or stays in it.
+	AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool) error
 	// The devices whose storage has still to come, as the log says, this one not among them. It asks nobody.
 	Others(ctx context.Context) ([]StorageTeamDevice, error)
 	// Goes on without the device that did the moving (owner decision 1292), signed by this one.
@@ -187,8 +214,10 @@ var newStorageTeamMover func(sidecar *Sidecar) StorageTeamMover
 
 // What the runner knows of a move beside its record.
 type StorageMoveView struct {
-	WaitsFor    StorageMoveWait
-	NeedNanoUsd int64
+	WaitsFor StorageMoveWait
+	// The device that StorageMoveWaitRemovedDevice is about.
+	WaitsForName string
+	NeedNanoUsd  int64
 	// Its run stands, at a step or at a wait.
 	Active bool
 }
@@ -248,6 +277,8 @@ type storageMoveJob struct {
 	// something that it waits for may have changed
 	wake chan struct{}
 	view StorageMoveView
+	// the device that its last step asks about
+	removedName string
 	// what the last report said, and when
 	reported   StorageMoveReport
 	reportedAt time.Time
@@ -379,7 +410,8 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 			if look.Blocked == "" && 0 < look.ByteCount {
 				// a price that isn't known leaves its line out
 				if served, err := self.readServed(ctx); err == nil {
-					look.MonthNanoUsd = StorageMonthNanoUsd(look.ByteCount, served.MonthNanoUsdPerGb)
+					look.IncludedByteCount = served.IncludedByteCount
+					look.MonthNanoUsd = StorageMonthNanoUsd(look.ByteCount-served.IncludedByteCount, served.MonthNanoUsdPerGb)
 				}
 			}
 			self.stateLock.Lock()
@@ -572,7 +604,7 @@ func (self *StorageMoves) Pause(migrationId Id, origin SidecarActOrigin) (*Sidec
 	if err != nil {
 		return nil, err
 	}
-	if migration.Stage != StorageMoveStageFiles || migration.State != SidecarMigrationRunning {
+	if migration.Stage != StorageMoveStageFiles && migration.Stage != StorageMoveStageWait || migration.State != SidecarMigrationRunning {
 		// the log goes whole or not at all, and before and after the files there is nothing to stop
 		return nil, ErrStorageMigrationState
 	}
@@ -636,6 +668,22 @@ func (self *StorageMoves) UseMetered(migrationId Id, origin SidecarActOrigin) (*
 	self.stateLock.Unlock()
 	self.goOnHeld()
 	return migration, nil
+}
+
+// The person's answer about the device that StorageMoveWaitRemovedDevice names, and the move goes on.
+func (self *StorageMoves) AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool, origin SidecarActOrigin) (*SidecarMigration, error) {
+	engine, err := self.engineFor(origin)
+	if err != nil {
+		return nil, err
+	}
+	if self.mover == nil {
+		return nil, ErrStorageMigrationIncomplete
+	}
+	if err := self.mover.AnswerRemovedDevice(ctx, migrationId, remove); err != nil {
+		return nil, err
+	}
+	self.goOn()
+	return engine.Get(migrationId)
 }
 
 // Goes on without the device that did the moving, which leaves the network (owner decision 1292).
@@ -820,9 +868,10 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 			continue
 		}
 		if after, err := engine.Get(job.migrationId); err == nil && after.State == migration.State && after.Stage == migration.Stage {
-			// not paid yet, something left to clean, or a step that the app's end cut off, which a wake goes on with
+			// not paid yet, something left to clean, the first device not done, or a step that the app's end cut off, which a wake goes on with
 			interval := storageMoveRetryInterval
-			if after.Stage == StorageMoveStagePay || after.Stage == StorageMoveStageCleaning {
+			switch after.Stage {
+			case StorageMoveStagePay, StorageMoveStageCleaning, StorageMoveStageWait:
 				interval = storageMoveSlowInterval
 			}
 			self.await(job, interval)
@@ -846,7 +895,7 @@ func (self *StorageMoves) await(job *storageMoveJob, interval time.Duration) {
 // The next step of the move, or what it waits for. An error ends the move as failed.
 func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration) (wait StorageMoveWait, needNanoUsd int64, err error) {
 	switch migration.Stage {
-	case StorageMoveStageLog, StorageMoveStageCleaning:
+	case StorageMoveStageLog, StorageMoveStageCleaning, StorageMoveStageWait:
 		// the log is small, and the person waits for it on the page: it doesn't wait for another connection. The cleaning
 		// needs none
 		self.show(job, StorageMoveWaitNone, 0)
@@ -923,6 +972,13 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 	stopped := ctx.Err() != nil
 	cancel()
 	<-watched
+	var removed *StorageMoveRemovedDeviceError
+	if errors.As(err, &removed) {
+		self.stateLock.Lock()
+		job.removedName = removed.Name
+		self.stateLock.Unlock()
+		return StorageMoveWaitRemovedDevice, nil
+	}
 	switch {
 	case err == nil, stopped:
 		// the loop reads what stands
@@ -931,6 +987,8 @@ func (self *StorageMoves) runStep(job *storageMoveJob, engine *StorageMigrationE
 		return StorageMoveWaitApproval, nil
 	case errors.Is(err, ErrStorageMoveUnpaid):
 		return StorageMoveWaitPayment, nil
+	case errors.Is(err, ErrStorageMoveSession):
+		return StorageMoveWaitSession, nil
 	case errors.Is(err, syscall.ENOSPC):
 		return StorageMoveWaitRoom, nil
 	}
@@ -969,6 +1027,9 @@ func storageMoveAwayWait(err error) StorageMoveWait {
 func (self *StorageMoves) show(job *storageMoveJob, wait StorageMoveWait, needNanoUsd int64) {
 	view := StorageMoveView{WaitsFor: wait, NeedNanoUsd: needNanoUsd, Active: true}
 	self.stateLock.Lock()
+	if wait == StorageMoveWaitRemovedDevice {
+		view.WaitsForName = job.removedName
+	}
 	changed := job.view != view
 	job.view = view
 	self.stateLock.Unlock()

@@ -852,6 +852,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"status.telemetry":                        methodPlain,
 	"status.versionless":                      methodPlain,
 	"storage.cache":                           methodPlain,
+	"storage.answer_removed_device":           methodConfirm,
 	"storage.cap":                             methodConfirm,
 	"storage.designate":                       methodConfirm,
 	"storage.export":                          methodPlain,
