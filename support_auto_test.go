@@ -375,10 +375,10 @@ func TestSupportAgentReportNamesItsHarness(t *testing.T) {
 		run              *RunFile
 		harness, version string
 	}{
-		{nil, "", ""},
-		{&RunFile{Harness: "codex"}, "codex", ""},
-		{&RunFile{Harness: "codex", HarnessVersion: "0.80.0 (dana's build)"}, "codex", ""},
-		{&RunFile{Harness: "Dana's harness", HarnessVersion: "1.2.3"}, "", ""},
+		{},
+		{run: &RunFile{Harness: "codex"}, harness: "codex"},
+		{run: &RunFile{Harness: "codex", HarnessVersion: "0.80.0 (dana's build)"}, harness: "codex"},
+		{run: &RunFile{Harness: "Dana's harness", HarnessVersion: "1.2.3"}},
 	} {
 		client := world.client.reportClient("2026.11.24-1abc", other.run)
 		if client.Harness != other.harness || client.HarnessVersion != other.version || client.Version != "2026.11.24-1abc" {

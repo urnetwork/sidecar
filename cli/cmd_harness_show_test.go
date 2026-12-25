@@ -27,7 +27,7 @@ type testUrHarnessShowTarget struct {
 	taintErr error
 }
 
-func (self *testUrHarnessShowTarget) harnessShowTaint(ctx context.Context, pid int) error {
+func (self *testUrHarnessShowTarget) harnessShowTaint(ctx context.Context, network string, pid int) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.steps = append(self.steps, "taint "+strconv.Itoa(pid))

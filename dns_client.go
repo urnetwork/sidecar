@@ -149,11 +149,12 @@ type DnsClient struct {
 	stateLock sync.Mutex
 	zone      *DnsZone
 	fetchTime time.Time
-	// a hint above the cached version arrived, or a resync notice: the next Zone fetches
+	// a hint above the cached version arrived, a resync notice, or a write of this client's: the next Zone fetches
 	stale bool
 	// The system publish stops advertising stale names immediately, even before a resync changes the version.
 	mailPolicyChanged chan struct{}
-	// A response crossing a resync or behind a removal notice cannot reactivate a custom policy.
+	// Moves each time the zone turns stale. A response crossing a move was perhaps read before the change behind it, so
+	// it leaves the zone stale, and one crossing a resync or behind a removal notice cannot reactivate a custom policy.
 	mailPolicyGeneration uint64
 	mailPolicyMinVersion uint64
 	// the label table each fetch feeds, and its root
@@ -322,7 +323,9 @@ func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
 		if self.zone == nil || self.zone.Version <= zone.Version {
 			self.zone = zone
 			self.fetchTime = self.clock.Now()
-			self.stale = false
+			// a write or a notice that came while this answer was on its way may be of a change the block had not
+			// read: the next Zone asks again, or a client with no hints would show the old zone until the resync
+			self.stale = generation != self.mailPolicyGeneration
 			self.notifyMailPolicyWithLock()
 			self.version.Set(zone.Version)
 		} else {
