@@ -60,30 +60,11 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	}
 	left.receiver.mount.Dir = checkout
 
-	records, names, err := left.queue.leftBehind([32]byte{3}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := &storageLeftExporter{queue: left.queue, names: names, export: &StorageLeftExport{Dir: t.TempDir()}}
-	if out.root, err = os.OpenRoot(out.export.Dir); err != nil {
-		t.Fatal(err)
-	}
-	defer out.root.Close()
-	if err := out.run(t.Context(), records, nil); err != nil {
-		t.Fatal(err)
-	}
-	index, err := os.ReadFile(filepath.Join(out.export.Dir, "index.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines, bundle := []string{}, ""
-	for _, text := range strings.Split(strings.TrimSpace(string(index)), "\n") {
-		line := &storageLeftIndexLine{}
-		if err := json.Unmarshal([]byte(text), line); err != nil || (line.File == "") == (line.Error == "") {
-			t.Fatalf("an index line is %s, %v", text, err)
-		}
+	export, index := left.export(t)
+	lines, bundle, refs := []string{}, "", []string{}
+	for _, line := range index {
 		if line.File != "" {
-			bundle = filepath.Join(out.export.Dir, filepath.FromSlash(line.File))
+			bundle, refs = filepath.Join(export.Dir, filepath.FromSlash(line.File)), append(refs, line.Ref)
 		}
 		lines = append(lines, strings.TrimSpace(line.Name+" "+line.Path+" "+strings.ReplaceAll(line.Error, checkout, "<checkout>")))
 	}
@@ -96,8 +77,8 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 		"topic gone.bin the bundle has its git-lfs pointer alone: this device does not hold its content",
 		"topic held.bin the bundle has its git-lfs pointer alone: git-lfs keeps its content with the checkout at <checkout>",
 	}
-	if !slices.Equal(lines, want) || out.export.UnwrittenCount != 3 {
-		t.Fatalf("%d are not there, and the index says\n%s\nwant\n%s", out.export.UnwrittenCount, strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	if !slices.Equal(lines, want) || export.UnwrittenCount != 3 {
+		t.Fatalf("%d are not there, and the index says\n%s\nwant\n%s", export.UnwrittenCount, strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 	cloned := filepath.Join(t.TempDir(), "cloned")
 	evsTestGit(t, filepath.Dir(cloned), "clone", "-q", "--mirror", bundle, cloned)
@@ -106,4 +87,79 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	}
 	evsTestGit(t, cloned, "cat-file", "-e", tips[0].String()+":held.bin")
 	evsTestGit(t, cloned, "cat-file", "-e", left.tip.String()+":edit.txt")
+	// the index says where in the bundle each push lies, which a plain clone shows of the branches alone
+	at := []string{}
+	for _, ref := range refs {
+		at = append(at, strings.TrimSpace(evsTestGit(t, cloned, "rev-parse", "--verify", ref)))
+	}
+	slices.Sort(at)
+	pushed := []string{left.tip.String(), tips[0].String(), tips[1].String()}
+	if slices.Sort(pushed); !slices.Equal(at, pushed) {
+		t.Errorf("by the index the bundle's refs %v hold %v, want %v", refs, at, pushed)
+	}
+}
+
+// Writes what stays into a new folder, and answers it with its index.
+func (self *evsTestLeftPush) export(t *testing.T) (*StorageLeftExport, []*storageLeftIndexLine) {
+	t.Helper()
+	records, names, err := self.queue.leftBehind([32]byte{3}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &storageLeftExporter{queue: self.queue, names: names, export: &StorageLeftExport{Dir: t.TempDir()}}
+	if out.root, err = os.OpenRoot(out.export.Dir); err != nil {
+		t.Fatal(err)
+	}
+	defer out.root.Close()
+	if err := out.run(t.Context(), records, nil); err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(filepath.Join(out.export.Dir, "index.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := []*storageLeftIndexLine{}
+	for _, each := range strings.Split(strings.TrimSpace(string(text)), "\n") {
+		line := &storageLeftIndexLine{}
+		if err := json.Unmarshal([]byte(each), line); err != nil || (line.File == "") == (line.Error == "") {
+			t.Fatalf("an index line is %s, %v", each, err)
+		}
+		index = append(index, line)
+	}
+	return out.export, index
+}
+
+// A power failure that takes back both refs of a push that stays, its branch and its pin, takes no commit: the push comes out
+// by its own commit, and the mount has no ref more than before.
+func TestStorageLeftWritesOutAPushWhoseRefsAPowerFailureTookBack(t *testing.T) {
+	own, sync := newEvsTestImporter(t)
+	own.mainKeepsFiles(sync)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	left.leave(t)
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+		t.Fatalf("taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	records, _, err := left.queue.leftBehind([32]byte{3}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bareDir := left.receiver.mount.BareDir
+	for _, ref := range []string{"refs/heads/main", evsGitQueuePin(records[0].QueueId)} {
+		if err := os.WriteFile(filepath.Join(bareDir, filepath.FromSlash(ref)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	export, index := left.export(t)
+	if len(index) != 1 || index[0].Error != "" || export.UnwrittenCount != 0 {
+		t.Fatalf("the index says %+v, and %d are not there", index[0], export.UnwrittenCount)
+	}
+	fetched := filepath.Join(t.TempDir(), "fetched")
+	evsTestGit(t, filepath.Dir(fetched), "init", "-q", "--bare", fetched)
+	evsTestGit(t, fetched, "fetch", "-q", filepath.Join(export.Dir, filepath.FromSlash(index[0].File)), index[0].Ref+":refs/heads/main")
+	if got := strings.TrimSpace(evsTestGit(t, fetched, "rev-parse", "refs/heads/main")); got != left.tip.String() {
+		t.Errorf("main comes out at %s, want %s", got, left.tip)
+	}
+	if refs, err := left.receiver.mount.Git(t.Context(), "for-each-ref", evsLocalDaemonRefPrefix+"/queue/"); err != nil || len(refs) != 0 {
+		t.Errorf("the bundle left %q in the mount, %v", refs, err)
+	}
 }

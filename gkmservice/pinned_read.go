@@ -16,7 +16,12 @@ import (
 
 // Whether the read is a pinned one, and false once it has answered 400 for any other value.
 func (self *GkmRequest) pinnedRead(query url.Values) (bool, bool) {
-	values := query["pinned"]
+	return self.readFlag(query, "pinned")
+}
+
+// Whether the query sets name, whose one value is 1, and false once it has answered 400 for any other value.
+func (self *GkmRequest) readFlag(query url.Values, name string) (bool, bool) {
+	values := query[name]
 	switch {
 	case len(values) == 0:
 		return false, true

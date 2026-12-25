@@ -293,6 +293,8 @@ func urShareGetError(err error) error {
 	switch {
 	case errors.Is(err, sidecar.ErrShareStopped) || errors.Is(err, sidecar.ErrShareMismatch) || errors.Is(err, sidecar.ErrShareRefused):
 		next = "ur share get again resumes it"
+	case errors.Is(err, sidecar.ErrShareOutput):
+		next = "make room for it, and ur share get again resumes it"
 	case errors.Is(err, sidecar.ErrSocketOffline):
 		return urSocketOfflineError(err)
 	case errors.Is(err, sidecar.ErrSocketNoListener):

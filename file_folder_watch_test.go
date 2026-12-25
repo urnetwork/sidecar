@@ -54,6 +54,40 @@ func TestFileFindFolderBoundary(t *testing.T) {
 	}
 }
 
+// The home folder is refused by what it is, since one folder has several paths: in other letters where the file system
+// ignores case, as on most Macs, and through the data volume.
+func TestFileFindFolderHomeByAnotherPath(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(parent, "dana")
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for folder, holds := range map[string]bool{parent: true, home: true, work: false} {
+		info, err := os.Stat(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fileFolderHolds(info, home) != holds {
+			t.Errorf("that %s holds the home folder is not %v", folder, holds)
+		}
+	}
+	other := filepath.Join(parent, "DANA")
+	if _, err := os.Stat(other); err != nil {
+		// this file system tells the two apart, so the other path is no folder
+		return
+	}
+	if _, err := fileFolderPath(other, home); err == nil {
+		t.Error("the home folder is a worktree by its name in capitals")
+	}
+	if _, err := fileFolderPath(filepath.Join(other, "work"), home); err != nil {
+		t.Errorf("a folder in it is refused: %v", err)
+	}
+}
+
 // A post-restart repair keeps an identity only after verifying the
 // current inode and metadata. An old path reused by a new file remains
 // distinct and a second enrollment never sees either path.

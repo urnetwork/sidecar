@@ -6,6 +6,7 @@ package sidecar
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // BOT-14. The strong prompt says what a plan and a final message tell the person; the weak prompt leaves both to the
@@ -81,6 +82,28 @@ func TestHarnessIntentGateNativeWorkPlan(t *testing.T) {
 	for _, test := range cases {
 		if err := harnessCheckWriteWithoutIntent(nil, HarnessToolTierWrite, test.spec, test.tool); err != test.want {
 			t.Errorf("%s: got %v, want %v", test.name, err, test.want)
+		}
+	}
+}
+
+// The Harness reminds a strong agent of its due summary whether or not the prompt has a plan, so the summary it asks for
+// needs none. The other writes still do, and so does a tool of another source under the summary's name.
+func TestAgentSummaryNeedsNoPlan(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	log := harnessCollect(t, world.agent)
+	world.router.script(harnessTextCall("The cache is on branch fix-cache."), harnessTextCall("Nothing else is open."))
+	if err := world.agent.Prompt(t.Context(), "Where is the cache?", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	agent := world.agent.(*harnessAgent)
+	if err := agent.deadlineTool(HarnessToolTierWrite, &HarnessToolSpec{Name: AgentToolSummary, BuiltIn: true}, nil); err != nil {
+		t.Errorf("the summary the Harness asked for was refused: %v", err)
+	}
+	for _, spec := range []*HarnessToolSpec{{Name: "write", BuiltIn: true}, {Name: AgentToolSummary}} {
+		if err := agent.deadlineTool(HarnessToolTierWrite, spec, nil); err != errHarnessFirstPass {
+			t.Errorf("%s, built in %v, before a plan: %v", spec.Name, spec.BuiltIn, err)
 		}
 	}
 }

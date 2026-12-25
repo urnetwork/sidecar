@@ -300,11 +300,11 @@ func TestHarnessJobStaysAtItsCrossing(t *testing.T) {
 	asked, answer, crossed, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	tool := &harnessCrossingTestTool{harnessTestTool: &harnessTestTool{name: "compare", tier: HarnessToolTierWrite}}
 	tool.execute = func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-		leave, err := tool.call.Run().takeCrossing(harnessCallContext(ctx, tool.call))
+		turn, err := tool.call.Run().takeCrossing(harnessCallContext(ctx, tool.call))
 		if err != nil {
 			return nil, err
 		}
-		release := sync.OnceFunc(leave)
+		release := sync.OnceFunc(turn.release)
 		defer release()
 		close(asked)
 		select {
@@ -373,6 +373,100 @@ func TestHarnessJobStaysAtItsCrossing(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("a call past its foreground limit after the crossing did not become a job")
+	}
+}
+
+// A result the agent took itself with job_wait is told once: its notice, queued before the wait or sent after the answer,
+// adds no message and no turn, and the answer is still checked against what the job did.
+func TestHarnessJobWaitTellsAResultOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	defer cancel()
+	specs := map[string]*HarnessToolSpec{"write": harnessToolSpecs["write"], HarnessToolJobWait: harnessToolSpecs[HarnessToolJobWait]}
+	world := newHarnessTestWorld(t, nil, specs, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	release := make(chan struct{})
+	world.router.script(&harnessScriptedCall{events: harnessTextCall("Wrote answer.json (2 bytes)").events, release: release})
+	if err := agent.Prompt(ctx, "Save the answer.", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-world.router.called:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	call := &HarnessPiToolCall{Id: "save", Name: "write", Arguments: json.RawMessage(`{"path":"answer.json","content":"{}","background":true}`)}
+	launch := agent.runCall(ctx, agent.run, call)
+	var job harnessJobView
+	if launch.isError || json.Unmarshal(launch.details, &job) != nil || job.Job == "" {
+		t.Fatalf("expected a job, got %q", launch.text)
+	}
+	agent.jobs.workers.Wait()
+	if steering, _ := agent.queues(); len(steering) != 1 || !strings.HasPrefix(steering[0], "Job result\n") {
+		t.Fatalf("the ended job queued %q", steering)
+	}
+	result, err := harnessAgentToolCall(t, world, agent, HarnessToolJobWait, fmt.Sprintf(`{"ids":[%q],"mode":"all"}`, job.Job))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var waited harnessJobWaitResult
+	if err := json.Unmarshal(result.Details, &waited); err != nil || len(waited.Settled) != 1 || waited.Settled[0].Status != "done" {
+		t.Fatalf("job_wait answered %s: %v", result.Details, err)
+	}
+	close(release)
+	events := log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status, detail string
+	for _, event := range events {
+		if event.Type == HarnessEventAgentEnd {
+			event.Decode("check", &status)
+			event.Decode("checkDetail", &detail)
+		}
+	}
+	if status != "passed" || !strings.Contains(detail, "confirmed answer.json") {
+		t.Fatalf("the answer about the job's file was checked %q, %q", status, detail)
+	}
+	if err := agent.deliverResultMessage(ctx, HarnessRunOrigin(agent.run.Id(), agent.id, false), "Job result\n{}", nil, job.Job); err != nil {
+		t.Fatal(err)
+	}
+	if steering, followUps := agent.queues(); agent.Running() || len(steering)+len(followUps) != 0 {
+		t.Fatalf("a notice after the answer left the agent running %v with %q, %q", agent.Running(), steering, followUps)
+	}
+	if requests := world.router.made(); len(requests) != 1 {
+		t.Fatalf("%d model calls, want 1", len(requests))
+	}
+	if ids := agent.jobs.unanswered(); len(ids) != 0 {
+		t.Fatalf("results no model read: %v", ids)
+	}
+}
+
+// A run that ends before its model saw a result it took keeps the wake, and a job's doings are recorded once however
+// its result reached the conversation.
+func TestHarnessJobHandedOver(t *testing.T) {
+	first, second := &harnessCallResult{text: "first"}, &harnessCallResult{text: "second"}
+	jobs := &harnessJobs{idJobs: map[string]*harnessJob{"a": {id: "a", result: first}, "b": {id: "b", result: second}, "c": {id: "c"}}}
+	jobs.handOver("b")
+	jobs.handOver("c")
+	if !jobs.handed("b") || jobs.handed("a") || jobs.handed("c") || jobs.handed("") || jobs.handed("other") {
+		t.Fatal("only an ended job whose result a tool gave is handed over")
+	}
+	if jobs.readByModel("b") {
+		t.Fatal("a result reads as read before the model answered")
+	}
+	if results := jobs.takeHanded(); len(results) != 1 || results[0] != second {
+		t.Fatalf("results to record: %v", results)
+	}
+	if results := jobs.takeHanded(); len(results) != 0 || jobs.consume("b") != nil {
+		t.Fatal("the same doings would be recorded twice")
+	}
+	if jobs.consume("a") != first || jobs.consume("a") != nil || len(jobs.takeHanded()) != 0 {
+		t.Fatal("a delivered notice records its job's doings once")
+	}
+	jobs.answered()
+	if !jobs.readByModel("a") || !jobs.readByModel("b") || jobs.readByModel("c") || jobs.readByModel("") {
+		t.Fatal("the model's answer reads every result handed over before it, and no other")
 	}
 }
 

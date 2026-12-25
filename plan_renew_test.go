@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -70,6 +71,7 @@ type testPlanTransport struct {
 	held      chan struct{}
 	release   chan struct{}
 	lose      bool
+	down      bool
 }
 
 // See http.RoundTripper.
@@ -87,6 +89,18 @@ func (self *testPlanTransport) RoundTrip(request *http.Request) (*http.Response,
 	}
 	if !renewal {
 		return self.base.RoundTrip(request)
+	}
+	down := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.down
+	}()
+	if down {
+		// as net/http meets a company or an exit that takes no connection
+		unreached := &http.Transport{DialTLSContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
+			return nil, errors.New("test: the connection was refused")
+		}}
+		return unreached.RoundTrip(request)
 	}
 	hold, held, release, lose := func() (bool, chan struct{}, chan struct{}, bool) {
 		self.stateLock.Lock()
@@ -125,6 +139,13 @@ func (self *testPlanTransport) HoldNext() (chan struct{}, chan struct{}) {
 	defer self.stateLock.Unlock()
 	self.hold, self.held, self.release = true, make(chan struct{}, 1), make(chan struct{})
 	return self.held, self.release
+}
+
+// Has the company take no renewal's connection while down holds.
+func (self *testPlanTransport) SetDown(down bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.down = down
 }
 
 // Loses the next renewal's answer after the company applied it.
@@ -360,6 +381,58 @@ func TestPlanLostAnswerAsksToSignIn(t *testing.T) {
 	}
 	if renewals := fixture.transport.Renewals(); renewals != 1 {
 		t.Fatalf("the token was presented %d times", renewals)
+	}
+}
+
+// A renewal while the company, or the exit to it, takes no connection ends no login: its token never left the device, and
+// the next call presents it, once.
+func TestPlanUnreachedCompanyKeepsTheLogin(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	ctx := t.Context()
+	fixture.transport.SetDown(true)
+	for range 2 {
+		if result := testPlanToken(ctx, desktop); testPlanRefusalCode(result.err) != sidecar.PlanCodeUnreachable {
+			t.Fatalf("a renewal with the company down: %v", result.err)
+		}
+		if connection := fixture.world.Connection(entry.RepoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+			t.Fatalf("the login: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
+		}
+	}
+	fixture.transport.SetDown(false)
+	if result := testPlanToken(ctx, desktop); result.err != nil || !result.fresh || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the company answers again: %v, %d renewals", result.err, fixture.transport.Renewals())
+	}
+}
+
+// A person who stops a run while its call renews their plan is not signed out: the call ends at once, the renewal goes on
+// to its answer's write, and the next call takes the token it brought.
+func TestPlanRenewalOutlivesItsCall(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	desktop := fixture.device(nil)
+	entry := fixture.signIn(desktop, testPlanHostIdA)
+	fixture.world.Advance(6 * time.Hour)
+	held, release := fixture.transport.HoldNext()
+	ctx, stopRun := context.WithCancel(t.Context())
+	defer stopRun()
+	stopped := make(chan testPlanAccess, 1)
+	go func() { stopped <- testPlanToken(ctx, desktop) }()
+	<-held
+	stopRun()
+	if result := <-stopped; !errors.Is(result.err, context.Canceled) {
+		t.Fatalf("the stopped run's call: %v", result.err)
+	}
+	next := make(chan testPlanAccess, 1)
+	go func() { next <- testPlanToken(t.Context(), desktop) }()
+	close(release)
+	if result := <-next; result.err != nil || result.fresh || len(result.token) == 0 {
+		t.Fatalf("the next call: %v, fresh %v", result.err, result.fresh)
+	}
+	connection := fixture.world.Connection(entry.RepoId)
+	if connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil || connection.Tokens[0].Generation != 2 || fixture.transport.Renewals() != 1 {
+		t.Fatalf("the login: %s %s generation %d, %d renewals", connection.State, connection.Reason, connection.Tokens[0].Generation, fixture.transport.Renewals())
 	}
 }
 

@@ -17,7 +17,8 @@ const (
 	evsQueueLeftVersion = 1
 )
 
-// The changes of the store with GenesisSha256 that go onto the island of the device it left.
+// The changes of the store with GenesisSha256, the last that left the device, that go onto its island, with those of a store
+// that left it before and are still on their way.
 type evsQueueLeft struct {
 	Version       int                 `json:"version"`
 	GenesisSha256 [sha256.Size]byte   `json:"genesis_sha256"`
@@ -37,12 +38,27 @@ type evsQueueLeftRepo struct {
 	Made  bool `json:"made,omitempty"`
 	// its git pushes came over, or never will
 	GitDone bool `json:"git_done,omitempty"`
+	// the store its changes were made for, where that left the device before the note's own did; nil for the note's own
+	GenesisSha256 *[sha256.Size]byte `json:"genesis_sha256,omitempty"`
+}
+
+// The Genesis hash of the store repo's changes were made for.
+func (self *evsQueueLeft) genesisOf(repo *evsQueueLeftRepo) [sha256.Size]byte {
+	if repo.GenesisSha256 != nil {
+		return *repo.GenesisSha256
+	}
+	return self.GenesisSha256
+}
+
+// Whether record is a change of repo, a repo of the note, that goes along.
+func (self *evsQueueLeft) holds(repo *evsQueueLeftRepo, record *evsQueueRecord) bool {
+	return repo.RepoId == record.RepoId && evsQueueGoesAlong(record, self.genesisOf(repo))
 }
 
 // Whether record is on its way onto the island, by the note; nil notes nothing.
 func (self *evsQueueLeft) carries(record *evsQueueRecord) bool {
-	return self != nil && evsQueueGoesAlong(record, self.GenesisSha256) && slices.ContainsFunc(self.Repos, func(repo *evsQueueLeftRepo) bool {
-		return repo.RepoId == record.RepoId && !(repo.GitDone && record.Kind == EvsQueueKindGit)
+	return self != nil && slices.ContainsFunc(self.Repos, func(repo *evsQueueLeftRepo) bool {
+		return self.holds(repo, record) && !(repo.GitDone && record.Kind == EvsQueueKindGit)
 	})
 }
 

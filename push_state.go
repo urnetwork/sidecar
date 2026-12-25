@@ -1051,6 +1051,7 @@ func (self *pushFeed) run() {
 		// read before the refetch, so an ask made while it runs is the next one
 		asks, notify := self.asks.Get()
 		askedAt := self.clock.Now()
+		_, moved := self.unhinted.Get()
 		if err := self.refetchVersions(); err != nil {
 			if self.ctx.Err() != nil {
 				return
@@ -1065,8 +1066,8 @@ func (self *pushFeed) run() {
 				self.log.Infof("[push]versions refetch = %s\n", err)
 			}
 			retry := self.clock.After(retryInterval)
-			// a reconnect asked since the refetch began ends the wait; any other ask is kept for its end
-			_, moved := self.unhinted.Get()
+			// a reconnect asked, or a person turned here, since the refetch began ends the wait; any other ask is kept
+			// for its end
 			for waiting := true; waiting; {
 				select {
 				case <-self.ctx.Done():
