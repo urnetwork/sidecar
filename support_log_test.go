@@ -493,14 +493,20 @@ func TestSupportLogReadsUpToATornRecordAndSaysSo(t *testing.T) {
 	}
 }
 
-// A segment's file on a disk that has room for a part of the next write, and that may not cut it off again.
+// A segment's file on a disk that has room for a part of the next write alone, and that may not cut it off again.
 type testSupportLogFullDisk struct {
 	supportLogFile
 	roomByteCount int
 	truncates     bool
+	refused       bool
 }
 
 func (self *testSupportLogFullDisk) Write(data []byte) (int, error) {
+	if self.refused {
+		// someone made room
+		return self.supportLogFile.Write(data)
+	}
+	self.refused = true
 	count, err := self.supportLogFile.Write(data[:min(self.roomByteCount, len(data))])
 	return count, errors.Join(err, syscall.ENOSPC)
 }
