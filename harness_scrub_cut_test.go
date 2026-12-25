@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -256,5 +257,35 @@ func TestHumanUncutKeepsNoHalfValue(t *testing.T) {
 	stream := []byte("out " + testScrubCutHidden + " " + strings.Repeat("z", held-10) + " " + testScrubCutHidden[:9])
 	if shown := string(values.uncut(values.mask(stream))); testRgPartOf(shown, testScrubCutHidden) != "" || !strings.HasPrefix(shown, "out ") {
 		t.Fatalf("the stream shows %q", shown)
+	}
+}
+
+// mail_read's window of a message ends inside the marker of a value that stands across its end, never in the value.
+func TestHarnessMailWindowHidesAValueAcrossItsEnd(t *testing.T) {
+	const cut = 400
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testMailIngestMessage("Long", testScrubCutText(cut-8)))
+	agent := newTestScrubCutAgent(t, rgWalkWorkspaceFixture(t, map[string]string{"a.txt": "a\n"}), DefaultHarnessSettings())
+	run := newTestHarnessMailRun()
+	id := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(t.Context(), run.env, []byte(`{}`)))).Messages[0].Id
+	call := NewHarnessCall(&HarnessCallArgs{Profile: HarnessProfileLocal, ToolCallId: "read-test", ToolName: "mail_read", Workspace: agent.workspace})
+	call.run = agent.run
+	read := testHarnessMailRead(t, mustHarnessMail(t)(mail.tools.Read(harnessCallContext(t.Context(), call), run.env,
+		fmt.Appendf(nil, `{"id":%q,"max_chars":%d}`, id, cut))))
+	if part := testRgPartOf(read.Text, testScrubCutHidden); part != "" || !strings.HasSuffix(read.Text, " [REDACT") {
+		t.Fatalf("the window ends %q and shows %q of the value", read.Text[max(0, len(read.Text)-20):], part)
+	}
+}
+
+// What a measured agent said and ran, of which the writer of the next draft reads a part, holds no hidden value.
+func TestProgramTemplateEvalTrajectoryHidesAValue(t *testing.T) {
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("The key is "+testScrubCutHidden+" here."))
+	testScrubCutHide(t, world.harness)
+	attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "Run make.\n", "Handle the error\n\nIt is dropped.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if part := testRgPartOf(attempt.trajectory, testScrubCutHidden); part != "" || !strings.Contains(attempt.trajectory, "[REDACTED") {
+		t.Fatalf("the trajectory shows %q of the value: %q", part, attempt.trajectory)
 	}
 }
