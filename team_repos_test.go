@@ -429,7 +429,15 @@ func TestTeamReposThroughAChangeOfTier(t *testing.T) {
 		restarted.requirePass(t, "the record deleted, on "+tier, tier, 0, testTeamRepoKinds, testTeamRepoKinds)
 		other.tier = tier
 		other.clock.Advance(time.Hour)
-		other.requirePass(t, "another's, the record deleted, on "+tier, tier, 0, nil, nil)
+		// the directory the owner's device filed is that device's to finish for a minute from this one's first sight of it
+		wait := time.Minute
+		if tier == quotaTierTeam {
+			wait = 0
+		}
+		other.requirePass(t, "another's, the record deleted, on "+tier, tier, wait, nil, nil)
+	}
+	if other.looked != 1 {
+		t.Errorf("another's asked evs %d times whether the directory stands", other.looked)
 	}
 	team.everyReaderAgrees()
 }
