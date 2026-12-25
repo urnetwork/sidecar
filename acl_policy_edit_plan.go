@@ -218,7 +218,7 @@ func (self *Sidecar) SaveAclPolicyEdits(ctx context.Context, editing *AclPolicyE
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+	return self.aclSaveAsked(ctx, HarnessSaveAccessRules, func() (*ConfigWriter, *AclSavePlan, error) {
 		writer, save, plan, err := self.aclPolicyEditPlan(ctx, editing, false)
 		if err != nil {
 			return nil, nil, err

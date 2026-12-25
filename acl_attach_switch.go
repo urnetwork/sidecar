@@ -207,7 +207,7 @@ func (self *Sidecar) SaveAclAttach(ctx context.Context, on bool, digest [sha256.
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+	return self.aclSaveAsked(ctx, HarnessSaveAccessRules, func() (*ConfigWriter, *AclSavePlan, error) {
 		writer, change, err := self.aclAttachPlan(ctx, on, false)
 		if err != nil {
 			return nil, nil, err

@@ -957,7 +957,7 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+	return self.aclSaveAsked(ctx, HarnessSaveAccessRules, func() (*ConfigWriter, *AclSavePlan, error) {
 		writer, plan, err := self.aclPlanAtRef(ctx, source, subjects, false)
 		if err != nil {
 			return nil, nil, err
@@ -971,13 +971,14 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 
 // Saves what plan answers, which refuses one that isn't what the person confirmed. In a browser the person's presence
 // key confirms the plan and its document over the exact head it takes the place of, right before the save (owner decision 1165),
-// since whoever runs the page could change the rules otherwise. An app's own confirmation stands before the save.
-func (self *Sidecar) aclSaveAsked(ctx context.Context, plan func() (*ConfigWriter, *AclSavePlan, error)) (*bridge.AuthPin, error) {
+// since whoever runs the page could change the rules otherwise; save is what the page says beside that prompt. An app's
+// own confirmation stands before the save.
+func (self *Sidecar) aclSaveAsked(ctx context.Context, save HarnessSave, plan func() (*ConfigWriter, *AclSavePlan, error)) (*bridge.AuthPin, error) {
 	writer, planned, err := plan()
 	if err != nil {
 		return nil, err
 	}
-	asked, err := self.confirmAclSave(ctx, planned)
+	asked, err := self.confirmAclSave(ctx, save, planned)
 	if err != nil {
 		return nil, err
 	}
@@ -995,7 +996,7 @@ func (self *Sidecar) aclSaveAsked(ctx context.Context, plan func() (*ConfigWrite
 }
 
 // Asks for the person's presence key where a browser runs this, and answers whether it was asked.
-func (self *Sidecar) confirmAclSave(ctx context.Context, plan *AclSavePlan) (asked bool, err error) {
+func (self *Sidecar) confirmAclSave(ctx context.Context, save HarnessSave, plan *AclSavePlan) (asked bool, err error) {
 	if plan == nil || plan.ref == nil {
 		return false, ErrAclSaveUnconfirmed
 	}
@@ -1003,15 +1004,15 @@ func (self *Sidecar) confirmAclSave(ctx context.Context, plan *AclSavePlan) (ask
 	if err != nil {
 		return false, err
 	}
-	return self.confirmAclDocument(ctx, document, plan.ref, plan.Digest)
+	return self.confirmAclDocument(ctx, save, document, plan.ref, plan.Digest)
 }
 
 // Asks whether document takes its place at tip, by the presence key: ErrSidecarActPresence for every answer but the
 // person's yes. digest is the plan's, which says whom each name of the document stands for.
-func (self *Sidecar) confirmAclDocument(ctx context.Context, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte) (asked bool, err error) {
+func (self *Sidecar) confirmAclDocument(ctx context.Context, save HarnessSave, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte) (asked bool, err error) {
 	content := binary.BigEndian.AppendUint64(nil, tip.Version)
 	content = append(append(content, tip.Chain[:]...), digest[:]...)
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveAccessRule, content: append(content, document...)})
+	gate, err := self.openHarnessSave(&harnessSaving{save: save, content: append(content, document...)})
 	if err != nil || !gate.waits(nil) {
 		return false, err
 	}

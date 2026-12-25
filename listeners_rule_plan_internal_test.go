@@ -166,7 +166,7 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
 	document, base := []byte(`{"grants":[]}`), &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{1}}
 	confirm := func(document []byte, base *ConfigHeadTip, digest byte) error {
-		asked, err := world.core.confirmAclDocument(t.Context(), document, base, [sha256.Size]byte{digest})
+		asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{digest})
 		if !asked {
 			t.Error("nobody was asked")
 		}
@@ -195,7 +195,7 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 		t.Errorf("a browser without the key: %v", err)
 	}
 	world.core.SetHarnessSavePresence(nil)
-	if asked, err := world.core.confirmAclDocument(t.Context(), document, base, [sha256.Size]byte{2}); asked || err != nil {
+	if asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{2}); asked || err != nil {
 		t.Errorf("in an app: asked %t, %v", asked, err)
 	}
 }
@@ -211,7 +211,7 @@ func TestAclSaveIsThePlanThatWasAsked(t *testing.T) {
 	for name, second := range map[string]byte{"the same plan": 1, "another plan": 2} {
 		saver.asked = nil
 		digests := []byte{1, second}
-		_, err := world.core.aclSaveAsked(t.Context(), func() (*ConfigWriter, *AclSavePlan, error) {
+		_, err := world.core.aclSaveAsked(t.Context(), HarnessSaveAccessRule, func() (*ConfigWriter, *AclSavePlan, error) {
 			// the save itself refuses it for its tests, which nobody ran
 			plan := &AclSavePlan{Head: head, ref: &ConfigHeadTip{Version: 7}, Digest: [sha256.Size]byte{digests[0]}}
 			digests = digests[1:]
