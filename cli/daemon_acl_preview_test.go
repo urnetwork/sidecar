@@ -36,6 +36,7 @@ func TestDaemonOwnerConfirmsPolicyAndRetriesPreparedCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, ctx, net, engines, running)
 	quota := net.Fakes().Quota
 	setRuleLimit := func(rules int64) {
 		quota.SetLimits(connect.Id(running.Identity().NetworkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{"acl_rules": rules}})

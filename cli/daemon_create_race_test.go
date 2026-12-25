@@ -14,6 +14,7 @@ package cli
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -156,7 +157,8 @@ func TestDaemonCreateRepoRacedByItsOwnSyncOfTheNewRepoIsTaken(t *testing.T) {
 	if _, err := running.ConfigFollower().WaitStanding(standCtx); err != nil {
 		t.Fatalf("the follower: %v (%+v)", err, running.ConfigFollower().Status())
 	}
-	configRepoHex := sidecar.EvsKeyId(result.ConfigRepoId)
+	// what the owner's device makes by itself is placed before, so the one creation from here on is the test's
+	madeHexes := []string{sidecar.EvsKeyId(result.ConfigRepoId), sidecar.EvsKeyId(awaitTestUrOwnVault(t, ctx, net, engines, running))}
 	site := enginenet.EvsPlacePutBeforeBarrier
 	if err := net.Barriers().Arm(site, "", 0); err != nil {
 		t.Fatal(err)
@@ -170,7 +172,7 @@ func TestDaemonCreateRepoRacedByItsOwnSyncOfTheNewRepoIsTaken(t *testing.T) {
 		repoId, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{Sidecar: running, Gkm: gkm, Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 		creates <- created{repoId: repoId, err: err}
 	}()
-	testUrAwaitNotFound(t, ctx, notFound, func(repoHex string) bool { return repoHex != configRepoHex })
+	testUrAwaitNotFound(t, ctx, notFound, func(repoHex string) bool { return !slices.Contains(madeHexes, repoHex) })
 	if err := net.Barriers().AwaitHeld(ctx, site, ""); err != nil {
 		t.Fatal(err)
 	}

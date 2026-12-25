@@ -362,6 +362,38 @@ func (self *testUrFollowWorld) awaitVault(engines *enginenet.Engines, devices ..
 	return vaultId
 }
 
+// The vault that the daemon's one device of a network makes for its owner by itself once it stands, finished, with evs
+// and gkm at the end of the network's log. A test whose clock stands still waits for it here: filed later, it moves the
+// log under whatever the test does, and nothing tells the services.
+func awaitTestUrOwnVault(t *testing.T, ctx context.Context, net *sidecartest.Net, engines *enginenet.Engines, running *sidecar.Sidecar) sidecar.Id {
+	t.Helper()
+	ownerId, err := sidecar.IdFromBytes(running.ConfigFollower().VerifiedState().Genesis().GetOwnerMemberId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := &testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: engines, networkId: running.Identity().NetworkId, memberId: ownerId, pace: 5,
+		limit: 15 * time.Minute}
+	vaultId := owner.awaitVault(running)
+	evs, err := urDaemonEvsClient(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// its maker is its admin from the first statement on, before evs takes a write of it
+	owner.during("the vault takes writes", func() error {
+		return owner.again(func() (bool, error) {
+			active, err := evs.Repo(vaultId).Activated(ctx)
+			if err == nil && !active {
+				err = errors.New("it is not finished")
+			}
+			return true, err
+		})
+	})
+	if err := engines.Sync(ctx, owner.networkId); err != nil {
+		t.Fatal(err)
+	}
+	return vaultId
+}
+
 // Has holder give other the vault's key, as gkm's hint of other's ask has it do.
 func (self *testUrFollowWorld) handKey(holder *sidecar.Sidecar, other *sidecar.Sidecar, vaultId sidecar.Id) error {
 	for _, running := range []*sidecar.Sidecar{holder, other} {
