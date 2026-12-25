@@ -95,7 +95,8 @@ func urAclShowLines(access *sidecar.TeamAccess) []string {
 	for _, kind := range []struct {
 		kind    string
 		heading string
-	}{{kind: sidecar.TeamAccessRoleBuiltIn, heading: "Roles:"}, {kind: sidecar.TeamAccessRoleGroup, heading: "Groups:"}, {kind: sidecar.TeamAccessRoleTag, heading: "Tags:"}} {
+	}{{kind: sidecar.TeamAccessRoleBuiltIn, heading: "Roles:"}, {kind: sidecar.TeamAccessRoleOwn, heading: "Roles of your own:"},
+		{kind: sidecar.TeamAccessRoleGroup, heading: "Groups:"}, {kind: sidecar.TeamAccessRoleTag, heading: "Tags:"}} {
 		heading := kind.heading
 		for _, role := range access.Roles {
 			if role == nil || role.Kind != kind.kind {
@@ -109,8 +110,18 @@ func urAclShowLines(access *sidecar.TeamAccess) []string {
 			if kind.kind != sidecar.TeamAccessRoleTag {
 				held = urAclPeopleText(role.People)
 			}
-			if kind.kind == sidecar.TeamAccessRoleBuiltIn {
+			switch kind.kind {
+			case sidecar.TeamAccessRoleBuiltIn:
 				name = urTeamRoleText(role.Name)
+			case sidecar.TeamAccessRoleOwn:
+				name = urAclRoleText(role)
+				held += ", " + urAclCountText(len(role.DeviceIds), "device")
+				if role.Range != "" {
+					held += ", addresses " + role.Range
+				}
+				if rights := urAclRightsOf(access, role); rights != nil && len(rights.Rights) != 0 {
+					held += ", rights: " + strings.Join(rights.Rights, ", ")
+				}
 			}
 			if len(role.Owners) != 0 {
 				held += ", given by " + strings.Join(role.Owners, ", ")
@@ -120,6 +131,10 @@ func urAclShowLines(access *sidecar.TeamAccess) []string {
 			}
 			say("  %s: %s", name, held)
 		}
+	}
+	if access.OneOwner {
+		say("This team has one Owner. If they lose every device and have no recovery key, nobody can name another.")
+		say("To name a second: ur admin members role <member> owner")
 	}
 	if len(access.Tests) != 0 {
 		say("The policy file has %s: ur acl test <file>", urAclCountText(len(access.Tests), "test"))

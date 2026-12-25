@@ -447,7 +447,7 @@ Left to peer review (engineering detail): Q-CORE-4, Q-KEYS-11, Q-BRIDGE-2, Q-SDK
 
 127. **Q-TEAM-11 (b) — a recovery key counts as one signature toward k for authority statements.**
     - This covers AdminSet changes and other authority-key changes.
-    - Any recovery-signed authority statement waits a 72 h window, during which any admin device may veto.
+    - Any recovery-signed authority statement waits a 72 h window, during which any admin device may veto. Since 2026-12-25 1343 decides who may stop an Owner’s.
     - A personal network (k = 1) recovers alone. A team with k > 1 still needs the other signers (owner decision 110 holds).
 128. **Q-KEYS-14 (a) — in the config repo's MLS group, the leaf that signed an admission or revocation may commit the MLS change it requires, even if that leaf is not a config writer.**
     - Devices admitted through a recovery key self-join by external commit.
@@ -7883,8 +7883,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: To a server that can't take mail in pieces (DATA mode), a phone or a browser sends a body of at most about 100 KB. Above that it says: “This mail is too large to send from this phone to <domain>, whose server can't take mail in pieces. Send it from a computer, or make it smaller.”
     - The parameters are k = 8 and tau = 16. The pseudorandom generator is AES-CTR in native code. In a browser it is AES through WebCrypto if a measurement there shows that this isn't slower than ChaCha12, and ChaCha12 otherwise.
     - The review runs alongside. Its first question is the bound on the hash at our lengths.
-    - Open: a computer's own limit in DATA mode, which is set once the new proof is measured there.
-    - Not built yet (2026-12-24).
+    - As built (2026-12-25) a computer has the same limit, about 100 KB with headers and attachments. So the app doesn't say to send it from a computer: it shows the mail's size and the limit. Not all of its tests have run yet.
 
 1216. **How far ahead are the compute policy's daily tickets signed, and by whom?**
     - Statement: asked who signs the daily note that says the list of AI and cloud providers is still current, and told that signing every 90 days, as said before, isn't enough, the owner chose “I sign every month” (2026-12-24).
@@ -8472,7 +8471,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1321. **Where is a mail to an outside address proved?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
-    - Answer: In every app that sends it, on phones and desktops, and in ur.io’s page program. The release waits for that, as 1197 asks. Being built (2026-12-25).
+    - Answer: In every app that sends it, on phones and desktops, and in ur.io’s page program. The release waits for that, as 1197 asks. Written and joined; its tests in the apps have not run yet (2026-12-25).
 
 1322. **Who can buy a Team in the first release?**
     - Statement: asked whether somebody whose storage is on their own devices is refused a Team for now, since moving it to our servers wasn’t built, the owner chose “Build the move now” (2026-12-25).
@@ -8564,3 +8563,35 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: asked whether a paid Team should get some storage without buying credit, the owner answered “I think pro should get some baseline storage also, so the team gets the pro limit per seat. 10g for pro sounds ok” (2026-12-25).
     - Answer: Yes. Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat. Above that it is paid from credit, as before.
     - It changes CO-129’s “No included GB” (Q-TIER-21) for Pro and Team. Being built (2026-12-25).
+
+1342. **What happens when somebody has paid for a Team and the move of their storage fails?**
+    - Statement: asked whether to promise the whole amount back where the move to our servers fails, or isn’t finished 14 days after the payment, the owner answered “No promise, support decides” (2026-12-25).
+    - Answer: No refund is promised in any text. The page names Support, and each case is decided there. Nothing is built for it.
+
+1343. **Who may stop an Owner’s recovery by the recovery code?**
+    - Statement: asked who may stop an Owner of a Team from getting back in with their recovery code, within its 72 hours, the owner answered “Only Owners or own device (Recommended)” (2026-12-25).
+    - Answer: Another Owner, or a device of the person whose code it is. Admins are told about it and can’t stop it. For everybody else 127 and 149 stand.
+    - Its price, accepted with it: where the only Owner has lost every device, nobody can stop a thief who has the code.
+    - Not in the code yet (2026-12-25).
+
+1344. **What does a page say when the program behind the app is too old for an act?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: That it needs a newer version, in every app. It doesn’t say “Coming soon”.
+
+1345. **How long does an iPhone go on sending a mail after the person has left the app?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: A mail to an outside address that the person has already sent goes on for as long as iOS allows, at most 170 seconds, on iPhone and iPad. Everything else stays paused, as 1097 has it.
+
+1346. **Which network’s run does a call to the daemon mark where a computer has two networks?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: The run of the network it works for, in every method of the daemon that marks a run, as `files.find` does. It is in the first release. Being built (2026-12-25).
+
+1347. **How does a second device’s storage come into the Team?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1339, and it holds the release.
+    - Answer: The Team’s settings count. The second device’s own rules, tags and groups don’t come over; they stay readable in a file. Agents that only it had let in are listed and connected again. Where two have the same name both stay, the second as “notes (Laptop)”. What was deleted on that device in the last 7 days can’t be restored after the change-over, and the page says so.
+    - Planned; no code yet (2026-12-25).
+
+1348. **Does the page “Move storage” send anything before the person’s tap?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: No. The device checks its log itself first. Our server checks it after the tap.

@@ -699,11 +699,12 @@ func TestMemberWhosePhoneAnAdminLetInSignsInAgainWithTheirCode(t *testing.T) {
 	world.awaitChat(again, run.RunId, "the delivery comes on Tuesday")
 }
 
-// A device that has no key of the vault yet never says that nothing is set when its person asks for their settings; once
-// it has the key it shows them.
+// A device that has no key of the vault yet says that it waits for one when its person asks for their settings, and not
+// that nothing is set; once it has the key it shows them.
 func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
 	world, first := newTestMemberVaultWorld(t)
-	vault := first.MemberReplica().Evs().Repo(world.awaitVault(first))
+	vaultId := world.awaitVault(first)
+	vault := first.MemberReplica().Evs().Repo(vaultId)
 	const model = "chutes-qwen3.8-27b-tee-medium"
 	world.await("the settings in the vault", func() (bool, string) {
 		_, err := vault.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{
@@ -713,15 +714,31 @@ func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
 	})
 	words := world.setCode(first)
 
-	phone := world.admit("phone", first, 0)
-	world.instances["first"].Close()
-	delete(world.instances, "first")
-	if _, err := phone.OpenMemberReplica(world.ctx); err != nil {
+	// the phone gets the key of the network's config from the first device, and the vault's never reaches it
+	keys, err := urDaemonGkmClient(first)
+	if err != nil {
 		t.Fatal(err)
 	}
+	var key *sidecar.EvsRepoKey
+	world.during("the vault's key", func() error {
+		var err error
+		if key, err = keys.CurrentRepoKey(world.ctx, vaultId); err == nil && key == nil {
+			err = errors.New("the first device has none")
+		}
+		return err
+	})
+	if _, err := world.net.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: "gkm/" + sidecar.EvsKeyId(key.GroupId()) + "/wrap/",
+		Result: sidecartest.FailBeforeApply, Repeat: -1}); err != nil {
+		t.Fatal(err)
+	}
+	phone := world.join("phone", first, 0)
+	world.instances["first"].Close()
+	delete(world.instances, "first")
+	world.net.Faults().Clear()
 	world.during("the settings without the key", func() error {
-		if settings, err := phone.InferModelsSettings(world.ctx); err == nil {
-			return fmt.Errorf("read as %+v", settings)
+		settings, err := phone.InferModelsSettings(world.ctx)
+		if sidecar.RecordVaultWaitingReason(err) == "" {
+			return fmt.Errorf("read as %+v, %v", settings, err)
 		}
 		return nil
 	})
