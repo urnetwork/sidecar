@@ -422,6 +422,76 @@ func TestAKeyServerThatIsAwayIsAskedOnceInAPass(t *testing.T) {
 	}
 }
 
+// The keys of every repo of stores, owed until they are vouched for.
+type testMovedKeysOwed struct {
+	GkmClient
+	stores *testMovedAgainStores
+
+	stateLock  sync.Mutex
+	askCount   int
+	vouchedIds []Id
+	// how many repos stores had signed for as each was vouched for
+	signedCounts []int
+}
+
+func (self *testMovedKeysOwed) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (voucherId Id, owed bool, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.askCount += 1
+	return Id{}, !slices.Contains(self.vouchedIds, repoId), nil
+}
+
+func (self *testMovedKeysOwed) VouchMovedForm(ctx context.Context, repoId Id) error {
+	signedCount := func() int {
+		self.stores.stateLock.Lock()
+		defer self.stores.stateLock.Unlock()
+		return len(self.stores.signedIds)
+	}()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vouchedIds, self.signedCounts = append(self.vouchedIds, repoId), append(self.signedCounts, signedCount)
+	return nil
+}
+
+// No base waits for the keys a merge carried in. The signing right after a lost device's revocation, which its bridge
+// block waits for, asks about none of them and leaves them to the keeper, whose pass signs for every history before it
+// vouches for the first keys.
+func TestMovedKeysAreVouchedForAfterEveryHistory(t *testing.T) {
+	const repoCount = 3
+	net := newTestConfigNet(t)
+	_, phone := net.consentedMember("the member who moved them in")
+	stores := net.movedReposOfPhone(phone, repoCount)
+	net.revokeLost(net.owner, phone.sidecarId)
+	state := net.log.State()
+	now := time.UnixMilli(state.TimeMs())
+	for _, atOnce := range []bool{true, false} {
+		for repoId := range stores.signerIds {
+			stores.signerIds[repoId] = phone.sidecarId
+		}
+		stores.take()
+		keys := &testMovedKeysOwed{stores: stores}
+		client := stores.client(net.owner.sidecarId)
+		client.args = &EvsClientArgs{Gkm: keys}
+		if atOnce {
+			if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, now, true); err != nil {
+				t.Fatalf("right after the revocation: %v", err)
+			}
+			if _, signedIds := stores.take(); len(signedIds) != repoCount || keys.askCount != 0 || len(keys.vouchedIds) != 0 {
+				t.Errorf("right after the revocation %d repos are signed for, the keys asked about %d times and vouched for in %d",
+					len(signedIds), keys.askCount, len(keys.vouchedIds))
+			}
+		}
+		// the owner alone may sign, so each is its turn at once
+		wait, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, now, false)
+		if err != nil || wait != 0 || len(keys.vouchedIds) != repoCount {
+			t.Errorf("the keeper, after a signing at once %v: vouched for the keys of %d repos, waits %s: %v", atOnce, len(keys.vouchedIds), wait, err)
+		}
+		if _, signedIds := stores.take(); !atOnce && (len(signedIds) != repoCount || !slices.Equal(keys.signedCounts, []int{repoCount, repoCount, repoCount})) {
+			t.Errorf("the keeper signs for %d repos, and vouched for keys once %v were signed for", len(signedIds), keys.signedCounts)
+		}
+	}
+}
+
 // A pass that failed goes again later each time, but no later than this device's turn in another repo, and at once for a
 // device that ended since.
 func TestAFailedPassKeepsNoOtherRepoWaiting(t *testing.T) {

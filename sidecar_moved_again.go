@@ -14,7 +14,8 @@
 //	         MovedAgainTurnWait apart, and again after a failure until it stands, which delays no turn in another repo
 //	         and no device that ends meanwhile
 //	keys     who vouches for the keys a merge carried in is asked beside that, and they are vouched for in turns of their
-//	         own (gkm_moved_vouch.go), whatever became of the history. No base waits for them
+//	         own (gkm_moved_vouch.go), whatever became of the history. No base waits for them: a pass signs for every
+//	         history first, and the lost row's signing, which a bridge block waits for, leaves them to the keeper
 //	base     a config writer asks before each base (movedAgainBeforeBase). One that would pass an end whose EvsMoved is
 //	         owed is held: up to MovedAgainHold where the writer's own loop makes it, up to MovedAgainSaveHold where a
 //	         person's change or a removal waits for it. A repo this device does not read holds the loop's alone. A base
@@ -102,9 +103,9 @@ func (self *EvsClient) lookMovedTogether(ctx context.Context, state *ConfigState
 	})
 }
 
-// The looks a pass of ownId makes, with the keys': none is begun after one that failed, and no more keys are asked about
-// after a key server that did not answer.
-func (self *EvsClient) lookMovedPass(ctx context.Context, state *ConfigState, ownId Id, asks []*evsMovedAsk) {
+// The looks a pass of ownId makes, those of the keys too where withKeys: none is begun after one that failed, and no more
+// keys are asked about after a key server that did not answer.
+func (self *EvsClient) lookMovedPass(ctx context.Context, state *ConfigState, ownId Id, asks []*evsMovedAsk, withKeys bool) {
 	var keysAway atomic.Bool
 	evsMovedEach(len(asks), self.settings.MovedAgainParallelCount, func(i int) bool {
 		ask := asks[i]
@@ -114,7 +115,7 @@ func (self *EvsClient) lookMovedPass(ctx context.Context, state *ConfigState, ow
 			return false
 		}
 		// asked now, since the look says whether a merge made the repo
-		if ask.keysAsked = self.movedAgain.keysDue(state, ask.repoId, ownId); !ask.keysAsked {
+		if ask.keysAsked = withKeys && self.movedAgain.keysDue(state, ask.repoId, ownId); !ask.keysAsked {
 			return true
 		}
 		if keysAway.Load() {
@@ -197,8 +198,9 @@ func (self *EvsClient) vouchMovedKeys(ctx context.Context, repoId Id) error {
 // signing where something is owed and it is this device's turn, or atOnce. The keys a merge carried in go beside the
 // history, each at its own turn and whatever became of the other: a history that nobody here can prove, or that an older
 // store takes no signature for, keeps no device from the keys. Answers how long until its next turn, zero for none, and
-// the failures. A store that does not answer ends the pass; the next goes on after that repo. atOnce, for which somebody
-// waits, leaves the repos out that nothing tells an admin of is gone, for a pass that nobody waits for.
+// the failures. A store that does not answer ends the pass; the next goes on after that repo. atOnce, for which a base
+// waits, leaves the repos out that nothing tells an admin of is gone, and every repo's keys, for a pass that nobody waits
+// for.
 func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigState, ownId Id, now time.Time, atOnce bool) (time.Duration, error) {
 	var wait time.Duration
 	errs := []error{}
@@ -207,12 +209,15 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 	asks := []*evsMovedAsk{}
 	for _, repoId := range self.movedAgain.passOrder(state.movedRepoIds()) {
 		_, due := self.movedAgain.due(state, repoId)
-		if (due || self.movedAgain.keysDue(state, repoId, ownId)) && (!atOnce || self.movedAgain.adminGone(state, repoId, 0)) &&
-			state.movedReads(repoId, ownId) && state.movedMaySign(repoId, ownId) {
+		wanted := due || self.movedAgain.keysDue(state, repoId, ownId)
+		if atOnce {
+			wanted = due && self.movedAgain.adminGone(state, repoId, 0)
+		}
+		if wanted && state.movedReads(repoId, ownId) && state.movedMaySign(repoId, ownId) {
 			asks = append(asks, &evsMovedAsk{repoId: repoId, keysAlone: !due})
 		}
 	}
-	self.lookMovedPass(ctx, state, ownId, asks)
+	self.lookMovedPass(ctx, state, ownId, asks, !atOnce)
 	if ctx.Err() != nil {
 		owing = true
 		return 0, ctx.Err()
@@ -220,60 +225,66 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 	if failed := slices.IndexFunc(asks, func(ask *evsMovedAsk) bool { return ask.err != nil || errors.Is(ask.keysErr, context.DeadlineExceeded) }); 0 <= failed {
 		self.movedAgain.passed(asks[failed].repoId)
 	}
+	fail := func(ask *evsMovedAsk, err error) { errs = append(errs, fmt.Errorf("repo %s: %w", ask.repoId, err)) }
+	// whether it is this device's turn in the repo at what it saw first at seenTime, else the wait until then
+	atTurn := func(turn int, seenTime time.Time) bool {
+		left := seenTime.Add(time.Duration(turn) * self.settings.MovedAgainTurnWait).Sub(now)
+		if atOnce || left <= 0 {
+			return true
+		}
+		if wait == 0 || left < wait {
+			wait = left
+		}
+		return false
+	}
 	for _, ask := range asks {
-		repoId, owed, keysOwed := ask.repoId, ask.owed, ask.keysOwed
+		repoId, owed := ask.repoId, ask.owed
 		if !ask.looked {
 			continue
 		}
-		fail := func(err error) { errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err)) }
 		if ask.err != nil {
 			owing = true
-			fail(ask.err)
+			fail(ask, ask.err)
 			continue
 		}
 		if len(owed) == 0 {
 			self.movedAgain.clearSeen(repoId)
-		}
-		if ask.keysErr != nil {
-			// asked again with the next pass, this device's turn as it was
-			fail(ask.keysErr)
-		} else if ask.keysAsked && !keysOwed {
-			self.movedAgain.clearSeenKeys(repoId)
-		}
-		if len(owed) == 0 && !keysOwed {
 			continue
 		}
 		turn := slices.Index(state.movedSigners(repoId, nil), ownId)
-		if turn < 0 {
+		if 0 <= turn && atTurn(turn, self.movedAgain.seenTime(state, repoId, state.movedOwedEnd(repoId, owed), now)) {
+			err := self.signMovedAgainOwed(ctx, repoId, owed)
+			if err == nil {
+				self.movedAgain.clearSeen(repoId)
+				continue
+			}
+			fail(ask, err)
+		}
+		owing = true
+	}
+	// after every history, since bases wait for those and for no keys
+	for _, ask := range asks {
+		repoId := ask.repoId
+		if !ask.keysAsked {
 			continue
 		}
-		// whether it is this device's turn at what it saw first at seenTime, else the wait until then
-		atTurn := func(seenTime time.Time) bool {
-			left := seenTime.Add(time.Duration(turn) * self.settings.MovedAgainTurnWait).Sub(now)
-			if atOnce || left <= 0 {
-				return true
-			}
-			if wait == 0 || left < wait {
-				wait = left
-			}
-			return false
+		if ask.keysErr != nil {
+			// asked again with the next pass, this device's turn as it was
+			fail(ask, ask.keysErr)
+			continue
 		}
-		if len(owed) != 0 {
-			if !atTurn(self.movedAgain.seenTime(state, repoId, state.movedOwedEnd(repoId, owed), now)) {
-				owing = true
-			} else if err := self.signMovedAgainOwed(ctx, repoId, owed); err != nil {
-				owing = true
-				fail(err)
-			} else {
-				self.movedAgain.clearSeen(repoId)
-			}
+		if !ask.keysOwed {
+			self.movedAgain.clearSeenKeys(repoId)
+			continue
 		}
-		if keysOwed && atTurn(self.movedAgain.seenKeysTime(repoId, now)) {
-			if err := self.vouchMovedKeys(ctx, repoId); err != nil {
-				fail(err)
-			} else {
-				self.movedAgain.clearSeenKeys(repoId)
-			}
+		turn := slices.Index(state.movedSigners(repoId, nil), ownId)
+		if turn < 0 || !atTurn(turn, self.movedAgain.seenKeysTime(repoId, now)) {
+			continue
+		}
+		if err := self.vouchMovedKeys(ctx, repoId); err != nil {
+			fail(ask, err)
+		} else {
+			self.movedAgain.clearSeenKeys(repoId)
 		}
 	}
 	if ctx.Err() != nil {
