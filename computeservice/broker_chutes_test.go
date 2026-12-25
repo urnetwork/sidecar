@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -468,8 +467,6 @@ func TestComputeChutesTeeSettingsValidate(t *testing.T) {
 		func(settings *ComputeChutesTeeSettings) { settings.InvocationIdHeader = "" },
 		func(settings *ComputeChutesTeeSettings) { settings.Usage = "header" },
 		func(settings *ComputeChutesTeeSettings) { settings.PieceMinByteCount = 0 },
-		func(settings *ComputeChutesTeeSettings) { settings.PieceSlackByteCount = 0 },
-		func(settings *ComputeChutesTeeSettings) { settings.PieceBytesPerToken = math.NaN() },
 		func(settings *ComputeChutesTeeSettings) { settings.PieceSpareCount = 0 },
 	} {
 		settings := testChutesTeeSettings()

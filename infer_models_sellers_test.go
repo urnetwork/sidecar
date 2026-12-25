@@ -66,7 +66,7 @@ func testModelsSellerWorld(t *testing.T, sellers []testModelsSeller) (*InferCata
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := keys.verifier(false).Verify(build.Document, testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document), testAttestNow)
+	policy, err := keys.verifier(false).Verify(build.Document, testAttestSign(t, keys.release, ComputePolicyNamespace, build.Document), testAttestNow)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -43,9 +43,9 @@ func testFakeDevice(t *testing.T, fake *FakeComputePolicy, args *FakePolicyDevic
 	return device
 }
 
-// ATTEST's verifier, with the test release key pinned in a test build, takes the fake's policy, every line as the fake
+// ATTEST's verifier, with the test release keys pinned in a test build, takes the fake's policy, every line as the fake
 // wrote it, the search and services lines verbatim, and each ticket of its batch within §5.4's bounds; the staging
-// verifier takes the staging key's; a window past 72 hours and a batch past 14 days, the edges the fake can be asked
+// verifier takes the staging one; a window past 72 hours and a batch past 35 days, the edges the fake can be asked
 // past, are refused; and a device's store and gate run remote work on the policy and a current ticket.
 func TestFakePolicyVerifiesUnderItsTestKeys(t *testing.T) {
 	fake, clock := newTestFakeComputePolicy(t, "")
@@ -116,7 +116,7 @@ func TestFakePolicyVerifiesUnderItsTestKeys(t *testing.T) {
 	stagingSigned := testSignedPolicy(t, fake, fake.NewPolicy(3), FakePolicySignerStaging)
 	if stagingVerified, err := staging.Verify(stagingSigned.Document, stagingSigned.Signature, clock.Now()); err != nil ||
 		stagingVerified.Signer().Namespace != sidecar.ComputePolicyStagingNamespace {
-		t.Fatalf("the staging verifier refused the staging key's policy: %v", err)
+		t.Fatalf("the staging verifier refused a staging policy: %v", err)
 	}
 
 	batch := newTestFakeBatch(t, fake, &FakeTicketBatchArgs{PolicyVersion: 3})
@@ -133,7 +133,7 @@ func TestFakePolicyVerifiesUnderItsTestKeys(t *testing.T) {
 	}
 	for _, args := range []*FakeTicketBatchArgs{
 		{PolicyVersion: 3, Window: 72*time.Hour + time.Second},
-		{PolicyVersion: 3, Expires: clock.Now().Add(14*24*time.Hour + time.Second)},
+		{PolicyVersion: 3, Expires: clock.Now().Add(35*24*time.Hour + time.Second)},
 	} {
 		past := newTestFakeBatch(t, fake, args)
 		if _, err := production.VerifyTicket(past.Tickets[0].File, clock.Now()); !errors.Is(err, sidecar.ErrComputePolicyRefused) {
@@ -156,7 +156,7 @@ func TestFakePolicyVerifiesUnderItsTestKeys(t *testing.T) {
 	}
 }
 
-// A sitting's batch on the ticket host carries a device fetching from it each day through to the batch's expiry, 14
+// A sitting's batch in the signer's store carries a device fetching from it each day through to the batch's expiry, 35
 // days after the sitting: remote work runs a second before the expiry and is refused at it.
 func TestFakeBatchCarriesADeviceToItsExpiry(t *testing.T) {
 	fake, clock := newTestFakeComputePolicy(t, "")
@@ -189,7 +189,7 @@ func TestFakeBatchCarriesADeviceToItsExpiry(t *testing.T) {
 }
 
 // With a fixed clock: a revocation at once, its new policy withheld by the serving path with every ticket naming it,
-// and the old batch's unreleased tickets deleted at the ticket host. A device fed by the serving path honors the last
+// and the old batch's unreleased tickets deleted in the signer's store. A device fed by the serving path honors the last
 // old ticket released until 72 hours after its start and is refused at that instant, never seeing the newer version
 // named; a ticket the host still keeps back, leaked early, is refused, kept by no one, and alarms; and once the serving
 // path serves the revocation the device takes policy 2 and works under it.
@@ -292,10 +292,9 @@ func TestFakeTicketHostWithholdsARevokedPolicy(t *testing.T) {
 	}
 }
 
-// A production build refuses a policy the staging key signed, and one by a compute-policy key the release key did not
-// certify, by the bare key or by the release key itself; a staging build refuses all but the staging key's; this build's
-// own verifier, which pins no test key, refuses every one the fake signs, its good one included; and a production
-// device's store takes none of them.
+// A production build refuses a staging policy, one by keys it does not pin, and one that only one of its two keys
+// signed; a staging build refuses all but the staging one; this build's own verifier, which pins the app releases' keys,
+// refuses every one.
 func TestStagingSignedPolicyIsRefusedByAProductionBuild(t *testing.T) {
 	fake, clock := newTestFakeComputePolicy(t, "")
 	production, err := fake.Verifier(false)
@@ -308,7 +307,7 @@ func TestStagingSignedPolicyIsRefusedByAProductionBuild(t *testing.T) {
 	}
 	own := sidecar.NewComputePolicyVerifier(fake.Settings().Attest)
 	policy := fake.NewPolicy(1)
-	signers := []FakePolicySigner{FakePolicySignerPolicy, FakePolicySignerStaging, FakePolicySignerUncertified, FakePolicySignerBare, FakePolicySignerRelease}
+	signers := []FakePolicySigner{FakePolicySignerPolicy, FakePolicySignerStaging, FakePolicySignerOther, FakePolicySignerEd25519, FakePolicySignerMlDsa87}
 	device := testFakeDevice(t, fake, &FakePolicyDeviceArgs{})
 	for _, signer := range signers {
 		signed := testSignedPolicy(t, fake, policy, signer)
@@ -337,9 +336,9 @@ func TestStagingSignedPolicyIsRefusedByAProductionBuild(t *testing.T) {
 	}
 	stagingBatch := newTestFakeBatch(t, fake, &FakeTicketBatchArgs{PolicyVersion: 1, Signer: FakePolicySignerStaging})
 	if _, err := production.VerifyTicket(stagingBatch.Tickets[0].File, clock.Now()); !errors.Is(err, sidecar.ErrComputePolicyRefused) {
-		t.Fatalf("a production build took the staging key's ticket: %v", err)
+		t.Fatalf("a production build took a staging ticket: %v", err)
 	}
 	if _, err := staging.VerifyTicket(stagingBatch.Tickets[0].File, clock.Now()); err != nil {
-		t.Fatalf("a staging build refused the staging key's ticket: %v", err)
+		t.Fatalf("a staging build refused a staging ticket: %v", err)
 	}
 }
