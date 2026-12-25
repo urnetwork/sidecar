@@ -552,6 +552,8 @@ type recordMergeIngest struct {
 	sourceLogId Id
 	streams     RecordMergeStreams
 	auth        RecordAuthView
+	// the source's writers this device vouches for in its merge entry, nil for none (record_merge_vouched.go)
+	vouched *recordMergeVouched
 	// whether an erasure of this log, as this device read it, names an entry (RecordReader.Erased)
 	erased func(ctx context.Context, entryId Id) (bool, error)
 	// whether the log's streams, as this device read them, hold a leaf already (RecordReader.Holds)
@@ -579,7 +581,7 @@ type recordMergeStreamRead struct {
 	head    *RecordMergeHead
 	leaves  map[[sha256.Size]byte]bool
 	counter uint64
-	// the leaves this pass files, across its deposits, so a leaf two deposits hold is filed once
+	// the leaves this pass files, across its deposits, so a leaf two entries of one hold is filed once
 	taken map[[sha256.Size]byte]bool
 }
 
@@ -696,9 +698,9 @@ func recordEntryPlacesFrom(source BlobSource) (*recordEntryPlaces, error) {
 }
 
 // One pass: the merge stream read, then each standing deposit of the merge ref in version order, its entries copied
-// out of the lent batch into blobs, then filed in pushes of the stream's own, then one CONSUME of every deposit
-// settled. A merge stream its EvsMoved closed takes nothing. The first failure to read, push or consume stops the
-// pass, keeping what it did.
+// out of the lent batch into blobs and filed in pushes of the stream's own before the next is read, so one batch is
+// held at a time, then one CONSUME of every deposit settled. A merge stream its EvsMoved closed takes nothing. The first
+// failure to read, push or consume stops the pass, keeping what it did.
 func (self *recordMergeIngest) ingest(ctx context.Context) (*recordMergeIngestOutcome, error) {
 	outcome := &recordMergeIngestOutcome{}
 	stream, err := readRecordMergeStream(ctx, self.streams, self.logId, self.sidecarId, self.migrationId)
@@ -708,39 +710,29 @@ func (self *recordMergeIngest) ingest(ctx context.Context) (*recordMergeIngestOu
 	if stream.head != nil && stream.head.Moved != nil {
 		return outcome, nil
 	}
-	filings := []*recordMergeFiling{}
-	defer func() {
-		for _, filing := range filings {
-			filing.close()
-		}
-	}()
+	settled := []Id{}
+	consumedThrough := uint64(0)
 	err = self.streams.ReadMergeDeposits(ctx, self.logId, self.sidecarId, self.migrationId, func(deposit *RecordStreamDepositVersion) error {
 		filing, err := self.readDeposit(ctx, stream, deposit, outcome)
 		if err != nil {
 			return err
 		}
-		filings = append(filings, filing)
+		defer filing.close()
+		if filing.kept {
+			outcome.Left += 1
+			return nil
+		}
+		if err := self.file(ctx, stream, filing, outcome); err != nil {
+			return err
+		}
+		settled = append(settled, filing.depositId)
+		if outcome.Left == 0 {
+			consumedThrough = max(consumedThrough, filing.version)
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
-	}
-	settled := []Id{}
-	consumedThrough := uint64(0)
-	anyLeft := false
-	for _, filing := range filings {
-		if filing.kept {
-			outcome.Left += 1
-			anyLeft = true
-			continue
-		}
-		if err := self.file(ctx, stream, filing, outcome); err != nil {
-			return outcome, err
-		}
-		settled = append(settled, filing.depositId)
-		if !anyLeft {
-			consumedThrough = max(consumedThrough, filing.version)
-		}
+		return outcome, err
 	}
 	if len(settled) == 0 {
 		return outcome, nil
@@ -800,7 +792,7 @@ func (self *recordMergeIngest) readDeposit(ctx context.Context, stream *recordMe
 	position := self.auth.Pin().GetVersion()
 	for _, entry := range entries {
 		// 2 signer and 3 right: merged, no pin judged
-		verified, _, err := verifyRecordMergedEntry(self.auth, self.logId, entry.Signed, &self.sourceLogId, position)
+		verified, _, err := verifyRecordMergedEntry(self.auth, self.logId, entry.Signed, &self.sourceLogId, position, self.vouched)
 		if err != nil {
 			writerId := self.sidecarId
 			if header, _, parseErr := recordSignedHeader(entry.Signed); parseErr == nil {

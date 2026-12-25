@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -26,6 +27,8 @@ type configRecordAuth struct {
 	logsOnce sync.Once
 	logs     RecordLogIds
 }
+
+var _ RecordMergeEntries = (*configRecordAuth)(nil)
 
 // The record's authorization against a published snapshot. An absent snapshot or unusable ACL grants nothing.
 func NewRecordAuthView(state *ConfigState) RecordAuthView {
@@ -102,6 +105,11 @@ func (self *configRecordAuth) RightEnded(repoId Id, sidecarId Id, after uint64) 
 		}
 	}
 	return 0, false, nil
+}
+
+// The log's merge entry of the store with this Genesis, an ended one too.
+func (self *configRecordAuth) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (ConfigHostedMerge, bool) {
+	return self.state.HostedStoreMergeOf(sourceGenesisSha256)
 }
 
 // The admitted writer key, including its tombstone.

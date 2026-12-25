@@ -206,11 +206,11 @@ func (self *testRecordMergeTap) fails(count *int) bool {
 	return true
 }
 
-func (self *testRecordMergeTap) CloseMerged(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, moved []byte) error {
+func (self *testRecordMergeTap) CloseMerged(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, moved []byte, writerKeys [][]byte) error {
 	if self.fails(&self.failClose) {
 		return errTestRecordMergeKilled
 	}
-	return self.RecordMergeStreams.CloseMerged(ctx, repoId, migrationId, moved)
+	return self.RecordMergeStreams.CloseMerged(ctx, repoId, migrationId, moved, writerKeys)
 }
 
 func (self *testRecordMergeTap) ConsumeMerge(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, consume *sidecar.RecordStreamConsume) (*sidecar.RecordStreamCommit, error) {
