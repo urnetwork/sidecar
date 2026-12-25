@@ -24105,7 +24105,7 @@ model that caches by itself.
 
 *P0 · this release, on M13a · a desktop, on a test build · from CO-200, CO-201; §58.5, §58.6*
 
-**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a folder it wasn't given, the person's mail, or another Go app's folder, since its sidecar holds no key for them and the policy refuses it.
+**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a storage space it wasn't given, the person's mail, or their vault, since its sidecar holds no key for them and the policy refuses it. In the space that its folder is in, whose key it holds ([owner decision 1306](DESIGN.md#od-1306)), the path check of its own storage client still holds it to that folder. It can't read the network's config or a Team's directory either.
 
 <a id="wasm-18"></a>
 

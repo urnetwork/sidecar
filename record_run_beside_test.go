@@ -105,6 +105,12 @@ func TestCallersRunsOfEveryHostedNetwork(t *testing.T) {
 		t.Errorf("an unknown process: %v", err)
 	}
 	// a third network counts from the moment it's hosted, and one that left no longer does
+	if beside, err := asked.RunsBeside(ctx, []ProcessIdentity{{Pid: 60, StartMillis: 600}}); err != nil || len(beside) != 1 || beside[0].Hosted != networks.other || beside[0].RunId != networks.runId {
+		t.Errorf("the runs beside: %+v, %v", beside, err)
+	}
+	if beside, err := asked.RunsBeside(ctx, []ProcessIdentity{{Pid: 60, StartMillis: 601}, {Pid: 10, StartMillis: 100}}); err != nil || len(beside) != 0 {
+		t.Errorf("the runs beside of others: %+v, %v", beside, err)
+	}
 	third := networks.host()
 	if !third.HarnessAncestor(ctx, 70) || len(asked.besideSidecars()) != 2 {
 		t.Error("a network that came later isn't told of the others, or they of it")
@@ -146,6 +152,9 @@ func TestCallersRunsWhileAnotherNetworksKeysAreLost(t *testing.T) {
 	}
 	if err := asked.TaintAncestorRuns(ctx, 40); !errors.Is(err, ErrSidecarKeystoreLost) {
 		t.Errorf("an agent's reading: %v", err)
+	}
+	if beside, err := asked.RunsBeside(ctx, []ProcessIdentity{{Pid: 60, StartMillis: 600}}); !errors.Is(err, ErrSidecarKeystoreLost) {
+		t.Errorf("a session's runs beside: %+v, %v", beside, err)
 	}
 }
 
@@ -255,8 +264,8 @@ func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 		"harness.command":   {"harness_command_daemon.go", beside},
 		"harness.export":    {"cli/cmd_harness_history.go", taints},
 		"harness.show":      {"cli/cmd_harness_show.go", taints},
-		// what a harness tells of its own run, which is in the network that the hook names
-		"hook.event": {"mcp/hook_bind.go", "runs.Taint("},
+		// binds its harness's run itself, and tells the other networks' of a web tool
+		"hook.event": {"mcp/hook_coverage.go", "taintBeside("},
 		"mail.list":  mail, "mail.read": mail,
 		"record.export": record, "record.export.follow": record,
 		"runs.answer": agents, "runs.list": agents, "runs.offers": agents, "runs.start": agents, "runs.steer": agents, "runs.stop": agents,
@@ -300,18 +309,23 @@ func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 // callerRunsBeside instead.
 func TestCallersRunsAreAskedForInOnePlace(t *testing.T) {
 	whys := map[string]string{
-		"agents_ancestor.go":          "names the run for the approval alone: every message from under a harness waits for one",
+		"agents_ancestor.go":          "names the run that an agent's message shows: one without a run of this network says it's tainted, file_missing",
+		"cli/cmd_update_caller.go":    "asks the daemon who updates, and reads the programs' names where none answers",
 		"daemon_content_guard.go":     "asks each hosted network's",
 		"daemon_proc.go":              "reads the processes",
 		"harness_command_daemon.go":   "asks callerRunsBeside too",
+		"mcp/hook_bind.go":            "binds a session's or a hook's own runs, and asks for the others' in hook_bind_beside.go",
+		"mcp/hook_bind_gateway.go":    "as mcp/hook_bind.go",
+		"mcp/hook_coverage.go":        "as mcp/hook_bind.go; a gap stays in its own network",
+		"mcp/result.go":               "says whether a mark reaches this network's gateway",
 		"record_disclose_ancestor.go": "HarnessAncestor itself",
 		"record_run_ancestor.go":      "TaintAncestorRuns and MarkAncestorRuns themselves",
 		"record_run_beside.go":        "the one place",
-		"support_files_daemon.go":     "support.send, which refuses an agent's shell",
+		"support_files_daemon.go":     "support.agent_send, which always waits for the person, and says it's tainted without a run of this network",
 		"websearch_daemon.go":         "asks callerRunsBeside too",
 	}
 	seen := map[string]bool{}
-	for _, pattern := range []string{"*.go", "cli/*.go"} {
+	for _, pattern := range []string{"*.go", "cli/*.go", "mcp/*.go"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil || len(files) == 0 {
 			t.Fatalf("%s: %v", pattern, err)
@@ -324,7 +338,7 @@ func TestCallersRunsAreAskedForInOnePlace(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.ContainsFunc([]string{"toldProcessAncestors(", ".processRuns(", "webSearchAncestorRunsOn(", "readHarnessAncestorOn("}, func(call string) bool { return strings.Contains(string(content), call) }) {
+			if !slices.ContainsFunc([]string{"toldProcessAncestors(", "sidecar.ProcessAncestors(", ".processRuns(", "webSearchAncestorRunsOn(", "readHarnessAncestorOn("}, func(call string) bool { return strings.Contains(string(content), call) }) {
 				continue
 			}
 			file = filepath.ToSlash(file)

@@ -1,7 +1,7 @@
 //go:build !sidecar_http && !ios_extension
 
-// Taking back internet mail that waits (§14.5, §15.7, D-SMTP-18): a phone or a browser only queues it, so a member
-// with no computer running `ur` has mail that waits, and may no longer want it sent.
+// Taking back internet mail that waits (§14.5, §15.7, D-SMTP-18), for its next try, for a phone whose app was left or
+// for a computer that is off: the member may no longer want it sent.
 //
 //	waits     the send's o/ entry stands, and no prover host has it: each domain is queued with no host's time on it, or
 //	          deferred until its retry, and one at least is not ended. A domain some of whose recipients were delivered
