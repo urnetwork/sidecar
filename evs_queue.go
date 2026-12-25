@@ -2097,7 +2097,7 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 	refused, newest := queue.refusalsAt(self.clock.Now())
 	state.Refused, state.RefusedRepo, state.RefusedPath, state.RefusedCode = refused, newest.repo, newest.path(), newest.code
 	waiting := int(queue.waitingCount.Load())
-	if state.Mode == string(StorageModeIsland) {
+	if state.Mode == string(StorageModeIsland) || state.takesLeft {
 		// an island queues nothing of its own: what waits is for a store that left this device (evs_queue_leave.go)
 		going := min(int(queue.goingCount.Load()), waiting)
 		state.Queued += going

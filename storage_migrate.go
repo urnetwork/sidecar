@@ -1145,10 +1145,11 @@ func storageMigrateHolder(ref StorageStoreRef) Id {
 
 // A holder's island and its network store can be the same service. A mode change on one holder belongs to the
 // current-store switch. Cutting and freeing a repo there would also free the destination's copy.
-// Two islands of one holder under two Geneses are two stores, each its own service and directory: the one a new device
-// founded, and the one an export brought back to it (storage_restore.go).
+// Two stores of one holder under two Geneses are two, each its own service and directory: the one a new device founded,
+// its island or the network's store since, and the one an export brought back to it (storage_restore.go) or that it had
+// before it joined a store that left it since (storage_leave.go).
 func storageMigrateCheckHolders(source StorageStoreRef, destination StorageStoreRef) error {
-	beside := source.Mode == StorageModeIsland && destination.Mode == StorageModeIsland &&
+	beside := !storageRefHosted(source) && !storageRefHosted(destination) &&
 		len(source.GenesisSha256) == sha256.Size && len(destination.GenesisSha256) == sha256.Size && !bytes.Equal(source.GenesisSha256, destination.GenesisSha256)
 	if storageSameStore(source, destination) && !beside ||
 		!storageRefHosted(source) && storageMigrateHolder(source) == (Id{}) ||
