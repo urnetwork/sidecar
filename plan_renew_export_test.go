@@ -12,6 +12,7 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"time"
 )
 
 // A plans line a test may change. Safe for concurrent use.
@@ -139,4 +140,15 @@ func (self *PlanDeviceForTest) LeaveForTest(choice ModelEgress, page bool, diale
 // The client a call that leaves by egress takes.
 func (self *PlanDeviceForTest) ClientForTest(ctx context.Context, planId string, egress ModelEgress) (*http.Client, error) {
 	return self.Renewal.http(ctx, planId, egress)
+}
+
+// How many waits the world's clock was given.
+func (self *ConnectWorldForTest) WaitCount() int {
+	count, _ := self.world.clock.waitCount.Get()
+	return count
+}
+
+// Blocks until a wait set after the clock's first count is due within timeout.
+func (self *ConnectWorldForTest) AwaitWait(count int, timeout time.Duration) {
+	self.world.clock.awaitWaitDue(count, self.world.clock.Now().Add(timeout))
 }
