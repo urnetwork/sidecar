@@ -224,3 +224,70 @@ func TestAHeldSaveEndsWithTheReason(t *testing.T) {
 		}
 	}
 }
+
+// A pending head whose base is held is looked at again each CheckInterval, not without a pause until the hold is over,
+// and gets its base then.
+func TestAHeldPendingBaseIsTriedAtEachLook(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	world.caughtUp(client)
+	store := world.heads.For(world.owner.sidecarId, world.owner.key)
+	head, version, _, err := store.CurrentConfigHead(world.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := head.WithFile(sidecar.ConfigHeadPolicyPath, testTipMovedPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	push, err := store.PrepareConfigHead(world.ctx, next, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CommitConfigHead(world.ctx, push); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
+	defer cancel()
+	clock := sidecartest.NewFakeClock(world.clock.Now())
+	var tries atomic.Int64
+	var owed atomic.Bool
+	owed.Store(true)
+	_, settings := world.heldWriter(client, world.publisher(), clock, time.Minute, func(own bool) error {
+		if !own {
+			t.Error("the loop's own base is asked about as a person's")
+		}
+		if owed.Load() {
+			tries.Add(1)
+			return sidecar.ErrConfigBaseMovedOwed
+		}
+		return nil
+	})
+	look := func() {
+		t.Helper()
+		if err := clock.AwaitDeadline(ctx, clock.Now().Add(settings.CheckInterval)); err != nil {
+			t.Fatalf("the loop does not wait for its next look, %d bases tried: %v", tries.Load(), err)
+		}
+	}
+	look()
+	for clock.Now().Sub(world.clock.Now()) < settings.PendingHeadTimeout {
+		clock.Advance(settings.CheckInterval)
+		look()
+	}
+	for want := range int64(3) {
+		if tries.Load() != want+1 {
+			t.Fatalf("%d bases tried by look %d past the timeout", tries.Load(), want+1)
+		}
+		clock.Advance(settings.CheckInterval)
+		look()
+	}
+	owed.Store(false)
+	clock.Advance(settings.CheckInterval)
+	if _, err := client.WaitFor(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if base := client.State().Base(); base.GetConfigVersion() != version+1 {
+		t.Errorf("the pending head's base: %v", base)
+	}
+}

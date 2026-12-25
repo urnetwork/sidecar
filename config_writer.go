@@ -1012,8 +1012,9 @@ func (self *ConfigWriter) run() {
 		} else {
 			foldAt = dueAt
 		}
-		if self.pendingDue() {
-			self.publishWithTimeout(false)
+		// a base that did not land is tried again as after any other look, never at once: one that is held stays so for
+		// up to MovedAgainHold
+		if self.pendingDue() && self.publishWithTimeout(false) {
 			continue
 		}
 		waitAt := self.clock.Now().Add(self.settings.CheckInterval)
@@ -1028,13 +1029,15 @@ func (self *ConfigWriter) run() {
 	}
 }
 
-// One publish bounded by PublishTimeout, its failure logged for the next pass.
-func (self *ConfigWriter) publishWithTimeout(fold bool) {
+// One publish bounded by PublishTimeout, and whether it landed; its failure is logged for the next pass.
+func (self *ConfigWriter) publishWithTimeout(fold bool) bool {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.PublishTimeout)
 	defer cancel()
-	if _, err := self.publishRequest(ctx, &configWriterRequest{fold: fold, own: true}); err != nil && self.ctx.Err() == nil {
+	_, err := self.publishRequest(ctx, &configWriterRequest{fold: fold, own: true})
+	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[config]%s a base did not land: %v", self.args.Client.NetworkId(), err)
 	}
+	return err == nil
 }
 
 // Whether a fold is due at the client's state (§7.9's fold row): the oldest statement or tick past the newest base's
