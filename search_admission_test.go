@@ -152,3 +152,34 @@ func TestSearchGivesAHitItsPageEndedAskingAbout(t *testing.T) {
 		}
 	}
 }
+
+// A version past what the scope may search is counted masked, and one that a held view leaves out is in that count no
+// more than in any other: it would tell the caller that a document it may not see holds the query.
+func TestSearchCountsNoMaskedVersionAHeldViewLeavesOut(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/older.md", "Harbor survey\nthe older pass"))
+	world.sync.head.at = world.sync.head.at.Add(10 * 24 * time.Hour)
+	world.sync.head.push(t, evsTestId("writer"), testEngineDocument(t, "doc", 2, 1, "notes/newer.md", "Harbor survey\nthe newer pass"))
+	world.sync.round(t)
+	times := map[string]time.Time{}
+	hits, _ := world.all(t, &SearchRequest{Text: "survey"})
+	for _, hit := range hits {
+		times[hit.Path] = hit.Time
+	}
+	world.scope.repos[0].SearchableAge = testSearchableAgeBetween(world.sync.cache.clock.Now(), times["notes/older.md"], times["notes/newer.md"])
+	tools := testSearchTools(t, world)
+	for _, test := range []struct {
+		visible func(ctx context.Context, hit *SearchHitRef) bool
+		masked  int
+	}{
+		{masked: 1},
+		{visible: func(ctx context.Context, hit *SearchHitRef) bool { return hit.Path != "notes/older.md" }},
+	} {
+		result, err := tools.Search(t.Context(), &SearchToolEnv{Session: NewId(), Visible: test.visible}, &SearchToolArgs{Query: "survey"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Hits) != 1 || result.Counts.Masked != test.masked {
+			t.Fatalf("%d hits, counts %+v, want %d masked", len(result.Hits), result.Counts, test.masked)
+		}
+	}
+}
