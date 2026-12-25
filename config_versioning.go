@@ -48,7 +48,7 @@ var (
 	ErrConfigVersioningUnknown = errors.New("the network's VersioningRules are unknown to a reader that opens no config head")
 	// The rules cover no path of this repo: config and mailcfg, or a repo this state does not hold.
 	ErrConfigVersioningNotCovered = errors.New("versioning rules cover no path of this repo")
-	// This device may not sign a VersioningRules (configVersioningRulesSignerRole). Nothing was signed.
+	// This device may not sign a VersioningRules (configPolicySigns). Nothing was signed.
 	ErrVersioningRulesSigner = errors.New("only an Owner's, an Admin's or a Network admin's standing device signs VersioningRules")
 	// A VersioningRules record no reader takes.
 	ErrConfigVersioningMalformed = errors.New("versioning rules malformed")
@@ -250,7 +250,7 @@ func (self *Sidecar) SaveVersioningRules(ctx context.Context, rules *protocol.Ve
 	if state == nil {
 		return ErrAgentPlanNoState
 	}
-	if err := configRecordSigner(state, writer.args.SidecarId, configVersioningRulesSignerRole, ErrVersioningRulesSigner); err != nil {
+	if err := configRecordSigner(state, writer.args.SidecarId, configPolicySigns, ErrVersioningRulesSigner); err != nil {
 		return err
 	}
 	signed, err := configSignRecord(writer.args.Sign, bridge.SignedType_SIGNED_VERSIONING_RULES, rules)

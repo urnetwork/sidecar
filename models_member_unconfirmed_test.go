@@ -127,6 +127,10 @@ func TestMemberSettingStaysStrictUnderVersionsThatArriveMeanwhile(t *testing.T) 
 		}
 	}
 	put(20)
+	// 256 a read: the first leaves 46 of 302, the second 44 of the 300 above those, and the third gets to the end
+	if bound := world.settings.ConfigReadVersionMaxCount; bound != 256 {
+		t.Fatalf("a read passes over %d versions", bound)
+	}
 	readCount := 0
 	for _, count := range []int{300, 1, 1, 1} {
 		read := world.models(t)
@@ -135,9 +139,16 @@ func TestMemberSettingStaysStrictUnderVersionsThatArriveMeanwhile(t *testing.T) 
 		}
 		put(count)
 	}
+	if readCount != 3 {
+		t.Fatalf("at the end after %d reads, not 3", readCount)
+	}
+	// each version's place in the history and its bytes once, and a few rounds a read to find where the last one stopped
+	if newest, rounds := int(world.vault.newest()), world.vault.roundCount; 2*newest+4*readCount < rounds {
+		t.Errorf("%d rounds over %d versions", rounds, newest)
+	}
 	read := world.models(t)
-	if read.Unreadable || readCount != 4 {
-		t.Fatalf("not at the end after %d reads: %+v", readCount, read)
+	if read.Unreadable {
+		t.Fatalf("not at the end: %+v", read)
 	}
 	world.wantStrict(t, "over the arriving ones", read)
 	if names := testMemberUnconfirmedNames(read.Config); !slices.Contains(names, "models.tee_only") || slices.ContainsFunc(read.Config.Unconfirmed, func(entry *MemberHarnessConfigUnconfirmed) bool { return entry.Ask }) {

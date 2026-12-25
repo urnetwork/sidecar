@@ -42,10 +42,12 @@ type StorageRestoreAloneRefused struct {
 	Reason string
 }
 
+// Names the reason, which is all that the other process told.
 func (self *StorageRestoreAloneRefused) Error() string {
 	return "storage: a restore did nothing: " + self.Reason
 }
 
+// A StorageRestoreAloneReason as an error, nil for none.
 func storageRestoreAloneRefusedOf(reason string) error {
 	if reason == StorageRestoreAloneReasonNone {
 		return nil

@@ -246,8 +246,8 @@ func configCheckRecoveryBinding(state *ConfigState, statement *configStatement) 
 	if !ok {
 		return fmt.Errorf("%w: a recovery binding needs its member's consented device", ErrConfigAuthority)
 	}
-	if configRoleInAdminSet(member.GetRole()) && !state.authorityAt(statement.signers, ConfigTargets{}, statement.timeMs) {
-		return fmt.Errorf("%w: an AdminSet member's recovery binding without authority", ErrConfigAuthority)
+	if state.memberProtected(memberId) && !state.authorityAt(statement.signers, ConfigTargets{}, statement.timeMs) {
+		return fmt.Errorf("%w: the recovery binding of an AdminSet member, or of one who holds rights, without authority", ErrConfigAuthority)
 	}
 	statement.rowSigner = signer
 	return nil
@@ -331,7 +331,7 @@ func (self *ConfigState) recoveryProposalKind(signer ConfigSigner, proposed *con
 	if member == nil {
 		return 0, fmt.Errorf("%w: no such member", ErrConfigSigner)
 	}
-	if configRoleInAdminSet(member.GetRole()) {
+	if self.memberProtected(signer.MemberId) {
 		return bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY, nil
 	}
 	admit, ok := proposed.body.(*protocol.SidecarAdmit)
@@ -371,7 +371,7 @@ func (self *ConfigState) checkRecoveryAdmission(statement *configStatement, admi
 	if member == nil {
 		return ConfigSigner{}, fmt.Errorf("%w: no such member", ErrConfigRule)
 	}
-	if configRoleInAdminSet(member.GetRole()) {
+	if self.memberProtected(recovery.MemberId) {
 		if !statement.activated {
 			return ConfigSigner{}, fmt.Errorf("%w: an AdminSet member's recovery admission waits on Recovery's window", ErrConfigAuthority)
 		}
@@ -390,7 +390,7 @@ func (self *ConfigState) checkRecoveryAdmission(statement *configStatement, admi
 		return recovery, nil
 	}
 	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && configRoleAdmits(role)
+		return signerId != admission.sidecarId && self.Rights(memberId).Has(MemberRightDevices)
 	})
 	if !ok {
 		return ConfigSigner{}, fmt.Errorf("%w: a recovery-scoped admission needs an admission signer's cosign", ErrConfigAuthority)

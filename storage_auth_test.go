@@ -248,10 +248,8 @@ func TestStorageAuthRefusesARevokedParkedSuspendedOrExpiredSidecar(t *testing.T)
 	// the phone revoked as compromised, which parks the tablet it admitted after since_n
 	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(phone, sinceN))
 	// the watch suspended (§8.8)
-	net.withAclRows(func(rows *protocol.AclRows) {
-		rows.Suspensions = append(rows.Suspensions, &protocol.AclSuspension{
-			Subject: watch.sidecarId.Bytes(), SuspendId: testConfigId("storage suspend").Bytes(), SignerClass: 1, Signer: net.owner.sidecarId.Bytes(), At: net.n,
-		})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: watch.sidecarId.Bytes(), SuspendId: testConfigId("storage suspend").Bytes(),
 	})
 	net.sync(t)
 	// and the ephemeral device past its not_after

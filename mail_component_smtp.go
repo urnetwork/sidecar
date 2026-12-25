@@ -150,7 +150,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 			}
 		},
 		Mailbox: mailbox, SidecarId: client.sidecarId, MemberDevice: func(id Id) bool { return memberKey(id) != nil },
-		Measure: host.Measure, ReadyKeySets: host.ReadyKeySets, SendHold: host.HoldForSend,
+		Measure: host.Measure, ReadyKeySets: host.ReadyKeySets, SendHold: client.holdOutsideSend(host.HoldForSend),
 		Envelope: client.BounceSender, Events: sidecar.emitEvent, ReachGrant: client.smtpReachGrant, Store: store,
 		Reach: func(note *RecordReachNote) error {
 			record, err := sidecar.Record()
@@ -191,7 +191,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	workers.Go(func() { runner.Run(ctx, wake) })
 	composed = true
 	return &mailComponentSmtp{
-		memberId: memberId, mailboxId: mailboxId, sender: sender, dkim: dkim,
+		memberId: memberId, mailboxId: mailboxId, sender: sender, runner: runner, dkim: dkim,
 		close: func() {
 			cancel()
 			remove()

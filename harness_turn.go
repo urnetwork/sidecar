@@ -558,6 +558,13 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
 				if end != nil {
+					if end.stopReason == HarnessStopBackgrounded && self.harness.trialSettings == nil {
+						// the app left before the call or under it, and nothing of it is kept: Resume starts the turn again from here.
+						// A trial has no app to come back to: it ends, and its tuning makes it again
+						if err := self.pause(ctx, nil, nil, nil, turnCount-1, nil, nil); err != errHarnessBackgrounded {
+							return self.aborted()
+						}
+					}
 					return end
 				}
 				*newMessages = append(*newMessages, message)
@@ -1302,6 +1309,9 @@ func (self *harnessAgent) respond(ctx context.Context) (*HarnessPiMessage, *harn
 				self.lostSummary = nil
 			}
 			continue
+		}
+		if harnessLeftLocalCall(err) {
+			return nil, &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 		}
 		return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: fmt.Sprintf("compaction failed: %v", err)}
 	}

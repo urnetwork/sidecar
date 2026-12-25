@@ -47,7 +47,10 @@ func TestStagedFirstBrowserServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	servicePush.forward(t, push, func(connect.Id, *sidecar.ClientHint) bool { return false })
+	servicePush.forward(t, func(ctx context.Context, clientId connect.Id, hint *sidecar.ClientHint) error {
+		_, err := push.HintClient(ctx, clientId, hint)
+		return err
+	}, func(connect.Id, *sidecar.ClientHint) bool { return false })
 
 	services := newStagedBrowserServices(world, api, domain, network, member, sidecar.Id{})
 	services.answered = func(request *http.Request, status int) {

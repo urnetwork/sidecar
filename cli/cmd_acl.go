@@ -40,16 +40,48 @@ const (
 	urMethodAclLog      = "acl.log"
 )
 
+// One part of ur acl: the word after acl that selects it, its docopt usage lines, and its run.
+type urAclPart struct {
+	word  string
+	usage []string
+	run   func(ctx context.Context, cli *urCli, options docopt.Opts) error
+}
+
+// Every part, in registration order. Written only by registerUrAclPart, during package initialization.
+var urAclParts = []*urAclPart{}
+
+// Adds a part. Called from a package variable's initializer, so every part is in before init registers the command;
+// a word registered twice is a programming error, found at start.
+func registerUrAclPart(part *urAclPart) bool {
+	if part == nil || part.word == "" || part.run == nil || slices.ContainsFunc(urAclParts, func(other *urAclPart) bool { return other.word == part.word }) {
+		panic(fmt.Sprintf("ur acl part %q registered twice or without a run", part.word))
+	}
+	urAclParts = append(urAclParts, part)
+	return true
+}
+
+var (
+	_ = registerUrAclPart(&urAclPart{word: "test", usage: []string{"  ur acl test <file>"}, run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
+		return runUrAclTest(ctx, cli, urOptionString(options, "<file>"))
+	}})
+	_ = registerUrAclPart(&urAclPart{word: "push", usage: []string{"  ur acl push <file>"}, run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
+		return runUrAclPush(ctx, cli, urOptionString(options, "<file>"))
+	}})
+	_ = registerUrAclPart(&urAclPart{word: "log", usage: []string{"  ur acl log"}, run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
+		return runUrAclLog(ctx, cli)
+	}})
+)
+
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAclMethods)
+	usage := []string{}
+	for _, part := range urAclParts {
+		usage = append(usage, part.usage...)
+	}
 	registerUrCommand(&urCommand{
-		name: "acl",
-		usage: strings.Join([]string{
-			"  ur acl test <file>",
-			"  ur acl push <file>",
-			"  ur acl log",
-		}, "\n"),
-		summary: "the network's access policy: run its tests, save it on a config writer, and its change audit",
+		name:    "acl",
+		usage:   strings.Join(usage, "\n"),
+		summary: "the network's access rules: read, change and test them, and who changed what",
 		run:     runUrAcl,
 	})
 }
@@ -99,7 +131,15 @@ func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.D
 	if err != nil {
 		return nil, err
 	}
-	return running.PlanAclPolicyWithSubjects(ctx, source, self.aclSubjects(members))
+	plan, err := running.PlanAclPolicyWithSubjects(ctx, source, self.aclSubjects(members))
+	if err != nil {
+		return nil, err
+	}
+	if err := running.AddAclSaveEffects(plan); err != nil {
+		// the document can still be saved: the person is told that this part is missing
+		plan.Effects, plan.EffectCount, plan.Warnings = nil, -1, nil
+	}
+	return plan, nil
 }
 
 // A confirmed control call.
@@ -203,6 +243,10 @@ type urAclPlanReply struct {
 	ProgramsShare string `json:"programs_share,omitempty"`
 	// The records of the current head the save would leave out; empty for none.
 	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
+	// Whom the save lets in and shuts out, as a change by edits shows it; a count of -1 where that couldn't be worked out.
+	Effects     []*sidecar.AclPolicyEffect  `json:"effects,omitempty"`
+	EffectCount int                         `json:"effect_count,omitempty"`
+	Warnings    []*sidecar.AclPolicyWarning `json:"warnings,omitempty"`
 }
 
 // Ids as text.
@@ -215,7 +259,8 @@ func urAclIds(ids []sidecar.Id) []string {
 }
 
 func urAclPlanReplyOf(plan *sidecar.AclSavePlan) *urAclPlanReply {
-	reply := &urAclPlanReply{Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly, LeftOut: plan.LeftOut}
+	reply := &urAclPlanReply{Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly, LeftOut: plan.LeftOut,
+		Effects: plan.Effects, EffectCount: plan.EffectCount, Warnings: plan.Warnings}
 	preview := plan.Preview
 	for _, change := range preview.Readers {
 		reply.Readers = append(reply.Readers, &urAclReaderChange{RepoId: change.RepoId.String(), Added: urAclIds(change.Added), Removed: urAclIds(change.Removed)})
@@ -349,17 +394,20 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// Runs the part the first word names.
+// Runs the part of ur acl its first word names. A part's second word can be another's first.
 func runUrAcl(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	switch {
-	case urOptionBool(options, "test"):
-		return runUrAclTest(ctx, cli, urOptionString(options, "<file>"))
-	case urOptionBool(options, "push"):
-		return runUrAclPush(ctx, cli, urOptionString(options, "<file>"))
-	case urOptionBool(options, "log"):
-		return runUrAclLog(ctx, cli)
+	words := []string{}
+	var named *urAclPart
+	for _, part := range urAclParts {
+		words = append(words, part.word)
+		if urOptionBool(options, part.word) && (named == nil || named.word == "show") {
+			named = part
+		}
 	}
-	return errors.New("ur acl takes test, push or log")
+	if named == nil {
+		return fmt.Errorf("ur acl takes %s", strings.Join(words, ", "))
+	}
+	return named.run(ctx, cli, options)
 }
 
 // The policy file's bytes, held to the source bound, and parsed here so a document that does not parse reaches no
@@ -541,7 +589,7 @@ func runUrAclPush(ctx context.Context, cli *urCli, path string) error {
 	if plan.PreviewOnly {
 		return errors.New("saving this preview requires a writable config ref that supports signed exact-head commits")
 	}
-	confirmed, err := confirmOnTty(cli, "sign and save this policy as the network's?")
+	confirmed, err := cli.confirmAclPush(ctx, plan)
 	if err != nil {
 		return err
 	}
@@ -557,6 +605,28 @@ func runUrAclPush(ctx context.Context, cli *urCli, path string) error {
 	cli.printConfigLeftOut(reply.LeftOut)
 	cli.printf("the policy is saved, in force from the base at %d\n", reply.N)
 	return nil
+}
+
+// Shows whom plan lets in and shuts out, and asks: a yes for each warning that takes its own, then one for the save.
+func (self *urCli) confirmAclPush(ctx context.Context, plan *urAclPlanReply) (bool, error) {
+	if plan.EffectCount < 0 {
+		if confirmed, err := confirmOnTty(self, "Whom this lets in or shuts out couldn't be worked out. Go on?"); err != nil || !confirmed {
+			return false, err
+		}
+	} else {
+		names := newUrTeamNames(nil, nil)
+		if len(plan.Effects) != 0 || len(plan.Warnings) != 0 {
+			// without the team's names the lines still say the ids
+			if access, err := self.teamAccess(ctx, ""); err == nil {
+				names = newUrTeamNames(access, nil)
+			}
+		}
+		self.printAclEffects(names, plan.Effects, plan.EffectCount, plan.Warnings)
+		if confirmed, err := self.confirmAclWarnings(names, plan.Warnings); err != nil || !confirmed {
+			return false, err
+		}
+	}
+	return confirmOnTty(self, "sign and save this policy as the network's?")
 }
 
 // The already-authorized Owner/Admin directory read, a page a command (QD-1162; urAdminMembersPageCommand, whose body
@@ -581,50 +651,21 @@ func (self *urCli) aclMemberProposals(ctx context.Context, emails []string) (map
 		}
 		return left
 	}
-	after := sidecar.Id{}
-	more := false
-	for page := 0; page < self.settings.AclMemberPageCount; page += 1 {
-		if 0 < page {
-			self.printf("%d of the policy's emails are on none of the first %d member pages: the next page, after member %s, "+
-				"needs its own authorization\n", len(missing()), page, after)
+	more, err := self.readTeamMembers(ctx, nil, func(member *urTeamMember) error {
+		if member.Pending || !wanted[member.Email] {
+			return nil
 		}
-		command, err := urAdminMembersPageCommand(after)
-		if err != nil {
-			return nil, err
+		if previous, ok := members[member.Email]; ok && previous != member.MemberId {
+			return fmt.Errorf("the member directory returned an ambiguous identity for %s", member.Email)
 		}
-		var roster struct {
-			Members []struct {
-				MemberId sidecar.Id `json:"member_id"`
-				Email    string     `json:"email"`
-				Pending  bool       `json:"pending"`
-			} `json:"members"`
-			More bool `json:"more"`
-		}
-		if err := urAdminRun(ctx, self, nil, command, &roster); err != nil {
-			return nil, err
-		}
-		for _, row := range roster.Members {
-			// a zero id included: none sorts after the cursor, and a page read again holds the cursor's own
-			if row.MemberId.Cmp(after) <= 0 {
-				return nil, errors.New("the member directory answered a page out of member_id order")
-			}
-			after = row.MemberId
-			email := strings.ToLower(row.Email)
-			if row.Pending || !wanted[email] {
-				continue
-			}
-			if previous, ok := members[email]; ok && previous != row.MemberId {
-				return nil, fmt.Errorf("the member directory returned an ambiguous identity for %s", email)
-			}
-			members[email] = row.MemberId
-		}
-		more = roster.More
-		if len(missing()) == 0 || !more {
-			break
-		}
-		if len(roster.Members) == 0 {
-			return nil, errors.New("the member directory said more members follow a page that held none")
-		}
+		members[member.Email] = member.MemberId
+		return nil
+	}, func() bool { return len(missing()) == 0 }, func(pages int, after sidecar.Id) {
+		self.printf("%d of the policy's emails are on none of the first %d member pages: the next page, after member %s, "+
+			"needs its own authorization\n", len(missing()), pages, after)
+	})
+	if err != nil {
+		return nil, err
 	}
 	for _, email := range missing() {
 		if more {

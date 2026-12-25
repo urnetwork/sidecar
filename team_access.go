@@ -94,6 +94,16 @@ func teamAccessRoleName(role bridge.MemberRole) string {
 	return ""
 }
 
+// The built-in role of a name TeamAccess gives, MEMBER_ROLE_UNSPECIFIED for any other text, which no change takes.
+func TeamAccessRoleOf(name string) bridge.MemberRole {
+	for _, builtIn := range teamAccessBuiltInRoles {
+		if builtIn.name == name {
+			return builtIn.role
+		}
+	}
+	return bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED
+}
+
 // One read, all of one state.
 type TeamAccess struct {
 	// The state's position in the log and its newest entry's time, ms since the epoch: what the answer is as of.
