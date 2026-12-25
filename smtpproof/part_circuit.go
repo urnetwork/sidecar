@@ -52,6 +52,17 @@ func commitKeysHash(clientKey []byte, clientIv []byte, serverKey []byte, serverI
 	return f2.CommitValue(domain, blind, value), nil
 }
 
+// The IV the key commitment holds for a direction: 1.3's 12-octet IV as it is, and 1.2's 4-octet salt
+// followed by 8 zero octets, which is the nonce's IV with the explicit part entering by the counter.
+func commitIv(iv []byte) []byte {
+	if len(iv) == tlsIv13Bytes {
+		return iv
+	}
+	padded := make([]byte, tlsIv13Bytes)
+	copy(padded, iv)
+	return padded
+}
+
 func commitKeyDomain(keyBytes int) (byte, error) {
 	switch keyBytes {
 	case tlsAes128KeyBytes:

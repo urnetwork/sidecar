@@ -49,16 +49,15 @@ const (
 	RelationBareLfEndLine = "\r\nXX\r\n"
 )
 
-// Lines that end a header block's first record under a suite 5 octets into a field's name, for a block whose lines
-// before them are before octets long.
-func RelationSplitNameLines(suite uint16, before int) string {
-	version := tlsVersion13
-	if tlsSuiteCovered(tlsVersion12, suite) {
-		version = tlsVersion12
-	}
-	shape := DefaultProofSettings().shape(ShapeKindMessage, suiteFamily(suite), 0)
+// The octets the forged carry's sender puts in a header record, so that a header block takes more than one. An honest
+// one sends any header block in one record.
+const RelationSplitHeaderByteCount = 1024
+
+// Lines that end a header block's first record of RelationSplitHeaderByteCount octets 5 octets into a field's name, for
+// a block whose lines before them are before octets long.
+func RelationSplitNameLines(before int) string {
 	const prefix = "X-Filler: "
-	filler := shape.recordContentBytes(shape.HeadBlocks, version) - 5 - before - len(prefix) - len(literalCrlf)
+	filler := RelationSplitHeaderByteCount - 5 - before - len(prefix) - len(literalCrlf)
 	return prefix + strings.Repeat("f", filler) + literalCrlf + "X-Spanning-Name: a field whose name the first record's end cuts" + literalCrlf + "X-Tail: the rest of the header block" + literalCrlf
 }
 
@@ -129,6 +128,8 @@ func (self *RelationAttack) NewProver(settings *ProverSettings) sidecar.SmtpProv
 		adversary.skipSelfCheck, adversary.ignoreRefusals = true, true
 	case RelationAttackAnyMessage:
 		adversary.skipSelfCheck = true
+	case RelationAttackForgedCarry:
+		attacked.testHeaderRecordByteCount = RelationSplitHeaderByteCount
 	case RelationAttackEarlyEnd:
 		adversary.skipSelfCheck = true
 		attacked.testDataRecordByteCount = 0
