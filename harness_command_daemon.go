@@ -111,7 +111,7 @@ func HarnessCommandDaemonMethod(hosted func() []DaemonNetwork) *DaemonMethod {
 		}
 		beside := []*harnessCommandRun{}
 		for _, run := range found {
-			beside = append(beside, &harnessCommandRun{store: run.runs, id: run.runId})
+			beside = append(beside, &harnessCommandRun{store: run.Runs, id: run.RunId})
 		}
 		harness, err := call.Sidecar.Harness()
 		if err != nil {

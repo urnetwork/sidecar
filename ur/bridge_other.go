@@ -5,7 +5,7 @@
 
 package ur
 
-import "github.com/urnetwork/sidecar/ur/wire"
+import "github.com/urnetwork/sidecar/protocol/wire"
 
 var inGoApp = false
 

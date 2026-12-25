@@ -12866,7 +12866,9 @@ repos     AGENTS.md at the root of a repo or worktree the agent works in, or CLA
           most 8 KiB, read when the agent first touches the repo, as Codex and Claude Code read them; trusted
           only when every version of the file came from the member's devices or untainted runs, by the
           provenance evs_read reads (§7.8), and otherwise read between untrusted-data markers, tainting the run
-          as any untrusted read does, so a file in a repo never instructs a run the person didn't
+          as any untrusted read does, so a file in a repo never instructs a run the person didn't; the
+          repo's own skills are named under it, between the same markers and trusted by the same rule
+          (DESIGN.md owner decision 1361; being written, 2026-12-25)
 preferences §31.12's memory gains a third kind: a correction the person made, or an approach they confirmed, in a
           line, with why and how to apply it, at most 600 B; the agent writes one with `memory_note(text, why,
           how, source)`, naming the person's message it comes from, and only in an untainted run, so no planted
@@ -21217,7 +21219,7 @@ Pro bought in another store keeps renewing there. Once the tier's payment is cre
 - **Who pays.** The network whose device makes the request, as §20.6 has it; a Team's from its shared transfer balance.
 - **Not counted twice.** A local island's traffic stays on §20.6's first row, network transfer between devices; only the hosted store's HTTPS transfer counts here, and the `storage` charge counts the bytes at rest, never the transfer.
 
-**What a plan includes** ([owner decision 1341](DESIGN.md#od-1341), the owner's own; being built, 2026-12-25). Pro includes 10 GB of storage with us, and a Team 10 GB for each paid seat in one pool, so a Team's first three seats bring 30 GB. Included bytes need no credit: the hourly charge and the retention reserve count only what a network holds above them, live and retained. So a new Team without credit keeps taking mail and files until its pool is full. The compute plans' grants pay for storage as for anything else, and Compute Mini's $5 holds about 100 GB a month if no model spends it (Q-TIER-21).
+**What a plan includes** ([owner decision 1341](DESIGN.md#od-1341), the owner's own; being built, 2026-12-25). Pro includes 10 GB of storage with us, and a Team 10 GB for each paid seat in one pool, so a Team's first three seats bring 30 GB. Included bytes need no credit: the hourly charge and the retention reserve count only what a network holds above them, live and retained. So a new Team without credit keeps taking mail and files until its pool is full. Every compute plan includes UR Pro and so the 10 GB; above them its grant pays for storage as for anything else, and Compute Mini's $5 holds about 100 GB a month if no model spends it (Q-TIER-21). A Pro network's storage stays on its own devices, free, until the person moves it, which needs no Team. When a plan ends nothing is deleted: 256 MiB stay free, and above that new files are refused until there is credit ([owner decision 1365](DESIGN.md#od-1365), the lead's).
 
 - **Not settled yet:** whether a compute plan, which includes Pro, has Pro's 10 GB too; whether a Pro network's storage stays on the person's own devices until they move it; and how long the included bytes are kept once the plan ends.
 
@@ -21652,7 +21654,7 @@ A charge’s kinds gain 7, `storage` (48.11), and 8, `x402_topup` (§9.6, QD-190
 
 **Q-TIER-20.** Does 0.05 credits a GB-month, the owner's price (CO-126), cover what a GB stored costs? *Options:* (a) compute the cost per GB stored from §19.6's hardware before launch, and bring the owner any shortfall; (b) take owner decision 122's cost per usable TB as the cost. *Answer:* (a): DESIGN §20.15 finds (b) understates the cost, recovering only about 60% of it, since about 310 of 512 TB hold data. The price itself is the owner's. *Decider:* owner, the price decided (CO-126), and the check decided 2026-12-15 (CO-129): "Check before launch (Recommended)".
 
-**Q-TIER-21.** Does a compute plan include any GB? *Options:* (a) none: storage draws the month's compute like everything else; (b) a number of GB in each plan. *Answer:* (a): Compute Mini's $5 holds about 100 GB if no model spends it, and the person chooses. *Decider:* owner, decided 2026-12-15 (CO-129): "No included GB (Recommended)". **Changed 2026-12-25 for Pro and Team** ([owner decision 1341](DESIGN.md#od-1341)): 10 GB, and 10 GB a paid seat.
+**Q-TIER-21.** Does a compute plan include any GB? *Options:* (a) none: storage draws the month's compute like everything else; (b) a number of GB in each plan. *Answer:* (a): Compute Mini's $5 holds about 100 GB if no model spends it, and the person chooses. *Decider:* owner, decided 2026-12-15 (CO-129): "No included GB (Recommended)". **Changed 2026-12-25 for Pro and Team** ([owner decision 1341](DESIGN.md#od-1341)): 10 GB, and 10 GB a paid seat. Every compute plan includes UR Pro and so its 10 GB ([owner decision 1365](DESIGN.md#od-1365)).
 
 **Q-TIER-22.** What happens to hosted storage when the balance runs out? *Options:* (a) read-only at suspension, the person asked to add credits or move to local islands with owner decision 816's wizard, deleted only 60 days later after warnings at 30, 7 and 1 days; (b) the same, deleted 30 days later; (c) deleted at the grace's end. *Answer:* (b), **decided by the owner 2026-12-15 (CO-129)**: "Read-only, delete after 30 days". The draft recommended (a). Storage goes read-only at suspension, the wizard offered, and is deleted 30 days later, after warnings at 14, 7 and 1 days (48.11). *Decider:* owner, decided (CO-129). **Since 2026-12-24 ([owner decision 1203](DESIGN.md#od-1203), the lead's):** nothing is deleted while the network can't move its storage home.
 
@@ -24044,15 +24046,16 @@ copy        the release build copies cmd/compile, cmd/link and the internal pack
             script and checked by hash, never edited by hand
 changes     each is a small patch kept beside the script: flags reset for each tool, since the linker's
             start-up claims names the compiler uses; and the runtime's idle and timer hooks (58.5)
-ur          native, linked into `ur` (Q-WASM-9): `ur` starts itself again with a hidden command, so that each
-            call has a process of its own, since both tools keep global state and end by exiting. The flag
-            names that the linker claims as a program starts stay away from `ur`'s own; `ur`'s size and start
-            time are measured with and without it
+ur          native, linked into a release's `ur` (Q-WASM-9): `ur` starts itself again with a hidden command, so
+            that each call has a process of its own, since both tools keep global state and end by exiting. The
+            library is inside `ur` too, so nothing lies beside it for Go apps. The `ur` in an enclave has
+            neither, since Go is never built there, and `ur go build` says so (DESIGN.md owner decision 1366).
+            `ur`'s size and start time are measured with and without it; no test has run, 2026-12-25
 desktops    the Windows and Linux apps, which ship no `ur` (DESIGN.md owner decision 1352): the toolchain as wasm, inside the app, which starts no compiler program
 phones      the toolchain as wasm, in a hidden web view of its own (58.4)
 ur.io       the toolchain as wasm, in a Worker of its own, downloaded at the first build, after asking, never part of
             sidecar.wasm, which is over its size goal already (D-SDK-19)
-library     prebuilt, in the app's own files on desktops and phones, and a download on ur.io; only the
+library     prebuilt, inside `ur`, in the app's own files on desktops and phones, and a download on ur.io; only the
             packages a build needs are opened
 driver      ours, from go/build and golang.org/x/mod: it picks files, reads go.mod, orders the packages and
             calls the two tools; the `go` command isn't used, since it starts processes
@@ -24254,7 +24257,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 
 - **Apple.** Guideline 2.5.2 says apps may not "download, install, or execute code which introduces or changes features or functionality of the app", and makes an exception "in limited circumstances" for apps that teach, develop or test code, if the source is "completely viewable and editable by the user". 4.7 allows some software not in the binary, naming HTML5 and JavaScript mini apps and plug-ins, with rules on moderation, an index and native APIs. Neither names wasm.
 - **So at first** a phone runs only what the person or their agents built, with the source always open to view and edit, and no gallery or share link (Q-WASM-4).
-- **Nobody asks App Review first.** Asked how Go apps go into the iPhone app, the owner decided on 2026-12-24: "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). The answer of the same day to Q-WASM-15 says it again: "Don't ask first" (CO-209). So this release's iPhone app carries them, and App Review sees them in it. They have a build switch of their own on iPhone and iPad (being built, 2026-12-25): with it off there's no build, run or page for them there, and the rest of the app is unchanged. A refusal then holds up Go apps on iPhone alone, and not the release.
+- **Nobody asks App Review first.** Asked how Go apps go into the iPhone app, the owner decided on 2026-12-24: "Submit without asking" ([owner decision 1193](DESIGN.md#od-1193)). The answer of the same day to Q-WASM-15 says it again: "Don't ask first" (CO-209). So this release's iPhone app carries them, and App Review sees them in it. They have a build switch of their own on iPhone and iPad (being built, 2026-12-25): with it off there's no build, run or page for them there, and the rest of the app is unchanged. A refusal then holds up Go apps on iPhone alone, and not the release. An approval that another device asks for keeps its whole text there too, the words "Go app" included ([owner decision 1362](DESIGN.md#od-1362)).
 - **Google Play** bars downloaded executable code, but not "code that runs in a virtual machine or an interpreter".
 
 ### 58.10 Alternatives considered
@@ -24304,7 +24307,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **Q-WASM-6. Do Go apps get a screen in the app?** *Options:* (a) not at first: text, files, and pages they publish; (b) their own page shown in the app, from the first version. *Answer:* (a). It also keeps the first Apple review simpler. *Decider:* owner, decided 2026-12-24 (CO-198). The list of a person's Go apps is on the Programs page, as a second group below the programs ([owner decision 1201](DESIGN.md#od-1201)); its pages are DESIGN-UI.md's T73 to T77.
 - **Q-WASM-7. Where do modules come from?** *Options:* (a) Go's public proxy and checksum database, fetched through URnetwork's network; (b) only modules the person has put in EVS. *Answer:* (a), kept in EVS after the first fetch. The proxy sees module names and an exit's address, not the person's. *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-8. Does the library ship prebuilt or as source?** *Answer:* prebuilt, 21 MB with xz. Source is 7 MB, but building all of it took 28 s of CPU on the test Mac. *Decider:* owner, decided 2026-12-24 (CO-209).
-- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Answer:* inside `ur`, so there is one file to install and nothing to go missing. It adds 21 MB to every copy of `ur`, enclaves' included. Beside it was recommended, for that reason. *Decider:* owner, decided 2026-12-24 (CO-209).
+- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Answer:* inside `ur`, so there is one file to install and nothing to go missing. Beside it was recommended, since inside it adds to the size of every copy of `ur`. What is built: a release's `ur` has the compiler and the library inside it. The `ur` in an enclave has neither, since Go is never built there, and `ur go build` says so ([owner decision 1366](DESIGN.md#od-1366), the lead's). *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-10. Is an app told of its own writes?** *Options:* (a) no, unless it asks; (b) yes, marked as its own. *Answer:* (b). What follows a folder is a device, and there can be many writers and readers in one. (a) was recommended, since a handler that writes to the folder it follows can set itself off for ever, each turn a signed push. The mark, `ur.SkipOwn` and EVS's push limits answer that. *Decider:* owner, decided 2026-12-24 (CO-210).
 - **Q-WASM-11. Who remembers where an app left off?** *Options:* (a) the app, by keeping `ev.Version` and passing `Since`; (b) the host, for each file's hash. *Answer:* (a). Only the app knows when it has finished with a change, and a rebuilt file has a new hash. *Decider:* owner, decided 2026-12-24 (CO-209).
 - **Q-WASM-12. When does a process's sidecar join the network?** *Options:* (a) at its first call that needs it; (b) as it starts. *Answer:* (a). A Go app that only computes then makes no device on the servers and works offline. The first call takes longer, by a sign-up and an admission. *Decider:* owner, decided 2026-12-24 (CO-209).
@@ -25886,7 +25889,7 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 | Q-TIER-18 | §48 | What does the products page show? | (a), decided by the owner (CO-129, "As in the mock (Recommended)"): the six plans in one lineup with a comparison table, What credits buy, credits, pay as you go and a Team's shared balance. | owner, decided (CO-129) |
 | Q-TIER-19 | §48 | When is it built? | (a), decided by the owner (CO-129, "Before the merge (Recommended)"): with M9, M12a, M13a and M14. | owner, decided (CO-129) |
 | Q-TIER-20 | §48 | Does 0.05 credits a GB-month cover what a GB stored costs? | (a), decided by the owner (CO-129, "Check before launch (Recommended)"): computed from §19.6's hardware before launch, any shortfall brought to the owner; the price is the owner's (CO-126). | owner, decided (CO-126, CO-129) |
-| Q-TIER-21 | §48 | Does a compute plan include any GB? | (a), decided by the owner (CO-129, "No included GB (Recommended)"): none; storage draws the month's compute. Changed for Pro and Team by [owner decision 1341](DESIGN.md#od-1341): 10 GB, and 10 GB a paid seat | owner, decided (CO-129) |
+| Q-TIER-21 | §48 | Does a compute plan include any GB? | (a), decided by the owner (CO-129, "No included GB (Recommended)"): none; storage draws the month's compute. Changed for Pro and Team by [owner decision 1341](DESIGN.md#od-1341): 10 GB, and 10 GB a paid seat; every compute plan has Pro's 10 GB ([owner decision 1365](DESIGN.md#od-1365)) | owner, decided (CO-129) |
 | Q-TIER-22 | §48 | What happens to hosted storage when the balance runs out? | (b), decided by the owner (CO-129, "Read-only, delete after 30 days"): read-only at suspension, deleted 30 days later after warnings at 14, 7 and 1 days, the wizard to local islands offered; nothing is deleted while the network can't move its storage home ([owner decision 1203](DESIGN.md#od-1203)). | owner, decided (CO-129) |
 | Q-TIER-23 | §48 | Is storage charged on what is stored or what is provisioned? | (a), decided by the owner (CO-129): logical stored bytes, hourly, as charge kind 7, `storage`; and its transfer in and out on the transfer balance. | owner, decided (CO-129) |
 | Q-TIER-24 | §48 | Should the encryption note change? | (c), decided by the owner (CO-129): "All plans include end-to-end encryption, so that your traffic/data/prompts/work stay private to only you."; the audit link stays separate and scoped (Q-OB-29). | owner, decided (CO-129) |
@@ -25984,7 +25987,7 @@ Every Q- item, 707 in all, each answered (CO-14). An answer stands as the design
 | Q-WASM-6 | §58 | Do Go apps get a screen in the app? | (a): not at first. They have text, files, and pages they publish. | owner, decided (CO-198) |
 | Q-WASM-7 | §58 | Where do modules come from? | (a): Go's public proxy and checksum database, fetched through URnetwork's network, and kept in EVS after the first fetch. | owner, decided (CO-209) |
 | Q-WASM-8 | §58 | Does the library ship prebuilt or as source? | Prebuilt, 21 MB with xz. | owner, decided (CO-209) |
-| Q-WASM-9 | §58 | Is the desktop compiler inside `ur`, or a file beside it? | Inside `ur`. | owner, decided (CO-209) |
+| Q-WASM-9 | §58 | Is the desktop compiler inside `ur`, or a file beside it? | Inside `ur`, with the library; the `ur` in an enclave has neither. | owner, decided (CO-209) |
 | Q-WASM-10 | §58 | Is an app told of its own writes? | (b): yes, marked as its own; `ur.SkipOwn` leaves them out. | owner, decided (CO-210) |
 | Q-WASM-11 | §58 | Who remembers where an app left off? | (a): the app, by keeping the version that it has handled. | owner, decided (CO-209) |
 | Q-WASM-12 | §58 | When does a process's sidecar join the network? | (a): at its first call that needs it. | owner, decided (CO-209) |

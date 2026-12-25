@@ -1,5 +1,5 @@
 // The compiler and the library inside ur (DESIGN-COMPUTE.md §58.3, Q-WASM-9). A release builds ur with an overlay, which
-// for the go command puts files where the checkout has none, so nothing of Go's source is ever committed:
+// for the go command puts files where the checkout has none, or an empty folder, so nothing of Go's source is ever committed:
 //
 //	<out>/overlay.json      for go build -overlay
 //	<out>/source/           the copy's packages, under the import path of ur's package gotool, and linked.go in place of
@@ -115,8 +115,15 @@ func writeEmbed(copyFiles map[string][]byte, copyHash string, folders *embedFold
 	}
 	overlay := &buildOverlay{Replace: map[string]string{}}
 	for filePath := range sourceFiles {
-		local := filepath.FromSlash(filePath)
-		overlay.Replace[filepath.Join(intoDirectory, local)] = filepath.Join(sourceDirectory, local)
+		place := filepath.Join(intoDirectory, filepath.FromSlash(filePath))
+		overlay.Replace[place] = filepath.Join(sourceDirectory, filepath.FromSlash(filePath))
+		// the go command runs its assembler in the package's own folder, which an overlay doesn't make. An empty one is
+		// nothing to git or to a build
+		if strings.HasSuffix(filePath, ".s") {
+			if err := os.MkdirAll(filepath.Dir(place), 0o755); err != nil {
+				return err
+			}
+		}
 	}
 	if _, err := writeOutput(folders.output, embedLibraryName, library, 0o644); err != nil {
 		return err
