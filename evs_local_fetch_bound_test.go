@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -171,6 +172,19 @@ func TestEvsGitBoundEndsACommandAtItsTime(t *testing.T) {
 		if passed, output := bound.close(); !passed || string(output) != "oved" {
 			t.Errorf("moves %t: ended by its bound %t, with %q", moves, passed, output)
 		}
+	}
+}
+
+// What a command says early, or in two writes, is heard though only the end of its error output is kept.
+func TestEvsGitBoundHearsTheWholeErrorOutput(t *testing.T) {
+	bound := &evsGitBound{clock: newTestEnvelopeClock(), byteCount: 32, words: slices.Concat(evsGitDiskFullWords, evsGitStarvedWords)}
+	for _, part := range []string{"Reading: 1\rfatal: Out of mem", "ory, malloc failed\n", strings.Repeat("Reading: 2\r", 8)} {
+		if _, err := bound.Write([]byte(part)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bound.said(evsGitStarvedWords) || bound.said(evsGitDiskFullWords) {
+		t.Errorf("it heard %v", bound.heard)
 	}
 }
 
