@@ -83,6 +83,16 @@ func TestHostStoreExtensionAtTheCleanReleasePasses(t *testing.T) {
 			beside: "Library/Application Support/Google/Chrome/Default/Extensions/abcdef/1.9_0/manifest.json", besideBody: `{"name":"URnetwork VPN","version":"1.9"}`, found: true},
 		{name: "firefox clean", goos: "linux", file: ".mozilla/firefox/synthetic.default/extensions.json", body: `{"addons":[{"id":"urnetwork@bringyour.com","version":"2.1"}]}`, found: false},
 		{name: "firefox older", goos: "linux", file: ".mozilla/firefox/synthetic.default/extensions.json", body: `{"addons":[{"id":"urnetwork@bringyour.com","version":"1.0"}]}`, found: true},
+		{name: "chrome clean and turned off", goos: "darwin", file: "Library/Application Support/Google/Chrome/Default/Extensions/abcdef/2.0.0_0/manifest.json", body: `{"name":"URnetwork VPN","version":"2.0.0"}`,
+			beside: "Library/Application Support/Google/Chrome/Default/Secure Preferences", besideBody: `{"extensions":{"settings":{"abcdef":{"disable_reasons":[ 1 ]}}}}`, found: true},
+		{name: "chrome clean and turned off, as older versions write it", goos: "linux", file: ".config/google-chrome/Default/Extensions/abcdef/2.0.0_0/manifest.json", body: `{"name":"URnetwork VPN","version":"2.0.0"}`,
+			beside: ".config/google-chrome/Default/Preferences", besideBody: `{"extensions":{"settings":{"abcdef":{"disable_reasons":1}}}}`, found: true},
+		{name: "chrome clean and on", goos: "darwin", file: "Library/Application Support/Google/Chrome/Default/Extensions/abcdef/2.0.0_0/manifest.json", body: `{"name":"URnetwork VPN","version":"2.0.0"}`,
+			beside: "Library/Application Support/Google/Chrome/Default/Secure Preferences", besideBody: `{"extensions":{"settings":{"abcdef":{"disable_reasons":[]}}}}`, found: false},
+		{name: "chrome clean beside another extension that is off", goos: "darwin", file: "Library/Application Support/Google/Chrome/Default/Extensions/abcdef/2.0.0_0/manifest.json", body: `{"name":"URnetwork VPN","version":"2.0.0"}`,
+			beside: "Library/Application Support/Google/Chrome/Default/Secure Preferences", besideBody: `{"extensions":{"settings":{"ghijkl":{"disable_reasons":[1]}}}}`, found: false},
+		{name: "firefox clean and turned off", goos: "linux", file: ".mozilla/firefox/synthetic.default/extensions.json", body: `{"addons":[{"id":"urnetwork@bringyour.com","version":"2.1","active":false}]}`, found: true},
+		{name: "firefox clean and on", goos: "linux", file: ".mozilla/firefox/synthetic.default/extensions.json", body: `{"addons":[{"id":"urnetwork@bringyour.com","version":"2.1","active":true}]}`, found: false},
 	} {
 		home := t.TempDir()
 		writeFile(filepath.Join(home, c.file), c.body)
@@ -216,6 +226,11 @@ func TestHostStoreRefusalSaysWhatToUpdate(t *testing.T) {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("the refusal shows %q: %s", unwanted, text)
 		}
+	}
+	// one that is turned off is told to be turned on, not updated
+	off := SidecarHostCredentialStore{Kind: hostStoreKindExtension, Browser: "Firefox", Version: "2027.1.2", CleanVersion: "2027.1.2", Off: true}.Advice()
+	if !strings.Contains(off, "Firefox (version 2027.1.2) is turned off") || !strings.Contains(off, "Turn the extension on, or remove it.") || strings.Contains(off, "Update") {
+		t.Errorf("turned off: %s", off)
 	}
 	// while no clean release is out the sentence names none
 	roots.extensionCleanVersion = ""
