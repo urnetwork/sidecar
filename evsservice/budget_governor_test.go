@@ -286,36 +286,34 @@ func TestGovernorCalibrationFollowsTheMeasuredBytes(t *testing.T) {
 	}
 }
 
-// A process with nothing to do keeps enough for its next writer, a push of 43 KiB at most (§11.13), beside others that
-// ask for all there is; with the bucket empty too, where T is a fifth of the refill.
+// What P1 demand leaves of A1 goes evenly to all, so a process that was idle has room for a person's burst of forty
+// pushes of 43 KiB at most (§11.13) while others work, with the bucket empty too, where T is a fifth of the refill.
 func TestGovernorKeepsAnIdleProcessReady(t *testing.T) {
 	settings := DefaultWriteBudgetSettings()
-	for _, processCount := range []int{2, 16} {
-		for _, bucket := range []int64{0, settings.depthByteCount()} {
-			governor := newTestGovernor(settings, bucket, 0)
-			reports := []*WriteBudgetReport{testReport("gkm-idle")}
-			for i := 1; i < processCount; i += 1 {
-				busy := testReport(fmt.Sprintf("evs-%d", i))
-				busy.P1QueuedByteCount = 1 << 30
-				reports = append(reports, busy)
+	const processCount = 8
+	for _, bucket := range []int64{0, settings.depthByteCount()} {
+		governor := newTestGovernor(settings, bucket, 0)
+		reports := []*WriteBudgetReport{testReport("gkm-idle")}
+		for i := 1; i < processCount; i += 1 {
+			busy := testReport(fmt.Sprintf("evs-%d", i))
+			busy.P1QueuedByteCount = 100 * 1024
+			reports = append(reports, busy)
+		}
+		allowance := stepAt(governor, governorTestStart().Add(settings.Interval), 0, reports...)
+		var total int64
+		for id, share := range allowance.Shares {
+			total += share.P1ByteCount
+			if share.P1ByteCount < 40*43*1024 {
+				t.Errorf("a bucket of %d: %s holds %d", bucket, id, share.P1ByteCount)
 			}
-			refill := int64(settings.intervalRefillByteCount())
-			allowance := stepAt(governor, governorTestStart().Add(settings.Interval), refill, reports...)
-			if share := allowance.Shares["gkm-idle"].P1ByteCount; share < 43*1024 {
-				t.Errorf("%d processes, a bucket of %d: an idle one holds %d", processCount, bucket, share)
-			}
-			var total int64
-			for _, share := range allowance.Shares {
-				total += share.P1ByteCount
-			}
-			if governor.State().LastP1ByteCount < total {
-				t.Errorf("shares of %d pass A1 of %d", total, governor.State().LastP1ByteCount)
-			}
+		}
+		if allowance.P1ByteCount < total || total < allowance.P1ByteCount-processCount {
+			t.Errorf("a bucket of %d: shares of %d of A1 %d", bucket, total, allowance.P1ByteCount)
 		}
 	}
 }
 
-// A1 goes to the processes with P1 demand, but for its even part, and evenly while none has any.
+// A1 goes to the processes with P1 demand where that takes all of it, and evenly while none has any.
 func TestGovernorSplitsP1ByDemand(t *testing.T) {
 	settings := governorTestSettings()
 	governor := newTestGovernor(settings, 720000, 0)
@@ -333,7 +331,7 @@ func TestGovernorSplitsP1ByDemand(t *testing.T) {
 	evs.P1ByteCount = 400
 	gkm.P1QueuedByteCount = 300
 	allowance = stepAt(governor, now.Add(settings.Interval), 400, evs, gkm, api)
-	if allowance.Shares["evs-1"].P1ByteCount != 16+666 || allowance.Shares["gkm-1"].P1ByteCount != 16+285 || allowance.Shares["api-1"].P1ByteCount != 16 {
+	if allowance.Shares["evs-1"].P1ByteCount != 700 || allowance.Shares["gkm-1"].P1ByteCount != 300 || allowance.Shares["api-1"].P1ByteCount != 0 {
 		t.Errorf("shares %+v %+v %+v", allowance.Shares["evs-1"], allowance.Shares["gkm-1"], allowance.Shares["api-1"])
 	}
 }

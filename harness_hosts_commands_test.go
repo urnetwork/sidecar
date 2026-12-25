@@ -312,6 +312,60 @@ func TestHarnessHostsWriterCap(t *testing.T) {
 	}
 }
 
+// An enclave whose commands share the tokens of its root.
+type testHarnessHostRootContainer struct{ *testHarnessBashContainer }
+
+func (self *testHarnessHostRootContainer) RootHandle() (*os.File, error) {
+	return nil, errors.New("the test opens no root")
+}
+
+// DUE-21. A test run stopped to give its room back, between its admission and
+// its first process, is queued again. It isn't taken for one whose enclave is
+// gone, which would report a check as over that never ran.
+func TestHarnessHostsStoppedBeforeItsProcess(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	var pool *HarnessHostPool
+	stop := false
+	source := HarnessHostSource{Local: true, SidecarId: sample.SidecarId, Enclave: true,
+		Sample: func(context.Context) (*HarnessHostSample, error) { return &sample, nil },
+		Allowed: func(ctx context.Context) bool {
+			if stop {
+				stop = false
+				pool.pressure(sample.SidecarId, true)
+				pool.pressure(sample.SidecarId, false)
+			}
+			return ctx.Err() == nil
+		}}
+	pool, err := NewHarnessHostPool(DefaultHarnessSettings().Hosts, world.clock, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.refresh(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	container := &testHarnessHostRootContainer{newTestHarnessBashContainer()}
+	world.harness.hosts, world.harness.container, agent.profile = pool, container, HarnessProfileEnclave
+	call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileEnclave, ToolCallId: "check", ToolName: harnessToolBash})
+	call.agent, call.tier = agent, HarnessToolTierWrite
+	runs := 0
+	tool := &harnessTestTool{name: harnessToolBash, tier: HarnessToolTierWrite, execute: func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		runs++
+		if runs == 1 {
+			stop = true
+			_, release, err := call.buildEnvironment(ctx, container)
+			release()
+			return nil, err
+		}
+		return &HarnessToolResult{Text: `{"exit_code":0}`, Trust: HarnessToolUntrusted}, nil
+	}}
+	result, err := call.executeOnHost(t.Context(), tool, []byte(`{"command":"make test"}`), nil)
+	if err != nil || runs != 2 || !strings.Contains(result.Text, `"exit_code":0`) {
+		t.Fatalf("after it was stopped, %d runs, %+v, %v", runs, result, err)
+	}
+}
+
 // A command killed for memory runs again with its figure raised, and stops
 // where the figure is more than any host has.
 func TestHarnessHostsMemoryKillQueuesAgain(t *testing.T) {

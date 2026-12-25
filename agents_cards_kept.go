@@ -1,0 +1,161 @@
+//go:build !ios_extension && !sidecar_http
+
+// The cards a watch keeps from one pass to the next, and a client from one child's registration to the next
+// (DESIGN-COMPUTE §20.4, §20.5, §20.7).
+//
+// A watch passes over the cards of every agent it serves at each change of a repo it leases, and each new agent's card is
+// such a change. Reading every card anew at each pass made a run of 500 helpers read its cards some hundred thousand
+// times, from evs and through every check, for the one card a pass that had changed.
+//
+//	kept     what evs gave for a card's path and the reader verified: its history and its versions' bytes, never what
+//	         became of them. Who may write a card and what has expired are judged at each pass, at that pass's state
+//	         (agentsReaderCheck), as for a card just read
+//	moved    a pass begins at the ref's verified head and lets go of each card the pushes since the last pass's head
+//	         touched, read from evs's log and chained from the one head to the other, so evs can leave none out
+//	         (evs_touched.go). Where the device cannot tell, it lets go of all of them and reads them
+//	bound    SkillSettings.CardKeptByteCount, and the cards the last pass read: a card past either is read at each pass
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"maps"
+)
+
+// One watch's kept cards, of its passes' goroutine alone, or a client's own under its parentCardsToken.
+type agentCardsKept struct {
+	client *AgentsClient
+	// the head of the agents repo's main ref the last pass began at, nil for one that nothing leads on from
+	mark      *evsHeadMark
+	answers   map[agentCardQuestion]*agentCardAnswer
+	byteCount int64
+}
+
+// A card's path and one version of it, or its history at version 0.
+type agentCardQuestion struct {
+	path    string
+	version uint64
+}
+
+// What evs gave for it.
+type agentCardAnswer struct {
+	history *EvsHistory
+	info    *EvsFileInfo
+	data    []byte
+	// whether the pass under way read it
+	asked bool
+}
+
+// About what an answer takes in memory: its bytes, and a row's fields for each version.
+func (self *agentCardAnswer) byteCount() int64 {
+	const rowByteCount = 256
+	rows := 1
+	if self.history != nil {
+		rows += len(self.history.Versions)
+	}
+	return int64(len(self.data)) + rowByteCount*int64(rows)
+}
+
+// None kept yet.
+func newAgentCardsKept(client *AgentsClient) *agentCardsKept {
+	return &agentCardsKept{client: client, answers: map[agentCardQuestion]*agentCardAnswer{}}
+}
+
+// AgentsClient.cardReader for one pass of the watch, which reads only the cards that moved since its last. The pass
+// begins at its first card, so one that reads none asks for nothing.
+func (self *agentCardsKept) cardReader(ctx context.Context, place *agentsPlace) func(name AgentName) (*AgentCardRead, error) {
+	repo, ok := place.agentsRepo.(*EvsRepo)
+	if !ok {
+		return self.client.cardReader(ctx, place)
+	}
+	begun := false
+	return agentCardsOnce(func(name AgentName) (*AgentCardRead, error) {
+		if !begun {
+			begun = true
+			self.begin(ctx, repo)
+		}
+		return self.client.readCardFrom(ctx, place, &agentCardsKeptRepo{EvsRepo: repo, kept: self}, name)
+	})
+}
+
+// Lets go of what moved since the last pass, and of what that pass did not read.
+func (self *agentCardsKept) begin(ctx context.Context, repo *EvsRepo) {
+	var mark *evsHeadMark
+	if refId, err := repo.resolveRefId(ctx, nil, nil); err == nil {
+		if head, err := repo.readHeadSummary(ctx, refId, false); err == nil {
+			mark = repo.headMarkAt(refId, head.Version, head.Chain)
+		}
+	}
+	touched := repo.touchedSince(ctx, self.mark, mark, nil)
+	self.mark = mark
+	moved := map[string]bool{}
+	maps.DeleteFunc(self.answers, func(question agentCardQuestion, answer *agentCardAnswer) bool {
+		if _, ok := moved[question.path]; !ok {
+			moved[question.path] = touched.touches(question.path)
+		}
+		if answer.asked && !moved[question.path] {
+			answer.asked = false
+			return false
+		}
+		self.byteCount -= answer.byteCount()
+		return true
+	})
+}
+
+// The answer kept for question, nil for none.
+func (self *agentCardsKept) answer(question agentCardQuestion) *agentCardAnswer {
+	answer := self.answers[question]
+	if answer != nil {
+		answer.asked = true
+	}
+	return answer
+}
+
+// Keeps answer, read by the pass under way, where the pass knows its head and the bound leaves room.
+func (self *agentCardsKept) keep(question agentCardQuestion, answer *agentCardAnswer) {
+	if self.mark == nil || self.answers[question] != nil || self.client.settings.CardKeptByteCount < self.byteCount+answer.byteCount() {
+		return
+	}
+	answer.asked = true
+	self.answers[question] = answer
+	self.byteCount += answer.byteCount()
+}
+
+// The agents repo as the card reader of such a pass reads it.
+type agentCardsKeptRepo struct {
+	*EvsRepo
+	kept *agentCardsKept
+}
+
+// EvsRepo.History of a card's path, or the one kept. One that evs did not give whole is asked for again at each pass.
+func (self *agentCardsKeptRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	question := agentCardQuestion{path: args.Path}
+	if answer := self.kept.answer(question); answer != nil {
+		return answer.history, nil
+	}
+	history, err := self.EvsRepo.History(ctx, args)
+	if err == nil && history.Whole && !history.Held {
+		self.kept.keep(question, &agentCardAnswer{history: history})
+	}
+	return history, err
+}
+
+// EvsRepo.ReadHead of one version of a card, or the bytes kept.
+func (self *agentCardsKeptRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	question := agentCardQuestion{path: args.Path, version: args.Version}
+	if answer := self.kept.answer(question); answer != nil {
+		if _, err := out.Write(answer.data); err != nil {
+			return nil, err
+		}
+		return answer.info, nil
+	}
+	// out bounds what a card may take, so the copy is never larger than that
+	var data bytes.Buffer
+	info, err := self.EvsRepo.ReadHead(ctx, args, io.MultiWriter(out, &data))
+	if err == nil && args.Version != 0 && !info.Held && info.Offline == nil && info.Drop == nil {
+		self.kept.keep(question, &agentCardAnswer{info: info, data: data.Bytes()})
+	}
+	return info, err
+}

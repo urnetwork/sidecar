@@ -190,7 +190,8 @@ func TestAProposalThatNeverLandedIsTold(t *testing.T) {
 }
 
 // A revocation made from the devices list whose answer was lost, and which was then refused or lapsed, tells the person
-// that the device stands, once. One that another device's revocation did meanwhile tells nothing.
+// that the device stands, once: at the refusal, and for one whose time ended once the log was read, which may hold it.
+// One that another device's revocation did meanwhile tells nothing.
 func TestARevocationThatNeverLandedIsTold(t *testing.T) {
 	for _, test := range []struct {
 		answers []string
@@ -222,6 +223,15 @@ func TestARevocationThatNeverLandedIsTold(t *testing.T) {
 			if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if test.late {
+			if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != SidecarProposalWaiting || !strings.Contains(standing.Text, "has yet to read whether the network took it") ||
+				len(world.events.of(SidecarEventApprovalPending)) != before {
+				t.Fatalf("before the log was read: %+v", standing)
+			}
+			world.sidecar.ctx = t.Context()
+			world.sidecar.readLapsedProposals()
+			world.sidecar.readLapsedProposals()
 		}
 		events := world.events.of(SidecarEventApprovalPending)[before:]
 		if test.revoked {
@@ -256,6 +266,11 @@ func TestAProposalsProgressNamesWhoMaySign(t *testing.T) {
 		!slices.Equal(progress.WaitsFor, waiting) {
 		t.Fatalf("while it waits: %+v", progress)
 	}
+	// where a lost post's answer is read from
+	state := team.log.State()
+	if position, found := state.ringFind(state.n+1, [32]byte(proposalId)); !found || position != state.n {
+		t.Fatalf("the proposal landed at %d, %t", position, found)
+	}
 	if verdict := team.cosign(team.adminB, proposalId); verdict.Refusal != nil {
 		t.Fatal(verdict.Refusal)
 	}
@@ -275,10 +290,15 @@ func TestAProposalsProgressNamesWhoMaySign(t *testing.T) {
 	}
 }
 
-// An authority that answers a proposal's progress as a test sets it.
+// An authority that answers a proposal's progress, and where a statement landed, as a test sets them.
 type ownProposalProgress struct {
 	SidecarAuthority
 	progress *SidecarProposalProgress
+	landedAt uint64
+}
+
+func (self *ownProposalProgress) StatementPosition(statementId []byte) (uint64, bool) {
+	return self.landedAt, self.landedAt != 0
 }
 
 func (self *ownProposalProgress) ProposalProgress(proposalId []byte) (*SidecarProposalProgress, bool) {
@@ -297,6 +317,7 @@ func TestAProposalThatClosedWhileAwayIsToldFromTheState(t *testing.T) {
 		{progress: &SidecarProposalProgress{Missing: 1}, outcome: SidecarProposalWaiting},
 		{progress: &SidecarProposalProgress{Closed: ConfigProposalCompleted, ClosedAt: 9}, outcome: SidecarProposalEffective},
 		{progress: &SidecarProposalProgress{Closed: ConfigProposalVetoed, ClosedAt: 9}, outcome: SidecarProposalVetoed},
+		{progress: &SidecarProposalProgress{Closed: ConfigProposalVoided, ClosedAt: 9}, outcome: SidecarProposalRefused},
 		{progress: &SidecarProposalProgress{Missing: 1}, over: true, outcome: SidecarProposalLapsed},
 		{outcome: SidecarProposalWaiting},
 		{over: true, outcome: SidecarProposalLapsed},
@@ -310,7 +331,7 @@ func TestAProposalThatClosedWhileAwayIsToldFromTheState(t *testing.T) {
 		if test.revoked {
 			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = 9 })
 		}
-		world.sidecar.settleOwnProposals(&ownProposalProgress{SidecarAuthority: world.authority, progress: test.progress}, nil)
+		world.sidecar.settleOwnProposals(&ownProposalProgress{SidecarAuthority: world.authority, progress: test.progress}, nil, true)
 		if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != test.outcome {
 			t.Errorf("%+v: %+v", test, standing)
 		}
@@ -347,6 +368,119 @@ func TestEveryProposedActNamesWhatItIs(t *testing.T) {
 		named := test.subject == nil || strings.Contains(act, test.subject.String())
 		if !strings.Contains(act, test.act) || !named || undone == "" || item.Proposal.Silent != test.silent || item.Decided != test.silent {
 			t.Errorf("%s: %q %q %+v", signedType, act, undone, item)
+		}
+	}
+}
+
+// The answer to a revocation's post was lost, and the device was away until its time was over. The network had taken it:
+// the person reads that it took effect, or how its proposal ended, and never that it lapsed before it landed.
+func TestAStatementWhoseAnswerWasLostIsToldFromTheLog(t *testing.T) {
+	for _, test := range []struct {
+		signatures int
+		progress   *SidecarProposalProgress
+		outcome    string
+		endedAt    uint64
+		text       string
+	}{
+		{signatures: 1, outcome: SidecarProposalEffective, endedAt: 5, text: "took effect, at entry 5"},
+		{signatures: 2, progress: &SidecarProposalProgress{Closed: ConfigProposalCompleted, ClosedAt: 6}, outcome: SidecarProposalEffective, endedAt: 6, text: "took effect, at entry 6"},
+		{signatures: 2, progress: &SidecarProposalProgress{Missing: 1}, outcome: SidecarProposalLapsed, text: "without the signatures it needed"},
+	} {
+		world := newRevokeTestWorld(t)
+		world.authority.edit(func() { world.authority.signatures[world.otherId] = test.signatures })
+		plan, err := world.sidecar.PreviewDeviceRevoke(t.Context(), world.otherId, DeviceRevokeLost, time.Time{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.deltaApi.answers = []string{"lost"}
+		if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatal(err)
+		}
+		world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+		if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		before := len(world.events.of(SidecarEventApprovalPending))
+		log := &ownProposalProgress{SidecarAuthority: world.authority, progress: test.progress, landedAt: 5}
+		for range 2 {
+			world.sidecar.settleOwnProposals(log, nil, true)
+		}
+		item, standing := ownProposalStanding(t, world.sidecar)
+		if standing.Outcome != test.outcome || standing.EndedAt != test.endedAt || item.Position != 5 || !strings.Contains(standing.Text, test.text) {
+			t.Errorf("%+v: %+v %+v", test, item, standing)
+		}
+		if events := world.events.of(SidecarEventApprovalPending)[before:]; len(events) != 1 {
+			t.Errorf("%+v: told %d times", test, len(events))
+		}
+	}
+}
+
+// A device that starts with a state in which its proposal completed says so at once and once, and one whose proposal
+// still waits says nothing, whatever the device's clock shows.
+func TestAnActThatEndedIsToldAtTheNextStart(t *testing.T) {
+	for _, completed := range []bool{true, false} {
+		world, _, carried := newOwnProposalWorld(t)
+		world.apply(carried)
+		world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+		before := len(world.events.of(SidecarEventApprovalPending))
+		progress, want, told := &SidecarProposalProgress{Missing: 1}, SidecarProposalWaiting, 0
+		if completed {
+			progress, want, told = &SidecarProposalProgress{Closed: ConfigProposalCompleted, ClosedAt: 9}, SidecarProposalEffective, 1
+		}
+		for range 2 {
+			world.sidecar.InstallAuthority(&ownProposalProgress{SidecarAuthority: world.authority, progress: progress})()
+		}
+		remove := world.sidecar.InstallAuthority(world.authority)
+		if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != want {
+			t.Errorf("completed %t: %+v", completed, standing)
+		}
+		remove()
+		if events := world.events.of(SidecarEventApprovalPending)[before:]; len(events) != told {
+			t.Errorf("completed %t: told %d times", completed, len(events))
+		}
+	}
+}
+
+// A Team whose person signs hundreds of such acts keeps the newest that ended, those that did not take effect before
+// those that did, and no statement. What was taken away leaves the record once nothing can bring it back.
+func TestTheActsThatEndedStayFew(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	limit := world.sidecar.settings.Alarms.EndedProposalMaxCount
+	open := func(index int, outcome string) Id {
+		item := world.sidecar.ownProposalItem(bytes.Repeat([]byte{byte(index), byte(index >> 8)}, 16), bridge.SignedType_SIGNED_ADMIN_SET,
+			bytes.Repeat([]byte{1}, 1024), world.sidecar.statementNotAfterMs(), 1)
+		item.Proposal.Outcome = outcome
+		if _, err := world.sidecar.openOwnProposal(item); err != nil {
+			t.Fatal(err)
+		}
+		return item.ItemId
+	}
+	lapsed, waiting := open(1000, SidecarProposalLapsed), open(1001, "")
+	for i := range 300 {
+		open(i, SidecarProposalEffective)
+	}
+	listed := testPendingOfKind(t, world.sidecar, SidecarApprovalProposal)
+	kept := map[Id]bool{}
+	for _, item := range listed {
+		kept[item.ApprovalId] = true
+	}
+	if len(listed) != limit+1 || !kept[lapsed] || !kept[waiting] {
+		t.Fatalf("%d listed, the lapsed one %t, the waiting one %t", len(listed), kept[lapsed], kept[waiting])
+	}
+	world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+	world.apply(nil)
+	world.apply(nil)
+	open(1002, SidecarProposalEffective)
+	record, err := world.sidecar.loadAlarmRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(record.Items) > limit+2 {
+		t.Fatalf("%d items are kept", len(record.Items))
+	}
+	for _, item := range record.Items {
+		if item.Proposal.Outcome != "" && item.Proposal.Statement != nil {
+			t.Fatalf("an ended act keeps its statement: %+v", item)
 		}
 	}
 }

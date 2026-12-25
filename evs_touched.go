@@ -46,7 +46,15 @@ type evsTouchedEpoch struct {
 // The head listing was read at, nil where what a path shows depends on more than the ref's own pushes, or where the
 // holder was away and the cache answered.
 func (self *EvsRepo) headMark(listing *EvsListing) *evsHeadMark {
-	if listing.Offline != nil || listing.HeadVersion == 0 {
+	if listing.Offline != nil {
+		return nil
+	}
+	return self.headMarkAt(listing.RefId, listing.HeadVersion, listing.headChain)
+}
+
+// headMark of a ref's verified head itself.
+func (self *EvsRepo) headMarkAt(refId Id, version uint64, chain [sha256.Size]byte) *evsHeadMark {
+	if version == 0 {
 		return nil
 	}
 	if ruled, err := self.prefixRuled(); err != nil || ruled != nil {
@@ -59,7 +67,7 @@ func (self *EvsRepo) headMark(listing *EvsListing) *evsHeadMark {
 	if err != nil {
 		return nil
 	}
-	mark := &evsHeadMark{refId: listing.RefId, version: listing.HeadVersion, chain: listing.headChain}
+	mark := &evsHeadMark{refId: refId, version: version, chain: chain}
 	if erasures != nil {
 		mark.erasureVersion = erasures.Version
 	}

@@ -337,6 +337,36 @@ func TestRevokeSaysWhatAVoidedRecoveryCodeLeaves(t *testing.T) {
 	}
 }
 
+// §7.9. A lost device's revocation is never held for the keys of a shared inbox, and confirming its plan confirms their loss,
+// so the terminal says before the question what each row means.
+func TestRevokeSaysWhatASharedInboxLoses(t *testing.T) {
+	words := map[string]string{
+		sidecar.InboxKeysNobody:  "its mail becomes unreadable for everyone",
+		sidecar.InboxKeysWaiting: "or the key server did not answer: its mail may become unreadable for everyone",
+		sidecar.InboxKeysOthers:  "it can't tell whether those who do have its keys",
+	}
+	for keys := range words {
+		phoneId := sidecar.NewId()
+		plan := testDevicesPlan(phoneId)
+		plan.Items = []*sidecar.DaemonDeviceRevokeItem{
+			{Effect: sidecar.DeviceRevokeEffectLose, Kind: sidecar.DeviceRevokeKindInbox, Id: hex.EncodeToString(sidecar.NewId().Bytes()), Name: "admin " + keys},
+		}
+		daemon := startTestDevicesDaemon(t, &testUrDevices{preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan}})
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"n"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String()}); code != urExitOk {
+			t.Fatalf("exit %d: %q", code, stderr.String())
+		}
+		shown := tty.written.String()
+		for row, said := range words {
+			if strings.Contains(shown, said) != (row == keys) {
+				t.Errorf("a plan with an inbox named %s: %q", keys, shown)
+			}
+		}
+	}
+}
+
 // A refusal ends the command with its code and what it means, REVOKE_PARKS_SELF naming its entry, before any question;
 // a refused presence check after the yes is REVOKE_CANCELLED; and at k > 1 the command prints the proposal to approve.
 func TestRevokePrintsRefusalsAndTheProposal(t *testing.T) {

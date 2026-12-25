@@ -93,7 +93,7 @@ func (self *InboxKeys) Notice() string {
 	name := fmt.Sprintf("the %s inbox %s", self.Kind(), self.RepoId)
 	switch self.Keys {
 	case InboxKeysWaiting:
-		return name + ": its keys have not reached this device yet, and its mail may become unreadable for everyone: keep a device that reads it online until they have, then try again"
+		return name + ": its keys have not reached this device yet, or the key server did not answer, and its mail may become unreadable for everyone: keep a device that reads it online until they have, then try again"
 	case InboxKeysNobody:
 		return name + ": nobody else reads it, and its mail becomes unreadable for everyone: add somebody to it first"
 	}
@@ -246,27 +246,26 @@ func (self *ConfigState) standingDeviceIds(memberId Id) []Id {
 	return deviceIds
 }
 
-// The inboxes whose keys revoking revokedIds may lose, and the repos they moved something into that would lose it, after waiting up to timeout for those on their way here; not
-// positive looks once.
+// The inboxes whose keys revoking revokedIds may lose, and the repos they moved something into that would lose it, after
+// waiting up to timeout for those on their way here; not positive looks once. Where ctx ends first, its error comes with
+// all that may be lost as far as this device could tell.
 func (self *Sidecar) inboxKeysAfter(ctx context.Context, state *ConfigState, revokedIds []Id, memberId *Id, timeout time.Duration) ([]*InboxKeys, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
 	inboxes, err := self.inboxKeysLost(ctx, state.inboxesLosingDevices(revokedIds, memberId, identity.SidecarId), timeout)
-	if err != nil {
-		return nil, err
+	moved, movedErr := self.movedReposAfter(ctx, state, revokedIds, memberId)
+	if err == nil {
+		err = movedErr
 	}
-	moved, err := self.movedReposAfter(ctx, state, revokedIds, memberId)
-	if err != nil {
-		return nil, err
-	}
-	return append(inboxes, moved...), nil
+	return append(inboxes, moved...), err
 }
 
 // Those of inboxes whose keys may be lost, once this device looked for the key of each it goes on reading, up to timeout,
 // or once for inboxKeyLook where that is not positive. A look that gets no answer ends with the wait, so a key server out
-// of reach never keeps the plan of a removal, or of a stolen device's revocation, from the person.
+// of reach never keeps the plan of a removal, or of a stolen device's revocation, from the person. Where ctx ends first,
+// its error comes with those no look has settled among them.
 func (self *Sidecar) inboxKeysLost(ctx context.Context, inboxes []*InboxKeys, timeout time.Duration) ([]*InboxKeys, error) {
 	settings := self.inboxKeySettings()
 	poll, bound := settings.inboxKeyPoll, timeout
@@ -282,7 +281,7 @@ func (self *Sidecar) inboxKeysLost(ctx context.Context, inboxes []*InboxKeys, ti
 	for {
 		waiting := self.lookForInboxKeys(lookCtx, inboxes)
 		if waiting && ctx.Err() != nil {
-			return nil, ctx.Err()
+			return inboxesNotHere(inboxes), ctx.Err()
 		}
 		if waiting && ended != nil && lookCtx.Err() == nil {
 			select {
@@ -290,7 +289,7 @@ func (self *Sidecar) inboxKeysLost(ctx context.Context, inboxes []*InboxKeys, ti
 				ended = nil
 			case <-self.clock.After(poll):
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return inboxesNotHere(inboxes), ctx.Err()
 			}
 			continue
 		}
