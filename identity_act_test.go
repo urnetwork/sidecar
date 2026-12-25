@@ -136,7 +136,7 @@ func (self *testActAuthority) apply(entry *SidecarAuthorityEntry) {
 type testDeltaApi struct {
 	stateLock sync.Mutex
 	posts     [][]byte
-	// "ok", "lost" (applied, the answer lost) or "refused"
+	// "ok", "lost" (applied, the answer lost), "refused" or "away" (the device that holds the store does not answer)
 	answers []string
 	n       uint64
 }
@@ -172,6 +172,8 @@ func (self *testDeltaApi) RoundTrip(request *http.Request) (*http.Response, erro
 	switch answer {
 	case "lost":
 		return nil, errors.New("the answer was lost")
+	case "away":
+		return nil, &EvsHolderOfflineError{HolderId: Id{7}, Holder: "desk", Err: errors.New("no listener")}
 	case "refused":
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
 	}
