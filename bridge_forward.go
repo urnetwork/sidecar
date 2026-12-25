@@ -15,15 +15,19 @@
 //	          time; a hint during a compile is followed after it and wants at most one more (bridge_forward_compile.go)
 //	alarms    the sink's decision names the next time its posture raises an alarm, and the loop reads the decision
 //	          then
+//	bindings  each held binding again BindingRefreshInterval after api last answered for it, and a peer's at once when
+//	          the device role refused what a client it replaced would explain (ReadBindingAgain); a changed one wants a
+//	          compile (bridge_forward_compile.go)
 //
-// Those times are the wall clock's: the next follow FollowInterval after the last, a compile's due time, and the
-// posture's overdue-alarm points (DESIGN-DETAILS 4.2.5's narrowing_overdue, at 10 min of an entry's age and at the
-// repeats), and the loop waits for the earliest on a runtime timer, which stops while the device sleeps, so a phone that
-// slept past one would follow, compile or raise the alarm only when the timer's remaining awake time ran out (§17.8's
-// after sleep or a clock step, owner decision 789's seam; QD-1422). CheckClock has the loop read the clock again at
-// once: it does what has come due and arms its wait anew from now. The VPN component's DeviceLocal.CheckClock calls it
-// at each wake and clock change, and on a desktop at the bridges' ClockCheckInterval (the sdk's forwarding roles). A
-// revocation needs none: the posture applies what it can check as a denial as each page arrives.
+// Those times are the wall clock's: the next follow FollowInterval after the last, a compile's due time, a binding's
+// refresh, and the posture's overdue-alarm points (DESIGN-DETAILS 4.2.5's narrowing_overdue, at 10 min of an entry's
+// age and at the repeats), and the loop waits for the earliest on a runtime timer, which stops while the device sleeps,
+// so a phone that slept past one would follow, compile or raise the alarm only when the timer's remaining awake time
+// ran out (§17.8's after sleep or a clock step, owner decision 789's seam; QD-1422). CheckClock has the loop read the
+// clock again at once: it does what has come due and arms its wait anew from now. The VPN component's
+// DeviceLocal.CheckClock calls it at each wake and clock change, and on a desktop at the bridges' ClockCheckInterval
+// (the sdk's forwarding roles). A revocation needs none: the posture applies what it can check as a denial as each page
+// arrives.
 //
 // Each of those times is dated by a reading of the clock taken before what caused it could be seen, never after: a
 // compile a page wants before the sink takes the page, which shows its new pin before ApplyDeltas returns; one a
@@ -40,8 +44,8 @@
 // is held in memory, as the posture's raises are: a restart raises a standing condition once more at its first meeting.
 //
 // Between compiles nothing of the network stays in memory but the pin, the timers, the settings, the last compile's
-// link targets, the standing head_alarm conditions and the binding cache: rows, entries, heads and generation keys are
-// records in the store.
+// link targets, the standing head_alarm conditions, the binding cache and the ids of the peers whose binding is missing or
+// to be read again: rows, entries, heads and generation keys are records in the store.
 //
 // A compile runs only when CompileAdmission passes. The estimate of a compile's memory is CompileEstimateRowsFactor
 // times the rows' bytes, since a row decodes into a struct and a separate allocation for each id, key and hash it
@@ -187,6 +191,11 @@ type ForwarderSettings struct {
 	BindingRetainTimeout time.Duration
 	BindingMaxCount      int
 	BindingFetchMaxCount int
+	// How long after api last answered for a held binding it is read again, and the most peers whose binding waits to be
+	// read again because the device role refused a client or a link of its own failed: 6 h and 64, as a daemon's component
+	// has them (BridgeComponentSettings). A read api did not answer is tried again as a failed compile is.
+	BindingRefreshInterval time.Duration
+	RefusedClientMaxCount  int
 	// The most zones a role's names answer under, and the most bytes of one: 4, the network's label and its alias with
 	// room for the set to grow, and 253, DNS's longest name.
 	NameZoneMaxCount     int
@@ -231,6 +240,8 @@ func DefaultForwarderSettings(hostClass ForwarderHostClass) *ForwarderSettings {
 		BindingRetainTimeout:             7 * 24 * time.Hour,
 		BindingMaxCount:                  16,
 		BindingFetchMaxCount:             64,
+		BindingRefreshInterval:           6 * time.Hour,
+		RefusedClientMaxCount:            64,
 		NameZoneMaxCount:                 4,
 		NameZoneMaxByteCount:             253,
 	}
@@ -266,7 +277,8 @@ func (self *ForwarderSettings) Validate() error {
 		return fmt.Errorf("%w: a forwarder's follow or alarm interval", errInvalidSettings)
 	case self.FollowTimeout <= 0 || self.FollowRetryInterval <= 0 || self.FetchTimeout <= 0:
 		return fmt.Errorf("%w: a forwarder's follow or fetch timeout", errInvalidSettings)
-	case self.BindingRetainTimeout <= 0 || self.BindingMaxCount <= 0 || self.BindingFetchMaxCount < 0:
+	case self.BindingRetainTimeout <= 0 || self.BindingMaxCount <= 0 || self.BindingFetchMaxCount < 0 || self.BindingRefreshInterval <= 0 ||
+		self.RefusedClientMaxCount < 0:
 		return fmt.Errorf("%w: a forwarder's binding bounds", errInvalidSettings)
 	case self.NameZoneMaxCount <= 0 || self.NameZoneMaxByteCount <= 0:
 		return fmt.Errorf("%w: a forwarder's name zone bounds", errInvalidSettings)
@@ -640,6 +652,8 @@ type Forwarder struct {
 	compileRefused uint64
 	// the zones the next compile's names answer under (SetNameZones)
 	nameZones []string
+	// the peers ReadBindingAgain named that run has not taken yet, oldest first
+	refusedPeers []Id
 
 	// owned by run alone
 	hintSeen     uint64
@@ -673,8 +687,20 @@ type Forwarder struct {
 	wantedGenerations []uint64
 	headKeysWanted    bool
 	// the sink's next alarm time not yet read at
-	sinkAlarmAt    time.Time
-	bindingsLoaded bool
+	sinkAlarmAt time.Time
+	// whether a compile has loaded the binding cache from the store, and whether one is wanted to load it, since a
+	// binding held there is to be read again (readBindingsAgain)
+	bindingsLoaded     bool
+	bindingsLoadWanted bool
+	// when the first held binding is to be read again, zero for none held
+	bindingsRefreshAt time.Time
+	// the refused peers whose binding waits to be read again, oldest first
+	bindingsWanted []Id
+	// when the bindings are read again after a read api did not answer, zero for none, and how many such in a row
+	bindingsRetryAt    time.Time
+	bindingsRetryCount int
+	// the peers whose binding the last compile waited for and its fetch did not bring
+	bindingWaits []forwarderBindingWait
 	// the alarms the last compile's state raised, so a repeat is not raised again
 	raisedCompileAlarms []BridgeAlarm
 	// the head_alarm conditions standing, by their names (the file's comment), each with the kind it was raised as
@@ -797,6 +823,25 @@ func (self *Forwarder) CheckClock() {
 	case self.clockCheck <- struct{}{}:
 	default:
 	}
+}
+
+// Has the binding of a peer read again at once (DESIGN-DETAILS 12.2.4): the device role met what a client the peer has
+// replaced would explain, a contract sealed to a client the state binds to no device under a delegation of the peer's, or
+// a link of its own to the peer that was refused or got no session. A peer that pairs again takes a new client, and no
+// entry of the log says so. The read is verified as every binding is: the same one again, or one that does not verify,
+// changes nothing, and nothing is raised, since the device role's status shows what it refused. At most
+// RefusedClientMaxCount peers wait: one past it is dropped, and its next refusal names it again. Hands the peer to the
+// loop and returns at once, so it never blocks and is safe from any goroutine, a contract's own included; after Close it
+// does nothing.
+func (self *Forwarder) ReadBindingAgain(sidecarId Id) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if len(self.refusedPeers) < self.settings.RefusedClientMaxCount && !slices.Contains(self.refusedPeers, sidecarId) {
+			self.refusedPeers = append(self.refusedPeers, sidecarId)
+		}
+	}()
+	self.CheckClock()
 }
 
 // The app's sidecar role, a full reader, witnessed pin, and found a fork or none (DESIGN-DETAILS 4.2.5's Witness): the
@@ -937,6 +982,7 @@ func (self *Forwarder) run() {
 			}
 			self.hintSeen = hint.seq
 		}
+		self.takeRefusedPeers()
 		if self.ctx.Err() != nil {
 			return
 		}
@@ -965,6 +1011,13 @@ func (self *Forwarder) run() {
 				continue
 			}
 			wake = earlierTime(wake, self.sinkAlarmAt)
+		}
+		if due := self.bindingsDueAt(now); !due.IsZero() {
+			if !due.After(now) {
+				self.readBindingsAgain(now)
+				continue
+			}
+			wake = earlierTime(wake, due)
 		}
 		// select takes any of its ready cases at random, and every case but the end's goes back to the loop's top,
 		// which reads the hint and checks the context before it steps; a request is handed only while the loop lives,
@@ -1046,6 +1099,11 @@ func (self *Forwarder) start() {
 		self.tip = tip
 		self.generations = len(generations)
 	}()
+	if self.args.Binding != nil {
+		if self.bindingsRefreshAt, err = bridgeBindingStoredRefreshAt(forwarderBindingStore{ForwarderStore: self.args.Store}, self.settings.BindingRefreshInterval); err != nil {
+			self.log.Warningf("[forward]%s the binding cache did not read: %v", self.args.NetworkId, err)
+		}
+	}
 	self.followWanted = true
 	self.followAt = startedAt.Add(self.settings.FollowInterval)
 	decision := self.readDecision()

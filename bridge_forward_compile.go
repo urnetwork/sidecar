@@ -33,6 +33,20 @@
 // unjudged in this compile's judge, and a binding the compile waited for is fetched after it, off its memory: each
 // wants one more compile.
 //
+// Between compiles run reads the held bindings again (DESIGN-DETAILS 12.2.4's current row, as a daemon's component does
+// in bridge_component.go and bridge_refused_client.go), off any compile's memory, each verified under the identity key
+// the held one was, the key a judged state admitted for its sidecar:
+//
+//	refresh   BindingRefreshInterval after api last answered for it, a time the store keeps over a restart
+//	refused   at once, once the device role refused what a client the peer has replaced would explain (ReadBindingAgain)
+//	no answer read again after the wait a failed compile has, CompileRetryInterval doubling to CompileRetryMaxInterval
+//	changed   wants a compile, whose state has the new client: the same binding again wants none, and one that does not
+//	          verify leaves the held one as it is
+//
+// Their waits are the loop's own, which stop while the device sleeps, so none wakes a phone: one that came due then is
+// read at the device's next wake (CheckClock). After a restart the bindings are in the store alone, for want of a judged
+// state to verify them under: the first that is to be read again wants one compile, which loads them.
+//
 // The judge holds the rows decoded and the head's files whole for the compile's life, which is what the admission
 // estimate counts. Reading both from the sealed store a row at a time is the review phase's storage-backed compile
 // (QD-641).
@@ -46,6 +60,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"runtime/debug"
 	"slices"
 	"time"
@@ -478,9 +493,10 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		debug.FreeOSMemory()
 	}
 	again := 0 < opened
-	if self.fetchBindings(bindingWants) {
+	if changed, _ := self.fetchBindings(bindingWants, self.clock.Now(), false); changed {
 		again = true
 	}
+	self.keepBindingWaits(bindingWants)
 	if keysWait {
 		// a generation still waits for its wrap: the retry asks late and compiles what it then opens
 		return forwarderCompileRetry, again
@@ -908,11 +924,133 @@ func (self forwarderBindingStore) Directory(name string, class string) (SidecarS
 	return nil, fmt.Errorf("%w: a forwarding store has no directories", ErrSidecarStoreName)
 }
 
-// Fetches the bindings a compile waited for, each verified under the identity key its judged state admitted, keeps
-// them, and says whether anything changed, which wants one more compile. Off the compile's memory.
-func (self *Forwarder) fetchBindings(wants []forwarderBindingWant) bool {
-	now := self.clock.Now()
-	changed := self.bindings.Expire(now)
+// A binding a compile waited for and its fetch did not bring, with the hash of the identity key its judged state admits
+// for the sidecar. The key store finds the key: at 1,984 bytes a peer it does not stay in memory between compiles.
+type forwarderBindingWait struct {
+	sidecarId       Id
+	identityKeyHash [bridge.SigningKeyHashSize]byte
+}
+
+// Keeps which of a compile's wants its fetch did not bring, in place of the last compile's, so a refusal of one has it
+// read again with no compile (bindingWant). On run's goroutine.
+func (self *Forwarder) keepBindingWaits(wants []forwarderBindingWant) {
+	self.bindingWaits = nil
+	for _, want := range wants[:min(len(wants), self.settings.BindingFetchMaxCount)] {
+		if held := self.bindings.Current(want.sidecarId); held != nil && bytes.Equal(held.IdentityPublicKey, want.identityKey) {
+			continue
+		}
+		self.bindingWaits = append(self.bindingWaits, forwarderBindingWait{sidecarId: want.sidecarId, identityKeyHash: bridge.SigningKeyHash(want.identityKey)})
+	}
+}
+
+// What a read of sidecarId's binding is verified under, off a compile: the identity key the last compile waited for it
+// with, else the held binding's, which a judged state admitted. False for a sidecar the last compile neither held a
+// binding of nor waited for. On run's goroutine.
+func (self *Forwarder) bindingWant(sidecarId Id) (forwarderBindingWant, bool) {
+	index := slices.IndexFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return wait.sidecarId == sidecarId })
+	if index != -1 {
+		identityKey, err := self.signingKeys.Lookup(self.ctx, self.bindingWaits[index].identityKeyHash)
+		if err != nil {
+			self.log.Warningf("[forward]%s the identity key of %s did not read: %v", self.args.NetworkId, sidecarId, err)
+			return forwarderBindingWant{}, false
+		}
+		return forwarderBindingWant{sidecarId: sidecarId, identityKey: identityKey}, true
+	}
+	if held := self.bindings.Current(sidecarId); held != nil {
+		return forwarderBindingWant{sidecarId: sidecarId, identityKey: held.IdentityPublicKey}, true
+	}
+	return forwarderBindingWant{}, false
+}
+
+// Takes the peers ReadBindingAgain named since the last turn. One that did not wait already is read at once, whatever
+// wait an earlier read without an answer left. On run's goroutine.
+func (self *Forwarder) takeRefusedPeers() {
+	refusedPeers := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		refusedPeers := self.refusedPeers
+		self.refusedPeers = nil
+		return refusedPeers
+	}()
+	for _, sidecarId := range refusedPeers {
+		if len(self.bindingsWanted) < self.settings.RefusedClientMaxCount && !slices.Contains(self.bindingsWanted, sidecarId) {
+			self.bindingsWanted = append(self.bindingsWanted, sidecarId)
+			self.bindingsRetryAt = time.Time{}
+		}
+	}
+}
+
+// When bindings are next to be read again: a refused peer's at once, the held ones' at the first refresh, and neither
+// within the wait after a read api did not answer; zero for never. On run's goroutine.
+func (self *Forwarder) bindingsDueAt(now time.Time) time.Time {
+	if self.args.Binding == nil || self.settings.BindingFetchMaxCount == 0 || !self.bindingsLoaded && self.bindingsLoadWanted {
+		return time.Time{}
+	}
+	due := self.bindingsRefreshAt
+	if 0 < len(self.bindingsWanted) || self.settings.BindingRefreshInterval < due.Sub(now) {
+		// or the clock was set back to before the bindings were read, which has each due (BridgeBindingCache.Due)
+		due = now
+	}
+	if due.IsZero() {
+		return due
+	}
+	return laterTime(due, self.bindingsRetryAt)
+}
+
+// Reads again the binding of each refused peer that waits and of each held one past its refresh, at most
+// BindingFetchMaxCount of them, the rest at the loop's next turns. A binding that changed wants a compile, dated as the
+// next retry is by now, the loop's reading before the first read (wantCompileAt). On run's goroutine, outside a compile.
+func (self *Forwarder) readBindingsAgain(now time.Time) {
+	if !self.bindingsLoaded {
+		self.bindingsLoadWanted = true
+		self.wantCompileAt(now)
+		return
+	}
+	wants := []forwarderBindingWant{}
+	self.bindingsWanted = slices.DeleteFunc(self.bindingsWanted, func(sidecarId Id) bool {
+		want, known := self.bindingWant(sidecarId)
+		if known {
+			wants = append(wants, want)
+		}
+		return !known
+	})
+	for _, sidecarId := range self.bindings.Due(now, self.settings.BindingRefreshInterval) {
+		if self.settings.BindingFetchMaxCount <= len(wants) {
+			break
+		}
+		if slices.Contains(self.bindingsWanted, sidecarId) {
+			continue
+		}
+		if want, known := self.bindingWant(sidecarId); known {
+			wants = append(wants, want)
+		}
+	}
+	changed, unanswered := self.fetchBindings(wants, now, true)
+	if unanswered {
+		self.bindingsRetryAt = now.Add(self.settings.CompileRetryTimeout(self.bindingsRetryCount))
+		self.bindingsRetryCount += 1
+	} else {
+		self.bindingsRetryAt, self.bindingsRetryCount = time.Time{}, 0
+	}
+	if changed {
+		self.wantCompileAt(now)
+	}
+}
+
+// Whether err, a binding's read, is api's answer that it holds none for the sidecar or one that does not verify. Any other
+// error is no answer.
+func forwarderBindingRefused(err error) bool {
+	var refusal *SidecarApiError
+	return errors.Is(err, ErrSidecarBindingInvalid) || errors.As(err, &refusal) && refusal.Status == http.StatusNotFound
+}
+
+// Fetches bindings, those a compile waited for or those read again, each verified under the identity key a judged state
+// admitted, and keeps them as answered at now, with when the next is due. Whether anything a compile reads changed, which
+// wants one more, and whether api left a read unanswered. With untilUnreached the reads end at the first that did not
+// reach api, since each of the rest could hold the loop for FetchTimeout too. Off the compile's memory, on run's goroutine.
+func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time, untilUnreached bool) (changed bool, unanswered bool) {
+	changed = self.bindings.Expire(now)
+	read := false
 	if self.args.Binding != nil {
 		for _, want := range wants[:min(len(wants), self.settings.BindingFetchMaxCount)] {
 			if self.ctx.Err() != nil {
@@ -927,19 +1065,32 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant) bool {
 				}
 				return VerifyBridgeBinding(signedBinding, self.args.NetworkId, want.sidecarId, want.identityKey)
 			}()
-			if err != nil {
-				if self.log.V(1).Enabled() {
-					self.log.Infof("[forward]%s no binding for %s: %v", self.args.NetworkId, want.sidecarId, err)
+			if err != nil && self.log.V(1).Enabled() {
+				self.log.Infof("[forward]%s no binding for %s: %v", self.args.NetworkId, want.sidecarId, err)
+			}
+			if err != nil && !forwarderBindingRefused(err) {
+				unanswered = true
+				var refusal *SidecarApiError
+				if untilUnreached && !errors.As(err, &refusal) {
+					break
 				}
 				continue
 			}
+			read = true
+			self.bindingsWanted = slices.DeleteFunc(self.bindingsWanted, func(sidecarId Id) bool { return sidecarId == want.sidecarId })
+			if err != nil {
+				self.bindings.Answered(want.sidecarId, now)
+				continue
+			}
+			self.bindingWaits = slices.DeleteFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return wait.sidecarId == want.sidecarId })
 			changed = self.bindings.Record(binding, now) || changed
 		}
 	}
-	if changed {
+	self.bindingsRefreshAt = self.bindings.RefreshAt(self.settings.BindingRefreshInterval)
+	if read || changed {
 		if err := self.bindings.Save(forwarderBindingStore{ForwarderStore: self.args.Store}); err != nil {
 			self.log.Warningf("[forward]%s the binding cache was not kept: %v", self.args.NetworkId, err)
 		}
 	}
-	return changed
+	return changed, unanswered
 }

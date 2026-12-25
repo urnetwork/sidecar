@@ -31,7 +31,8 @@ func TestForwarderSettingsDefaultsByHostClass(t *testing.T) {
 	for _, settings := range []*ForwarderSettings{apple, android, desktop} {
 		if settings.CompileDelay != 2*time.Second || settings.CompileMinInterval != 10*time.Second || settings.CompileRetryInterval != 30*time.Second ||
 			settings.CompileRetryMaxInterval != 10*time.Minute || settings.FollowInterval != time.Hour || settings.FollowPageMaxCount != 64 ||
-			settings.KeyWaitAlarmInterval != 10*time.Minute || settings.HeadCacheCount != 2 || settings.CompileApplyRunCount != 256 {
+			settings.KeyWaitAlarmInterval != 10*time.Minute || settings.HeadCacheCount != 2 || settings.CompileApplyRunCount != 256 ||
+			settings.BindingRefreshInterval != 6*time.Hour || settings.RefusedClientMaxCount != 64 {
 			t.Fatalf("the shared defaults: %+v", settings)
 		}
 		if err := settings.Validate(); err != nil {
@@ -46,6 +47,8 @@ func TestForwarderSettingsDefaultsByHostClass(t *testing.T) {
 		"no run count":         func(settings *ForwarderSettings) { settings.CompileApplyRunCount = 0 },
 		"no follow interval":   func(settings *ForwarderSettings) { settings.FollowInterval = 0 },
 		"a negative delay":     func(settings *ForwarderSettings) { settings.CompileDelay = -1 },
+		"no binding refresh":   func(settings *ForwarderSettings) { settings.BindingRefreshInterval = 0 },
+		"a negative peer max":  func(settings *ForwarderSettings) { settings.RefusedClientMaxCount = -1 },
 	} {
 		settings := DefaultForwarderSettings(ForwarderHostApple)
 		mutate(settings)

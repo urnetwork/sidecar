@@ -251,6 +251,44 @@ func TestABindingCacheKnowsWhichBindingsAreDue(t *testing.T) {
 	check("a file with no time", untimed, start, late)
 }
 
+// When the first held binding is due again, as a Forwarder waits for it: the interval after the oldest of api's answers,
+// the same from the store before anything of it is loaded; an answer that held no binding that verifies counts as one
+// and leaves the binding as it is; and a cache of kept clients alone, like an empty store, has no such time.
+func TestABindingCacheKnowsWhenItsFirstRefreshIs(t *testing.T) {
+	interval := 6 * time.Hour
+	early, late, gone := testConfigId("early sidecar"), testConfigId("late sidecar"), testConfigId("gone sidecar")
+	start := time.UnixMilli(testConfigStartMs)
+	store := newTestConfigClientStore()
+	check := func(what string, cache *BridgeBindingCache, want time.Time) {
+		t.Helper()
+		if err := cache.Save(store); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := bridgeBindingStoredRefreshAt(store, interval)
+		if refreshAt := cache.RefreshAt(interval); err != nil || !refreshAt.Equal(want) || !stored.Equal(want) {
+			t.Errorf("%s: due %v, from the store %v (%v), want %v", what, refreshAt, stored, err, want)
+		}
+	}
+	if stored, err := bridgeBindingStoredRefreshAt(newTestConfigClientStore(), interval); err != nil || !stored.IsZero() {
+		t.Errorf("an empty store is due %v (%v)", stored, err)
+	}
+	cache := NewBridgeBindingCache(7*24*time.Hour, 16)
+	check("an empty cache", cache, time.Time{})
+	cache.Record(testBridgeCacheBinding(late, "late client", 1), start.Add(time.Hour))
+	check("one binding", cache, start.Add(time.Hour+interval))
+	cache.Record(testBridgeCacheBinding(early, "early client", 1), start)
+	check("two bindings", cache, start.Add(interval))
+	version := cache.Version()
+	cache.Answered(early, start.Add(2*time.Hour))
+	cache.Answered(gone, start)
+	check("an answer with no binding", cache, start.Add(time.Hour+interval))
+	if current := cache.Current(early); cache.Version() != version || current == nil || current.ClientId != testConfigId("early client") {
+		t.Errorf("an answer with no binding changed the cache: %+v", current)
+	}
+	cache.Record(testBridgeCacheBinding(early, "early client", 1), time.UnixMilli(0))
+	check("a time not known", cache, time.UnixMilli(0).Add(interval))
+}
+
 // A phone's VPN component keeps its peers' bindings over a restart: the record's name is one its sealed store takes
 // (sdk/device_sidecar_forward_store.go), which refuses the component's bindings.json.
 func TestForwarderBindingCacheKeepsANameTheAppsStoreTakes(t *testing.T) {
