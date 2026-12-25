@@ -15,7 +15,8 @@
 //	         through POST .../migrate, which evs takes from that repo admin alone (evsservice's migrate_moved_again.go)
 //	admin    a device that is no repo admin yet and that §8.8 lets add itself files its own RepoAdmin{add} first
 //
-// Nothing here changes what a reader takes, and a device that could not sign a move into the repo now signs none.
+// A device administers a repo by its row there or by the network's policy, and either vouches alike: both are asked with
+// EvsAdminAtPin, at the EvsMoved's pin or in the newest state. Nothing here changes what a reader takes, and a device that could not sign a move into the repo now signs none.
 
 package sidecar
 
@@ -36,6 +37,8 @@ var (
 	ErrEvsMovedUnproven = errors.New("evs: nothing this device verified proves the merged history")
 	// This device may not sign for the repo: it is no repo admin there and may not make itself one.
 	ErrEvsMovedNotAdmin = errors.New("evs: this device may not sign for what was moved into the repo")
+	// The repo is on its way into the store, so its move signs for it.
+	ErrEvsMovedNotActive = errors.New("evs: the repo is not active in the store")
 	// The store takes no EvsMoved again, an older one.
 	ErrEvsMovedAgainUnsupported = errors.New("evs: the store takes no EvsMoved again")
 )
@@ -72,10 +75,28 @@ func EvsRepoAdminStands(state GkmAuthView, repoId Id, sidecarId Id) bool {
 	return err == nil && admin
 }
 
+// What one look at a repo's merged refs found.
+type evsMovedLook struct {
+	// Whether a merge made the repo, or a whole move of a merged one.
+	merged bool
+	// Who signed the EvsMoved of each merged ref, whether or not it is owed.
+	signerIds []Id
+	owed      []*EvsMovedOwed
+}
+
 // The merged refs of the repo whose EvsMoved is owed: signed by one of leavingIds, or by a device that stands as no repo
-// admin now. Each has its proof looked for, Err naming what is missing. Nil for a repo no merge made, which costs one
+// admin now. Each has its proof looked for, Err naming what is missing. None for a repo no merge made, which costs one
 // call.
 func (self *EvsRepo) MovedOwed(ctx context.Context, leavingIds []Id) ([]*EvsMovedOwed, error) {
+	look, err := self.lookMoved(ctx, leavingIds)
+	if err != nil {
+		return nil, err
+	}
+	return look.owed, nil
+}
+
+// MovedOwed with who signed every ref's.
+func (self *EvsRepo) lookMoved(ctx context.Context, leavingIds []Id) (*evsMovedLook, error) {
 	state, err := self.client.verifier.config()
 	if err != nil {
 		return nil, err
@@ -87,9 +108,13 @@ func (self *EvsRepo) MovedOwed(ctx context.Context, leavingIds []Id) ([]*EvsMove
 	}, repo); err != nil {
 		return nil, err
 	}
-	// every merge carries its keys' floor, and so does a whole move of a merged repo; one on its way is the move's
-	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || repo.GetMovedGkmFloor() == 0 {
-		return nil, nil
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		return nil, ErrEvsMovedNotActive
+	}
+	// every merge carries its keys' floor, and so does a whole move of a merged repo
+	look := &evsMovedLook{merged: repo.GetMovedGkmFloor() != 0}
+	if !look.merged {
+		return look, nil
 	}
 	refs := &protocol.EvsRefsReply{}
 	if err := self.client.http.callMessage(ctx, &evsCall{
@@ -97,7 +122,6 @@ func (self *EvsRepo) MovedOwed(ctx context.Context, leavingIds []Id) ([]*EvsMove
 	}, refs); err != nil {
 		return nil, err
 	}
-	owed := []*EvsMovedOwed{}
 	for _, ref := range refs.GetRefs() {
 		refId, err := IdFromBytes(ref.GetRefId())
 		if err != nil || ref.GetVersion() == 0 {
@@ -114,15 +138,16 @@ func (self *EvsRepo) MovedOwed(ctx context.Context, leavingIds []Id) ([]*EvsMove
 		if err != nil || boundary.RepoId != self.repoId || boundary.RefId != refId {
 			continue
 		}
+		look.signerIds = append(look.signerIds, boundary.SignerId)
 		if !slices.Contains(leavingIds, boundary.SignerId) && EvsRepoAdminStands(state, self.repoId, boundary.SignerId) {
 			continue
 		}
-		owed = append(owed, &EvsMovedOwed{
+		look.owed = append(look.owed, &EvsMovedOwed{
 			RefId: refId, Version: boundary.Version, SignerId: boundary.SignerId, boundary: boundary,
 			Err: self.proveMoved(ctx, state, boundary),
 		})
 	}
-	return owed, nil
+	return look, nil
 }
 
 // The Signed EvsMoved the store serves with the ref's head, nil for none: a read above every version, which sends no

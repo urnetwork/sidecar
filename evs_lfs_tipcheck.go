@@ -204,6 +204,29 @@ func (self *EvsGitReceiver) lfsTipCheck(ctx context.Context, old *EvsGitOid, new
 	return EvsLfsTipCheck(ctx, &EvsLfsTipCheckArgs{Mount: self.mount, Store: self.lfsStore(), Old: old, New: *new})
 }
 
+// The folders in which git-lfs may keep the objects of dir, a repository or a checkout: its own, and, by git's word, those of
+// the repository that a linked worktree is of, or where lfs.storage puts them. A dir that is gone has none.
+func evsLfsObjectsDirs(ctx context.Context, git *EvsGitRunner, dir string) []string {
+	dirs := []string{filepath.Join(dir, ".git", "lfs", "objects"), filepath.Join(dir, "lfs", "objects")}
+	within := func(base string, out []byte) string {
+		path := filepath.FromSlash(strings.TrimRight(string(out), "\r\n"))
+		if filepath.IsAbs(path) {
+			return path
+		}
+		return filepath.Join(base, path)
+	}
+	out, err := git.Run(ctx, dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return dirs
+	}
+	common := within(dir, out)
+	storage := filepath.Join(common, "lfs")
+	if out, err := git.Run(ctx, dir, "config", "--type=path", "--get", "lfs.storage"); err == nil {
+		storage = within(common, out)
+	}
+	return append(dirs, filepath.Join(storage, "objects"))
+}
+
 // An import's uploads (§11.11's import row): each object the imported tip requires that one of dirs' git-lfs stores holds,
 // stored or touched before the first push. An object neither store holds refuses the import by its name, as the tip check
 // refuses a push. An import is run once and its source is then put away, so one that needs objects waits to know the
@@ -234,7 +257,7 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGi
 	}
 	objectsDirs := []string{}
 	for _, dir := range dirs {
-		objectsDirs = append(objectsDirs, filepath.Join(dir, ".git", "lfs", "objects"), filepath.Join(dir, "lfs", "objects"))
+		objectsDirs = append(objectsDirs, evsLfsObjectsDirs(ctx, self.mount.git, dir)...)
 	}
 	store := NewEvsLfsStore(self.repo)
 	elsewhere := []*EvsLfsRequirement{}

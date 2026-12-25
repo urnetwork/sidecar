@@ -90,6 +90,11 @@ type StorageStateRecord struct {
 	// The network store of another device's that this device's clients left for the hosted one while it moves up, until
 	// that move is over (storage_follow.go).
 	StoreFollowed *storageStateStoreRef `json:"store_followed,omitempty"`
+	// When that store's holder last told of its move, or this device began to follow it, Unix milliseconds.
+	StoreFollowedHeardMs int64 `json:"store_followed_heard_ms,omitempty"`
+	// The network store whose move up is known to be over, so that a repo it never brought up has nobody look for the store
+	// again (storage_follow.go).
+	StoreFollowOver *storageStateStoreRef `json:"store_follow_over,omitempty"`
 	// The network store this device held and moved up whole, and when its own clients left it: until MovedAnswerTime later it
 	// answers the Owner's other devices how that move ended (storage_follow.go).
 	StoreMovedUp *storageStateMovedUp `json:"store_moved_up,omitempty"`
@@ -241,6 +246,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	record.StoreInUse = self.StoreInUse.clone()
 	record.StoreArriving = self.StoreArriving.clone()
 	record.StoreFollowed = self.StoreFollowed.clone()
+	record.StoreFollowOver = self.StoreFollowOver.clone()
 	record.StoreMovedUp = self.StoreMovedUp.clone()
 	record.StoreRestored = self.StoreRestored.clone()
 	if self.HostedLogClaim != nil {
@@ -335,7 +341,8 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
 		(record.StoreInUse != nil && !record.StoreInUse.valid()) ||
-		(record.StoreFollowed != nil && !record.StoreFollowed.valid()) || (record.StoreMovedUp != nil && !record.StoreMovedUp.Store.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
+		(record.StoreFollowed != nil && !record.StoreFollowed.valid()) || (record.StoreFollowOver != nil && !record.StoreFollowOver.valid()) ||
+		(record.StoreMovedUp != nil && !record.StoreMovedUp.Store.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
 		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) ||
 		slices.ContainsFunc(record.StoresOwn, func(own storageStateOwnStore) bool {
 			return len(own.Directory) != sha256.Size || len(own.GenesisSha256) != 0 && len(own.GenesisSha256) != sha256.Size
@@ -471,6 +478,9 @@ type storageStateMovedUp struct {
 	Store storageStateStoreRef `json:"store"`
 	// When this device's clients took the hosted store, Unix milliseconds.
 	TimeMs int64 `json:"time_ms"`
+	// The time of the log's newest entry as this device first saw to its answers after that, which api's clock gave: what
+	// TimeMs is held to where this device's own clock turns out to have been ahead (storage_follow.go's answers row).
+	LogTimeMs int64 `json:"log_time_ms,omitempty"`
 }
 
 // A copy, nil for none.
@@ -478,5 +488,5 @@ func (self *storageStateMovedUp) clone() *storageStateMovedUp {
 	if self == nil {
 		return nil
 	}
-	return &storageStateMovedUp{Store: *self.Store.clone(), TimeMs: self.TimeMs}
+	return &storageStateMovedUp{Store: *self.Store.clone(), TimeMs: self.TimeMs, LogTimeMs: self.LogTimeMs}
 }

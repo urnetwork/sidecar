@@ -15,6 +15,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"sync"
 	"time"
@@ -144,10 +145,20 @@ type SidecarAuthority interface {
 	// What a compromise revocation of targetId from sinceN parks and voids, and what stands: ConfigState's cascade
 	// closure and CascadePlan, as DeviceRevokePlan's items.
 	Cascade(targetId Id, sinceN uint64) ([]DeviceRevokeItem, error)
-	// The first entry timed at or after lostAt, and its time, from the retained entries; false when none is.
+	// The first entry timed at or after lostAt, and its time, from the retained entries; false when none is. Where they
+	// don't reach back to lostAt, a position no later than that entry's, with no time.
 	ProposedSince(lostAt time.Time) (n uint64, at time.Time, ok bool)
 	// Calls callback with each entry applied from now on; the answer removes it.
 	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()
+}
+
+// An authority that can follow the log on demand. TEAM-M2-10's adapter implements it over its
+// ConfigClient's follow, and a Hello from a peer the state does not name asks it once. An authority
+// without it is not caught up.
+type SidecarAuthorityCatchUp interface {
+	// Applies what api serves now, answering once that is applied or ctx ends. The state that moved is
+	// read again through SidecarAuthority, never through this.
+	CatchUp(ctx context.Context) error
 }
 
 // One of §7.9's IndexerSet designations naming a device that stands: not retired.

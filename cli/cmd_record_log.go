@@ -114,12 +114,8 @@ type urRecordLogTarget interface {
 }
 
 // The only hosted network's record, and the log name names there.
-func (self *urDaemonNetwork) recordLog(name string) (*sidecar.SidecarRecord, sidecar.Id, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, sidecar.Id{}, err
-	}
-	record, err := running.Record()
+func (self *urDaemonNetwork) recordLog(ctx context.Context, name string) (*sidecar.SidecarRecord, sidecar.Id, error) {
+	_, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, sidecar.Id{}, err
 	}
@@ -131,7 +127,7 @@ func (self *urDaemonNetwork) recordLog(name string) (*sidecar.SidecarRecord, sid
 }
 
 func (self *urDaemonNetwork) recordLogOn(ctx context.Context, params *urRecordLogOnParams, confirmed bool) error {
-	record, logId, err := self.recordLog(params.Log)
+	record, logId, err := self.recordLog(ctx, params.Log)
 	if err != nil {
 		return err
 	}
@@ -143,7 +139,7 @@ func (self *urDaemonNetwork) recordLogOn(ctx context.Context, params *urRecordLo
 }
 
 func (self *urDaemonNetwork) recordLogOff(ctx context.Context, log string, confirmed bool) error {
-	record, logId, err := self.recordLog(log)
+	record, logId, err := self.recordLog(ctx, log)
 	if err != nil {
 		return err
 	}
@@ -151,7 +147,7 @@ func (self *urDaemonNetwork) recordLogOff(ctx context.Context, log string, confi
 }
 
 func (self *urDaemonNetwork) recordLogCheckpoint(ctx context.Context, log string) (*urRecordLogCheckpointReply, error) {
-	record, logId, err := self.recordLog(log)
+	record, logId, err := self.recordLog(ctx, log)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +162,7 @@ func (self *urDaemonNetwork) recordLogCheckpoint(ctx context.Context, log string
 }
 
 func (self *urDaemonNetwork) recordLogStatus(ctx context.Context, log string) (*urRecordLogStatusReply, error) {
-	record, logId, err := self.recordLog(log)
+	record, logId, err := self.recordLog(ctx, log)
 	if err != nil {
 		return nil, err
 	}

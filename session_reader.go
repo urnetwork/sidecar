@@ -152,6 +152,7 @@ func (self *SidecarRecord) SessionReader() *SessionReader {
 }
 
 // The vault this device reads its runs in: its author's, the member's or its sponsor's, which it must read.
+// ErrRecordLogUnread while this device has not read its network's log.
 func (self *SessionReader) VaultId() (Id, error) {
 	auth := self.record.writer.auth()
 	route, err := recordVaultRoute(auth, self.record.writer.sidecarId)

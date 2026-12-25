@@ -11,7 +11,7 @@ import (
 
 var (
 	// The approval mode must be reviewed again for the current actor or vault version.
-	ErrSafetyApprovalSettingsChanged = errors.New("automatic approval settings changed since review")
+	ErrSafetyApprovalSettingsChanged = errors.New("the automatic approval settings changed since you looked at them: look again, then choose")
 	// The original vault committed the edit before the reviewing scope ended.
 	ErrSafetyApprovalSettingsCommitted = errors.New("automatic approval settings were saved before the review ended")
 	// A submitted edit's answer was lost. Read the original scope again to reconcile it.

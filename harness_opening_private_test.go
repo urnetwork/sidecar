@@ -97,6 +97,8 @@ func testHarnessOpeningRead(t *testing.T, router *harnessScriptedRouter, index i
 func TestHarnessOpeningKeepsPrivateReads(t *testing.T) {
 	const refused = "private_container"
 	diary, shell := [3]string{"page", "diary", `{}`}, [3]string{"shell", harnessToolBash, `{"command":"true"}`}
+	// its crossing is decided before it is a job, so what it answers is the refusal and no job
+	aside := [3]string{"shell", harnessToolBash, `{"command":"true","background":true}`}
 	for _, test := range []struct {
 		name  string
 		first [3]string
@@ -106,6 +108,7 @@ func TestHarnessOpeningKeepsPrivateReads(t *testing.T) {
 		private   bool
 	}{
 		{name: "diary, then a command", first: diary, then: shell, private: true},
+		{name: "diary, then a command in the background", first: diary, then: aside, private: true},
 		{name: "a command, then the diary", first: shell, then: diary, commanded: true},
 	} {
 		func() {

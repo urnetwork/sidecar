@@ -175,7 +175,7 @@ An agents' enclave incarnation whose `SidecarAdmit` carries capability bit 3 and
 
 **Audit reader (owner decision 63; Team, v1).** Example 6's `audit` block counts only while a k-of-n `AuditOptIn` (§8.8) exists, and members see that reader in each affected reader list before it gets a key (§10.8).
 
-**Roles (owner decisions 909, 911; Team, v1).** A team's own roles (§7.5) are written into this document by the apps and `ur admin`, never read by a server as roles: each role's people as a `group:`, its devices as a `tag:` with a `tagOwners` row naming who may apply it, and its access as rules between them and the network's other groups, tags and resources, so a role adds no selector, evaluation step, row or server state, and a person or device holding several roles reaches the union of their rules. A team's editor sees which rule would open a blocked endpoint, and someone whose role may not edit rules asks for it under the document's `requests`, which an approver grants. The role's record beside the document is a row of `ServiceSettings.team_roles` (§7.9), written with the document in one head. A role's own rules are the `grants` whose `src` is exactly its group and its tag, one for each thing it reaches, and its `tagOwners` row says `autogroup:admin` until someone edits it; a change through the role leaves every other byte of the document alone, a role is refused a group or tag the document already uses, and it cannot be taken away while another rule names its group or tag.
+**Roles (owner decisions 909, 911; Team, v1).** A team's own roles (§7.5) are written into this document by the apps and `ur admin`, never read by a server as roles: each role's people as a `group:`, its devices as a `tag:` with a `tagOwners` row naming who may apply it, and its access as rules between them and the network's other groups, tags and resources, so a role adds no selector, evaluation step, row or server state, and a person or device holding several roles reaches the union of their rules. A team's editor sees which rule would open a blocked endpoint, and someone whose role may not edit rules asks for it under the document's `requests`, which an approver grants. The role's record beside the document is a row of `ServiceSettings.team_roles` (§7.9), written with the document in one head. A role's own rules are the `grants` whose `src` is exactly its group and its tag, one for each thing it reaches, and its `tagOwners` row says `autogroup:admin` until someone edits it; a change through the role leaves every other byte of the document alone, a role is refused a group or tag the document already uses and the tags that mean something with no rule (`sidecar`, `mail`, `enclave`, `enclave-*`), and it cannot be taken away while another rule names its group or tag. What a person confirms is the role and the save’s own preview (Saving, 8.8): each email the save newly or differently resolves, with its member, which the server’s directory proposed, and each repo whose readers change.
 
 The **implicit document**, versioned in the sidecar repo, serves Community and Pro networks without one; writers compile it into the projection's rules whenever `has_document` is false, so gates and clients evaluate the same rows (D-ACL-20), on Community clients and the store's holder alone (8.10). Team starts from grant 1, the `tag:sidecar` default and the implicit document's last rule, the team directory's reach requests (D-ACL-23), which its document may narrow, give two approvers or remove (owner decision 74); the implicit document carries that rule from its M2 version, so readers of every version compile the same rows.
 
@@ -608,10 +608,11 @@ RepoPrefixRules{repo_id, rules (sealed)}; Later (owner decisions   a repo admin 
   345, 586), see below; SignedType 0x1111, after the row order's   general repo that is not deleted
   0x1101 to 0x110F (§6.11)
 ApprovalDelivery{header, requester_sidecar_id, sealed}; SignedType the approver's device that signed the decision
-  0x1110 (owner decision 447): the Signed ApprovalDecision or      or cancel it carries, after it signs
-  ApprovalCancel, HPKE-XWing to the requester's ReaderKey; api
-  sees its signer, requester and size, and it authorizes nothing
-  (§16.8)
+  0x1110 (owner decision 447): the Signed ApprovalDecision or      or cancel it carries, after it signs; every
+  ApprovalCancel, padded to 1,024 B blocks, HPKE-XWing to the      verifier holds the signer to approval_capable
+  requester's ReaderKey; at most 64 KiB; api sees its signer,      (§16.6) and the requester to another sidecar
+  requester and padded size; it folds no row and authorizes        admitted and not revoked; that the signer
+  nothing (§16.8)                                                  approves the request is the requester's check
 directory (one per team network, §16.11; owner decision 171): its admins are its creator and every config
   writer, each counted while consented (8.5) and not read_only, alone holding its admin scope (§7.8); api's
   verifier and readers refuse its RepoAdmin adds, RepoGrant, RepoRevoke and RepoVersioning and a second
@@ -763,6 +764,11 @@ message PrefixRule {
   bytes subject = 1;                      // 16 B, one of the subjects row's
   repeated bytes path = 2;                // the prefix in whole components; none: every path
   PrefixAction action = 3;
+}
+message ApprovalDelivery {                // §16.8 (owner decision 447)
+  StatementHeader header = 1;
+  bytes requester_sidecar_id = 2;
+  bytes sealed = 3;                       // enc (1,120 B) || ct: the Signed answer, 0x80, zeros to a multiple of 1,024 B
 }
 message AuditOptIn { StatementHeader header = 1; repeated bytes reader_atoms = 2; int64 not_after = 3; }
 message AuditOptOut { StatementHeader header = 1; }

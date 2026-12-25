@@ -22,6 +22,7 @@ type MemberReplica struct {
 	cancel           context.CancelFunc
 	identity         SidecarIdentity
 	trustFirstUse    bool
+	browserSignIn    bool
 	pageConfigWrites bool
 	presenceLock     sync.Mutex
 	presence         SidecarPresenceCheck
@@ -120,7 +121,7 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
-		trustFirstUse: browserSignIn || self.Paired(), pageConfigWrites: pageConfigWrites}
+		trustFirstUse: browserSignIn || self.Paired(), browserSignIn: browserSignIn, pageConfigWrites: pageConfigWrites}
 	if join != nil {
 		replica.presence = join.presence
 	}
@@ -456,6 +457,7 @@ func (self *MemberReplica) open() error {
 func (self *MemberReplica) followerSettings() *SidecarConfigFollowerSettings {
 	settings := DefaultSidecarConfigFollowerSettings()
 	settings.TrustFirstUse = self.trustFirstUse
+	settings.FollowUnhinted = self.browserSignIn
 	settings.ConfigClient = DefaultConfigClientSettings()
 	settings.ConfigClient.RetainFullTail = self.running.settings.RetainFullAuthLog
 	settings.ConfigClient.LogSettings = DefaultConfigLogSettings()

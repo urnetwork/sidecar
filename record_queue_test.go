@@ -71,6 +71,9 @@ type queuedRecordPosts struct {
 	refuseAt int
 	// what the refusal says, BASE_STALE where it is unset
 	refusal protocol.EvsRefusalCode
+	// the deposit ref's head as the store holds it, whichever device has the store: a deposit on another base is refused
+	// with it. Any base lands where it is unset.
+	head *protocol.EvsDepositHead
 }
 
 func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedRecordPosts {
@@ -100,7 +103,13 @@ func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedR
 		version := statement.Push.GetBaseVersion() + 1
 		head := &protocol.EvsDepositHead{Version: version, Chain: evsTestBytes("record queue head", 32)}
 		var reply proto.Message = &protocol.EvsPushReply{Version: version, DepositHead: head}
-		if seen.refuseAt == len(seen.pushes) {
+		stale := seen.head != nil && seen.head.GetVersion() != statement.Push.GetBaseVersion()
+		if stale {
+			head = seen.head
+		} else if seen.head != nil {
+			seen.head = head
+		}
+		if stale || seen.refuseAt == len(seen.pushes) {
 			response.WriteHeader(http.StatusConflict)
 			refusal := &protocol.EvsRefusalReply{
 				PushId: statement.Push.GetPushId(), Code: protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, DepositHead: head,
@@ -527,6 +536,76 @@ func TestRecordQueueHoldsItsOriginAndPlanBeforeUpload(t *testing.T) {
 	}
 	if entry := writer.requireCommitted(t, plan.Order.QueueId); len(seen.requests) != 1 || *entry.PushId != plan.PushId {
 		t.Fatal("re-binding the original writer did not resume its original push")
+	}
+}
+
+// A store that moved whole holds this device's earlier deposits too. The next holder names their head as it refuses a
+// deposit sealed on none, and the deposit lands on that head, with what waited behind it.
+func TestRecordQueueDepositsOnTheNextHoldersHead(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	record := queuedRecordDepositor(t, writer, testRecordStore(t))
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.head = &protocol.EvsDepositHead{}
+	queueRecordNote(t, record, "made at the first holder")
+	if err := record.Flush(t.Context()); err != nil || seen.head.GetVersion() != 1 {
+		t.Fatalf("the first deposit: %v, head %v", err, seen.head)
+	}
+	note := queueRecordNote(t, record, "planned before the move")
+	writer.test.client.args.QueueFirst = func(context.Context) error { return errors.New("pending revocation") }
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueFirst) {
+		t.Fatalf("the plan was not kept: %v", err)
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	later := writer.queue(t, "later.txt", []byte("later"), 2, nil)
+	writer.test.client.args.QueueFirst = nil
+	writer.holder.holderId = NewId()
+	writer.hold(t)
+	var err error
+	for range 3 {
+		// a round ends at the refusal, and the next one seals the deposit again
+		if err = writer.test.client.DeliverQueue(t.Context()); err == nil {
+			break
+		}
+	}
+	if err != nil || seen.head.GetVersion() != 2 {
+		t.Fatalf("the deposit did not land at the next holder: %v, %d posts, head %v", err, len(seen.pushes), seen.head)
+	}
+	writer.requireCommitted(t, plan.Order.QueueId)
+	writer.requireCommitted(t, later)
+}
+
+// A store brought back from an older copy stands before the head this device kept of its own deposits, so a deposit goes
+// by the head the refusal names, lower as it is: a record's, and one made straight to the repo.
+func TestDepositsFollowAStoreThatWentBack(t *testing.T) {
+	for _, straight := range []bool{false, true} {
+		writer := newEvsQueueTestWriter(t)
+		record := queuedRecordDepositor(t, writer, testRecordStore(t))
+		seen := captureQueuedRecordPosts(t, writer)
+		seen.head = &protocol.EvsDepositHead{}
+		deposit := func(text string) error {
+			if straight {
+				_, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: strings.NewReader(text), Size: int64(len(text))})
+				return err
+			}
+			queueRecordNote(t, record, text)
+			err := record.Flush(t.Context())
+			for round := 0; round < 3 && err != nil; round += 1 {
+				err = writer.test.client.DeliverQueue(t.Context())
+			}
+			return err
+		}
+		for _, text := range []string{"one", "two", "three"} {
+			if err := deposit(text); err != nil {
+				t.Fatalf("straight %v, %s: %v", straight, text, err)
+			}
+		}
+		if seen.head.GetVersion() != 3 {
+			t.Fatalf("straight %v: the ref stands at %v", straight, seen.head)
+		}
+		seen.head = &protocol.EvsDepositHead{Version: 1, Chain: evsTestBytes("record queue head", 32)}
+		if err := deposit("after the older copy"); err != nil || seen.head.GetVersion() != 2 {
+			t.Fatalf("straight %v: %v, the ref stands at %v after %d posts", straight, err, seen.head, len(seen.pushes))
+		}
 	}
 }
 

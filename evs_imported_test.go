@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A world served as a store serves a merged repo: its ref's EvsMoved with every head, and the repo's import, or the word
@@ -29,6 +30,8 @@ type evsImportedTestSite struct {
 	moved     []byte
 	imported  *protocol.EvsImported
 	askCount  int
+	// what each ask for the import gets in place of its answer, nil for the answer
+	unanswered func(writer http.ResponseWriter, request *http.Request)
 	// each ERASE's keys and statement, in the order taken, and whether the next is refused
 	erased  [][]*EvsErasedKey
 	stated  []*EvsStatement
@@ -126,6 +129,13 @@ func (self *evsImportedTestSite) serve(moved []byte, imported *protocol.EvsImpor
 	self.moved, self.imported = moved, imported
 }
 
+// Has each ask for the import from here on get what unanswered writes, or with nil its answer again.
+func (self *evsImportedTestSite) leaveUnanswered(unanswered func(writer http.ResponseWriter, request *http.Request)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.unanswered = unanswered
+}
+
 func (self *evsImportedTestSite) asks() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -164,7 +174,12 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 		}
 		extra = append(extra, &protocol.EvsReadFrame{Object: object})
 	}
+	unanswered := self.unanswered
 	self.stateLock.Unlock()
+	if read.GetImported() && unanswered != nil {
+		unanswered(writer, request)
+		return
+	}
 	recorder := httptest.NewRecorder()
 	self.world.ServeHTTP(recorder, request)
 	writer.WriteHeader(recorder.Code)
@@ -401,6 +416,116 @@ func TestEvsImportRefusesWhatItsDriverDidNotSign(t *testing.T) {
 		if pin, _, _ := device.client.pins.Pin(check.world.repoId, check.world.refId); pin.Version != 4 || pin.Loss != nil {
 			t.Errorf("%s: the pin fell to %d", c.label, pin.Version)
 		}
+	}
+}
+
+// A service that shows a head below the pin and leaves the ask for an import that would explain it with no answer, each
+// time, hides nothing by it: the head is refused as the fork it is, with the alarm and the ask's failure in its words,
+// whether or not it shows a merge beside the head. It is not asked at every read, and once it answers again the import
+// is taken as ever.
+func TestEvsImportAskWithNoAnswerLeavesTheAlarm(t *testing.T) {
+	for label, unanswered := range map[string]func(writer http.ResponseWriter, request *http.Request){
+		"an ask cut off":     func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusOK) },
+		"an ask refused":     func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusForbidden) },
+		"a service in error": func(writer http.ResponseWriter, _ *http.Request) { writer.WriteHeader(http.StatusServiceUnavailable) },
+		"an answer of junk":  func(writer http.ResponseWriter, _ *http.Request) { writer.Write([]byte("no frames at all")) },
+	} {
+		for _, merged := range []bool{false, true} {
+			check := newEvsImportedTestCase(t)
+			world := check.world
+			device := check.device(t, newEvsTestStore(t))
+			check.bringBack(t, check.admin)
+			moved := check.site.moved
+			if !merged {
+				check.site.serve(nil, check.site.imported)
+			}
+			check.site.leaveUnanswered(unanswered)
+			_, _, err := evsTestRead(t, device, world, "a.txt")
+			if !errors.Is(err, ErrEvsHeadForked) || !strings.Contains(err.Error(), "the ask for an import") {
+				t.Errorf("%s, merged %t: %v", label, merged, err)
+			}
+			if alarms := evsImportedTestAlarms(device); alarms == 0 {
+				t.Errorf("%s, merged %t: a head below the pin raised no alarm", label, merged)
+			}
+			asked := check.site.asks()
+			if _, _, err := evsTestRead(t, device, world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
+				t.Errorf("%s, merged %t, read again: %v", label, merged, err)
+			}
+			if asks := check.site.asks(); asks != asked {
+				t.Errorf("%s, merged %t: the next read asked %d times more", label, merged, asks-asked)
+			}
+			if pin, _, _ := device.client.pins.Pin(world.repoId, world.refId); pin.Version != 4 || pin.Loss != nil {
+				t.Errorf("%s, merged %t: the pin fell to %d", label, merged, pin.Version)
+			}
+
+			check.site.serve(moved, check.site.imported)
+			check.site.leaveUnanswered(nil)
+			device.clock.advance(device.client.settings.ImportAskAgainInterval)
+			if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" {
+				t.Errorf("%s, merged %t, once the ask is answered: %q %v", label, merged, got, err)
+			}
+		}
+	}
+}
+
+// A clock that ends each wait of one length as soon as it is armed, and no other.
+type evsImportedTestClock struct {
+	*evsTestClock
+	ends time.Duration
+}
+
+func (self *evsImportedTestClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	if timeout != self.ends {
+		return self.evsTestClock.AfterFunc(timeout, function)
+	}
+	go function()
+	return func() bool { return false }
+}
+
+// A service that holds the ask for the import open uses up neither the read nor its caller's time: the ask ends with
+// half of what the caller has left, and the head is refused as the fork it is.
+func TestEvsImportAskHeldOpenLeavesTheAlarm(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	check.site.leaveUnanswered(func(_ http.ResponseWriter, request *http.Request) { <-request.Context().Done() })
+	// far past the real time, so the caller's own end never comes in this test
+	device.clock.advance(10 * 365 * 24 * time.Hour)
+	ctx, cancel := context.WithDeadline(t.Context(), device.clock.Now().Add(4*time.Second))
+	defer cancel()
+	device.client.clock = &evsImportedTestClock{evsTestClock: device.clock, ends: 2 * time.Second}
+	_, err := device.client.Repo(check.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, io.Discard)
+	if !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) == 0 {
+		t.Errorf("a held ask: %v, %d alarms", err, evsImportedTestAlarms(device))
+	}
+	if ctx.Err() != nil {
+		t.Error("the held ask used up its caller's time")
+	}
+}
+
+// An import signed at a position this device's log has not reached may be a true one the log is about to explain, so the
+// read waits with no alarm; past the bound a reader waits for its log, it explains nothing, and the alarm stands.
+func TestEvsImportSignedAheadOfTheLogWaitsOnlyItsBound(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	ahead := proto.Clone(world.config.Pin()).(*bridge.AuthPin)
+	ahead.Version += 5
+	imported, err := SignEvsImported(check.admin.sign, world.repoId, ahead, &EvsImportedArgs{
+		MigrationId: evsTestId("migration"), SourceGenesisSha256: evsMovedTestArgs(world, check.version, check.chain).SourceGenesisSha256,
+		ExportTime: check.at, Refs: evsImportedTestRows(&EvsPin{RefId: world.refId, Version: check.version, Chain: check.chain}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.site.serve(check.site.moved, imported)
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); !errors.Is(err, ErrGkmAuthAhead) || evsImportedTestAlarms(device) != 0 {
+		t.Errorf("within the bound: %v, %d alarms", err, evsImportedTestAlarms(device))
+	}
+	device.clock.advance(device.client.settings.AuthPinWaitTimeout)
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) == 0 {
+		t.Errorf("past the bound: %v, %d alarms", err, evsImportedTestAlarms(device))
 	}
 }
 

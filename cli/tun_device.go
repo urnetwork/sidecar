@@ -547,10 +547,13 @@ type urTun struct {
 	localKnown bool
 }
 
+// What the device name of every instance begins with.
+const urTunDevicePrefix = "ur-"
+
 // The device name of an instance: ur-<instance> where it fits maxByteCount, else ur- and as many hex digits of SHA-256
 // over a domain and the instance's name as fit, as the app group's socket names a long instance (daemon_pair.go).
 func urTunDeviceName(instance string, maxByteCount int) string {
-	const prefix = "ur-"
+	const prefix = urTunDevicePrefix
 	if name := prefix + instance; len(name) <= maxByteCount {
 		return name
 	}

@@ -141,6 +141,15 @@ func (self *EvsRepo) keepDepositHeadAt(source *evsCacheStoreRef, refId Id, head 
 	if head.GetVersion() < held.GetVersion() {
 		return nil
 	}
+	return self.takeDepositHeadAt(source, refId, head)
+}
+
+// Takes head as source's deposit head of refId in place of any kept, a newer one too: what a BASE_STALE refusal names is
+// where the ref stands, and a store brought back from an older copy stands before the head this device kept of it.
+func (self *EvsRepo) takeDepositHeadAt(source *evsCacheStoreRef, refId Id, head *protocol.EvsDepositHead) error {
+	if head == nil || len(head.GetChain()) != sha256.Size {
+		return fmt.Errorf("%w: a deposit head of no chain", ErrEvsReplyInvalid)
+	}
 	writer, err := self.client.args.Store.Create(self.depositHeadName(source))
 	if err != nil {
 		return err
@@ -338,7 +347,7 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 			if evsError.DepositHead == nil {
 				return nil, err
 			}
-			if err := self.keepDepositHeadAt(source, refId, evsError.DepositHead); err != nil {
+			if err := self.takeDepositHeadAt(source, refId, evsError.DepositHead); err != nil {
 				return nil, err
 			}
 		case rebuild < self.client.settings.PushRebuildCount && (evsNeedsRebuild(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)):

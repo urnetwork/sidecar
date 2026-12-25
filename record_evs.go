@@ -1922,7 +1922,7 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 	if err != nil {
 		if evsError, ok := EvsErrorOf(err); dispatch == nil && ok && evsError.DepositHead != nil {
 			// the ref's head, which the caller's rebuilt deposit seals on
-			if keepErr := repo.keepDepositHeadAt(source, refId, evsError.DepositHead); keepErr != nil {
+			if keepErr := repo.takeDepositHeadAt(source, refId, evsError.DepositHead); keepErr != nil {
 				return nil, keepErr
 			}
 		}

@@ -71,6 +71,8 @@ const (
 var (
 	// The log named takes no verifiable log: a vault, the directory, an R log, or a network with no team record.
 	ErrRecordLogUnsupported = errors.New("record log has no verifiable log")
+	// Which logs the network has is not known yet: the config is unread, as it is just after the daemon starts.
+	ErrRecordLogUnread = errors.New("this device has not read the network's config yet")
 	// Turning the log on or off is a log admin's, on a device that writes the log.
 	ErrRecordLogNotAdmin = errors.New("record log settings are a log admin's")
 	// The act is a person's: it takes a command confirmed on /dev/tty or in an app's UI.
@@ -1478,10 +1480,23 @@ const (
 	RecordLogNameVault = "vault"
 )
 
+// ErrRecordNotReader for logId, which auth has this device not read, and ErrRecordLogUnread beside it before the config is
+// read: until then no device is known to read any log.
+func recordNotReader(auth RecordAuthView, logId Id) error {
+	if _, unread := auth.(RecordAuthUnavailable); unread {
+		return fmt.Errorf("%w: %w: %s", ErrRecordNotReader, ErrRecordLogUnread, logId)
+	}
+	return fmt.Errorf("%w: %s", ErrRecordNotReader, logId)
+}
+
 // The log a command names: "team", the team record; "vault", this sidecar's author's vault; or a log's id, dashed or
-// as 32 hex characters. An error for a name this network has no log for.
+// as 32 hex characters. An error for a name this network has no log for, ErrRecordLogUnread for either name before the
+// config is read.
 func (self *SidecarRecord) ResolveLog(name string) (Id, error) {
 	auth := self.writer.auth()
+	if _, unread := auth.(RecordAuthUnavailable); unread && (name == RecordLogNameTeam || name == RecordLogNameVault) {
+		return Id{}, ErrRecordLogUnread
+	}
 	switch name {
 	case RecordLogNameTeam:
 		if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil {

@@ -57,11 +57,7 @@ type urRecordCostTarget interface {
 }
 
 func (self *urDaemonNetwork) recordCost(ctx context.Context, params *urRecordCostParams) (*urRecordCostReply, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, err
-	}
-	record, err := running.Record()
+	_, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, err
 	}

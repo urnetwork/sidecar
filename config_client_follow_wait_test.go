@@ -49,18 +49,18 @@ func TestConfigFollowsEndWithTheirCallsWhileAnotherHasTheLog(t *testing.T) {
 			run  func() error
 			want error
 		}{
-			{"another device's approval", func() error {
+			{what: "another device's approval", run: func() error {
 				_, err := owner.PreviewDeviceAdmission(ended, Id{})
 				return err
-			}, ErrDeviceAdmissionTarget},
-			{"a member's removal", func() error {
+			}, want: ErrDeviceAdmissionTarget},
+			{what: "a member's removal", run: func() error {
 				_, err := owner.PlanMemberRemoval(ended, testConfigId("nobody"))
 				return err
-			}, ErrMemberPlanBehind},
-			{"a follow", func() error { return client.CatchUp(ended) }, context.Canceled},
-			{"a follow for a peer's position", func() error {
+			}, want: ErrMemberPlanBehind},
+			{what: "a follow", run: func() error { return client.CatchUp(ended) }, want: context.Canceled},
+			{what: "a follow for a peer's position", run: func() error {
 				return client.FetchAuth(ended, &bridge.AuthPin{Version: world.net.n})
-			}, context.Canceled},
+			}, want: context.Canceled},
 		} {
 			if err := testConfigFollowHeld(t, call.what, call.run); !errors.Is(err, call.want) {
 				t.Errorf("%s: %v, want %v", call.what, err, call.want)
@@ -76,7 +76,8 @@ func TestConfigFollowsEndWithTheirCallsWhileAnotherHasTheLog(t *testing.T) {
 }
 
 // The list of devices, with the times they were admitted, and the plan of a stolen one's revocation read what this device
-// kept: a person needs both most while the log's holder is away.
+// kept, and so does the proof of the log that another device of the team asks for: they are needed most while the log's
+// holder is away.
 func TestDevicesShowAndAreRevokedWhileAFollowHasTheLog(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	stolen := world.net.device("owner phone", world.net.ownerMemberId)
@@ -97,6 +98,15 @@ func TestDevicesShowAndAreRevokedWhileAFollowHasTheLog(t *testing.T) {
 		return errors.Join(err, errors.New("the phone or its time is not in it"))
 	}); err != nil {
 		t.Errorf("the list of devices: %v", err)
+	}
+	if err := testConfigFollowHeld(t, "the proof for a peer", func() error {
+		proof, err := client.AuthProof(1)
+		if err == nil && uint64(len(proof)) != client.Pin().GetVersion()-1 {
+			err = errors.New("the proof does not reach this device's pin")
+		}
+		return err
+	}); err != nil {
+		t.Errorf("the proof for a peer: %v", err)
 	}
 	if err := testConfigFollowHeld(t, "a stolen device's plan", func() error {
 		plan, err := owner.PreviewDeviceRevoke(t.Context(), stolen.sidecarId, DeviceRevokeCompromise, time.UnixMilli(admittedAt), 0)

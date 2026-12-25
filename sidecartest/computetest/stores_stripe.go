@@ -797,6 +797,12 @@ func (self *FakeStripe) serveSessionList(writer http.ResponseWriter, request *ht
 		if paymentIntent := form.Get("payment_intent"); paymentIntent != "" && session.paymentIntent != paymentIntent {
 			continue
 		}
+		if customer := form.Get("customer"); customer != "" && session.customer != customer {
+			continue
+		}
+		if since, _ := fakeStripeInt(form, "created[gte]"); session.created < since {
+			continue
+		}
 		if len(listed) < self.limit(form) {
 			listed = append(listed, self.renderSession(session))
 		}

@@ -1061,6 +1061,18 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	network.bridges = newUrBridgeDaemon(ctx, bridgeArgs)
 	defer network.bridges.close()
+	// what the system says of its network reaches connect for the daemon's life (network_change.go)
+	networkWatch := newUrNetworkWatch(&urNetworkWatchArgs{System: urNetworkPlatform(log), Clock: settings.Clock, Log: log})
+	networkWatchCtx, stopNetworkWatch := context.WithCancel(ctx)
+	networkWatchDone := make(chan struct{})
+	go func() {
+		defer close(networkWatchDone)
+		networkWatch.run(networkWatchCtx)
+	}()
+	defer func() {
+		stopNetworkWatch()
+		<-networkWatchDone
+	}()
 	bridged.Store(network)
 	// each hosted Sidecar's own wall-clock ends, its socket listeners' streams' grant ends among them, and ur share's
 	// expiries read the clock again beside the bridges' at each resume and at the desktop's cap (resume.go; sidecar's

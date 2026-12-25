@@ -14,9 +14,9 @@
 //	         folded reads the end from what the statement did, and where that does not show says that it is closed
 //	tells    the approvals event at the end, and the item stays until the person dismisses it. One that answered another
 //	         item and did not take effect has the person asked again (askAgain)
-//	direct   a revocation, a removal or a change of the Owners and Admins that waits for nobody, answers no item, and
-//	         was refused or lapsed after its act said that its post goes again: an item of the same kind, ended from the
-//	         start, unless another signature did it meanwhile
+//	direct   a revocation, a removal, a change of the Owners and Admins or a naming of the network's storage holder that
+//	         waits for nobody, answers no item, and was refused or lapsed after its act said that its post goes again: an
+//	         item of the same kind, ended from the start, unless another signature did it meanwhile
 
 package sidecar
 
@@ -102,6 +102,8 @@ type SidecarProposalProgressAuthority interface {
 
 var _ SidecarProposalProgressAuthority = (*ConfigAuthority)(nil)
 
+// The kind's row in identity_approvals.go's table: nothing to decide while it waits, and the notice taken away once it
+// ended.
 func init() {
 	registerSidecarApprovalKind(SidecarApprovalProposal, &sidecarApprovalKind{
 		decisions: []string{SidecarDecisionDeny},
@@ -190,6 +192,10 @@ func sidecarStatementSubject(signedType bridge.SignedType, statement []byte) (si
 		if admit := (&protocol.MemberAdmit{}); proto.Unmarshal(statement, admit) == nil {
 			return nil, idOf(admit.GetMemberId())
 		}
+	case bridge.SignedType_SIGNED_INDEXER_SET:
+		if set := (&protocol.IndexerSet{}); proto.Unmarshal(statement, set) == nil && set.GetStore() {
+			return idOf(set.GetSidecarId()), nil
+		}
 	}
 	return nil, nil
 }
@@ -247,8 +253,9 @@ func (self *Sidecar) ownProposalPosted(pending *sidecarPendingStatement, pin *br
 	}
 }
 
-// Tells the person of a revocation, a removal or a change of the Owners and Admins that they signed as no answer to an
-// approval, whose act said that its post goes again: it was refused or lapsed, so it never took effect.
+// Tells the person of a revocation, a removal, a change of the Owners and Admins or a naming of the network's storage
+// holder that they signed as no answer to an approval, whose act said that its post goes again: it was refused or lapsed,
+// so it never took effect.
 func (self *Sidecar) ownActDropped(pending *sidecarPendingStatement) {
 	signed := &bridge.Signed{}
 	if !pending.stored || proto.Unmarshal(pending.signed, signed) != nil {
@@ -258,7 +265,9 @@ func (self *Sidecar) ownActDropped(pending *sidecarPendingStatement) {
 	switch signedType {
 	case bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_MEMBER_REVOKE, bridge.SignedType_SIGNED_ADMIN_SET:
 	default:
-		return
+		if !pending.namesStore() {
+			return
+		}
 	}
 	id := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, signedType, signed.GetBody())
 	item := self.ownProposalItem(id[:], signedType, signed.GetBody(), pending.notAfterMs, 0)
@@ -434,6 +443,12 @@ func sidecarStatementHolds(authority SidecarAuthority, item *sidecarApprovalReco
 			_, known := members.MemberRole(*item.MemberId)
 			return !known, true
 		}
+	case bridge.SignedType_SIGNED_INDEXER_SET:
+		if indexers, ok := authority.(SidecarIndexerAuthority); ok && item.SidecarId != nil {
+			return slices.ContainsFunc(indexers.IndexerDesignations(*item.SidecarId), func(designation SidecarIndexerDesignation) bool {
+				return designation.Store
+			}), false
+		}
 	}
 	return false, false
 }
@@ -524,6 +539,7 @@ func (self *Sidecar) watchOwnProposals() {
 	self.watchOwnProposalsAfter(time.UnixMilli(first.Proposal.NotAfterMs).Add(self.settings.alarmSettings().ProposalLapseMargin).Sub(self.statementTime()))
 }
 
+// The one watch, in place of the one that stood: a read of the log after timeout.
 func (self *Sidecar) watchOwnProposalsAfter(timeout time.Duration) {
 	stop := self.clock.AfterFunc(max(timeout, 0), func() { go self.readLapsedProposals() })
 	self.alarms.stateLock.Lock()
@@ -544,7 +560,10 @@ func (self *Sidecar) readLapsedProposals() {
 		return
 	}
 	retry := self.settings.alarmSettings().ProposalLapseRetryInterval
-	if catchUp, ok := authority.(SidecarAuthorityCatchUp); ok {
+	// SidecarAuthorityCatchUp, which the page Worker's leg does not name
+	if catchUp, ok := authority.(interface {
+		CatchUp(ctx context.Context) error
+	}); ok {
 		ctx, cancel := context.WithCancel(self.ctx)
 		stop := self.clock.AfterFunc(retry, cancel)
 		err := catchUp.CatchUp(ctx)
@@ -671,6 +690,11 @@ func (self *sidecarApprovalRecord) proposalAct() (act string, undone string) {
 		return "The new role of " + named("member", self.MemberId), "The role is unchanged."
 	case bridge.SignedType_SIGNED_ADMIN_SET:
 		return "The change of the Team's Owners and Admins", "The roles are unchanged."
+	case bridge.SignedType_SIGNED_INDEXER_SET:
+		if self.SidecarId != nil {
+			return "The naming of " + named("device", self.SidecarId) + " as the holder of the network's storage",
+				"The storage stays where the network has it."
+		}
 	case bridge.SignedType_SIGNED_RECOVERY_BIND, bridge.SignedType_SIGNED_RECOVERY_REBIND:
 		return "The new recovery code", "The new code recovers nothing."
 	}

@@ -23,6 +23,8 @@ type testMemberDevicePages struct {
 	stateLock sync.Mutex
 	// a read after this position fails, 0 for none
 	failAfter uint64
+	// so many of the next reads fail
+	failCount int
 	// answer an empty page with no More whose tip is the asked position's, as an api that lost what it advertised
 	stale bool
 	// a terminal page's tip names another chain at the same position
@@ -46,8 +48,12 @@ func (self *testMemberDevicePages) pinAtWithLock(n uint64) (*bridge.AuthPin, err
 func (self *testMemberDevicePages) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	self.stateLock.Lock()
 	failAfter, stale, malformedTip := self.failAfter, self.stale, self.malformedTip
+	failed := 0 < self.failCount
+	if failed {
+		self.failCount -= 1
+	}
 	self.stateLock.Unlock()
-	if failAfter != 0 && failAfter <= after {
+	if failed || failAfter != 0 && failAfter <= after {
 		return nil, errors.New("the next page could not be read")
 	}
 	if stale {
@@ -264,6 +270,51 @@ func TestMemberDeviceScopeWithholdsAFailedNextPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireMemberDeviceInventory(t, scope, first, second)
+}
+
+// An app's call whose read of the log failed, or that ended in the middle of it, withholds the review for as long as the
+// follower takes to read the log again, and not until its next hourly follow: nothing else follows here, and the clock
+// stands. A call that ended says nothing of the log.
+func TestMemberDeviceScopeReturnsAfterACallsFailedRead(t *testing.T) {
+	_, pages, client, scope := testMemberDeviceCoverageScope(t, DefaultConfigClientSettings())
+	requireMemberDeviceInventory(t, scope)
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for _, call := range []struct {
+		what string
+		ctx  context.Context
+		// the follows that end: the follower's, and the call's own where it says something of the log
+		follows uint64
+		said    bool
+	}{
+		{what: "a read that failed", ctx: t.Context(), follows: 2, said: true},
+		{what: "a call that ended", ctx: ended, follows: 1},
+	} {
+		before := client.followsEnded.Value()
+		pages.set(func(pages *testMemberDevicePages) { pages.failCount = 1 })
+		if err := client.CatchUp(call.ctx); err == nil {
+			t.Fatalf("%s: the follow succeeded", call.what)
+		}
+		if err := client.FollowError(); err != nil && !call.said {
+			t.Errorf("%s is the log's last word: %v", call.what, err)
+		}
+		bound := time.After(testScaled(10 * time.Second))
+		for {
+			count, changed := client.followsEnded.Get()
+			if before+call.follows <= count {
+				break
+			}
+			select {
+			case <-changed:
+			case <-bound:
+				t.Fatalf("%s: %d follows ended after it, want %d", call.what, count-before, call.follows)
+			}
+		}
+		if err := client.FollowError(); err != nil {
+			t.Errorf("%s: the follower's own read: %v", call.what, err)
+		}
+		requireMemberDeviceInventory(t, scope)
+	}
 }
 
 // The coverage is minted only on a full confirmed log at exactly the terminal tip, at or past what any read named: a

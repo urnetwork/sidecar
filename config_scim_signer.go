@@ -217,8 +217,11 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 			inboxes, err := self.sidecar.inboxKeysAfter(ctx, state, plan.DeviceIds, &memberId, 0)
 			for _, inbox := range inboxes {
 				if err == nil && inbox.Holds() {
-					self.sidecar.log.Warningf("[config]the MemberRevoke of %s may lose a shared inbox: %s", memberId, inbox.Notice())
+					self.sidecar.log.Warningf("[config]the MemberRevoke of %s may lose something: %s", memberId, inbox.Notice())
 				}
+			}
+			if err := self.sidecar.signMovedAgainBefore(ctx, state, plan.DeviceIds); err != nil {
+				self.sidecar.log.Warningf("[config]the MemberRevoke of %s goes before what they moved in is signed for: %v", memberId, err)
 			}
 		}
 		_, err = self.sidecar.signMemberRevoke(ctx, memberId, nil)

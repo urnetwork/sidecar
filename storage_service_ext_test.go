@@ -17,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -227,6 +228,27 @@ func TestStorageServiceFillsTheHostItsEnginesTake(t *testing.T) {
 	}
 	if service.Directory() != world.networkId.String() {
 		t.Fatalf("the current store is at %q", service.Directory())
+	}
+}
+
+// What goes wrong in a held store's engines stands in its device's log, and none of the lines they write for each request.
+func TestStorageServiceEnginesSayWhatWentWrongInTheDevicesLog(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	log := &storageTestLogger{Logger: sidecar.NewNoopLogger()}
+	engines := &storageServiceTestEngines{}
+	args := world.args(engines)
+	args.Log = log
+	service, err := sidecar.OpenStorageService(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.Close() })
+	host := engines.hosts[0]
+	host.Log.Infof("[evs] a request")
+	host.Log.Info("[evs] another request")
+	host.Log.Errorf("[evs] dry run %s failed", "a1")
+	if lines := log.errorLines(); !slices.Equal(lines, []string{"[evs] dry run a1 failed"}) || host.Log.V(0).Enabled() {
+		t.Fatalf("the device's log holds %q", lines)
 	}
 }
 

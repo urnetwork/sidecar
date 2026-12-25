@@ -95,6 +95,9 @@ var (
 	// An answer whose connection, deadline or caller ended before the whole of it had come, with what did. It says
 	// nothing of the store, as no answer does.
 	ErrEvsReplyCut = errors.New("evs: the answer was cut short")
+	// A request that had no answer yet as EvsSettings.RequestTimeout passed. net/http answers it with the cancel that
+	// ended it, which it still holds, though its caller cancelled nothing.
+	ErrEvsReplyLate = errors.New("evs: no answer in time")
 )
 
 // EVS_HOLDER_OFFLINE, the code of an *EvsHolderOfflineError as a tool, the sdk and the cli name it (§11.20).
@@ -120,10 +123,16 @@ type EvsHolderOfflineError struct {
 	// The request had gone out on a stream that the holder then fell silent on, and the dial only asked why: the holder may
 	// have done what it was asked. False where the dial failed for the request itself, which then reached nobody.
 	Unanswered bool
+	// The holder is there, and serves this device nothing of a repo that is still on its way to the hosted store
+	// (storage_follow.go's joined row).
+	Moving bool
 }
 
 // The code and what it means, with nothing of the holder's.
 func (self *EvsHolderOfflineError) Error() string {
+	if self.Moving {
+		return EvsHolderOfflineCode + ": the repo is still moving from its holder to the hosted store"
+	}
 	return EvsHolderOfflineCode + ": the store's holder is offline"
 }
 
@@ -202,13 +211,17 @@ func storeAnswerLost(err error) bool {
 }
 
 // storeAnswerLost, and in a browser every call the network failed: fetch says "failed" alone, whether the connection ended
-// under the answer or never stood, so a read lost there is asked for again too, which changes nothing.
+// under the answer or never stood, so a read lost there is asked for again too, which changes nothing. Where the browser
+// knows that its device has no network, the person is told at once, as on any other device; on a network that leads
+// nowhere it takes ReadRetryCount times ReadRetryWait, 3 s by default.
 func (self *evsHttp) answerLost(err error) bool {
 	if storeAnswerLost(err) {
 		return true
 	}
 	var transport storeTransportFailure
-	return self.fetches && errors.As(err, &transport) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+	return self.fetches && errors.As(err, &transport) && !errors.Is(err, ErrEvsHolderOffline) &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
+		(self.offline == nil || !self.offline())
 }
 
 // Whether err says nothing of what was asked, only that no answer to it came for now, from evs, gkm, or api for their
@@ -399,7 +412,8 @@ type evsCall struct {
 	// A segment PUT's raw bytes instead, or a push part's or a path-map part's request, streamed afresh on each attempt
 	// and never held whole (owner decisions 814 and 815).
 	rawBody *evsRawBody
-	// Whether a 429 or a 503 that refuses nothing, of evs or of the token exchange, goes again (reads only).
+	// Whether a 429 or a 503 that refuses nothing, of evs or of the token exchange, goes again, as a lost answer does: a
+	// read, and of the calls that change something only a migration's statements, whose equal bytes sent twice are one act.
 	retry bool
 	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
 	cutOnce bool
@@ -579,6 +593,8 @@ type evsHttp struct {
 	swapped chan struct{}
 	// the requests go through a browser's fetch, which answers one error for every loss (answerLost)
 	fetches bool
+	// whether that browser says its device has no network, where no read is asked for again
+	offline func() bool
 }
 
 // One endpoint as a call takes it, read once per attempt so a swap is atomic.
@@ -629,6 +645,12 @@ func (self *evsHttp) withQueueEndpoint(ctx context.Context) (context.Context, *e
 type evsHttpResponse struct {
 	*http.Response
 	endpoint *evsHttpEndpoint
+}
+
+// A hosted store's transport behind which the store a device left is followed while it moves up (storage_follow.go).
+type storageFollowingTransport interface {
+	// Whether that move still goes on, so that a repo the hosted store does not hold may yet come.
+	followsStore() bool
 }
 
 // Swaps the endpoint every later attempt takes. A hosted endpoint sends exactly as the fields do.
@@ -1058,6 +1080,9 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if callCtx.Err() != nil {
+			err = fmt.Errorf("%w: %w", ErrEvsReplyLate, err)
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
 		return nil, fmt.Errorf("evs %s: %w", call.route, storeTransportFailure{error: err})
