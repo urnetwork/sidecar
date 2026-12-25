@@ -274,9 +274,16 @@ func (self *Sidecar) approvalsModeTurn(ctx context.Context) (func(), error) {
 	if self.instance != nil {
 		_, locked = self.instance.State()
 	}
+	began := &harnessConfigAct{identity: self.safetyApprovalIdentity()}
 	testHookBarrier("approvals.mode.turn", "")
 	if err := self.approvalsModeLock.LockWithin(ctx); err != nil {
 		return nil, err
+	}
+	if identity := self.safetyApprovalIdentity(); identity != nil {
+		if err := began.owns(identity); err != nil {
+			self.approvalsModeLock.Unlock()
+			return nil, err
+		}
 	}
 	select {
 	case <-locked:

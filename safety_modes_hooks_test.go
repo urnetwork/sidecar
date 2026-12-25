@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -52,5 +53,35 @@ func TestSafetyApprovalModeLastChoiceStands(t *testing.T) {
 	}
 	if text, _ := testHarnessConfigText(t, world); !strings.Contains(text, `"mode":"ask"`) {
 		t.Errorf("the choice taken back stands: %s", text)
+	}
+}
+
+// The app is another network's by the time a choice has its turn: it was made in the network it began in, so nothing is
+// written in the other.
+func TestSafetyApprovalModeTurnInAnotherNetwork(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
+	waits, ended := make(chan struct{}, 1), make(chan error, 1)
+	SetTestHooks(&TestHooks{Barrier: func(name string, key string) {
+		if name == "approvals.mode.turn" {
+			waits <- struct{}{}
+		}
+	}})
+	defer SetTestHooks(nil)
+	core := world.core
+	core.approvalsModeLock.Lock()
+	go func() {
+		ended <- core.SetSafetyApprovalSettings(core.ctx, testMemberConfigConfirmed, `{"mode":"ask"}`)
+	}()
+	<-waits
+	func() {
+		core.stateLock.Lock()
+		defer core.stateLock.Unlock()
+		other, networkId := core.identity.clone(), testConfigId("another network")
+		other.NetworkId = networkId
+		core.identity, core.networkId = other, &networkId
+	}()
+	core.approvalsModeLock.Unlock()
+	if err := <-ended; !errors.Is(err, ErrHarnessConfigRefused) || len(server.postedStatements) != 0 {
+		t.Errorf("a choice whose turn came in another network: %v, %d pushes", err, len(server.postedStatements))
 	}
 }
