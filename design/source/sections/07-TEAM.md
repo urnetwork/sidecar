@@ -1920,8 +1920,9 @@ going on    a device that refuses a stands before it and reads the log past it r
             person's recovery_unseen, which says that the device refuses the recovery and offers to revoke the
             recovered device from a, signed at the position it stands at; ur status's line; and the reversal.
             At the reversal's entry r it applies a through r, held to the A_r it saw, and nothing (no commit,
-            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4).
-            Of several refused recoveries each is told, and it stands until every one is reversed
+            wrap, sealed write or push) acts on a state between, nor does admission_alarm ask about the device
+            just revoked; its FORK toward itself ends there (§6.4). Of several refused recoveries each is told,
+            and it stands until every one is reversed
 time        entry times are the sequencer's, api's or on Community the store's holder's: a device applying
             the activation under 72 h - 10 min after it applied p
             raises recovery_unseen, and every admin device offers to revoke the recovered device; a server
