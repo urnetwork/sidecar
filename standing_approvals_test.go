@@ -16,8 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -34,7 +37,12 @@ type testStandingApprovals struct {
 	records *testRecordWorld
 	laptop  *testStandingDevice
 	phone   *testStandingDevice
-	gate    *sidecar.ApprovalGate
+	// a device that writes to the vault, and may approve nothing. Its id is the lowest, so whoever reads the vault for the
+	// first time reads what it wrote before the phone's answers
+	other *testRecordDevice
+	// one that has read nothing yet
+	tablet *testRecordDevice
+	gate   *sidecar.ApprovalGate
 }
 
 func newTestStandingApprovals(t *testing.T) *testStandingApprovals {
@@ -42,7 +50,7 @@ func newTestStandingApprovals(t *testing.T) *testStandingApprovals {
 	records := newTestRecordWorld(t)
 	// the enrolled device's test policy is signed then, and not current before
 	records.clock.Advance(time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).Sub(records.clock.Now()))
-	laptop, phone := records.device(true), records.device(true)
+	other, laptop, phone, tablet := records.device(true), records.device(true), records.device(true), records.device(true)
 	auth := records.auth.Tip()
 	authority := sidecartest.NewFakeAuthority()
 	for _, device := range []*testRecordDevice{laptop, phone} {
@@ -66,8 +74,9 @@ func newTestStandingApprovals(t *testing.T) *testStandingApprovals {
 		}
 		return &testStandingDevice{testRecordDevice: device, host: host, record: record, stores: &sidecar.StandingApprovalStoresForTest{Names: names}}
 	}
-	world := &testStandingApprovals{t: t, records: records, laptop: enroll(laptop), phone: enroll(phone)}
+	world := &testStandingApprovals{t: t, records: records, laptop: enroll(laptop), phone: enroll(phone), other: other, tablet: tablet}
 	sources := sidecar.StandingGateSourcesForTest(t, auth, authority, records.memberId, laptop.sidecarId, phone.sidecarId)
+	world.laptop.stores.States, world.phone.stores.States = sources.States, sources.States
 	gate, remove, err := world.laptop.host.InstallApprovalGateIfAbsent(sources)
 	if err != nil || gate == nil {
 		t.Fatalf("install the laptop's gate: %v", err)
@@ -147,7 +156,7 @@ func (self *testStandingApprovals) requireListed(kind sidecar.StandingApprovalKi
 		row := reading.Approvals[0]
 		if row.Kind != kind || !slices.Equal(row.ApprovalIds, []sidecar.Id{approvalId}) || row.ApprovedMs == 0 || row.Channel != "device" ||
 			row.ApprovedOn == nil || *row.ApprovedOn != self.phone.sidecarId || row.ApprovedOnName != "Example phone" ||
-			row.SidecarId != self.laptop.sidecarId || row.SidecarName != "Example laptop" || row.EndsOn != nil {
+			row.SidecarId != self.laptop.sidecarId || row.SidecarName != "Example laptop" || row.EndsOn != nil || row.ApproverEnds {
 			self.t.Fatalf("the row: %+v", row)
 		}
 		rows = append(rows, row)
@@ -245,6 +254,135 @@ func TestStandingApprovalsTemplate(t *testing.T) {
 	}
 	world.takeBack(world.phone, row)
 	world.requireAskedAgain(runner.Send(ctx, mail("b@example.com"), nil, 0), approvalId)
+	if runner.Sent() != 1 {
+		t.Fatalf("%d mails went out", runner.Sent())
+	}
+}
+
+// The answer of device to request, as stored: a yes or a no in the name of memberId.
+func testStandingAnswer(t *testing.T, device *testRecordDevice, request *sidecar.StoredApprovalRequest, verdict protocol.ApprovalVerdict, memberId sidecar.Id) []byte {
+	t.Helper()
+	signed, decision := &bridge.Signed{}, &protocol.ApprovalDecision{}
+	if err := errors.Join(proto.Unmarshal(device.decide(request), signed), proto.Unmarshal(signed.GetBody(), decision)); err != nil {
+		t.Fatal(err)
+	}
+	decision.Decision, decision.ApproverMemberId = uint32(verdict), memberId.Bytes()
+	if verdict != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+		decision.Uses = 0
+	}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed.Body = body
+	signed.Signature = sidecartest.SigningKeyOf(device.key).Sign(sidecar.ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body)
+	stored, err := proto.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
+}
+
+// The answers of a device that may approve nothing, which a device that reads the vault for the first time reads before the
+// phone's: its no hides no template that the laptop goes on using, and its yes in another person's name doesn't make that
+// person the one who takes it back.
+func TestStandingApprovalsTemplateOutlastsAnothersAnswer(t *testing.T) {
+	for _, answers := range []struct {
+		name     string
+		verdicts []protocol.ApprovalVerdict
+	}{
+		{"a no", []protocol.ApprovalVerdict{protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY}},
+		{"a yes for somebody else", []protocol.ApprovalVerdict{protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE}},
+		{"both", []protocol.ApprovalVerdict{protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE}},
+	} {
+		t.Run(answers.name, func(t *testing.T) {
+			world := newTestStandingApprovals(t)
+			ctx := t.Context()
+			runner := sidecar.NewMailForTest(t, world.laptop.host)
+			mail, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
+				Kind: uint32(sidecar.SidecarActionMail), Recipients: []string{"a@example.com"}, BodySha256: make([]byte, 32), Alias: "me", Preview: "An example",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			template, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
+				Kind: uint32(sidecar.SidecarActionMail), Scope: true, Alias: "me", Recipients: []string{"a@example.com", "b@example.com"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			approvalId := world.approve(runner.Send(ctx, mail, template, 2), 0)
+			_, request, err := world.phone.record.Approvals().VaultRequest(ctx, approvalId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := world.other.open()
+			for _, verdict := range answers.verdicts {
+				if _, err := record.Approvals().FileDecision(ctx, world.records.vaultId, testStandingAnswer(t, world.other, request, verdict, sidecar.NewId()), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := record.Flush(ctx); err != nil {
+				t.Fatal(err)
+			}
+			world.settle()
+
+			world.phone.stores.Reader = world.tablet.open()
+			row := world.requireListed(sidecar.StandingApprovalTemplate, approvalId)
+			world.takeBack(world.phone, row)
+			if err := runner.Send(ctx, mail, nil, 0); err == nil || runner.Sent() != 0 {
+				t.Fatalf("a mail went out after it: %d, %v", runner.Sent(), err)
+			}
+		})
+	}
+}
+
+// A cancel by a device that may approve nothing ends no template: the laptop doesn't take it, so every device still lists
+// the template, and its uses go on. It hides no cancel either: the person's own, which comes after it, ends the template.
+func TestStandingApprovalsTemplateOutlastsAnothersCancel(t *testing.T) {
+	world := newTestStandingApprovals(t)
+	ctx := t.Context()
+	runner := sidecar.NewMailForTest(t, world.laptop.host)
+	send := func(recipient string, template *sidecar.StoredCanonicalAction, uses uint32) error {
+		action, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
+			Kind: uint32(sidecar.SidecarActionMail), Recipients: []string{recipient}, BodySha256: make([]byte, 32), Alias: "me", Preview: "An example",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runner.Send(ctx, action, template, uses)
+	}
+	template, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
+		Kind: uint32(sidecar.SidecarActionMail), Scope: true, Alias: "me", Recipients: []string{"a@example.com", "b@example.com", "c@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalId := world.approve(send("a@example.com", template, 3), 0)
+
+	_, request, err := world.phone.record.Approvals().VaultRequest(ctx, approvalId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := world.other.open()
+	if _, err := record.Approvals().FileCancel(ctx, world.records.vaultId, world.other.cancel(request)); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.settle()
+	row := world.requireListed(sidecar.StandingApprovalTemplate, approvalId)
+	if reading := world.read(world.phone); len(reading.Ended) != 0 {
+		t.Fatalf("the history says that it ended: %+v", reading.Ended[0])
+	}
+	if err := send("a@example.com", nil, 0); err != nil || runner.Sent() != 1 {
+		t.Fatalf("the approved mail: %d sent, %v", runner.Sent(), err)
+	}
+	world.settle()
+
+	world.takeBack(world.phone, row)
+	world.requireAskedAgain(send("b@example.com", nil, 0), approvalId)
 	if runner.Sent() != 1 {
 		t.Fatalf("%d mails went out", runner.Sent())
 	}

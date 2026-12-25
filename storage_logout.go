@@ -41,6 +41,7 @@ type StorageFsStores interface {
 	RemoveStorageRoot(directory string) error
 }
 
+// Hands the sidecar the storage component's ways to reach stores for a sign out or an erase.
 func init() {
 	sidecarStoreAtElsewhere = func(sidecar *Sidecar) func(networkId Id, placeId Id) error {
 		storage := sidecar.storageComponent()
@@ -76,11 +77,19 @@ func init() {
 		}
 		return storage.logoutStorage(ctx, networkId)
 	}
+	sidecarLogoutStorageStill = func(sidecar *Sidecar) (release func(), ended bool) {
+		storage := sidecar.storageComponent()
+		if storage == nil || storage.restoreRun == nil {
+			return func() {}, false
+		}
+		return storage.restoreRun.still()
+	}
 }
 
 // The store at the directory's name can't be read for a sign-out now.
 var errStorageLogoutUnread = errors.New("the store on this device isn't open to read")
 
+// What the network's stores on this device hold and who uses them, or that this can't be told now.
 func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (*SidecarLogoutStorage, error) {
 	none := &SidecarLogoutStorage{State: SidecarLogoutStorageNone}
 	unknown := &SidecarLogoutStorage{State: SidecarLogoutStorageUnknown}
@@ -288,6 +297,7 @@ func (self *storageComponent) openStoreToRead(networkId Id, placeId Id) (*Storag
 	})
 }
 
+// Reads through the storage service what the store holds, a store with no Genesis being empty.
 func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, service *StorageService) (*SidecarLogoutStorage, error) {
 	state, err := service.ConfigSequencer().State(ctx, networkId)
 	if err != nil {
@@ -322,6 +332,10 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	}
 	held := storageLogoutOf(state, acl, append(ownIds, identity.SidecarId))
 	held.StoreByteCount = status.StoreBytes
+	if service.alone.isOn() {
+		// it serves nobody whom the export brought, and the person said at the restore that none of them is left
+		held.State, held.Others = SidecarLogoutStorageOwn, nil
+	}
 	self.nameLogoutOthers(held.Others)
 	return held, nil
 }

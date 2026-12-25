@@ -64,3 +64,41 @@ func TestARoleIsChangedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 		t.Errorf("the role is %s", role)
 	}
 }
+
+func TestATeamIsDeletedInABrowserOnlyWithAnOwnersKey(t *testing.T) {
+	world := newTestTeamAccessWorld(t)
+	client := world.standing(world.running, world.network)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	owner, held := world.running.OwnMemberId()
+	if !held || client.State().Member(owner).GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
+		t.Fatal("this device isn't an Owner's")
+	}
+	networkId := world.running.Identity().NetworkId
+	asked := []sidecar.HarnessSave{}
+	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
+		asked = append(asked, step.Save)
+		return nil
+	})
+	if err := world.running.ConfirmTeamDeletion(ctx, networkId, "northwind", owner); !errors.Is(err, sidecar.ErrSidecarActPresence) {
+		t.Errorf("without the person's key: %v", err)
+	}
+	if !slices.Equal(asked, []sidecar.HarnessSave{sidecar.HarnessSaveTeamDelete}) {
+		t.Errorf("asked for %v", asked)
+	}
+	// somebody else's name, and another network, ask nobody
+	for _, target := range [][2]sidecar.Id{{networkId, world.dana}, {world.dana, owner}} {
+		if err := world.running.ConfirmTeamDeletion(ctx, target[0], "northwind", target[1]); !errors.Is(err, sidecar.ErrSidecarApprovalAuthority) {
+			t.Errorf("%v: %v", target, err)
+		}
+	}
+	if len(asked) != 1 {
+		t.Errorf("asked %d times", len(asked))
+	}
+
+	// an app asked the person itself
+	world.running.SetHarnessSavePresence(nil)
+	if err := world.running.ConfirmTeamDeletion(ctx, networkId, "northwind", owner); err != nil {
+		t.Errorf("an app's deletion: %v", err)
+	}
+}

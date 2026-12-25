@@ -1,6 +1,190 @@
 {
   "version": 1,
   "support": false,
-  "engines": [],
-  "models": []
+  "engines": [
+    {
+      "platform": "darwin/arm64",
+      "version": "v0.21.0",
+      "libraries": [
+        {
+          "name": "liblitert-lm.dylib",
+          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
+          "byte_count": 38123072,
+          "sha256": "c4c329e95cd43fc9e2cc9efa44e25d754079871ca60587bd16975dba98e5f0c5",
+          "deflated": {
+            "offset": 60390060,
+            "byte_count": 15878951,
+            "archive_byte_count": 136488313
+          }
+        }
+      ],
+      "gpu_plugins": []
+    },
+    {
+      "platform": "linux/amd64",
+      "version": "v0.21.0",
+      "libraries": [
+        {
+          "name": "liblitert-lm.so",
+          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
+          "byte_count": 78693144,
+          "sha256": "eac2c95f99e3df8314a21bd77de9c1fa32712636f75f8b93149f22e2feb4fa2f",
+          "deflated": {
+            "offset": 104874529,
+            "byte_count": 31545051,
+            "archive_byte_count": 136488313
+          }
+        }
+      ],
+      "gpu_plugins": []
+    },
+    {
+      "platform": "linux/arm64",
+      "version": "v0.21.0",
+      "libraries": [
+        {
+          "name": "liblitert-lm.so",
+          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
+          "byte_count": 72700344,
+          "sha256": "b1d50f2adce0ea6fce51ab1b83ca368a1d24f3c97e02d3e81f5cbff3e337d7fa",
+          "deflated": {
+            "offset": 76269174,
+            "byte_count": 28605190,
+            "archive_byte_count": 136488313
+          }
+        }
+      ],
+      "gpu_plugins": []
+    },
+    {
+      "platform": "windows/amd64",
+      "version": "v0.21.0",
+      "libraries": [
+        {
+          "name": "litert-lm.dll",
+          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
+          "byte_count": 61988352,
+          "sha256": "e5afec834fdc71f57fa14bea29db90725aa0b0b8ad80bed74a2d74402c507f18",
+          "deflated": {
+            "offset": 38307389,
+            "byte_count": 22082505,
+            "archive_byte_count": 136488313
+          }
+        }
+      ],
+      "gpu_plugins": []
+    },
+    {
+      "platform": "ios/arm64",
+      "version": "v0.21.0",
+      "libraries": [],
+      "gpu_plugins": []
+    },
+    {
+      "platform": "android/arm64",
+      "version": "v0.21.0",
+      "libraries": [],
+      "gpu_plugins": []
+    },
+    {
+      "platform": "android/amd64",
+      "version": "v0.21.0",
+      "libraries": [],
+      "gpu_plugins": []
+    }
+  ],
+  "models": [
+    {
+      "model": "gemma-4-e2b",
+      "efforts": [
+        "off"
+      ],
+      "default_effort": "off",
+      "context_window": 32768,
+      "max_output": 8192,
+      "tools": true,
+      "structured_output": true,
+      "modalities": [
+        "text"
+      ],
+      "license": "Apache-2.0",
+      "min_memory_byte_count": 6442450944,
+      "accelerators": [
+        "cpu",
+        "gpu"
+      ],
+      "files": [
+        {
+          "name": "gemma-4-E2B-it.litertlm",
+          "url": "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm",
+          "byte_count": 2481831936,
+          "sha256": "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415",
+          "index_sha256": "a2e8cbe501109cdaf1c8b4d75474b597c59a8f188644e0a0150ff1fbdc25590d"
+        }
+      ],
+      "decode_rates": [
+        {
+          "device": "Galaxy S26 Ultra",
+          "accelerator": "gpu",
+          "tokens_per_second": 52.1
+        },
+        {
+          "device": "iPhone 17 Pro",
+          "accelerator": "gpu",
+          "tokens_per_second": 56.5
+        },
+        {
+          "device": "Intel Lunar Lake laptop",
+          "accelerator": "cpu",
+          "tokens_per_second": 29.8
+        }
+      ]
+    },
+    {
+      "model": "gemma-4-e4b",
+      "efforts": [
+        "off"
+      ],
+      "default_effort": "off",
+      "context_window": 32768,
+      "max_output": 8192,
+      "tools": true,
+      "structured_output": true,
+      "modalities": [
+        "text"
+      ],
+      "license": "Apache-2.0",
+      "min_memory_byte_count": 17179869184,
+      "accelerators": [
+        "cpu",
+        "gpu"
+      ],
+      "files": [
+        {
+          "name": "gemma-4-E4B-it.litertlm",
+          "url": "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/b36a48015f01c40eb6f973fc4dd3b7e67d1f734e/gemma-4-E4B-it.litertlm",
+          "byte_count": 3486040064,
+          "sha256": "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d",
+          "index_sha256": "e204cf823eeafb45e197bb39a2ae102e3c65c5cb9b80bd7a621d63ded7f5fb3b"
+        }
+      ],
+      "decode_rates": [
+        {
+          "device": "Galaxy S26 Ultra",
+          "accelerator": "gpu",
+          "tokens_per_second": 22.1
+        },
+        {
+          "device": "iPhone 17 Pro",
+          "accelerator": "gpu",
+          "tokens_per_second": 25.1
+        },
+        {
+          "device": "Intel Lunar Lake laptop",
+          "accelerator": "cpu",
+          "tokens_per_second": 16.8
+        }
+      ]
+    }
+  ]
 }

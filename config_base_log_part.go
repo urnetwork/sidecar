@@ -1,5 +1,6 @@
 // What of a base the log alone gives, and no config head: the members with their roles, the sidecars, delegations,
-// registered keys, open proposals, designations, ring and enclave tags its rows hold as of its fold, and the number of
+// registered keys, open proposals, designations, ring, enclave tags and own roles' rights its rows hold as of its fold,
+// and the number of
 // signatures its header names (DESIGN §7.9's base row). Every verifier present at the base holds them itself, api and
 // the gates that open no head included, so none takes them on the word of the one device that signed the base: a reader
 // that opens the head compiles it and compares the rows whole (CheckConfigBase), and the others compare this part. A
@@ -29,6 +30,7 @@ func configLogPart(rows *ConfigCompileRows) (*bridge.ProjectionRows, error) {
 		Indexers:       configSortRows(rows.Indexers, configIndexerRowKey, "indexers", &sortErr),
 		Ring:           configSortRows(rows.Ring, configRingRowKey, "ring", &sortErr),
 		TagClaims:      configSortRows(rows.TagClaims, (*bridge.TagClaimRow).GetTagId, "tag_claims", &sortErr),
+		RoleRights:     configSortRows(rows.RoleRights, (*bridge.RoleRightsRow).GetRoleId, "role_rights", &sortErr),
 	}
 	return part, sortErr
 }
@@ -60,6 +62,7 @@ func configCompareLogPart(rows *bridge.ProjectionRows, part *bridge.ProjectionRo
 		{name: "indexers", equal: configRowsEqual(rows.GetIndexers(), part.GetIndexers())},
 		{name: "ring", equal: configRowsEqual(rows.GetRing(), part.GetRing())},
 		{name: "tag_claims", equal: configRowsEqual(rows.GetTagClaims(), part.GetTagClaims())},
+		{name: "role_rights", equal: configRowsEqual(rows.GetRoleRights(), part.GetRoleRights())},
 	} {
 		if !c.equal {
 			return fmt.Errorf("rows: %s are not the log's at the fold", c.name)
@@ -68,6 +71,7 @@ func configCompareLogPart(rows *bridge.ProjectionRows, part *bridge.ProjectionRo
 	return nil
 }
 
+// Whether two lists of rows are the same messages in the same order.
 func configRowsEqual[R proto.Message](a []R, b []R) bool {
 	return slices.EqualFunc(a, b, func(a R, b R) bool { return proto.Equal(a, b) })
 }
