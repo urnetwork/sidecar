@@ -872,19 +872,19 @@ func (self *EvsRequest) refuseDeleted() bool {
 		// a moving repo serves reads as before; a write route's own 5c answers its MOVING (§11.12's Migration)
 		return true
 	}
-	// arriving refuses every route but the migration's, which reads no guard of this row; moved answers MOVED naming
-	// the destination's mode
+	// arriving refuses every route but the migration's, which reads no guard of this row, and says where a whole move
+	// brings the repo; moved answers MOVED naming the destination's mode
 	self.RefuseRepo(repoStateRefusal(read.Object))
 	return false
 }
 
-// A repo/ state's refusal, MOVED's destination mode with it.
+// A repo/ state's refusal, with MOVED's destination mode and whether a whole move brings the repo.
 func (self *EvsRequest) RefuseRepo(refusal *EvsRepoRefusal) {
 	if refusal == nil {
 		self.Unavailable(nil)
 		return
 	}
-	self.Refuse(&protocol.EvsRefusalReply{Code: refusal.Code, MovedTo: refusal.MovedTo})
+	self.Refuse(&protocol.EvsRefusalReply{Code: refusal.Code, MovedTo: refusal.MovedTo, Arriving: refusal.Arriving})
 }
 
 // Notes ref ids for evs-7's line.
