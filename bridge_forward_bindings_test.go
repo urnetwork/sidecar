@@ -1,0 +1,281 @@
+// The Forwarder's bindings read again (DESIGN-DETAILS 12.2.4's current row; bridge_forward_compile.go): a peer that pairs
+// again keeps its sidecar_id and takes a new client, which no entry of the log tells a phone's VPN component. Each held
+// binding is read again BindingRefreshInterval after api last answered for it, over a restart too, and a peer's at once
+// when the device role refused what its new client would explain. All in the test clock's time, which moves only here.
+
+package sidecar
+
+import (
+	"crypto/sha256"
+	"errors"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A Forwarder's world whose peer pairs again, counting api's answers for it and keeping the state the sink last took.
+type testForwarderPairingWorld struct {
+	*testForwarderWorld
+
+	// under the world's stateLock: the reads of the peer's binding, and the errors the next of them get, first to last
+	peerReads  int
+	peerErrors []error
+	// under the world's stateLock: the client the sink's last state links the peer by, zero for no link
+	peerLink Id
+	// under the world's stateLock: the peer's clients in the sink's last state
+	peerClients []Id
+	// what check counts from (mark)
+	readsBefore    int
+	compilesBefore uint64
+}
+
+func newTestForwarderPairingWorld(t *testing.T) *testForwarderPairingWorld {
+	self := &testForwarderPairingWorld{testForwarderWorld: newTestForwarderWorld(t)}
+	self.rotate(self.recipient())
+	// inside the read, which holds the world's lock
+	self.onBinding = func(sidecarId Id) error {
+		if sidecarId != self.peer.sidecarId {
+			return nil
+		}
+		self.peerReads += 1
+		if len(self.peerErrors) == 0 {
+			return nil
+		}
+		err := self.peerErrors[0]
+		self.peerErrors = self.peerErrors[1:]
+		return err
+	}
+	self.sink.onState = func(state *bridge.BridgeState) error {
+		rules := &bridge.BridgeRules{}
+		if err := proto.Unmarshal(state.GetRules(), rules); err != nil {
+			return err
+		}
+		link, clients := Id{}, []Id{}
+		for _, entry := range rules.GetEntries() {
+			for _, entryLink := range entry.GetLinks() {
+				if Id(entryLink.GetTargetSidecarId()) == self.peer.sidecarId {
+					link = Id(entryLink.GetTargetClientId())
+				}
+			}
+		}
+		for _, clientId := range testBridgeCompileSubject(rules, self.peer.sidecarId).GetClientIds() {
+			clients = append(clients, Id(clientId))
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.peerLink, self.peerClients = link, clients
+		return nil
+	}
+	return self
+}
+
+// Pairs the peer with a client of its own from label, as api then answers for it, signed by the key of signer.
+func (self *testForwarderPairingWorld) pairBy(signer testConfigDevice, label string, generation int64) Id {
+	self.t.Helper()
+	clientSeed := sha256.Sum256([]byte("forwarder pairing " + label))
+	clientId := Id(clientSeed[:len(Id{})])
+	signed, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: self.net.networkId, SidecarId: self.peer.sidecarId, ClientId: clientId, Generation: generation,
+		IssuedAt: time.UnixMilli(testConfigStartMs),
+	}, signer.key.Seed(), clientSeed[:])
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.bindings[self.peer.sidecarId] = signed
+	return clientId
+}
+
+// pairBy the peer itself.
+func (self *testForwarderPairingWorld) pair(label string, generation int64) Id {
+	self.t.Helper()
+	return self.pairBy(self.peer, label, generation)
+}
+
+// Fails the next reads of the peer's binding, one for each error.
+func (self *testForwarderPairingWorld) failReads(errs ...error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.peerErrors = errs
+}
+
+// Counts what check counts from now on, forwarder's compiles among it.
+func (self *testForwarderPairingWorld) mark(forwarder *Forwarder) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.readsBefore, self.compilesBefore = self.peerReads, forwarder.Status().CompileCount
+}
+
+// Fails the test unless, since the mark, the peer's binding was read reads times and forwarder compiled compiles states,
+// and the last state links the peer by linked and has its clients.
+func (self *testForwarderPairingWorld) check(what string, forwarder *Forwarder, reads int, compiles uint64, linked Id, clients ...Id) {
+	self.t.Helper()
+	self.stateLock.Lock()
+	peerReads, peerLink, peerClients := self.peerReads-self.readsBefore, self.peerLink, self.peerClients
+	compilesBefore := self.compilesBefore
+	self.stateLock.Unlock()
+	if status := forwarder.Status(); peerReads != reads || status.CompileCount-compilesBefore != compiles || status.CompileErrorCount != 0 {
+		self.t.Fatalf("%s: %d reads of the peer's binding, want %d; %d compiles, want %d; status %+v", what, peerReads, reads, status.CompileCount-compilesBefore, compiles, status)
+	}
+	slices.SortFunc(clients, Id.Cmp)
+	if peerLink != linked || !slices.Equal(peerClients, clients) {
+		self.t.Fatalf("%s: the state links the peer by %s with clients %v, want %s with %v", what, peerLink, peerClients, linked, clients)
+	}
+}
+
+// A phone that reaches a peer it seldom hears of finds the client the peer took meanwhile BindingRefreshInterval after
+// api last answered for it, and not before; the same binding again wants no compile and is read an interval later.
+func TestTheForwarderReadsAHeldBindingAgainAtItsRefresh(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	refresh := world.settings.BindingRefreshInterval
+	first := world.pair("first", 1)
+	forwarder := world.forwarder()
+	world.mark(forwarder)
+	world.check("the first state", forwarder, 0, 0, first, first)
+
+	second := world.pair("second", 2)
+	world.advance(forwarder, refresh-time.Millisecond)
+	world.check("short of the refresh", forwarder, 0, 0, first, first)
+	world.advance(forwarder, time.Millisecond)
+	world.check("at the refresh", forwarder, 1, 1, second, first, second)
+	world.advance(forwarder, refresh-time.Millisecond)
+	world.check("short of the next refresh", forwarder, 1, 1, second, first, second)
+	world.advance(forwarder, time.Millisecond)
+	world.check("at the next refresh", forwarder, 2, 1, second, first, second)
+}
+
+// The first refusal that a replaced client would explain has the peer's binding read at once, hours before its refresh.
+// The same binding again changes nothing. Where api does not answer, the read is tried again as a failed compile is, and
+// a refusal meanwhile asks no more often.
+func TestTheForwarderReadsARefusedPeersBindingAtOnce(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	retry := world.settings.CompileRetryInterval
+	first := world.pair("first", 1)
+	forwarder := world.forwarder()
+	world.mark(forwarder)
+	world.check("the first state", forwarder, 0, 0, first, first)
+	refuse := func() {
+		t.Helper()
+		forwarder.ReadBindingAgain(world.peer.sidecarId)
+		world.settle(forwarder)
+	}
+
+	refuse()
+	world.check("a refusal with the binding unchanged", forwarder, 1, 0, first, first)
+	second := world.pair("second", 2)
+	refuse()
+	world.check("a refusal after the peer paired again", forwarder, 2, 1, second, first, second)
+
+	third := world.pair("third", 3)
+	world.failReads(errors.New("the test's api is unreachable"), &SidecarApiError{Status: http.StatusServiceUnavailable})
+	refuse()
+	world.check("a read api did not answer", forwarder, 3, 1, second, first, second)
+	refuse()
+	world.advance(forwarder, retry-time.Millisecond)
+	world.check("a refusal inside the retry's wait", forwarder, 3, 1, second, first, second)
+	world.advance(forwarder, time.Millisecond)
+	world.check("the first retry", forwarder, 4, 1, second, first, second)
+	world.advance(forwarder, 2*retry-time.Millisecond)
+	world.check("short of the second retry", forwarder, 4, 1, second, first, second)
+	world.advance(forwarder, time.Millisecond)
+	world.check("the second retry", forwarder, 5, 2, third, first, second, third)
+	if alarms := forwarder.Status().Alarms; len(alarms) != 0 {
+		t.Errorf("the refusals raised %v", alarms)
+	}
+}
+
+// An answer that holds no binding that verifies, one under another device's key or none at all, changes nothing and is
+// not asked for again before the refresh, counted from it.
+func TestTheForwarderKeepsABindingWhoseSuccessorDoesNotVerify(t *testing.T) {
+	for _, answer := range []struct {
+		name string
+		err  error
+	}{
+		{name: "a binding another device signed"},
+		{name: "no binding", err: &SidecarApiError{Status: http.StatusNotFound}},
+	} {
+		world := newTestForwarderPairingWorld(t)
+		refresh := world.settings.BindingRefreshInterval
+		first := world.pair("first", 1)
+		forwarder := world.forwarder()
+		world.mark(forwarder)
+		world.check(answer.name+", the first state", forwarder, 0, 0, first, first)
+		if answer.err != nil {
+			world.failReads(answer.err)
+		} else {
+			world.pairBy(world.host, "forged", 2)
+		}
+		world.advance(forwarder, time.Hour)
+		forwarder.ReadBindingAgain(world.peer.sidecarId)
+		world.settle(forwarder)
+		world.check(answer.name, forwarder, 1, 0, first, first)
+		second := world.pair("second", 3)
+		world.advance(forwarder, refresh-time.Millisecond)
+		world.check(answer.name+", short of the refresh from it", forwarder, 1, 0, first, first)
+		world.advance(forwarder, time.Millisecond)
+		world.check(answer.name+", at the refresh from it", forwarder, 2, 1, second, first, second)
+	}
+}
+
+// A VPN component the system restarts, with no new entry to compile, still reads its peers' bindings when they are due:
+// its store keeps when api last answered, and one compile loads them. A restart alone compiles and reads nothing, and a
+// refusal after one is read at once.
+func TestTheForwarderReadsItsBindingsAgainAfterARestart(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		world := newTestForwarderPairingWorld(t)
+		refresh := world.settings.BindingRefreshInterval
+		first := world.pair("first", 1)
+		forwarder := world.forwarder()
+		world.mark(forwarder)
+		world.check("the first state", forwarder, 0, 0, first, first)
+		forwarder.Close()
+
+		second := world.pair("second", 2)
+		world.clock.Advance(refresh - time.Hour)
+		restarted := world.forwarder()
+		// its own count of compiles starts at none
+		world.compilesBefore = 0
+		world.check("the restart", restarted, 0, 0, first, first)
+		if refused {
+			restarted.ReadBindingAgain(world.peer.sidecarId)
+			world.settle(restarted)
+		} else {
+			world.advance(restarted, time.Hour-time.Millisecond)
+			world.check("short of the refresh", restarted, 0, 0, first, first)
+			world.advance(restarted, time.Millisecond)
+		}
+		// the compile that loads the bindings, and the one the new client wants
+		world.check("the read after the restart", restarted, 1, 2, second, first, second)
+	}
+}
+
+// A peer that had no binding when the last compile waited for one, as one that enrolls its client later, is refused as a
+// client of no device: the refusal has its binding read and verified under the key that compile admitted for it. A
+// sidecar the state does not know is not asked for.
+func TestTheForwarderReadsARefusedPeersFirstBinding(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	forwarder := world.forwarder()
+	world.mark(forwarder)
+	world.check("a state without the peer", forwarder, 0, 0, Id{})
+	first := world.pair("first", 1)
+	stranger := testConfigId("a sidecar of no network")
+	world.stateLock.Lock()
+	onBinding := world.onBinding
+	world.onBinding = func(sidecarId Id) error {
+		if sidecarId == stranger {
+			t.Error("the binding of a sidecar the state does not know was read")
+		}
+		return onBinding(sidecarId)
+	}
+	world.stateLock.Unlock()
+	forwarder.ReadBindingAgain(stranger)
+	forwarder.ReadBindingAgain(world.peer.sidecarId)
+	world.settle(forwarder)
+	world.check("the peer's first binding", forwarder, 1, 1, first, first)
+}

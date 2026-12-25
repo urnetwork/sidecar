@@ -3,7 +3,8 @@
 //
 //	current      for each sidecar a compile named in its waits, or reaches: GET /sidecar/identity/<sidecar_id>,
 //	             verified under the SidecarRow's identity key, again each BindingRefreshInterval and when a link's
-//	             destination check fails (the component's fetcher, bridge_component.go)
+//	             destination check fails (the component's fetcher, bridge_component.go, and a VPN component's own,
+//	             bridge_forward_compile.go)
 //	kept         each (sidecar, client id) for BindingRetainTimeout, the longest a window client lives, after it stopped
 //	             being current; at most BindingMaxCount a sidecar, the newest kept
 //	client_ids   a subject's current and kept ids, which the hook resolves C13's sealed subject through
@@ -266,6 +267,37 @@ func (self *BridgeBindingCache) Due(now time.Time, interval time.Duration) []Id 
 	})
 }
 
+// When the first of the current bindings is to be read again (Due), zero for none held.
+func (self *BridgeBindingCache) RefreshAt(interval time.Duration) time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	refreshAt := time.Time{}
+	for _, entry := range self.entries {
+		if entry.current != nil {
+			refreshAt = bridgeBindingEarlierRefresh(refreshAt, entry.readMs, interval)
+		}
+	}
+	return refreshAt
+}
+
+// The earlier of refreshAt, zero for none, and interval after readMs.
+func bridgeBindingEarlierRefresh(refreshAt time.Time, readMs int64, interval time.Duration) time.Time {
+	if at := time.UnixMilli(readMs + interval.Milliseconds()); refreshAt.IsZero() || at.Before(refreshAt) {
+		return at
+	}
+	return refreshAt
+}
+
+// Takes api's answer at now that held no binding of sidecarId that verifies: the current one stands as it is, and is due
+// again an interval after this answer (Due). A sidecar with no current one is left as it is.
+func (self *BridgeBindingCache) Answered(sidecarId Id, now time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if entry := self.entries[sidecarId]; entry != nil && entry.current != nil {
+		entry.readMs = now.UnixMilli()
+	}
+}
+
 // Drops every kept id whose time has passed at now, and every sidecar with nothing left. Whether anything changed.
 func (self *BridgeBindingCache) Expire(now time.Time) bool {
 	nowMs := now.UnixMilli()
@@ -419,6 +451,45 @@ func (self *BridgeBindingCache) Save(store SidecarStore) error {
 		return err
 	}
 	return writer.Commit()
+}
+
+// When the first of the current bindings store holds is to be read again, as RefreshAt answers once they are loaded, zero
+// for none. It takes nothing from the store but that time, one record in memory at a time, so a caller with no state yet
+// to verify the bindings under knows when it needs one. Nothing stored is no error.
+func bridgeBindingStoredRefreshAt(store SidecarStore, interval time.Duration) (time.Time, error) {
+	refreshAt := time.Time{}
+	reader, err := store.Open(bridgeBindingCacheName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return refreshAt, nil
+	}
+	if err != nil {
+		return refreshAt, err
+	}
+	defer reader.Close()
+	decoder := json.NewDecoder(reader)
+	// the file's one list is its sidecars
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return refreshAt, nil
+		}
+		if err != nil {
+			return time.Time{}, fmt.Errorf("bridge binding cache: %w", err)
+		}
+		if token == json.Delim('[') {
+			break
+		}
+	}
+	for decoder.More() {
+		record := &bridgeBindingCacheRecord{}
+		if err := decoder.Decode(record); err != nil {
+			return time.Time{}, fmt.Errorf("bridge binding cache: %w", err)
+		}
+		if 0 < len(record.Current) {
+			refreshAt = bridgeBindingEarlierRefresh(refreshAt, record.ReadMs, interval)
+		}
+	}
+	return refreshAt, nil
 }
 
 // Reads what store holds into the cache, which must be empty, verifying each current binding again for networkId under

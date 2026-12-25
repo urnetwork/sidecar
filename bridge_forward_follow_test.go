@@ -308,6 +308,8 @@ type testForwarderWorld struct {
 	stateLock sync.Mutex
 	// api's signed binding of each sidecar
 	bindings map[Id][]byte
+	// run at each read of a binding before api answers it; an error fails the read
+	onBinding func(sidecarId Id) error
 }
 
 // An X-Wing reader key from a label, the same on every run.
@@ -503,6 +505,11 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 		Binding: func(ctx context.Context, sidecarId Id) ([]byte, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if self.onBinding != nil {
+				if err := self.onBinding(sidecarId); err != nil {
+					return nil, err
+				}
+			}
 			if signed, found := self.bindings[sidecarId]; found {
 				return signed, nil
 			}
@@ -541,8 +548,8 @@ func (self *testForwarderWorld) forwarder() *Forwarder {
 	return forwarder
 }
 
-// Waits until the Forwarder's loop is idle: every hint read, and no follow or compile due at the clock's time. A
-// barrier on the loop's own goroutine, never a sleep.
+// Waits until the Forwarder's loop is idle: every hint read and refused peer taken, and no follow, compile or read of a
+// binding due at the clock's time. A barrier on the loop's own goroutine, never a sleep.
 func (self *testForwarderWorld) settle(forwarder *Forwarder) {
 	self.t.Helper()
 	for {
@@ -552,6 +559,10 @@ func (self *testForwarderWorld) settle(forwarder *Forwarder) {
 			now := forwarder.clock.Now()
 			idle = hint.seq == forwarder.hintSeen && !forwarder.followWanted && forwarder.followAt.After(now) &&
 				(!forwarder.compileWanted || forwarder.compileDueAt().After(now))
+			bindingsDue := forwarder.bindingsDueAt(now)
+			forwarder.stateLock.Lock()
+			defer forwarder.stateLock.Unlock()
+			idle = idle && len(forwarder.refusedPeers) == 0 && (bindingsDue.IsZero() || bindingsDue.After(now))
 		})
 		if err != nil {
 			self.t.Fatal(err)

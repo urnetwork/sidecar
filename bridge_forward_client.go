@@ -31,7 +31,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -179,7 +178,7 @@ func (self *ForwardingClient) Binding(ctx context.Context, sidecarId Id) ([]byte
 		return nil, err
 	}
 	if len(record.Binding) == 0 {
-		return nil, errors.New("api holds no current binding for the sidecar")
+		return nil, fmt.Errorf("%w: api holds no current binding for the sidecar", ErrSidecarBindingInvalid)
 	}
 	return record.Binding, nil
 }
