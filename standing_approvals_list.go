@@ -73,7 +73,7 @@ var (
 	// Nothing stands under that id any more: it ended, or was taken back elsewhere.
 	ErrStandingApprovalGone = errors.New("nothing that lasts stands under this id")
 	// This device can't take it back; the row says which one can.
-	ErrStandingApprovalElsewhere = errors.New("this approval is taken back on another device")
+	ErrStandingApprovalElsewhere = errors.New("this approval is taken back on another device or by another person")
 	// What enforces an approval's kind can't be read now.
 	ErrStandingApprovalUnread = errors.New("the approvals of this kind can't be read now")
 )
@@ -178,6 +178,8 @@ type StandingApproval struct {
 	EndsOnName string `json:"ends_on_name,omitempty"`
 	// Only an admin of the network can take it back, and this device isn't one's.
 	AdminEnds bool `json:"admin_ends,omitempty"`
+	// Only the person who approved it can take it back, on a device of theirs, and this one isn't.
+	ApproverEnds bool `json:"approver_ends,omitempty"`
 	// The approvals on record that it stands on, which its end cancels.
 	ApprovalIds []Id `json:"approval_ids,omitempty"`
 }
@@ -239,8 +241,8 @@ type StandingApprovals struct {
 	sources  []*standingApprovalSource
 	// files an approval's cancel by this device
 	cancel func(ctx context.Context, approvalId Id) error
-	// nil where this device may take back, else why not
-	standing func() error
+	// the member this device may take back for, or why it may take nothing back
+	standing func() (Id, error)
 	names    func() map[Id]string
 }
 
@@ -302,7 +304,9 @@ func (self *StandingApprovals) Read(ctx context.Context) (*StandingApprovalsRead
 	if err != nil {
 		return nil, err
 	}
-	reading := &StandingApprovalsReading{Approvals: []*StandingApproval{}, Ended: []*StandingApprovalEnded{}, CanTakeBack: self.standing() == nil}
+	reading := &StandingApprovalsReading{Approvals: []*StandingApproval{}, Ended: []*StandingApprovalEnded{}}
+	_, standingErr := self.standing()
+	reading.CanTakeBack = standingErr == nil
 	for _, source := range self.sources {
 		approvals, err := source.read(ctx, facts)
 		if ctx.Err() != nil {
@@ -353,13 +357,13 @@ func (self *StandingApprovals) name(reading *StandingApprovalsReading) {
 }
 
 // Takes back what stands under id, by an act the person confirmed on this device. It is read again first, so what ends is
-// what stands now. ErrStandingApprovalGone where nothing does, and ErrStandingApprovalElsewhere where another device
-// alone can end it. A use that began before still completes.
+// what stands now. ErrStandingApprovalGone where nothing does, and ErrStandingApprovalElsewhere where another device or
+// person alone can end it. A use that began before still completes.
 func (self *StandingApprovals) TakeBack(ctx context.Context, id string, origin SidecarActOrigin, check SidecarPresenceCheck) (*StandingApprovalTakenBack, error) {
 	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return nil, ErrSidecarActMode
 	}
-	if err := self.standing(); err != nil {
+	if _, err := self.standing(); err != nil {
 		return nil, err
 	}
 	kind, _, _ := strings.Cut(id, ":")
@@ -385,7 +389,7 @@ func (self *StandingApprovals) TakeBack(ctx context.Context, id string, origin S
 	approval := approvals[at]
 	self.name(&StandingApprovalsReading{Approvals: approvals[at : at+1]})
 	taken := &StandingApprovalTakenBack{Approval: approval}
-	if approval.EndsOn != nil || approval.AdminEnds {
+	if approval.EndsOn != nil || approval.AdminEnds || approval.ApproverEnds {
 		return nil, ErrStandingApprovalElsewhere
 	}
 	end := standingApprovalEndsByCancel
@@ -469,17 +473,23 @@ func standingApprovalDescribeRule(approval *StandingApproval, rule *aclRule) {
 	}
 }
 
-// The templates that have uses and time left. The log is the last word on them.
+// The templates that have uses and time left. The log is the last word on them, and the cancel of the person who said yes
+// their only end. Unread while a cancel can't be judged.
 func (self *StandingApprovals) templates(ctx context.Context, facts []*standingApprovalFact) ([]*StandingApproval, error) {
 	nowMs := self.clock.Now().UnixMilli()
+	memberId, standingErr := self.standing()
 	approvals := []*StandingApproval{}
 	for _, fact := range facts {
+		if fact.kind == StandingApprovalTemplate && fact.unjudged {
+			return nil, ErrStandingApprovalUnread
+		}
 		if fact.kind != StandingApprovalTemplate || !fact.stands() || fact.usesLeft() == 0 || fact.decision.Decision.GetNotAfterMillis() <= nowMs {
 			continue
 		}
 		approval := fact.approval(standingApprovalId(fact.kind, fact.key))
 		approval.Uses, approval.UsesLeft = fact.decision.Decision.GetUses(), fact.usesLeft()
 		approval.ExpiresMs = fact.decision.Decision.GetNotAfterMillis()
+		approval.ApproverEnds = standingErr == nil && recordIdOf(fact.decision.Decision.GetApproverMemberId()) != memberId
 		approvals = append(approvals, approval)
 	}
 	return approvals, nil
