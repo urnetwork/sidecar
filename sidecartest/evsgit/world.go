@@ -835,7 +835,9 @@ func (self *Device) MustGit(dir string, args ...string) string {
 	return out
 }
 
-// A clone of the mount's bare repository, its committer this device's client under its label. In a world with git-lfs
+// A clone of the mount's bare repository, its committer this device's client under its label. It goes over git's own
+// transport: a clone of a path copies the object folder's files as they lie, and git warns that this races with a writer,
+// as the mount's replay is, whose half-written pack was listed and gone before it was copied. In a world with git-lfs
 // its agent is configured before the checkout, as ur mount add and git-remote-ur write it, so the checkout's smudge
 // already reads through the daemon.
 func (self *Device) Clone() string {
@@ -843,9 +845,9 @@ func (self *Device) Clone() string {
 	t.Helper()
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "clone")
-	cloneArgs := []string{"clone", "-q", self.Mount.BareDir, dir}
+	cloneArgs := []string{"clone", "-q", "--no-local", self.Mount.BareDir, dir}
 	if self.world.settings.Lfs != nil {
-		cloneArgs = []string{"clone", "-q", "--no-checkout", self.Mount.BareDir, dir}
+		cloneArgs = []string{"clone", "-q", "--no-local", "--no-checkout", self.Mount.BareDir, dir}
 	}
 	if out, ok := self.GitIn(parent, nil, cloneArgs...); !ok {
 		t.Fatalf("clone: %s", out)

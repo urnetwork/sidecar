@@ -182,6 +182,28 @@ func TestCloneMatchesStockGit(t *testing.T) {
 	}
 }
 
+// A stock clone of a mount takes nothing of a pack the mount's replay is still writing, which may be gone before it is
+// copied (TestHarnessWriterCopyPushesOverFetched).
+func TestStockCloneOfAMountLeavesAPackBeingWritten(t *testing.T) {
+	_, writer, _ := newGitWorld(t)
+	dir := writer.Clone()
+	tip := writer.Commit(dir, "first", map[string]*string{"docs/plan.md": evsgit.Text("plan\n")})
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the first push: %s", out)
+	}
+	const begun = "tmp_pack_begun"
+	if err := os.WriteFile(filepath.Join(writer.Mount.BareDir, "objects", "pack", begun), []byte("PACK"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cloned := writer.Clone()
+	if got := strings.TrimSpace(writer.MustGit(cloned, "rev-parse", "origin/main")); got != tip {
+		t.Fatalf("the clone reads main at %s, want %s", got, tip)
+	}
+	if _, err := os.Lstat(filepath.Join(cloned, ".git", "objects", "pack", begun)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the clone copied a pack still being written: %v", err)
+	}
+}
+
 // A sparse clone writes and fetches only its prefix: the other paths sit in the index marked unwritten, their blobs
 // promised, never fetched; status reads every entry unchanged.
 func TestSparseCloneFetchesPrefixOnly(t *testing.T) {
