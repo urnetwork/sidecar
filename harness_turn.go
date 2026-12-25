@@ -91,7 +91,8 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	// what wakes a run goes on with the prompt before it and its pins, and is the first prompt of a run that had none
 	pins := !input.wake || self.run.promptCount.Load() == 0 && self.delivery.protected == nil && !self.delivery.unread
 	self.startDeadline(input)
-	self.noteAsked(input.text, false)
+	asked := harnessAskedText(input.origin, input.text)
+	self.noteAsked(asked, false)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
 	if pins && self.workspace != nil {
@@ -110,7 +111,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	}
 	defer self.releaseWorkSlot()
 	self.run.startPrompt()
-	if err := self.beginDeliveryReview(ctx, input.text); err != nil {
+	if err := self.beginDeliveryReview(ctx, asked); err != nil {
 		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 		return
 	}
