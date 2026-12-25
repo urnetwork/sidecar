@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -382,10 +383,21 @@ func testInferHostHolds(t *testing.T, host *testInferHost, loads int, unloads in
 func TestHostEngineUnloadsAnIdleModel(t *testing.T) {
 	host := newTestInferHost(testInferDevice("android/arm64", InferDeviceClassPhone, 8, false), "")
 	router, clock := newTestInferHostAwayRouter(t, host, testInferHostFiles("gemma-4-e2b", "android/arm64"))
+	loadCount := atomic.Int32{}
 	for range 2 {
-		if last := testInferHostCall(t, router, "local-gemma-4-e2b-off"); last.Kind != InferEventEnd {
+		request := testInferRequest("local-gemma-4-e2b-off", "")
+		request.loading = func() { loadCount.Add(1) }
+		events, err := router.Infer(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last := testInferLast(t, events); last.Kind != InferEventEnd {
 			t.Fatalf("a call ended %+v", last)
 		}
+	}
+	// the second call finds the model loaded, and says no load
+	if count := loadCount.Load(); count != 1 {
+		t.Fatalf("%d loads were told", count)
 	}
 	// the first call's timer went with the second call
 	if fired := clock.fire(DefaultInferSettings().EngineIdleTimeout); fired != 1 {

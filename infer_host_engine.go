@@ -206,8 +206,10 @@ func inferHostLoadSettingsFor(capabilities *inferHostCapabilities, backend Infer
 
 // The loaded model at path, loading it with settings where it is not; it counts the caller a user until done is
 // called. Past HostLoadedModelMaxCount models the least recently used idle one is unloaded first, and capacity is
-// refused where every one is in use. canceled where ctx ends before the load does, which goes on.
-func (self *inferHostEngine) model(ctx context.Context, path string, settings *inferHostLoadSettings) (*inferHostModel, func(), error) {
+// refused where every one is in use. canceled where ctx ends before the load does, which goes on. loading is told where
+// the caller waits for a load, nil for nobody.
+func (self *inferHostEngine) model(ctx context.Context, path string, settings *inferHostLoadSettings, loading func()) (*inferHostModel, func(), error) {
+	waits := true
 	model, load, err := func() (*inferHostModel, func(), error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -219,6 +221,7 @@ func (self *inferHostEngine) model(ctx context.Context, path string, settings *i
 			self.stopIdleWithLock(model)
 			model.users += 1
 			model.used = self.count
+			waits = !model.answered
 			return model, nil, nil
 		}
 		unload := func() {}
@@ -251,6 +254,9 @@ func (self *inferHostEngine) model(ctx context.Context, path string, settings *i
 	}
 	if load != nil {
 		go load()
+	}
+	if waits && loading != nil {
+		loading()
 	}
 	done := func() {
 		unload := func() func() {
@@ -495,7 +501,7 @@ func (self *inferHostEngine) Generate(ctx context.Context, call *InferCall, emit
 		}
 		return newInferError(InferErrorEngineFailed, "the model's file does not read: %s", err)
 	}
-	model, done, err := self.model(ctx, path, inferHostLoadSettingsFor(capabilities, backend, call.Entry.ContextWindow))
+	model, done, err := self.model(ctx, path, inferHostLoadSettingsFor(capabilities, backend, call.Entry.ContextWindow), call.Request.loading)
 	if err != nil {
 		return err
 	}
