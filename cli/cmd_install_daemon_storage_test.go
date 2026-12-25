@@ -217,7 +217,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		refusal := "never deleted unseen"
 		switch c.signOut {
 		case sidecar.SidecarLogoutStorageShared:
-			refusal = "other devices use the storage"
+			refusal = "others use the storage on this device"
 		case sidecar.SidecarLogoutStorageUnknown:
 			refusal = "can't read who else uses"
 		}
