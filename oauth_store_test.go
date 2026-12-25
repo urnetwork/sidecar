@@ -532,6 +532,45 @@ func TestConnectionRotatingWriteBackAfterSevenDays(t *testing.T) {
 	}
 }
 
+// A rotating token stored while the clock ran ahead is written back at the first refresh once the clock is right, not a
+// week past the date it showed, by which its service may have ended it for every device; the next refresh keeps that one.
+func TestConnectionWritesBackATokenOfAClockThatRanAhead(t *testing.T) {
+	world, _, _, desktop := newTestConnectionWorld(t)
+	ctx := context.Background()
+	const ahead = 400 * 24 * time.Hour
+	world.clock.Advance(ahead)
+	desktop.newReaderKey()
+	entry, err := desktop.store.Save(ctx, testConnectionMicrosoftSave(t, "work", []byte("the token of a wrong clock")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(-ahead)
+	desktop.newReaderKey()
+	for _, c := range []struct {
+		token string
+		want  ConnectionWriteTokenOutcome
+	}{
+		{token: "the token of the right clock", want: ConnectionTokenWritten},
+		{token: "a token an hour later", want: ConnectionTokenKept},
+	} {
+		standing, err := desktop.store.Read(ctx, entry.RepoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := standing.Connection.Tokens[0]
+		result, err := desktop.store.WriteToken(ctx, &ConnectionWriteTokenArgs{
+			RepoId: entry.RepoId, ClientId: token.ClientId, Generation: token.Generation, Source: ConnectionTokenRefreshed, RefreshToken: []byte(c.token),
+		})
+		if err != nil || result.Outcome != c.want {
+			t.Fatalf("a refresh to %q: %+v, %v; want %s", c.token, result, err, c.want)
+		}
+		if opened := desktop.openToken(t, entry.RepoId); string(opened) != "the token of the right clock" {
+			t.Fatalf("after %q the stored token is %q", c.token, opened)
+		}
+		world.clock.Advance(time.Hour)
+	}
+}
+
 // Two devices refreshing a rotating token at once, each held between its read and its write: the first writes the
 // next generation, the second's write loses, it reads the first's and keeps that newer token, its own dropped unused;
 // both devices then open the first's.

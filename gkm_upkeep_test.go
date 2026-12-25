@@ -429,6 +429,31 @@ func TestGkmUpkeepWaitsForNoTimeAClockThatRanAheadKept(t *testing.T) {
 	}
 }
 
+// A leaf's last path is the later of what its credential and this device's record show, and neither where a clock that
+// ran ahead dated it, so the next path never waits for that date; a time within gkm's skew of now still counts.
+func TestGkmLastPathLeavesOutAClockThatRanAhead(t *testing.T) {
+	now := time.Date(2026, time.November, 8, 9, 10, 11, 0, time.UTC)
+	const day = 24 * time.Hour
+	at := func(offset time.Duration) time.Time { return now.Add(offset) }
+	for _, c := range []struct {
+		leafChange, committedAt, want time.Time
+	}{
+		{leafChange: at(-3 * day), committedAt: at(-2 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), committedAt: at(-3 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), want: at(-2 * day)},
+		{committedAt: at(400 * day)},
+		{leafChange: at(400 * day), committedAt: at(400 * day)},
+		{leafChange: at(400 * day), committedAt: at(-2 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), committedAt: at(400 * day), want: at(-2 * day)},
+		{leafChange: at(GkmClockSkew), committedAt: at(-2 * day), want: at(GkmClockSkew)},
+		{leafChange: at(GkmClockSkew + time.Millisecond), committedAt: at(-2 * day), want: at(-2 * day)},
+	} {
+		if got := gkmLastPath(c.leafChange, c.committedAt, now); !got.Equal(c.want) {
+			t.Errorf("a leaf of %s with a path recorded at %s: last path %s, want %s", c.leafChange, c.committedAt, got, c.want)
+		}
+	}
+}
+
 // The daily self-check (g0-recheck-0-readerkey-forgery #2): a valid key gkm serves that this keychain never signed
 // raises key_changed naming its digest; gkm serving none, or an older key of its own, sends the current one again.
 func TestGkmUpkeepSelfCheckRaisesKeyChangedForAForeignKey(t *testing.T) {

@@ -311,6 +311,23 @@ func TestTlsKeyRotationDueAtExactly180Days(t *testing.T) {
 	}
 }
 
+// A key made while the device's clock ran ahead is due at once when the clock is right, not 180 days past the date it
+// showed; one made within the skew of now is not.
+func TestTlsKeyRotationDueForAKeyOfAClockThatRanAhead(t *testing.T) {
+	settings := DefaultSidecarTlsSettings()
+	_, _, _, secrets := newTlsTestSecrets(t)
+	keys, err := loadOrCreateTlsDeviceKeys(secrets, newTlsTestClock().Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := keys.current.CreateTime()
+	for ahead, due := range map[time.Duration]bool{time.Minute: false, GkmClockSkew: false, GkmClockSkew + time.Millisecond: true, 400 * 24 * time.Hour: true} {
+		if got := TlsKeyRotationDue(keys.current, made.Add(-ahead), settings); got != due {
+			t.Errorf("a key of a clock %s ahead: due %t, want %t", ahead, got, due)
+		}
+	}
+}
+
 // A rotation sets a pending successor and leaves the current key serving; a second request answers the same
 // successor; only that successor's promotion swaps them, in one write that drops the old key.
 func TestTlsDeviceKeyRotationKeepsTheOldKeyUntilPromotion(t *testing.T) {

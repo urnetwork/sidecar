@@ -126,9 +126,10 @@ func (self *TlsDeviceKey) Reason() TlsKeyRotationReason {
 }
 
 // Whether key is due for rotation at now: at or past settings.KeyRotationInterval, 180 days, from its making
-// (§13.8). A due key keeps serving until its successor's certificate installs.
+// (§13.8), or made while the clock ran ahead, whose age nothing shows. A due key keeps serving until its successor's
+// certificate installs.
 func TlsKeyRotationDue(key *TlsDeviceKey, now time.Time, settings *SidecarTlsSettings) bool {
-	return !now.Before(key.createTime.Add(settings.KeyRotationInterval))
+	return gkmDueAgain(key.createTime, settings.KeyRotationInterval, now)
 }
 
 // A device's keys for one network as the keychain holds them: the key serving now and the successor a rotation set,
