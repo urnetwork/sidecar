@@ -177,6 +177,7 @@ func (self *harnessAgent) freezeChecks(ctx context.Context) error {
 func (self *harnessAgent) resetDelivery() {
 	d := &self.delivery
 	*d = harnessDelivery{passed: map[string]bool{}, outputs: map[string][sha256.Size]byte{}, notified: d.notified}
+	self.amplifier.unparsed = nil
 }
 
 // The tests and the tree the run started with, and the commit its next one follows, without what a pass made of them.
@@ -370,6 +371,10 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	}
 	plan, _ := self.run.work.deadlinePlan()
 	if plan == nil || len(plan.Steps) == 0 || !self.checkStepOutputs(plan.Steps) {
+		return nil
+	}
+	if refused, _ := self.refusedSteps(); len(refused) != 0 {
+		// the checks below read only what was written; the check at the end of the turn names the step to the agent
 		return nil
 	}
 	state.lock.Lock()

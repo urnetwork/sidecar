@@ -13894,7 +13894,9 @@ checks    when the last pass-1 step ends, the run's outcome checks (§31.7) run 
           (§34.10); a failed check means the first pass isn't done, and fixing it stays pass-1 work: a step
           whose own check failed, or whose file isn't there since a parse gate refused it (§31.9), keeps its
           estimate in the time left, holds back later work by its name, and stays in the plan until the check
-          passes
+          passes; while such a refused file is missing no first pass is delivered as ready: the check at the end
+          of the agent's turn fails and names the open step, and at the deadline 35.9's partial delivery names
+          it as missing
 green     the first green run of those checks is the first pass's checkpoint: a commit on the run's branch,
           or, for outputs outside a repository, an EVS snapshot of what the plan's makes name, which the record
           names (§24.4); the first pass isn't edited after it but by a later item, since runs that kept editing

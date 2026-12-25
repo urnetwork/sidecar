@@ -53,7 +53,8 @@ type harnessAmplifier struct {
 	repairing     bool
 	fallback      bool
 	files         map[string]bool
-	// The files a write or an edit was refused for, since they would not have parsed.
+	// The files a write or an edit was refused for, since they would not have parsed, until a write of theirs lands. The
+	// first pass still lacks them in a follow-up or after a wake, so only a new request (resetDelivery) forgets them.
 	unparsed      map[string]bool
 	rubricSources map[string]string
 	commands      map[[sha256.Size]byte]bool
@@ -74,7 +75,8 @@ func (self *harnessAgent) startAmplifier() {
 		defer self.stateLock.Unlock()
 		self.lastCheck = harnessOutcome{}
 	}()
-	self.amplifier = harnessAmplifier{start: self.turnPoint(), rotation: rotation, attempts: 1, files: map[string]bool{}, commands: map[[sha256.Size]byte]bool{}}
+	self.amplifier = harnessAmplifier{start: self.turnPoint(), rotation: rotation, attempts: 1, files: map[string]bool{},
+		unparsed: self.amplifier.unparsed, commands: map[[sha256.Size]byte]bool{}}
 	if self.delivery.laterActive == 0 {
 		// an item changes the first pass, and the end check after it answers for all of it
 		self.delivery.firstInHand = false

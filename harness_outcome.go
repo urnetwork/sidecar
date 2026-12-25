@@ -71,6 +71,10 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 			self.amplifier.files = map[string]bool{}
 		}
 		self.amplifier.files[result.writtenPath] = true
+		if held, err := harnessWorkspacePath(result.writtenPath); err == nil {
+			// written after all, so a command that moves it later leaves no refused file behind
+			delete(self.amplifier.unparsed, held)
+		}
 		self.memory.repair.changed(result.writtenPath)
 	}
 	if call := result.executed; call != nil {
@@ -369,7 +373,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 		guard.checks = harnessOutcome{status: "none", detail: "the template's checks decide"}
 		return false, nil
 	}
-	guard.checks = self.withoutPins(ctx, self.outcome(ctx, message.Text()))
+	guard.checks = self.withRefused(self.withoutPins(ctx, self.outcome(ctx, message.Text())))
 	refused := ""
 	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {
 		// The edited copy of a test that done names passed. The run ends on
