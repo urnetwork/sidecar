@@ -476,6 +476,21 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	return status
 }
 
+// Why this device has not read the network's log, in words for the person who waits for it: empty once it stands or is
+// closed.
+func (self *SidecarConfigFollower) UnreadReason() string {
+	status := self.Status()
+	switch {
+	case status.State == SidecarConfigFollowerStanding || status.State == SidecarConfigFollowerClosed:
+		return ""
+	case status.State == SidecarConfigFollowerRefused:
+		return "the network's log is refused here: " + status.Reason
+	case !status.FailingSince.IsZero():
+		return status.Reason
+	}
+	return "it is reading it now, so ask again in a moment"
+}
+
 // Whether this device waits for its admission: a joining device's rows-only pass (QD-817) read the network's log, and
 // the log admits no such sidecar. It is what `ur login` tells the person beside SafetyNumber, so it answers false while
 // nothing is read yet, once the log admits the device and only the config repo's key is still to come, and once the
