@@ -15156,7 +15156,9 @@ A key file that stands in the repo already is gone on from while the CA takes on
 
 A new row is at key_seq 1, whatever the file it was made from says, and the file is numbered after it. An orderer that reads a file of the row's account whose key is the one the row names, or whose next is, takes that key at the row's key_seq, so a run that ended between the row and the number leaves the domain ordering. A next key after the row's stays in the file, since a change of the row's key is owed while it stands there.
 
-Two of an admin's desktops that create the account at once write one path, and the one that lost may write last. A desktop of the repo's owner whose local copy passes against the row while the repo's file names another account puts its copy back, once the CA answers for its key and refuses both of the file's.
+Two of an admin's desktops that create the account at once write one path, and the one that lost may write last, or end before its account is named; and a repo put back to an earlier day holds a key the account has left. A desktop of the repo's owner whose local copy passes against the row while the repo's file does not puts its copy back, once the CA answers for its key and refuses both of the file's. A file with no account URI is replaced without that question, since the URI stands in the file before any row names it. The desktop reads the file again right before it writes: one that changed meanwhile may hold another desktop's next key. A file of a format this build does not know stays.
+
+A repo put back to a day before a key change that has not ended holds the current key and lacks the next. The desktop's local copy, where it holds the next key the row records and neither repo's file does, is read before them and never replaced by them: the CA may take that key alone by now. The change goes on from the copy, and the copy is written to the repo again before the CA is asked to require the key.
 
 **When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. It is due too where the file holds a `next` and the row records none, a change's that ended between R3 and R4 or was given up: the file's `shrunk_at` is then the next key's, and no longer says that a removed holder knows K_s. A desktop that sees it due and may not make it sends `rollover_due`.
 
@@ -15175,8 +15177,10 @@ R6  write to T {key_seq: s + 1, key: K', next: null, shrunk_at}; wait for the co
 R7  POST /tls/custom-account {roll_end, key_seq: s, thumbprint(K'), T, claim_seq}: key_seq is s + 1
 
 resume, by any admin's ordering desktop that reads a `next` in the file or in the row, after R1:
-    acme.Account(K_s) answers the account: the change was not made. Go on at R4 if the row has no next,
-        else R5. If this desktop cannot read K' (the row names a next the file lacks): roll_abort, then R2
+    acme.Account(K_s) answers the account: the change was not made. Go on at R5 if the row has the next, T's
+        file holding K' or written with it again first. If it has none, go on at R4 with the K' in T's file, or at
+        R3 where T's holders shrank since it was put there.
+        If this desktop cannot read K' (the row names a next the file lacks): roll_abort, then R2
     it answers unauthorized, and acme.NewAccount(K', onlyReturnExisting) returns this account's URI:
         the change was made. Go on at R6. Where the row records no next, a restored database's say, `repair` moves it
         to K' in place of R7
@@ -15187,7 +15191,7 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
         no K' is the account lost
 ```
 
-Under the claim the desktop reads the row again, since the work list it began from may be older than another's `roll_begin`. A change that ends on an error, the CA not answering or T not this user's say, sends `release`: no order goes under a held rollover lock, and a change tried again each poll would otherwise hold it for good. Only a KeyChange the CA did not answer keeps the claim until its lease ends, since the CA may make it yet.
+Under the claim the desktop reads the row again, since the work list it began from may be older than another's `roll_begin`. A change that ends on an error, the CA not answering or T not this user's say, sends `release`: no order goes under a held rollover lock, and a change tried again each poll would otherwise hold it for good. Only a KeyChange the CA did not answer keeps the claim until its lease ends, since the CA may make it yet. R3 writes nothing while T does not read, its store's holder away say: each poll would leave one more key file in the device's queue.
 
 The order is the point. K' is durable in a repo the remaining holders read (R3) before the CA is asked to require it (R5), so at every instant some holder can read whichever key the CA accepts. The row's `key_seq` moves last (R7), so a desktop that reads `s + 1` finds a file with `s + 1` in the repo the row names. Between R5 and R6 an orderer's key file still passes 17.2.3's check, at `s`, and 17.2.7's table sends its request again under `next`; between R6 and R7 the file passes at `s + 1`. Either way an order in flight resumes under the new key, since orders belong to the account (A12). Two rollers cannot both reach R5: the lock admits one, and `roll_begin` refuses a second `next`.
 
@@ -15231,7 +15235,7 @@ TlsCustomSettings (the ordering desktop)
   LeaseMargin                      10 s             OrderDeadline       10 min
   ChallengeLifetime                10 min           NonceRetryCount     3
   ProbeCount / ProbeTimeout        2 / 10 s         AriRefreshInterval  6 h
-  DeactivateTryCount               3
+  DeactivateTryCount               3                CaRequestTimeout    15 s
   Profile                          "tlsserver"      AuthorizationReuse  7 h (A2; read only by tests)
   the CA's directory URL: CertsSettings' Let's Encrypt value, as certs' own orders use, so a test points it
   at Pebble

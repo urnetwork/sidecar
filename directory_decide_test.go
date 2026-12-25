@@ -315,6 +315,70 @@ func TestDirectoryDecideInAnAppEndsTheNotice(t *testing.T) {
 	}
 }
 
+// The answer to an app's grant is lost, and the grant is posted again by itself while the phone is put away. Once that post
+// is answered the decision goes on with nobody asked: the requester reads it approved, on the one grant signed. One that
+// the log refused then ends the decision, and its person is asked about the request again.
+func TestDirectoryDecideInAnAppGoesOnOnceItsGrantIsAnswered(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		env := newTestDecideEnv(t)
+		sidecar.SetDirectorySyncOnAsk(env.approver.client)
+		filed := env.mustFile(env.requester, env.ask())
+		statements := env.statements[env.approver.writer.sidecarId]
+		statements.fileErr, statements.fileErrors = fmt.Errorf("%w: the answer was lost", sidecar.ErrSidecarActPending), 1
+		if decided, err := env.decide(env.approver, filed.RequestId, true); !errors.Is(err, sidecar.ErrSidecarActPending) || decided == nil || decided.Step != sidecar.DirectoryDecideStepStatement {
+			t.Fatalf("an approval whose answer was lost: %+v, %v", decided, err)
+		}
+		if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestPending {
+			t.Fatalf("the request reads %s before its grant is answered, so this test shows nothing", view.State)
+		}
+		if err := sidecar.TakeUpDirectoryGrant(t.Context(), env.approver.client, []byte("another grant")); err != nil || statements.fileCount != 0 {
+			t.Fatalf("the answer to a grant of no decision filed %d: %v", statements.fileCount, err)
+		}
+		want := sidecar.DirectoryRequestApproved
+		if refused {
+			want = sidecar.DirectoryRequestPending
+			statements.fileErr, statements.fileErrors = fmt.Errorf("%w: the statement fails at the tip", sidecar.ErrSidecarActRefused), 1
+		}
+		if err := sidecar.TakeUpDirectoryGrant(t.Context(), env.approver.client, statements.signed[0]); errors.Is(err, sidecar.ErrSidecarActRefused) != refused || err != nil && !refused {
+			t.Fatalf("refused %t: the decision goes on: %v", refused, err)
+		}
+		if view := env.request(env.requester, filed.RequestId); view.State != want {
+			t.Errorf("refused %t: the requester reads its request as %s", refused, view.State)
+		}
+		if view := env.request(env.approver, filed.RequestId); view.Decidable != refused {
+			t.Errorf("refused %t: the person is asked %t", refused, view.Decidable)
+		}
+		if statements.signCount != 1 {
+			t.Errorf("refused %t: %d grants signed", refused, statements.signCount)
+		}
+	}
+}
+
+// An app that was killed with a grant unanswered goes on with the decision at its next start, with nobody asked, and
+// reads the directory for that at no start after.
+func TestDirectoryDecideInAnAppGoesOnAfterARestart(t *testing.T) {
+	env := newTestDecideEnv(t)
+	sidecar.SetDirectorySyncOnAsk(env.approver.client)
+	filed := env.mustFile(env.requester, env.ask())
+	statements := env.statements[env.approver.writer.sidecarId]
+	statements.fileErr, statements.fileErrors = fmt.Errorf("%w: the answer was lost", sidecar.ErrSidecarActPending), 1
+	if _, err := env.decide(env.approver, filed.RequestId, true); !errors.Is(err, sidecar.ErrSidecarActPending) {
+		t.Fatalf("an approval whose answer was lost: %v", err)
+	}
+	env.bind(env.approver)
+	if err := sidecar.TakeUpDirectoryDecisions(t.Context(), env.approver.client); err != nil {
+		t.Fatal(err)
+	}
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved || statements.signCount != 1 {
+		t.Fatalf("after the restart the requester reads its request as %s, on %d grants signed", view.State, statements.signCount)
+	}
+	env.bind(env.approver)
+	before := env.world.cards.Counts()
+	if err := sidecar.TakeUpDirectoryDecisions(t.Context(), env.approver.client); err != nil || env.world.cards.Counts() != before || statements.fileCount != 1 {
+		t.Fatalf("a start with every decision finished: %v, evs asked %+v after %+v, %d filings", err, env.world.cards.Counts(), before, statements.fileCount)
+	}
+}
+
 // An approval whose grant goes again by itself is a decision made: this device asks its person about the request no more,
 // though nobody else reads it as decided yet. One whose grant the log refused is asked about again, and an approval then
 // signs another grant.

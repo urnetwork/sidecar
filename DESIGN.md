@@ -14810,7 +14810,10 @@ vault      the member's one vault: every entry from both, in time order, each so
            deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
            is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose first push seals that name into the head (11.8's
            sealed_ref_name), by which readers find it, and whose last push files the EvsMoved as its one body
-           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream
+           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream.
+           Another repo admin's vouch for it (11.13.1's vouch row, vaults) is that admin's own owned ref,
+           ur/<sidecar_id>/merge-vouch/<migration_id>/<the ingester's sidecar_id>, of one push with that one body
+           file, which `ur evs export` leaves out as it does the stream
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
@@ -16013,6 +16016,14 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     key whatever became of the history: also where it can prove none, or the store takes no signature
                     for it. Keys that wait hold no base and shorten none's hold: a pass signs for every history first,
                     and the signing that a lost device's bridge block waits for leaves the keys to the keeper's turns
+          vaults    a vault that others were merged into holds their entries in merge streams (11.12's vault row), and a
+                    reader takes such a stream while a repo admin stands, in its newest state, who signed for its
+                    boundary: the ingester whose EvsMoved closes it, or another whose own EvsMoved of the same ref,
+                    head, migration and source Genesis stands beside it, since the ingester alone may push the stream.
+                    The rows above hold for it, with three differences. The proof is that a repo admin stands for the
+                    stream still, or that the device's own reader took it to that head before. A device looks at a vault
+                    each time any device ends, whether or not it held a merged stream before. And no base waits, since a
+                    reader judges no pin there. A reader that took a stream to its closed head keeps it whoever goes
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's
@@ -19074,9 +19085,9 @@ The version 7 request (§16.8) keeps the predecessor’s expiry. While approval 
 1. Check `<host>` against §9.4's grammar, §7.7's client names and 13.9's system host.
 2. Pass §5's `Authorize` (I-8). Without an active approved grant, file §8's request `{dst: [dns:<host>, sock:tls/<port>/<host>], allow: [publish, listen], audience, app_mode, link_spki_sha256, open_routes, visitor_pays, expires}` (§8.5 example 5; the pin only for a raw `link`), print `ur approve <id>` and its approval channels (§16.6; in a tainted run, harness evidence only where the rule names it, [owner decision 142](#od-142)), and wait. Once the grant stands, revoke this device's own earlier requested grants for exactly this host and socket whose audience, app mode, pin, open routes or visitors-pay mode differ, which a daemon that stopped with its publish leaves in force: the front and the gates take a name's grant only where all its rules agree (8.4).
 3. Get the device certificate if missing, probe the target (13.7), every 10 s while it answers and every 2 s while it does not, then `Listen("tls/<port>/<host>", alpn, app mode)`.
-4. Print the URL (raw `link`: the client-certificate file), expiry, audience and "passthrough: key on this device".
+4. Print the URL (raw `link`: the client-certificate file), expiry, audience and "passthrough: key on this device". A publish that passes under a grant in force already, an earlier daemon's or the config's, prints that grant's end, none where a rule never ends, and `ur bridge public-tls --stop` revokes the one this device asked for.
 
-Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `--tcp` (`AppMode` raw, with `--audience public`, or `link`, which writes a client key and certificate whose `link_spki_sha256` the request carries, and which a publish after a daemon's restart uses again while the certificate runs or a grant pinned to the key covers the publish), `--proxy-protocol`; `--sign-in`, the one switch, which publishes under `accounts`, or `--audience`'s choice, with every route required ([owner decision 811](#od-811)); `--route <prefix>=required|optional|public`, repeatable, which writes the endpoint's route table in the config repo; `--visitors-pay off|ask|required` ([owner decision 812](#od-812)). The MCP tool `tls_publish` passes the same gate (§16.5).
+Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `--tcp` (`AppMode` raw, with `--audience public`, or `link`, which writes a client key and certificate whose `link_spki_sha256` the request carries, and which a publish after a daemon's restart uses again while the certificate runs; past that, once the listener ended and at an unpublish, the key stays while another grant in force names it, since a standing rule takes no other, and it gives way only where a requests rule takes the publish under a new one), `--proxy-protocol`; `--sign-in`, the one switch, which publishes under `accounts`, or `--audience`'s choice, with every route required ([owner decision 811](#od-811)); `--route <prefix>=required|optional|public`, repeatable, which writes the endpoint's route table in the config repo; `--visitors-pay off|ask|required` ([owner decision 812](#od-812)). The MCP tool `tls_publish` passes the same gate (§16.5).
 
 ### 13.11 Alternatives considered
 
