@@ -177,8 +177,9 @@ func TestAGoAppHoldsItsGrantsAlone(t *testing.T) {
 			t.Errorf("the Delegation among the holders of %s: %v", id, holds)
 		}
 	}
+	// it leaves by its own signature, as go_app_join.go has it. One that a person removes may have lost the key that it read with
 	shrunk := net.log.State().ShrunkAt(repoId)
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(process, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	net.mustPost(process, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(process, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED))
 	if rights := net.goAppRights(process, repoId); rights != 0 {
 		t.Errorf("a Go app's end left it rights %b", rights)
 	}

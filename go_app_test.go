@@ -1011,8 +1011,11 @@ func TestGoAppStartedWhileAPermissionIsWithdrawnEnds(t *testing.T) {
 func TestGoAppAnswerDuringALookAtTheVault(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
+	// the record has the write before the program has its answer
+	wrote := make(chan struct{}, 1)
 	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		program.call("evs.write", map[string]any{"path": "notes/a.txt"}, "one").want(t, "writing", 0)
+		wrote <- struct{}{}
 		<-program.ctx.Done()
 		return 0
 	})
@@ -1037,7 +1040,7 @@ func TestGoAppAnswerDuringALookAtTheVault(t *testing.T) {
 	if err := <-answered; err != nil {
 		t.Fatal(err)
 	}
-	world.await("the write", func() bool { return slices.Contains(device.network.recorded(t), "evs.write done") })
+	world.await("the write", func() bool { return len(wrote) == 1 && slices.Contains(device.network.recorded(t), "evs.write done") })
 	if view := device.view(); view.State != GoAppStateRunning {
 		t.Errorf("a Go app that the person allowed something is %s", view.State)
 	}

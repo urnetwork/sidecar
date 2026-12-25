@@ -76,7 +76,8 @@ func (self *goAppTestDevice) follow(args map[string]any) (ask func() []*wire.Wat
 	}, sha256
 }
 
-// Runs the file with leave to read and write everything in the repo.
+// Runs the file with leave to read and write everything in the repo. The leave is this very file's, so nothing is kept of
+// one before it.
 func (self *goAppTestDevice) runWithLeave(sha256 string) {
 	t := self.world.t
 	t.Helper()
@@ -86,7 +87,7 @@ func (self *goAppTestDevice) runWithLeave(sha256 string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	self.run("all")
+	self.run()
 }
 
 func (self *goAppTestDevice) liveRun() *goAppRun {
@@ -277,7 +278,7 @@ func TestGoAppGoesOnFromTheVersionItHandled(t *testing.T) {
 
 	// it handled the first of the two, and stopped in the second
 	args["since"] = events[0].Version
-	device.run("all")
+	device.run()
 	if got, want := goAppWatchText(ask()), []string{"created b", "created c"}; !slices.Equal(got, want) {
 		t.Errorf("it was told %v, want %v", got, want)
 	}
@@ -285,7 +286,7 @@ func TestGoAppGoesOnFromTheVersionItHandled(t *testing.T) {
 	world.storage.stateLock.Lock()
 	world.storage.forgotten = len(world.storage.changes)
 	world.storage.stateLock.Unlock()
-	device.run("all")
+	device.run()
 	if got, want := goAppWatchText(ask()), []string{"rescan"}; !slices.Equal(got, want) {
 		t.Errorf("a log that doesn't reach back told %v, want %v", got, want)
 	}
@@ -483,7 +484,6 @@ func TestGoAppThatSetsItselfOffIsHeldByTheStorage(t *testing.T) {
 	const allowed = 3
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
-	world.storage.pushes = make(chan struct{}, allowed)
 	turns := make(chan int, 64)
 	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		watch := program.watch(map[string]any{"folder": "notes"})
@@ -498,6 +498,14 @@ func TestGoAppThatSetsItselfOffIsHeldByTheStorage(t *testing.T) {
 			}
 		}
 	})
+	written := func() int {
+		device.repo.stateLock.Lock()
+		defer device.repo.stateLock.Unlock()
+		return len(device.repo.writes)
+	}
+	// from here on alone: the build wrote its go.sum there too
+	built := written()
+	world.storage.pushes = make(chan struct{}, allowed)
 	device.runWithLeave(sha256)
 	world.awaitFollowers(1)
 	for range allowed {
@@ -509,12 +517,7 @@ func TestGoAppThatSetsItselfOffIsHeldByTheStorage(t *testing.T) {
 	for range 5 {
 		world.clock.Advance(device.settings.FollowInterval)
 	}
-	written := func() int {
-		device.repo.stateLock.Lock()
-		defer device.repo.stateLock.Unlock()
-		return len(device.repo.writes)
-	}
-	if turnCount, writeCount := len(turns), written(); turnCount != allowed+1 || writeCount != allowed {
+	if turnCount, writeCount := len(turns), written()-built; turnCount != allowed+1 || writeCount != allowed {
 		t.Errorf("held up, it made %d turns and %d writes", turnCount, writeCount)
 	}
 	for range allowed + 1 {
@@ -523,7 +526,7 @@ func TestGoAppThatSetsItselfOffIsHeldByTheStorage(t *testing.T) {
 		}
 	}
 	device.stop()
-	if count := written(); count != allowed {
+	if count := written() - built; count != allowed {
 		t.Errorf("the write that was held up was made after the app had ended: %d", count)
 	}
 }
