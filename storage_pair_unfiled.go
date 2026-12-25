@@ -43,14 +43,17 @@ const (
 	islandUnfiledRead
 )
 
+// Whether it was the peer's island that never recorded the pairing, so that this one refuses the peer.
 func (self islandPairingUnfiled) byPeer() bool {
 	return self.flags&islandUnfiledByPeer != 0
 }
 
+// The record as the core namespace keeps it: the flags, then the hash of the peer's identity key.
 func (self islandPairingUnfiled) encode() []byte {
 	return append([]byte{self.flags}, self.peerKeySha256[:]...)
 }
 
+// Reads what encode wrote. A record of another length, or with a flag this version does not know, is an error.
 func decodeIslandPairingUnfiled(record []byte) (islandPairingUnfiled, error) {
 	unfiled := islandPairingUnfiled{}
 	if len(record) != 1+len(unfiled.peerKeySha256) || record[0]&^(islandUnfiledByPeer|islandUnfiledTold|islandUnfiledRead) != 0 {
