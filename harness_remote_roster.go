@@ -150,17 +150,23 @@ type RemoteHarnessList struct {
 	NotBuilt  []string                  `json:"not_built"`
 	// The configuration the list was read under, where the enclaves' settings could not be read.
 	unread *ConfigState
+	// Whose list it is.
+	member Id
 }
 
 // The name of the harness that writes as selected, "device:<sidecar id>". While the enclaves' settings cannot be read, one
-// that the signed configuration names an enclave's is not refused: whoever asks waits for them.
+// that the signed configuration names an enclave of the list's member is not refused: whoever asks waits for them. Another
+// member's is refused at once, as it is once they are read. An admission that lapsed still waits, since a device that
+// cannot read the settings may not have the configuration that renewed it either.
 func (self *RemoteHarnessList) joinName(selected string, targets map[string]RemoteHarnessTarget) (string, error) {
 	name, err := sshJoinHarnessName(selected, targets)
 	if err == nil || self.unread == nil {
 		return name, err
 	}
 	if writer, invalid := ParseId(strings.TrimPrefix(selected, "device:")); invalid == nil {
-		if row := self.unread.SidecarRow(writer); row != nil && configRowEnclave(row) && row.GetRevokedAt() == 0 {
+		row := self.unread.SidecarRow(writer)
+		admission, ok := ConfigRowEnclaveAdmission(row)
+		if ok && admission.Agents && admission.MemberId == self.member && row.GetRevokedAt() == 0 {
 			return "", errRemoteHarnessUnread
 		}
 	}
@@ -271,7 +277,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 		return nil, nil, nil, err
 	}
 	host := component.current()
-	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
+	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}, member: member}
 	targets := map[string]RemoteHarnessTarget{}
 	// All copies from this discovery check the same pinned enrollment.
 	owner := RemoteHarnessTarget{NetworkId: identity.NetworkId, MemberId: member, CallerId: identity.SidecarId, scope: scope, scopeLock: new(sync.Mutex)}

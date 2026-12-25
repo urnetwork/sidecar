@@ -361,6 +361,8 @@ func (self *Sidecar) runMemberRevokeEffects(ctx context.Context, memberId Id, en
 	defer testHookBarrier("config.member_remove.effects.after", memberId.String())
 	// last, whatever returns first
 	defer self.saveBridgeBlockAfter(ctx, entry)
+	// before that save, whether or not this device's Removes could be tried
+	defer self.trackRevocation(entry.GetVersion())
 	if effects == nil {
 		self.log.Infof("[config]the MemberRevoke at %d landed with no committer installed: a writer leaf commits its Removes", entry.GetVersion())
 		return

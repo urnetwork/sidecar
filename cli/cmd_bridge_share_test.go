@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -337,13 +338,46 @@ func TestUrBridgeCloseEndsAShareOnAYes(t *testing.T) {
 	}
 }
 
-// A key store whose listing panics.
-type testPanickingShareKeyStore struct {
-	sidecar.BridgeShareKeyStore
+// A share that ended here while URnetwork could not be told is said to have ended, and to need the command once more; one
+// that nobody had taken up is said to have carried nothing.
+func TestUrBridgeCloseSaysWhatOfAShareIsLeft(t *testing.T) {
+	setTestUrBridgeWait(t, defaultUrBridgeSettings())
+	ends := &testUrBridgeDaemon{}
+	shareId := sidecar.NewId()
+	replies := []*sidecar.DaemonBridgeEndShareReply{{GrantId: "0a0b", RowHeld: true}, {}}
+	cli, out, errOut := startTestUrSocketCli(t, ends.method(sidecar.DaemonMethodBridgeEndShare, true, func(callCount int) (any, error) {
+		return replies[callCount-1], nil
+	}))
+	args := []string{"ur", "bridge", "close", shareId.String()}
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitFailed || !strings.Contains(out.String(), "ended      share "+shareId.String()+", revoking grant 0a0b") ||
+		!strings.Contains(errOut.String(), "URnetwork could not be told. Run ur bridge close "+shareId.String()+" again") {
+		t.Fatalf("a row left: exit %d: %s%s", exit, out.String(), errOut.String())
+	}
+	out.Reset()
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitOk || !strings.Contains(out.String(), "ended      share "+shareId.String()+", which carried nothing yet") {
+		t.Fatalf("an invite nobody took up: exit %d: %s%s", exit, out.String(), errOut.String())
+	}
 }
 
-func (self testPanickingShareKeyStore) ListShareKeys(ctx context.Context, prefix string) ([]string, error) {
-	panic("a key store that did not expect it")
+// A key store whose first listings panic, and which tells of each one after them.
+type testPanickingShareKeyStore struct {
+	sidecar.BridgeShareKeyStore
+	// how many listings are still to panic
+	panics atomic.Int32
+	listed chan struct{}
+}
+
+func (self *testPanickingShareKeyStore) ListShareKeys(ctx context.Context, prefix string) ([]string, error) {
+	if 0 <= self.panics.Add(-1) {
+		panic("a key store that did not expect it")
+	}
+	select {
+	case self.listed <- struct{}{}:
+	default:
+	}
+	return nil, nil
 }
 
 // A network's config whose key no one replaces.
@@ -355,9 +389,13 @@ func (self testStandingConfigKey) ConfigKeyTaken() <-chan struct{} {
 	return nil
 }
 
-// A renewal that panics ends its network's renewer, joined, and leaves the daemon that runs it.
+// A renewal that panics leaves the daemon that runs it and its network's renewer, which tries again, so the shares renewed
+// here do not end with the signers they had. The renewer is joined at the end of its network.
 func TestBridgeShareRenewalThatPanicsLeavesTheDaemon(t *testing.T) {
-	keyring, err := sidecar.NewBridgeShareKeyring(&sidecar.BridgeShareKeyringArgs{Store: testPanickingShareKeyStore{}})
+	store := &testPanickingShareKeyStore{listed: make(chan struct{}, 1)}
+	// the pass at the start and the one the network's config asks for beside it, so the next is the renewer's own retry
+	store.panics.Store(2)
+	keyring, err := sidecar.NewBridgeShareKeyring(&sidecar.BridgeShareKeyringArgs{Store: store})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,14 +403,27 @@ func TestBridgeShareRenewalThatPanicsLeavesTheDaemon(t *testing.T) {
 	renewer, err := sidecar.NewBridgeShareSignerRenewer(&sidecar.BridgeShareSignerRenewerArgs{
 		Keyring: keyring, Config: config,
 		Generation: func(ctx context.Context) (uint64, error) { return 1, nil },
+		Settings:   &sidecar.BridgeShareSignerSettings{RenewRetryInterval: time.Millisecond},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
 	defer cancel()
-	renewUrBridgeShareSigners(ctx, renewer, config)
-	if ctx.Err() != nil {
-		t.Fatal("the renewer that panicked was waited on until the end of its network")
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		renewUrBridgeShareSigners(ctx, renewer, config)
+	}()
+	select {
+	case <-store.listed:
+	case <-ended:
+		t.Fatalf("a renewal that panicked ended its network's renewer: %v", ctx.Err())
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(urTestTimeout):
+		t.Fatal("the renewer was not joined at the end of its network")
 	}
 }

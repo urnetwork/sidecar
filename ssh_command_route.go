@@ -192,7 +192,7 @@ func (self *sshCommandRoute) invoke(ctx context.Context, client *sshCommandClien
 	ctx = client.dial(ctx, self.target.writer)
 	args, err := self.core.openSshEnclaveHarness(ctx, self.target, Id{}, client.origin, false, self.host.enclaveDial)
 	if err != nil {
-		return sshEnclaveRefusalOf(sshEnclaveRefusal(self.target.Name, err), fmt.Errorf("%w: %s: %w", ErrSshCommandRefused, self.target.Name, err))
+		return sshEnclaveRefusalOf(sshEnclaveRefusal(self.target.Name, err), fmt.Errorf("%w: %w", ErrSshCommandRefused, err))
 	}
 	if args != nil || !client.current() || !self.current(ctx) {
 		return ErrSshCommandRefused

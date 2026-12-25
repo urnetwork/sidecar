@@ -16,9 +16,10 @@
 //	role:, principal:    derived atoms of kinds 5 and 6 over the name, carrying it
 //
 // Derived atoms are the first 16 bytes of SHA-256("urnetwork-sidecar-v1/acl-atom" || 0x00 || kind || 0x00 || value)
-// (plan-ACL-nonsidecar-subjects), unkeyed because each value is already server-visible. A member a selector resolves
-// to that the log's rows no longer hold expands to nothing, so the selector grants nothing until a save drops it; a
-// name, email, network or client with no table row refuses the head, which no writer could have saved.
+// (plan-ACL-nonsidecar-subjects), unkeyed because each value is already server-visible. A selector keeps in its
+// row a member it resolves to that the log's rows no longer hold, and grants them nothing: each judgment asks the state
+// for the member itself. A name, email, network or client with no table row refuses the head, which no writer could
+// have saved.
 //
 // On every leg, the sidecar_http page Worker's included: root Id, no connect type.
 

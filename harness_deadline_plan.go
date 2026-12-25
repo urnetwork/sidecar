@@ -260,7 +260,10 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	recheckChildren, reranked := false, false
 	defer func() {
 		if recheckChildren {
-			self.boundDescendants(now)
+			for _, child := range self.boundDescendants(now) {
+				// the person's other devices read the child's new time in its status, and one that waits writes none soon
+				agentsHarnessTurnHook.noteWork(child)
+			}
 		}
 	}()
 	state := &self.deadline

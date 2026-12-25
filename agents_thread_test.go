@@ -301,6 +301,7 @@ type testAgentsUnansweredRepo struct {
 	fail *atomic.Bool
 }
 
+// Fails once, while armed, for the one path.
 func (self *testAgentsUnansweredRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if args.Path == self.path && self.fail.CompareAndSwap(true, false) {
 		return nil, errors.New("evs did not answer")
@@ -345,6 +346,7 @@ type testAgentsRefusedRepo struct {
 	away *atomic.Bool
 }
 
+// Fails for the one path while it is away.
 func (self *testAgentsRefusedRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if args.Path == self.path && self.away.Load() {
 		return nil, errors.New("evs did not answer")

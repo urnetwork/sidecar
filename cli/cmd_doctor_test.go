@@ -324,6 +324,49 @@ func TestDoctorServiceTemplates(t *testing.T) {
 	}
 }
 
+// Run from a program that moved XDG_CONFIG_HOME for itself, as a snap's terminal does, doctor reads the unit where it
+// stands, and its repair writes that one: a second unit, which systemd never reads, would be all that it repaired.
+func TestDoctorFindsTheUnitWhereItStands(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	standing := doctor.env
+	moved := *standing
+	moved.xdgConfigHome = t.TempDir()
+	doctor.env = &moved
+	plan, err := unitPlanFor(standing, "default", doctor.executable, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := unitPlanFor(standing, "work", doctor.executable, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testInstallFile(t, plan.path, "stale", 0600)
+	testInstallFile(t, work.path, string(work.content), 0600)
+	if names := doctor.instances(); !slices.Contains(names, "work") {
+		t.Errorf("the unit of another instance is not seen: %v", names)
+	}
+	if said := doctor.named([]string{doctor.executable}); said != "The unit names "+doctor.executable+"." {
+		t.Error(said)
+	}
+	checks := []urDoctorCheck{{name: "unit", read: doctor.daemon}}
+	if err := doctor.report(t.Context(), checks, false, true); err != nil {
+		t.Fatal(err, output)
+	}
+	if strings.Contains(output.String(), "The unit is missing") {
+		t.Error(output)
+	}
+	if content, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(content, plan.content) {
+		t.Errorf("the unit that stands was not repaired: %q, %v", content, err)
+	}
+	second, err := unitPlanFor(&moved, "default", doctor.executable, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(second.path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a second unit was written: %v", err)
+	}
+}
+
 // An older daemon answers only its own release's ur: doctor asks as that one, and so says what a restart ends. One that
 // answers nobody is restarted with no count made up.
 func TestDoctorAsksAnOlderDaemon(t *testing.T) {
@@ -506,6 +549,63 @@ func TestDoctorHookCoverage(t *testing.T) {
 	activity.observe(row)
 	if activity.Open != 1 {
 		t.Fatal("no warning for an open run")
+	}
+}
+
+// A network's runs, a page at a time, or why there is none.
+type testDoctorCoverage struct {
+	pages []*sidecar.RecordCoveragePage
+	err   error
+}
+
+// See urDoctorCoverage.
+func (self *testDoctorCoverage) Coverage(ctx context.Context, args *sidecar.RecordCoverageArgs) (*sidecar.RecordCoveragePage, error) {
+	if self.err != nil {
+		return nil, self.err
+	}
+	for i, page := range self.pages {
+		if args.Cursor == "" || 0 < i && args.Cursor == self.pages[i-1].NextCursor {
+			return page, nil
+		}
+	}
+	return nil, errors.New("a cursor no page gave")
+}
+
+// A daemon of two networks, one of whose config is not read yet: the other's sessions still say that a harness's hooks are
+// not trusted and that a run is open, and the number of open runs is not given for more than it is.
+func TestDoctorReadsTheOtherNetworks(t *testing.T) {
+	unread := &testDoctorCoverage{err: sidecar.ErrRecordLogUnread}
+	read := &testDoctorCoverage{pages: []*sidecar.RecordCoveragePage{
+		{NextCursor: "1", Rows: []*sidecar.RecordCoverageRow{{Harness: "codex", TimeMillis: 30, Ended: true, Local: true, Sources: []string{sidecar.RecordCoverageSourceMcp}}}},
+		{Rows: []*sidecar.RecordCoverageRow{{Harness: "codex", TimeMillis: 40, Local: true}}},
+	}}
+	for _, test := range []struct {
+		networks []*testDoctorCoverage
+		unread   bool
+		words    string
+	}{
+		{networks: []*testDoctorCoverage{read}, words: "1 open run. "},
+		{networks: []*testDoctorCoverage{unread, read}, unread: true, words: "At least 1 open run. "},
+		{networks: []*testDoctorCoverage{read, unread}, unread: true, words: "At least 1 open run. "},
+		{networks: []*testDoctorCoverage{unread}, unread: true},
+		{words: "0 open runs. "},
+	} {
+		activity := &urDoctorActivity{}
+		for _, network := range test.networks {
+			if err := activity.read(t.Context(), network, &sidecar.RecordCoverageArgs{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if words := activity.openRuns(); words != test.words || activity.Unread != test.unread {
+			t.Errorf("%q and unread %t, want %q and %t", words, activity.Unread, test.words, test.unread)
+		}
+		if untrusted := activity.untrusted("codex", 20); untrusted != slices.Contains(test.networks, read) {
+			t.Errorf("%d networks: untrusted hooks %t", len(test.networks), untrusted)
+		}
+	}
+	failed := errors.New("a log that cannot be read")
+	if err := (&urDoctorActivity{}).read(t.Context(), &testDoctorCoverage{err: failed}, &sidecar.RecordCoverageArgs{}); !errors.Is(err, failed) {
+		t.Errorf("another failure reads %v", err)
 	}
 }
 

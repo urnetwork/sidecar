@@ -559,7 +559,8 @@ func newScrubShare(owner *Sidecar, record *SidecarRecord) *scrubShare {
 }
 
 // Makes the member's `secret` repo for the shared key, which the person's own confirmed decision about a value asked for
-// (redactionListFile.ShareConfirmed): the one statement the pass files, where the evs client has no poster of its own.
+// (redactionListFile.ShareConfirmed): the one statement the pass files, but the withdrawal of an id that another creator
+// holds, where the evs client has no poster of its own.
 // An id beside an error is of a repo that may stand in the log half made, for the next sync to go on with.
 func (self *Sidecar) createRedactionKeyRepo(ctx context.Context, memberId Id) (Id, error) {
 	client := self.EvsClient()
@@ -1060,7 +1061,6 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 			clean[device] = last
 		}
 	}
-	passes := self.rewrite.await(uncovered)
 	result, err := self.rewrite.run(ctx, list, values, max(sinceMillis, 0), clean)
 	self.left = map[string]int{}
 	for id, left := range result.left {
@@ -1078,6 +1078,8 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		// the erasures are read back, and confirmed, at the next pass
 		self.pushed()
 	}
+	// once the scan is over: it read nothing of what was erased as it began
+	passes := self.rewrite.await(uncovered)
 	erasing, err := self.rewrite.erasing(made)
 	if err != nil {
 		return err

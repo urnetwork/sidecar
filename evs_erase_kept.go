@@ -9,7 +9,9 @@
 //	         back takes the versions past its export anew, so two ERASEs of one version are both kept
 //	due      as an import is settled (evs_imported.go), and before any pin falls, each ERASE past the version of the
 //	         erasure ref the export held moves to erasures-due/<repo_id>/. A repo the import holds no erasure ref of has
-//	         all of them due. An ERASE raises no pin before a read of its ref, so one may be due where no pin falls
+//	         all of them due. An ERASE raises no pin before a read of its ref, so one may be due where no pin falls.
+//	         Each store numbers its ERASEs past its own export's, so after an earlier import a held one's version tells
+//	         nothing past where that export ended: each past the lowest end of all of them is due
 //	again    then StorageImportResidual.Reapply sends them to the store in use, oldest first, before the read that met
 //	         the import returns; each is destroyed again, or found gone. What fails, for a holder that is away, is tried
 //	         again at a read of the repo ImportedAgainInterval later, until all went. A device that is no repo admin
@@ -195,6 +197,11 @@ func (self *EvsPinStore) erasures(directory string, repoId Id) ([]*EvsErasure, e
 // The due row, for an import whose erasure ref ends at version. A stop part way moves the rest again.
 func dueEvsErasures(client *EvsClient, repoId Id, version uint64) error {
 	pins := client.pins
+	if _, before, imported, err := pins.importedErasures(repoId); err != nil {
+		return err
+	} else if imported {
+		version = min(version, before)
+	}
 	pins.erasureLock.Lock()
 	defer pins.erasureLock.Unlock()
 	heldDirectory, dueDirectory := evsHeldErasureDirectory+repoId.String()+"/", evsDueErasureDirectory+repoId.String()+"/"

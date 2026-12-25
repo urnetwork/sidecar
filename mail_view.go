@@ -35,6 +35,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -55,6 +56,9 @@ const mailGroupRefReadMaxByteCount = 1024
 var (
 	// No entry for that id in that month.
 	ErrMailViewEntryAbsent = errors.New("mail view: no such entry")
+	// No entry for that id in what reads of that month, a part of which does not: absent for a person's screen, and no
+	// proof that the message is gone.
+	errMailViewMonthPart = fmt.Errorf("%w in what reads of its month", ErrMailViewEntryAbsent)
 	// A list asked for a folder the view does not have, or a label folder with no label.
 	ErrMailViewArgsInvalid = errors.New("mail view: invalid list")
 )
@@ -354,9 +358,36 @@ func (self *MailView) Flags(ctx context.Context, month MailYearMonth, id Id) (*M
 	return viewMonth.flags.flags(key.id), nil
 }
 
+// The repo of one message, for what asks only whether it still stands. ErrMailViewEntryAbsent where it does not: its month
+// read whole without it, or a tombstone of the mailbox's or of seenIn's, the repo it was last seen in, zero for none, names
+// it. errMailViewMonthPart, which is one too, where part of the month does not read and nothing says that it was erased.
+func (self *MailView) entryRepo(ctx context.Context, month MailYearMonth, id Id, seenIn Id) (Id, error) {
+	viewMonth, key, err := self.find(ctx, month, id)
+	if err == nil {
+		return viewMonth.sources[key.source], nil
+	}
+	if !errors.Is(err, errMailViewMonthPart) {
+		return Id{}, err
+	}
+	for _, repoId := range []Id{self.args.MailboxId, seenIn} {
+		if repoId == (Id{}) {
+			continue
+		}
+		mask, maskErr := self.readErased(ctx, repoId)
+		if maskErr != nil || mask == nil {
+			// it does not read either, which says nothing of the message
+			continue
+		}
+		if _, erased := mask.erased(id); erased {
+			return Id{}, ErrMailViewEntryAbsent
+		}
+	}
+	return Id{}, err
+}
+
 // The month holding id, read again once when a kept month does not.
 func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*mailViewMonth, mailViewKey, error) {
-	var away error
+	var away, absent error
 	for attempt := 0; attempt < 2; attempt += 1 {
 		viewMonth, err := self.month(ctx, month)
 		if err != nil {
@@ -375,10 +406,13 @@ func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*ma
 			}
 			return viewMonth, key, nil
 		}
-		away = viewMonth.away
+		away, absent = viewMonth.away, ErrMailViewEntryAbsent
+		if viewMonth.unreadable != 0 {
+			absent = errMailViewMonthPart
+		}
 		self.InvalidateMonth(month)
 	}
-	return nil, mailViewKey{}, cmp.Or(away, ErrMailViewEntryAbsent)
+	return nil, mailViewKey{}, cmp.Or(away, absent)
 }
 
 // Whether a message is in the list's folder.

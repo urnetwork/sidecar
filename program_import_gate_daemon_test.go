@@ -75,6 +75,7 @@ type importSlowPersonFixture struct {
 	clock *presenceActTestClock
 }
 
+// Takes three hours, then answers as the runner's.
 func (self *importSlowPersonFixture) RequireDisclosure(ctx context.Context, id string) error {
 	self.clock.advance(3 * time.Hour)
 	return self.importRunnerFixture.RequireDisclosure(ctx, id)
@@ -114,16 +115,19 @@ type importSlowControlFixture struct {
 	clock *presenceActTestClock
 }
 
+// Takes three hours, then stops.
 func (self *importSlowControlFixture) stopImport(ctx context.Context, b programImportBinding) error {
 	self.clock.advance(3 * time.Hour)
 	return self.importLiveFixture.stopImport(ctx, b)
 }
 
+// Takes three hours, then tries again.
 func (self *importSlowControlFixture) retryImport(ctx context.Context, b programImportBinding) error {
 	self.clock.advance(3 * time.Hour)
 	return self.importLiveFixture.retryImport(ctx, b)
 }
 
+// Takes three hours, then confirms.
 func (self *importSlowControlFixture) confirmImportPull(ctx context.Context, b programImportBinding, proposal programPullProposal) error {
 	self.clock.advance(3 * time.Hour)
 	return self.importLiveFixture.confirmImportPull(ctx, b, proposal)
@@ -180,11 +184,13 @@ type importSlowChangeFixture struct {
 	clock *presenceActTestClock
 }
 
+// Takes three hours, then answers as the removal's.
 func (self *importSlowChangeFixture) RequireDisclosure(ctx context.Context, id string) error {
 	self.clock.advance(3 * time.Hour)
 	return self.importRemoveFixture.RequireDisclosure(ctx, id)
 }
 
+// Takes three hours, then approves.
 func (self *importSlowChangeFixture) ApproveImportRemoval(ctx context.Context, entryId Id, action *StoredCanonicalAction, use func(*StoredCanonicalAction) error) error {
 	self.clock.advance(3 * time.Hour)
 	return self.importRemoveFixture.ApproveImportRemoval(ctx, entryId, action, use)

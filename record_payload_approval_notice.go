@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -46,6 +47,11 @@ func (self *recordPayloadEnrollment) approvalNoticeRequests(ctx context.Context)
 		return nil, recordNoticeFailure(ctx, err)
 	}
 	requests, current, err := self.owner.noticeSnapshot(ctx, self.record.reader)
+	if err == nil {
+		// With the lease released and before the rechecks, since the
+		// authorization view calls out too.
+		judgeApprovalNotices(self.record.writer.auth(), requests)
+	}
 	// Retire a stale binding even on failure. Retain the read error.
 	routeErr := self.checkVault(false)
 	if err != nil {
@@ -70,13 +76,16 @@ type recordNoticeInput struct {
 
 // Pass, Repair and Check share one passLock on the installed notices part.
 // Count the entire selected input once. The reusable buffer holds at most
-// the largest selected body, and each request contributes only scalars.
+// the largest selected body. Each request keeps scalars and, until judge
+// has read them, copies of its body and of the answers that may close it,
+// so at most the counted input. A failure clears the copies here.
 func (self *recordPayloadGeneration) noticeSnapshot(ctx context.Context, reader *RecordReader) (
 	requests map[Id]*approvalNoticeRequest, current func() error, err error,
 ) {
 	if err := self.acquire(); err != nil {
 		return nil, nil, err
 	}
+	taken := map[Id]*approvalNoticeRequest{}
 	defer func() {
 		// Translate the locked Done check outside the locks, before
 		// joining a simultaneous withdrawal or cleanup failure.
@@ -87,6 +96,11 @@ func (self *recordPayloadGeneration) noticeSnapshot(ctx context.Context, reader 
 		}
 		if cleanup := self.finish(); cleanup != nil {
 			requests, current, err = nil, nil, errors.Join(err, cleanup)
+		}
+		if err != nil {
+			for _, request := range taken {
+				request.dropCopies()
+			}
 		}
 	}()
 	done := ctx.Done()
@@ -158,7 +172,6 @@ func (self *recordPayloadGeneration) noticeSnapshot(ctx context.Context, reader 
 		}
 		return self.currentWithLock(reader, log, revision)
 	}
-	requests = map[Id]*approvalNoticeRequest{}
 	buffer := make([]byte, largest)
 	defer clear(buffer)
 	for pass := range 2 {
@@ -186,10 +199,10 @@ func (self *recordPayloadGeneration) noticeSnapshot(ctx context.Context, reader 
 				}
 			}
 			entry := &RecordReadEntry{Header: row.header, Body: body}
-			if pass == 0 {
-				approvalNoticeTakeRequest(requests, entry)
-			} else {
-				approvalNoticeTakeAnswer(requests, entry)
+			if pass != 0 {
+				approvalNoticeTakeAnswer(taken, entry)
+			} else if approvalId, ok := approvalNoticeTakeRequest(taken, entry); ok {
+				taken[approvalId].stored = bytes.Clone(body)
 			}
 			clear(body)
 		}
@@ -197,5 +210,5 @@ func (self *recordPayloadGeneration) noticeSnapshot(ctx context.Context, reader 
 	if err := current(); err != nil {
 		return nil, nil, err
 	}
-	return requests, current, nil
+	return taken, current, nil
 }

@@ -182,6 +182,7 @@ type testRepoNamesClock struct {
 	during func()
 }
 
+// Counts the wait, does what it was for, and ends it at once.
 func (self *testRepoNamesClock) After(time.Duration) <-chan time.Time {
 	self.waits++
 	self.during()
