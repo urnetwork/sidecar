@@ -458,6 +458,9 @@ func TestHarnessReviewShowsTheWholeFirstPass(t *testing.T) {
 		strings.Contains(input.Evidence.Cut, "gone.txt") {
 		t.Fatalf("the first pass is judged on %+v, %v", input, err)
 	}
+	if files := input.Result.Files; files[0].others || !files[1].others {
+		t.Fatalf("the turns that deliver wrote %+v", files)
+	}
 	if reviewer.files = input.reviewedFiles(); !reviewer.sameFiles(ctx) {
 		t.Fatal("the same first pass needs another check")
 	}
