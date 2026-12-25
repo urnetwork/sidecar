@@ -13,7 +13,7 @@ import (
 )
 
 // A device that joins its network's own store publishes on over the follower that stands then (REC-2 on a NAS's store).
-// The one it had is closed, and a service that kept it refused every publish until the daemon was started again.
+// The one it had is closed, and a service that keeps it refuses every publish until the daemon is started again.
 func TestDesktopTlsPublishesOverTheFollowerThatReplacedItsOwn(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
