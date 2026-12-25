@@ -263,8 +263,8 @@ func TestHarnessReviewFilesAtDelivery(t *testing.T) {
 	}
 }
 
-// An attended run with a file of its own, whose send fails its review, and what the person's choice comes to.
-func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *HarnessAuthorizeRequest, harnessReviewBatch, bool, *harnessRunEnd) {
+// A run with a file of its own that sends a message, its reviewer answered by judge, and what delivers it.
+func testHarnessReviewSend(t *testing.T, judge func(receive func(*InferEvent)) error) (*harnessTestWorld, *harnessAgent, *HarnessAuthorizeRequest, func() (harnessReviewBatch, bool, *harnessRunEnd)) {
 	t.Helper()
 	approvals := newTestApprovalWorld(t)
 	draft := &MailSendArgs{From: "me@example.com", To: []string{"recipient@example.com"}, Subject: "Release note", Text: "Version one."}
@@ -288,10 +288,7 @@ func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *Har
 		t.Fatal(err)
 	}
 	reviewer := &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
-		receive(&InferEvent{Kind: InferEventText, Text: `{"pass":false,"severity":"major","criteria":["Right version?"],"reasons":[{"criterion":"Right version?","finding":"It says one.","evidence":"The task says two."}]}`})
-		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
-		receive(&InferEvent{Kind: InferEventEnd})
-		return nil
+		return judge(receive)
 	}}
 	reviewer.task.Task.Request = "Send the release note for version two."
 	agent.reviewer = reviewer
@@ -299,6 +296,23 @@ func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *Har
 		t.Fatal(err)
 	}
 	agent.amplifier.files["notes.md"] = true
+	return world, agent, request, func() (harnessReviewBatch, bool, *harnessRunEnd) {
+		call := &HarnessPiToolCall{Id: "send", Name: "send_note", Arguments: []byte(`{}`)}
+		message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{StopReason: HarnessPiStopToolUse})
+		messages := []*HarnessPiMessage{}
+		return reviewer.batch(t.Context(), message, []*HarnessPiToolCall{call}, &messages)
+	}
+}
+
+// An attended run whose send fails its review, and what the person's choice comes to.
+func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *HarnessAuthorizeRequest, harnessReviewBatch, bool, *harnessRunEnd) {
+	t.Helper()
+	world, agent, request, deliver := testHarnessReviewSend(t, func(receive func(*InferEvent)) error {
+		receive(&InferEvent{Kind: InferEventText, Text: `{"pass":false,"severity":"major","criteria":["Right version?"],"reasons":[{"criterion":"Right version?","finding":"It says one.","evidence":"The task says two."}]}`})
+		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+		receive(&InferEvent{Kind: InferEventEnd})
+		return nil
+	})
 	broker := world.harness.UiBroker()
 	defer broker.AttachPerson(agent.run.Id())()
 	asked := make(chan *HarnessUiRequest, 1)
@@ -316,15 +330,39 @@ func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *Har
 			answered <- errors.New("the delivery ended and nobody was asked")
 		}
 	}()
-	call := &HarnessPiToolCall{Id: "send", Name: "send_note", Arguments: []byte(`{}`)}
-	message := NewHarnessPiAssistantMessage(&HarnessPiAssistant{StopReason: HarnessPiStopToolUse})
-	messages := []*HarnessPiMessage{}
-	batch, retry, end := reviewer.batch(t.Context(), message, []*HarnessPiToolCall{call}, &messages)
+	batch, retry, end := deliver()
 	close(ended)
 	if err := <-answered; err != nil {
 		t.Fatalf("%v: end %+v", err, end)
 	}
 	return agent, request, batch, retry, end
+}
+
+// IREV-5. A send whose verdict breaks off, or is none twice over, was not judged. The run says so, rather than that it
+// failed its review, asks the person for no choice about it and sends nothing.
+func TestHarnessReviewSendNobodyJudged(t *testing.T) {
+	for _, judged := range []struct {
+		text string
+		ends bool
+		want error
+	}{
+		{text: `{"pass":true,"severity":"none"`, want: ErrHarnessReviewUnavailable},
+		{text: `{"pass":true}`, ends: true, want: ErrHarnessReviewInvalid},
+	} {
+		world, agent, _, deliver := testHarnessReviewSend(t, func(receive func(*InferEvent)) error {
+			receive(&InferEvent{Kind: InferEventText, Text: judged.text})
+			if judged.ends {
+				receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+				receive(&InferEvent{Kind: InferEventEnd})
+			}
+			return nil
+		})
+		defer world.harness.UiBroker().AttachPerson(agent.run.Id())()
+		batch, retry, end := deliver()
+		if batch != nil || retry || end == nil || end.stopReason != HarnessStopCheckFailed || end.errorMessage != judged.want.Error() {
+			t.Fatalf("batch %v, retry %t, end %+v, want %v", batch, retry, end, judged.want)
+		}
+	}
 }
 
 // The person reads the verdict on an attended run and sends nothing. The
