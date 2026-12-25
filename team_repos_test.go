@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,8 +230,8 @@ func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
 	newTestTeamRepoDevice(t, team, team.owner, newEvsTestStore(t)).filer.pass(t.Context(), quotaTierTeam)
 	recordId := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD).GetRepoId()
 	admin := &testTeamDirectoryFiler{net: team, device: adminDevice}
-	if repoId, err := fileNewTeamRecord(t.Context(), admin.args()); !errors.Is(err, ErrTeamRecordStands) || len(admin.posted) != 0 {
-		t.Fatalf("beside a live one: %s, %v", repoId, err)
+	if repoId, err := fileNewTeamRecord(t.Context(), admin.args()); !errors.Is(err, ErrTeamRecordStands) || strings.Contains(err.Error(), "this device filed") || len(admin.posted) != 0 {
+		t.Fatalf("beside a live one of another device's: %s, %v", repoId, err)
 	}
 	team.mustPost(adminDevice, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: team.header(), RepoId: recordId, DeletionId: NewId().Bytes()})
 	other := &testTeamDirectoryFiler{net: team, device: networkAdmin}
@@ -245,7 +246,8 @@ func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
 	if len(admin.createdRepos) != 1 || *admin.createdRepos[0].ResumeRepoId != repoId {
 		t.Fatalf("the device created %v", admin.createdRepos)
 	}
-	if again, err := fileNewTeamRecord(t.Context(), admin.args()); !errors.Is(err, ErrTeamRecordStands) {
+	// asked again, after an answer that was lost say, it names the one that stands as this device's own
+	if again, err := fileNewTeamRecord(t.Context(), admin.args()); !errors.Is(err, ErrTeamRecordStands) || !strings.Contains(err.Error(), repoId.String()+", which this device filed") {
 		t.Fatalf("a second one: %s, %v", again, err)
 	}
 	team.everyReaderAgrees()
