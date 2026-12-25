@@ -160,6 +160,8 @@ type streamState struct {
 	sendMaxOffset      uint64
 	peerConsumedOffset uint64
 	sendClosed         bool
+	// why nothing more is sent on a stream that runs on for its reader: its peer holds it no more (receiveReset)
+	sendErr error
 
 	// why it ended: a reset or a reject; nil while it runs or once it finished cleanly
 	err error
@@ -430,18 +432,25 @@ func (self *streamState) receiveClose(close *protocol.StreamClose) (streamFrames
 // The peer's reset: the stream ends at once, unread bytes dropped and credit given back, with the
 // peer's code, read as PROTOCOL when it is zero or unknown, or when the final size it names breaks the
 // offsets row. One from a peer that holds no such stream names no size (streamFinalOffsetUnknown), and
-// leaves a stream that owes nothing either way to its reader, since every byte of it is here.
+// where the peer had closed and its every byte is here it takes none of them from the reader, who reads
+// them and io.EOF: only this side's half ends with it, a write answering the peer's code.
 func (self *streamState) receiveReset(reset *protocol.StreamReset) (streamFrames, error) {
 	if self.phase == streamPhaseDone {
 		return streamFrames{}, nil
 	}
 	code := readStreamResetCode(reset.GetCode())
 	finalOffset := reset.GetFinalOffset()
-	if finalOffset == streamFinalOffsetUnknown {
-		if self.owesNothing() {
+	switch {
+	case finalOffset == streamFinalOffsetUnknown:
+		if self.phase == streamPhaseOpen && self.finalKnown && self.receivedOffset == self.finalOffset {
+			if !self.sendClosed {
+				self.sendClosed = true
+				self.sendErr = &streamResetError{code: code}
+				self.finishIfDone()
+			}
 			return streamFrames{}, nil
 		}
-	} else if finalOffset < self.receivedOffset || (self.finalKnown && finalOffset != self.finalOffset) {
+	case finalOffset < self.receivedOffset || (self.finalKnown && finalOffset != self.finalOffset):
 		code = protocol.StreamResetCode_RST_PROTOCOL
 	}
 	err := &streamResetError{code: code}
@@ -454,6 +463,8 @@ func (self *streamState) receiveReset(reset *protocol.StreamReset) (streamFrames
 // accept, within the acceptor's initial window; the acceptor writes nothing until it accepts.
 func (self *streamState) write(p []byte) (streamFrames, int, error) {
 	switch {
+	case self.sendErr != nil:
+		return streamFrames{}, 0, self.sendErr
 	case self.phase == streamPhaseDone:
 		return streamFrames{}, 0, self.doneErr()
 	case self.sendClosed:
@@ -475,6 +486,8 @@ func (self *streamState) write(p []byte) (streamFrames, int, error) {
 // Half-closes this side: StreamClose with the final size, every byte written.
 func (self *streamState) closeWrite() (streamFrames, error) {
 	switch {
+	case self.sendErr != nil:
+		return streamFrames{}, self.sendErr
 	case self.phase == streamPhaseDone:
 		return streamFrames{}, self.doneErr()
 	case self.sendClosed:

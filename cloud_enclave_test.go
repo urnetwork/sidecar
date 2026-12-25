@@ -509,6 +509,7 @@ type testFailingCollateral struct {
 	errs []error
 }
 
+// Answers the scripted errors in order, then the item.
 func (self *testFailingCollateral) Get(ctx context.Context, ref *AttestCollateralRef, policy *ComputePolicy) (*AttestCollateralItem, error) {
 	if len(self.errs) == 0 {
 		return self.attestCollateralGetter.Get(ctx, ref, policy)

@@ -2,19 +2,20 @@
 
 package sidecar
 
-// Checks the managed follower before cloud cleanup, including a refused genesis before its alarm finishes.
-func (self *SidecarConfigFollower) cloudRevokeStanding(client *ConfigClient, state *ConfigState, networkId Id, wait bool) bool {
+// Checks the managed follower before cloud cleanup, including a refused genesis before its alarm finishes. It waits for
+// the follower's and the log's locks where crossed is nil, and else gives up at one held and notes it.
+func (self *SidecarConfigFollower) cloudRevokeStanding(client *ConfigClient, state *ConfigState, networkId Id, crossed *cloudRevokeCrossed) bool {
 	if self == nil {
 		return false
 	}
-	if wait {
+	if crossed == nil {
 		testHookBarrier("identity.revoke.cloud.follower.before", networkId.String())
-		self.stateLock.Lock()
-	} else if !self.stateLock.TryLock() {
+	}
+	if !crossed.take(&self.stateLock) {
 		return false
 	}
 	defer self.stateLock.Unlock()
 	return self.state != nil && self.state.Value() == SidecarConfigFollowerStanding && !self.genesisRefused &&
 		self.client == client && self.networkId != nil && *self.networkId == networkId &&
-		cloudRevokeClientLive(client, state, networkId, wait) && self.ctx != nil && self.ctx.Err() == nil
+		cloudRevokeClientLive(client, state, networkId, crossed) && self.ctx != nil && self.ctx.Err() == nil
 }

@@ -4,11 +4,14 @@
 //
 //	ur support auto [--json] [--network=<net>]
 //	    whether automatic reports are on, until when, for the network and for each agent, and what holds them
-//	ur support auto on [--agent=<name>] [--days=<n>] [--network=<net>]
+//	ur support auto on [--agent=<name> | --indexer] [--days=<n>] [--network=<net>]
 //	    on for sidecar's own failures and every agent's reports, or for one agent's alone, for 30 days or the days
-//	    named, at most 90, confirmed on /dev/tty after the words of what goes; again moves the end
-//	ur support auto off [--agent=<name>] [--network=<net>]
-//	    off for one agent, or, with none named, for the network and every agent; what waits is not sent
+//	    named, at most 90, confirmed on /dev/tty after the words of what goes; again moves the end. With --indexer it
+//	    is on for the network's indexer enclave alone, an Owner's or Admin's act for the network, since that enclave is
+//	    no one member's
+//	ur support auto off [--agent=<name> | --indexer] [--network=<net>]
+//	    off for one agent, or, with none named, for the network and every agent; what waits is not sent. With
+//	    --indexer it is off for the network's indexer enclave alone, which no other off ends
 //	ur support auto preview [<code>] [--network=<net>]
 //	    the exact report that would go now for each failure the support log holds, or for one code, printed only to the
 //	    terminal and never sent
@@ -38,6 +41,7 @@ const (
 // ur support auto's forms.
 func runUrSupportAuto(ctx context.Context, cli *urCli, options docopt.Opts, params *urSupportParams) error {
 	params.Agent = urOptionString(options, "--agent")
+	params.Indexer = options["--indexer"] == true
 	switch {
 	case options["preview"] == true:
 		return runUrSupportAutoPreview(ctx, cli, options, params)
@@ -49,7 +53,7 @@ func runUrSupportAuto(ctx context.Context, cli *urCli, options docopt.Opts, para
 		return err
 	}
 	if jsonOutput, _ := options.Bool("--json"); jsonOutput {
-		return urSupportPrintJson(cli.stdout, reply)
+		return urSupportPrintJson(cli.printed(), reply)
 	}
 	renderUrSupportAuto(cli, reply)
 	return nil
@@ -58,8 +62,11 @@ func runUrSupportAuto(ctx context.Context, cli *urCli, options docopt.Opts, para
 // ur support auto on and off, after the person's yes on /dev/tty.
 func runUrSupportAutoSet(ctx context.Context, cli *urCli, options docopt.Opts, params *urSupportParams) error {
 	whose := "sidecar's own failures and your agents' reports"
-	if params.Agent != "" {
+	switch {
+	case params.Agent != "":
 		whose = "agent " + sidecar.ApprovalPrintable(params.Agent) + "'s reports"
+	case params.Indexer:
+		whose = "the failures of your network's indexer enclave"
 	}
 	question := fmt.Sprintf("stop automatic reports of %s to URnetwork's support?", whose)
 	params.Auto = "off"
@@ -146,6 +153,13 @@ func renderUrSupportAuto(cli *urCli, view *sidecar.SupportAutoView) {
 	}
 	for _, agent := range view.Agents {
 		cli.printf("agent %s: on until %s\n", sidecar.ApprovalPrintable(agent.Agent), until(agent.ExpiresMillis))
+	}
+	switch indexer := view.Indexer; {
+	case indexer == nil:
+	case indexer.On:
+		cli.printf("the network's indexer enclave: on until %s\n", until(indexer.ExpiresMillis))
+	case indexer.CanSet:
+		cli.printf("the network's indexer enclave: off\n")
 	}
 	switch {
 	case !view.Network:

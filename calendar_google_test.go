@@ -5,15 +5,19 @@
 // addition at the client-chosen id read back under the daemon's uid, a second insert a conflict; a patch and a removal
 // at the etag, a stale one a conflict and a removed event deleted; sendUpdates all only for an event with attendees;
 // a usage limit rate_limited with its wait and never link_rejected; a shared field of someone else's event
-// not_organizer; a series' dates taken out and added kept through a change of it. Synthetic values only.
+// not_organizer; a series' dates taken out and added kept through a change of it; reminders written, read and left
+// alone; an event at an hour made a whole day's; and guests keeping their marks. Synthetic values only.
 
 package sidecar_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -300,5 +304,173 @@ func TestCalendarGoogleSeriesKeepsItsDates(t *testing.T) {
 	}
 	if stand := starts(); !slices.Equal(stand, want) {
 		t.Fatalf("a change of each series left %q", stand)
+	}
+}
+
+// An event as the fake Google holds it, in the fields a change must leave alone or set.
+type testCalendarGoogleHeld struct {
+	Start     map[string]string `json:"start"`
+	End       map[string]string `json:"end"`
+	Reminders *struct {
+		UseDefault bool `json:"useDefault"`
+		Overrides  []struct {
+			Method  string `json:"method"`
+			Minutes int    `json:"minutes"`
+		} `json:"overrides"`
+	} `json:"reminders"`
+	Attendees []struct {
+		Email            string `json:"email"`
+		Optional         bool   `json:"optional"`
+		ResponseStatus   string `json:"responseStatus"`
+		Comment          string `json:"comment"`
+		AdditionalGuests int    `json:"additionalGuests"`
+	} `json:"attendees"`
+}
+
+// The event at id on the fake's work calendar.
+func testCalendarGoogleHeldAt(t *testing.T, fake *computetest.FakeCalendarServer, id string) *testCalendarGoogleHeld {
+	t.Helper()
+	content, ok := fake.GoogleEvent(testCalendarGoogleAccount, "work@calendar.example", id)
+	held := &testCalendarGoogleHeld{}
+	if !ok {
+		t.Fatalf("no event %s", id)
+	}
+	if err := json.Unmarshal(content, held); err != nil {
+		t.Fatal(err)
+	}
+	return held
+}
+
+// The reminders held writes, each as its method and minutes, and whether it takes the calendar's.
+func (self *testCalendarGoogleHeld) reminders() (bool, []string) {
+	reminders := []string{}
+	if self.Reminders == nil {
+		return true, reminders
+	}
+	for _, reminder := range self.Reminders.Overrides {
+		reminders = append(reminders, reminder.Method+" "+strconv.Itoa(reminder.Minutes))
+	}
+	return self.Reminders.UseDefault, reminders
+}
+
+// The reminders the person approved reach Google and read back; an addition that names none takes the calendar's; a
+// change of a title leaves the event's own as they stand, its mailed one too, and one that names others writes those.
+func TestCalendarGoogleReminders(t *testing.T) {
+	fake, client, clock := newTestCalendarGoogle(t)
+	ctx := context.Background()
+	plain := testCalendarGoogleEvent(t, clock, 0)
+	written, err := client.Add(ctx, plain, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calendars, own := testCalendarGoogleHeldAt(t, fake, written.Ref).reminders(); !calendars || len(own) != 0 {
+		t.Errorf("an addition that names no reminder: the calendar's %v, its own %q", calendars, own)
+	}
+	reminded := testCalendarGoogleEvent(t, clock, 1)
+	reminded.Reminders = []int{60, 10}
+	if written, err = client.Add(ctx, reminded, nil); err != nil {
+		t.Fatal(err)
+	}
+	if calendars, own := testCalendarGoogleHeldAt(t, fake, written.Ref).reminders(); calendars || !slices.Equal(own, []string{"popup 10", "popup 60"}) {
+		t.Errorf("an addition's reminders: the calendar's %v, its own %q", calendars, own)
+	}
+	if read, err := client.Get(ctx, reminded.Uid); err != nil || !slices.Equal(read.Reminders, []int{10, 60}) {
+		t.Fatalf("read back %+v, %v", read, err)
+	}
+
+	if _, _, err := fake.PutGoogleEvent(testCalendarGoogleAccount, "work@calendar.example", []byte(`{"id":"mailed000001","summary":"Dentist",`+
+		`"start":{"dateTime":"2026-12-15T10:00:00Z"},"end":{"dateTime":"2026-12-15T11:00:00Z"},"iCalUID":"dentist@studio.example",`+
+		`"reminders":{"useDefault":false,"overrides":[{"method":"email","minutes":1440},{"method":"popup","minutes":30}]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		title     string
+		reminders []int
+		want      []string
+	}{
+		{title: "Dentist, moved", reminders: []int{30, 1440}, want: []string{"email 1440", "popup 30"}},
+		{title: "Dentist, sooner", reminders: []int{15, 1440}, want: []string{"email 1440", "popup 15"}},
+		{title: "Dentist, quietly", reminders: []int{}, want: []string{}},
+	} {
+		read, err := client.Get(ctx, "dentist@studio.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := *read
+		changed.Title, changed.Reminders = step.title, step.reminders
+		if _, err := client.Update(ctx, &changed, read.Revision, nil); err != nil {
+			t.Fatalf("%s: %v", step.title, err)
+		}
+		if calendars, own := testCalendarGoogleHeldAt(t, fake, "mailed000001").reminders(); calendars || !slices.Equal(own, step.want) {
+			t.Errorf("%s: the calendar's %v, its own %q", step.title, calendars, own)
+		}
+	}
+}
+
+// An event at an hour made a whole day's, and one made an hour's again: Google joins a patch's times to those standing,
+// so the form it no longer takes is cleared rather than left beside the new one, which Google refuses.
+func TestCalendarGoogleTimedAndAllDay(t *testing.T) {
+	fake, client, clock := newTestCalendarGoogle(t)
+	ctx := context.Background()
+	event := testCalendarGoogleEvent(t, clock, 0)
+	written, err := client.Add(ctx, event, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, time.December, 15, 0, 0, 0, 0, berlin)
+	for _, allDay := range []bool{true, false} {
+		read, err := client.Get(ctx, event.Uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := *read
+		changed.AllDay, changed.Start, changed.End, changed.Zone = allDay, day, day.AddDate(0, 0, 1), "Europe/Berlin"
+		want := map[string]string{"date": "2026-12-15"}
+		if !allDay {
+			changed.Start, changed.End = day.Add(9*time.Hour), day.Add(10*time.Hour)
+			want = map[string]string{"dateTime": "2026-12-15T09:00:00+01:00", "timeZone": "Europe/Berlin"}
+		}
+		if _, err := client.Update(ctx, &changed, read.Revision, nil); err != nil {
+			t.Fatalf("all day %v: %v", allDay, err)
+		}
+		if held := testCalendarGoogleHeldAt(t, fake, written.Ref); !maps.Equal(held.Start, want) {
+			t.Errorf("all day %v: starts at %v", allDay, held.Start)
+		}
+		if after, err := client.Get(ctx, event.Uid); err != nil || after.AllDay != allDay || !after.Start.Equal(changed.Start) {
+			t.Errorf("all day %v: read back %+v, %v", allDay, after, err)
+		}
+	}
+}
+
+// A change of an event with guests writes the list whole, so each keeps what Google holds of them: that their coming is
+// optional, what they said, and whom they bring; a guest added beside them has none of it.
+func TestCalendarGoogleGuestsKeepTheirMarks(t *testing.T) {
+	fake, client, _ := newTestCalendarGoogle(t)
+	ctx := context.Background()
+	if _, _, err := fake.PutGoogleEvent(testCalendarGoogleAccount, "work@calendar.example", []byte(`{"id":"dinner000001","summary":"Dinner",`+
+		`"start":{"dateTime":"2026-12-15T18:00:00Z"},"end":{"dateTime":"2026-12-15T20:00:00Z"},"iCalUID":"dinner@studio.example","attendees":[`+
+		`{"email":"bo@calendar.example","responseStatus":"accepted","comment":"No fish","additionalGuests":2},`+
+		`{"email":"cy@calendar.example","responseStatus":"needsAction","optional":true}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	read, err := client.Get(ctx, "dinner@studio.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := *read
+	changed.Location = "The harbour"
+	changed.Attendees = append(slices.Clone(read.Attendees), &sidecar.CalendarAttendee{Address: "di@calendar.example"})
+	if _, err := client.Update(ctx, &changed, read.Revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	guests := testCalendarGoogleHeldAt(t, fake, "dinner000001").Attendees
+	if len(guests) != 3 || guests[0].Comment != "No fish" || guests[0].AdditionalGuests != 2 || guests[0].ResponseStatus != "accepted" || guests[0].Optional ||
+		!guests[1].Optional || guests[1].Comment != "" || guests[2].Email != "di@calendar.example" || guests[2].Optional || guests[2].Comment != "" ||
+		guests[2].AdditionalGuests != 0 {
+		t.Fatalf("the guests after a change of the place: %+v", guests)
 	}
 }

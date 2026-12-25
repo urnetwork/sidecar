@@ -340,6 +340,7 @@ type ownProposalProgress struct {
 	remembersFrom time.Time
 }
 
+// Remembers what landed since the test's time.
 func (self *ownProposalProgress) RemembersStatementsSince(at time.Time) bool {
 	return !at.Before(self.remembersFrom)
 }

@@ -51,6 +51,48 @@ func (self *testUrSupportAuto) SupportAutoSelf() (sidecar.Id, error) {
 	return sidecar.Id{5}, nil
 }
 
+// The network's grant for its indexer enclave as an admin's device holds it, kept in memory.
+type testUrSupportIndexer struct {
+	stateLock sync.Mutex
+	settable  bool
+	grant     *sidecar.SupportAutoGrant
+}
+
+func (self *testUrSupportIndexer) SupportIndexerSelf() bool {
+	return false
+}
+
+func (self *testUrSupportIndexer) SupportIndexerGrant() (*sidecar.SupportAutoGrant, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.grant, nil
+}
+
+func (self *testUrSupportIndexer) SupportIndexerSettable() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.settable
+}
+
+func (self *testUrSupportIndexer) SupportIndexerDisclosure(ctx context.Context) error {
+	return nil
+}
+
+func (self *testUrSupportIndexer) SetSupportIndexerGrant(ctx context.Context, grant *sidecar.SupportAutoGrant) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.grant = grant
+	return nil
+}
+
+// Whether the grant stands, and whether this device may change it from now on.
+func (self *testUrSupportIndexer) let(settable bool) *sidecar.SupportAutoGrant {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.settable = settable
+	return self.grant
+}
+
 // The disclosure as its person acknowledged it.
 type testUrSupportDisclosure struct{}
 
@@ -69,7 +111,8 @@ func TestUrSupportAutoIsThePersonsConfirmedAct(t *testing.T) {
 	}
 	auto := &testUrSupportAuto{}
 	network := &testUrSupportNetwork{Egress: sidecar.SupportEgressOn, Agents: true}
-	client.SetSources(&sidecar.SupportSources{Network: network, Auto: auto, Disclosures: testUrSupportDisclosure{}})
+	indexer := &testUrSupportIndexer{}
+	client.SetSources(&sidecar.SupportSources{Network: network, Auto: auto, Indexer: indexer, Disclosures: testUrSupportDisclosure{}})
 	started := startTestUrDaemon(t, shortTestDirectory(t), nil)
 	if err := started.daemon.AddSidecar(running.Identity().NetworkId, running); err != nil {
 		t.Fatal(err)
@@ -116,6 +159,27 @@ func TestUrSupportAutoIsThePersonsConfirmedAct(t *testing.T) {
 	}
 	if code, out, _ := run("yes", "off", "--agent=release-bot"); code != urExitOk || strings.Contains(out, "release-bot") || len(auto.grants) != 1 {
 		t.Fatalf("off for the agent: exit %d: %s", code, out)
+	}
+	// the network's indexer enclave is an admin's to turn on, apart from the person's own
+	if code, out, _ := run("yes", "on", "--indexer"); code != urExitFailed || strings.Contains(out, "indexer") || indexer.let(true) != nil {
+		t.Fatalf("on for the indexer enclave by no admin: exit %d: %s", code, out)
+	}
+	if code, out, _ := run("yes"); code != urExitOk || !strings.Contains(out, "the network's indexer enclave: off\n") {
+		t.Fatalf("an admin sees the indexer enclave's as %d: %s", code, out)
+	}
+	if code, out, asked := run("yes", "on", "--indexer", "--days=7"); code != urExitOk || !strings.Contains(out, "the network's indexer enclave: on until ") || len(auto.grants) != 1 ||
+		!strings.Contains(asked, "the failures of your network's indexer enclave to URnetwork's support for 7 days?") {
+		t.Fatalf("on for the indexer enclave: exit %d: %s, %s%s", code, out, asked, stderr.String())
+	}
+	if grant := indexer.let(true); grant == nil || grant.ExpiresSeconds-grant.GrantedSeconds != 7*24*60*60 {
+		t.Fatalf("the network's grant for its indexer enclave: %+v", grant)
+	}
+	if code, _, asked := run("yes", "on", "--indexer", "--agent=release-bot"); code == urExitOk || asked != "" {
+		t.Fatalf("one agent and the indexer enclave at once: exit %d after %q", code, asked)
+	}
+	if code, out, asked := run("yes", "off", "--indexer"); code != urExitOk || indexer.let(false) != nil || len(auto.grants) != 1 ||
+		!strings.Contains(out, "automatic reports: on until ") || !strings.Contains(asked, "stop automatic reports of the failures of your network's indexer enclave") {
+		t.Fatalf("off for the indexer enclave: exit %d: %s, %s", code, out, asked)
 	}
 	network.Agents = false
 	if code, out, _ := run("yes"); code != urExitOk || !strings.Contains(out, "let no agent's go now\n") {
