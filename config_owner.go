@@ -12,17 +12,22 @@
 // role, by another Owner's signature, and the last one stays. Taking an Owner's devices out, or suspending them, takes k
 // of n as ever: it makes nobody an Owner, and a stolen device has to go without waiting for its owner.
 //
+// Nobody becomes an Owner, or gains a right by an own role, before a device they agreed to stands (memberStands): the
+// first device ever let in under a name counts as agreed to, so admins could otherwise let in one of their own after the
+// Owner had signed.
+//
 // A proposal that has its k signatures and lacks an Owner's stays open for one.
 //
-// The rule holds from the team_roles feature on. Before it a reader takes such a statement as it always did, since older
-// readers do; there this device signs none that would complete without an Owner, and api puts none into the log
-// (CheckOwnerSigned).
+// The rules hold from the team_roles feature on. Before it a reader takes such a statement as it always did, since older
+// readers do. There this device signs none that would complete without an Owner (checkOwnerSign), and api asks
+// CheckOwnerSigned before its log takes one.
 
 package sidecar
 
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -95,6 +100,45 @@ func (self *ConfigState) ownerSigns(signers []ConfigSigner, targets ConfigTarget
 	return false
 }
 
+// Whether a device of the member's own stands at timeMs: one they agreed to, and not read_only.
+func (self *ConfigState) memberStands(memberId Id, timeMs int64) bool {
+	for sidecarId, row := range self.sidecars {
+		if rowMemberId, untagged := configRowMember(row); !untagged || rowMemberId != memberId || !configRowSigner(row) {
+			continue
+		}
+		if _, standing := self.standingSidecar(sidecarId, timeMs); !standing {
+			continue
+		}
+		acl, err := self.aclOf([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}})
+		if err == nil && acl.ConsentedFor(sidecarId, memberId) {
+			return true
+		}
+	}
+	return false
+}
+
+// Those whom a statement of this body would make an Owner, or give a right by an own role, while no device of their own
+// stands: it is refused as long as there is one.
+func (self *ConfigState) deviceless(body proto.Message, timeMs int64) []Id {
+	memberIds := []Id{}
+	switch body := body.(type) {
+	case *protocol.AdminSet:
+		for _, memberBytes := range body.GetOwners() {
+			if memberId := configIdOrZero(memberBytes); self.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER {
+				memberIds = append(memberIds, memberId)
+			}
+		}
+	case *bridge.RoleRights:
+		row := self.roleRights[configIdOrZero(body.GetRoleId())]
+		for _, memberBytes := range body.GetMemberIds() {
+			if had := row.GetRights(); !row.Holds(memberBytes) || body.GetRights()&^had != 0 {
+				memberIds = append(memberIds, configIdOrZero(memberBytes))
+			}
+		}
+	}
+	return slices.DeleteFunc(memberIds, func(memberId Id) bool { return self.memberStands(memberId, timeMs) })
+}
+
 // Whether the statement takes an Owner's signature and has none, whatever feature is on.
 func (self *ConfigState) lacksOwner(statement *configStatement) bool {
 	if !self.takesOwner(statement.body) {
@@ -104,10 +148,16 @@ func (self *ConfigState) lacksOwner(statement *configStatement) bool {
 	return !self.ownerSigns(statement.signers, targets, statement.timeMs)
 }
 
-// The rule at state, from the feature on.
+// The rules at state, from the feature on.
 func configCheckOwnerSigned(state *ConfigState, statement *configStatement) error {
-	if state.recordedFeatureOn(AuthFeatureTeamRoles) && state.lacksOwner(statement) {
+	if !state.recordedFeatureOn(AuthFeatureTeamRoles) {
+		return nil
+	}
+	if state.lacksOwner(statement) {
 		return fmt.Errorf("%w: %s", ErrConfigNeedsOwner, statement.signedType)
+	}
+	if memberIds := state.deviceless(statement.body, statement.timeMs); len(memberIds) != 0 {
+		return fmt.Errorf("%w: %s gives %d people more who have no device of their own", ErrConfigRule, statement.signedType, len(memberIds))
 	}
 	return nil
 }
@@ -121,8 +171,8 @@ func (self *ConfigState) completesAt(proposed *configStatement, targets ConfigTa
 
 // The rule for a network without the feature, whose readers take the statement: ErrConfigNeedsOwner where signed, a
 // statement that would land on this state at timeMs, or the proposal it completes, takes an Owner's signature and has
-// none. api asks it of every statement before its log takes one, and every signer of itself. Any other statement
-// passes, and so does one that doesn't parse, which the log's own check refuses.
+// none. api asks it of every statement before its log takes one. Any other statement passes, and so does one that
+// doesn't parse, which the log's own check refuses.
 func (self *ConfigState) CheckOwnerSigned(signedBytes []byte, timeMs int64) error {
 	signed := &bridge.Signed{}
 	if proto.Unmarshal(signedBytes, signed) != nil {
@@ -130,29 +180,67 @@ func (self *ConfigState) CheckOwnerSigned(signedBytes []byte, timeMs int64) erro
 	}
 	signedType := bridge.SignedType(signed.GetType())
 	purpose, ok := ConfigStatementPurpose(signedType)
-	if !ok {
-		return nil
-	}
-	switch signedType {
-	case bridge.SignedType_SIGNED_ADMIN_SET, bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE,
-		bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN:
-	default:
-		return nil
-	}
-	body, err := ParseConfigStatement(purpose, signedType, signed.GetBody())
-	if err != nil {
+	if !ok || !configMayTakeOwner(signedType) {
 		return nil
 	}
 	signer, err := self.verifySigner(signed, purpose, signedType, timeMs)
 	if err != nil {
 		return nil
 	}
-	return self.checkOwnerSignedBy(&configStatement{signedType: signedType, purpose: purpose, body: body, n: self.n + 1, timeMs: timeMs}, signer)
+	return self.checkOwnerSignedBy(signedType, signed.GetBody(), signer, timeMs)
 }
 
-// CheckOwnerSigned of a statement that signer signs.
-func (self *ConfigState) checkOwnerSignedBy(statement *configStatement, signer ConfigSigner) error {
-	statement.signers = []ConfigSigner{signer}
+// Whether a statement of this body about memberIds, once sidecarId signed it, still lacks an Owner's signature.
+func (self *ConfigState) needsOwnerBeside(body proto.Message, sidecarId Id, memberIds []Id, timeMs int64) bool {
+	return self.takesOwner(body) && !self.ownerSigns([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, ConfigTargets{MemberIds: memberIds}, timeMs)
+}
+
+// Whether an Owner beside memberIds could still sign for one: by a device of their own that stands.
+func (self *ConfigState) ownerLeft(memberIds []Id, timeMs int64) bool {
+	for memberId, member := range self.members {
+		if member.GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER && !slices.Contains(memberIds, memberId) && self.memberStands(memberId, timeMs) {
+			return true
+		}
+	}
+	return false
+}
+
+// The types that takesOwner reads, and those that carry one.
+func configMayTakeOwner(signedType bridge.SignedType) bool {
+	switch signedType {
+	case bridge.SignedType_SIGNED_ADMIN_SET, bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE,
+		bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN:
+		return true
+	}
+	return false
+}
+
+// CheckOwnerSigned as this device asks it of itself, before any key is read. Nil where it holds no verified state: no
+// verifier takes a statement that was made without one.
+func (self *Sidecar) checkOwnerSign(signedType bridge.SignedType, body []byte) error {
+	if !configMayTakeOwner(signedType) {
+		return nil
+	}
+	state, err := self.memberRevokeState()
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return nil
+	}
+	return state.checkOwnerSignedBy(signedType, body, ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId},
+		max(state.timeMs, self.statementTime().UnixMilli()))
+}
+
+// CheckOwnerSigned of a statement of these bytes that signer signs.
+func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBytes []byte, signer ConfigSigner, timeMs int64) error {
+	purpose, ok := ConfigStatementPurpose(signedType)
+	if !ok {
+		return nil
+	}
+	message, err := ParseConfigStatement(purpose, signedType, bodyBytes)
+	if err != nil {
+		return nil
+	}
+	statement := &configStatement{signedType: signedType, purpose: purpose, body: message, signers: []ConfigSigner{signer}, n: self.n + 1, timeMs: timeMs}
 	effective := statement
 	switch body := statement.body.(type) {
 	case *protocol.AuthorityProposal:

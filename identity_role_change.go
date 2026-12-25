@@ -4,11 +4,15 @@
 // does is planned at the newest verified state, shown, and signed only while that is still what it does.
 //
 //	outside    between Member, Auditor and Billing admin: a MemberAdmit, one signature by another Owner's or Admin's
-//	           device
+//	           device, or k of them for a person who holds a right that changes the network (config_rights.go)
 //	admins     to, from or among Owner, Admin, Network admin and IT admin: an AdminSet, which names every admin again
 //	           with this one changed. It takes k of the Owners' and Admins' signatures, the changed person's never
 //	           counting. With k over 1 it waits as a proposal RoleChangeTimeout at most, and a later one replaces it
 //	           (identity_admin_set_sign.go)
+//	owner      making or removing an Owner, and giving or taking Billing admin, takes an Owner's signature too
+//	           (config_owner.go). By anybody else it goes as a proposal, however few signatures the network asks, and
+//	           waits for the Owner's
+//	address    a change that gives the person more is about the person whose address was shown (identity_team_address.go)
 //	threshold  a set asks as many signatures as the one before, but never as many as there are Owners and Admins
 //	refused    a role the person has, the last Owner's, an admin role for a person with no device of their own let in,
 //	           which nobody could let in afterwards by their invite, and Billing admin or Auditor for an admin, who
@@ -46,6 +50,8 @@ var (
 	ErrSidecarRoleNoDevice = errors.New("the person has no device of their own in the network yet")
 	// More signatures than the other Owners and Admins can give.
 	ErrSidecarRoleSigners = errors.New("too few other admins could sign the change")
+	// In a network without the team_roles feature nothing would wait for the Owner's signature, so nobody else begins it.
+	ErrSidecarRoleOwner = errors.New("an Owner has to make this change")
 	// No open proposal of that id that this device may sign.
 	ErrSidecarTeamProposalUnknown = errors.New("no such change waits for this device's signature")
 )
@@ -57,6 +63,11 @@ type SidecarRolePlan struct {
 	Roles []*TeamAccessRoleChange `json:"roles"`
 	// The signatures the change takes; over 1 it waits for the other admins.
 	Needed int `json:"needed"`
+	// An Owner has to sign, and this device's signature is no Owner's.
+	NeedsOwner bool `json:"needs_owner,omitempty"`
+	// The address that was shown for the person, where the change gives them more; NoAddress where they have none.
+	Address   string `json:"address,omitempty"`
+	NoAddress bool   `json:"no_address,omitempty"`
 	// How many an admin's change or removal takes before and after, where that differs.
 	NeededBefore int `json:"needed_before,omitempty"`
 	NeededAfter  int `json:"needed_after,omitempty"`
@@ -140,9 +151,45 @@ func configRoleChange(state *ConfigState, memberId Id, role bridge.MemberRole) (
 	return bridge.SignedType_SIGNED_ADMIN_SET, adminSet, nil
 }
 
-// Plans giving memberId role, to show before SignRoleChange signs it. Signs nothing. ErrSidecarApprovalAuthority where
-// this device's signature would not count, as on its own member's role; the file header's refusals otherwise.
-func (self *Sidecar) PlanRoleChange(memberId Id, role bridge.MemberRole) (*SidecarRolePlan, error) {
+// How many signatures a statement about memberIds takes, that this device proposes or signs alone, and whether it still
+// lacks an Owner's. ErrSidecarApprovalAuthority where this device's wouldn't count, ErrSidecarRoleSigners where too few
+// others are left, and ErrSidecarRoleOwner where a network without the feature would let it pass without an Owner.
+func (self *Sidecar) teamSignatures(state *ConfigState, body proto.Message, memberIds []Id) (needed int, needsOwner bool, err error) {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return 0, false, ErrSidecarActNoAuthority
+	}
+	timeMs := max(state.TimeMs(), self.statementTime().UnixMilli())
+	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}}
+	if len(state.countedAt(signers, ConfigTargets{MemberIds: memberIds}, timeMs)) == 0 {
+		return 0, false, ErrSidecarApprovalAuthority
+	}
+	needed, counted := state.Threshold()
+	for _, memberId := range memberIds {
+		if configAdminSignerRole(state.Member(memberId).GetRole()) {
+			counted -= 1
+		}
+	}
+	if needsOwner = state.needsOwnerBeside(body, identity.SidecarId, memberIds, timeMs); needsOwner {
+		if needed == 1 && !state.AuthFeatureOn(AuthFeatureTeamRoles) {
+			return 0, false, ErrSidecarRoleOwner
+		}
+		needed = max(needed, 2)
+	}
+	if counted < needed || needsOwner && !state.ownerLeft(memberIds, timeMs) {
+		return 0, needsOwner, ErrSidecarRoleSigners
+	}
+	return needed, needsOwner, nil
+}
+
+// Plans giving memberId role, to show before SignRoleChange signs it. address is the one that was shown for the person,
+// empty where the server's list has none. Signs nothing. ErrSidecarApprovalAuthority where this device's signature would
+// not count, as on its own member's role; ErrSidecarAddressDiffers; the file header's refusals otherwise.
+func (self *Sidecar) PlanRoleChange(memberId Id, role bridge.MemberRole, address string) (*SidecarRolePlan, error) {
+	return self.planRoleChange(memberId, role, map[Id]string{memberId: address})
+}
+
+func (self *Sidecar) planRoleChange(memberId Id, role bridge.MemberRole, addresses map[Id]string) (*SidecarRolePlan, error) {
 	state, err := self.memberRevokeState()
 	if err != nil {
 		return nil, err
@@ -162,34 +209,41 @@ func (self *Sidecar) PlanRoleChange(memberId Id, role bridge.MemberRole) (*Sidec
 		MemberId: memberId, Needed: 1, signedType: signedType, statement: body,
 		Roles: []*TeamAccessRoleChange{{MemberId: memberId, Before: teamAccessRoleName(state.Member(memberId).GetRole()), After: teamAccessRoleName(role)}},
 	}
+	nowMs := self.statementTime().UnixMilli()
+	if configRoleGivesMore(state.Member(memberId).GetRole(), role) {
+		checked, err := self.checkTeamAddresses([]Id{memberId}, addresses)
+		if err != nil {
+			return nil, err
+		}
+		plan.Address, plan.NoAddress = checked[memberId], checked[memberId] == ""
+	}
 	if signedType == bridge.SignedType_SIGNED_MEMBER_ADMIT {
-		if !self.memberAdmitSigning(authority, memberId, role).Counts {
+		signing := self.memberAdmitSigning(authority, memberId, role)
+		switch {
+		case signing.Counts && signing.SignaturesNeeded <= 1:
+		case signing.Counts || state.needsOwnerBeside(body, identity.SidecarId, []Id{memberId}, max(state.TimeMs(), nowMs)):
+			if plan.Needed, plan.NeedsOwner, err = self.teamSignatures(state, body, []Id{memberId}); err != nil {
+				return nil, err
+			}
+		default:
 			return nil, ErrSidecarApprovalAuthority
 		}
 		plan.Digest = teamAccessDigest(plan)
 		return plan, nil
 	}
 
-	nowMs := self.statementTime().UnixMilli()
 	adminSet := body.(*protocol.AdminSet)
 	roles, err := configAdminSetRoles(adminSet)
 	if err != nil {
 		return nil, err
 	}
-	needed, counted := state.Threshold()
-	switch signer := (ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: identity.SidecarId}); {
-	case configRoleInAdminSet(role) && !self.memberHasDevice(authority, memberId):
+	if configRoleInAdminSet(role) && (!self.memberHasDevice(authority, memberId) || len(state.deviceless(body, max(state.TimeMs(), nowMs))) != 0) {
 		return nil, ErrSidecarRoleNoDevice
-	case len(state.countedAt([]ConfigSigner{signer}, ConfigTargets{MemberIds: []Id{memberId}}, max(state.TimeMs(), nowMs))) == 0:
-		return nil, ErrSidecarApprovalAuthority
 	}
-	if configAdminSignerRole(state.Member(memberId).GetRole()) {
-		counted -= 1
+	if plan.Needed, plan.NeedsOwner, err = self.teamSignatures(state, body, []Id{memberId}); err != nil {
+		return nil, err
 	}
-	if counted < needed {
-		return nil, ErrSidecarRoleSigners
-	}
-	plan.Needed = needed
+	needed, _ := state.Threshold()
 	if after := configAdminSetThreshold(configAdminCount(roles), adminSet.GetThreshold()); after != needed {
 		plan.NeededBefore, plan.NeededAfter = needed, after
 	}
@@ -211,15 +265,21 @@ func (self *Sidecar) memberHasDevice(authority SidecarAuthority, memberId Id) bo
 	})
 }
 
-// Signs the change digest names, which PlanRoleChange answered and the person read: ErrSidecarApprovalChanged, with
-// nothing signed, where the newest state would make it another by the time of the first signature. ErrSidecarActPresence
-// where the log asks a presence check and check is nil.
-func (self *Sidecar) SignRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, digest string, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarRoleResult, error) {
+// Signs the change digest names, which PlanRoleChange answered for the same address and the person read:
+// ErrSidecarApprovalChanged, with nothing signed, where the newest state would make it another by the time of the first
+// signature. ErrSidecarActPresence where the log asks a presence check and check is nil.
+func (self *Sidecar) SignRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, address string, digest string, origin SidecarActOrigin,
+	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
+	return self.signRoleChange(ctx, memberId, role, map[Id]string{memberId: address}, digest, origin, check)
+}
+
+func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridge.MemberRole, addresses map[Id]string, digest string, origin SidecarActOrigin,
+	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
 	shown := func() (*SidecarRolePlan, error) {
-		plan, err := self.PlanRoleChange(memberId, role)
+		plan, err := self.planRoleChange(memberId, role, addresses)
 		if err == nil && plan.Digest != digest {
 			err = ErrSidecarApprovalChanged
 		}
@@ -271,7 +331,8 @@ func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check Side
 	return result, nil
 }
 
-// The changes of people that wait for signatures, as TeamAccess lists them: roles, admissions and removals.
+// The changes of people that wait for signatures, as TeamAccess lists them: roles, admissions, removals and the rights
+// of the network's own roles.
 func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error) {
 	access, err := self.TeamAccess()
 	if err != nil {
@@ -282,7 +343,7 @@ func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error
 			continue
 		}
 		switch proposal.Change {
-		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove:
+		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights:
 			return proposal, nil
 		}
 	}
@@ -291,9 +352,13 @@ func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error
 
 // Signs the waiting change of people proposalId names, whose digest TeamAccess answered and the person read. A device's
 // admission and its revocation have paths of their own (DecideApproval, CosignRevokeProposal), which show what those
-// need. ErrSidecarApprovalChanged where the change would do something else now; the reasons of
-// identity_admin_set_sign.go, and ErrSidecarTeamProposalUnknown where the signature would not count.
-func (self *Sidecar) CosignTeamProposal(ctx context.Context, proposalId string, digest string, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarRoleResult, error) {
+// need. addresses has the one that was shown for each person whom the change gives more, as PlanRoleChange takes one.
+// ErrSidecarApprovalChanged where the change would do something else now; the reasons of identity_admin_set_sign.go;
+// ErrSidecarRoleNoDevice where somebody it makes an Owner or gives a right has no device of their own;
+// ErrSidecarRoleOwner where it would pass without an Owner's signature; and ErrSidecarTeamProposalUnknown where the
+// signature would not count.
+func (self *Sidecar) CosignTeamProposal(ctx context.Context, proposalId string, addresses map[Id]string, digest string, origin SidecarActOrigin,
+	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
@@ -306,10 +371,17 @@ func (self *Sidecar) CosignTeamProposal(ctx context.Context, proposalId string, 
 			return nil, ErrSidecarRoleSuperseded
 		case proposal.Locking:
 			return nil, ErrSidecarRoleThreshold
+		case proposal.NoDevice:
+			return nil, ErrSidecarRoleNoDevice
+		case proposal.OwnerFirst:
+			return nil, ErrSidecarRoleOwner
 		case !proposal.MaySign:
 			return nil, ErrSidecarTeamProposalUnknown
 		case proposal.Digest != digest:
 			return nil, ErrSidecarApprovalChanged
+		}
+		if _, err := self.checkTeamAddresses(proposal.gaining(), addresses); err != nil {
+			return nil, err
 		}
 		return proposal, nil
 	}

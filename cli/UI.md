@@ -499,6 +499,8 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
 ## ur acl: rules and groups (§7.5, §8.4 to §8.8; owner decision 1286)
 
 ```text
+ur acl show [--network=<name>]          the rules in force, each with the id that names it, and who holds which role
+ur acl show --file [--network=<name>]   the policy file, byte for byte, to edit and save by `ur acl push`
 ur acl start [--network=<name>]         the rules a new team starts with, on a network that has none
 ur acl rule add --src=<who>... --dst=<what>... --allow=<act>... [--ports=<ports>]... [--via=<who>]...
                 [--expires=<time>] [--note=<text>] [--network=<name>]
@@ -526,7 +528,12 @@ ur acl group remove <group> [<email>...]
 - Nothing is saved while a test of the policy fails or the policy names somebody who left. `ur` offers to take such people
   out of the rules. A person whom the rules name for the first time is looked up in the team's member list, by a yes in the
   browser.
-- The daemon refuses every save and signature under an agent's shell, and no MCP tool reaches any of it.
+- `show --file` needs a computer that may save the rules. On a terminal it leaves out what a terminal would act on, so an
+  edited copy comes from `ur acl show --file > policy.hujson`.
+- The member list is of the network that the person signs in to in the browser. `ur` can't choose it, and says so where the
+  people it lists aren't in the network whose rules change.
+- The daemon refuses every save and signature under an agent's shell, and no MCP tool reaches any of it. Neither is an agent
+  told who reaches what.
 
 ## ur admin settings (§7.9)
 
@@ -652,6 +659,29 @@ ur admin members [list] [--after=<member_id>] [--device]
 - One command a page (QD-1162): the page's admin token covers no query, so `--after` rides in the command's signed body,
   and each page takes its own consent in the browser. `ur acl push` reads pages the same way while a member its policy
   names is on none read yet, at most `AclMemberPageCount` (8), and sends no email of the policy's in any of them.
+
+## ur admin members role and ur admin changes (§7.5, §7.9; owner decision 1286)
+
+```text
+ur admin members role <member> <role> [--network=<name>] [--device]
+                                        gives a person another role: owner, admin, network-admin, it-admin,
+                                        billing-admin, auditor or member
+ur admin changes [list] [--network=<name>]
+                                        the changes that wait for another admin: what they do, and who signed
+ur admin changes sign <change> [--network=<name>] [--device]
+                                        signs one
+```
+
+- `<member>` is an address or a member_id. The people of a change, and whoever signed it, are named by the server's member
+  list, by a yes in the browser, with their member_id beside it. The access rules have a table of addresses too, which
+  whoever edits them can write: a name from there is marked "by the access rules", and none stands in a question that the
+  list was read for. The core refuses to give somebody more where the two differ.
+- Taking a role away from a member_id needs no list.
+- Making or removing an Owner, and giving or taking Billing admin, needs an Owner's signature among the others.
+- `ur` shows what changes, the person's devices and how many admins must sign, and asks on /dev/tty. The daemon asks for the
+  person's unlock where the network's log does, and signs only what was shown.
+- A change that takes more than one admin waits 3 days at the most. A later change of the admins takes its place.
+- A change that this `ur` can't put in words isn't signed. One of a device is signed by `ur approve`.
 
 ## ur admin team (§20.4)
 
