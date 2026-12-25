@@ -23,8 +23,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The listing holds what BridgeStatus holds, value for value, and each ledger rule by its opaque id; a rule waiting
-// on a key counts as a seal wait.
+// The listing holds what BridgeStatus holds, value for value, and each ledger rule by its opaque id, an exit as
+// 0.0.0.0/0 and a remapped route with the prefix that reaches it, read into the block in force; a rule waiting on a key
+// counts as a seal wait.
 func TestUrBridgeListingMatchesBridgeStatus(t *testing.T) {
 	networkId := sidecar.NewId()
 	sidecarId := sidecar.NewId()
@@ -60,6 +61,19 @@ func TestUrBridgeListingMatchesBridgeStatus(t *testing.T) {
 		{RuleId: []byte{0xcc, 0x03}, SignedType: bridge.SignedType_SIGNED_BRIDGE_MAP, Owner: sidecarId, Pending: true},
 		{RuleId: []byte{0xdd, 0x04}, SignedType: bridge.SignedType_SIGNED_BRIDGE_ROUTE, Owner: other, Void: true},
 		{RuleId: []byte{0xee, 0x05}, SignedType: bridge.SignedType_SIGNED_BRIDGE_ROUTE, Owner: other, Pending: true, Withdrawn: &sidecar.BridgeLedgerWithdrawal{}},
+		{
+			RuleId: []byte{0xff, 0x06}, SignedType: bridge.SignedType_SIGNED_BRIDGE_ROUTE, Owner: other,
+			Route: &bridge.BridgeRouteBody{Kind: bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_EXIT},
+		},
+		{
+			// remapped under the block before this one
+			RuleId: []byte{0xab, 0x07}, SignedType: bridge.SignedType_SIGNED_BRIDGE_ROUTE, Owner: sidecarId,
+			Route: &bridge.BridgeRouteBody{
+				Kind:          bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_SUBNET,
+				Prefixes:      []*bridge.BridgeIpv4Prefix{{Address: 192<<24 | 168<<16 | 7<<8, Length: 24}},
+				ExposedPrefix: &bridge.BridgeIpv4Prefix{Address: 100<<24 | 70<<16 | 129<<8, Length: 24},
+			},
+		},
 	}
 	want := &sidecar.DaemonBridgeList{
 		NetworkId:     networkId,
@@ -74,6 +88,8 @@ func TestUrBridgeListingMatchesBridgeStatus(t *testing.T) {
 			{RuleId: "cc03", Kind: "map", Owner: sidecarId, Own: true, State: "pending"},
 			{RuleId: "dd04", Kind: "route", Owner: other, State: "void"},
 			{RuleId: "ee05", Kind: "route", Owner: other, State: "withdrawn"},
+			{RuleId: "ff06", Kind: "route", Owner: other, State: "active", Prefixes: []string{"0.0.0.0/0"}},
+			{RuleId: "ab07", Kind: "route", Owner: sidecarId, Own: true, State: "active", Prefixes: []string{"192.168.7.0/24"}, Exposed: "100.80.129.0/24"},
 		},
 		PinnedCount:        7,
 		UnpinnedCount:      4,

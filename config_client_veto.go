@@ -375,7 +375,7 @@ func (self *ConfigClient) alarmApplied(state *ConfigState, proposalId []byte) {
 	if self.args.RecoveryAlarm == nil {
 		return
 	}
-	if window, ok := state.RecoveryWindow(proposalId); ok && window.Closed == ConfigProposalActivated {
+	if window, ok := state.recoveryWindowOf(state.retainedProposal(proposalId)); ok && window.Closed == ConfigProposalActivated {
 		self.args.RecoveryAlarm(&ConfigRecoveryAlarm{
 			ProposalId: bytes.Clone(proposalId), MemberId: window.MemberId, SidecarId: window.SidecarId, Position: window.ClosedAt, state: state,
 		})
@@ -403,21 +403,25 @@ func (self *ConfigClient) settleVetoes(state *ConfigState) {
 	if self.saveDue {
 		return
 	}
-	applied := []*configHeldVeto{}
+	alarms := []*ConfigRecoveryAlarm{}
 	dropped := self.vetoes.held.drop(func(veto *configHeldVeto) bool {
 		if !veto.settled(state) {
 			return false
 		}
-		if veto.appliedAgainst(state) {
-			applied = append(applied, veto)
+		if at, applied := veto.appliedAgainst(state); applied {
+			alarms = append(alarms, &ConfigRecoveryAlarm{
+				ProposalId: bytes.Clone(veto.proposalId[:]), MemberId: veto.memberId, SidecarId: veto.sidecarId, Position: at, state: state,
+			})
 		}
 		return true
 	})
 	if len(dropped) == 0 {
 		return
 	}
-	for _, veto := range applied {
-		self.alarmApplied(state, veto.proposalId[:])
+	if self.args.RecoveryAlarm != nil {
+		for _, alarm := range alarms {
+			self.args.RecoveryAlarm(alarm)
+		}
 	}
 	self.saveVetoes()
 }
@@ -540,6 +544,13 @@ func (self *ConfigClient) refusedState() *ConfigState {
 		return nil
 	}
 	return view.state
+}
+
+// See headCheckReadPastSource: the log past the activation this device refuses, as far as it read it. Safe for concurrent
+// use.
+func (self *ConfigClient) ReadPast(pin *bridge.AuthPin) bool {
+	state := self.refusedState()
+	return state != nil && state.OnChain(pin)
 }
 
 // The recovery this device refuses and stands before, for a person's status, or once that is reversed another that still

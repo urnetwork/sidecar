@@ -1538,6 +1538,16 @@ func (self *GkmApi) DropKeys(ctx context.Context, repoId Id, since uint64) (*pro
 	return self.dropKeys(ctx, scopes, "/gkm/repos/"+gkmUrlId(repoId)+"/drop-key?since="+strconv.FormatUint(since, 10), true)
 }
 
+// The first page of a repo's GenRotates after since, where DropKeys answers the newest.
+func (self *GkmApi) DropKeysFrom(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleDeposit)
+	if err != nil {
+		return nil, err
+	}
+	path := "/gkm/repos/" + gkmUrlId(repoId) + "/drop-key?since=" + strconv.FormatUint(since, 10) + gkmDropKeyFirstQuery
+	return self.dropKeys(ctx, scopes, path, true)
+}
+
 // One page of a repo's drop keys at path.
 func (self *GkmApi) dropKeys(ctx context.Context, scopes gkmCallScopes, path string, retry bool) (*protocol.GkmGenerationsReply, error) {
 	reply := &protocol.GkmGenerationsReply{}

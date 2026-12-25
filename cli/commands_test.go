@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -55,6 +56,21 @@ func shortTestDirectory(t *testing.T) string {
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	if socketPath := filepath.Join(directory, "s"); 103 < len(socketPath) {
 		t.Fatalf("test socket path exceeds 103 bytes: %q", socketPath)
+	}
+	return directory
+}
+
+// A private directory for a command that syncs each file it writes, as one harness install does some thirty times.
+// On macOS a sync waits for the whole drive's cache, which takes seconds where the test's temp directory is on a busy
+// external drive. This one is on the system's own drive, under its physical name, as an install compares paths.
+func syncedTestDirectory(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return t.TempDir()
+	}
+	directory, err := filepath.EvalSymlinks(shortTestDirectory(t))
+	if err != nil {
+		t.Fatal(err)
 	}
 	return directory
 }
@@ -153,6 +169,32 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }
 	cli.hostProber = newRefusingTestHostProber()
 	return cli, stdout, stderr
+}
+
+// What ur prints at a terminal takes no control character from a name or a reason it quotes, on stdout and in the error a
+// command ends with; a pipe gets the text as it is, for the program that reads it.
+func TestUrPrintsNoControlAQuotedTextHolds(t *testing.T) {
+	const name = "ana@a.example\x1b[2K\u202e\tb\u009b\x07"
+	for _, c := range []struct {
+		terminal bool
+		want     string
+	}{
+		{terminal: true, want: "person ana@a.example[2K\tb\n"},
+		{terminal: false, want: "person " + name + "\n"},
+	} {
+		cli, stdout, stderr := newTestUrCli("none")
+		cli.stdoutIsTerminal = func() bool { return c.terminal }
+		cli.printf("person %s\n", name)
+		if stdout.String() != c.want {
+			t.Errorf("terminal %t: printed %q, not %q", c.terminal, stdout.String(), c.want)
+		}
+		if code := cli.commandExit("admin", errors.New("the store says: "+name)); code != urExitFailed {
+			t.Errorf("exit %d", code)
+		}
+		if want := "ur admin: the store says: ana@a.example[2K\tb\n"; stderr.String() != want {
+			t.Errorf("the error reads %q, not %q", stderr.String(), want)
+		}
+	}
 }
 
 // An mcp mode that answers each line with "echo: " and the line.

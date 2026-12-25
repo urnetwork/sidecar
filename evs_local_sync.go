@@ -386,14 +386,14 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 		return nil, err
 	}
 	if head.Version == 0 {
-		return ref, nil
+		return self.replayGone(ctx, ref)
 	}
 	if protocol.EvsRefMode(head.Head.GetRefMode()) != protocol.EvsRefMode_EVS_REF_GIT {
 		// a file-mode ref has no git ref: recorded so it is not asked again
 		ref.Mode = protocol.EvsRefMode_EVS_REF_FILE
 		return ref, self.writeRef(ctx, ref)
 	}
-	if ref, err = self.restartPastImport(ctx, ref); err != nil {
+	if ref, err = self.restartPastImport(ctx, ref, false); err != nil {
 		return nil, err
 	}
 	if head.Version < ref.Version {

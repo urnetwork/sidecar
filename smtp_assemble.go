@@ -59,8 +59,6 @@ const (
 	SmtpFeedbackIdLength = 40
 	// A Message-ID's random part: the lowercase unpadded base32 of 16 random octets, as a selector.
 	smtpMessageIdRandomByteCount = 16
-	// SPEC.md 4.2: a local part's most octets.
-	smtpLocalMaxByteCount = 64
 	// RFC 2047 §2: an encoded word's most characters.
 	smtpEncodedWordMaxLength = 75
 	// RFC 2045 §6.7 and §6.8: an encoded body line's most characters.
@@ -206,45 +204,6 @@ func NewSmtpMessageId(domain string) (string, error) {
 		return "", err
 	}
 	return smtpDkimBase32.EncodeToString(random) + "@" + domain, nil
-}
-
-// Whether an octet is in SPEC.md 4.2's local set: RFC 5321's atext and dot, less % and !.
-func smtpLocalOctet(octet byte) bool {
-	switch {
-	case 'a' <= octet && octet <= 'z', 'A' <= octet && octet <= 'Z', '0' <= octet && octet <= '9':
-		return true
-	}
-	return strings.IndexByte("#$&'*+-/=?^_`{|}~.", octet) != -1
-}
-
-// Whether a local part is one MAIL, RCPT or From can carry (SPEC.md 4.2): 1 to 64 octets of the local
-// set, with no leading, trailing or doubled dot, which the sidecar keeps to though the relation does
-// not.
-func smtpLocalPartForm(local string) bool {
-	if local == "" || smtpLocalMaxByteCount < len(local) || local[0] == '.' || local[len(local)-1] == '.' || strings.Contains(local, "..") {
-		return false
-	}
-	for i := range len(local) {
-		if !smtpLocalOctet(local[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-// An envelope address split as SPEC.md 4.2 takes it: its local part, and its domain in lowercase. Not
-// ok for a quoted local part, a source route, a non-ASCII address, or anything else no MAIL or RCPT
-// template can express; such a recipient gets a DSN instead of a place in the transaction.
-func SplitSmtpEnvelopeAddress(address string) (local string, domain string, ok bool) {
-	at := strings.LastIndexByte(address, '@')
-	if at < 0 {
-		return "", "", false
-	}
-	local, domain = address[:at], strings.ToLower(address[at+1:])
-	if !smtpLocalPartForm(local) || !smtpDomainForm(domain) {
-		return "", "", false
-	}
-	return local, domain, true
 }
 
 // Whether a phrase word may stand as written in Z5.4's From: RFC 5322's atext within the local set,

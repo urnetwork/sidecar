@@ -154,7 +154,8 @@ func (self *tlsNegativeCache) key(name string, port int, alpnIds []string) tlsNe
 	return tlsNegativeKey{name: name, port: port, alpnHash: self.alpnHash(alpnIds)}
 }
 
-// The reason a key is refused, or false when the cache holds nothing live for it.
+// The reason a key is refused, or false when the cache holds nothing live for it, or a no_listener of a name that a
+// listener has answered on since.
 func (self *tlsNegativeCache) Lookup(name string, port int, alpnIds []string) (TlsNegativeReason, bool) {
 	key := self.key(name, port, alpnIds)
 	now := self.clock.Now()
@@ -166,6 +167,10 @@ func (self *tlsNegativeCache) Lookup(name string, port int, alpnIds []string) (T
 	}
 	if !now.Before(entry.expireTime) {
 		delete(self.entries, key)
+		return "", false
+	}
+	if entry.reason == TlsNegativeNoListener && self.answeredLatelyWithLock(name, port, now) {
+		// a visitor with other ALPN ids found the app back first
 		return "", false
 	}
 	return entry.reason, true

@@ -231,3 +231,23 @@ func TestTemplateQuestionNamesItsFileAsItStands(t *testing.T) {
 		}
 	}
 }
+
+// A stash's message that needs no cut is the person's words as its title is, and is kept without their values. What names
+// the stash is its commit.
+func TestThreadKeepsAStashsMessageRedacted(t *testing.T) {
+	_, _, spool := newTestSpool(t, testSpoolSettings())
+	spoolTestTexts(t, spool, "threads")
+	store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, DefaultThreadSettings(), RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "ur_sk_" + strings.Repeat("ab", 16)
+	stash := &Thread{Kind: ThreadKindWork, What: ThreadWhatStash, Title: "stash: On main: try " + secret,
+		Where: ThreadWhere{Repository: "/fixture", Oid: &EvsGitOid{1}, Message: "On main: try " + secret}}
+	store.redactWords(stash)
+	for _, words := range []string{stash.Title, stash.Where.Message} {
+		if strings.Contains(words, secret) || !strings.Contains(words, "On main: try [REDACTED:") {
+			t.Errorf("a stash reads %q", words)
+		}
+	}
+}

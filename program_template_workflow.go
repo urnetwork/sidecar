@@ -246,11 +246,11 @@ func templateOwnStep(preview *ProgramTemplatePreview) string {
 // The JavaScript packages the lockfile in the folder names, frozen and without
 // their install scripts, for the package manager that wrote it.
 const templatePackagesScript = `  if [ ! -e node_modules ]; then
-    if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then npm ci --ignore-scripts --no-audit --no-fund
-    elif [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile --ignore-scripts
-    elif [ -f yarn.lock ] && [ -f .yarnrc.yml ]; then yarn install --immutable --mode=skip-build
-    elif [ -f yarn.lock ]; then yarn install --frozen-lockfile --ignore-scripts
-    elif [ -f bun.lock ]; then bun install --frozen-lockfile --ignore-scripts
+    if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then ur_has npm "its npm lockfile" && npm ci --ignore-scripts --no-audit --no-fund
+    elif [ -f pnpm-lock.yaml ]; then ur_has pnpm pnpm-lock.yaml && pnpm install --frozen-lockfile --ignore-scripts
+    elif [ -f yarn.lock ] && [ -f .yarnrc.yml ]; then ur_has yarn yarn.lock && yarn install --immutable --mode=skip-build
+    elif [ -f yarn.lock ]; then ur_has yarn yarn.lock && yarn install --frozen-lockfile --ignore-scripts
+    elif [ -f bun.lock ]; then ur_has bun bun.lock && bun install --frozen-lockfile --ignore-scripts
     fi || return 1
   fi
   PATH="$PWD/node_modules/.bin:$PATH"
@@ -259,19 +259,26 @@ const templatePackagesScript = `  if [ ! -e node_modules ]; then
 // The function that gives the checks their tools, those the lockfiles of the
 // folder it runs in name, and puts them first on the PATH. A checkout brings
 // none, and the gate calls it in the base's copy too, whose lockfiles may name
-// others. uv alone may fetch, and here only: the job keeps it offline.
+// others. uv alone may fetch, and here only: the job keeps it offline. A tool
+// that reads a lockfile and isn't on the runner is named with what to add,
+// since the job installs none that the repository doesn't pin.
 func templateToolsScript(preview *ProgramTemplatePreview) string {
 	uses := func(language string) bool {
 		return slices.ContainsFunc(preview.Checks, func(check ProgramTemplateCheck) bool { return check.Language == language })
 	}
-	text := `ur_tools() {
-  if [ -f mise.lock ]; then { mise install --locked && PATH="$(mise bin-paths | tr '\n' ':')$PATH"; } || return 1; fi
+	text := `ur_has() {
+  if command -v "$1" > /dev/null; then return 0; fi
+  echo "::error title=` + preview.requiredCheck() + `::This runner has no $1, which $2 needs. Add a step that installs $1, pinned by commit, before this one."
+  return 1
+}
+ur_tools() {
+  if [ -f mise.lock ]; then { ur_has mise mise.lock && mise install --locked && PATH="$(mise bin-paths | tr '\n' ':')$PATH"; } || return 1; fi
 `
 	if uses("TypeScript and JavaScript") {
 		text += templatePackagesScript
 	}
 	if uses("Python") {
-		text += "  if [ -f uv.lock ]; then env -u UV_OFFLINE uv sync --locked || return 1; fi\n"
+		text += "  if [ -f uv.lock ]; then { ur_has uv uv.lock && env -u UV_OFFLINE uv sync --locked; } || return 1; fi\n"
 	}
 	return text + "}\nur_tools\n"
 }

@@ -241,7 +241,7 @@ func (self *InferChargeWatch) ReportReceipt(ctx context.Context, report *InferDi
 func (self *InferChargeWatch) keep(mismatch *InferChargeMismatch) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.keepLocked(mismatch)
+	self.keepWithLock(mismatch)
 }
 
 // Keeps a web search's mismatch unless its request's stands: the one that stands, and whether it is mismatch.
@@ -253,12 +253,12 @@ func (self *InferChargeWatch) keepSearch(mismatch *InferChargeMismatch) (*InferC
 			return kept, false
 		}
 	}
-	self.keepLocked(mismatch)
+	self.keepWithLock(mismatch)
 	return mismatch, true
 }
 
 // See keep; stateLock held.
-func (self *InferChargeWatch) keepLocked(mismatch *InferChargeMismatch) {
+func (self *InferChargeWatch) keepWithLock(mismatch *InferChargeMismatch) {
 	self.mismatches = append(self.mismatches, mismatch)
 	if keepCount := max(self.settings.ChargeMismatchKeepMaxCount, 1); keepCount < len(self.mismatches) {
 		self.mismatches = slices.Clone(self.mismatches[len(self.mismatches)-keepCount:])

@@ -11,7 +11,7 @@
 //	            `ur hook` among them, stays under that harness's taint: plan-MCP-taint-new-session's union, at every
 //	            depth
 //	event       a hook event binds to its run by (harness, session_id); a run whose file is gone is written anew,
-//	            tainted, run_file_missing (RECORD.md's binding row); a resume in another process moves the run there
+//	            tainted, with every mark, run_file_missing (RECORD.md's binding row); a resume in another process moves the run there
 //	new run     a session never seen opens one: a SessionStart reporting a fresh start untainted; one reporting a
 //	            resume, or any first event of a harness that reports starts, tainted, since this daemon holds none of
 //	            its history; any event of a caller with no live harness ancestor, a fresh start among them, tainted,
@@ -361,20 +361,17 @@ func (self *RunBinder) bindEvent(ctx context.Context, runs *sidecar.RunStore, in
 	return run.RunId, nil
 }
 
-// A known session's event: its run's file written anew, tainted, when it is gone, and the run moved to the harness
+// A known session's event: its run's file written anew, tainted and with every mark, when it is gone, and the run moved to the harness
 // process now running it, as a resume in another process does.
 func (self *RunBinder) rejoin(ctx context.Context, runs *sidecar.RunStore, index *runIndex, runId sidecar.Id,
 	process sidecar.ProcessIdentity, harnessProcess sidecar.ProcessIdentity, key runSessionKey, event *HookEvent) error {
-	_, err := runs.Get(runId)
+	file, err := runs.Get(runId)
 	if errors.Is(err, sidecar.ErrSidecarStoreAbsent) {
-		err = runs.Create(ctx, &sidecar.RunFile{
+		err = runs.CreateLost(ctx, &sidecar.RunFile{
 			RunId:              runId,
 			Harness:            event.Harness,
 			SessionIds:         []string{event.SessionId},
 			Worktree:           event.Cwd,
-			Tainted:            true,
-			TaintReasons:       []sidecar.RunTaintReason{sidecar.RunTaintFileMissing},
-			Gaps:               []string{"run_file_missing"},
 			ProcessId:          harnessProcess.Pid,
 			ProcessStartMillis: harnessProcess.StartMillis,
 		})
@@ -387,6 +384,12 @@ func (self *RunBinder) rejoin(ctx context.Context, runs *sidecar.RunStore, index
 	if err != nil {
 		// a file that does not read: the run reads tainted, and the members catch up to it
 		return runs.Taint(ctx, runId, sidecar.RunTaintFileMissing)
+	}
+	if !slices.Contains(file.SessionIds, event.SessionId) {
+		// a taint wrote the lost file anew before any event of the session could
+		if err := runs.Rejoin(ctx, runId, event.Harness, event.SessionId, event.Cwd); err != nil {
+			return err
+		}
 	}
 	if !harnessProcess.Known() || process == harnessProcess {
 		return nil
@@ -452,12 +455,17 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 				return err
 			}
 		}
-		func() {
+		harnessVersion := func() string {
 			session.stateLock.Lock()
 			defer session.stateLock.Unlock()
 			binding.bound = true
+			return session.harnessVersion
 		}()
 		bound = true
+		if harnessVersion != "" {
+			// for an agent's report of a failure alone, which without it names the harness and no version
+			runs.SetHarnessVersion(ctx, processRuns[len(processRuns)-1], harnessVersion)
+		}
 	}
 	if !bound {
 		// the placeholder reads tainted by itself, and its unknown id is no taint for the runs above it to take; an

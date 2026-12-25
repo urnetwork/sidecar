@@ -480,14 +480,12 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 	if code != protocol.StreamRejectCode_SR_UNSPECIFIED {
 		return &StreamRejectError{Code: code}
 	}
-	if self.namespace == SocketNamespaceTls || self.namespace == SocketNamespaceSmtp {
-		// A policy update can finish its live-stream scan between the ticket check and
-		// tracking this stream. Check again once the stream is visible to every later scan.
-		_, current, _ := self.component.current()
-		if !self.admission.allows(current, request, generation.identity.SidecarId, nil) {
-			tracked.end()
-			return &StreamRejectError{Code: protocol.StreamRejectCode_SR_DENIED}
-		}
+	// A policy update can finish its live-stream scan between the ticket check and tracking this stream. Check again,
+	// as that scan does, once the stream is visible to every later one.
+	_, current, _ := self.component.current()
+	if !self.admission.allows(current, request, generation.identity.SidecarId, self.streamNameTokens(verdict.ticket)) {
+		tracked.end()
+		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_DENIED}
 	}
 	self.reportInflight()
 	if !tracked.grantEndTime.IsZero() {
@@ -503,11 +501,39 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 	conn.signedTicket = append([]byte(nil), request.ticketBytes...)
 	select {
 	case self.accepted <- conn:
-		return nil
 	default:
 		// in flight bounds the queue, so this is a close racing the accept
 		tracked.end()
 		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_BUSY}
+	}
+	closing = func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.closing
+	}()
+	if closing && self.resetAccepted(conn) {
+		// a close emptied the queue before this conn joined it, so nobody would ever take it: another listener may
+		tracked.end()
+		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_RETRY}
+	}
+	return nil
+}
+
+// Resets every conn that waits to be taken, as a socket's backlog is at its close, but conn, which it takes out and
+// leaves to its caller, whose answer still goes to the dialer. Whether conn was there; nil resets them all.
+func (self *SocketListener) resetAccepted(conn *SocketConn) bool {
+	found := false
+	for {
+		select {
+		case waiting := <-self.accepted:
+			if waiting == conn {
+				found = true
+				continue
+			}
+			waiting.stream.Reset(protocol.StreamResetCode_RST_CANCELLED)
+		default:
+			return found
+		}
 	}
 }
 
@@ -595,8 +621,11 @@ func (self *SocketListener) checkClock() {
 
 // Reads the wall clock again after a sleep or a clock step (SidecarClockComponent; core_clock_check.go): each live
 // listener arms the wait for each of its streams' grant ends again from now, and resets with RST_REVOKED each whose end
-// has passed (socket_listen.go's comment). Safe from any goroutine; it takes only the listeners' locks and arms timers.
+// has passed (socket_listen.go's comment). The registrar looks again at what is due as well: its heartbeat's wait stood
+// still through a sleep that outlasted the leases, so the set goes now rather than when the rest of that wait has run.
+// Safe from any goroutine; it takes only the listeners' locks and arms timers.
 func (self *SocketComponent) CheckClock() {
+	self.registrar.wake()
 	listeners := func() []*SocketListener {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -724,10 +753,7 @@ func (self *SocketListener) recheck(policy SocketPolicy) {
 // The service ended the entry it had taken (§9.5's revoked): it closes with its streams. Called on the registrar's
 // goroutine, which must not wait, so the work runs on its own.
 func (self *SocketListener) ended(status SocketRegistrationStatus) {
-	go func() {
-		self.resetStreams(protocol.StreamResetCode_RST_REVOKED)
-		self.Close()
-	}()
+	go self.closeWith(protocol.StreamResetCode_RST_REVOKED)
 }
 
 // A SOCKET_HINT_DRAIN named this listen: the same drain Drain runs, on its own goroutine.
@@ -803,16 +829,16 @@ func (self *SocketListener) Close() error {
 	}
 	self.component.removeListener(self)
 	close(self.closed)
-	// what was admitted and never taken is reset, as a socket's backlog is
-	for drained := false; !drained; {
-		select {
-		case conn := <-self.accepted:
-			conn.stream.Reset(protocol.StreamResetCode_RST_CANCELLED)
-		default:
-			drained = true
-		}
-	}
+	self.resetAccepted(nil)
 	return nil
+}
+
+// Close with every stream reset with code. The second reset ends a stream that was admitted while the first ran: no
+// stream joins the count once the listener is closing.
+func (self *SocketListener) closeWith(code protocol.StreamResetCode) {
+	self.resetStreams(code)
+	self.Close()
+	self.resetStreams(code)
 }
 
 // §9.9's Drain: see the file header. nil once in flight reached zero or the drain's time ran out, ctx's error when it
@@ -851,8 +877,7 @@ func (self *SocketListener) Drain(ctx context.Context) error {
 			break
 		}
 	}
-	self.resetStreams(protocol.StreamResetCode_RST_DRAINING)
-	self.Close()
+	self.closeWith(protocol.StreamResetCode_RST_DRAINING)
 	return drainErr
 }
 
@@ -1446,11 +1471,14 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	args.Ended = listener.ended
 	args.DrainHinted = listener.drainHinted
 
-	// the target first, so a ticket that races the first verdict finds it
+	// The target first, so a ticket that races the first verdict finds it, and on the generation that stands as the
+	// listener joins the set: Authorize may have waited for a person past the one this listen began on, and Attach
+	// brings a later one only to the listeners it finds in the set.
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.listeners[listener] = true
+		generation = self.generation
 	}()
 	if generation != nil {
 		listener.attach(generation)

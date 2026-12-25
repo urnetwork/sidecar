@@ -270,7 +270,7 @@ func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
 // anything else, evs out of reach above all, as what may pass.
 func evsGitReadRefusal(err error) string {
 	switch {
-	case errors.Is(err, ErrEvsHeadForked):
+	case EvsForkFound(err):
 		// the device has alarmed
 		return "evs shows another history of the repo than the one this device read, so nothing of it is taken"
 	case storeDiskFull(err):
