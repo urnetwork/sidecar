@@ -191,7 +191,11 @@ func (self *storageComponent) Name() string {
 func (self *storageComponent) Attach(env *SidecarEnv) error {
 	self.stateLock.Lock()
 	self.api = env.SidecarApi
+	service := self.service
 	self.stateLock.Unlock()
+	if service != nil {
+		service.wakeHosted()
+	}
 	go self.sidecar.runStorageLimits(env.Ctx, env.SidecarApi, self.limitsAnswered)
 	return nil
 }
@@ -470,6 +474,15 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		},
 		NetworkStore: func(state *ConfigState) bool {
 			return network
+		},
+		HostedLog: func(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error) {
+			self.stateLock.Lock()
+			api := self.api
+			self.stateLock.Unlock()
+			if api == nil {
+				return ConfigHostedLog{}, ErrConfigHostedNotConnected
+			}
+			return api.HostedConfigLog(ctx, genesisSha256)
 		},
 		ClientsGone: self.sidecar.sidecarClientsGone,
 		Log:         self.sidecar.log,

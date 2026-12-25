@@ -21,8 +21,9 @@
 //	resign  a new signer -> the host re-signs each live window client of that share's links, whose next contracts
 //	        carry it (BridgeComponent.ResignShares)
 //	bound   a holder device revoked, or a holder member no longer an admin, can still certify until the sharing
-//	        network revokes the share: every compile of the accepting network names it in bridge_alarm
-//	        share_holder_removed (BridgeShareHolderRemoved, bridge_compile.go), once a share and id
+//	        network revokes the share, though with the team_roles feature on a base takes the file only from one who may
+//	        change the access policy (config_base_changes.go): every compile of the accepting network names it in
+//	        bridge_alarm share_holder_removed (BridgeShareHolderRemoved, bridge_compile.go), once a share and id
 //
 // The write gate is the fence against a stale holder: a holder that read generation 7, certified it and writes after
 // the network rotated to 8 for a removal cannot land the file in a head sealed at 7, so the removed sidecar, which

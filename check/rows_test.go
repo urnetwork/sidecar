@@ -161,6 +161,11 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestLayeringFailsOnGoappImportingTheRoot"},
 	},
 	{
+		row: "layering", item: "protocol/wire beyond std, or ur beyond std and protocol/wire (DESIGN-COMPUTE §58.5)",
+		rule:         (*repository).goAppWireImportFindings,
+		plantedTests: []string{"TestLayeringFailsOnWhatEveryGoAppWouldCarry"},
+	},
+	{
 		row: "layering", item: "a network extension's or a Worker's leg linking what builds Go apps (DESIGN-COMPUTE §58.3; D-WASM-8)",
 		rule:         (*repository).goAppLegFindings,
 		plantedTests: []string{"TestLayeringFailsOnTheExtensionLinkingGoapp", "TestLayeringFailsOnThePageWorkerLinkingGoapp"},

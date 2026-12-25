@@ -107,6 +107,9 @@ func enclaveKeeperTarget(file *EnclaveSettingsFile, settings *EnclaveSettings) (
 
 // Reads the current card. A stale provider view is not a loss, and a
 // provider leaving the catalog alone never changes a running incarnation.
+// The device that admitted an incarnation may stop before it saves that the
+// room runs. A person can still stop and remove that room, which costs money
+// all the same, and nothing starts it again by itself.
 func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeeperCard, error) {
 	if self == nil || self.Store == nil || self.Clock == nil || self.Observe == nil {
 		return nil, ErrEnclaveSettingsUnavailable
@@ -124,7 +127,7 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		return nil, err
 	}
 	file := read.File
-	target, bootstrap, err := enclaveKeeperTarget(file, settings)
+	target, bootstrap, err := enclaveAdmittedTarget(file, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +148,8 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 	card := &EnclaveKeeperCard{Target: target, Stop: facts.Stop, CatalogOut: facts.CatalogOut, Expires: facts.Expires}
 	indexer := view.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
 	authority := place.authority.ApprovalCapable(place.sidecarId) && (!indexer || facts.Administrator)
-	canStart := authority && file.Keeper != nil && *file.Keeper == place.sidecarId
+	finished := current.Step == EnclaveStepRunning
+	canStart := authority && finished && file.Keeper != nil && *file.Keeper == place.sidecarId
 	placed := view.Shape == file.Shape && view.Label == file.Label &&
 		((file.Provider == EnclaveProviderCathedral && file.Label == "" && facts.PinnedHost && bootstrap.GetCloud() == "") ||
 			(EnclaveCloudKnown(file.Provider) && file.Label != "" && bootstrap.GetCloud() == file.Provider && facts.OwnAccount))
@@ -155,7 +159,7 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		card.CanRemove = authority
 	}
 	card.Indexer = indexer
-	card.CanStart = authority && placed && !facts.CatalogOut && facts.Revoked &&
+	card.CanStart = authority && finished && placed && !facts.CatalogOut && facts.Revoked &&
 		(view.State == protocol.EnclaveState_ENCLAVE_STATE_STOPPED ||
 			(view.State == protocol.EnclaveState_ENCLAVE_STATE_FAILED && facts.ProviderLost))
 	now := self.Clock.Now()

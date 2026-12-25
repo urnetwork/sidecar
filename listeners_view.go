@@ -1377,6 +1377,10 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 		if !standing {
 			continue
 		}
+		if sidecarId != viewerId && acl.IsGoAppSidecar(sidecarId) {
+			// a running Go app is a line under the device it runs on, and no device of the person's
+			continue
+		}
 		device := &ListenersViewDevice{
 			SidecarId:  sidecarId,
 			ClientName: labels[sidecarId],

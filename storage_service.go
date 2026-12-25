@@ -336,13 +336,16 @@ type StorageService struct {
 	// one at a time (ConfigSequencer)
 	gateBehind uint64
 	// whether the log went on at the hosted store, and when this store last read it there (storage_service_hosted.go)
-	logAtHosted   atomic.Bool
-	hostedHeardAt atomic.Pointer[time.Time]
-	classifier    *StoragePeerClassifier
-	auth          *StorageAuthenticator
-	sequencer     *ConfigSequencer
-	logRoutes     *ConfigLogRoutes
-	logTicks      *StorageLogTicks
+	logAtHostedLock sync.Mutex
+	logAtHosted     atomic.Bool
+	hostedHeardAt   atomic.Pointer[time.Time]
+	// woken when it went there while the store is open, and when this device connected
+	hostedWake chan struct{}
+	classifier *StoragePeerClassifier
+	auth       *StorageAuthenticator
+	sequencer  *ConfigSequencer
+	logRoutes  *ConfigLogRoutes
+	logTicks   *StorageLogTicks
 	// the lock-down of a store its holder restored alone (storage_recover_alone.go), nil for none
 	alone *storageAloneLock
 	host  *ServiceHost
@@ -572,8 +575,16 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		Answered: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, base bool) error {
 			return self.awaitGate(ctx, pin.GetVersion())
 		},
+		// what takes an Owner's signature (config_owner.go), as api asks it of the logs it keeps
+		CheckStatement: func(ctx context.Context, networkId Id, state *ConfigState, signed []byte, verdict ConfigVerdict, timeMs int64) error {
+			if state == nil {
+				return nil
+			}
+			return state.CheckOwnerSigned(signed, timeMs)
+		},
 		Hosted: self.hostedLogAnswer(args.HostedLog),
 	})
+	self.hostedWake = make(chan struct{}, 1)
 	if _, moved, err := self.HostedLogMove(self.ctx); err != nil {
 		return fmt.Errorf("storage service: where the log is: %w", err)
 	} else {
@@ -806,7 +817,7 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		return
 	}
 	if !self.hostedLogServes(peer) {
-		http.Error(w, "the store has not read the network's log lately", http.StatusServiceUnavailable)
+		http.Error(w, errStorageHostedLogStale.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	if route.engine != nil && !route.engine.Ready() {

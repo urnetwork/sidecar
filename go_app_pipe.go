@@ -119,7 +119,7 @@ const goAppLingerTimeout = 30 * time.Second
 // Joins a connection and a stream until both directions ended, either side is gone, or ctx ends. ctx is the run's, never
 // a call's: that one ends with the stream, whose last bytes still go out. A side that stops reading holds up this one
 // stream alone, since nothing more is read for it than its credit.
-func joinGoAppStream(ctx context.Context, stream *wire.Stream, conn net.Conn) {
+func joinGoAppStream(ctx context.Context, clock Clock, stream *wire.Stream, conn net.Conn) {
 	defer context.AfterFunc(ctx, func() {
 		stream.CloseWithCode(wire.CodeClosed)
 		conn.Close()
@@ -137,7 +137,7 @@ func joinGoAppStream(ctx context.Context, stream *wire.Stream, conn net.Conn) {
 	go func() {
 		defer close(over)
 		stream.WaitClosed()
-		conn.SetWriteDeadline(time.Now().Add(goAppLingerTimeout))
+		conn.SetWriteDeadline(clock.Now().Add(goAppLingerTimeout))
 		<-outward
 		conn.Close()
 	}()

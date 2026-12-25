@@ -94,6 +94,7 @@ type DaemonGoAppsParams struct {
 	Key     string `json:"key,omitempty"`
 }
 
+// One page of a Go app's log.
 type DaemonGoAppsLogParams struct {
 	Network string `json:"network,omitempty"`
 	Key     string `json:"key"`
@@ -104,29 +105,34 @@ type DaemonGoAppsLogParams struct {
 	Limit     int    `json:"limit,omitempty"`
 }
 
+// The file or folder whose Go app is asked for.
 type DaemonGoAppsResolveParams struct {
 	Network string `json:"network,omitempty"`
 	// a file or a folder, as the file editor names it
 	Address string `json:"address"`
 }
 
+// Waits for the next change after a cursor.
 type DaemonGoAppsWatchParams struct {
 	Network string `json:"network,omitempty"`
 	// the last answer's, "" at first
 	Cursor string `json:"cursor,omitempty"`
 }
 
+// A new Go app's name.
 type DaemonGoAppsNewParams struct {
 	Network string `json:"network,omitempty"`
 	Name    string `json:"name"`
 }
 
+// A Go app to build, and whether its go.mod may grow.
 type DaemonGoAppsBuildParams struct {
 	Network    string `json:"network,omitempty"`
 	Key        string `json:"key"`
 	AddModules bool   `json:"add_modules,omitempty"`
 }
 
+// A Go app to run, with what the person saw and keeps.
 type DaemonGoAppsRunParams struct {
 	Network string `json:"network,omitempty"`
 	Key     string `json:"key"`
@@ -135,6 +141,7 @@ type DaemonGoAppsRunParams struct {
 	PermissionKeys []string `json:"permission_keys,omitempty"`
 }
 
+// The person's answer to one question of a run.
 type DaemonGoAppsAnswerParams struct {
 	Network     string       `json:"network,omitempty"`
 	Key         string       `json:"key"`
@@ -151,18 +158,21 @@ type DaemonGoAppsDeviceParams struct {
 	DeviceId *Id `json:"device_id,omitempty"`
 }
 
+// One permission to take back.
 type DaemonGoAppsWithdrawParams struct {
 	Network       string `json:"network,omitempty"`
 	Key           string `json:"key"`
 	PermissionKey string `json:"permission_key"`
 }
 
+// What a Go app may spend a day, in billionths of a dollar.
 type DaemonGoAppsBudgetParams struct {
 	Network string `json:"network,omitempty"`
 	Key     string `json:"key"`
 	NanoUsd int64  `json:"nano_usd"`
 }
 
+// The device that a Go app is to run on.
 type DaemonGoAppsRunOnParams struct {
 	Network  string `json:"network,omitempty"`
 	Key      string `json:"key"`
@@ -368,6 +378,7 @@ func daemonGoAppsMethod[P any](backends *DaemonGoAppsBackends, name string, conf
 	}}
 }
 
+// The Go apps of the network that a call names.
 func (self *DaemonGoAppsBackends) appsOf(call *DaemonCall) (*GoApps, error) {
 	if self.apps != nil {
 		return self.apps(call)
@@ -498,6 +509,7 @@ func (self *daemonGoAppPlacings) runOn(ctx context.Context, call *DaemonCall, ap
 	}
 }
 
+// Forgets a placing that is over, unless another one has its key by now.
 func (self *daemonGoAppPlacings) drop(key string, placing *daemonGoAppPlacing) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

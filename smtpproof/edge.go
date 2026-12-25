@@ -554,6 +554,9 @@ func (self *edgeSession) clientFlight12WithLock(record []byte) ([][]byte, error)
 		for {
 			message := self.clientBuffer.next()
 			if message == nil {
+				if self.settings.maxHandshakeBytes < len(self.clientBuffer.pending) {
+					return nil, edgeRefuse(checkE1, "handshake too long")
+				}
 				return [][]byte{record}, nil
 			}
 			switch message[0] {

@@ -86,6 +86,7 @@ type GoAppSettings struct {
 	PlaceInterval time.Duration
 }
 
+// The limits that every host has unless it sets others.
 func DefaultGoAppSettings() *GoAppSettings {
 	return &GoAppSettings{
 		EvsFileByteCount: 16 * 1024 * 1024,
@@ -442,6 +443,7 @@ func (self *goAppRun) active() {
 	self.lastActive = self.clock.Now()
 }
 
+// Whether nobody has used the run for so long that the person is asked about it.
 func (self *goAppRun) isIdle() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

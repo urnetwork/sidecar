@@ -4,6 +4,9 @@ package sidecar
 
 import (
 	"errors"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +42,45 @@ func TestAJoinIsDueLaterWithEachPostThatApiDoesNotTake(t *testing.T) {
 		}
 	}
 	connect.AssertEqual(t, settings.MemberJoinRetryInterval, time.Minute)
+}
+
+// A transport that answers as a function does.
+type memberAskTestTransport func(request *http.Request) (*http.Response, error)
+
+func (self memberAskTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return self(request)
+}
+
+// The device signs out while its join is on its way: the answer's time stays with the ask, in the network it was made in.
+func TestAJoinIsAnsweredAfterTheDeviceSignedOut(t *testing.T) {
+	sidecar, _, _ := newIdentityTestSidecar(t)
+	identity, secrets := sidecar.currentIdentity(), sidecar.currentCoreSecrets()
+	posts := 0
+	api, err := newSidecarApi(sidecar.settings, memberAskTestTransport(func(request *http.Request) (*http.Response, error) {
+		posts += 1
+		sidecar.stateLock.Lock()
+		defer sidecar.stateLock.Unlock()
+		sidecar.identity, sidecar.coreSecrets = nil, nil
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	}), sidecar.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt("a-synthetic-client-token-for-the-join-test")
+	sidecar.sidecarApi = api
+	if err := putMemberAsk(secrets, &sidecarMemberAsk{
+		Version: sidecarMemberAskVersion, NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, InviteId: NewId(), MemberId: NewId(),
+		Mac: make([]byte, 32), AskedAtMs: sidecar.clock.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.ResendJoin(t.Context()); err != nil || posts != 1 {
+		t.Fatalf("%d posts, %v", posts, err)
+	}
+	if record, err := secrets.Get(sidecarMemberAskRecordName); err != nil || !strings.Contains(string(record), `"sent_at_ms"`) {
+		t.Errorf("the ask: %s, %v", record, err)
+	}
+	requireError(t, sidecar.ResendJoin(t.Context()), ErrSidecarNoIdentity)
 }
 
 // A host without a sign-in of the person's, as a page's Worker, asks as the member that this device's own token names, and

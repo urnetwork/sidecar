@@ -81,6 +81,7 @@ type GoAppGrants struct {
 	Permissions []*GoAppPermission `json:"permissions,omitempty"`
 }
 
+// A permission's key: its area and thing, and its device where it is for one.
 func goAppPermissionKey(area string, thing string, deviceId *Id) string {
 	device := ""
 	if deviceId != nil {
@@ -108,6 +109,7 @@ type goAppNeed struct {
 	longest   time.Duration
 }
 
+// The key of the permission that would cover this need.
 func (self *goAppNeed) key() string {
 	return goAppPermissionKey(self.area, self.thing, self.deviceId)
 }
@@ -171,6 +173,7 @@ func (self *GoAppGrants) put(permission *GoAppPermission) {
 	self.Permissions = append(self.Permissions, permission)
 }
 
+// The permission under key, nil for none.
 func (self *GoAppGrants) permission(key string) *GoAppPermission {
 	for _, permission := range self.Permissions {
 		if permission.Key == key {
@@ -180,6 +183,7 @@ func (self *GoAppGrants) permission(key string) *GoAppPermission {
 	return nil
 }
 
+// A copy that shares nothing with this one.
 func (self *GoAppGrants) clone() *GoAppGrants {
 	cloned := *self
 	cloned.Permissions = make([]*GoAppPermission, len(self.Permissions))
@@ -258,6 +262,7 @@ func GoAppProtectedPath(name string) bool {
 	return harnessGuardFamily(name, goAppVaultDirectory) || harnessGuardFamily(path.Clean("/"+name), "/"+goAppVaultDirectory)
 }
 
+// The person's vault on this device's storage client.
 func (self *goAppVault) repo() (*EvsRepo, error) {
 	record, err := self.sidecar.Record()
 	if err != nil {
@@ -300,6 +305,7 @@ func (self *goAppVault) load(ctx context.Context, path string) ([]byte, string, 
 	return content, goAppEvsVersion(info), nil
 }
 
+// Writes a file on the version that was read, or removes it where data is nil, and answers its new version.
 func (self *goAppVault) replace(ctx context.Context, path string, version string, data []byte) (string, error) {
 	repo, err := self.repo()
 	if err != nil {
@@ -325,6 +331,7 @@ func (self *goAppVault) replace(ctx context.Context, path string, version string
 	return goAppEvsWritten(result), nil
 }
 
+// The names in a folder, none where there is no such folder.
 func (self *goAppVault) list(ctx context.Context, directory string) ([]string, error) {
 	repo, err := self.repo()
 	if err != nil {
@@ -368,6 +375,7 @@ func parseGoAppVersion(version string) (uint64, bool) {
 	return number, err == nil && number != 0
 }
 
+// The version that a write made, or its place among those that wait on this device.
 func goAppEvsWritten(result *EvsWriteResult) string {
 	if result.Queued != nil {
 		return EvsQueuedBase(result.Queued.QueueId)
