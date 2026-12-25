@@ -59,6 +59,7 @@ func (self *testImportPullWorld) does(what string) {
 	}
 }
 
+// That branch with this device's process started, nothing asked for yet.
 func newTestImportPullWorld(t *testing.T) *testImportPullWorld {
 	t.Helper()
 	branch := testImportBranch(t)
@@ -89,6 +90,7 @@ func (self *testImportPullWorld) start() {
 		live: &programImportLiveRegistry{}, settings: self.settings}
 }
 
+// The import's runtime on this device's process.
 func (self *testImportPullWorld) runtime() *programImportRuntime {
 	return &programImportRuntime{owner: self.owner, ref: self.version.Program.Import.clone(),
 		binding: programImportBinding{MemberId: self.execution.MemberId, ProgramId: self.execution.ProgramId, EntryId: self.execution.EntryId},
@@ -130,6 +132,7 @@ func (self *testImportPullWorld) commits(text string) {
 	self.held.Commits = append(self.held.Commits, self.held.Tip)
 }
 
+// The branch's tip as the person's store holds it.
 func (self *testImportPullWorld) tip() EvsGitOid {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -154,6 +157,7 @@ func (self *testImportPullWorld) cards() []*StoredApprovalRequest {
 	return self.approvals.inbox.requestsOf(SidecarActionServiceWrite)
 }
 
+// Has the person's phone answer request with verdict.
 func (self *testImportPullWorld) decides(request *StoredApprovalRequest, verdict protocol.ApprovalVerdict) {
 	self.t.Helper()
 	signed := self.approvals.decision(request, self.approvals.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, 1)
@@ -162,11 +166,13 @@ func (self *testImportPullWorld) decides(request *StoredApprovalRequest, verdict
 	}
 }
 
+// Has the person's phone approve request.
 func (self *testImportPullWorld) approves(request *StoredApprovalRequest) {
 	self.t.Helper()
 	self.decides(request, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
 }
 
+// Waits until done, or fails naming what.
 func (self *testImportPullWorld) until(what string, done func() bool) {
 	self.t.Helper()
 	awaitTestState(self.t, what, done)
@@ -187,6 +193,7 @@ func (self *testImportPullWorld) host(pushes int, sends int, head string) {
 	}
 }
 
+// Makes change under the world's lock.
 func (self *testImportPullWorld) set(change func()) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -270,6 +277,7 @@ func (self *testImportPullRepository) push(_ context.Context, p programPullPropo
 // The one request that opens the draft.
 type testImportPullSend struct{ world *testImportPullWorld }
 
+// Opens the draft once for its key; a repeat, or a host out of reach, may have sent it before.
 func (self *testImportPullSend) Run(_ context.Context, key []byte) ([]byte, error) {
 	world := self.world
 	world.stateLock.Lock()

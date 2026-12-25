@@ -258,11 +258,13 @@ type testRemoteControlCut struct {
 	cut func() error
 }
 
+// Cuts the link instead of writing.
 func (self *testRemoteControlCut) write(*enclaveStreamWrite) (int, error) {
 	self.cut()
 	return 0, ErrHarnessRpcClosed
 }
 
+// Nothing is left to finish.
 func (self *testRemoteControlCut) finish() error {
 	return nil
 }

@@ -9,6 +9,16 @@ import (
 	"testing"
 )
 
+// A reviewer's verdict on the run's change. One that fails names the criterion and the line.
+func templateTestVerdict(pass bool) *HarnessReview {
+	review := &HarnessReview{Model: "example/judge@high", Verdict: HarnessReviewVerdict{Pass: pass, Severity: "none", Criteria: []string{"Is the error handled?"}, Reasons: []HarnessReviewReason{}}}
+	if !pass {
+		review.Verdict.Severity = "major"
+		review.Verdict.Reasons = []HarnessReviewReason{{Criterion: "Is the error handled?", Finding: "It is dropped", Evidence: "api/user.go:1"}}
+	}
+	return review
+}
+
 // The test can change an offer between the preview and the actual tap.
 func TemplateReviewersForTest(standing *ProgramStanding, quote *HarnessReviewerPreview, card *ProgramStandingReviewer) {
 	standing.templateReviewer = func(ctx context.Context, model string) (*HarnessReviewerPreview, error) {

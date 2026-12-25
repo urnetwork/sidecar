@@ -509,6 +509,63 @@ func TestDoctorHookCoverage(t *testing.T) {
 	}
 }
 
+// A network's runs, a page at a time, or why there is none.
+type testDoctorCoverage struct {
+	pages []*sidecar.RecordCoveragePage
+	err   error
+}
+
+// See urDoctorCoverage.
+func (self *testDoctorCoverage) Coverage(ctx context.Context, args *sidecar.RecordCoverageArgs) (*sidecar.RecordCoveragePage, error) {
+	if self.err != nil {
+		return nil, self.err
+	}
+	for i, page := range self.pages {
+		if args.Cursor == "" || 0 < i && args.Cursor == self.pages[i-1].NextCursor {
+			return page, nil
+		}
+	}
+	return nil, errors.New("a cursor no page gave")
+}
+
+// A daemon of two networks, one of whose config is not read yet: the other's sessions still say that a harness's hooks are
+// not trusted and that a run is open, and the number of open runs is not given for more than it is.
+func TestDoctorReadsTheOtherNetworks(t *testing.T) {
+	unread := &testDoctorCoverage{err: sidecar.ErrRecordLogUnread}
+	read := &testDoctorCoverage{pages: []*sidecar.RecordCoveragePage{
+		{NextCursor: "1", Rows: []*sidecar.RecordCoverageRow{{Harness: "codex", TimeMillis: 30, Ended: true, Local: true, Sources: []string{sidecar.RecordCoverageSourceMcp}}}},
+		{Rows: []*sidecar.RecordCoverageRow{{Harness: "codex", TimeMillis: 40, Local: true}}},
+	}}
+	for _, test := range []struct {
+		networks []*testDoctorCoverage
+		unread   bool
+		words    string
+	}{
+		{networks: []*testDoctorCoverage{read}, words: "1 open run. "},
+		{networks: []*testDoctorCoverage{unread, read}, unread: true, words: "At least 1 open run. "},
+		{networks: []*testDoctorCoverage{read, unread}, unread: true, words: "At least 1 open run. "},
+		{networks: []*testDoctorCoverage{unread}, unread: true},
+		{words: "0 open runs. "},
+	} {
+		activity := &urDoctorActivity{}
+		for _, network := range test.networks {
+			if err := activity.read(t.Context(), network, &sidecar.RecordCoverageArgs{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if words := activity.openRuns(); words != test.words || activity.Unread != test.unread {
+			t.Errorf("%q and unread %t, want %q and %t", words, activity.Unread, test.words, test.unread)
+		}
+		if untrusted := activity.untrusted("codex", 20); untrusted != slices.Contains(test.networks, read) {
+			t.Errorf("%d networks: untrusted hooks %t", len(test.networks), untrusted)
+		}
+	}
+	failed := errors.New("a log that cannot be read")
+	if err := (&urDoctorActivity{}).read(t.Context(), &testDoctorCoverage{err: failed}, &sidecar.RecordCoverageArgs{}); !errors.Is(err, failed) {
+		t.Errorf("another failure reads %v", err)
+	}
+}
+
 // The actual dispatcher must honor the explicit instance, display all repairs and leave a dry run untouched.
 func TestDoctorCommandDryRun(t *testing.T) {
 	doctor, output, calls := testUrDoctor(t)

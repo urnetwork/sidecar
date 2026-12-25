@@ -62,6 +62,7 @@ type storageMigrateKeysCarry struct {
 	frozen bool
 }
 
+// A carry of one repo's keys, to a destination with nothing changed.
 func newStorageMigrateKeysCarry(t *testing.T) *storageMigrateKeysCarry {
 	t.Helper()
 	return newStorageMigrateKeysCarryTo(t, nil)

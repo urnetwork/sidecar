@@ -20,6 +20,7 @@ type testClosedProjection struct {
 	opened chan struct{}
 }
 
+// Answers once opened, or ends with ctx.
 func (self *testClosedProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	select {
 	case <-self.opened:

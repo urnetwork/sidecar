@@ -116,9 +116,9 @@ type scrubRewrite struct {
 	unmade map[Id]*RecordEraseArgs
 	// those among them the search index has no room for, each with when it is tried again
 	refused map[Id]time.Time
-	// the erasures of any other reason that stood open when a scan had something new to look for: no scan reads what they
-	// took, which may have held a value, and the search index may list it still. One begun later took nothing the scan did not
-	// read first, so an expiry a day holds no redaction up for good
+	// the erasures of any other reason that stood open once a scan that had something new to look for ended: no scan reads
+	// what they took, which may have held a value, and the search index may list it still. One begun later took nothing the
+	// scan did not read first, so an expiry a day holds no redaction up for good
 	awaited map[Id]bool
 	// the confirmations the last finished scan read past
 	passed map[Id]bool
@@ -279,8 +279,8 @@ func (self *scrubRewrite) erasing(made []Id) (bool, error) {
 		}) || reader.erasedStanding(self.vault), nil
 }
 
-// Takes the erasures open now as awaited where uncovered, the confirmations by value that the next sweep is to name, holds
-// one no finished scan read past. Answers those confirmations.
+// Takes the erasures open as a scan ended as awaited where uncovered, the confirmations by value that its sweep is to name,
+// holds one no finished scan read past. Answers those confirmations.
 func (self *scrubRewrite) await(uncovered map[string][]Id) map[Id]bool {
 	ids := map[Id]bool{}
 	for _, confirmIds := range uncovered {
@@ -294,6 +294,9 @@ func (self *scrubRewrite) await(uncovered map[string][]Id) map[Id]bool {
 	if self.awaited == nil {
 		self.awaited = map[Id]bool{}
 	}
+	// an erasure this device is making took its entries from the scan at once, and is read as open before this is free
+	self.record.eraseLock.Lock()
+	defer self.record.eraseLock.Unlock()
 	for _, open := range self.record.reader.erasuresOpen(self.vault) {
 		self.awaited[open.erasureId] = true
 	}
@@ -403,6 +406,7 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 	clean map[Id]scrubConfirm) (*scrubRewritten, error) {
 	settings, reader := list.Settings(), self.record.reader
 	self.lookFor(values)
+	testHookBarrier("scrub.rewrite.scan", "")
 	markers := []string{}
 	for id := range values {
 		markers = append(markers, scrubMarkerEnd(id))

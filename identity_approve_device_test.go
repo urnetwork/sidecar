@@ -28,6 +28,7 @@ type testDeviceLookup struct {
 	tagged *bool
 }
 
+// Answers the two lookups from the device's record, and the rest as the delta route does.
 func (self *testDeviceLookup) RoundTrip(request *http.Request) (*http.Response, error) {
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/sidecar/identity/"+self.target.String():
@@ -47,6 +48,7 @@ type testDeviceAdmission struct {
 	number string
 }
 
+// A device waiting for admission, its own statement signed, beside an enrolled one that trusts the log.
 func newTestDeviceAdmission(t *testing.T) *testDeviceAdmission {
 	t.Helper()
 	world := newAlarmTestWorld(t)
@@ -132,6 +134,7 @@ type testUnreadAuthority struct {
 	err    error
 }
 
+// Reads the entries the device had not read.
 func (self *testUnreadAuthority) CatchUp(ctx context.Context) error {
 	self.unread()
 	return self.err

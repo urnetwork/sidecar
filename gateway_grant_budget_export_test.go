@@ -83,6 +83,17 @@ func VerifyGatewayGrantBudgetsForTest(t *testing.T, device *Sidecar) {
 	device.noteComputeBudgetRaise(&protocol.ComputeBudgetRaiseAnswer{ApprovalId: approvalId.Bytes(), SubjectId: agentId.Bytes(), Period: uint32(ComputeBudgetPeriodDay),
 		Amount: testBudgetUsd(10), ExpireMs: device.clock.Now().AddDate(0, 2, 0).UnixMilli()})
 	listed("approved with nobody left who asked", "claude, agent builder: $8.10 of $10.00", "codex, agent builder: $8.10 of $10.00")
+	views, err := store.Views(Id{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	device.settleGrantRaises(views)
+	for _, view := range views {
+		if raises := view.Grant.Raises; len(view.Grant.PendingRaises) != 0 || view.Grant.GrantId == narrow.GrantId && (len(raises) != 1 ||
+			raises[0].ApprovalId != approvalId || raises[0].UntilMillis <= device.clock.Now().UnixMilli()) {
+			t.Fatalf("a raise made with nobody left who asked is listed as %+v, waiting %+v", raises, view.Grant.PendingRaises)
+		}
+	}
 	other := *args
 	other.GrantId = &plain.GrantId
 	for _, raised := range []*ComputeBudgetRaiseArgs{args, &other} {
