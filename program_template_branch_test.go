@@ -42,12 +42,14 @@ func newTemplateTestRepository() *templateTestRepository {
 	return &templateTestRepository{objects: map[string]templateTestObject{}, refs: map[string]string{}, swap: map[string][]byte{}}
 }
 
+// Keeps the object under its real id.
 func (self *templateTestRepository) add(kind string, content []byte) EvsGitOid {
 	oid := evsGitObjectOid(kind, content)
 	self.objects[oid.String()] = templateTestObject{kind: kind, content: content}
 	return oid
 }
 
+// The object, or the other bytes swapped in for it.
 func (self *templateTestRepository) TemplateObject(ctx context.Context, checkout ProgramTemplateCheckout, oid string) (string, []byte, error) {
 	object, ok := self.objects[oid]
 	if !ok {
@@ -59,6 +61,7 @@ func (self *templateTestRepository) TemplateObject(ctx context.Context, checkout
 	return object.kind, slices.Clone(object.content), nil
 }
 
+// Unpacks the branch's objects and moves it from its old head.
 func (self *templateTestRepository) KeepTemplateBranch(ctx context.Context, checkout ProgramTemplateCheckout, branch *ProgramTemplateBranch) error {
 	if self.refs[branch.Name] == branch.Head {
 		return nil
@@ -138,6 +141,7 @@ func (self *templateTestRepository) commit(t *testing.T, files map[string]string
 	return self.add(evsGitCommitKind, content).String()
 }
 
+// Keeps files as a tree, run.sh executable, and answers its id.
 func (self *templateTestRepository) tree(t *testing.T, files map[string]string) EvsGitOid {
 	t.Helper()
 	below, tree := map[string]map[string]string{}, &EvsGitTree{}
@@ -199,6 +203,7 @@ func (self *templateTestRepository) read(t *testing.T, commit string) (map[strin
 	return files, modes
 }
 
+// The repository's objects as a delivery reads them.
 func (self *templateTestRepository) reader() *templateObjects {
 	return &templateObjects{guest: self, settings: DefaultProgramTemplateDeliverySettings()}
 }

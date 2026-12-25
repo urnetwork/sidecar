@@ -25,16 +25,20 @@ type testHoldLog struct {
 	lines     []string
 }
 
+// Keeps line.
 func (self *testHoldLog) add(line string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.lines = append(self.lines, line)
 }
 
+// Keeps the line.
 func (self *testHoldLog) Infof(format string, args ...any) { self.add(fmt.Sprintf(format, args...)) }
 
+// Keeps the line as an ordinary one.
 func (self *testHoldLog) Warningf(format string, args ...any) { self.add(fmt.Sprintf(format, args...)) }
 
+// The lines since the last take.
 func (self *testHoldLog) taken() []string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -57,18 +61,21 @@ type testHoldWait struct {
 	function func()
 }
 
+// The time it was moved to.
 func (self *testHoldClock) Now() time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.now
 }
 
+// A wait that ends once the clock reaches it.
 func (self *testHoldClock) After(timeout time.Duration) <-chan time.Time {
 	reached := make(chan time.Time, 1)
 	self.AfterFunc(timeout, func() { reached <- self.Now() })
 	return reached
 }
 
+// Keeps function for the time it is due.
 func (self *testHoldClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -87,6 +94,7 @@ func (self *testHoldClock) AfterFunc(timeout time.Duration, function func()) (st
 	}
 }
 
+// Moves the clock by timeout, and runs what is due by then.
 func (self *testHoldClock) advance(timeout time.Duration) {
 	due := func() []func() {
 		self.stateLock.Lock()

@@ -19,6 +19,7 @@ type testConfigOutrunHeads struct {
 	outrun func(configVersion uint64) bool
 }
 
+// Lets the log go on first; refused where the head then needs a later key.
 func (self *testConfigOutrunHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	if self.outrun(configVersion) {
 		return nil, fmt.Errorf("%w: the head's files: %w: pin above the state's", ErrConfigHeadUnavailable, ErrGkmAuthAhead)

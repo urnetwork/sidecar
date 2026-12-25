@@ -24,6 +24,7 @@ type templateTestJudgedWork struct {
 	judged   []*ProgramTemplateReviewWork
 }
 
+// The next verdict, or no reviewer once they are spent.
 func (self *templateTestJudgedWork) ReviewWork(ctx context.Context, work *ProgramTemplateReviewWork) (*HarnessReview, error) {
 	self.judged = append(self.judged, work)
 	if len(self.verdicts) == 0 {
@@ -231,6 +232,7 @@ type templateAgentJudgedWork struct {
 	holds []int
 }
 
+// Asks the agent, noting how the run was held as it did.
 func (self *templateAgentJudgedWork) ReviewWork(ctx context.Context, work *ProgramTemplateReviewWork) (*HarnessReview, error) {
 	self.holds = append(self.holds, self.held())
 	return self.agent.review(ctx, work)

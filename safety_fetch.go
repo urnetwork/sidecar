@@ -8,8 +8,8 @@
 //     runtime library its platform pins; an app's runtime is in its bundle. The model, vocabulary and table go to
 //     <models>/safety, beside the local models, and the runtime to <engine>/safety, the two directories the ur-engine
 //     helper may read (§6.5); an app keeps <state>/models/safety.
-//   - When: Fetch, which the component calls at the device's first tainted run in auto mode, or beside the bot tab's
-//     first local model, never at install. It goes from the device itself with no credential, so URnetwork's release
+//   - When: Fetch, which the component calls at the device's first tainted run in auto mode
+//     (safety_component_fetch.go), never at install. It goes from the device itself with no credential, so URnetwork's release
 //     host sees a download as it sees an update's.
 //   - How: each file whole from the manifest's https url, through the host's egress-bound transport, redirects held to
 //     https and the url's host or the settings' release hosts. A file in place on its pin is kept; one off it is
@@ -48,6 +48,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // The directory under the models' and the engine's that keeps the classifier's files.
@@ -133,8 +134,10 @@ type SafetyModelStore struct {
 	// the release host's client: no jar, no credential, its redirects held
 	client *http.Client
 
-	// one fetch or check at a time
-	workLock sync.Mutex
+	// one fetch or check at a time, for as long as it holds the slot
+	work chan struct{}
+	// a fetch holds the slot or waits for it, which a check does not wait for
+	fetchCount atomic.Int32
 
 	stateLock sync.Mutex
 	// the device's verified files, nil until Check or Fetch verifies them
@@ -179,6 +182,7 @@ func NewSafetyModelStore(args *SafetyModelStoreArgs) (*SafetyModelStore, error) 
 		clock:          clockOrReal(args.Clock),
 		log:            loggerOrDefault(args.Log),
 		freeByteCount:  freeByteCount,
+		work:           make(chan struct{}, 1),
 	}
 	if args.EngineDirectory != "" {
 		self.engineDirectory = filepath.Join(args.EngineDirectory, safetyFileDirectoryName)
@@ -251,12 +255,23 @@ func (self *SafetyModelStore) selection(ctx context.Context) (*SafetyManifestMod
 	return model, runtime, files, nil
 }
 
+// Whether this build pins a classifier for this device whose switch is on, so that its files are worth fetching.
+func (self *SafetyModelStore) pins(ctx context.Context) bool {
+	model, _, _, err := self.selection(ctx)
+	return err == nil && model.Auto
+}
+
 // Fetches each file of the device's set that is not in place on its pin, then verifies them all (see the file
 // comment), reporting progress to listener where it is not nil, one call at a time. An error matches
 // ErrSafetyUnavailable; what was written is kept for the next fetch.
 func (self *SafetyModelStore) Fetch(ctx context.Context, listener func(*SafetyFetchProgress)) error {
-	self.workLock.Lock()
-	defer self.workLock.Unlock()
+	self.fetchCount.Add(1)
+	defer self.fetchCount.Add(-1)
+	release, err := self.takeWork(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	_, _, files, err := self.selection(ctx)
 	if err != nil {
 		return err
@@ -275,15 +290,32 @@ func (self *SafetyModelStore) Fetch(ctx context.Context, listener func(*SafetyFe
 	return self.checkWithLock(ctx)
 }
 
-// Verifies the device's set in place, without the network: Ready once every file matches its pin. An error matches
+// Verifies the device's set in place, without the network: Ready once every file matches its pin. While a fetch runs,
+// which may take minutes and verifies what it fetched, it answers unavailable at once. An error matches
 // ErrSafetyUnavailable.
 func (self *SafetyModelStore) Check(ctx context.Context) error {
-	self.workLock.Lock()
-	defer self.workLock.Unlock()
+	if self.fetchCount.Load() != 0 {
+		return safetyUnavailable("the classifier's files are being fetched")
+	}
+	release, err := self.takeWork(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return self.checkWithLock(ctx)
 }
 
-// Check's work, with workLock held.
+// Waits for the fetch or check under way, which a daemon's other network may have started, or until ctx ends.
+func (self *SafetyModelStore) takeWork(ctx context.Context) (release func(), err error) {
+	select {
+	case self.work <- struct{}{}:
+		return func() { <-self.work }, nil
+	case <-ctx.Done():
+		return nil, safetyUnavailable("the classifier's files are at work elsewhere: %s", ctx.Err())
+	}
+}
+
+// Check's work, with the slot taken.
 func (self *SafetyModelStore) checkWithLock(ctx context.Context) error {
 	set, err := self.verify(ctx)
 	self.stateLock.Lock()

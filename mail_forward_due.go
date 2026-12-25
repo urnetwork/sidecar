@@ -5,25 +5,27 @@
 // lost answer to the push or a restart would leave a message the member had asked to have forwarded in the mailbox alone,
 // with no word to anybody. So the reader keeps it due in its sealed store:
 //
-//	noted     before the push that writes it, each new message to a burner or a reverse alias of this network, with what
-//	          considerForward judges it by: its repo, id, month, address, spam score and DMARC verdict as sealed
+//	noted     before the push that writes it, each new message to a burner or a reverse alias of this network, by its id
+//	          and month
+//	judged    at a retry by the row the mailbox holds, never by what this reader sealed: the push may have lost to
+//	          another reader's, whose spam score and DMARC verdict are the message's (D-MAIL-14), and which may have
+//	          filed it blocked, and then it goes nowhere, as it goes nowhere there
 //	settled   once considerForward decides, whichever way: forwarded, relayed, refused or none. Its effect key is the
 //	          message's own, so a retry after a queue that did commit finds that entry, and nothing goes twice
 //	retried   by the mail component's pass, DueRetryInterval after the try that failed, doubling up to DueRetryMaxInterval
 //	ended     DueLifetime after it was noted, §14.4's 5 days, with a line in the log; a message whose push never committed
 //	          is let go DueAbsentTimeout after it, since its deposit stands and notes it again
 //
-// A due file holds an address and is sealed with the rest of the client's store. Nothing here logs one (I-13).
+// A due file is sealed with the rest of the client's store. It names no address, and nothing here logs one (I-13).
 
 package sidecar
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The sealed store's files of the messages due, each named by its message's id.
@@ -31,12 +33,8 @@ const mailForwardDuePrefix = "forward-due/"
 
 // One message due, as this device keeps it.
 type mailForwardDue struct {
-	RepoId    Id                    `json:"repo_id"`
-	Id        Id                    `json:"id"`
-	Month     MailYearMonth         `json:"month"`
-	Address   string                `json:"address"`
-	SpamScore uint32                `json:"spam_score,omitempty"`
-	Dmarc     protocol.DmarcVerdict `json:"dmarc,omitempty"`
+	Id    Id            `json:"id"`
+	Month MailYearMonth `json:"month"`
 	// When it was noted, and from when it is tried again
 	Time     time.Time `json:"time"`
 	NextTime time.Time `json:"next_time"`
@@ -47,17 +45,6 @@ type mailForwardDue struct {
 // Its file's name.
 func (self *mailForwardDue) name() string {
 	return mailForwardDuePrefix + self.Id.String()
-}
-
-// The message considerForward judges, as ingest gave it.
-func (self *mailForwardDue) message() *MailMessage {
-	return &MailMessage{
-		RepoId: self.RepoId, Id: self.Id, Month: self.Month,
-		Entry: &protocol.IndexEntry{
-			Id: self.Id.Bytes(), Address: self.Address, SpamScore: self.SpamScore,
-			AuthResults: &protocol.MailAuthResults{Dmarc: self.Dmarc},
-		},
-	}
 }
 
 // Whether message is to an address whose mail may be forwarded or relayed: a burner or a reverse alias of this network.
@@ -80,11 +67,7 @@ func (self *MailClient) noteForwardDue(message *MailMessage) {
 		return
 	}
 	now, wait := self.clock.Now(), self.forwardSettings().DueRetryInterval
-	err := self.putForwardDue(&mailForwardDue{
-		RepoId: message.RepoId, Id: message.Id, Month: message.Month, Address: message.Entry.GetAddress(),
-		SpamScore: message.Entry.GetSpamScore(), Dmarc: message.Entry.GetAuthResults().GetDmarc(),
-		Time: now, NextTime: now.Add(wait), Wait: wait,
-	})
+	err := self.putForwardDue(&mailForwardDue{Id: message.Id, Month: message.Month, Time: now, NextTime: now.Add(wait), Wait: wait})
 	if err != nil {
 		self.log.Warningf("[mail]a message to forward was not kept due: %v", err)
 	}
@@ -99,19 +82,25 @@ func (self *MailClient) putForwardDue(due *mailForwardDue) error {
 func (self *MailClient) readForwardDue(name string) (*mailForwardDue, error) {
 	due := &mailForwardDue{}
 	found, err := self.readForwardFile(name, due)
-	if err != nil || !found || due.Id == (Id{}) || due.name() != name || due.Address == "" || due.Time.IsZero() {
+	if err != nil || !found || due.Id == (Id{}) || due.name() != name || due.Time.IsZero() {
 		return nil, err
 	}
 	return due, nil
 }
 
-// considerForward for a message ingest wrote, its due file gone once it decides. One it could not decide stays due.
-func (self *MailClient) forwardIngested(ctx context.Context, message *MailMessage) (mailForwardDecision, error) {
+// considerForward's word on message, refused for good where no host could ever send what it would queue, such as a reply
+// to a sender whose address no RCPT carries.
+func (self *MailClient) decideForward(ctx context.Context, message *MailMessage) (mailForwardDecision, error) {
 	decision, err := self.considerForward(ctx, message)
 	if errors.Is(err, ErrMailOutboxInvalid) {
-		// no host could ever send it, such as a reply to a sender whose address no RCPT carries: tried once, for good
-		decision, err = mailForwardRefused, nil
+		return mailForwardRefused, nil
 	}
+	return decision, err
+}
+
+// decideForward for a message ingest wrote, its due file gone once it decides. One it could not decide stays due.
+func (self *MailClient) forwardIngested(ctx context.Context, message *MailMessage) (mailForwardDecision, error) {
+	decision, err := self.decideForward(ctx, message)
 	if err != nil {
 		return decision, err
 	}
@@ -121,6 +110,26 @@ func (self *MailClient) forwardIngested(ctx context.Context, message *MailMessag
 		}
 	}
 	return decision, nil
+}
+
+// What a try of due decides: decideForward's word on the message as the mailbox files it now, or refused for one filed
+// blocked, which no reader forwards or relays. ErrEvsPathAbsent where no push filed it, or an erasure took it since.
+func (self *MailClient) tryForwardDue(ctx context.Context, due *mailForwardDue) (mailForwardDecision, error) {
+	view, _, _, err := self.inboxView(nil)
+	if err != nil {
+		return mailForwardNone, err
+	}
+	filed, err := view.Entry(ctx, due.Month, due.Id)
+	if errors.Is(err, ErrMailViewEntryAbsent) {
+		return mailForwardNone, fmt.Errorf("%w: a message due a forward is not filed", ErrEvsPathAbsent)
+	}
+	if err != nil {
+		return mailForwardNone, err
+	}
+	if filed.Flags.HasLabel(MailLabelBlocked) {
+		return mailForwardRefused, nil
+	}
+	return self.decideForward(ctx, &MailMessage{RepoId: filed.RepoId, Id: due.Id, Month: due.Month, Entry: filed.Entry})
 }
 
 // Tries again each message due whose time has come, and answers how many it settled. At most DueFailureMaxCount fail a
@@ -163,13 +172,20 @@ func (self *MailClient) passForwardDue(ctx context.Context) (int, error) {
 			}
 			continue
 		}
+		if now.Before(due.Time) {
+			// the device's clock ran ahead when it was noted and was set back: its times count from now
+			due.Time, due.NextTime = now, now
+		}
 		if now.Before(due.NextTime) {
 			continue
 		}
 		testHookBarrier("mail.forward.due.before", "")
-		_, err = self.forwardIngested(ctx, due.message())
+		_, err = self.tryForwardDue(ctx, due)
 		testHookBarrier("mail.forward.due.after", "")
 		if err == nil {
+			if err := self.store.Remove(file.Name); err != nil {
+				return settled, err
+			}
 			settled += 1
 			continue
 		}

@@ -25,17 +25,30 @@ type testBothLogsAuth struct {
 	identityKeys   map[Id][]byte
 }
 
+// The key the test gave the device.
 func (self *testBothLogsAuth) IdentityKey(sidecarId Id) []byte { return self.identityKeys[sidecarId] }
+
+// The device's own member; everyone else's is the owner.
 func (self *testBothLogsAuth) Member(sidecarId Id) (Id, bool) {
 	if memberId, ok := self.otherMemberIds[sidecarId]; ok {
 		return memberId, true
 	}
 	return self.memberId, true
 }
-func (self *testBothLogsAuth) Vault(memberId Id) (Id, bool)           { return self.vaultId, true }
+
+// The one vault, whoever is asked for.
+func (self *testBothLogsAuth) Vault(memberId Id) (Id, bool) { return self.vaultId, true }
+
+// The device is consented to the vault alone.
 func (self *testBothLogsAuth) Consented(repoId Id, sidecarId Id) bool { return repoId == self.vaultId }
-func (self *testBothLogsAuth) Reads(repoId Id, sidecarId Id) bool     { return true }
-func (self *testBothLogsAuth) Writes(repoId Id, sidecarId Id) bool    { return true }
+
+// The device reads both logs.
+func (self *testBothLogsAuth) Reads(repoId Id, sidecarId Id) bool { return true }
+
+// The device writes both logs.
+func (self *testBothLogsAuth) Writes(repoId Id, sidecarId Id) bool { return true }
+
+// The vault and the team record.
 func (self *testBothLogsAuth) Logs() *RecordLogIds {
 	return &RecordLogIds{Team: true, TeamRecordId: &self.teamRecordId}
 }

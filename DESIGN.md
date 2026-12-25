@@ -5419,7 +5419,7 @@ revoke   any writer leaf commits the Removes a signed revocation requires, never
          it admitted from since_n (§7.9's delegation row, D-TEAM-26)
 ```
 
-- **Refresh.** `sidecarTokenManager`, a root file in both legs, runs the sdk schedule on `GET /auth/refresh` through `SidecarApi` with a DPoP proof that crypto/ed25519 signs by the ClientKey (§7.4), and on a refused credential (connect's `AuthorizationClosed`, connect/transport.go:528, or a 401), against §7's 7-day, no-grace expiry (D-TEAM-14); it installs tokens in `SidecarApi` and the keychain and, where connect links, by `api.SetByJwt` and `transport.SetAuth` (:1924). A refused refresh returns the sidecar to `Unenrolled` with its identity and admission; only a `SidecarRevoke` that verifies against the config, announced by the `core` push, a refused bind or the refusal of the credential itself (D-CORE-29, below), means `Revoked`; an unverifiable claim leaves it Unenrolled and alarms (`refused`). Events of an older client generation are dropped. A re-enrollment whose binding got no answer is posted again, its bytes unchanged, until api answers; once api refuses that client's own token, the next enrollment goes past it on a new client, as the generation after it where api had bound it. The next enrollment or pairing posts it before its own, whichever action left it, also while the device still runs on its old client. A start whose candidate's client api refuses runs that old client where api's newest binding is still that client's. After a Postgres restore, a refresh whose identity, binding or registration api lacks answers `restore_required`, and the daemon re-registers its identity and newest binding (`POST /sidecar/bind`, taken once the re-published projection admits the key, and at once on Community, where api holds none ([owner decision 816](#od-816))), then its mail host keys, its DKIM selectors, TLS endpoints and push token (§19.10, §15.9.1).
+- **Refresh.** `sidecarTokenManager`, a root file in both legs, runs the sdk schedule on `GET /auth/refresh` through `SidecarApi` with a DPoP proof that crypto/ed25519 signs by the ClientKey (§7.4), and on a refused credential (connect's `AuthorizationClosed`, connect/transport.go:528, or a 401), against §7's 7-day, no-grace expiry (D-TEAM-14); it installs tokens in `SidecarApi` and the keychain and, where connect links, by `api.SetByJwt` and `transport.SetAuth` (:1924). A refused refresh returns the sidecar to `Unenrolled` with its identity and admission; only a `SidecarRevoke` that verifies against the config, announced by the `core` push, a refused bind or the refusal of the credential itself (D-CORE-29, below), means `Revoked`; an unverifiable claim leaves it Unenrolled and alarms (`refused`). Events of an older client generation are dropped. A re-enrollment whose binding got no answer is posted again, its bytes unchanged, until api answers; once api refuses that client's own token, the next enrollment goes past it on a new client, as the generation after it where api had bound it. A pairing with that same client waits for it instead, since api binds a client once. The next enrollment or pairing posts it before its own, whichever action left it, also while the device still runs on its old client. A start whose candidate's client api refuses runs that old client where api's newest binding is still that client's. After a Postgres restore, a refresh whose identity, binding or registration api lacks answers `restore_required`, and the daemon re-registers its identity and newest binding (`POST /sidecar/bind`, taken once the re-published projection admits the key, and at once on Community, where api holds none ([owner decision 816](#od-816))), then its mail host keys, its DKIM selectors, TLS endpoints and push token (§19.10, §15.9.1).
 - **Refused before it read its removal (D-CORE-29).** The entry that removes a device ends its client, so the refusal can reach the device before the entry does. After api's confirmed refusal of a generation, unless the credential expired, the device asks `GET /network/config/projection` once more with the refused credential alone, asking again every `RemovalCheckRetryInterval` (1 s) for at most `RemovalCheckTimeout` (2 min) while api does not answer or no verified state stands yet. The 401 carries the signed entry that removed it, and nothing else (§7.10's `refused` row), which is a claim like any other (I-4): it counts only when it removes this device's own `sidecar_id` by a statement that the keys, roles and rules of the state this device holds accept. The entry right after the held tip is applied to the log, so callbacks, alarms and the device list hear of it as of any entry. One further on leaves the log where it stands, since the entries between are no longer this device's to read: its `at` past the held tip cannot be checked against the chain, all else is, and the removal is held beside the log. Either way the sidecar is `Revoked(signed)` and keeps its keys ([owner decision 64](#od-64)). A claim that does not verify leaves it `Unenrolled(refused)` with the `refused` alarm, its log, identity and keys untouched; a refusal with no claim leaves it as the refusal did. On Community api holds no log (§7.10's `refused` row), so a device whose store in use is a local one asks api nothing there.
 - **Revocation.** `ur logout` signs a `SidecarRevoke` (`removed`) for its own `sidecar_id`, removes its client (`POST /network/remove-client`) and wipes state. Before that it asks once more for the removal of each client that a re-enrollment here replaced, by that client's own token, and goes on whatever comes of it after 10 s for all of them (`ReplacedRemoveTimeout`): the sign-out itself ends every client ever bound to the device, on hosted by the log's entry and on Community by the signed removal below. Last, before the wipe, it asks the same for the client of a re-enrollment whose binding never finished, which no sign-out ends. When api refuses this device's own token while the log holds the device removed, its client counts as gone on hosted; on Community, whose log api does not read, only once api refuses the token's refresh too, and until then nothing is wiped. A signer allowed above revokes a lost device as `lost`, or as `compromise` with `since_n` (above): the device proposes the first entry timed at or after the loss time the person gives, or the tip where that time is past but later than the log's newest entry (plan, below; [owner decision 292](#od-292)), which the person may move earlier, and lists what P parks and voids before the person confirms on `/dev/tty` or in an app's UI; it signs none whose P holds its own sidecar. The server removes the revoked client (§7.10), closing its connections within about 90 s (server/session/AUTH.md:197); on Community api reads no revocation, so the revoking device removes the revoked client itself in the same act, sending `POST /network/remove-client` with the Signed `SidecarRevoke` and retrying until api answers, and until that removal lands the revoked client passes every server gate while the store's holder and every device refuse it from its entry on (§7.10's Community row, D-TEAM-38; [owner decision 816](#od-816)). On every tier each device holding a kept cloud credential, the revoking device first, removes the revoked device's identity from that resource's list in the same act, so its cloud access ends with its admission (§18.5's revocation; [owner decision 817](#od-817)). Stale revocations (§7.10's `stale` row) ride the act that carries them, under that act's confirmation and, wherever this sidecar registered a live presence key, its one presence check ([owner decision 187](#od-187)): a page Worker's admission, the member's `OwnerConfirm` of an admin-admitted page Worker (`ur approve` on `/dev/tty` included, D-CORE-13), or its answer to that admission's alarm. Every other revocation by a member of another of its own devices runs as 5.4's `PreviewDeviceRevoke` and `RevokeDevice` (D-CORE-20), §18.5's alarm answers that revoke a named device included (the admission alarm, `recovery_rebind` and `recovery_unseen`), with the `since_n` the alarm fixes; a `ur` command confirmed on `/dev/tty`, §18.5's `SidecarApprovals` in an app's UI and a remote-mode app's control calls (5.8) reach them, never MCP. `ur devices` lists 5.4's `Devices()`; `ur devices revoke <name|sidecar_id> [--compromise [--since <time|position>]] [--keep-key <key_id>]...`, which with `--compromise` and no `--since` asks on the terminal for an RFC 3339 time or a log position before it calls the daemon and fails without a terminal, prints the plan, signs once the person confirms on `/dev/tty`, under Presence after the daemon's presence prompt, and at k > 1 also signs the target's `Suspend` (sign); `ur approve <proposal_id>` prints a revocation proposal's plan and signs its `AuthorityCosign` under the same approval. The rules:
 
@@ -5785,7 +5785,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 | Apps, extension | The host's `SidecarKeyStore` (§18.5, §18.7) |
 | Windows | DPAPI |
 | Linux desktop | Secret Service |
-| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: a Secret Service that does not answer at a later start is Failed, never Absent, and gives no way to the key file, nor a key file to a Secret Service that answers later |
+| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: the Secret Service only where it has a default collection to keep the wrap in. One that does not answer at a later start, or has no default collection then, is Failed, and one whose collection is locked is Locked, though its search finds nothing: never Absent. It gives no way to the key file, nor a key file to a Secret Service that answers later |
 | Linux headless | The pass, else a 0600 key file with a warning; on a cloud indexer the key file, which its cloud can read as it can the VM's memory and disks, as the wizard says ([owner decision 817](#od-817)) |
 
 **Forwarding's keys ([owner decision 197](#od-197)).** An app's VPN component keeps its forwarding key, forwarding reader key, forwarding clients' ClientKey seeds and tokens, and a forwarding root key that seals its posture, compiled state and config cache by this section's file sealing, apart from the sidecar role's, so neither reads the other's (§18.6); its key sets sit in two slots, current and next, a set promoted only when the component's own state shows its Delegation live, beside the floor, the highest pin it committed, below which a restored store is pending (§18.6's setup and posture; DESIGN-DETAILS.md section 4); it generates them only at a setup, and after one a store state other than Present leaves forwarding pending, never resets it, and only its sidecar's own sign-out wipes it:
@@ -12217,7 +12217,8 @@ tail     paths that versions after the map's source create, through the PATH_EPO
          every token path the window's versions after the source create (base_entry_version 0) against them, else
          409 naming the paths; creations between an older source and the window are the mapper's to cover, which
          the copy's end LIST and replaying readers catch (owner decision 228); so a creation costs the mapper a
-         longer tail, never a fresh map; a reader opens each sealed name and record of an unfolded version with the
+         longer tail, never a fresh map, and a tail past one part goes in parts (11.8), whose seal and no part is held
+         to the creations; a reader opens each sealed name and record of an unfolded version with the
          keys of the generation its own statement names, never the epoch's or a tail move's p_new, so a creation of
          a newer generation that a tail carried reads through its source before the copy runs, and every
          committed version stays readable across any cut-over (owner decision 381)
@@ -12362,7 +12363,7 @@ message EvsPush {                       // sidecar/protocol/evs.proto, inside §
   bytes repo_id = 1; bytes ref_id = 2; uint32 ref_kind = 3; bytes owner_sidecar_id = 4;
   bytes push_id = 5;                    // 16 random bytes; names this statement only (11.8)
   uint64 base_version = 6; bytes base_chain = 7;        // the head it read: v and C_v
-  repeated EvsChange changes = 8;       // every change, while the signed statement stays <= 1 KiB
+  repeated EvsChange changes = 8;       // every change, while the signed statement stays within its bound
   bytes sealed_metadata_sha256 = 9;     // commits, messages, provenance, epoch_authenticator, EvsImport
   uint64 generation = 10; uint64 path_epoch = 11;
   AuthPin auth = 12;                    // the authorization pin (n, A_n), §7.9
@@ -12517,8 +12518,8 @@ message EvsPlace {                      // where a batch record's bytes are (11.
 ```
 
 ```text
-size     a signed statement is at most 1 KiB, so log pages hold statements; big change lists move to the payload
-         under changes_root
+size     a signed statement is at most 4,334 B, 1 KiB grown by what the double signature adds (owner decision 821),
+         so log pages hold statements; big change lists move to the payload under changes_root
 payload  in the push's batch record for a one-part push, else spread over its parts and its seal: entry versions,
          sealed metadata, inline records, the change list when not inline, the part hashes, the new-objects list
          (segment id, padded size and the UTC day of its upload, from its receipt, or a staged mark for a staged
@@ -12539,7 +12540,7 @@ checks   at push time evs checks that each entry version hashes to its change's 
          drop_sha256, each drop list its listed_sha256 and count, sorted and unrepeated (409 DROP_LIST), a DROP's
          body within 256 KiB and its counts within 1,048,576 in all (owner decision 396), that each staged segment
          hashes to its id and names this push in its header, and that versionless versions keep 11.7's rules (409
-         VERSIONING); a statement over 1 KiB is refused
+         VERSIONING); a statement over its bound (size, above) is refused
 merkle   RFC 9162 hashing: leaf SHA-256(0x00 || bytes), node SHA-256(0x01 || left || right); changes sort by
          their token paths' bytes, each part a contiguous run in part order, so inclusion proofs of two adjacent
          leaves show that no path between them changed (11.9); every proof is repeated, part level last, the leaf
@@ -12908,7 +12909,7 @@ cli       ur history drop <repo>:<path>... [--ref r] [--follow] [--recursive] [-
           list mismatch, prints what frees and what stays, then asks for the typed path (and the word now with
           --now); --follow adds rename ancestors and --recursive a directory's files, each a lineage in one push;
           a head-mode device builds a DROP's list only by walking the path's versions through 11.9's history
-          reads, each statement verified, within HeadDropFetchByteCount (4 MiB, about 4,000 to 8,000 versions
+          reads, each statement verified, within HeadDropFetchByteCount (4 MiB, about 1,000 to 1,200 versions
           across the drop's lineages), taking only map_parts from the dry run, so the signed list stays the
           signer's own enumeration; a longer history answers EVS_DROP_TOO_LARGE, naming ur history drop on a
           device that mirrors the repo (owner decision 396);
@@ -13339,7 +13340,7 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
              record's statement prefix differs
           b  signature by the token's sidecar and client; time_ms within 10 min (parts and seal: 30 min), a time_ms
              further ahead of evs's clock getting 429 TIME_AHEAD with retry_after_ms, which refuses nothing, so a
-             refusal record lasts at most twice that bound and 1 s; statement <= 1 KiB; payload hashes (11.6)
+             refusal record lasts at most twice that bound and 1 s; statement within its bound; payload hashes (11.6)
           c  scope, ref kind and ref mode rules (the refs table below), 11.7's versioning refusals and lock, and the
              repo's format (11.6), else 409 VERSIONING, a format-2 evs's answer outside §19.11's gate, while
              format-1 evs answers a format-2 construct in a push, part or seal 409 FORMAT_UNSUPPORTED
@@ -13422,7 +13423,10 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
           step 7's 200 as its seen_ms (If-Match, retried on 412; owner decision 397) and its {evsd_} hint to
           taskworker (11.13), the fold of the oldest 64 if 96 are unfolded, and, 60 s later, the purge of its
           candidates (11.13), off the reply path
-parts     a push over 1 MiB or 1,024 entry writes goes in n <= 1,024 parts within both bounds, a part holding no
+parts     a push over 1 MiB or 1,024 entry writes goes in n <= 1,024 parts within both bounds, and so does one whose
+          payload leaves its statement no room, since evs appends a payload, or a part with its receipts, beside the
+          push's statement as one batch record of at most 1 MiB: a builder leaves each record that room, and evs
+          answers one past it 400 INVALID before its budget and slots, never 503; a part holding no
           change only when it holds a slice of a spilled section such as sealed metadata or, in format 2, a DROP's
           lists (owner decision 376): such parts come after
           every part that holds a change, carry no changes_root and are no leaf of the statement's root, and
@@ -13774,7 +13778,9 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           that is (present, in place of the two leaves), and, for a path it serves no version, removal or base,
           the present of the path's own change, a write or a removal, and of a strict prefix's removal where such
           a statement holds one, from the record it reads for the leaves, one inclusion proof each, so the
-          reader's walk shows a removal under changes_root as it shows an inline one (owner decision 601); a
+          reader's walk shows a removal under changes_root as it shows an inline one (owner decision 601); a reader
+          pinned further below the window than an EvsSettings bound, 2,048 versions, which re-pins past its budget
+          and walks none of them, gets the proofs of the window's statements alone; a
           listing's deltas each with its inclusion proof
           (delta_proofs, empty for an inline statement),
           past the first each in a frame of its own (continues), so any directory within its 448 KiB lists in any
@@ -13909,7 +13915,7 @@ trusts    for a path it has never read or no longer remembers (its record evicte
 states    a path entry's state is EvsReadPathState {0 unspecified, 1 collected, 2 drop_pending, 3 dropped}, with the
           states' payloads (drop_id, not_before_ms, version) as ordinary fields of that entry; format-1 code
           refuses each as FORMAT_UNSUPPORTED {needs_format: 2}, and the enum joins D-PHASE-9's reservation lint
-budget    a mobile catch-up fetches at most 4 MiB of statements and proofs (4,000-8,000 versions); further behind,
+budget    a mobile catch-up fetches at most 4 MiB of statements and proofs (1,000-1,200 versions); further behind,
           the reader re-pins at the head and marks the gap, shown as "verified since <time>": the pin record
           holds the time of the newest re-pin past the budget, each such re-pin raises §5.4's evs_gap, and
           EvsRepo.VerifiedSince(refId) answers that time, zero when nothing was skipped (§18.5 mirrors it); a
@@ -14439,7 +14445,10 @@ cut       a CUT push (flag 512, format 2; admin, and in a directory repo the aut
           own, or, where the set still lists its erasure, joins its documents to that entry, which keeps the
           epoch its first CUT named, so another erasure's CUT may still drop it while it reads complete, and
           a CUT of an erasure the set has dropped adds it again under the epoch that CUT names (reconcile,
-          below; owner decision 675); evs takes it only at the head's index_epoch, which its step 7 sets to
+          below; owner decision 675); an erasure that no ERASE of its own will end, since a purge, a drop or a later
+          erasure took its content and keys, is taken off by its own device once no index file holds its documents,
+          by a CUT that lists nothing and raises listed_since past it, without which it would keep its place in the
+          set for good; evs takes a CUT only at the head's index_epoch, which its step 7 sets to
           the CUT's version (11.8's 5d), else 409 INDEX_EPOCH, or 409 with the paths past those bounds; so no
           index push but a CLOSURE built before it commits after it, and a list of index files taken at or
           after it is complete (11.14's epoch and erase rows); at the storage limit and while spent it is
@@ -14503,7 +14512,9 @@ file      a person erases one file, standing or removed, of a general repo's sha
           for at least every 6 h, whether it may still erase there or not; and where the removal never committed
           nothing is done. Until then only that device can list it, and erasing the path again finishes it from any
           admin's. A file written again holds back only content that still stands: once the erasure's ERASE committed,
-          a try names the keys of each ERASE of it, those of its index files' old versions too, to evs again, which
+          a try names the keys of each ERASE of it, those of its index files' old versions and of its parts too, to evs
+          again, all together, at most EvsSettings.FileEraseKeyCount (512) an ERASE, since evs keeps a record of each
+          answer that nothing is left and has room for few, which
           finishes any slot a commit left unwritten, then rewrites the index files that hold the erased versions,
           leaves the new file as it is, and ends the erasure, as it does where a directory took the path or the new
           file was erased since, whose own ERASE leaves out the keys an earlier erasure's named, so that each keeps one
@@ -14514,7 +14525,8 @@ file      a person erases one file, standing or removed, of a general repo's sha
           unfinished, and so does one that may erase there and lists the repo's erasures for a person, once an erasure
           has had no ERASE for 25 h: each ends though the device that began it is gone, and no file made at the path
           since need be erased for it. An erasure whose content something else deleted with its keys, a versionless
-          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten; a slot missing under
+          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten and its erasure set
+          lists nothing of it (cut, above); a slot missing under
           a version that stands ends none, since a re-seed may bring it back. A removed file whose versions wait for
           their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the DROP's, the
           one DROP that carries one, name in sealed metadata the ref, that
@@ -15899,8 +15911,10 @@ older     an import merges a store as old as its export, so a device that went o
           the export, with no alarm, however far the store in use goes on; its other refs sync on. `ur storage status`
           says when the export was taken, how many changes are kept aside, and how many the device had read and no
           longer holds. Each ERASE it holds that the export predates it sends to the destination again before that
-          first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. A repo of more refs than one statement covers, 1 MiB of rows,
-          some 18,000, comes in without one
+          first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. Each
+          store numbers its ERASEs past its own export's, so after a second import a held one's version says nothing
+          past where the lower of the two exports' erasure refs ended, and each past there goes again. A repo of more
+          refs than one statement covers, 1 MiB of rows, some 18,000, comes in without one
 vouch     a device that starts at a newer base than an EvsMoved's pin takes it only while its signer stands as a repo
           admin (11.9's judged row), so what a person moved in with a phone would be lost to them with the phone.
           Before its signer stops being one, another repo admin's device signs the same boundary again: the same ref,
@@ -16130,8 +16144,10 @@ joined    a device that joined the network in the middle of the move never used 
           not hold, 404 or arriving there, the device keeps that store in its storage.state and goes on as one that went
           over, unless it knows that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
-          still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
-          an island moves up is still told that a repo to come is not there
+          still moving, never that it is not there. A repo that this device made itself, having used no network store
+          before, can only be in the hosted store: that store's word on it stands, so a creation that was cut off goes on,
+          until the store says that the repo moved down since. An island's log names no store indexer, so a
+          device that joins while an island moves up is still told that a repo to come is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -16147,7 +16163,9 @@ over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its cli
           for a HolderRetryInterval reads the end from the hosted store: it is over once each repo of the log that this
           device reads stands there, and shown Done as last listed, or once the log no longer has the old holder. A repo
           that the holder's last list left behind, or says no device ever placed, is not waited for. Where one never
-          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime
+          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime. Only a
+          device that reads every repo of the log knows from the hosted store that the move is over: one that is let
+          read another repo later looks for the old holder again, as the joined row's
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
@@ -16270,7 +16288,8 @@ give up   any device that may name a store indexer names one: the removal ends a
           The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
           takes no later naming of a person's for its own. A person who names a device drops what the same device still
           has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for,
-          and one that starts signs no naming of its own while the first statement of a person's stands without its second
+          and one that starts signs no naming of its own while the first statement of a person's since then stands
+          without its second
           While the last step runs, the store's log refuses a naming, so its person is told at once instead of naming a
           device whose store ends in the same moment. One whose first statement landed since the removal was asked for
           gives the removal up, though the keeper is the store indexer until its second lands; a second designation
@@ -18773,7 +18792,7 @@ The `tls` component (§5; files `tls_*.go`) accepts streams for its `tls/` regis
 
 | Concern | Rule |
 |---|---|
-| Versions | TLS 1.2 and 1.3; X25519MLKEM768 first, and toward a visitor whose software lacks it, the older groups ([owner decision 821](#od-821)'s answer 4): that visitor's own traffic could be recorded and read later, and the front counts such sessions for the Publish screen |
+| Versions | TLS 1.2 and 1.3; X25519MLKEM768 first, and toward a visitor whose software lacks it, the older groups ([owner decision 821](#od-821)'s answer 4): that visitor's own traffic could be recorded and read later, and the front counts such sessions, which `ur bridge public-tls --status` and the Publish screen show |
 | Slow visitors | Handshake within 10 s; first HTTP request within 30 s; one visitor /64 or /32 holds at most 1/8 of the endpoint's concurrency |
 | Dispatch (D-TLS-13) | By the signed registration's `AppMode` (§9.5), never by ALPN's absence. `http` (default): `h2`, `http/1.1` or no ALPN reach the HTTP front; any other id fails the handshake with `no_application_protocol` (RFC 7301 §3.2). `raw`: a decrypted TCP forward for the declared ids or none, registered only under `public`, where the local service authenticates, or `link`, where the front requires a client certificate whose SPKI SHA-256 equals the publish grant's `link_spki_sha256` (§8.4), over TLS 1.3 so the edge never sees it. `acme-tls/1` reaches only the TLS-ALPN-01 responder. Whatever the ALPN, no application byte reaches the local service before its audience check (§22.8 FS-34) |
 | 421 | Host and `:authority` must equal the SNI (RFC 9113 §9.1.1), since browsers coalesce a network's hosts on one wildcard and address set |
@@ -18981,11 +19000,11 @@ The version 7 request (§16.8) keeps the predecessor’s expiry. While approval 
 `ur bridge public-tls <host>:[<local ip>:]<local port>` (cli/UI.md:47; local ip 127.0.0.1 by default):
 
 1. Check `<host>` against §9.4's grammar, §7.7's client names and 13.9's system host.
-2. Pass §5's `Authorize` (I-8). Without an active approved grant, file §8's request `{dst: [dns:<host>, sock:tls/<port>/<host>], allow: [publish, listen], audience, app_mode, link_spki_sha256, open_routes, visitor_pays, expires}` (§8.5 example 5; the pin only for a raw `link`), print `ur approve <id>` and its approval channels (§16.6; in a tainted run, harness evidence only where the rule names it, [owner decision 142](#od-142)), and wait.
+2. Pass §5's `Authorize` (I-8). Without an active approved grant, file §8's request `{dst: [dns:<host>, sock:tls/<port>/<host>], allow: [publish, listen], audience, app_mode, link_spki_sha256, open_routes, visitor_pays, expires}` (§8.5 example 5; the pin only for a raw `link`), print `ur approve <id>` and its approval channels (§16.6; in a tainted run, harness evidence only where the rule names it, [owner decision 142](#od-142)), and wait. Once the grant stands, revoke this device's own earlier requested grants for exactly this host and socket whose audience, app mode, pin, open routes or visitors-pay mode differ, which a daemon that stopped with its publish leaves in force: the front and the gates take a name's grant only where all its rules agree (8.4).
 3. Get the device certificate if missing, probe the target (13.7), every 10 s while it answers and every 2 s while it does not, then `Listen("tls/<port>/<host>", alpn, app mode)`.
 4. Print the URL (raw `link`: the client-certificate file), expiry, audience and "passthrough: key on this device".
 
-Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `--tcp` (`AppMode` raw, with `--audience public`, or `link`, which writes a client key and certificate whose `link_spki_sha256` the request carries), `--proxy-protocol`; `--sign-in`, the one switch, which publishes under `accounts`, or `--audience`'s choice, with every route required ([owner decision 811](#od-811)); `--route <prefix>=required|optional|public`, repeatable, which writes the endpoint's route table in the config repo; `--visitors-pay off|ask|required` ([owner decision 812](#od-812)). The MCP tool `tls_publish` passes the same gate (§16.5).
+Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `--tcp` (`AppMode` raw, with `--audience public`, or `link`, which writes a client key and certificate whose `link_spki_sha256` the request carries, and which a publish after a daemon's restart uses again while the certificate runs or a grant pinned to the key covers the publish), `--proxy-protocol`; `--sign-in`, the one switch, which publishes under `accounts`, or `--audience`'s choice, with every route required ([owner decision 811](#od-811)); `--route <prefix>=required|optional|public`, repeatable, which writes the endpoint's route table in the config repo; `--visitors-pay off|ask|required` ([owner decision 812](#od-812)). The MCP tool `tls_publish` passes the same gate (§16.5).
 
 ### 13.11 Alternatives considered
 
@@ -23971,7 +23990,8 @@ moves     within a served prefix, the records follow the device's new address in
           person to share again: a new /32 under a new approval, or at once under a standing grant that covers
           it (17.7); a device unseen for ShareRouteAbsentTimeout (7 d) loses its /32 route and keeps its share;
           a connection to the old address ends, and a client reconnects once its browse shows the new one
-unshare   ur bridge unshare <device>: no longer published, and a /32 route its share filed is withdrawn
+unshare   ur bridge unshare <device>: no longer published, and a /32 route its share filed is withdrawn, once
+          no share of another name of the device at that address holds it
 ```
 
 **Types** (Q-BRIDGE-10). A host gathers and publishes only the types of the effective list, so the network is not shown every device's every service:
