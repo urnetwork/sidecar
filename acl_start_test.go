@@ -14,7 +14,7 @@ import (
 )
 
 // §20.4's Community column, as GET /sidecar/limits gives it and a writer holds a document to it.
-func aclTestCommunityLimits() *AclLimits {
+func aclTestCommunityWriterLimits() *AclLimits {
 	return aclWriterLimits(&QuotaLimits{Tier: "free", Enforced: true, Limits: map[string]int64{"acl_rules": 50, "acl_requests": 1}}, DefaultSidecarSettings().AclWriter)
 }
 
@@ -75,7 +75,7 @@ func TestAclStartDocumentIsWhatHoldsWithoutOne(t *testing.T) {
 // On Community the starting document is one a save takes as it stands, which the implicit one is not: its first rule
 // names each action but publish, and no rule names another network. All else is the implicit document's.
 func TestAclStartDocumentSavesOnCommunity(t *testing.T) {
-	limits := aclTestCommunityLimits()
+	limits := aclTestCommunityWriterLimits()
 	validate := func(source []byte) error {
 		world := newAclCompileWorld("community start")
 		owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
