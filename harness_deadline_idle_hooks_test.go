@@ -89,7 +89,7 @@ func newTestIdleRun(t *testing.T, router *testIdleRouter, cores int, files map[s
 // Says what became of each call of the run and its children, where the test fails and one was refused: a script goes on.
 func (self *testGateRun) showRefusals(t *testing.T) {
 	t.Helper()
-	var lock sync.Mutex
+	var stateLock sync.Mutex
 	var calls []string
 	failed := false
 	subscription := self.agent.Subscribe(func(event *HarnessEvent) {
@@ -100,8 +100,8 @@ func (self *testGateRun) showRefusals(t *testing.T) {
 		var call string
 		event.Decode("isError", &isError)
 		event.Decode("toolCallId", &call)
-		lock.Lock()
-		defer lock.Unlock()
+		stateLock.Lock()
+		defer stateLock.Unlock()
 		if isError {
 			calls, failed = append(calls, fmt.Sprintf("%s %s: %s", event.Agent, call, event.Field("result"))), true
 		} else {
@@ -110,8 +110,8 @@ func (self *testGateRun) showRefusals(t *testing.T) {
 	})
 	t.Cleanup(func() {
 		subscription()
-		lock.Lock()
-		defer lock.Unlock()
+		stateLock.Lock()
+		defer stateLock.Unlock()
 		if t.Failed() && failed {
 			t.Logf("calls, and why some were refused:\n%s", strings.Join(calls, "\n"))
 		}
