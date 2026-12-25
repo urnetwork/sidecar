@@ -281,9 +281,15 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			}
 			return nil
 		}
-		if choice.All && errors.Is(err, ErrThreadReviewChanged) {
-			// its branch moved, or is merged already: its own sheet, or the next scan, says which
-			blocked(v, "", "This work changed since it was found. Review it by itself")
+		if choice.All && err != nil && ctx.Err() == nil {
+			// nothing takes it from here, as a linked worktree's changes or files uncommitted on the default branch, or its
+			// repository can't be read: no one item keeps the others from being finished
+			why := "This work can't be finished from here now"
+			if errors.Is(err, ErrThreadReviewChanged) {
+				// its branch moved, or is merged already: its own sheet, or the next scan, says which
+				why = "This work changed since it was found. Review it by itself"
+			}
+			blocked(v, "", why)
 			continue
 		}
 		if err != nil {

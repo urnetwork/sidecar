@@ -999,6 +999,61 @@ func TestAFollowThatLeftEntriesUnreadReadsOnSoon(t *testing.T) {
 	}
 }
 
+// A pin past the entries a follow left unread is judged once they are read, since the app sends it once: withheld where
+// api's log ends below it, or where api goes on saying that there is more and brings none of it, and a fork where the
+// log holds another chain at it. Each is raised once, and not while entries still come.
+func TestAWitnessPastUnreadEntriesIsJudgedAsTheyAreRead(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// how the pages are cut (testForwarderPagedProjection)
+		entryCount int32
+		// how far past the network's newest entry the pin is
+		ahead uint64
+		alarm SidecarHeadAlarm
+	}{
+		{name: "the log ends below the pin", entryCount: 1, ahead: 40, alarm: SidecarHeadAlarmWithheld},
+		{name: "more is said and none is brought", entryCount: -1, alarm: SidecarHeadAlarmWithheld},
+		{name: "another chain at the pin", entryCount: 1, alarm: SidecarHeadAlarmFork},
+	} {
+		world := newTestForwarderWorld(t)
+		world.settings.FollowPageMaxCount = 1
+		paged := &testForwarderPagedProjection{inner: world.api.inner}
+		world.api.inner = paged
+		forwarder := world.forwarder()
+		net := world.net
+		before := net.n
+		net.consentedMember("other")
+		if net.n < before+2 {
+			t.Fatalf("the test needs two entries past %d, has them through %d", before, net.n)
+		}
+		world.publish()
+		paged.entryCount.Store(test.entryCount)
+		alarms := func() []string {
+			return slices.DeleteFunc(world.events.list(), func(event string) bool { return !strings.HasPrefix(event, "head_alarm") })
+		}
+		if err := forwarder.Witness(&bridge.AuthPin{Version: net.n + test.ahead, Chain: bytes.Repeat([]byte{4}, sha256.Size)}, false); err != nil {
+			t.Fatal(err)
+		}
+		world.settle(forwarder)
+		followCount := 1
+		if 0 < test.entryCount {
+			followCount = int(net.n - before - 1)
+		}
+		for follow := range followCount {
+			if raised := alarms(); len(raised) != 0 {
+				t.Fatalf("%s: after %d follows with entries unread: %v", test.name, follow+1, raised)
+			}
+			world.advance(forwarder, world.settings.FollowRetryInterval)
+		}
+		for range 2 {
+			if raised := alarms(); !slices.Equal(raised, []string{"head_alarm " + string(test.alarm)}) {
+				t.Fatalf("%s: %v at %d of %d entries", test.name, raised, forwarder.Status().Tip.GetVersion(), net.n)
+			}
+			world.advance(forwarder, world.settings.FollowRetryInterval)
+		}
+	}
+}
+
 // A projection reader that cuts each page to entryCount entries and says there is more: 0 cuts none, and -1 answers no
 // entry of those there are.
 type testForwarderPagedProjection struct {
