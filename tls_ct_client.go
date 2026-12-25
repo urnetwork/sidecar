@@ -13,6 +13,10 @@
 // keyless query is best effort, so a failure here is what the watch shows as degraded, and never an alarm. What was read
 // before a failure is answered beside it with its cursor, so a source that fails now and then still moves on.
 //
+// A certificate crt.sh gives whole that x509 does not parse is no failure: the log holds it as it is, so it would stop
+// the source at its id for ever. It is answered with no key, by its hash and what the listing says of it, for the
+// reader to judge: D-TLS-8's watch alarms on it, since no device can have attested it.
+//
 // A query never rides a URnetwork proxy (§2.8 ext-1): with no Transport given the client dials directly, with no
 // proxy of any kind, the environment's included. A query's url carries the domain asked about, which is what ext-1
 // says the source sees; nothing here logs it (I-13). Safe for concurrent use.
@@ -47,6 +51,9 @@ const (
 
 // A source gave no usable answer: unreachable, refused, rate limited, past a bound, or not in its own form.
 var ErrTlsCtSource = errors.New("tls ct: the source gave no usable answer")
+
+// A whole certificate that x509 does not parse.
+var errTlsCtUnparsedCertificate = fmt.Errorf("%w: a certificate that does not parse", ErrTlsCtSource)
 
 // RFC 6962's poison extension, which marks a precertificate.
 var tlsCtPoisonExtensionId = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11129, 2, 4, 3}
@@ -85,11 +92,11 @@ type TlsCtCertificate struct {
 	// The source's name and its own id for the entry.
 	Source   string
 	SourceId string
-	// Of the key's DER SubjectPublicKeyInfo.
+	// Of the key's DER SubjectPublicKeyInfo. Zero for a certificate that does not parse.
 	SpkiSha256 [sha256.Size]byte
 	// Of the logged certificate's DER. Zero where the source gives none.
 	CertSha256 [sha256.Size]byte
-	// The DNS names, lowercase, sorted, each once.
+	// The DNS names, lowercase, sorted, each once. For a certificate that does not parse, those the listing matched.
 	DnsNames  []string
 	NotBefore time.Time
 	NotAfter  time.Time
@@ -334,9 +341,30 @@ type tlsCtCrtSh struct {
 	client *TlsCtClient
 }
 
-// One entry of crt.sh's listing. It names no key, so the entry's certificate is fetched by its id.
+// One entry of crt.sh's listing. It names no key, so the entry's certificate is fetched by its id. The rest is what is
+// told of a certificate that does not parse.
 type tlsCtCrtShEntry struct {
 	Id int64 `json:"id"`
+	// The names the search matched, a line each.
+	NameValue string `json:"name_value"`
+	NotBefore string `json:"not_before"`
+	NotAfter  string `json:"not_after"`
+}
+
+// A listing's times, in UTC.
+const tlsCtCrtShTimeLayout = "2006-01-02T15:04:05"
+
+// Gives certificate, which did not parse, the entry's names and validity. An entry with none is the source failing, since
+// a certificate with no names or no end would be judged by nobody.
+func (self *tlsCtCrtShEntry) describe(certificate *TlsCtCertificate) error {
+	names := tlsCtCanonicalNames(strings.Split(self.NameValue, "\n"))
+	notBefore, beforeErr := time.Parse(tlsCtCrtShTimeLayout, self.NotBefore)
+	notAfter, afterErr := time.Parse(tlsCtCrtShTimeLayout, self.NotAfter)
+	if len(names) == 0 || beforeErr != nil || afterErr != nil {
+		return fmt.Errorf("%w, its entry with no names or validity", errTlsCtUnparsedCertificate)
+	}
+	certificate.DnsNames, certificate.NotBefore, certificate.NotAfter = names, notBefore, notAfter
+	return nil
 }
 
 // See TlsCtSource.
@@ -357,6 +385,7 @@ func (self *tlsCtCrtSh) Issuances(ctx context.Context, domain string, cursor str
 	}
 	// the name itself, then every name under it, which the wildcards over them match too
 	ids := []int64{}
+	idEntries := map[int64]*tlsCtCrtShEntry{}
 	for _, pattern := range []string{domain, "%." + domain} {
 		query := url.Values{}
 		query.Set("q", pattern)
@@ -376,6 +405,11 @@ func (self *tlsCtCrtSh) Issuances(ctx context.Context, domain string, cursor str
 			}
 			if after < entry.Id {
 				ids = append(ids, entry.Id)
+				if listed, ok := idEntries[entry.Id]; ok {
+					// each pattern lists the names it matched
+					entry.NameValue += "\n" + listed.NameValue
+				}
+				idEntries[entry.Id] = entry
 			}
 		}
 	}
@@ -393,6 +427,9 @@ func (self *tlsCtCrtSh) Issuances(ctx context.Context, domain string, cursor str
 			return tlsCtReadBefore(certificates, strconv.FormatInt(after, 10), err)
 		}
 		certificate, err := parseTlsCtCertificate(body)
+		if errors.Is(err, errTlsCtUnparsedCertificate) {
+			err = idEntries[id].describe(certificate)
+		}
 		if err != nil {
 			return tlsCtReadBefore(certificates, strconv.FormatInt(after, 10), err)
 		}
@@ -407,10 +444,13 @@ func (self *tlsCtCrtSh) Issuances(ctx context.Context, domain string, cursor str
 	return certificates, strconv.FormatInt(after, 10), nil
 }
 
-// A logged certificate or precertificate, PEM or DER, in the client's form.
+// A logged certificate or precertificate, PEM or DER, in the client's form. A PEM certificate that does not parse is
+// answered by its hash alone beside errTlsCtUnparsedCertificate; other bytes that do not parse, a busy page's, are the
+// source failing.
 func parseTlsCtCertificate(data []byte) (*TlsCtCertificate, error) {
 	der := data
-	if block, _ := pem.Decode(bytes.TrimSpace(data)); block != nil {
+	block, _ := pem.Decode(bytes.TrimSpace(data))
+	if block != nil {
 		if block.Type != "CERTIFICATE" {
 			return nil, fmt.Errorf("%w: not a certificate", ErrTlsCtSource)
 		}
@@ -418,7 +458,10 @@ func parseTlsCtCertificate(data []byte) (*TlsCtCertificate, error) {
 	}
 	parsed, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil, fmt.Errorf("%w: a certificate that does not parse", ErrTlsCtSource)
+		if block == nil {
+			return nil, fmt.Errorf("%w: not a certificate", ErrTlsCtSource)
+		}
+		return &TlsCtCertificate{CertSha256: sha256.Sum256(der)}, errTlsCtUnparsedCertificate
 	}
 	certificate := &TlsCtCertificate{
 		SpkiSha256: sha256.Sum256(parsed.RawSubjectPublicKeyInfo),

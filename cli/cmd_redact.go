@@ -409,8 +409,13 @@ func urRedactionLine(view *sidecar.RedactionListView, entry *sidecar.RedactionEn
 			line += " " + reasoning
 		}
 	}
+	// Several runs may have sent it to one destination in one second.
+	sent := map[string]bool{}
 	for _, caveat := range entry.Caveats() {
-		line += "  " + urRedactionCaveat(caveat)
+		if where := urRedactionCaveat(caveat); !sent[where] {
+			sent[where] = true
+			line += "  " + where
+		}
 	}
 	if 0 < len(entry.SeenAgainRunIds) {
 		names := []string{}

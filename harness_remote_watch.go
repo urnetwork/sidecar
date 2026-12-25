@@ -195,13 +195,12 @@ func harnessRemoteEvent(event *HarnessEvent, status bool) *HarnessEvent {
 		return nil
 	}
 	if status {
-		switch event.Type {
-		case HarnessEventAgentStart, HarnessEventAgentEnd, HarnessEventAgentSettled, HarnessEventAgentExited, HarnessEventAgentSpawned:
-			state := NewHarnessEvent(event.Type)
-			state.Agent, state.Seq = event.Agent, event.Seq
-			return state
+		if !harnessStatusWatched(event.Type) {
+			return nil
 		}
-		return nil
+		state := NewHarnessEvent(event.Type)
+		state.Agent, state.Seq = event.Agent, event.Seq
+		return state
 	}
 	switch event.Type {
 	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventUiResponse, HarnessEventAttachStatus, HarnessEventAttestation,
