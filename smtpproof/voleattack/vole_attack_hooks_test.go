@@ -304,8 +304,8 @@ func TestVoleTranscriptIsThePlans(t *testing.T) {
 		challenge1 := testVoleHash("urnetwork vole 1 chall1", chall1...)
 		challenge2 := testVoleHash("urnetwork vole 1 chall2", challenge1[:],
 			proof[testVoleUHash:testVoleUHash+32], proof[testVoleVHash:testVoleQuickSilver], proof[testVoleWitnessHash:testVoleWitnessHash+32])
-		challenge3 := testVoleHash("urnetwork vole 1 chall3", challenge2[:],
-			proof[testVoleQuickSilver:testVoleQuickSilver+16], proof[testVoleQuickSilver+16:testVoleQuickSilver+32], opDigest[:])
+		// a0 and a1 are one 32-octet field, as format 1's table has them in one row and Ũ's two hashes in one
+		challenge3 := testVoleHash("urnetwork vole 1 chall3", challenge2[:], proof[testVoleQuickSilver:testVoleQuickSilver+32], opDigest[:])
 		if !bytes.Equal(challenge3[:16], proof[testVoleDelta:testVoleDelta+16]) {
 			t.Errorf("set %d: Δ computed from the plan's transcript is %x, the proof's %x", params.Id(), challenge3[:16], proof[testVoleDelta:testVoleDelta+16])
 		}

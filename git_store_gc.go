@@ -18,6 +18,8 @@
 //	          stands of it stays, and the fetch brings the rest. What is unreached goes
 //	          once its file is older than StorePruneAge, as git's own does, which is stock git's grace too
 //	graph     git's commit-graph is written again where packs newer than it hold enough (git_commit_graph.go)
+//	lent      while a clone that stock git or jj made borrows the store (evs_local_lend.go), nothing is taken: what such a
+//	          clone still reads can't be told
 //	forget    a worktree whose directory is gone, or holds another, stays registered StoreForgetAge from when a
 //	          command or an upkeep last found it, its tips roots as before; an agent's own workspace is forgotten at
 //	          once, but for the last worktree of a store no mount serves, so a repo used again within StoreForgetAge is
@@ -57,6 +59,9 @@ const gitStorePrunedName = gitStoreDirectory + "/pruned"
 
 // A prune that found something it cannot prove: nothing was taken.
 var ErrGitStoreUnproven = errors.New("git: the device's store holds what cannot be proved unreached, so nothing was removed")
+
+// A clone stock git made borrows the store, which a prune takes nothing from then.
+var errGitStoreLent = errors.New("git: a clone that stock git made borrows the device's store")
 
 // Packs the objects list names, a line each of an oid and the name a tree gives it, into the bare repository at
 // directory under prefix, answering what stands after prefix in the pack's name (git pack-objects).
@@ -536,6 +541,9 @@ func (self *GitStore) prune(ctx context.Context, packer GitStorePacker, result *
 		return err
 	}
 	reached, err := self.reached(ctx, result)
+	if errors.Is(err, errGitStoreLent) {
+		return self.dropTemporaries()
+	}
 	if err != nil {
 		return err
 	}
@@ -702,9 +710,15 @@ func (self *GitStore) reached(ctx context.Context, result *gitStoreUpkeepResult)
 	if err != nil {
 		return nil, err
 	}
-	gone := []Id{}
+	gone, lent := []Id{}, false
 	for id, worktree := range worktrees {
-		stands, err := self.walkWorktree(ctx, id, worktree, reached)
+		var stands bool
+		if worktree != nil && worktree.Stock {
+			stands, err = self.stockStands(id, worktree)
+			lent = lent || stands
+		} else {
+			stands, err = self.walkWorktree(ctx, id, worktree, reached)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -729,6 +743,9 @@ func (self *GitStore) reached(ctx context.Context, result *gitStoreUpkeepResult)
 			return nil, err
 		}
 		result.ForgottenCount += 1
+	}
+	if lent {
+		return nil, errGitStoreLent
 	}
 	// what a forgotten one registered is no root
 	if refs, err = self.refs.List(gitRefsPrefix); err != nil {
@@ -786,6 +803,35 @@ func (self *GitStore) walkWorktree(ctx context.Context, id Id, worktree *gitStor
 	}
 	if err != nil {
 		return false, err
+	}
+	tips, err := self.registeredTips(id)
+	if err != nil {
+		return false, err
+	}
+	worktree.SeenMs = self.clock.Now().UnixMilli()
+	return true, self.register(id, worktree, tips)
+}
+
+// Whether a clone that stock git made still borrows the store, noted as seen where it does: false for one that is gone,
+// or that somebody gave a copy of its own.
+func (self *GitStore) stockStands(id Id, worktree *gitStoreWorktree) (bool, error) {
+	repository, closeRepository, err := self.openWorktree(id, worktree)
+	if err != nil {
+		return false, fmt.Errorf("%w: a clone does not read: %w", ErrGitStoreUnproven, err)
+	}
+	if repository == nil {
+		return false, nil
+	}
+	defer closeRepository()
+	held, err := gitReadFile(repository.fileSystem, gitAlternatesName, self.settings.StateFileByteCount)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w: a clone does not read: %w", ErrGitStoreUnproven, err)
+	}
+	if !strings.Contains(string(held), gitAlternatesLine(path.Join(filepath.ToSlash(self.directory), "objects"))) {
+		return false, nil
 	}
 	tips, err := self.registeredTips(id)
 	if err != nil {

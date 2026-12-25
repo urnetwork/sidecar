@@ -40,6 +40,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -194,6 +195,26 @@ type BridgeAddressPlan struct {
 	block    bridgePrefix
 	previous *bridgePrefix
 	ledger   *BridgeLedger
+	// The ranges of the network's roles (acl_policy_roles.go), and the one the next draw is for, nil for a device of no
+	// role with one.
+	roleRanges []aclRoleRange
+	roleRange  *aclRoleRange
+}
+
+// The plan with its draws for sidecarId at state, by the roles block that local compiled; nil has none.
+func (self *BridgeAddressPlan) drawFor(state *ConfigState, local *AclLocalPolicy, sidecarId Id) *BridgeAddressPlan {
+	if local == nil {
+		return self
+	}
+	for i := range local.Roles {
+		if hosts := local.Roles[i].hosts; hosts != nil {
+			self.roleRanges = append(self.roleRanges, *hosts)
+		}
+	}
+	if role := aclRoleOfDevice(state, local.Roles, sidecarId); role != nil {
+		self.roleRange = role.hosts
+	}
+	return self
 }
 
 // The plan of a block over a ledger. block is the one a reader holds from ReadBridgeBlock, so it has passed
@@ -260,30 +281,40 @@ func (self *BridgeAddressPlan) lowerHostFree(hostBits uint32) bool {
 	return bridgeHostBitsValid(hostBits) && hostBits < bridgeUpperHostBits && !self.ledger.HostBitsTaken(hostBits)
 }
 
-// An address to propose for a host that holds none: a free /32 of the lower /17, drawn evenly with random
-// (crypto/rand's reader when nil); once the lower /17 is full, the highest free /32 of the upper /17 that no alias or
+// An address to propose for a host that holds none: a free /32 of its role's range, else of the lower /17 outside every
+// role's range, else of the whole lower /17, drawn evenly with random (crypto/rand's reader when nil); once the lower /17 is full, the highest free /32 of the upper /17 that no alias or
 // exposed prefix holds. ErrBridgeAddressesExhausted when the block has none. The log decides: the caller files it
 // and reads the ledger again.
 func AllocateBridgeAddress(plan *BridgeAddressPlan, random io.Reader) (uint32, error) {
 	if random == nil {
 		random = rand.Reader
 	}
-	freeCount := bridgeLowerHostCount - plan.ledger.LowerTakenCount()
-	if 0 < freeCount {
-		// an even draw over the free hosts: the index-th free one in address order
-		index, err := bridgeRandomBelow(random, uint32(freeCount))
+	places := []func(hostBits uint32) bool{}
+	if plan.roleRange != nil {
+		places = append(places, plan.roleRange.has)
+	}
+	if len(plan.roleRanges) != 0 {
+		places = append(places, func(hostBits uint32) bool {
+			return !slices.ContainsFunc(plan.roleRanges, func(hosts aclRoleRange) bool { return hosts.has(hostBits) })
+		})
+	}
+	places = append(places, func(hostBits uint32) bool { return true })
+	for _, place := range places {
+		free := []uint32{}
+		for hostBits := uint32(0x100); hostBits < bridgeUpperHostBits; hostBits += 1 {
+			if place(hostBits) && plan.lowerHostFree(hostBits) {
+				free = append(free, hostBits)
+			}
+		}
+		if len(free) == 0 {
+			continue
+		}
+		// an even draw over the free hosts
+		index, err := bridgeRandomBelow(random, uint32(len(free)))
 		if err != nil {
 			return 0, err
 		}
-		for hostBits := uint32(0x100); hostBits < bridgeUpperHostBits; hostBits += 1 {
-			if !plan.lowerHostFree(hostBits) {
-				continue
-			}
-			if index == 0 {
-				return plan.block.address | hostBits, nil
-			}
-			index -= 1
-		}
+		return plan.block.address | free[index], nil
 	}
 	for hostBits := uint32(0xffff); bridgeUpperHostBits <= hostBits; hostBits -= 1 {
 		if plan.upperHostFree(hostBits) {

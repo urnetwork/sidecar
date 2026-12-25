@@ -113,7 +113,7 @@ func TestUrJjSetup(t *testing.T) {
 	if err := json.Unmarshal([]byte(out.String()), &report); err != nil {
 		t.Fatalf("%v in %s", err, out)
 	}
-	for _, name := range []string{"dir", "jj_version", "git_version", "settings", "restated_count", "network_id", "client_id", "sidecar_id", "agent", "enclave"} {
+	for _, name := range []string{"dir", "jj_version", "git_version", "settings", "restated_count", "network_id", "client_id", "sidecar_id", "agent"} {
 		if _, ok := report[name]; !ok {
 			t.Errorf("--json leaves out %s: %s", name, out)
 		}
@@ -125,17 +125,17 @@ func TestUrJjSetup(t *testing.T) {
 		}
 	}
 	if strings.Contains(config, "auto-track") {
-		t.Errorf("automatic tracking is off outside an enclave: %s", config)
+		t.Errorf("setup writes which files jj takes: %s", config)
 	}
 
-	// an agents' enclave
+	// an agents' enclave gets the same (Q-JJ-5)
 	cli, out = newCli()
 	cli.container = true
-	if code := testUrRun(cli, "jj", "setup", repo); code != urExitOk || !strings.Contains(out.String(), "jj git push -c @") || !strings.Contains(out.String(), "jj file track") {
+	if code := testUrRun(cli, "jj", "setup", repo); code != urExitOk || !strings.Contains(out.String(), "jj git push -c @") || !strings.Contains(out.String(), "look at jj status before a push") {
 		t.Fatalf("exit %d: %s", code, out)
 	}
-	if config := testUrJjRun(t, jjPath, repo, "config", "list", "--repo"); !strings.Contains(config, `snapshot.auto-track = "none()"`) {
-		t.Errorf("an enclave's jj tracks files nobody added: %s", config)
+	if config := testUrJjRun(t, jjPath, repo, "config", "list", "--repo"); strings.Contains(config, "auto-track") {
+		t.Errorf("setup writes which files an enclave's jj takes: %s", config)
 	}
 }
 

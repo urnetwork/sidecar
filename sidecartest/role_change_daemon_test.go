@@ -28,7 +28,8 @@ func (self *testRoleWorld) app(name string) *Fs98AppHost {
 func (self *testRoleWorld) daemonPlan(name string, member string, role string) *sidecar.SidecarRolePlan {
 	self.t.Helper()
 	plan := &sidecar.SidecarRolePlan{}
-	params := &sidecar.DaemonTeamRoleParams{MemberId: self.memberIds[member], Role: role}
+	address := testRoleAddress(member)
+	params := &sidecar.DaemonTeamRoleParams{MemberId: self.memberIds[member], Role: role, Address: &address}
 	if err := self.hosts[name].Call(sidecar.DaemonModeControl, false, sidecar.DaemonMethodTeamRolesPlan, params, plan); err != nil {
 		self.t.Fatal(err)
 	}
@@ -70,7 +71,8 @@ func TestARoleIsChangedThroughTheDaemon(t *testing.T) {
 	if own := world.plan("owner", "kim", bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN); plan.Digest != own.Digest || plan.Needed != 2 {
 		t.Fatalf("the daemon plans %+v, the core %+v", plan, own)
 	}
-	params := &sidecar.DaemonTeamRoleParams{MemberId: world.memberIds["kim"], Role: "network_admin", Digest: plan.Digest}
+	address := testRoleAddress("kim")
+	params := &sidecar.DaemonTeamRoleParams{MemberId: world.memberIds["kim"], Role: "network_admin", Address: &address, Digest: plan.Digest}
 
 	// another change than the one that was read signs nothing, and asks nobody
 	stale := *params
@@ -105,7 +107,7 @@ func TestARoleIsChangedThroughTheDaemon(t *testing.T) {
 	if shown == nil || !shown.MaySign || !shown.Completes {
 		t.Fatalf("lin reads %+v", shown)
 	}
-	sign := &sidecar.DaemonTeamChangeSignParams{ProposalId: shown.ProposalId, Digest: shown.Digest}
+	sign := &sidecar.DaemonTeamChangeSignParams{ProposalId: shown.ProposalId, Addresses: world.addresses(), Digest: shown.Digest}
 	signed := &sidecar.DaemonTeamRoleReply{}
 	if err := world.hosts["lin"].Call(sidecar.DaemonModeControl, true, sidecar.DaemonMethodTeamChangesSign, sign, signed); err != nil ||
 		signed.Refusal != nil || signed.Position == 0 || world.hosts["lin"].Presence.AssertCount() != prompts+1 {
@@ -125,7 +127,7 @@ func TestAWaitingChangeIsSignedThroughTheDaemon(t *testing.T) {
 	if shown == nil {
 		t.Fatal("nothing waits for lin")
 	}
-	params := &sidecar.DaemonTeamChangeSignParams{ProposalId: shown.ProposalId, Digest: shown.Digest}
+	params := &sidecar.DaemonTeamChangeSignParams{ProposalId: shown.ProposalId, Addresses: world.addresses(), Digest: shown.Digest}
 	unread := *params
 	unread.Digest = strings.Repeat("0", len(shown.Digest))
 	if _, _, err := world.twoCalls(app, sidecar.DaemonMethodTeamChangesSignBegin, &unread, sidecar.DaemonMethodTeamChangesSignFinish); err == nil ||
@@ -149,7 +151,8 @@ func TestAWaitingChangeIsSignedThroughTheDaemon(t *testing.T) {
 func TestTheDaemonsRoleMethodsAreThePersons(t *testing.T) {
 	world := newTestRoleWorld(t, 0, nil, []string{"kim"})
 	plan := world.daemonPlan("owner", "kim", "auditor")
-	params := &sidecar.DaemonTeamRoleParams{MemberId: world.memberIds["kim"], Role: "auditor", Digest: plan.Digest}
+	address := testRoleAddress("kim")
+	params := &sidecar.DaemonTeamRoleParams{MemberId: world.memberIds["kim"], Role: "auditor", Address: &address, Digest: plan.Digest}
 	for _, method := range []string{
 		sidecar.DaemonMethodTeamRolesChange, sidecar.DaemonMethodTeamRolesChangeBegin, sidecar.DaemonMethodTeamRolesChangeFinish,
 		sidecar.DaemonMethodTeamChangesSign, sidecar.DaemonMethodTeamChangesSignBegin, sidecar.DaemonMethodTeamChangesSignFinish,

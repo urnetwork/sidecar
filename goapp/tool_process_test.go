@@ -19,6 +19,8 @@ import (
 // This test binary stands in for the compiler: with the first argument below it is the tool.
 const testToolCommand = "stand-in-tool"
 
+const testToolChangedExitCode = 86
+
 func TestMain(m *testing.M) {
 	if 1 < len(os.Args) && os.Args[1] == testToolCommand {
 		os.Exit(runTestTool(os.Args[2:]))
@@ -51,6 +53,8 @@ func runTestTool(arguments []string) int {
 			fmt.Println(strings.Repeat("x", 1023))
 		}
 		return 0
+	case "changed":
+		return testToolChangedExitCode
 	case "hang":
 		time.Sleep(time.Hour)
 	}
@@ -97,6 +101,23 @@ func TestProcessToolRunnerReturnsAFault(t *testing.T) {
 	result, err := newTestProcessRunner(t).RunTool(t.Context(), &ToolCall{Arguments: []string{testToolCommand, "fail"}})
 	if err != nil || result.ExitCode != 2 || string(result.Stdout) != "main.go:1:1: a fault\n" {
 		t.Errorf("%+v, %v", result, err)
+	}
+}
+
+// ur takes a command of its own before the tool's arguments, and says so where an update put another ur in its place. A
+// tool that can't tell ends with that code as with any other.
+func TestProcessToolRunnerTellsAChangedProgram(t *testing.T) {
+	runner := newTestProcessRunner(t)
+	result, err := runner.RunTool(t.Context(), &ToolCall{Arguments: []string{testToolCommand, "changed"}})
+	if err != nil || result.ExitCode != testToolChangedExitCode {
+		t.Errorf("without the code: %+v, %v", result, err)
+	}
+	runner.args.ToolArguments, runner.args.ChangedExitCode = []string{testToolCommand}, testToolChangedExitCode
+	if result, err := runner.RunTool(t.Context(), &ToolCall{Arguments: []string{"changed"}}); !errors.Is(err, ErrToolChanged) {
+		t.Errorf("another ur: %+v, %v", result, err)
+	}
+	if result, err := runner.RunTool(t.Context(), &ToolCall{Arguments: []string{"fail"}}); err != nil || result.ExitCode != 2 {
+		t.Errorf("a fault: %+v, %v", result, err)
 	}
 }
 

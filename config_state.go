@@ -241,6 +241,8 @@ type ConfigState struct {
 	tagClaims map[Id]*bridge.TagClaimRow
 	// what each of the network's own roles lets its people manage, by role id (config_rights.go)
 	roleRights map[Id]*bridge.RoleRightsRow
+	// each store given over to the hosted store, by its Genesis, for the network's life (config_hosted_merge.go)
+	hostedMerges map[[sha256.Size]byte]*bridge.HostedMergeRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
 	// (bridge_statement.go). Rows carry none of them, so a base empties it and its tail re-applies.
 	bridge *BridgeLog
@@ -257,6 +259,13 @@ type ConfigState struct {
 
 	// the log's kept states, which StateAt reads; nil for a state no log made
 	history *configStateHistory
+
+	// set on the state a held log answers (config_held.go): the log's own state at n, which what was signed there is
+	// judged by, while this one holds nobody that the log removed since
+	judged *ConfigState
+	// the newest entry past n that removed somebody from this state (configRemovedThrough), and on the state of a walk past
+	// a hold the entry it read; 0 on every other
+	removedThrough uint64
 
 	aclOnce  sync.Once
 	acl      *AclState
@@ -789,6 +798,7 @@ func (self *ConfigState) logRows() *bridge.ProjectionRows {
 	}
 	rows.TagClaims = self.tagClaimRows()
 	rows.RoleRights = self.roleRightsRows()
+	rows.HostedMerges = self.hostedMergeRows()
 	return rows
 }
 
@@ -971,6 +981,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		indexers:            state.indexers,
 		tagClaims:           state.tagClaims,
 		roleRights:          state.roleRights,
+		hostedMerges:        state.hostedMerges,
 		bridge:              state.bridge,
 		ring:                state.ring,
 		chains:              state.chains,
@@ -978,6 +989,8 @@ func configCopyState(state *ConfigState) *ConfigState {
 		basePins:            state.basePins,
 		history:             state.history,
 		signingKeys:         state.signingKeys,
+		judged:              state.judged,
+		removedThrough:      state.removedThrough,
 		unrecorded:          state.unrecorded,
 
 		headSettingsRecordSha256:        state.headSettingsRecordSha256,

@@ -5,8 +5,8 @@ package sidecar
 // The app's host as the router's local engine (infer_host.go, infer_host_engine.go; INFER-M11-06): a call through the
 // router reaching a stand-in host with the model's whole file and the load settings §6.5 asks, the host's events
 // streamed back, FP32 activations on iOS's GPUs and Adreno's alone, a model not pulled refused before any load, a
-// host's late event after a cancel dropped, a model loaded once and unloaded past the bound, and no request reaching a
-// server for a local call (IC-5).
+// host's late event after a cancel dropped, a model loaded once and unloaded past the bound, once idle, while the app is
+// away and where memory is short, never two held for one, and no request reaching a server for a local call (IC-5).
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -43,6 +44,9 @@ type testInferHost struct {
 	generate func(handle int64, request *inferHostRequest, listener SidecarLocalInferenceListener)
 	// closed at each cancel
 	canceled chan struct{}
+	// run at the start of each load and each unload, nil for nothing
+	loading   func(modelPath string)
+	unloading func(handle int64)
 }
 
 // A host on device, its GPU gpu.
@@ -59,6 +63,9 @@ func (self *testInferHost) Load(modelPath string, settingsJson string) (int64, e
 	settings := &inferHostLoadSettings{}
 	if err := json.Unmarshal([]byte(settingsJson), settings); err != nil {
 		return 0, err
+	}
+	if self.loading != nil {
+		self.loading(modelPath)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -99,6 +106,9 @@ func (self *testInferHost) Cancel(handle int64) {
 }
 
 func (self *testInferHost) Unload(handle int64) {
+	if self.unloading != nil {
+		self.unloading(handle)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.unloads = append(self.unloads, handle)
@@ -324,6 +334,226 @@ func TestHostEngineUnloadsPastItsBound(t *testing.T) {
 	if len(loads) != 2 || !slices.Equal(unloads, []int64{1}) {
 		t.Errorf("loads %d, unloads %v", len(loads), unloads)
 	}
+}
+
+// A router whose local engine is host's, told by the router whether the app is away, on a clock the test fires.
+func newTestInferHostAwayRouter(t *testing.T, host *testInferHost, files InferModelFiles) (*inferRouter, *testInferDownloadClock) {
+	t.Helper()
+	clock := newTestInferDownloadClock()
+	settings := DefaultInferSettings()
+	router, err := newInferRouter(&inferRouterArgs{Settings: settings, Manifest: testInferManifest(), Checker: &testInferPassChecker{}, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := newInferHostEngine(&inferHostEngineArgs{Host: host, Models: files, Settings: settings, Clock: clock, Away: router.background.localAway})
+	router.setLocalEngine(engine)
+	t.Cleanup(engine.close)
+	return router, clock
+}
+
+// Runs one call to model to its end, and answers its last event.
+func testInferHostCall(t *testing.T, router *inferRouter, model string) *InferEvent {
+	t.Helper()
+	events, err := router.Infer(t.Context(), testInferRequest(model, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return testInferLast(t, events)
+}
+
+// Waits until host was told to load loads models and to unload unloads.
+func testInferHostHolds(t *testing.T, host *testInferHost, loads int, unloads int) {
+	t.Helper()
+	deadline := time.After(testInferWait)
+	for {
+		loaded, _, _, unloaded := host.taken()
+		if len(loaded) == loads && len(unloaded) == unloads {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("%d loads and %d unloads, want %d and %d", len(loaded), len(unloaded), loads, unloads)
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+// A model that no call used for EngineIdleTimeout is unloaded, and the next call loads it again. A call before that
+// starts the time over.
+func TestHostEngineUnloadsAnIdleModel(t *testing.T) {
+	host := newTestInferHost(testInferDevice("android/arm64", InferDeviceClassPhone, 8, false), "")
+	router, clock := newTestInferHostAwayRouter(t, host, testInferHostFiles("gemma-4-e2b", "android/arm64"))
+	loadCount := atomic.Int32{}
+	for range 2 {
+		request := testInferRequest("local-gemma-4-e2b-off", "")
+		request.loading = func() { loadCount.Add(1) }
+		events, err := router.Infer(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last := testInferLast(t, events); last.Kind != InferEventEnd {
+			t.Fatalf("a call ended %+v", last)
+		}
+	}
+	// the second call finds the model loaded, and says no load
+	if count := loadCount.Load(); count != 1 {
+		t.Fatalf("%d loads were told", count)
+	}
+	// the first call's timer went with the second call
+	if fired := clock.fire(DefaultInferSettings().EngineIdleTimeout); fired != 1 {
+		t.Fatalf("%d idle timers were set", fired)
+	}
+	testInferHostHolds(t, host, 1, 1)
+	if last := testInferHostCall(t, router, "local-gemma-4-e2b-off"); last.Kind != InferEventEnd {
+		t.Fatalf("the call after the unload ended %+v", last)
+	}
+	testInferHostHolds(t, host, 2, 1)
+}
+
+// Where the device is short of memory a model goes at once if no call holds it, and stays under a call.
+func TestHostEngineFreesWhereMemoryIsShort(t *testing.T) {
+	host := newTestInferHost(testInferDevice("android/arm64", InferDeviceClassPhone, 8, false), "")
+	started := make(chan SidecarLocalInferenceListener, 1)
+	host.generate = func(handle int64, request *inferHostRequest, listener SidecarLocalInferenceListener) {
+		started <- listener
+	}
+	router, _ := newTestInferHostAwayRouter(t, host, testInferHostFiles("gemma-4-e2b", "android/arm64"))
+	events, err := router.Infer(t.Context(), testInferRequest("local-gemma-4-e2b-off", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := <-started
+	router.freeLocal()
+	if _, _, cancels, unloads := host.taken(); len(cancels) != 0 || len(unloads) != 0 {
+		t.Fatalf("a call in flight lost its model: cancels %v, unloads %v", cancels, unloads)
+	}
+	listener.OnEvent(`{"kind":"end"}`)
+	if last := testInferLast(t, events); last.Kind != InferEventEnd {
+		t.Fatalf("the call ended %+v", last)
+	}
+	router.freeLocal()
+	testInferHostHolds(t, host, 1, 1)
+}
+
+// The person leaves the phone's app under a local call: past BackgroundLocalGrant the call ends canceled with reason
+// backgrounded, the host stops it and its model is unloaded. A call while the app is away loads nothing. Back in the
+// app a call answers.
+func TestHostEngineAwayEndsItsCallAndFreesItsModel(t *testing.T) {
+	host := newTestInferHost(testInferDevice("ios/arm64", InferDeviceClassPhone, 8, true), "")
+	started := make(chan SidecarLocalInferenceListener, 1)
+	host.generate = func(handle int64, request *inferHostRequest, listener SidecarLocalInferenceListener) {
+		started <- listener
+	}
+	router, clock := newTestInferHostAwayRouter(t, host, testInferHostFiles("gemma-4-e2b", "ios/arm64"))
+	events, err := router.Infer(t.Context(), testInferRequest("local-gemma-4-e2b-off", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := <-started
+	router.background.leaveLocal()
+	if fired := clock.fire(DefaultInferSettings().BackgroundLocalGrant); fired != 1 {
+		t.Fatalf("%d local grants were set", fired)
+	}
+	last := testInferLast(t, events)
+	if last.Kind != InferEventError || last.Error.Code != InferErrorCanceled || last.Error.Reason != InferCanceledReasonBackgrounded {
+		t.Fatalf("the call the app left ended %+v", last.Error)
+	}
+	<-host.canceled
+	listener.OnEvent(`{"kind":"error","error":{"code":"canceled","message":"stopped"}}`)
+	testInferHostHolds(t, host, 1, 1)
+	host.generate = nil
+	if last := testInferHostCall(t, router, "local-gemma-4-e2b-off"); last.Kind != InferEventError || last.Error.Reason != InferCanceledReasonBackgrounded {
+		t.Fatalf("a call while the app is away ended %+v", last)
+	}
+	testInferHostHolds(t, host, 1, 1)
+	router.background.returnLocal()
+	if last := testInferHostCall(t, router, "local-gemma-4-e2b-off"); last.Kind != InferEventEnd {
+		t.Fatalf("a call back in the app ended %+v", last)
+	}
+	testInferHostHolds(t, host, 2, 1)
+}
+
+// A call that ends while its model loads doesn't wait for the load. The model then stays for the next call, or goes at
+// once where the app was left.
+func TestHostEngineCallEndsUnderItsLoad(t *testing.T) {
+	for _, away := range []bool{false, true} {
+		host := newTestInferHost(testInferDevice("ios/arm64", InferDeviceClassPhone, 8, true), "")
+		loading, loaded := make(chan struct{}, 2), make(chan struct{})
+		host.loading = func(modelPath string) {
+			loading <- struct{}{}
+			<-loaded
+		}
+		router, clock := newTestInferHostAwayRouter(t, host, testInferHostFiles("gemma-4-e2b", "ios/arm64"))
+		ctx, cancel := context.WithCancel(t.Context())
+		events, err := router.Infer(ctx, testInferRequest("local-gemma-4-e2b-off", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-loading
+		if away {
+			router.background.leaveLocal()
+			clock.fire(DefaultInferSettings().BackgroundLocalGrant)
+		} else {
+			cancel()
+		}
+		if last := testInferLast(t, events); last.Kind != InferEventError || last.Error.Code != InferErrorCanceled {
+			t.Fatalf("away %t: the call ended %+v", away, last)
+		}
+		cancel()
+		close(loaded)
+		if away {
+			testInferHostHolds(t, host, 1, 1)
+			continue
+		}
+		if last := testInferHostCall(t, router, "local-gemma-4-e2b-off"); last.Kind != InferEventEnd {
+			t.Fatalf("the next call ended %+v", last)
+		}
+		testInferHostHolds(t, host, 1, 0)
+	}
+}
+
+// A second model's load waits until the first is unloaded: the device never holds two.
+func TestHostEngineLoadWaitsForTheUnload(t *testing.T) {
+	host := newTestInferHost(testInferDevice("android/arm64", InferDeviceClassPhone, 16, false), "")
+	files := testInferHostFiles("gemma-4-e2b", "android/arm64")
+	for sha, path := range testInferHostFiles("gemma-4-e4b", "android/arm64").paths {
+		files.paths[sha] = path
+	}
+	router, _ := newTestInferHostAwayRouter(t, host, files)
+	if last := testInferHostCall(t, router, "local-gemma-4-e2b-off"); last.Kind != InferEventEnd {
+		t.Fatalf("the first call ended %+v", last)
+	}
+	unloading, unloaded, loading := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	host.unloading = func(handle int64) {
+		if handle == 1 {
+			close(unloading)
+			<-unloaded
+		}
+	}
+	host.loading = func(modelPath string) {
+		loading <- struct{}{}
+	}
+	freed := make(chan struct{})
+	go func() {
+		defer close(freed)
+		router.freeLocal()
+	}()
+	<-unloading
+	events, err := router.Infer(t.Context(), testInferRequest("local-gemma-4-e4b-off", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-loading:
+		t.Error("the second model loaded while the first was held")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(unloaded)
+	if last := testInferLast(t, events); last.Kind != InferEventEnd {
+		t.Fatalf("the second call ended %+v", last)
+	}
+	<-freed
+	testInferHostHolds(t, host, 2, 1)
 }
 
 // Capabilities that do not read, or name a platform or class the manifest does not, leave no local model listed, with

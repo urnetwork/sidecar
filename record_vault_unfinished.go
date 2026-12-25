@@ -243,9 +243,13 @@ func (self *recordVaultMember) replacedElsewhere(acl *AclState, memberId Id) boo
 // Whether evs has or had the vault as active.
 func (self *recordVaultMember) activated(ctx context.Context, vaultId Id) (bool, error) {
 	active, err := self.evs.Repo(vaultId).Activated(ctx)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) {
+		// put away just now, finished or not: the network's log says so next, and names what stands
+		return false, errRecordVaultUnfinished
+	}
 	var refused *EvsError
 	if errors.As(err, &refused) && refused.Status == http.StatusConflict {
-		// a state past active: deleted or moved
+		// a state past active: moved
 		return true, nil
 	}
 	return active, err

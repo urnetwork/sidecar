@@ -271,6 +271,9 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 			if partErr := configCheckLogPart(rows, compileRows); partErr != nil {
 				return nil, self.baseFork(kept, "%v", partErr)
 			}
+			if errors.Is(err, ErrAclPolicyUnknownWord) {
+				return nil, self.holdAtWord(kept)
+			}
 			return nil, self.baseFork(kept, "config head: %v", err)
 		}
 		if facts == nil {
@@ -715,7 +718,15 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 	state.indexers = make(map[configIndexerKey]*bridge.IndexerRow, len(rows.GetIndexers()))
 	for i, row := range rows.GetIndexers() {
 		scope := protocol.IndexerScope(row.GetScope())
-		if scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK && scope != protocol.IndexerScope_INDEXER_SCOPE_MEMBER {
+		switch scope {
+		case protocol.IndexerScope_INDEXER_SCOPE_NETWORK, protocol.IndexerScope_INDEXER_SCOPE_MEMBER:
+		case protocol.IndexerScope_INDEXER_SCOPE_HOSTED:
+			// where the storage comes from (config_indexer.go's file header): nothing but its device
+			if _, err := IdFromBytes(row.GetSigner()); row.GetStore() || len(row.GetEnclaveId()) != 0 ||
+				len(row.GetSealedServices()) != 0 || row.GetAt() == 0 || err != nil {
+				return fmt.Errorf("rows: indexers[%d]: a hosted designation out of form", i)
+			}
+		default:
 			return fmt.Errorf("rows: indexers[%d].scope %d", i, row.GetScope())
 		}
 		if row.GetStore() {
@@ -754,7 +765,10 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 		}
 		state.tagClaims[tagId] = row
 	}
-	return configLoadRoleRights(state, rows.GetRoleRights())
+	if err := configLoadRoleRights(state, rows.GetRoleRights()); err != nil {
+		return err
+	}
+	return configLoadHostedMerges(state, rows.GetHostedMerges())
 }
 
 // tail_verdicts' bytes for the verdicts of the entries folded_through+1.. in order: entry folded_through+1+j at bits 2j

@@ -333,10 +333,6 @@ func defaultCurveUses() map[string]curveUse {
 			row: "outside",
 			why: "a report's ed25519-sha256 DKIM signature, the sender's choice",
 		},
-		"smtpproof/bench/main.go p-256": {
-			row: curveUseRestsOnNothing,
-			why: "the bench's own scripted MX's throwaway certificate key; the bench is run by hand and ships in no release",
-		},
 		"smtpproof/checker/transcript.go ed25519": {
 			row: "outside",
 			why: "a remote MX's TLS CertificateVerify under an Ed25519 certificate, the MX's choice",

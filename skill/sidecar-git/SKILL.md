@@ -17,7 +17,9 @@ by the refusal. To back up a project that is already a Git repository, `ur evs i
 history into a repository your person administers. To serve a working folder, run
 `ur mount add <dir> --repo=<repo_id>`. That mount configures the committer identity in its working clone.
 
-If your person uses jj, run `ur jj setup` in the clone once, then use plain jj. Push with `jj git push -c @`.
+If your person uses jj, run `ur jj setup` in the clone once, then use plain jj. jj puts new files into the
+change by itself, so look at `jj status` before each push and leave out what nobody meant to keep, such as a build's
+output or a file with a secret. Push with `jj git push -c @`.
 
 The Git service uses SHA-1. It refuses SHA-256 repositories, atomic pushes, pushes to reserved refs, and commits
 whose committer identity is not bound to this sidecar. It reports each ref update separately. Use the file tools

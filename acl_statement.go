@@ -530,7 +530,7 @@ func (self configAclStatementRules) check(state *ConfigState, statement *configS
 	if err := configAclListenersFeature(state, statement); err != nil {
 		return err
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOfStatement(statement)
 	if err != nil {
 		return fmt.Errorf("%w: the state's acl rows do not build", ErrConfigRule)
 	}

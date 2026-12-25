@@ -39,8 +39,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// What ParseAclPolicy refuses wraps this, so a caller can tell a bad document from anything else.
-var ErrAclPolicyInvalid = errors.New("invalid acl policy")
+var (
+	// What ParseAclPolicy refuses wraps this, so a caller can tell a bad document from anything else.
+	ErrAclPolicyInvalid = errors.New("invalid acl policy")
+	// A refusal for a key or a value that the format of this release does not name, which a newer one may: a reader of the
+	// log waits for an update there rather than take the document for a forged one (ConfigLog.holdAtWord).
+	ErrAclPolicyUnknownWord = errors.New("the acl policy holds a word this release does not know")
+)
 
 // The document format's limit and the defaults every reader applies alike (§8.5, §8.6, §8.8; QD-702): the format's
 // values, so changing one is a format change no reader makes alone, since every reader must refuse the same heads and
@@ -117,6 +122,9 @@ type AclPolicy struct {
 	// §13.7's tls block (acl_tls_block.go; owner decision 811), nil without one: each tls/ endpoint's route table and
 	// invite list. It stays on devices and enters no row, since no server reads it.
 	Tls *AclTlsBlock
+	// The network's own roles and the ranges their devices draw addresses from (acl_policy_roles.go), nil without the
+	// block. It compiles under the team_roles feature alone, stays on devices and enters no row.
+	Roles []*AclOwnRole
 }
 
 // The discovery block (§8.5; owner decision 778): {"allow": [...], "deny": [...]}, each a service type, `_<name>._tcp`
@@ -245,6 +253,24 @@ func aclPolicyRefusal(reason string) error {
 	return fmt.Errorf("%w: %s", ErrAclPolicyInvalid, reason)
 }
 
+// A refusal of a word this release does not know. It reads as any other refusal does.
+type aclPolicyUnknownWord struct {
+	reason string
+}
+
+func (self *aclPolicyUnknownWord) Error() string {
+	return ErrAclPolicyInvalid.Error() + ": " + self.reason
+}
+
+func (self *aclPolicyUnknownWord) Unwrap() []error {
+	return []error{ErrAclPolicyInvalid, ErrAclPolicyUnknownWord}
+}
+
+// aclPolicyRefusal for a word the format may have gained since this release.
+func aclPolicyUnknown(reason string) error {
+	return &aclPolicyUnknownWord{reason: reason}
+}
+
 // Turns one document into its typed form. nil and an error wrapping ErrAclPolicyInvalid for anything
 // it refuses. source stays as it was.
 func ParseAclPolicy(source []byte) (*AclPolicy, error) {
@@ -274,6 +300,9 @@ func ParseAclPolicy(source []byte) (*AclPolicy, error) {
 		return nil, err
 	}
 	if err := policy.resolveHosts(); err != nil {
+		return nil, err
+	}
+	if err := policy.checkRoles(); err != nil {
 		return nil, err
 	}
 	if policy.ExpiresDefault == 0 {
@@ -422,7 +451,7 @@ func (self *aclPolicyReader) readFields(fields func(key string) func() error) er
 	return self.readObject(func(key string) error {
 		read := fields(key)
 		if read == nil {
-			return self.refuse(aclPolicyRefusal("an unknown key"))
+			return self.refuse(aclPolicyUnknown("an unknown key"))
 		}
 		self.frames = append(self.frames, aclPolicyFrame{field: key})
 		err := read()
@@ -605,6 +634,11 @@ func (self *aclPolicyReader) readPolicy(policy *AclPolicy) error {
 		case "tls":
 			return func() (err error) {
 				policy.Tls, err = self.readTlsBlock()
+				return err
+			}
+		case "roles":
+			return func() (err error) {
+				policy.Roles, err = self.readRoles()
 				return err
 			}
 		}
@@ -893,7 +927,7 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 					case "invited":
 						return protocol.AclAudience_ACL_AUDIENCE_INVITED, nil
 					}
-					return 0, aclPolicyRefusal("an unknown audience")
+					return 0, aclPolicyUnknown("an unknown audience")
 				})
 				return err
 			}
@@ -922,7 +956,7 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 					case "raw":
 						return protocol.AclAppMode_ACL_APP_MODE_RAW, nil
 					}
-					return 0, aclPolicyRefusal("an unknown app_mode")
+					return 0, aclPolicyUnknown("an unknown app_mode")
 				})
 				return err
 			}
@@ -1063,7 +1097,7 @@ func (self *aclPolicyReader) readAudit() (*AclAuditBlock, error) {
 					if name, isKind := strings.CutPrefix(text, "kind:"); isKind {
 						kind, known := aclNameRepoKinds[name]
 						if !known {
-							return self.refuse(aclPolicyRefusal("an unknown repo kind"))
+							return self.refuse(aclPolicyUnknown("an unknown repo kind"))
 						}
 						audit.RepoKinds = append(audit.RepoKinds, kind)
 						return nil
@@ -1168,7 +1202,7 @@ func parseAclAction(text string) (protocol.AclAction, error) {
 	if action, known := aclComputeNameActions[text]; known {
 		return action, nil
 	}
-	return 0, aclPolicyRefusal("an unknown action")
+	return 0, aclPolicyUnknown("an unknown action")
 }
 
 // Whether the asking computer's unlock counts where no rule's own list governs: evidenceUnlock isn't false, and
@@ -1193,7 +1227,7 @@ func parseAclEvidence(text string) (AclEvidence, error) {
 	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness, AclEvidenceUnlock:
 		return evidence, nil
 	}
-	return "", aclPolicyRefusal("an unknown evidence channel")
+	return "", aclPolicyUnknown("an unknown evidence channel")
 }
 
 // A grant's visitor_pays as a document writes it (§13.7; owner decisions 812, 813): off, the default, reads as zero,
@@ -1207,7 +1241,7 @@ func parseAclVisitorPays(text string) (protocol.AclVisitorPays, error) {
 	case "required":
 		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED, nil
 	}
-	return 0, aclPolicyRefusal("an unknown visitor_pays")
+	return 0, aclPolicyUnknown("an unknown visitor_pays")
 }
 
 // The word a document writes a visitors-pay mode as: off for unspecified and off, "" for a mode this build does not

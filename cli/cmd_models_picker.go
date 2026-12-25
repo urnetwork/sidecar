@@ -2,9 +2,11 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -16,6 +18,9 @@ func urPickerRowLine(row *sidecar.InferPickerRow) string {
 		// An offer id opens a task review. Printing it as a combination would suggest it can be saved as a pick.
 		parts := urModelsListingLines(&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{row.Worker}})
 		parts = append(parts, row.Price, row.Privacy)
+		if row.Tier != row.Worker.Tier {
+			parts = append(parts, urModelTierWords(row.Tier))
+		}
 		if row.Disabled != "" {
 			parts = append(parts, row.Disabled)
 		}
@@ -30,7 +35,11 @@ func urPickerRowLine(row *sidecar.InferPickerRow) string {
 	if row.Disabled != "" {
 		tag = row.Disabled
 	}
-	parts := []string{name, row.Price, row.Privacy}
+	parts := []string{name}
+	if tier := urModelTierWords(row.Tier); tier != "" {
+		parts = append(parts, tier)
+	}
+	parts = append(parts, row.Price, row.Privacy)
 	if row.Id != row.Name {
 		parts = append(parts, urModelsName(row.Id, signed))
 	}
@@ -52,9 +61,9 @@ func urPickerLines(view *sidecar.InferPicker) []string {
 		}
 	}
 	group := ""
-	for _, row := range view.Rows {
-		if group != row.Group {
-			group = row.Group
+	for _, row := range urPickerRows(view) {
+		if named := urPickerGroup(row); group != named {
+			group = named
 			lines = append(lines, sidecar.HarnessSanitizeLine(group))
 		}
 		mark := "  "
@@ -64,6 +73,35 @@ func urPickerLines(view *sidecar.InferPicker) []string {
 		lines = append(lines, mark+urPickerRowLine(row))
 	}
 	return lines
+}
+
+// The rows listed: by their privacy tier, in each as the daemon has them, and none that its tier being off refuses but
+// the pick. A daemon that says no tier keeps its own order.
+func urPickerRows(view *sidecar.InferPicker) []*sidecar.InferPickerRow {
+	rows := slices.DeleteFunc(slices.Clone(view.Rows), func(row *sidecar.InferPickerRow) bool {
+		return row.Id != view.Pick && slices.ContainsFunc([]*sidecar.InferModelsEntry{row.Worker, row.Mentor}, func(entry *sidecar.InferModelsEntry) bool {
+			return entry != nil && entry.RefusedBy == sidecar.ComputeModelRuleTier
+		})
+	})
+	if !slices.ContainsFunc(rows, func(row *sidecar.InferPickerRow) bool { return row.Tier.Valid() }) {
+		return rows
+	}
+	rank := func(row *sidecar.InferPickerRow) int {
+		if i := slices.Index(sidecar.ModelTiersAll(), row.Tier); 0 <= i {
+			return i
+		}
+		return len(sidecar.ModelTiersAll())
+	}
+	slices.SortStableFunc(rows, func(a *sidecar.InferPickerRow, b *sidecar.InferPickerRow) int { return cmp.Compare(rank(a), rank(b)) })
+	return rows
+}
+
+// The heading a row stands under: its tier, or for a row with none where it runs.
+func urPickerGroup(row *sidecar.InferPickerRow) string {
+	if tier := urModelTierWords(row.Tier); tier != "" {
+		return tier
+	}
+	return row.Group
 }
 
 // A detail is always derived from the row's published figures. Show all evidence

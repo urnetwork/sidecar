@@ -160,6 +160,8 @@ type inferRouter struct {
 	localEngine InferLocalEngine
 	// the local view judged for localEngine's device, built at first need and kept until the engine changes
 	localView *InferCatalog
+	// the engine's trials when localView was judged (inferTriedEngine)
+	localTrials uint64
 }
 
 // A router over args.
@@ -187,7 +189,7 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 	if manifest == nil && manifestErr == nil {
 		manifest, manifestErr = InferReleaseManifest(args.Settings)
 	}
-	return &inferRouter{
+	router := &inferRouter{
 		settings:         args.Settings,
 		log:              log,
 		manifest:         manifest,
@@ -202,7 +204,9 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		usage:            args.Usage,
 		computeNeeded:    args.ComputeNeeded,
 		sellers:          args.Sellers,
-	}, nil
+	}
+	router.background.freeLocal = router.freeLocal
+	return router, nil
 }
 
 // Sets the local engine every later local call runs on, nil for none, and drops the local view judged for the last.
@@ -229,15 +233,35 @@ func (self *inferRouter) emptyCatalog(none InferLocalNone, localUnavailable stri
 	return catalog
 }
 
+// A local engine that tries itself before this device's models are offered: a desktop's helper process, which a system
+// or a sandbox may refuse.
+type inferTriedEngine interface {
+	// Tries the engine where this version of it has not been tried here, and waits for the answer, as ctx allows.
+	TryOnce(ctx context.Context)
+	// counts its trials: a view judged before the last one is judged again
+	trials() uint64
+}
+
+// Has the local engine tried before a list offers its models (§6.5). Nothing where it has no trial.
+func (self *inferRouter) tryLocalEngine(ctx context.Context) {
+	if engine, ok := self.engine().(inferTriedEngine); ok {
+		engine.TryOnce(ctx)
+	}
+}
+
 // The local view (§6.3, §6.5): the release manifest's models judged for the local engine's device, built once for an
-// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why.
+// engine and kept until its next trial; with no engine, no manifest or no capabilities, a catalog of no local entry saying why.
 func (self *inferRouter) local(ctx context.Context) *InferCatalog {
-	engine, view := func() (InferLocalEngine, *InferCatalog) {
+	engine, view, judged := func() (InferLocalEngine, *InferCatalog, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.localEngine, self.localView
+		return self.localEngine, self.localView, self.localTrials
 	}()
-	if view != nil {
+	trials := uint64(0)
+	if tried, ok := engine.(inferTriedEngine); ok {
+		trials = tried.trials()
+	}
+	if view != nil && judged == trials {
 		return view
 	}
 	switch {
@@ -260,7 +284,7 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 		defer self.stateLock.Unlock()
 		// kept only for the engine it was judged for
 		if self.localEngine == engine {
-			self.localView = view
+			self.localView, self.localTrials = view, trials
 		}
 	}()
 	return view
@@ -570,7 +594,9 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 		if engine == nil {
 			return nil, refused(newInferError(InferErrorModelRefused, "no local engine runs on this host"))
 		}
-		return engine.Generate, nil
+		return func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			return inferLocalGenerate(ctx, engine, call, emit)
+		}, nil
 	case InferCatalogKindTee, InferCatalogKindDirect, InferCatalogKindPlan, InferCatalogKindKey:
 		path, inferError := self.remotePaths.path(call.Entry.Kind)
 		if inferError != nil {
@@ -590,13 +616,14 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		stream.computeNeeded = self.computeNeeded
 	}
 	// tracked for the app's lifecycle until the source returns (infer_background.go)
-	tracked := self.background.track(gpu, cancelCall)
+	running := &inferBackgroundCall{cancel: cancelCall, local: call.Entry.Kind == InferCatalogKindLocal, gpu: gpu}
+	tracked := self.background.track(running)
 	testHookBarrier("infer.dispatch.before", string(call.Entry.Kind))
 	release, err := self.fanout.enter(callCtx, call, call.Request.cacheFirstTokenP95)
 	if err != nil {
 		cancelCall()
 		tracked()
-		return nil, inferErrorOf(err)
+		return nil, inferErrorOf(self.background.errorOf(running, call.Name, err))
 	}
 	if call.Request != nil && call.Request.cachePing != nil {
 		ping := call.Request.cachePing
@@ -668,7 +695,7 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		if call.Request != nil && call.Request.cachePing != nil && !call.Request.cachePing.admitted(callCtx, self, call) {
 			err = inferSelectionRefused(call)
 		} else {
-			err = source(callCtx, call, emit)
+			err = self.background.errorOf(running, call.Name, source(callCtx, call, emit))
 		}
 		if charge != nil {
 			charge.finish()

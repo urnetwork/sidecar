@@ -16,8 +16,8 @@
 // with a harness process among its ancestors, by the pid it read off the socket, and no MCP tool reaches any of it, so
 // record_required is never set through MCP.
 //
-// --feature turns one authorization feature on (CACL-M11-03): agent_repos, compute_policy, listeners or enclaves, a
-// name that is none refused before anything is asked. It reads the feature's state first and refuses, asking nothing,
+// --feature turns one authorization feature on (CACL-M11-03): agent_repos, compute_policy, listeners, enclaves or
+// team_roles, a Team's own roles (§7.5), a name that is none refused before anything is asked. It reads the feature's state first and refuses, asking nothing,
 // one this device may not turn on, saying why: this release does not implement it, the services serving the network do
 // not yet, or only the network's Owners and Admins can, whom it names. Otherwise the question says the feature stays
 // on, since no command turns one off, and which of the network's sidecars would pause until they update; on a yes the
@@ -209,11 +209,11 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 	return change, nil
 }
 
-// The feature --feature names, one of the four.
+// The feature --feature names.
 func urAdminSettingsFeatureOf(name string) (sidecar.AuthFeature, error) {
 	feature, err := sidecar.ParseAuthFeature(name)
 	if err != nil {
-		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners or enclaves, not %q", name)
+		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves or team_roles, not %q", name)
 	}
 	return feature, nil
 }
@@ -308,7 +308,7 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// The params the options ask for: a value other than on or off, or a feature that is none of the four, refuses here,
+// The params the options ask for: a value other than on or off, or no feature of the network, refuses here,
 // before anything is asked or signed.
 func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error) {
 	params := &urAdminSettingsParams{

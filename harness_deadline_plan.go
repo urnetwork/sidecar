@@ -228,7 +228,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 			if estimate < window/time.Duration(settings.ProposalMultiple) {
 				window = estimate * time.Duration(settings.ProposalMultiple)
 			}
-			reading.Due = reading.Requested.Add(window)
+			reading.Due = reading.began().Add(window)
 			reading.Source = HarnessDeadlineProposal
 			recheckChildren = true
 		}

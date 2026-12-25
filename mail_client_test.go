@@ -382,6 +382,44 @@ func TestMailClientListsOneAddress(t *testing.T) {
 	}
 }
 
+// A send outside the network counts from its hold to its release, however often that is called, and holds the prover
+// host as long.
+func TestMailClientSaysWhileItSendsOutside(t *testing.T) {
+	client, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: NewId(), Store: newTestMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := 0
+	hold := client.holdOutsideSend(func() func() {
+		held += 1
+		return func() { held -= 1 }
+	})
+	sending, changed := client.OutsideSending()
+	if sending {
+		t.Fatal("it sends before anything was sent")
+	}
+	first, second := hold(), hold()
+	select {
+	case <-changed:
+	default:
+		t.Fatal("nothing told of the first send")
+	}
+	first()
+	first()
+	if sending, changed = client.OutsideSending(); !sending || held != 1 {
+		t.Fatalf("sending %t with one of two sends left, %d held", sending, held)
+	}
+	second()
+	select {
+	case <-changed:
+	default:
+		t.Fatal("nothing told of the last send's end")
+	}
+	if sending, _ = client.OutsideSending(); sending || held != 0 {
+		t.Fatalf("sending %t after both ended, %d held", sending, held)
+	}
+}
+
 // Nothing works on an unbound client: every call answers ErrMailUnbound, never a guess.
 func TestMailClientAnswersUnboundBeforeItIsBound(t *testing.T) {
 	client, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: NewId(), Store: newTestMemoryStore()})

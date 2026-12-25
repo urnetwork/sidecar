@@ -96,7 +96,10 @@ func (self *sshCommandRoute) reach(ctx context.Context) (*harnessCrossingView, e
 		return nil, ErrSshCommandRefused
 	}
 	view, err := self.core.childReach(ctx, self.target)
-	if err != nil || !view.valid() || view.read == nil || view.read.Version != self.read.Version || view.read.vaultId != self.read.vaultId ||
+	if err != nil {
+		return nil, enclaveTierRefusalOr(err, ErrSshCommandRefused)
+	}
+	if !view.valid() || view.read == nil || view.read.Version != self.read.Version || view.read.vaultId != self.read.vaultId ||
 		view.read.WriterSidecarId != self.read.WriterSidecarId || !self.current(ctx) {
 		return nil, ErrSshCommandRefused
 	}
