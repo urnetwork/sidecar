@@ -301,6 +301,91 @@ func TestWriteBudgetAdmitsP1WithinItsShare(t *testing.T) {
 	}
 }
 
+// A write priced above a whole interval's share is admitted once the intervals it waited through have granted its price
+// together, and spends them: no more than one share is left after it. A smaller write that waits for the next share keeps
+// nothing, an interval without a share ends what was kept, B bounds it, and it lapses with the write.
+func TestWriteBudgetAdmitsAWriteAboveAWholeShare(t *testing.T) {
+	fixture := newBudgetFixture(t)
+	interval := func(p1ByteCount int64) {
+		t.Helper()
+		fixture.account.stateLock.Lock()
+		defer fixture.account.stateLock.Unlock()
+		fixture.account.p1Left = fixture.account.nextP1ShareWithLock(p1ByteCount)
+		fixture.account.p1.startIntervalWithLock(p1ByteCount)
+		fixture.account.dispatchP1WithLock()
+	}
+	left := func(want int64) {
+		t.Helper()
+		if got := fixture.left().P1ByteCount; got != want {
+			t.Fatalf("P1 left %d, want %d", got, want)
+		}
+	}
+	wait := func(ctx context.Context, byteCount int64) *pendingAdmission {
+		t.Helper()
+		pending, waiting := fixture.admitSettled(ctx, connect.Id{1}, sidecar.WriteCost{ImmediateByteCount: byteCount})
+		if !waiting {
+			t.Fatalf("a write of %d did not wait: %v", byteCount, pending.err)
+		}
+		return pending
+	}
+	interval(1000)
+	large := wait(t.Context(), 2500)
+	left(1000)
+	interval(1000)
+	left(2000)
+	if large.decided() {
+		t.Fatal("a write was admitted before its price was granted")
+	}
+	interval(1000)
+	large.wait(t)
+	if large.err != nil {
+		t.Fatal(large.err)
+	}
+	left(500)
+
+	// one that fits the next share waits for it alone
+	small := wait(t.Context(), 600)
+	interval(1000)
+	small.wait(t)
+	if small.err != nil {
+		t.Fatal(small.err)
+	}
+	left(400)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	interval(1000)
+	large = wait(ctx, 2500)
+	interval(1000)
+	left(2000)
+	// the drives have nothing to give, so nothing is kept
+	interval(0)
+	left(0)
+	interval(1000)
+	left(1000)
+	interval(1000)
+	left(2000)
+	cancel()
+	large.wait(t)
+	if !errors.Is(large.err, context.Canceled) {
+		t.Fatalf("the write that left: %v", large.err)
+	}
+	interval(1000)
+	left(1000)
+
+	// what B held at the last allowance, in priced bytes
+	fixture.account.stateLock.Lock()
+	fixture.account.allowance = &WriteBudgetAllowance{BucketByteCount: 3000, Calibration: 2}
+	fixture.account.stateLock.Unlock()
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	large = wait(ctx, 2500)
+	interval(1000)
+	left(1500)
+	cancel()
+	large.wait(t)
+}
+
 // Admission pays the deferred part into the credit the report carries, the immediate part is in flight
 // until its grant closes, and a grant's ctx carries P1.
 func TestWriteBudgetMovesTheDeferredPartToCredit(t *testing.T) {
