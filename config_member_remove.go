@@ -346,7 +346,7 @@ func (self *Sidecar) watchMemberRevoke(authority SidecarAuthority, memberId Id, 
 		}
 	}
 	callback := func(entry *SidecarAuthorityEntry) {
-		if entry == nil || entry.Pin == nil {
+		if entry == nil || entry.Pin == nil || entry.PastHold {
 			return
 		}
 		// inert once it ended: its removal runs off this goroutine, and may come after another entry

@@ -143,7 +143,7 @@ func parseAclComputeResource(scheme string, value string) (AclResource, error) {
 	case "compute":
 		resource, known := aclComputeResourceNames[value]
 		if !known {
-			return AclResource{}, aclPolicyRefusal("not a compute resource")
+			return AclResource{}, aclPolicyUnknown("not a compute resource")
 		}
 		return AclResource{Kind: AclResourceCompute, ComputeResource: resource}, nil
 	case "listener":
@@ -162,7 +162,7 @@ func parseAclComputeResource(scheme string, value string) (AclResource, error) {
 		}
 		return AclResource{}, aclPolicyRefusal("a listener: selector of a kind §26.7 does not name")
 	}
-	return AclResource{}, aclPolicyRefusal("not a resource")
+	return AclResource{}, aclPolicyUnknown("not a resource")
 }
 
 // A compute resource's §16.2 text, "" for another kind.

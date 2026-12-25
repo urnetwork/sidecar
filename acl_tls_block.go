@@ -107,7 +107,7 @@ func ParseAclTlsRouteMode(text string) (AclTlsRouteMode, error) {
 			return mode, nil
 		}
 	}
-	return 0, aclPolicyRefusal("a route mode that is none of required, optional and public")
+	return 0, aclPolicyUnknown("a route mode that is none of required, optional and public")
 }
 
 // One route of an endpoint's table.

@@ -7,7 +7,8 @@
 //	full tail       a member device on §18.4's desktop and CLI hosts (ConfigClientSettings.RetainFullTail): every
 //	                entry from the retention point and the rows of the current and previous bases, from which a restart
 //	                stands again with no read, its newest base's head taken as verified before; and any device while it
-//	                is stopped at a base it refused, with that refusal (config_client_refused.go)
+//	                is stopped at a base it refused, with that refusal (config_client_refused.go), or held at one that
+//	                it cannot read, with the people and devices removed since (config_held.go)
 //
 // The file is the device's own, sealed by its store; a restart refuses a lower n wherever it reads one, the persisted
 // pin included. A file that does not decode keeps nothing, and the first follow reads from api with no floor but what
@@ -68,6 +69,8 @@ type configClientDocument struct {
 
 	// the base this device refused and stopped at (config_client_refused.go)
 	RefusedBase *configRefusedBase `json:"refused_base,omitempty"`
+	// the base this release could not read, and who was removed past it (config_held.go)
+	Held *configHeldRecord `json:"held,omitempty"`
 
 	// A save borrows the log's entry slice under followLock.
 	kept []*configKeptEntry
@@ -131,9 +134,10 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 		Pin:           &sidecarConfigPinReply{N: state.n, Chain: bytes.Clone(state.chain[:])},
 		AuthFeatures:  uint32(log.authFeatures),
 		RefusedBase:   self.refusedBase.Load(),
+		Held:          log.heldRecord(),
 	}
 	first := 0
-	if self.settings.RetainFullTail || document.RefusedBase != nil {
+	if self.settings.RetainFullTail || document.RefusedBase != nil || document.Held != nil {
 		for _, rows := range log.baseRows {
 			document.Rows = append(document.Rows, rows)
 		}
@@ -350,6 +354,13 @@ func (self *ConfigClient) restoreFromStore() error {
 	// release's rules, and waits for the network's next base before anything acts on it (§16.6's update row)
 	if faulty := log.State().AuthFeatures() &^ AuthFeature(document.AuthFeatures); faulty != 0 {
 		log.startRederive(faulty)
+	}
+	if document.Held != nil {
+		held, err := document.Held.held()
+		if err != nil {
+			return fmt.Errorf("%w: %w", errConfigClientDocument, err)
+		}
+		log.adoptHeld(held)
 	}
 	self.configLog.Store(log)
 	self.position.Set(log.Pin().GetVersion())

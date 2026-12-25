@@ -893,6 +893,10 @@ func (self *AclEngine) stateAt(pin *bridge.AuthPin) (*AclState, error) {
 	if installed := self.installed.Load(); installed != nil {
 		installedPin := installed.state.Pin()
 		if installedPin.GetVersion() == pin.GetVersion() && bytes.Equal(installedPin.GetChain(), pin.GetChain()) {
+			if state, ok := installed.state.view.(*ConfigState); ok && state.judged != nil {
+				// what was signed at the pin is judged by who stood there, not by who was removed past a hold
+				return state.judged.Acl()
+			}
 			return installed.state, nil
 		}
 	}

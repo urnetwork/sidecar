@@ -261,6 +261,9 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 			if partErr := configCheckLogPart(rows, compileRows); partErr != nil {
 				return nil, self.baseFork(kept, "%v", partErr)
 			}
+			if errors.Is(err, ErrAclPolicyUnknownWord) {
+				return nil, self.holdAtWord(kept)
+			}
 			return nil, self.baseFork(kept, "config head: %v", err)
 		}
 		if facts == nil {

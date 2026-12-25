@@ -88,6 +88,9 @@ type ConfigForkError struct {
 	// stops, but nothing forked: no head_alarm is raised, the client raises upgrade_required, and the hold is no
 	// ErrConfigFork, which it does not unwrap to.
 	UpgradeRequired AuthFeature
+	// Set on a hold of the other kind (owner decision 1247): the policy of the base at N holds a word this release does
+	// not know, an action, a key or a value that a newer one brought. It stops the log as a feature does.
+	UnknownWord bool
 	// Set on a re-derivation's wait (§16.6's update row), never on a stop the log applies nothing past: a restore
 	// found its kept state past a base turning on UpgradeRequired, which the release that kept it did not implement, a
 	// faulty build's. The log applies on, but answers this as its fork until a base past N applies, so nothing acts on
@@ -103,6 +106,9 @@ func (self *ConfigForkError) Error() string {
 	if self.UpgradeRequired != 0 {
 		return fmt.Sprintf("%s at %d: %s (%s)", ErrConfigUpgradeRequired, self.N, self.Reason, self.UpgradeRequired)
 	}
+	if self.UnknownWord {
+		return fmt.Sprintf("%s at %d: %s", ErrConfigUpgradeRequired, self.N, self.Reason)
+	}
 	reason := self.Reason
 	if self.BaseSignerId != nil {
 		reason = fmt.Sprintf("%s, a base %s signed", reason, *self.BaseSignerId)
@@ -115,16 +121,16 @@ func (self *ConfigForkError) Unwrap() error {
 	if self.Rederiving {
 		return ErrConfigRederiving
 	}
-	if self.UpgradeRequired != 0 {
+	if self.UpgradeRequired != 0 || self.UnknownWord {
 		return ErrConfigUpgradeRequired
 	}
 	return ErrConfigFork
 }
 
-// Whether the stop is a hold for features this release lacks, or a re-derivation's wait, not a fork (§16.6's hold and
+// Whether the stop is a hold for what this release cannot read, or a re-derivation's wait, not a fork (§16.6's hold and
 // update rows): neither raises a fork alarm.
 func (self *ConfigForkError) Held() bool {
-	return self != nil && (self.UpgradeRequired != 0 || self.Rederiving)
+	return self != nil && (self.UpgradeRequired != 0 || self.UnknownWord || self.Rederiving)
 }
 
 // What one entry came to at its position.
@@ -327,6 +333,10 @@ type ConfigLog struct {
 	// a re-derivation's wait, under stateLock (ConfigForkError.Rederiving): answered by Fork until a base past it
 	// applies, while the log applies on
 	rederive *ConfigForkError
+	// what this log learned past a hold, its own or the one it was kept with; nil for none (config_held.go)
+	held atomic.Pointer[configHeld]
+	// the walk past the hold, nil before it began: the follower's alone
+	walk *configHeldWalk
 }
 
 // One retained entry and what it came to.
@@ -436,8 +446,12 @@ func configVerifyGenesis(signed *bridge.Signed) (*bridge.Genesis, error) {
 	return genesis, nil
 }
 
-// The current S(n). Safe for concurrent use, with no lock.
+// The current S(n), past a hold without the people and devices removed since (config_held.go). Safe for concurrent use,
+// with no lock.
 func (self *ConfigLog) State() *ConfigState {
+	if held := self.held.Load(); held != nil && held.state != nil {
+		return held.state
+	}
 	return self.state.Load()
 }
 
@@ -446,15 +460,19 @@ func (self *ConfigLog) Pin() *bridge.AuthPin {
 	return self.state.Load().Pin()
 }
 
-// The fork that stopped this log, or nil: a hold too, and a re-derivation's wait while it lasts, which stop every path
-// that acts on the log as a fork does. Safe for concurrent use.
+// The fork that stopped this log, or nil: a hold too, a re-derivation's wait while it lasts, and the hold this log was
+// kept with until it stood where that one had read to, which stop every path that acts on the log as a fork does. Safe
+// for concurrent use.
 func (self *ConfigLog) Fork() *ConfigForkError {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.fork != nil {
 		return self.fork
 	}
-	return self.rederive
+	if self.rederive != nil {
+		return self.rederive
+	}
+	return self.keptHold()
 }
 
 // The stop this log applies nothing past, a fork or a hold, never a re-derivation's wait. Safe for concurrent use.
@@ -619,6 +637,9 @@ func (self *ConfigLog) applyEntry(entry *bridge.AuthEntry, entryBytes []byte, ro
 			N: entry.GetN(), RemoteChain: chain, Entry: bytes.Clone(entryBytes), Reason: "prev_chain is not this reader's A_{n-1}",
 		})
 	}
+	if fork := self.heldFork(entry, chain, entryBytes); fork != nil {
+		return ConfigVerdict{}, self.stopAtFork(fork)
+	}
 
 	var next *ConfigState
 	if !owned {
@@ -654,7 +675,7 @@ func (self *ConfigLog) applyEntry(entry *bridge.AuthEntry, entryBytes []byte, ro
 	self.keep(kept)
 	testHookBarrier("config.apply", barrierKey)
 	self.history.push(next, kept)
-	self.state.Store(next)
+	self.storeState(next)
 	return kept.verdict, nil
 }
 
@@ -786,7 +807,10 @@ func (self *ConfigLog) checkHeader(state *ConfigState, statement *configStatemen
 		return fmt.Errorf("%w: at is before the retention point %d", ErrConfigReplay, retentionPoint)
 	}
 	chain, ok := state.chainAt(at.GetVersion())
-	if !ok || !bytes.Equal(chain[:], at.GetChain()) {
+	// a walk past a hold that api's retention point overtook holds no A_at before it, which refuses no removal
+	// (config_held.go)
+	unread := !ok && state.removedThrough != 0 && at.GetVersion() < state.chainsFrom
+	if !unread && (!ok || !bytes.Equal(chain[:], at.GetChain())) {
 		return fmt.Errorf("%w: at is off this chain", ErrConfigReplay)
 	}
 	switch {

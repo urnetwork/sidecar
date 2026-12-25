@@ -297,7 +297,8 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	}
 	self.stateLock.Lock()
 	before := self.state
-	if before != nil && state.Pin().GetVersion() <= before.Pin().GetVersion() {
+	if before != nil && (state.Pin().GetVersion() < before.Pin().GetVersion() || state.Pin().GetVersion() == before.Pin().GetVersion() &&
+		configRemovedThrough(state) <= configRemovedThrough(before)) {
 		self.stateLock.Unlock()
 		return
 	}
