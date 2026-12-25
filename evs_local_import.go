@@ -369,15 +369,16 @@ func (self *evsImporter) checkAdmin() error {
 }
 
 // The import of sourceRef of the repository at dir into target that a stop cut off, nil for none. One that began with
-// another name of the commit sourceRef names is the same: a left device's branch goes by its ref, or by its last push's
-// commit where a power failure took the ref back (evs_local_leave.go).
+// another spelling of dir is the same, since an earlier ur recorded the path as it was typed. So is one that began with
+// another name of the commit sourceRef names: a left device's branch goes by its ref, or by its last push's commit where
+// a power failure took the ref back (evs_local_leave.go).
 func (self *evsImporter) unfinished(ctx context.Context, dir string, sourceRef string, target []byte) (*EvsImportRecord, error) {
 	records, err := self.records()
 	if err != nil {
 		return nil, err
 	}
 	records = slices.DeleteFunc(records, func(record *EvsImportRecord) bool {
-		return record.Dir != dir || string(record.Target) != string(target)
+		return filepath.Clean(record.Dir) != filepath.Clean(dir) || string(record.Target) != string(target)
 	})
 	for _, record := range records {
 		if record.SourceRef == sourceRef {

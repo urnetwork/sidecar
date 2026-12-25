@@ -147,6 +147,9 @@ type OauthSettings struct {
 	ModelBodyMaxCharacterCount int
 	// A result's JSON nested at most 256 deep, a reading; past it the body is unsupported_content.
 	ResponseMaxDepth int
+	// How many times over a credential that holds a % of its own is looked for percent-encoded in a result: 4, a
+	// reading, a URL in a URL in a URL being three. One without is found however often it was encoded.
+	ResponsePercentMaxDepth int
 	// A header of a result the model reads (§25.9's etag, last-modified, retry-after and link): at most 8 KiB, a
 	// reading; a longer one is left out. And a write's ETag, id and etag (§25.9): at most 1 KiB each, a reading, past
 	// which one is left out, so a write's result holds tokens and never text.
@@ -301,6 +304,7 @@ func DefaultOauthSettings() *OauthSettings {
 		ModelBodyMaxCharacterCount:     32000,
 
 		ResponseMaxDepth:                256,
+		ResponsePercentMaxDepth:         4,
 		ResponseHeaderValueMaxByteCount: 8 * 1024,
 		WriteValueMaxByteCount:          1024,
 		EffectEntryKeepTimeout:          30 * 24 * time.Hour,
