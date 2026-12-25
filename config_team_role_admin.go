@@ -452,6 +452,10 @@ func teamRoleSettings(head *ConfigHead, change *TeamRoleChange, role *TeamRole) 
 	roles, stands := teamRoleRowsOf(settings)
 	index := slices.IndexFunc(roles, func(other *TeamRole) bool { return other.RoleId == role.RoleId })
 	row := role.wire()
+	if 0 <= index {
+		// what a later build says of the role stays, whatever this one changes of it
+		row.ProtoReflect().SetUnknown(slices.Clone(stands[index].ProtoReflect().GetUnknown()))
+	}
 	switch {
 	case change.Remove:
 		settings.TeamRoles = slices.DeleteFunc(settings.TeamRoles, func(other *protocol.TeamRole) bool { return other == stands[index] })
