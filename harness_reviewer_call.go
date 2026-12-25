@@ -219,9 +219,6 @@ type harnessDeliveryReviewer struct {
 	// The run has a first pass that the delivery of the turns in hand doesn't show whole: they follow one it already made, or
 	// a prompt before them or a step's child wrote part of it.
 	follows bool
-	// What the run's reviews took before this prompt, while a later item stands: they count against the same two checks (§49.12).
-	earlierChecks int
-	earlierCost   uint64
 	// The files the last judged delivery changed, by name, for the attempt after a fail.
 	changed []string
 }
