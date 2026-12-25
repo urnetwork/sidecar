@@ -527,8 +527,8 @@ func (self *AgentsClient) readMessageFirst(ctx context.Context, repo AgentsRepoA
 
 // Writes message create-only, carrying the inbox guard's grant, and drops it from the outbox once it landed: a path
 // found taken holds it already (true) when its first version is its bytes under its own provenance, else the id is
-// given up, alarmed. A failure with no answer is tried again, reading the path first, at most MessageWriteAttemptCount
-// times; the message stays in the outbox where none lands it.
+// given up, alarmed. A failure with no answer, or a refusal where nothing stands at the path, is tried again,
+// reading the path first, at most MessageWriteAttemptCount times; the message stays in the outbox where none lands it.
 func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo AgentsRepoAccess, message *AgentMessage, data []byte,
 	agentId *Id, tainted bool) (bool, error) {
 	path := message.Path()
@@ -593,6 +593,11 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			if landed {
 				self.outboxLanded(repoId, message)
 				return true, nil
+			}
+			if err == nil {
+				// nothing stands at the path, so the message has not landed: the refusal was over something beside it,
+				// such as a directory another writer began at the same moment (evs_write.go)
+				continue
 			}
 			if errors.Is(err, ErrAgentMessageIdTaken) {
 				self.outboxDrop(agentsOutboxName(repoId, message))

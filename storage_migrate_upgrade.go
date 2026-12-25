@@ -344,23 +344,41 @@ func (self *Sidecar) askHostedRepoServed(ctx context.Context, repoId Id, again b
 
 // askHostedRepoServed, and of a repo that is not served whether the move of its whole store is bringing it there.
 func (self *Sidecar) askHostedRepo(ctx context.Context, repoId Id, again bool) (served bool, arriving bool, err error) {
-	handle := self.StoreHandle(StorageStoreRef{Mode: StorageModeHosted})
-	if err := handle.Err(); err != nil {
-		return false, false, err
-	}
-	// calls of its own: an app that starts with no log kept has no evs client before a store that answers gives it one
-	calls := &evsHttp{settings: self.settings.Evs, clock: self.clock}
-	calls.setEndpoint(handle.Evs())
-	err = calls.callMessage(ctx, &evsCall{
-		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
-		repoId: repoId, role: evsScopeRead, retry: again,
-	}, &protocol.EvsRefsReply{})
+	err = self.readHostedRepo(ctx, repoId, again)
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
 		refusal, _ := EvsErrorOf(err)
 		return false, refusal.Arriving, nil
 	}
 	return err == nil, false, err
+}
+
+// Whether the hosted store says that the repo moved away from it, as the network's store takes each along as it moves down.
+// Of a repo it never had, or one still in the making, it says something else. Asked once.
+func (self *Sidecar) hostedRepoMoved(ctx context.Context, repoId Id) (bool, error) {
+	err := self.readHostedRepo(ctx, repoId, false)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
+		return true, nil
+	}
+	if storageFollowedAnswered(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+// One read of the repo's refs at the hosted store, for what it says of the repo.
+func (self *Sidecar) readHostedRepo(ctx context.Context, repoId Id, again bool) error {
+	handle := self.StoreHandle(StorageStoreRef{Mode: StorageModeHosted})
+	if err := handle.Err(); err != nil {
+		return err
+	}
+	// calls of its own: an app that starts with no log kept has no evs client before a store that answers gives it one
+	calls := &evsHttp{settings: self.settings.Evs, clock: self.clock}
+	calls.setEndpoint(handle.Evs())
+	return calls.callMessage(ctx, &evsCall{
+		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
+		repoId: repoId, role: evsScopeRead, retry: again,
+	}, &protocol.EvsRefsReply{})
 }
 
 // Takes back each upgrade no one started, its tier having fallen again: the whole move up, and an island's merge into
