@@ -28,6 +28,12 @@ type EnclaveOrchestratorSettings struct {
 	// How often every room is reviewed that no request will finish: 1 minute, a tenth of the shortest state timeout. A
 	// room its provider lost is charged at most this long past the loss.
 	ReviewInterval time.Duration
+	// How often the provider's list of rooms is compared with the incarnations that own them (§10.5): 1 minute.
+	RoomListInterval time.Duration
+	// How long after a create with no answer a list without its room proves that it made none, and how long a room may
+	// stand in the list owned by nobody before it pages: 10 minutes, twenty times a create's own bound, so neither a
+	// create on its way nor one the provider carries out late is mistaken.
+	LostRoomWait time.Duration
 	// How long a room that ran is kept after its stop while its admission stands, so its incarnation reads the stop and
 	// signs its own revocation (§11.11, QD-1808): the minute between two of its reads and the 30 seconds it may take to
 	// sign. Zero destroys it at once.
@@ -50,6 +56,8 @@ func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
 		SweepInterval:       time.Hour,
 		BalanceStopInterval: time.Second,
 		ReviewInterval:      time.Minute,
+		RoomListInterval:    time.Minute,
+		LostRoomWait:        10 * time.Minute,
 		StopGrace:           guest.LivenessInterval + guest.StopTimeout,
 		SeenInterval:        guest.LivenessInterval / 2,
 	}

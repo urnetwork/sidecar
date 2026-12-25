@@ -86,7 +86,8 @@ func (self *searchEngineScan) page(ctx context.Context, stream *searchEngineStre
 		source: self.view.Source, after: self.position, hitCount: limit, repoId: repo.RepoId, registry: searchRegistryOf(repo.Kind),
 		admit: func(document *SearchScanDocument) bool {
 			return document != nil && document.RefId == ref.RefId && document.Version != 0 && self.since <= indexEntrySeconds(document.TimeMs) &&
-				!indexExcluded(indexPlace{repoKind: repo.Kind, groupInbox: repo.GroupInbox, path: string(document.Name)})
+				!indexExcluded(indexPlace{repoKind: repo.Kind, groupInbox: repo.GroupInbox, path: string(document.Name)}) &&
+				stream.admitsRow(repo.RepoId, int(document.Kind), string(document.Name))
 		},
 		visible: func(document *SearchScanDocument, hit *searchRankedHit) (bool, error) {
 			key, err := indexDocKey(self.view.RefKey.key, ref.RefId, document.Name, uint32(hit.row.chunk))
@@ -95,7 +96,7 @@ func (self *searchEngineScan) page(ctx context.Context, stream *searchEngineStre
 			}
 			hit.key = key
 			erased, err := stream.engine.args.Cache.erasedMask(repo.RepoId, ref.indexId(), key)
-			return !erased.Erase && erased.Through < document.Version, err
+			return err == nil && !erased.Erase && erased.Through < document.Version && stream.admitsHit(ctx, hit), err
 		},
 	})
 }

@@ -83,6 +83,66 @@ func TestSecretServiceClientReachesABusThatCameBack(t *testing.T) {
 	}
 }
 
+// A search that finds nothing is absence only where an open collection answers it: a locked one hides its items from the
+// search in some desktops, and a service that has none now, as before the person's keyring opens, holds no proof of a loss.
+// A purge or a rotation takes neither for an item that is gone.
+func TestSecretServiceClientDoesNotReadAHiddenItemAsAbsent(t *testing.T) {
+	path := filepath.Join(shortTestDirectory(t), "bus")
+	desktop := serveTestKeyStore(t, path)
+	store := testDbusKeyStore(path, time.Minute)
+	if status := store.PutSecret("synthetic-item", []byte("synthetic value")); status != sidecar.SidecarKeyStoreOk {
+		t.Fatalf("a write answers %v: %v", status, desktop.Err())
+	}
+	for _, c := range []struct {
+		collection computer.KeyStoreCollection
+		want       sidecar.SidecarKeyStoreStatus
+	}{
+		{collection: computer.KeyStoreLocked, want: sidecar.SidecarKeyStoreLocked},
+		{collection: computer.KeyStoreNone, want: sidecar.SidecarKeyStoreFailed},
+	} {
+		desktop.SetCollection(c.collection)
+		if _, status := store.GetSecret("synthetic-item"); status != c.want {
+			t.Errorf("with the collection %d a read answers %v, not %v: %v", c.collection, status, c.want, desktop.Err())
+		}
+		if status := store.DeleteSecret("synthetic-item"); status != c.want {
+			t.Errorf("with the collection %d a delete answers %v, not %v: %v", c.collection, status, c.want, desktop.Err())
+		}
+	}
+	desktop.SetCollection(computer.KeyStoreOpen)
+	if value, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStorePresent || string(value) != "synthetic value" {
+		t.Errorf("with the collection open a read answers %q, %v", value, status)
+	}
+	if _, status := store.GetSecret("synthetic-other"); status != sidecar.SidecarKeyStoreAbsent {
+		t.Errorf("with the collection open a read of no item answers %v", status)
+	}
+	if err := desktop.Err(); err != nil {
+		t.Error(err)
+	}
+}
+
+// Whether a service can keep an item is asked before the first wrap: one with a collection can, locked or not.
+func TestSecretServiceClientTellsAServiceThatKeepsNothing(t *testing.T) {
+	path := filepath.Join(shortTestDirectory(t), "bus")
+	desktop := serveTestKeyStore(t, path)
+	service := &reconnectingSecretService{connect: func() (secretServiceConnection, error) {
+		service, err := connectSecretService("unix:path="+path, time.Minute)
+		if err != nil {
+			return nil, err
+		}
+		return service, nil
+	}}
+	for collection, usable := range map[computer.KeyStoreCollection]bool{computer.KeyStoreOpen: true, computer.KeyStoreLocked: true, computer.KeyStoreNone: false} {
+		desktop.SetCollection(collection)
+		if err := service.usable(); (err == nil) != usable {
+			t.Errorf("with the collection %d: %v", collection, err)
+		}
+	}
+	desktop.Close()
+	if err := service.usable(); err == nil {
+		t.Error("a bus that ended keeps an item")
+	}
+}
+
 // A bus that takes the connection and says nothing, or that stops answering later, ends within the operation's bound as
 // failed: neither the daemon's start nor a request waits on it without end.
 func TestSecretServiceClientDoesNotWaitOnABusThatHangs(t *testing.T) {

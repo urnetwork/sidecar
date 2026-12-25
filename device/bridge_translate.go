@@ -712,7 +712,8 @@ func bridgeTranslateIcmpBack(segment []byte, header []byte, translator *bridgeTr
 
 // The packet an ICMPv4 error quotes, an IPv4 header this host's translator wrote and the start of its payload,
 // rewritten in place as the IPv6 one the host sent; the message keeps its length, so a quote with IPv4 options, which
-// the translator never writes, is refused, and the quoted payload is cut by the 20 bytes the larger header takes.
+// the translator never writes, is refused, an ICMPv4 echo's type takes ICMPv6's as bridgeTranslateQuotedOut has it the
+// other way, and the quoted payload is cut by the 20 bytes the larger header takes.
 func bridgeTranslateQuotedBack(segment []byte, translator *bridgeTranslator) bool {
 	quoted := segment[8:]
 	if len(quoted) < bridgeIpv4HeaderByteCount || quoted[0] != 0x45 {
@@ -732,6 +733,15 @@ func bridgeTranslateQuotedBack(segment []byte, translator *bridgeTranslator) boo
 	copy(inner[24:36], translator.instance[:])
 	copy(inner[36:40], quoted[16:20])
 	copy(inner[bridgeIpv6HeaderByteCount:], quoted[bridgeIpv4HeaderByteCount:])
+	if inner[6] == bridgeProtocolIcmpv6 && bridgeIpv6HeaderByteCount < len(inner) {
+		// the host's stack finds the ping an error answers by the echo it sent, whose type is ICMPv6's
+		switch inner[bridgeIpv6HeaderByteCount] {
+		case bridgeIcmpv4EchoRequest:
+			inner[bridgeIpv6HeaderByteCount] = bridgeIcmpv6EchoRequest
+		case bridgeIcmpv4EchoReply:
+			inner[bridgeIpv6HeaderByteCount] = bridgeIcmpv6EchoReply
+		}
+	}
 	// the message keeps its length: the quote loses its last 20 bytes, a truncation RFC 4443 §2.4 allows
 	copy(quoted, inner[:len(quoted)])
 	return true

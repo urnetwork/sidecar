@@ -28,7 +28,8 @@
 //	          decision 815), a 200 marking it; MAP_SOURCE, other bytes under the key, abandons
 //	commit    on the head b, read fresh, whose current epoch must still be the job's source epoch: the tail, a move
 //	          per path index.CreatedAfter(S) gives, removed ones included, its source the current epoch alone; the
-//	          PATH_EPOCH push at g*'s pin naming the map's source and hash, a git-mode ref's on its tip, under the
+//	          PATH_EPOCH push at g*'s pin naming the map's source and hash, in parts once its tail passes one, a
+//	          git-mode ref's on its tip, under the
 //	          index's publish lock P_r when it holds one (DESIGN-DETAILS 8.2.9), taking the seal lease first once an
 //	          attempt lost the tip (409 NON_FAST_FORWARD). Answers: 200 done; 409 naming paths, a new head and tail,
 //	          and after MapTailRefusalCount of them and 10 min past due_by_ms the block, then the push; 409
@@ -1302,12 +1303,20 @@ func (self *EvsRepo) postMapCommit(ctx context.Context, refId Id, job *EvsMapJob
 		return evsMapCommitAnswered, err
 	}
 	keys := newEvsReadKeys(self)
-	tail := [][]byte{}
+	moves := []*protocol.EvsPathMove{}
 	for _, path := range created {
 		move, err := self.mapMove(ctx, keys, path, job.PNew, job.SourceEpoch, nil, true)
 		if err != nil {
 			return evsMapCommitAnswered, err
 		}
+		moves = append(moves, move)
+	}
+	// ascending by new token path, as a map's moves are (EVS-FORMAT.md's path epochs)
+	slices.SortStableFunc(moves, func(a *protocol.EvsPathMove, b *protocol.EvsPathMove) int {
+		return slices.CompareFunc(a.GetNewTokenPath(), b.GetNewTokenPath(), bytes.Compare)
+	})
+	tail := [][]byte{}
+	for _, move := range moves {
 		moveBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(move)
 		if err != nil {
 			return evsMapCommitAnswered, err
@@ -1349,19 +1358,26 @@ func (self *EvsRepo) postMapCommit(ctx context.Context, refId Id, job *EvsMapJob
 		}
 		plan.OwnerSidecarId = &ownerId
 	}
-	built, err := NewEvsStatementBuilder(self.client.args.Sign).Build(plan)
+	// a tail of some thousand creations passes one part, and the push goes in parts as any other does, its moves the
+	// parts' slices (§11.6's tail row: a creation costs a longer tail, never a fresh map)
+	built, err := NewEvsStatementBuilder(self.client.args.Sign).
+		spillingTo(self.client.args.Store, self.client.newBlobBudget()).Build(plan)
 	if err != nil {
 		return evsMapCommitAnswered, err
 	}
-	if leaseFirst && head.Head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT {
+	attempt := &evsPushAttempt{
+		pushId: pushId, refId: refId, refMode: head.Head.GetRefMode(), baseVersion: head.Version, scope: evsScopeWrite,
+		built: built, partReceipts: make([][]*protocol.EvsUploadReceipt, len(built.Parts)), partStaged: make([][]byte, len(built.Parts)),
+	}
+	defer attempt.close()
+	if leaseFirst && attempt.refMode == protocol.EvsRefMode_EVS_REF_GIT && len(built.Parts) == 0 {
 		// the tip is this push's until it seals or the lease ends: a commit landing first answers the lease 409
-		// NON_FAST_FORWARD, and the next attempt reads the head again
-		lease := &evsPushAttempt{pushId: pushId, refId: refId, baseVersion: head.Version}
-		if err := self.takeLease(ctx, lease); err != nil {
+		// NON_FAST_FORWARD, and the next attempt reads the head again. A push in parts takes its own (evs_push_parts.go)
+		if err := self.takeLease(ctx, attempt); err != nil {
 			return evsMapCommitAnswered, err
 		}
 	}
-	if _, err := self.postPush(ctx, pushId, &protocol.EvsPushRequest{Statement: built.Statement.Bytes, Payload: built.Payload}); err != nil {
+	if _, err := self.sendPush(ctx, attempt); err != nil {
 		return evsMapCommitAnswered, err
 	}
 	return evsMapCommitDone, nil

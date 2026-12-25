@@ -91,6 +91,12 @@ func (self *Sidecar) reconcileOpen() {
 	restored := self.instance.networkRestored(networkId)
 	if runGeneration && self.runningGeneration() == nil && self.enrollLock.TryLock() {
 		bound, err := self.resumeBinding(self.ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
+		unfinished := err != nil && !errors.Is(err, ErrSidecarStoreFailed) && !errors.Is(err, ErrSidecarKeystoreLost) &&
+			!errors.Is(err, ErrSidecarStoreLocked) && !restored && !(sidecarBearerRefused(err) && self.committedBindingStands(self.ctx, secrets))
+		if unfinished {
+			// under enrollLock still, so a logout that holds the identity again for its sign-out does not lose it here
+			self.setIdentity(nil, nil)
+		}
 		self.enrollLock.Unlock()
 		if bound != nil {
 			// finishBinding woke the loop after installing every local record.
@@ -100,10 +106,8 @@ func (self *Sidecar) reconcileOpen() {
 			self.lockFailedKeychain(err)
 			return
 		}
-		if err != nil && !errors.Is(err, ErrSidecarKeystoreLost) && !errors.Is(err, ErrSidecarStoreLocked) && !restored &&
-			!(sidecarBearerRefused(err) && self.committedBindingStands(self.ctx, secrets)) {
+		if unfinished {
 			self.log.Warningf("[identity]the pending binding did not finish: %s", err)
-			self.setIdentity(nil, nil)
 			self.leaveForUnenrolled("")
 			return
 		}
@@ -217,12 +221,14 @@ func (self *Sidecar) reconcileOpen() {
 		}
 		defer clear(connectIdentitySeed)
 		if err := persistSidecarConnectIdentitySeed(secrets, identity, connectIdentitySeed); err != nil {
-			if errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarStoreFailed) || errors.Is(err, ErrSidecarKeystoreLost) {
+			failed := errors.Is(err, ErrSidecarStoreFailed) && !storeDiskFull(err)
+			if failed || errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarKeystoreLost) {
 				self.connectIdentityFailed(err, observedRecord)
 				return
 			}
-			// the keychain is open and the write did not finish: the client runs on the seed all the same, and a later
-			// start that finds no record of it draws another, a restart costing its peers' contracts as without one
+			// the keychain is open and the write did not finish, as on a full disk: the client runs on the seed all the
+			// same, and a later start that finds no record of it draws another, a restart costing its peers' contracts as
+			// without one
 			self.log.Warningf("[sidecar]generation %d's connect identity was not kept: %s", identity.Generation, err)
 		}
 	}

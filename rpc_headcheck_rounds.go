@@ -5,7 +5,7 @@
 //
 //   - The first RPC or stream per peer per HeadCheckInterval: a call this side makes, or a stream it
 //     opens (PROTO-M5-02 calls the hook), starts an exchange with that peer in the background, unless
-//     one ran within the interval, either way. The side that starts the RPC or stream runs it: one
+//     one ran within the interval, either way, the time this device slept counted. The side that starts the RPC or stream runs it: one
 //     exchange reconciles and witnesses on both sides, so the side that serves the request does not
 //     start a second. HeadCheck's own messages and Hello do not count. A restricted peer gets none, its
 //     session carrying no HeadCheck (D-PROTO-25); a paired device of another island does, and compares
@@ -24,8 +24,9 @@
 //     (HeadCheckEnv.AwaitCandidates): the transport attaches with the dispatcher, often before the state
 //     that names the peers has loaded, and the next round is an interval away. A start that picked
 //     someone, or an earlier round that did since, owes none.
-//   - At once when HeadStopState asks (RequestRound: the revoker's retries), but never closer than
-//     HeadCheckTimeout after the last round, so a burst of asks is one round.
+//   - At once when HeadStopState asks (RequestRound: the revoker's retries, a seal's or a clock check's
+//     where the device slept past the next round, and a seal's that is refused for want of a witness), but
+//     never closer than HeadCheckTimeout after the last round, so a burst of asks is one round.
 //
 // The random source is injected (HeadCheckEnv.Random), so a schedule is deterministic in a test. The run
 // loop takes the transport's ctx and waits on the dispatcher's clock.
@@ -323,8 +324,9 @@ func (self *Subprotocol) headCheckOnExchange(clientId connect.Id, messageType pr
 		if transport.peerExchangesRunning[peer.SidecarId] {
 			return false
 		}
+		// the time the device slept counts, as it does toward the bound a witness ends
 		exchangeTime, exchanged := transport.peerExchangeTimes[peer.SidecarId]
-		if exchanged && now.Sub(exchangeTime) < self.settings.HeadCheckInterval {
+		if exchanged && headStopElapsed(exchangeTime, now) < self.settings.HeadCheckInterval {
 			return false
 		}
 		// counted now, so a burst of calls starts one exchange

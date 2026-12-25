@@ -10,7 +10,9 @@
 //     network's fair queue or is refused past the shed delay (budget_queue.go). Admission debits the whole
 //     price and moves the deferred part into the credit the process reports, which the wallet gains; an
 //     abort lets that credit lapse through W's clamp, and a retry is priced only for the writes it
-//     repeats, by its caller;
+//     repeats, by its caller. A write priced above a whole interval's share keeps what each interval
+//     leaves of its share until together they cover it (nextP1ShareWithLock), as it would otherwise wait
+//     for ever;
 //   - AcquireP2 and TryAcquireP2 serve by rank within the funded and unfunded shares (budget_p2.go).
 //
 // Its own goroutine, every Interval, reads each cluster's allowance, takes the next interval's shares
@@ -540,6 +542,25 @@ func (self *writeBudgetAccount) abandonP1(waiter *writeBudgetP1Waiter) writeBudg
 	return waiter.state
 }
 
+// The bytes the next interval's P1 starts with: its share, and what this interval leaves of its own where the next write
+// the queue serves is waiting for more than a whole share holds, so a burst spreads over intervals and a write of any
+// price is admitted (owner decisions 617 and 668). Only bytes the write lacked are kept, each once granted and none spent
+// ahead, so once it is admitted less than one share is left; they lapse with the write, as when the shed refuses it, and
+// with an interval that has no share, when the drives have nothing to give. With an allowance read, the sum stays within
+// what B held at it, as every account's does.
+func (self *writeBudgetAccount) nextP1ShareWithLock(shareByteCount int64) int64 {
+	waiter := self.p1.nextWithLock()
+	if shareByteCount <= 0 || self.p1Left <= 0 || waiter == nil || waiter.cost.ByteCount() <= max(shareByteCount, self.p1Left) {
+		return shareByteCount
+	}
+	kept := shareByteCount + self.p1Left
+	if self.allowance != nil && 0 < self.allowance.Calibration {
+		// B is measured bytes, shares are priced ones
+		kept = min(kept, max(shareByteCount, int64(float64(self.allowance.BucketByteCount)/self.allowance.Calibration)))
+	}
+	return kept
+}
+
 // Admits waiters in fair order, each network's while it is below its weighted share of the interval's P1,
 // while the P1 share covers the next.
 func (self *writeBudgetAccount) dispatchP1WithLock() {
@@ -884,9 +905,9 @@ func (self *writeBudgetAccount) tick(ctx context.Context) {
 		} else if checkpointAtLimit != nil {
 			self.checkpointAtLimit = *checkpointAtLimit
 		}
-		// last interval's shares lapse
+		// last interval's shares lapse, but for what a write above a whole share waits for
 		self.epoch += 1
-		self.p1Left = share.P1ByteCount
+		self.p1Left = self.nextP1ShareWithLock(share.P1ByteCount)
 		self.uncoveredLeft = min(max(0, share.UncoveredByteCount), share.UnfundedByteCount)
 		self.unfundedLeft = share.UnfundedByteCount - self.uncoveredLeft
 		self.fundedLeft = self.wallet.take(share, fresh)

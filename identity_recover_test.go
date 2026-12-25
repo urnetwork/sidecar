@@ -194,6 +194,7 @@ func (self *recoverTestAuthority) PendingProposal(proposalId []byte) *bridge.Pro
 	return proto.Clone(proposal.row).(*bridge.ProposalRow)
 }
 
+// What the authority's state says of the statement, always known.
 func (self *recoverTestAuthority) recoveryStanding(statementId []byte) (sidecarRecoveryStanding, bool) {
 	return self.state().recoveryStanding(statementId), true
 }

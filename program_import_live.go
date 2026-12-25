@@ -147,6 +147,8 @@ func importFailure(code string) (string, string) {
 		return "snapshot", "The snapshot could not be verified."
 	case "start":
 		return "start", "The enclave did not start."
+	case "cut":
+		return "start", "The import's start was cut off before its files were back."
 	case "run":
 		return "run", "The import's harness ended by itself."
 	case "silent":

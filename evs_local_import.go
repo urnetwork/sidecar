@@ -70,6 +70,9 @@ var (
 	// write, a source that names no commit, holds a tree no path can name or does not descend from the target without
 	// force, git-lfs objects on a network that has no store for them, or another import of the repo that runs.
 	ErrEvsImportRefused = errors.New("evs: import refused")
+	// Another import into the repo runs on this device. It says nothing of the source, which the next try may bring: no
+	// refusal, since a left device's carry gives a branch up for good at one (evs_local_leave.go).
+	ErrEvsImportRunning = errors.New("evs: another import of this repo is running on this device; run this one again once it ended")
 	// A first-parent step no helper can bring within a push's bounds (DESIGN-DETAILS 8.2.6's hard bounds): stopped
 	// before any evs write for the step, naming the commit and the bound. What the import brought stays.
 	ErrEvsImportStepBound = errors.New("evs: an import step past a push's bounds")
@@ -198,10 +201,11 @@ func (self *EvsMounts) gitSync() EvsGitSync {
 }
 
 // The ref of refId as sync applied it. A mount follows main, the refs it holds a record of and what changes while it runs, so
-// a ref that it holds nothing of, which another device may have made while this one was off, is replayed first.
+// a ref that it holds nothing of, or whose deletion is the last it heard of, is replayed first: another device may have made
+// it while this one was off.
 func evsGitRefNow(ctx context.Context, sync EvsGitSync, refId Id) (*EvsGitRefState, error) {
 	state, err := sync.Ref(ctx, refId)
-	if err != nil || state.Version != 0 || state.Files {
+	if err != nil || state.Tip != nil || state.Files {
 		return state, err
 	}
 	if err := sync.Replay(ctx, refId); err != nil {
@@ -244,6 +248,8 @@ type evsImporter struct {
 	sourceTip EvsGitOid
 	objects   *EvsLocalObjects
 	result    *EvsImportResult
+	// what uploadLfs stored or found, nil for a tip that needs no git-lfs object and in a repo no prune takes from
+	lfs *evsImportLfs
 }
 
 // See the file header.
@@ -260,7 +266,7 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 		return nil, fmt.Errorf("%w: a repository by a relative path", ErrEvsImportRefused)
 	}
 	if !self.mount.locks.importLock.TryLock() {
-		return nil, fmt.Errorf("%w: another import of this repo is running on this device", ErrEvsImportRefused)
+		return nil, ErrEvsImportRunning
 	}
 	defer self.mount.locks.importLock.Unlock()
 	var err error
@@ -862,11 +868,16 @@ func (self *evsImporter) publish(ctx context.Context, name []byte, refId Id, new
 			return errEvsImportTargetWentOn
 		}
 	}
-	var onAttempt func(attempt *EvsGitPublishAttempt) error
-	if receiver := self.mount.receiver; receiver != nil {
-		onAttempt = func(attempt *EvsGitPublishAttempt) error {
+	onAttempt := func(attempt *EvsGitPublishAttempt) error {
+		if new != nil {
+			if err := self.lookAtLfsAgain(ctx); err != nil {
+				return err
+			}
+		}
+		if receiver := self.mount.receiver; receiver != nil {
 			return receiver.journalImportAttempt(ctx, refId, name, attempt)
 		}
+		return nil
 	}
 	result, err := EvsLocalPublish(ctx, &EvsLocalPublishArgs{
 		Mount: self.mount, Repo: self.repo, RefName: name, Old: state.Tip, New: new, BaseVersion: state.Version,

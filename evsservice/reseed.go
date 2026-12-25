@@ -865,12 +865,16 @@ func (self *pushAttempt) runReseedPart() *pushOutcome {
 	if outcome := self.settle(head); outcome != nil {
 		return outcome
 	}
+	record := self.reseedPartRecord(head.Version())
+	if outcome := self.refuseOversized(record, nil); outcome != nil {
+		return outcome
+	}
 	if outcome := self.admitPart(); outcome != nil {
 		return outcome
 	}
 	barrierKey := barrierRefKey(self.repoId, self.refId)
 	testHookBarrier(BarrierReseedPartAppendBefore, barrierKey)
-	place, err := self.engine.batches.AppendFormat2(self.writeCtx, self.cluster.ClusterId(), self.reseedPartRecord(head.Version()), nil)
+	place, err := self.engine.batches.AppendFormat2(self.writeCtx, self.cluster.ClusterId(), record, nil)
 	testHookBarrier(BarrierReseedPartAppendAfter, barrierKey)
 	if err != nil {
 		return self.unavailable()

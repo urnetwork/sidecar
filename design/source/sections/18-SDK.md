@@ -122,7 +122,8 @@ caps        phones keep all only below 256 MiB per network and 10% of free space
             all shards unused for 30 days, sdk's host reading free bytes by statfs on StateDir at start and
             before each RunBackgroundSync and passing min(256 MiB, free / 10) in settings, as the core reads
             no platform API; the page Worker keeps 128 MiB per network; a "search more" past a
-            cap searches each all shard as it lands and keeps the youngest within the cap; desktops and
+            cap searches each all shard as it lands and keeps the youngest within the cap, and every
+            "search more" also searches the shards already here that its snapshot leaves out; desktops and
             indexers keep §5.9's Search.CacheByteCount (4 GiB by default; 16 GiB on a daemon designated for
             search, which evicts no all of a repo it serves while under it)
 holder      a device holding its Community store, its island or the network store as the store indexer,
@@ -188,6 +189,8 @@ remote      tap to the first remote page, pre-warmed, on an indexer's warm cache
 **Mail status (QD-1749, QD-1750).** Below search in B1 show Outbox only while something needs attention or is on its way. A tap opens a draft, an approval in progress, a failed send or delivery in progress. Offer continued editing, a retry or the available outcomes by domain as appropriate. Say when a draft lives in memory alone. Once AN-73 and AN-74 supply both capabilities, show Drafts in the inbox and outcomes on the copy in Sent. Outbox then keeps only work still on its way. Keep B1’s offline and B14’s current-address rules. Use the §15.10 send rule and existing `mail_send` outcome. The screen introduces no event or new storage contract.
 
 **The list of sends (AN-73, NOTICE-12).** `SidecarMail.Inbox().Sends` gives both views of it from what the mailbox already keeps, over `MailClient.ListSends` or `ur daemon`'s `mail.sends`. A page is the Sent folder's copies, newest first, each with its outcome at every recipient domain as `or/` holds it now. A copy names its send by its own Message-ID, so nothing new is stored. With `open` it answers only the sends on their way or needing the person, for B1's row and Outbox, a send with no copy among them. Each send's state is the worst of its domains': `needs_attention` for too_large, refused, tls_refused or failed, then `on_its_way` for queued or deferred, then `sent`. A send whose record can't be read now is `unread`, and the answer says that something is untold; neither claims delivery or failure. Mail inside the network and a send past `or/`'s 30 days have no state. What a mail app wrote is listed as a draft is, since it leaves under its send's Message-ID (§15.10's step 4). While the mailbox's holder is away a page is withheld where the Sent folder is; where the cache answers that folder, a page that lacks a send whose copy still waits on this device says something is untold, and `open` tells of it. Moving a failed send's copy to Trash takes it out of the open list, since the person has seen to it; a send on its way stays, because moving a copy stops nothing. A paired device asks the receiver each time and caches no answer. Drafts (AN-74) are still kept by no device, so until they are, Outbox shows its drafts from the app's memory and says so.
+
+**Saving an attachment (B12).** `Read` lists a message's attachments, each with its name, type, size and place, and never its bytes. `SidecarMail.Inbox().SaveAttachment(id, index, directory)` writes one of them to a new file in a folder the app or the person names, over `MailClient.SaveAttachment` or `ur daemon`'s `mail.attachment`, a Confirm method for a person outside the Harness's runs. It streams from the message's Blob to the file, so a phone never holds a large one in memory, and on a device paired with the mail receiver the receiver decodes it and streams it in the reply of `POST /mail/v1/remote/attachment`, which is never cached. The sender's name is made a plain file name, "report (2).pdf" where the folder holds "report.pdf", and no file is written over. A save that fails leaves nothing behind, and a file whose encoding was broken is kept as far as it goes and answered `damaged`. On macOS and Windows the file is marked as one from outside, as a browser's download is, so the system asks before a program in it runs. An agent's tools list attachments and open none (DESIGN-COMPUTE.md §23.4).
 
 When the corresponding screens are ready, `HarnessRuns()` supplies offers, start, list, steer, stop, answer and a listener for T4 and T19–T22. Multiple matches require a choice. Show where a prompt waits and preserve the full harness disclosure. A planned screen or controller cannot qualify an adapter.
 
@@ -260,6 +263,8 @@ func (self *Sidecar) SignEdgeLogin(origin string, nonceBase64 string, callback S
 	// the app's UI; an unconfirmed call signs nothing (owner decision 489)
 func (self *Sidecar) CheckClock() // never blocks; at the app's foreground and at a clock change, the core's check
 	// ends the role's streams whose grants lapsed while the device slept (§13.17, §17.8; owner decision 803)
+func (self *Sidecar) DeviceClock() (string, error) // whether this device's clock is wrong, by how much, and the text
+	// (urnetwork/localizations' key) to show in place of "can't reach" or of a write that waits (DESIGN-MCP.md 51.27)
 func (self *Sidecar) GetSidecarId() *Id
 func (self *Sidecar) GetEvs() *SidecarEvs   // nil unless registered
 func (self *Sidecar) Storage() *SidecarStorage // nil unless evs is registered: where this network's store lives, its
@@ -1306,7 +1311,11 @@ community   a Community network's log and config live only in its local store, w
             row names. The role runs every 5 minutes, at once when its log applies an entry or the number of
             devices the island is paired with changes, and after a run that left a part behind, as a paired
             device that did not answer, 2 seconds later, twice as long each time up to the 5 minutes; an
-            answer that states the same as the last compiles nothing. Between the role's runs the component keeps its last verified state, so a policy
+            answer that states the same as the last compiles nothing. A desktop app takes its daemon's pages
+            by bridge.forwarding.community (§5.8's control mode, the paired app alone), a page a call, each
+            call carrying where the component stands after the page before, and waits in
+            bridge.forwarding.changes for the moment the daemon's log applies an entry, so it runs then too.
+            Between the role's runs the component keeps its last verified state, so a policy
             narrowing signed on another device applies at the role's next run, as owner decision 816 accepts
             for Community, while a revocation cuts off at once, the revoking device removing the revoked
             device's clients at api, which every gate then refuses (§7.10, §8.9; D-SDK-35)

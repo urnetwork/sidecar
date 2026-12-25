@@ -314,6 +314,9 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		strategy.Close()
 		strategyCancel()
 	}
+	if opened := settings.Connect.ClientStrategyOpened; opened != nil {
+		opened(strategy)
+	}
 	platform := settings.Connect.Platform
 	if platform == nil {
 		platform = connectSidecarPlatform{}
@@ -557,6 +560,12 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		return nil, err
 	}
 
+	// core's answers come once the generation is published, so its floor is applied to this dispatcher alone (§6.4)
+	generation.applySecureFloor = func(floor uint32) bool {
+		subprotocol.SetRaisedSecureFloor(floor)
+		return SecureVersion < floor
+	}
+
 	connectGeneration := &sidecarConnectGeneration{
 		leg:            self,
 		generation:     generation,
@@ -636,6 +645,7 @@ func (self *sidecarConnectGeneration) watchConnection() {
 	for {
 		connected, changed := self.platformClient.Connected()
 		foreground, foregroundChanged := self.leg.sidecar.SearchForeground()
+		self.pushClient.SetReached(connected)
 		if first || connected != reported {
 			// a reconnect resyncs every topic: what was hinted while away is gone (§6.8)
 			if connected && !first {
