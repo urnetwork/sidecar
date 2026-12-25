@@ -3663,7 +3663,9 @@ FS-142 §7,11  an indexer enclave as the store indexer (owner decision 816's ans
               profile's expiry or another provider, hands the store to the next incarnation as
               a store move (FS-132), on the customer's cloud by its data disk reattached or
               copied (FS-145), make before break, the running incarnation serving until the
-              move completes and no push lost; on a provider paid from the compute balance,
+              move completes and no push lost (as built, the customer's cloud refuses an image
+              update of the store's holder and has the person move the store first and back
+              after, DESIGN-COMPUTE.md §11.11); on a provider paid from the compute balance,
               the indexer enclave's reserve spent and its 72-hour grace running on a fake
               clock (DESIGN-COMPUTE.md §9.9): the storage screen counts down to the stop and
               says the store is lost unless moved or paid for, the adapter deleting the volume
@@ -3739,7 +3741,10 @@ FS-145 §7,11  cloud enclaves' evidence and lifecycle (owner decision 817): reco
               report are each refused with an alarm, nothing admitted, seated or designated;
               an enclave image update is a planned move: a VM from the new image takes over
               the persistent data disk, reattached or as a copy, make before break, every
-              device's pin verifying across it, no push lost and the store kept (FS-142);
+              device's pin verifying across it, no push lost and the store kept (FS-142); as
+              built, that is an enclave that holds no store, on Google Cloud: the store's holder
+              refuses with CLOUD_HOLDS_STORE and runs on as it was until the person has moved
+              the store, and AWS offers no update (DESIGN-COMPUTE.md §11.11);
               deleting a VM that holds the store is refused until the store has moved through
               the migration wizard (FS-132), or until the person, offered an export first
               (FS-138), confirms deleting the store too, a kill between that confirmation and
