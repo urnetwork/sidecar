@@ -230,9 +230,15 @@ func TestHarnessReviewCountsACommandRunAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown, messages := []string{}, []*HarnessPiMessage{}
+	asked, messages := 0, []*HarnessPiMessage{}
 	reviewer.model, reviewer.budget = selection, &harnessReviewBudget{checks: 1}
-	reviewer.dispatch = testReviewDispatch(&shown, `{"pass":true,"severity":"none","criteria":["Built?"],"reasons":[]}`)
+	reviewer.dispatch = func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+		asked++
+		receive(&InferEvent{Kind: InferEventText, Text: `{"pass":true,"severity":"none","criteria":["Built?"],"reasons":[]}`})
+		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+		receive(&InferEvent{Kind: InferEventEnd})
+		return nil
+	}
 	reviewer.task.Task.Request = "Build the report"
 	for _, each := range []struct {
 		answer, command, end string
@@ -250,8 +256,8 @@ func TestHarnessReviewCountsACommandRunAgain(t *testing.T) {
 			agent.recordOutcome(&harnessCallResult{executed: &HarnessPiToolCall{Id: "c", Name: harnessToolBash, Arguments: arguments}})
 		}
 		retry, end := reviewer.delivery(t.Context(), each.answer, nil, &messages)
-		if retry || (end != nil) != (each.end != "") || end != nil && end.errorMessage != each.end || len(shown) != 1 {
-			t.Fatalf("%q came to %t, %+v after %d checks", each.answer, retry, end, len(shown))
+		if retry || (end != nil) != (each.end != "") || end != nil && end.errorMessage != each.end || asked != 1 {
+			t.Fatalf("%q came to %t, %+v after %d checks", each.answer, retry, end, asked)
 		}
 	}
 }
