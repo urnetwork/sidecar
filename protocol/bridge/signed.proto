@@ -91,6 +91,7 @@ enum SignedType {
   SIGNED_AUTHORITY_COSIGN = 0x1213;
   SIGNED_RECOVERY_VETO = 0x1214;
   SIGNED_PROJECTION_HEADER = 0x1215;
+  SIGNED_ROLE_RIGHTS = 0x1216;
 
   // 0x13xx §10 in §6.11's order: purposes gen-rotate, reader-key, and reader-wrap for both wraps (§10.5). Then
   // the two §6.11's list omits: GroupForm, purpose group-form, and UrMlsCredential, purpose mls-credential, whose
@@ -121,8 +122,12 @@ enum SignedType {
   SIGNED_TLS_LINK = 0x1503;
 
   // 0x16xx §14: §15.7's o/ entry, purpose smtp-outbox, by the composing device's identity key (D-SMTP-18, owner
-  // decision 445), its body SmtpOutboxEntry. 0x17xx §15, 0x1Bxx §12
+  // decision 445), its body SmtpOutboxEntry. 0x1Bxx §12
   SIGNED_SMTP_OUTBOX = 0x1601;
+
+  // 0x17xx §15: the burned labels a device asks DNS to refuse mail at for good (§15.9's Burn), purpose mail-burned, by
+  // its identity key, its body MailBurned.
+  SIGNED_MAIL_BURNED = 0x1701;
 
   // 0x1Axx §5: the identity binding (plan-CORE-binding-wire #1), purposes binding-client by the ClientKey and
   // binding-identity by the identity key over one SignedSidecarIdentityBinding's body; then a Hello's session proof,

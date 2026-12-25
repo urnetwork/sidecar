@@ -4,8 +4,8 @@
 // landed, with SMTP's outbound path behind them, adding no mechanism. A failure goes back to the task that owns it.
 //
 //	S10      the replying half (mailworld's S10Replying, which server's sidecart3 runs on T3): a replying burner's
-//	         first selector keeps its <blabel> MX and A, a burn changes no DNS and refuses the label at once, and its
-//	         last selector restores the wildcard-only state
+//	         first selector keeps its <blabel> MX and A, a burn refuses the label at once and its selector's end
+//	         writes no DNS until the keep has passed, and its last selector restores the wildcard-only state
 //	S6       §15.10's forwarding rules through MAIL's code with SMTP's scripted MX: the code goes out through §14 and is
 //	         read where the confirmed address's MX took it; a burner's mail, received by the network's receiver and
 //	         ingested by the member's own device, goes on From r-<token> with the header rules and X-UR-Forwarded,

@@ -11,6 +11,8 @@
 //	Auditor                 no                                all
 //	Member                  only with the policy's            their own and their agents'
 //	                        compute:buy grant
+//	billing by an own role  yes                               as the built-in role
+//	read by an own role     as the built-in role              all
 //	agent, tagged sidecar,  never                             none (an agent on its person's consented device
 //	enclave                                                   reads that person's spend view through compute_spend,
 //	                                                          on the person's surface's rights)
@@ -67,6 +69,8 @@ type ComputeApiCaller struct {
 	// The member's role (DESIGN §7.5): for a sidecar, its member's in the verified config; for the network's
 	// credential, its user's in the network, the Owner of a personal network.
 	Role bridge.MemberRole
+	// What the network's own roles let that member manage besides (sidecar's config_rights.go), from the same source.
+	Rights sidecar.MemberRights
 	// Admitted with tags: a server, a CI runner, a cloud agent.
 	Tagged bool
 	// An agents' enclave's incarnation (SIDECAR_CAPABILITY_ENCLAVE).
@@ -126,34 +130,34 @@ func (self *ComputeApiCaller) personSurface() bool {
 	return false
 }
 
-// Whether the caller may buy credits, redeem a promotion code and set auto-renew (§9.10): an Owner or a Billing admin,
-// or a member the policy grants compute:buy, from a person's surface; never an agent, MCP, a tagged sidecar or an
-// enclave.
+// Whether the caller manages the network's plan and payment: an Owner, a Billing admin, or a member whom an own role
+// gives billing, from a person's surface.
+func (self *ComputeApiCaller) managesBilling() bool {
+	return self.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN) ||
+		self.hasRight(sidecar.MemberRightBilling)
+}
+
+// Whether an own role gives the caller the right, from a person's surface.
+func (self *ComputeApiCaller) hasRight(right sidecar.MemberRights) bool {
+	return self.personSurface() && self.Role != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && self.Rights.Has(right)
+}
+
+// Whether the caller may buy credits, redeem a promotion code and set auto-renew (§9.10): who manages billing, or a
+// member the policy grants compute:buy, from a person's surface; never an agent, MCP, a tagged sidecar or an enclave.
 func (self *ComputeApiCaller) MayBuy() bool {
-	if !self.personSurface() {
+	if !self.personSurface() || self.Role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
 		return false
 	}
-	switch self.Role {
-	case bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN:
+	if self.managesBilling() {
 		return true
-	case bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED:
-		return false
 	}
 	return computeBuyGrant != nil && computeBuyGrant(self)
 }
 
 // Whether the caller sees the network's charges, statements and spend view: an Owner, Billing admin, Admin, Network
-// admin, IT admin or Auditor, from a person's surface.
+// admin, IT admin or Auditor, or a member whom an own role gives read, from a person's surface.
 func (self *ComputeApiCaller) SeesNetwork() bool {
-	if !self.personSurface() {
-		return false
-	}
-	for _, role := range computeApiNetworkViewRoles {
-		if self.Role == role {
-			return true
-		}
-	}
-	return false
+	return self.hasRole(computeApiNetworkViewRoles...) || self.hasRight(sidecar.MemberRightRead)
 }
 
 // The member whose charges a Member sees, what counts to them and their agents (§9.10, §9.13); false for a caller who
@@ -190,6 +194,8 @@ func (self *ComputeApiCaller) hasRole(roles ...bridge.MemberRole) bool {
 type ComputeApiVerifiedState interface {
 	SidecarRow(sidecarId sidecar.Id) *bridge.SidecarRow
 	Member(memberId sidecar.Id) *bridge.MemberRow
+	// What the network's own roles let a member manage.
+	GivenRights(memberId sidecar.Id) sidecar.MemberRights
 	Consented(sidecarId sidecar.Id) bool
 }
 
@@ -210,6 +216,10 @@ func (self *computeApiGateState) Member(memberId sidecar.Id) *bridge.MemberRow {
 	return self.config.Member(memberId)
 }
 
+func (self *computeApiGateState) GivenRights(memberId sidecar.Id) sidecar.MemberRights {
+	return self.config.GivenRights(memberId)
+}
+
 func (self *computeApiGateState) Consented(sidecarId sidecar.Id) bool {
 	return self.acl.Consented(sidecarId)
 }
@@ -223,7 +233,7 @@ func ComputeApiStateOf(snapshot *sidecar.AclGateSnapshot) (ComputeApiVerifiedSta
 }
 
 // The caller a sidecar's token makes, every right from state: its row's member, tags, ephemeral mark, Delegation and
-// enclave capability, its member's role and its consent. A sidecar state lacks, revoked or parked, is refused.
+// enclave capability, its member's role and rights, and its consent. A sidecar state lacks, revoked or parked, is refused.
 func NewComputeApiSidecarCaller(state ComputeApiVerifiedState, networkId operator.Id, sidecarId operator.Id) (*ComputeApiCaller, error) {
 	row := state.SidecarRow(sidecarId)
 	if row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
@@ -251,6 +261,7 @@ func NewComputeApiSidecarCaller(state ComputeApiVerifiedState, networkId operato
 		memberIdCopy := operator.Id(memberId)
 		caller.MemberId = &memberIdCopy
 		caller.Role = member.GetRole()
+		caller.Rights = state.GivenRights(memberId)
 	}
 	return caller, nil
 }

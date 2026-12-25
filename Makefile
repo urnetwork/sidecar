@@ -48,7 +48,7 @@ leaktest:
 
 # §4.9's size gates, which build and link, so they are not part of make check. check/size_test.go
 # says what is measured: the ios_extension leg stripped, as sdk ships it, and the sidecar_http leg
-# unstripped; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
+# stripped and packed; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
 # sdk, stripped, against the size spike's figure plus its margin (§18.10). The ios_extension leg needs
 # Xcode.
 size:

@@ -31,6 +31,16 @@ func NewGateForTest(t *testing.T, runs *RunStore, kind SidecarActionKind) *GateF
 	return &GateForTest{ApprovalGate: world.gate, world: world}
 }
 
+// How a harness hears of this gate's requests. Without it none of its calls can wait for the person.
+func (self *GateForTest) Approvals() HarnessApprovals {
+	return &harnessGateApprovals{gate: self.ApprovalGate}
+}
+
+// The clock that the gate's requests end by.
+func (self *GateForTest) Clock() Clock {
+	return self.world.clock
+}
+
 // Every request that this device filed.
 func (self *GateForTest) Requests() []*protocol.ApprovalRequest {
 	self.world.t.Helper()

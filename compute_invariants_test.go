@@ -576,14 +576,14 @@ var computeInvariantMatrix = []*computeInvariant{
 	},
 	{
 		id:      "IC-9",
-		summary: "the attestation policy is signed by the compute-policy key the release key certifies and only moves forward; tickets make a revocation bind within 72 hours, and a device that saw a newer version does no remote work under an older one",
+		summary: "the attestation policy is signed by both keys that sign the releases, or by both of the build machine's own, and only moves forward; tickets make a revocation bind within 72 hours, and a device that saw a newer version does no remote work under an older one",
 		areas:   []string{"ATTEST"},
 		rows: []*computeInvariantRow{
 			{
 				area:      "ATTEST",
-				point:     "a policy verifies only under the certified key; the store takes only a higher version and keeps the highest seen",
+				point:     "a policy verifies only under both keys of one signer, the releases' or the build machine's, never one of each; the store takes only a higher version, whoever signed, and keeps the highest seen",
 				pkg:       ".",
-				tests:     []string{"TestComputePolicyVerifies", "TestComputePolicyStoreTakesOnlyHigher", "TestComputePolicyHighestSeenPersists"},
+				tests:     []string{"TestComputePolicyVerifies", "TestComputePolicyTakesEitherSigner", "TestComputePolicyRefusesOneSignatureOfEach", "TestComputePolicyStoreTakesOnlyHigher", "TestComputePolicyOlderVersionRefusedWhoeverSigned", "TestComputePolicyHighestSeenPersists"},
 				milestone: computeMilestoneM11,
 				task:      "ATTEST-M11-01",
 			},

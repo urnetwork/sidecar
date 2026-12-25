@@ -4,7 +4,8 @@ package sidecar
 
 // Phones in the background (infer_background.go; INFER-M11-06, DESIGN-COMPUTE §6.5), on a clock the test fires: a call
 // in flight finishes within the grant and is cancelled past it, no new call starts, a local GPU call on iOS is
-// cancelled at once, a remote call's stream is closed, and the foreground lets calls start again.
+// cancelled at once, a remote call's stream is closed, and the foreground lets calls start again. Of a phone's app that is
+// left, the device's own model ends its calls first, and a remote call runs on.
 
 import (
 	"context"
@@ -212,5 +213,86 @@ func TestBackgroundClosesRemoteStream(t *testing.T) {
 	}
 	if last := testInferLast(t, events); last.Kind != InferEventError || last.Error.Code != InferErrorCanceled {
 		t.Errorf("the remote stream ended %+v", last)
+	}
+}
+
+// An app that is left ends its local calls past BackgroundLocalGrant, with reason backgrounded, and leaves remote ones
+// running; new remote calls start, new local ones don't. Back within the grant, nothing ends.
+func TestBackgroundLocalLeavesRemoteCallsRunning(t *testing.T) {
+	grant := DefaultInferSettings().BackgroundLocalGrant
+	world := newTestInferBackgroundWorld(t, testInferDevice("android/arm64", InferDeviceClassPhone, 8, false))
+	background := world.router.background
+	local := world.start(t, "local-gemma-4-e2b-off")
+	background.leaveLocal()
+	background.returnLocal()
+	if fired := world.clock.fire(grant); fired != 0 {
+		t.Fatalf("%d local grants outlived the return", fired)
+	}
+	remote := world.start(t, "chutes-qwen3.8-27b-tee-high")
+	background.leaveLocal()
+	// told twice, one grant
+	background.leaveLocal()
+	if fired := world.clock.fire(grant); fired != 1 {
+		t.Fatalf("%d local grants were set", fired)
+	}
+	if last := testInferLast(t, local); last.Kind != InferEventError || last.Error.Code != InferErrorCanceled || last.Error.Reason != InferCanceledReasonBackgrounded {
+		t.Fatalf("the local call ended %+v", last)
+	}
+	events, err := world.router.Infer(t.Context(), testInferRequest("local-gemma-4-e2b-off", ""))
+	if err == nil {
+		last := testInferLast(t, events)
+		if last.Kind != InferEventError {
+			t.Fatalf("a local call while the app is away ended %+v", last)
+		}
+		err = last.Error
+	}
+	if refused := testInferErrorOf(t, err, InferErrorCanceled); refused.Reason != InferCanceledReasonBackgrounded {
+		t.Errorf("a local call while the app is away: %+v", refused)
+	}
+	another := world.start(t, "engy-glm-5.2-high")
+	close(world.release)
+	for _, events := range []<-chan *InferEvent{remote, another} {
+		if last := testInferLast(t, events); last.Kind != InferEventEnd {
+			t.Errorf("a remote call while the app is away ended %+v", last)
+		}
+	}
+	background.returnLocal()
+	if last := testInferLast(t, world.start(t, "local-gemma-4-e2b-off")); last.Kind != InferEventEnd {
+		t.Errorf("a local call back in the app ended %+v", last)
+	}
+}
+
+// Sidecar.SetForeground reaches this device's own models on an app that runs only in front: past the grant it is away,
+// and back at once. A desktop's report changes nothing.
+func TestBackgroundLocalFollowsTheAppsForeground(t *testing.T) {
+	for _, phone := range []bool{true, false} {
+		local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: phone})
+		infer, err := sidecarComputeComponent[sidecarInfer](local, computeInferComponentName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		background := infer.router.background
+		local.SetForeground(false)
+		granted := func() bool {
+			background.stateLock.Lock()
+			defer background.stateLock.Unlock()
+			return background.stopLocalGrant != nil
+		}()
+		if granted != phone {
+			t.Fatalf("phone %t: a local grant was set: %t", phone, granted)
+		}
+		clock.Advance(background.settings.BackgroundLocalGrant)
+		deadline := time.After(testInferWait)
+		for background.localAway() != phone {
+			select {
+			case <-deadline:
+				t.Fatalf("phone %t: away past the grant: %t", phone, background.localAway())
+			case <-time.After(time.Millisecond):
+			}
+		}
+		local.SetForeground(true)
+		if background.localAway() {
+			t.Errorf("phone %t: still away in front", phone)
+		}
 	}
 }

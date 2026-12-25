@@ -396,6 +396,13 @@ ur mail block <message> [--unsubscribe] [--network=<net>]
                                     refuses mail from the sender of one message
 ur mail blocked [--json] [--network=<net>]
 ur mail unblock <sender> [--network=<net>]
+ur mail rule [--json] [--network=<net>]
+                                    the rule that unsubscribes from lists you never open: on or off, and what it did
+ur mail rule on [--keep=<sender>]... [--network=<net>]
+                                    shows the lists it would leave today, and asks before it turns the rule on
+ur mail rule off [--network=<net>]
+ur mail keep <sender> [--undo] [--network=<net>]
+                                    keeps a list that the rule decided on, or lets the rule decide on it again
 ```
 
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
@@ -495,6 +502,66 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   names `ur uninstall <harness> --gateway` to run first) are refused by name with nothing written, until the
   whole-uninstall plan covers them. `ur uninstall` with no name, `--all`, `--yes` and `--dry-run` are
   DESIGN-COMPUTE §38.13's (second-pass entry 8) and not built.
+
+## ur acl: rules, groups and a team's own roles (§7.5, §8.4 to §8.8; owner decisions 1286, 1290)
+
+```text
+ur acl show [--network=<name>]          the rules in force, each with the id that names it, and who holds which role
+ur acl show --file [--network=<name>]   the policy file, byte for byte, to edit and save by `ur acl push`
+ur acl start [--network=<name>]         the rules a new team starts with, on a network that has none
+ur acl rule add --src=<who>... --dst=<what>... --allow=<act>... [--ports=<ports>]... [--via=<who>]...
+                [--expires=<time>] [--note=<text>] [--network=<name>]
+                                        a rule: whoever --src names may do --allow on --dst
+ur acl rule ask --src=<who>... --dst=<what>... --allow=<act>... --approver=<who>... [--approvers=<count>]
+                [--max-expiry=<duration>] [--note=<text>] [--network=<name>]
+                                        a rule by which they may ask for it, and --approver decides
+ur acl rule set <rule> [the same options]
+                                        other values for a rule
+ur acl rule remove <rule>
+ur acl group add <group> [<email>...]   people into a group, made if there is none of that name
+ur acl group remove <group> [<email>...]
+                                        people out of a group, or the whole group with nobody named
+ur acl role [list]                      the roles, and how many people and devices hold each
+ur acl role show <role>                 one role: its people, devices, addresses, rules and rights
+ur acl role add <name> [--group=<group>] [--tag=<tag>] [--range=<range>]
+ur acl role rename <role> <name>
+ur acl role range <role> <range>        its addresses: 22 for the next free range of that size, 16.0/22, or none
+ur acl role remove <role>
+ur acl role rights <role> [--right=<right>]... [--member=<who>]... [--none]
+                                        what the role's people may manage in the team, and who of them has it
+```
+
+- The words are the policy file's own (§8.4, §8.5). An option can be given more than once, or once with commas. In `set` an
+  option takes the place of all of that part, one that isn't there leaves its part alone, and `none` ends `--ports`, `--via`,
+  `--expires` and `--note`.
+- A rule is named by the rule_id that `ur acl show` prints, or by the id its writer gave it. A rule_id follows from what the
+  rule says, so a rule that somebody changed meanwhile isn't found.
+- Each change is an edit of the policy in force: every other byte of it stays, comments too. `ur` shows what changes in the
+  document, whom it lets in and whom it shuts out, and what to think of twice. It asks on /dev/tty, first for each warning
+  that takes a yes of its own, then for the change. It saves by the digest of what it showed, with one signature by an
+  Owner, Admin or Network admin. `ur acl push` shows the same for a whole file.
+- Nothing is saved while a test of the policy fails or the policy names somebody who left. `ur` offers to take such people
+  out of the rules. A person whom the rules name for the first time is looked up in the team's member list, by a yes in the
+  browser.
+- An own role is a name over a group and a tag. `add` makes the ones it names if they aren't there, and with neither named
+  a group by the role's name. `remove` leaves the group, its people, the tag and the rules. A name that people could take
+  for another role's is refused, and where two look alike only the id names one.
+- Being in a role's group gives its access, never a right. Rights are a statement of the team's Owners and Admins, with as
+  many signatures as a change of the admins takes, and nobody gives one to themselves or one that their built-in role
+  lacks. The rights are `read`, `policy`, `devices`, `people`, `keys` and `billing`, the last given by an Owner alone. `read`
+  comes with each of the others. `rights` with neither option only shows them.
+- The people of a change of rights are named by the server's member list, not by the access rules, since whoever edits those
+  could put another person's address on themselves. Where the two differ for somebody who gains, nothing is signed. The
+  question shows each person's address, member_id, role and devices, and what they gain and lose.
+- A team made before this release turns own roles on first: `ur admin settings --feature=team_roles`.
+- With one Owner only, `show` says that nobody can name another once that person has lost every device and has no recovery
+  key, and how to name a second.
+- `show --file` needs a computer that may save the rules. On a terminal it leaves out what a terminal would act on, so an
+  edited copy comes from `ur acl show --file > policy.hujson`.
+- The member list is of the network that the person signs in to in the browser. `ur` can't choose it, and says so where the
+  people it lists aren't in the network whose rules change.
+- The daemon refuses every save and signature under an agent's shell, and no MCP tool reaches any of it. Neither is an agent
+  told who reaches what.
 
 ## ur admin settings (§7.9)
 
@@ -620,6 +687,29 @@ ur admin members [list] [--after=<member_id>] [--device]
 - One command a page (QD-1162): the page's admin token covers no query, so `--after` rides in the command's signed body,
   and each page takes its own consent in the browser. `ur acl push` reads pages the same way while a member its policy
   names is on none read yet, at most `AclMemberPageCount` (8), and sends no email of the policy's in any of them.
+
+## ur admin members role and ur admin changes (§7.5, §7.9; owner decision 1286)
+
+```text
+ur admin members role <member> <role> [--network=<name>] [--device]
+                                        gives a person another role: owner, admin, network-admin, it-admin,
+                                        billing-admin, auditor or member
+ur admin changes [list] [--network=<name>]
+                                        the changes that wait for another admin: what they do, and who signed
+ur admin changes sign <change> [--network=<name>] [--device]
+                                        signs one
+```
+
+- `<member>` is an address or a member_id. The people of a change, and whoever signed it, are named by the server's member
+  list, by a yes in the browser, with their member_id beside it. The access rules have a table of addresses too, which
+  whoever edits them can write: a name from there is marked "by the access rules", and none stands in a question that the
+  list was read for. The core refuses to give somebody more where the two differ.
+- Taking a role away from a member_id needs no list.
+- Making or removing an Owner, and giving or taking Billing admin, needs an Owner's signature among the others.
+- `ur` shows what changes, the person's devices and how many admins must sign, and asks on /dev/tty. The daemon asks for the
+  person's unlock where the network's log does, and signs only what was shown.
+- A change that takes more than one admin waits 3 days at the most. A later change of the admins takes its place.
+- A change that this `ur` can't put in words isn't signed. One of a device is signed by `ur approve`.
 
 ## ur admin team (§20.4)
 

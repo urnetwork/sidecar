@@ -7,7 +7,7 @@
 //	                        allowed on their cloud computers, another one of the list in a session that has read
 //	                        something untrusted, or one they didn't choose for a scheduled program (git_host_open.go)
 //	34  git_push            one push, whole: the repository, each ref's old and new commit, and what that changes
-//	                        (git_host_push.go)
+//	                        (approval_git_host_push.go)
 //
 // Both are the person's alone. The answer comes from an approval-capable device or by their presence, for one use: never
 // from the safety classifier, a harness's own prompt, a schedule's standing approval or a rule. The body is the record

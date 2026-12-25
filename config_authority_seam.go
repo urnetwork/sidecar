@@ -309,13 +309,13 @@ func (self *ConfigAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
 	return member.GetRole(), member != nil
 }
 
-// What signerId's signature is worth on a MemberAdmit of memberId; nothing before the first read.
-func (self *ConfigAuthority) MemberAdmitSigning(signerId Id, memberId Id) SidecarAdmissionSigning {
+// What signerId's signature is worth on a MemberAdmit that gives memberId role; nothing before the first read.
+func (self *ConfigAuthority) MemberAdmitSigning(signerId Id, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning {
 	state := self.client.State()
 	if state == nil {
 		return SidecarAdmissionSigning{}
 	}
-	return state.MemberAdmitSigning(signerId, memberId)
+	return state.MemberAdmitSigning(signerId, memberId, role)
 }
 
 // The admissions that wait for further signers, oldest first.

@@ -886,6 +886,24 @@ func TestSmtpTlsRefusalSaysThePolicyWasNotFetched(t *testing.T) {
 	world.mtaStsWay.down.Store(false)
 	testTlsExpectSent(t, world.send(t, world.edge(nil), world.policy(), 0), sidecar.SmtpTlsLevelMtaSts)
 
+	// a policy that enforces nothing doesn't stand in for a newer one that didn't come
+	world = newTestTlsWorld(t, &sidecartest.MxWorldZoneOptions{Unsigned: true})
+	mx = world.addMx(t, testTlsHost, testTlsAddress, world.pki.leaf(t, testTlsOtherZone))
+	world.publishPolicy(t, "20261108", strings.Replace(testTlsPolicy, "mode: enforce", "mode: none", 1))
+	policy = world.policy()
+	for _, unfetched := range []bool{false, true} {
+		send := world.send(t, world.edge(nil), policy, 0)
+		testTlsExpectRefused(t, send, sidecar.SmtpTlsRefusalUnauthenticated, mx, 0)
+		if send.authentication.Refusal().PolicyUnfetched != unfetched {
+			t.Errorf("a newer policy held back %t: %+v", unfetched, send.authentication.Refusal())
+		}
+		// the zone anew, since it would answer both ids
+		world.zone = sidecartest.NewFakeMailZone(world.clock)
+		world.publishPolicy(t, "20261109", testTlsPolicy)
+		world.mtaStsWay.down.Store(true)
+		policy = world.policy()
+	}
+
 	world = newTestTlsWorld(t, nil)
 	certificate := world.pki.leaf(t, testTlsHost)
 	mx = world.addMx(t, testTlsHost, testTlsAddress, certificate, sidecartest.MxTlsaFor(certificate.Leaf))

@@ -154,9 +154,12 @@ func (self *enclaveAttempt) current(ctx context.Context) error {
 		return err
 	}
 	disclosure := "enclave:" + review.Provider
-	v, err := launcher.check(ctx, disclosure)
+	v, err := launcher.check(ctx, disclosure, review.Label)
 	if err != nil {
 		return err
+	}
+	if v != nil && v.Page != nil && !v.Covered {
+		return v.Required("")
 	}
 	if v == nil || v.Id != disclosure || !v.Asks || !v.Covered || v.Scope != ComputeDisclosureScopePerson || v.Version != review.DisclosureVersion || v.Acknowledged < v.Version {
 		return ErrDisclosureRequired
@@ -233,7 +236,8 @@ func (self *EnclaveProvisioner) prepare(ctx context.Context, review EnclaveLaunc
 			return nil, ErrEnclaveSettingsConflict
 		}
 		file = &EnclaveSettingsFile{Version: enclaveSettingsVersion, EnclaveId: review.EnclaveId, Name: review.Name, Shape: review.Shape,
-			Role: review.Role, Provider: review.Provider, Egress: review.Egress}
+			Role: review.Role, Provider: review.Provider, Egress: review.Egress,
+			Accepted: enclaveAcceptedTerms(ctx, review, self.device.clock.Now().UnixMilli())}
 	} else {
 		if file == nil || len(file.Incarnations) == 0 || file.Name != review.Name || file.Provider != review.Provider || file.Role != review.Role || file.Egress != review.Egress || file.Shape != review.Shape || file.Label != "" {
 			return nil, ErrEnclaveSettingsConflict

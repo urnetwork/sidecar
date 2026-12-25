@@ -36,7 +36,6 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
-	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -488,8 +487,14 @@ type inferEngineLiteRtConversation struct {
 	model        *inferEngineLiteRtModel
 	conversation uintptr
 	// schema mode: the JSON schema each answer follows
-	schema   string
-	canceled atomic.Bool
+	schema string
+
+	// held through each call of the library that a cancel could meet, since it takes one call on a handle at a time; never
+	// while a stream is waited for
+	stateLock sync.Mutex
+	canceled  bool
+	// a stream runs, which a cancel stops
+	streaming bool
 }
 
 // The tokens the conversation holds, 0 where the engine doesn't say.
@@ -545,9 +550,21 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 		backend.streams[backend.nextKey] = stream
 		return backend.nextKey
 	}()
-	if err := api.do("litert_lm_conversation_send_message_stream", func() int32 {
-		return api.conversationSendStream(self.conversation, string(message), 0, optionalArgs, backend.callback, key)
-	}); err != nil {
+	if err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.canceled {
+			// told to stop before there was a stream to stop
+			return errInferEngineCanceled
+		}
+		if err := api.do("litert_lm_conversation_send_message_stream", func() int32 {
+			return api.conversationSendStream(self.conversation, string(message), 0, optionalArgs, backend.callback, key)
+		}); err != nil {
+			return err
+		}
+		self.streaming = true
+		return nil
+	}(); err != nil {
 		func() {
 			backend.stateLock.Lock()
 			defer backend.stateLock.Unlock()
@@ -556,7 +573,14 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 		return nil, err
 	}
 	<-stream.done
-	if self.canceled.Load() {
+	canceled := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// a cancel from here on touches nothing, so the token count below runs alone
+		self.streaming = false
+		return self.canceled
+	}()
+	if canceled {
 		return nil, errInferEngineCanceled
 	}
 	if stream.err != nil {
@@ -570,10 +594,15 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 	return usage, nil
 }
 
-// See inferEngineConversation: the stream ends with a final chunk, after which the conversation is only deleted.
+// See inferEngineConversation: the stream ends with a final chunk, after which the conversation is only deleted. A send
+// that has no stream yet sends nothing.
 func (self *inferEngineLiteRtConversation) cancel() {
-	self.canceled.Store(true)
-	self.model.api.conversationCancel(self.conversation)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.canceled = true
+	if self.streaming {
+		self.model.api.conversationCancel(self.conversation)
+	}
 }
 
 // See inferEngineConversation.

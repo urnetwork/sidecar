@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // The daemon's methods for an invited person's first device (daemon_member_invites.go), on the Sidecars of
 // member_invite_test.go: a remote-mode app makes a link, keeps it, takes joins and asks to join through them, and no
 // reply holds a secret (DESIGN §7.5; I-7).

@@ -82,6 +82,13 @@ type MailBurnerSettings struct {
 	// How long a rotated address keeps receiving into its category's inbox before it burns, unless the person
 	// stops it now (§15.9's Rotation; owner decision 912, Q-UI-33): 30 days.
 	RotationKeep time.Duration
+	// How long a burn waits for DNS to refuse mail at its label before it leaves that to the next pass
+	// (mail_burner_bounce.go).
+	BounceTimeout time.Duration
+	// How long api's answer that DNS refuses at a label stands before the label is asked for again.
+	BounceKnownInterval time.Duration
+	// How long a refusal that names no wait holds the next publish back.
+	BounceRefusedInterval time.Duration
 }
 
 // The one default.
@@ -91,12 +98,17 @@ func DefaultMailBurnerSettings() *MailBurnerSettings {
 		SiteMaxByteCount:  2048,
 		DrawsPerCandidate: 64,
 		RotationKeep:      30 * 24 * time.Hour,
+
+		BounceTimeout:         5 * time.Second,
+		BounceKnownInterval:   24 * time.Hour,
+		BounceRefusedInterval: time.Hour,
 	}
 }
 
 // Whether every value is in range.
 func (self *MailBurnerSettings) valid() bool {
-	return self != nil && 0 < self.CreatesWindow && 0 < self.SiteMaxByteCount && 0 < self.DrawsPerCandidate && 0 < self.RotationKeep
+	return self != nil && 0 < self.CreatesWindow && 0 < self.SiteMaxByteCount && 0 < self.DrawsPerCandidate && 0 < self.RotationKeep &&
+		0 < self.BounceTimeout && 0 < self.BounceKnownInterval && 0 < self.BounceRefusedInterval
 }
 
 // The burner settings, the defaults where none were set.

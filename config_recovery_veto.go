@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -56,11 +57,12 @@ func (self *ConfigState) vetoedProposal(veto *protocol.RecoveryVeto, timeMs int6
 	return proposal, nil, nil
 }
 
-// A RecoveryVeto: of an open proposal Recovery's window holds, by one standing member device of an AdminSet member,
-// not read_only, the subject's other devices included, never the device the proposal admits.
+// A RecoveryVeto: of an open proposal Recovery's window holds, by one standing member device of an AdminSet member, or of
+// the person whose recovery it is where a right by an own role holds it there (memberProtected), not read_only, the
+// subject's other devices included, never the device the proposal admits.
 func configCheckRecoveryVeto(state *ConfigState, statement *configStatement) error {
 	veto := statement.body.(*protocol.RecoveryVeto)
-	_, proposedId, err := state.vetoedProposal(veto, statement.timeMs)
+	proposal, proposedId, err := state.vetoedProposal(veto, statement.timeMs)
 	if err != nil {
 		return err
 	}
@@ -68,7 +70,10 @@ func configCheckRecoveryVeto(state *ConfigState, statement *configStatement) err
 		return fmt.Errorf("%w: a veto takes one device's signature", ErrConfigSigner)
 	}
 	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return configRoleInAdminSet(role) && (proposedId == nil || signerId != *proposedId)
+		own := slices.ContainsFunc(proposal.statement.signers, func(signer ConfigSigner) bool {
+			return signer.Kind == ConfigSignerRecovery && signer.MemberId == memberId
+		})
+		return (configRoleInAdminSet(role) || own && state.GivenRights(memberId) != 0) && (proposedId == nil || signerId != *proposedId)
 	}); !ok {
 		return fmt.Errorf("%w: a veto needs an AdminSet member's admitted device", ErrConfigAuthority)
 	}

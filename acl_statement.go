@@ -452,11 +452,20 @@ func aclSignerAdmin(sidecar *aclSidecarState) bool {
 		sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
 }
 
-// Whether a sidecar is a member device of an AdminSet member: an Owner's, Admin's, network admin's or IT admin's
-// (§7.5), which only its owner or k of n suspends (§8.8).
+// A view that says whose removal takes an AdminSet member's signatures (ConfigState.memberManages). Apart from
+// AclAuthView, which views outside this package implement too: under one without it the AdminSet alone does.
+type aclManagesView interface {
+	memberManages(memberId Id) bool
+}
+
+// Whether a sidecar is a member device of an AdminSet member, an Owner's, Admin's, network admin's or IT admin's (§7.5),
+// or of one whom an own role gives a right that changes the network, which only its owner or k of n suspends (§8.8).
 func (self *AclState) adminSetDevice(sidecar *aclSidecarState) bool {
 	if sidecar == nil || sidecar.class != AclSubjectClassMemberDevice {
 		return false
+	}
+	if view, ok := self.view.(aclManagesView); ok {
+		return view.memberManages(sidecar.memberId)
 	}
 	member := self.view.Member(sidecar.memberId)
 	return member != nil && configRoleInAdminSet(member.GetRole())
@@ -521,7 +530,7 @@ func (self configAclStatementRules) check(state *ConfigState, statement *configS
 	if err := configAclListenersFeature(state, statement); err != nil {
 		return err
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOfStatement(statement)
 	if err != nil {
 		return fmt.Errorf("%w: the state's acl rows do not build", ErrConfigRule)
 	}

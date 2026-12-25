@@ -169,9 +169,7 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
 	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		switch role {
-		case bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN, bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
-		default:
+		if !state.Rights(memberId).Has(MemberRightPolicy) {
 			return false
 		}
 		for _, tagId := range tagIds {
@@ -214,8 +212,8 @@ func configApplyDelegation(next *configStateBuilder, statement *configStatement)
 	return nil
 }
 
-// Whether the signer may revoke the Delegation: an admin's device, the device that signed it, or a Network admin's
-// that may apply each of its tags; each a standing member device, not read_only.
+// Whether the signer may revoke the Delegation: an admin's device, the device that signed it, or one with policy, a
+// Network admin's among them, that may apply each of its tags; each a standing member device, not read_only.
 func (self *ConfigState) delegationRevokeSigner(signers []ConfigSigner, delegation *bridge.DelegationRow, timeMs int64) bool {
 	acl, err := self.aclOf(signers)
 	if err != nil {
@@ -227,7 +225,7 @@ func (self *ConfigState) delegationRevokeSigner(signers []ConfigSigner, delegati
 			return true
 		case bytes.Equal(delegation.GetSigner(), signerId.Bytes()):
 			return true
-		case role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
+		case self.Rights(memberId).Has(MemberRightPolicy):
 			for _, tagBytes := range delegation.GetTagAtoms() {
 				tagId, err := IdFromBytes(tagBytes)
 				if err != nil || !self.canApplyTag(acl, signerId, tagId) {

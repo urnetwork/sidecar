@@ -423,8 +423,8 @@ func (self *harnessTrialRouter) result(ctx context.Context, ended bool, stopReas
 		result.End = HarnessTrialStopped
 	case self.failure != nil:
 		result.End, result.Failure = HarnessTrialModel, self.failure
-	case ended:
-		// the caller tells its own time limit from the rest
+	case ended, stopReason == HarnessStopBackgrounded:
+		// the caller tells its own time limit from the rest, and a person who left the app isn't the model's failure
 		result.End = HarnessTrialStopped
 	case err != nil:
 		var failure *InferError

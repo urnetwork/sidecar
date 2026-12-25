@@ -47,7 +47,8 @@ func newTestProviderKeyMeter(t testing.TB, store SidecarStore, clock Clock) *pro
 func testProviderKeyTwoPrices() *ProviderKeyPrice {
 	return &ProviderKeyPrice{
 		InputNanoUsdPerMillion: 4_000_000_000, CacheReadNanoUsdPerMillion: 400_000_000, CacheWriteNanoUsdPerMillion: 5_000_000_000, OutputNanoUsdPerMillion: 20_000_000_000,
-		Above: &ProviderKeyPriceAbove{Tokens: 200_000, InputNanoUsdPerMillion: 8_000_000_000, CacheReadNanoUsdPerMillion: 800_000_000, CacheWriteNanoUsdPerMillion: 10_000_000_000, OutputNanoUsdPerMillion: 40_000_000_000},
+		Above:  &ProviderKeyPriceAbove{Tokens: 200_000, InputNanoUsdPerMillion: 8_000_000_000, CacheReadNanoUsdPerMillion: 800_000_000, CacheWriteNanoUsdPerMillion: 10_000_000_000, OutputNanoUsdPerMillion: 40_000_000_000},
+		Source: ProviderKeyPriceTable, ReadOn: "2026-12-23",
 	}
 }
 

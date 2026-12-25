@@ -1,7 +1,7 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http && !js
 
-// The route test's policy under sidecar_testhooks: the document the fake's compute-policy key signs, which a device's
-// store verifies under the test release key pinned through the hooks build's seam, and whose gate serves it as a
+// The route test's policy under sidecar_testhooks: the document the fake's release keys sign, which a device's
+// store verifies under the same keys pinned through the hooks build's seam, and whose gate serves it as a
 // Sidecar's does (enclave_route_test.go).
 
 package sidecar_test

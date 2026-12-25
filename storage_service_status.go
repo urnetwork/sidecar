@@ -3,7 +3,8 @@
 // A held store's status (§11.13.1's status row; D-EVS-79): GET /evs/v1/store/status, which any sidecar the store
 // admits may ask, so a device whose store another holds shows the holder's state, and StorageService.Status, which the
 // holder's own §5.4 SidecarStorageState takes its StoreBytes, CapBytes, DiskBytes, FreeBytes, Full and migrations
-// from: the store's StorageCap (storage_cap.go) samples the disk afresh for each.
+// from: the store's StorageCap (storage_cap.go) samples the disk afresh for each. An iPhone or iPad keeps its disk's size
+// and free space out of the first, which a peer reads as a disk its holder doesn't know (storageDiskStaysHere).
 
 package sidecar
 
@@ -84,14 +85,18 @@ func (self *StorageService) serveStatus(w http.ResponseWriter, request *http.Req
 		http.Error(w, "the store's status is unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	body, err := proto.Marshal(&protocol.EvsStoreStatus{
+	answer := &protocol.EvsStoreStatus{
 		StoreByteCount:    uint64(max(0, status.StoreBytes)),
 		CapByteCount:      uint64(status.CapBytes),
 		DiskByteCount:     uint64(max(0, status.DiskBytes)),
 		DiskFreeByteCount: uint64(max(0, status.FreeBytes)),
 		ReserveByteCount:  uint64(status.ReserveBytes),
 		Migrations:        status.Migrations,
-	})
+	}
+	if self.cap.diskStaysHere && !peer.InProcess {
+		answer.DiskByteCount, answer.DiskFreeByteCount = 0, 0
+	}
+	body, err := proto.Marshal(answer)
 	if err != nil {
 		http.Error(w, "the store's status is unavailable", http.StatusInternalServerError)
 		return

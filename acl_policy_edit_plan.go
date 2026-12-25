@@ -230,6 +230,7 @@ func (self *Sidecar) SaveAclPolicyEdits(ctx context.Context, editing *AclPolicyE
 	})
 }
 
+// Works the edits out on the policy in force: the writer and the save that it would make, and the plan that the person reads.
 func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEditing, allowPreviewOnly bool) (*ConfigWriter, *AclSavePlan, *AclPolicyEditPlan, error) {
 	if editing == nil || len(editing.Edits) == 0 || aclPolicyEditMaxCount < len(editing.Edits) {
 		return nil, nil, nil, ErrAclPolicyEdit
@@ -259,7 +260,7 @@ func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEd
 		if edited, err = ApplyAclPolicyEdits(source, editing.Edits); err != nil {
 			return nil, nil, nil, err
 		}
-		plan.Conflicts, plan.Refusals = edited.Conflicts, edited.Refusals
+		plan.Conflicts, plan.Refusals = edited.Conflicts, append(edited.Refusals, aclPolicyEditRoleRights(state, editing.Edits)...)
 		if edited.Document == nil {
 			return nil, nil, plan, nil
 		}
