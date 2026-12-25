@@ -337,14 +337,33 @@ func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait, inte
 	case "K-5", "K-6", "K-26":
 		return nil, nil
 	}
-	reading := self.deadlineSnapshot(self.harness.clock.Now())
-	if reading.Revision == 0 {
-		return nil, nil
-	}
-	first := reading.FirstReady.IsZero() && (self.spec == nil || !self.spec.laterStep)
 	fired := make(chan struct{})
-	return fired, self.watchRunLimit(first, func() {
+	limit := self.watchCallLimit(func() {
 		interrupt(errHarnessWaitRunLimit)
 		close(fired)
 	})
+	if limit == nil {
+		return nil, nil
+	}
+	return fired, limit
+}
+
+// Calls end at the run's limit, which a first pass may have in its grace. Nil for a run with no deadline.
+func (self *harnessAgent) watchCallLimit(end func()) *harnessTimedAction {
+	reading := self.deadlineSnapshot(self.harness.clock.Now())
+	if reading.Revision == 0 {
+		return nil
+	}
+	return self.watchRunLimit(reading.FirstReady.IsZero() && (self.spec == nil || !self.spec.laterStep), end)
+}
+
+// ctx until the run's limit, for a wait on the person that holds the agent. A parked call's holds nobody, and has the
+// approval's own expiry (waitLimit). The returned func ends the watch.
+func (self *harnessAgent) withinRunLimit(ctx context.Context) (context.Context, func()) {
+	limited, end := context.WithCancelCause(ctx)
+	limit := self.watchCallLimit(func() { end(errHarnessWaitRunLimit) })
+	return limited, func() {
+		limit.close()
+		end(nil)
+	}
 }
