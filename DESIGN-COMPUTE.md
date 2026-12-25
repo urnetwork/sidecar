@@ -15699,7 +15699,7 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 
 **The console's takeover** reads what waits from the daemon by methods that answer the person's own terminal alone, never a process with a harness among its ancestors, and none of it is in the run's events. The narrow readings it takes:
 
-- A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open.
+- A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open. An app's dialog does the same: it clears its fields, says that nothing was sent and asks again, before any request that waits behind it.
 - A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
 - Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
 - A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
