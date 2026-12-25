@@ -56,6 +56,7 @@ func urTlsKeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
+// ur tls key rotate, whose old key someone else may have when suspected.
 func runUrTlsKeyRotate(ctx context.Context, cli *urCli, network string, suspected bool) error {
 	question := "make a new TLS key for this device?"
 	if suspected {
