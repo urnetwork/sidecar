@@ -346,6 +346,66 @@ func TestAStoreThatIsAwayHoldsNoBaseForADeviceThatSignedNothing(t *testing.T) {
 	}
 }
 
+// The row of whoever made the Team's directory ends with their role as that of its record's maker does, at no position the
+// rows name (§8.8's directory and team_record rows). With the store away that is all a device that has just started can
+// tell, so its base is held as for any admin who is gone, and no longer. Once the store said that another signed there, the
+// row tells nothing more, and some device's end holds no base.
+func TestAStoreThatIsAwayHoldsABaseWhereATeamsRepoLostItsMaker(t *testing.T) {
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_TEAM_RECORD, protocol.RepoKind_REPO_KIND_DIRECTORY} {
+		net := newTestConfigNet(t)
+		member, laptop := net.consentedMember("an admin who made it")
+		tablet := net.admitMemberDevice("lost tablet")
+		adminSet := func(admins ...[]byte) {
+			t.Helper()
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+				Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: admins,
+			})
+		}
+		adminSet(member.Bytes())
+		repoId := testConsentRowsRepo(net, laptop, "the Team's own repo", kind)
+		adminSet()
+		if gone, at := net.log.State().movedRowAdminsGone(repoId, nil); !slices.Equal(gone, []Id{laptop.sidecarId}) || at != 0 {
+			t.Fatalf("%s: once the role ended %v are gone, at %d", kind, gone, at)
+		}
+		store := &testMovedAgainStore{repoId: repoId, signerId: net.owner.sidecarId, state: net.log.State, lookErr: errTestMovedAgainAway}
+		client := store.client(net.owner.sidecarId)
+		start := time.UnixMilli(net.log.State().TimeMs())
+		hold := func(own bool, after time.Duration) error {
+			return client.holdBaseMovedOwed(t.Context(), net.log.State(), net.owner.sidecarId, own, start.Add(after))
+		}
+		for i, row := range []struct {
+			own   bool
+			after time.Duration
+			held  bool
+		}{
+			{own: false, after: 0, held: true},
+			{own: true, after: 0, held: true},
+			{own: false, after: client.settings.MovedAgainSaveHold},
+			{own: true, after: client.settings.MovedAgainSaveHold, held: true},
+			{own: true, after: client.settings.MovedAgainHold},
+		} {
+			if err := hold(row.own, row.after); errors.Is(err, ErrConfigBaseMovedOwed) != row.held || !row.held && err != nil {
+				t.Errorf("%s, row %d: %v", kind, i, err)
+			}
+		}
+
+		store.lookErr, store.lookCount = nil, 0
+		if _, err := client.signMovedAgainPass(t.Context(), net.log.State(), net.owner.sidecarId, start, false); err != nil || store.lookCount != 1 || store.signCount != 0 {
+			t.Fatalf("%s, the keeper's look: %d looks, signed %d times, %v", kind, store.lookCount, store.signCount, err)
+		}
+		store.lookErr = errTestMovedAgainAway
+		net.revokeLost(net.owner, tablet.sidecarId)
+		for _, own := range []bool{false, true} {
+			if err := hold(own, 0); err != nil {
+				t.Errorf("%s, another signed there, the loop's own %v: %v", kind, own, err)
+			}
+		}
+		if store.lookCount != 3 {
+			t.Errorf("%s: each base after a device's end asks the store once, not %d times in all", kind, store.lookCount)
+		}
+	}
+}
+
 // A device that administers a repo by its member's role alone and signed there is named as leaving it, with the store
 // away, once this device has seen that it signed.
 func TestARepoIsNamedWhoseKnownSignerLeavesWhileItsStoreIsAway(t *testing.T) {

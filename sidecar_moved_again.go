@@ -6,7 +6,7 @@
 //	removal  before the MemberRevoke of a person is signed, this device signs for what their devices moved in; what it
 //	         can't sign for holds the removal, unless the person read that and goes on (config_inbox_keys.go's rows)
 //	role     so it does before a change of roles, for the repos the member's devices administer by the old role alone, by
-//	         a row that ends with it too, as the one of the Team record's maker does (aclTeamRecordOwnRow)
+//	         a row that ends with it too, as that of whoever made the Team's record or directory does (aclTeamOwnRow)
 //	lost     the revocation of a lost or stolen device is signed at once, and this device signs right after it landed,
 //	         before the base that its bridge block takes, which waits for the repos whose signer the log or this device's
 //	         last look tells is gone, and for MovedAgainSaveHold at most; the keeper looks at the others
