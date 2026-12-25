@@ -109,9 +109,9 @@ func TestStreamPeerTimeoutResets(t *testing.T) {
 func TestStreamSilenceAsksForAContractByThePeer(t *testing.T) {
 	const streamCount = 1000
 	pair, a, b := newTestStreamSides(t, func(settings *SidecarProtocolSettings) {
-		// the credit for so many windows with one peer
-		settings.StreamPeerCreditByteCount = 2 * streamCount * settings.StreamMinWindowByteCount
-		settings.StreamProcessCreditByteCount = 2 * settings.StreamPeerCreditByteCount
+		// small windows, so that a peer's credit holds this many
+		settings.StreamInitialWindowByteCount = 1024
+		settings.StreamMinWindowByteCount = settings.StreamPeerCreditByteCount / (2 * streamCount)
 	})
 	incomings := testStreamAccepting(t, a, testStreamTarget)
 	accepted := make([]*SubprotocolStream, streamCount)
