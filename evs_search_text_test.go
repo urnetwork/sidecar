@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+// The texts kept for searches stay within their byte bound: the ones read longest ago go first, and a version no read
+// showed is never held.
 func TestEvsSearchTextsKeepWhatWasReadLast(t *testing.T) {
 	clock := newSearchTestClock()
 	texts := newEvsSearchTexts(clock)

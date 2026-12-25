@@ -42,6 +42,8 @@ func (self *testCalendarDispatch) safetyFacts(stored *sidecar.StoredCanonicalAct
 	}, &testCalendarListedUrls{runId: runId, urls: listed})
 }
 
+// A calendar nobody shares reads as unshared, with the URLs of its events that the run never listed counted. Reading
+// the facts writes nothing.
 func TestCalendarSafetyFactsUnshared(t *testing.T) {
 	world := newTestCalendarDispatch(t)
 	world.share(&computetest.FakeCalendarSharing{Dialect: computetest.FakeCalendarSharingNextcloud})
@@ -64,6 +66,7 @@ func TestCalendarSafetyFactsUnshared(t *testing.T) {
 	}
 }
 
+// A calendar with a sharee, one that is published and one whose provider reports nothing never read as unshared.
 func TestCalendarSafetyFactsShared(t *testing.T) {
 	for _, sharing := range []*computetest.FakeCalendarSharing{
 		{Dialect: computetest.FakeCalendarSharingNextcloud,

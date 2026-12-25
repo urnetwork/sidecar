@@ -73,6 +73,7 @@ const (
 	testGoogleAcpChoices = `"toolCall":{"title":"edit synthetic-secret"},"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"ok","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]`
 )
 
+// One line of the agent's answer, as the program writes it to its output.
 func testGoogleAcpChunk(text string) string {
 	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"open","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + text + `"}}}}`
 }

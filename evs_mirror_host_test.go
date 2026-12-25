@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+// A device's last sign of life is the newest time it signed, whatever order its entries are read in, and never past
+// this device's own clock.
 func TestEvsMirrorHostKeepsTheNewestTimeADeviceSigned(t *testing.T) {
 	clock := newTestConfigClock()
 	host, err := NewEvsMirrorHost(t.Context(), &EvsMirrorHostArgs{

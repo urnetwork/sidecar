@@ -42,6 +42,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"time"
 )
 
 // The component's name (compute_sidecar.go).
@@ -72,6 +73,8 @@ type calendarLinkRepos interface {
 	deleteRepo(ctx context.Context, repoId Id) error
 	// Whether this network's evs takes versionless files (format 2's gate).
 	versionlessAdmitted() bool
+	// See connectionRepos.awaitVersionlessAdmitted.
+	awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error)
 }
 
 // What builds a CalendarLinkStore.
@@ -404,7 +407,12 @@ func (self *CalendarLinkStore) Save(ctx context.Context, args *CalendarLinkSaveA
 	if err != nil {
 		return nil, err
 	}
-	if !self.repos.versionlessAdmitted() {
+	// an answer still on its way is waited for, not taken for a no (ConnectionStore.awaitKept)
+	admitted, err := self.repos.awaitVersionlessAdmitted(ctx, self.settings.LinkGateWaitMax)
+	if err != nil {
+		return nil, err
+	}
+	if !admitted {
 		return nil, errCalendarLinkVersionless
 	}
 	draft, value, err := self.draft(args)
@@ -780,4 +788,13 @@ func (self *calendarLinkSidecarRepos) createRepo(ctx context.Context, memberId I
 func (self *calendarLinkSidecarRepos) versionlessAdmitted() bool {
 	client, err := self.evs()
 	return err == nil && client.Format2Admitted()
+}
+
+// See calendarLinkRepos.
+func (self *calendarLinkSidecarRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
+	client, err := self.evs()
+	if err != nil {
+		return false, err
+	}
+	return client.awaitFormat2Admitted(ctx, timeout)
 }
