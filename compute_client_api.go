@@ -68,6 +68,9 @@ const (
 	ComputeRefusalBalance = "compute_balance"
 	// Credits are not sold yet: nothing the network may use can spend them (Q-BAL-13).
 	ComputeRefusalSalesClosed = "sales_closed"
+	// The network's own devices hold its settings and files, and a plan needs them with URnetwork. ComputeTiers says it
+	// ahead (NotForSale).
+	ComputeRefusalOwnStorage = "own_storage"
 	// The caller may not buy (§9.10): not an Owner, a Billing admin or a member granted compute:buy, or not an untagged
 	// member device.
 	ComputeRefusalMayNotBuy = "may_not_buy"

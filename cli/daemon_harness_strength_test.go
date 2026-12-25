@@ -212,7 +212,7 @@ func (self *testHarnessStrengthPath) dispatched() []testHarnessStrengthDispatch 
 }
 
 // A policy whose direct provider lists the two test models, the weak one at pin, measured weak where weak says, and
-// the strong one unmeasured: signed with the fake's compute-policy key and verified through the test verifier.
+// the strong one unmeasured: signed with the fake's release keys and verified through the test verifier.
 func testHarnessStrengthSignedPolicy(t *testing.T, fake *computetest.FakeComputePolicy, version uint64, pin string, weak bool) *sidecar.ComputePolicy {
 	t.Helper()
 	policy := fake.NewPolicy(version)

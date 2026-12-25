@@ -3286,7 +3286,9 @@ runs      `ur daemon` runs the service for its island or as the store indexer, a
 status    GET /evs/v1/store/status, which any sidecar the store admits may ask, answers the store's bytes and cap,
           its disk's size and free bytes, the reserve, and each migration running, so a device whose store another
           holds shows the holder's state (§18's Storage().Status): EvsStoreStatus, its free bytes
-          disk_free_byte_count and each migration's byte_count and moved_byte_count (QD-1714)
+          disk_free_byte_count and each migration's byte_count and moved_byte_count (QD-1714); an iPhone or iPad
+          leaves its disk's size and free bytes out, as Apple allows neither to be sent to another device, and the
+          other device's page shows nothing for them
 ```
 
 **Islands, the network store and holders** (D-EVS-73):
@@ -3434,7 +3436,8 @@ refusal   at the cap, and while the disk's free space is under Storage.ReserveBy
           deletions, a migration's reads and frees, and an erasure's CLOSURE and its ?closure=1 uploads within
           11.12's rekey bounds alone, with no per-eraser rate, allowance or pacing, which divide a hosted network's
           room among its erasers and pace drives networks share, so 11.13's wait row reaches no local store and an
-          erasure there runs at once (§15.7's Limits defers here); the apps say "Storage full on <device>", and
+          erasure there runs at once (§15.7's Limits defers here); an iPhone or iPad at its reserve names store_cap
+          with its store's own bytes, never its disk; the apps say "Storage full on <device>", and
           every rule that waits at the storage limit (11.12's erasure note, 11.14's merges and builds) waits at the
           cap and the reserve
 ```
@@ -3629,13 +3632,13 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 - *Before the person confirms,* the page shows the export's date, the devices in it and when the device will be able to read and write. The restore refuses an export of a network with other members, and one older than the words.
 - *Mail in between may be lost.* Nothing receives it during the wait, and senders give up after 14 hours to 5 days.
 - *Without an export the data is gone,* and the app says so before it can happen.
-- *Where.* Every app and `ur` can bring an export back with the words, not ur.io alone (owner decision 1271; a condition of the first release; written, not joined yet, its tests not run, 2026-12-25).
+- *Where.* Every app and `ur` can bring an export back with the words, not ur.io alone (owner decision 1271; a condition of the first release; in the core and the sdk, their tests not run yet, 2026-12-25).
 - *The person goes first* (written, not joined yet, its tests not run, 2026-12-25). In a desktop app that runs the services in its own process, a device that the app paired starts its own storage only when the person presses the button on the set-up page, as on a phone and a Mac. Otherwise it would start by itself, and no empty storage would be left to restore into. `ur`'s own daemon still starts by itself, and `ur storage restore <dir>` holds the new storage back when it signs in.
 - *Leaving the page* (written, not joined yet, its tests not run, 2026-12-25). A restore that has begun goes on when the page closes, except on ur.io, where the picked files go with the page. Before it begins, Stop hides the page and keeps the checked export, and Close lets go of the export's files. "Give up" removes only what the unfinished restore wrote, which it knows by a mark written before the first byte, and it asks once more, with the size.
 - *A device that comes after* (written, not joined yet, its tests not run, 2026-12-25). Somebody may lose the keychain of the device that restored, or sign it out and in again. The new device then finds the restored storage in its place, and joins it instead of taking an empty place. It takes that storage over with the same 12 words. Other words count as a try and change nothing. A restore that stopped halfway goes on under the new device, with the same words and the same export.
 - *The clock.* The 72 hours end at a tick that the store's holder makes (D-TEAM-34). No code makes these ticks yet.
 
-**When somebody deletes their account (owner decision 1167; built in the server, not joined yet, 2026-12-24).** Before that every app says what is lost. With hosted storage it is the mail, saved logins, sessions and files on URnetwork, deleted for good. With local storage it says what goes and what stays on the person's own devices.
+**When somebody deletes their account (owner decision 1167; built in the server, not joined yet, 2026-12-24).** Before that every app says what is lost. With hosted storage it is the mail, saved logins, sessions and files on URnetwork, deleted for good. With local storage it says what goes and what stays on the person's own devices. Every app says so in this release (owner decision 1307).
 - *When.* The account's deletion queues its hosted storage's in the same transaction (§19.4's `network.deleted_storage`). That starts 20 minutes later, when the last token a device could still show has run out. There is no restore window and no way back.
 - *In which order.* Each repo goes by 11.12's shred phases, so its keys go first. The authorization log and the devices' gkm objects follow. A log that doesn't read whole names no repo to trust: the job then deletes nothing by it and tries again.
 - *Under a preservation hold* the keys go on the same day, and the person sees nothing different. The hold keeps only the ciphertext, and the log and the devices' objects, until it ends (owner decisions 133, 184).

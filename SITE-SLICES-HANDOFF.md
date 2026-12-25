@@ -120,7 +120,7 @@ In `ExplodedConnect.jsx`, each deck is an `<svg>` from `ART[key]` (line 1389, an
 - **The "Audited" seal keeps its scope** round the edge, and the callout gets a link to /audit. Don't use it on another plate: Burner, Bot and storage weren't audited.
 - **One-tap enclaves and harnesses on Bridge's rows are new too:** part D. Keep the seller, its pill and the price beside the button.
 - **The calendar card names who approved it.** Keep that line: a run that has read mail can't write to a calendar unasked (COMPUTE §23.9).
-- **`bitprecipice` may be somebody's network.** Mail and the models show an address at it. Don't ship until the name is reserved for URnetwork or replaced (Q-UI-117).
+- **`bitprecipice` is the owner's network** (settled 2026-12-25; Q-UI-144, which was Q-UI-117). Mail and the models show an address at it, so check before the page ships that the name is registered.
 - **Storage promises a name the app can't show yet.** It says "by Codex on laptop", but `file_open_target.go:180` in this repo sends a raw device ID, and a file on a disk has no writer at all. That is a fix in the core.
 - **Screen readers** skip the screens (`aria-hidden`), as they skip the drawings today. The callout has to stand alone, on phones too, where only the larger words can be read.
 - **Don't test Safari from its own snapshots.** Playwright's WebKit and `WKWebView.takeSnapshot` flatten 3D, so the upper plates seem to lie on the open one. Safari itself draws the stack right: checked on an iPad simulator, 2026-12-24. Use `simctl io screenshot` or a real screen.

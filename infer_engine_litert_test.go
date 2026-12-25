@@ -1,0 +1,119 @@
+//go:build (ur_engine || darwin) && !ios && !ios_extension && !sidecar_http
+
+package sidecar
+
+// The binding's calls on one conversation (infer_engine_litert.go), over a stand-in of the C API that fails where two of
+// them overlap: engine.h's threading model has a handle take one call at a time.
+
+import (
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// The C API's functions that a conversation calls, on one handle.
+type testInferLiteRtApi struct {
+	t *testing.T
+	// the calls on the handle now, and its cancels
+	busy    atomic.Int32
+	cancels atomic.Int32
+	// run inside the send, nil for nothing
+	sending func()
+}
+
+// Runs one call on the handle.
+func (self *testInferLiteRtApi) on(name string, call func()) int32 {
+	if self.busy.Add(1) != 1 {
+		self.t.Errorf("%s overlaps another call on its conversation", name)
+	}
+	defer self.busy.Add(-1)
+	// long enough for a call that doesn't wait to meet it
+	time.Sleep(time.Millisecond)
+	if call != nil {
+		call()
+	}
+	return inferEngineLiteRtStatusOk
+}
+
+// A conversation over self, and its backend.
+func (self *testInferLiteRtApi) conversation() (*inferEngineLiteRtConversation, *inferEngineLiteRt) {
+	api := &inferEngineLiteRtApi{
+		optionalArgsCreate: func(out *uintptr) int32 { return inferEngineLiteRtStatusOk },
+		optionalArgsDelete: func(args uintptr) {},
+		conversationSendStream: func(conversation uintptr, messageJson string, extraContext uintptr, args uintptr, callback uintptr, callbackData uintptr) int32 {
+			return self.on("the send", self.sending)
+		},
+		conversationCancel: func(conversation uintptr) int32 {
+			self.cancels.Add(1)
+			return self.on("a cancel", nil)
+		},
+		conversationGetTokenCount: func(conversation uintptr, out *uintptr) int32 {
+			return self.on("the token count", nil)
+		},
+		chunkGetText:          func(chunk uintptr, out **byte) int32 { return inferEngineLiteRtStatusOk },
+		chunkGetError:         func(chunk uintptr, out **byte) int32 { return inferEngineLiteRtStatusOk },
+		chunkGetFinishReason:  func(chunk uintptr, out **byte) int32 { return inferEngineLiteRtStatusOk },
+		chunkGetExecutorStats: func(chunk uintptr, out **byte) int32 { return inferEngineLiteRtStatusOk },
+		chunkIsFinal: func(chunk uintptr, out *bool) int32 {
+			*out = true
+			return inferEngineLiteRtStatusOk
+		},
+		lastErrorMessage: func() string { return "" },
+	}
+	backend := newInferEngineLiteRt()
+	backend.api = api
+	return &inferEngineLiteRtConversation{model: &inferEngineLiteRtModel{backend: backend, api: api}, conversation: 1}, backend
+}
+
+// A cancel under the send, before it and after the answer never meets another call on the conversation. One under the
+// send reaches the stream once it is there; one before sends nothing; one after touches nothing.
+func TestInferLiteRtCancelMeetsNoOtherCall(t *testing.T) {
+	const streamKey, finalChunk = 1, 1
+	t.Run("under the send", func(t *testing.T) {
+		api := &testInferLiteRtApi{t: t}
+		conversation, backend := api.conversation()
+		canceled := make(chan struct{})
+		api.sending = func() {
+			go func() {
+				defer close(canceled)
+				conversation.cancel()
+				// the library ends a canceled stream with a final chunk
+				backend.chunk(streamKey, finalChunk)
+			}()
+			// the cancel is asked for while the send still runs
+			time.Sleep(5 * time.Millisecond)
+		}
+		if _, err := conversation.send([]byte("{}"), &inferEngineSendArgs{}, nil); !errors.Is(err, errInferEngineCanceled) {
+			t.Fatalf("the send answered %v", err)
+		}
+		<-canceled
+		if count := api.cancels.Load(); count != 1 {
+			t.Fatalf("the library was told to stop %d times", count)
+		}
+	})
+	t.Run("before the send", func(t *testing.T) {
+		api := &testInferLiteRtApi{t: t}
+		conversation, backend := api.conversation()
+		api.sending = func() { t.Error("a stopped call was sent") }
+		conversation.cancel()
+		if _, err := conversation.send([]byte("{}"), &inferEngineSendArgs{}, nil); !errors.Is(err, errInferEngineCanceled) {
+			t.Fatalf("the send answered %v", err)
+		}
+		if len(backend.streams) != 0 || api.cancels.Load() != 0 {
+			t.Fatalf("%d streams left, %d cancels", len(backend.streams), api.cancels.Load())
+		}
+	})
+	t.Run("after the answer", func(t *testing.T) {
+		api := &testInferLiteRtApi{t: t}
+		conversation, backend := api.conversation()
+		api.sending = func() { go backend.chunk(streamKey, finalChunk) }
+		if _, err := conversation.send([]byte("{}"), &inferEngineSendArgs{}, nil); err != nil {
+			t.Fatal(err)
+		}
+		conversation.cancel()
+		if count := api.cancels.Load(); count != 0 {
+			t.Fatalf("a finished stream was told to stop %d times", count)
+		}
+	})
+}

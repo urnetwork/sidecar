@@ -1881,6 +1881,9 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	if check.records != nil {
 		check.records.ctx, check.records.progress = self.ctx, self.client.noteStartProgress
 		defer self.client.startProgress.Store(nil)
+		if err := check.records.holdHead(head); err != nil {
+			return nil, err
+		}
 		self.client.keepReplay(check.records)
 	}
 	facts, err := checkConfigBase(head, check, check.CompileRows)

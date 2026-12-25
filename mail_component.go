@@ -89,6 +89,7 @@ type mailComponentSmtp struct {
 	mailboxId Id
 	memberId  Id
 	sender    *SmtpSender
+	runner    *SmtpOutboxRunner
 	dkim      *SmtpDkimKeys
 	close     func()
 }
@@ -555,6 +556,10 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 			self.log.Warningf("[mail]burned labels' selectors did not all retire: %v", err)
 		}
 	}
+	// a burn made offline, by another device or at a rotation's end has DNS refuse its label's mail (mail_burner_bounce.go)
+	if _, err := self.PublishBurnedLabels(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]burned labels are not all refused in dns yet: %v", err)
+	}
 	return true
 }
 
@@ -648,6 +653,23 @@ func (self *MailClient) replaceSmtp(run *mailComponentRun, next *mailComponentSm
 	}
 }
 
+// The runner of this device's own sending, nil where it sends nothing itself.
+func (self *MailClient) outboxRunner() *SmtpOutboxRunner {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, _ := self.componentRun.(*mailComponentRun)
+	if run == nil || run.smtp == nil {
+		return nil
+	}
+	return run.smtp.runner
+}
+
+// Whether this device itself still has mail to hand over (Sidecar.EndingStopsMail).
+func (self *MailClient) sendingHere() bool {
+	runner := self.outboxRunner()
+	return runner != nil && runner.Sending()
+}
+
 // Binds what the client's Sidecar holds as it stands. A pass that raced a fill's read bind keeps its normal wait.
 func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bool {
 	sidecar := self.sidecar
@@ -680,6 +702,9 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	binding.Sign = func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return sidecar.Sign(purpose, signedType, body, nil)
 	}
+	if env != nil && env.SidecarApi != nil {
+		binding.PublishBurned = mailBurnedPublisher(env.SidecarApi, self.networkId, self.sidecarId, binding.Sign)
+	}
 	binding.RunTainted = sidecar.RunTainted
 	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
 	binding.Grace = func() *MailGrace {
@@ -699,6 +724,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		// what a burner label must not shadow, as this pass read it
 		publishedHosts := mailBurnerPublishedLabels(zone)
 		binding.PublishedHosts = func() []string { return publishedHosts }
+		binding.BouncingLabels = mailBouncingLabels(zone)
 	}
 	binding.Network = self.networkRow
 	binding.Config = sidecar.configState

@@ -179,9 +179,9 @@ func nextSidecarLifecycle(current sidecarLifecycle, transition sidecarTransition
 // A Sidecar with its machine at Locked and nothing bound, which NewSidecar builds on. settings must
 // have passed validate.
 func newSidecarBase(host SidecarHost, settings *SidecarSettings) *Sidecar {
-	hostStores := HostCredentialStores
+	hostStores := hostCredentialStoresAsking
 	if scanner, ok := host.(SidecarHostCredentialScanner); ok {
-		hostStores = scanner.HostCredentialStores
+		hostStores = func(bool) []SidecarHostCredentialStore { return scanner.HostCredentialStores() }
 	}
 	return &Sidecar{
 		host:                    host,
