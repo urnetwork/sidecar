@@ -157,6 +157,8 @@ type urNetworkStatus struct {
 	// Why none of them can come back now: take_back_shared, take_back_machines, take_back_admitted or take_back_unchecked
 	// (Sidecar.DaemonTakeBackState).
 	TakeBackState string `json:"take_back_state,omitempty"`
+	// Which storage this device goes on in after it started over: own, joined, or "" (Sidecar.StorageStart).
+	StorageStart string `json:"storage_start,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -424,6 +426,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
 			TakeBackState: network.Sidecar.DaemonTakeBackState(),
+			StorageStart:  string(network.Sidecar.StorageStart()),
 		}
 		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
@@ -518,6 +521,9 @@ func (self *urDaemonNetwork) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait,
 	return kind, wait, passOpens
 }
 
+// api takes no network but the listed ones yet (DESIGN.md §7.4; owner decision 326).
+var errUrNotInPreview = errors.New("this network is not in the preview yet")
+
 // An auth key of another member than the enrolled sidecar's. ur logout deletes that person's keys here, so it is named,
 // never done for this one.
 var errUrOtherMember = errors.New("this computer is set up for another person of the network, or under a tag: " +
@@ -579,6 +585,10 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 	if err := target.Enroll(ctx, credential); err != nil {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
 			return nil, errUrOtherMember
+		}
+		var refused *sidecar.SidecarEnrollError
+		if errors.As(err, &refused) && refused.Reason == sidecar.SidecarEnrollPreview {
+			return nil, errUrNotInPreview
 		}
 		var left *sidecar.SidecarEnrollLeftError
 		if first && errors.As(err, &left) {
@@ -1029,6 +1039,10 @@ func newUrDaemon(ctx context.Context, cli *urCli, unit bool, settings *sidecar.D
 
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
+	// what it starts is the person's, also where an agent's shell started it
+	if err := sidecar.DropAgentMarks(); err != nil {
+		return err
+	}
 	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
 	var signIn *urDaemonSignIn
 	defer func() {
@@ -1090,10 +1104,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		urlsErr = applyUrHttpsProxy(cli.getenv, settings)
 	}
 
-	if !ephemeral && urlsErr == nil {
-		if hosts, err := sidecar.SidecarHostListV1(); err == nil {
-			settings.Connect.SmtpProver = newSmtpProver(filepath.Join(stateDirectory, "smtp-proof"), hosts.SmtpProofKeysUrl())
-		}
+	if !ephemeral {
+		settings.Connect.SmtpProver = newSmtpProver()
 	}
 	// DESIGN-COMPUTE §8.4's gateway: built first, so the sockets the daemon's unit hands over are taken before anything
 	// starts a child, and before the daemon, whose busy rule its standing grants are; it holds its port only once the
@@ -1329,6 +1341,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}, urFileFolderNative)
 			runningLock.Lock()
 			runningSidecars[running] = true
+			tunes.Serve(running)
 			runningLock.Unlock()
 			// an executed drop deletes the restore points' copies of what only its listed versions held (D-CORE-19)
 			if _, err := restorePoints.AddDropHolder(running); err != nil {

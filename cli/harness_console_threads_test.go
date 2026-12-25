@@ -99,28 +99,35 @@ func TestUrHarnessConsoleThreadKeys(t *testing.T) {
 
 // Empty and missing reviews are different states, and transient needs remain a separate pill.
 func TestUrHarnessConsoleThreadIndicator(t *testing.T) {
-	saved := urKeptCount{read: true}
-	frame := urHarnessConsoleFrame{threadShown: true, threads: urHarnessLeftOpen{review: &sidecar.ThreadReview{}, kept: saved}, needsYouCount: 1}
+	saved := urLeftHere{kept: urKeptCount{read: true}, held: urHeldCount{read: true}}
+	frame := urHarnessConsoleFrame{threadShown: true, threads: urHarnessLeftOpen{review: &sidecar.ThreadReview{}, here: saved}, needsYouCount: 1}
 	labels := func(width int) string { rows, _, _ := frame.footer(width); return strings.Join(rows, " ") }
 	if text := labels(100); !strings.Contains(text, "[Needs you 1]") || !strings.HasSuffix(text, "[Nothing left behind]") {
 		t.Fatal(text)
 	}
 	// the person may wipe the computer on this word, so work kept in a folder counts, and one that wasn't read too
 	for kept, want := range map[urKeptCount]string{{read: true, count: 2}: "[Unsaved work]", {}: "[Couldn't check for unsaved work]", {refused: true}: "[No open threads]"} {
-		frame.threads.kept = kept
+		frame.threads.here.kept = kept
 		if text := labels(100); !strings.HasSuffix(text, want) || strings.Contains(text, "Nothing left behind") {
 			t.Errorf("%+v is drawn as %q", kept, text)
 		}
 	}
-	frame.threads = urHarnessLeftOpen{review: &sidecar.ThreadReview{Work: 3, Questions: 2}, kept: urKeptCount{read: true, count: 1}}
+	// and so does a message that waits for the person's yes
+	for held, want := range map[urHeldCount]string{{read: true, count: 1}: "[Left open]", {}: "[No open threads]", {refused: true}: "[No open threads]"} {
+		frame.threads.here = urLeftHere{kept: saved.kept, held: held}
+		if text := labels(100); !strings.HasSuffix(text, want) {
+			t.Errorf("%+v is drawn as %q", held, text)
+		}
+	}
+	frame.threads = urHarnessLeftOpen{review: &sidecar.ThreadReview{Work: 3, Questions: 2}, here: urLeftHere{kept: urKeptCount{read: true, count: 1}}}
 	if text := labels(100); !strings.Contains(text, "[2 questions · 3 unmerged · Unsaved work]") {
 		t.Errorf("counts beside unsaved work: %q", text)
 	}
-	frame.threads.kept = saved
+	frame.threads.here = saved
 	if !strings.Contains(labels(34), "5 open") || !strings.Contains(labels(100), "2 questions · 3 unmerged") {
 		t.Fatal("wrong count")
 	}
-	frame.threads = urHarnessLeftOpen{kept: saved}
+	frame.threads = urHarnessLeftOpen{here: saved}
 	if strings.Contains(labels(100), "Nothing left behind") {
 		t.Fatal("failed read counted as zero")
 	}

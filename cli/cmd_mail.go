@@ -82,7 +82,7 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail read <id>                               one message\n" +
 	"  ur mail save <id> --into=Downloads               the files it carries, into a folder\n" +
 	"  ur mail search \"invoice march\"                 recent messages with these words; --older for all\n" +
-	"  ur mail send --to=ada@example.com --subject=Hi  write a message and send it after a yes\n" +
+	"  ur mail send --to=<address> --subject=Hi        write a message and send it after a yes\n" +
 	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
 	"  ur mail block <id>                              refuse mail from this message's sender\n" +
 	"  ur mail delete <id>                             put a message in Trash; --undo takes it out\n" +
@@ -91,6 +91,9 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail address rm bo                           remove the address bo\n" +
 	"  ur mail disable                                 receive no more mail on this computer\n" +
 	"  ur mail status                                  whether mail arrives and goes out, and why not"
+
+// Said where the daemon's status says that it has no prover, as an ephemeral one's does.
+const urMailNoProver = "this version of ur can't send mail to addresses outside the network. Mail inside the network works"
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
@@ -234,6 +237,21 @@ func (self *urMailUnfinishedReply) device() string {
 type urMailSenderReply struct {
 	Running bool   `json:"running"`
 	Problem string `json:"problem,omitempty"`
+	// It can't prove a mail to an address outside the network, so none goes out from here.
+	NoProver bool `json:"no_prover,omitempty"`
+}
+
+// Whether the reply says that this device sends nothing outside the network because it can't prove it.
+func (self *urMailStatusReply) noProver() bool {
+	return self.Sender != nil && self.Sender.NoProver
+}
+
+// Why mail to addresses outside the network doesn't go out, in one sentence, "" where it does.
+func (self *urMailStatusReply) outsideWords() string {
+	if self.noProver() {
+		return urMailNoProver
+	}
+	return urMailInternetWords(self.Internet)
 }
 
 // Whether the network may mail the internet (§14.7, §21.7).
@@ -295,7 +313,7 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		OffHere:          status.DisabledHere,
 		NotReceiver:      status.Receiver.NotReceiver,
 		Problem:          status.Receiver.Problem,
-		Sender:           &urMailSenderReply{Running: status.Sender.Running, Problem: status.Sender.Problem},
+		Sender:           &urMailSenderReply{Running: status.Sender.Running, Problem: status.Sender.Problem, NoProver: status.Sender.NoProver},
 		MailIndexer:      status.MailIndexer,
 		Internet:         urMailInternetReplyOf(status.Standing, time.Now()),
 		MailIndexerKnown: status.MailIndexerKnown,
@@ -593,6 +611,8 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		sender := "not sending"
 		if reply.Sender.Running {
 			sender = "sending"
+		} else if reply.Sender.NoProver {
+			sender += ": " + urMailNoProver
 		} else if reply.Sender.Problem != "" {
 			sender += ": " + reply.Sender.Problem
 		}

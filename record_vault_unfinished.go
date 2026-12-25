@@ -22,7 +22,10 @@
 //	             vaults several devices make at once one stays, as ever (record_vault.go)
 //	replaced     by another device: this one leaves it UnfinishedWait to restore the vault, before it makes one
 //
-// The device that began it finds its vault deleted when it comes back, and takes the one that stands.
+// The device that began it finds its vault deleted when it comes back, and takes the one that stands. What it wrote
+// before it went is in no vault: until evs has a vault as active a device seals nothing for it (recordWriter.routesOf),
+// and what is written meanwhile waits in the spool, for whichever vault stands. A sealed entry names its vault for good
+// and could go to no other.
 
 package sidecar
 
@@ -32,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -45,9 +49,55 @@ var errRecordVaultUnfinished = errors.New("record vault: waiting for the vault t
 // one the network began with.
 const recordVaultFirstStoreWait = time.Hour
 
+// The vault evs has as active, as this device learned it, kept in the record's store: a later start knows it before evs
+// answers. Safe for concurrent use.
+type recordVaultFinished struct {
+	file *repoAdminFiled
+
+	stateLock sync.Mutex
+	read      bool
+	vaultId   Id
+}
+
+// Whether vaultId is known as active. A store that doesn't answer, locked for one, knows nothing yet.
+func (self *recordVaultFinished) is(vaultId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.read {
+		kept, err := self.file.read()
+		if err != nil {
+			return false
+		}
+		self.vaultId, self.read = kept, true
+	}
+	return self.vaultId == vaultId
+}
+
+// Keeps vaultId as active.
+func (self *recordVaultFinished) keep(vaultId Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.file.keep(vaultId); err != nil {
+		return err
+	}
+	self.vaultId, self.read = vaultId, true
+	return nil
+}
+
+// Whether logId is the vault this device's member has under auth and evs isn't known to have it as active: this device
+// or another may still put it away. Only for a device that keeps its member's vault, since no other learns it.
+func (self *recordVaultMember) unfinished(auth RecordAuthView, logId Id) bool {
+	memberId, ok := auth.Member(self.sidecarId)
+	if !ok || !self.VaultCreator(self.sidecarId, memberId) {
+		return false
+	}
+	vaultId, ok := auth.Vault(memberId)
+	return ok && vaultId == logId && !self.finished.is(vaultId)
+}
+
 // Nil once evs has vaultId as active. An unfinished one is waited for, and then put away: see the file header.
 func (self *recordVaultMember) settleUnfinished(ctx context.Context, vaultId Id) error {
-	if self.finishedVaultId == vaultId || self.adminVaultId == vaultId {
+	if self.finished.is(vaultId) || self.adminVaultId == vaultId {
 		// an admin's vault was active when this device filed itself
 		return nil
 	}
@@ -63,7 +113,6 @@ func (self *recordVaultMember) settleUnfinished(ctx context.Context, vaultId Id)
 			}
 			self.replacingAsked = true
 		}
-		self.finishedVaultId = vaultId
 		return nil
 	}
 	state := self.config.State()

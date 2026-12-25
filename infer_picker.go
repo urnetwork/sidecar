@@ -51,12 +51,14 @@ type InferPickerRow struct {
 
 // The visible list and the recommended ids, in their display order.
 type InferPicker struct {
-	Task            PickerTask        `json:"task"`
-	Title           string            `json:"title"`
-	Baseline        string            `json:"baseline,omitempty"`
-	Pick            string            `json:"pick,omitempty"`
-	Recommendations []string          `json:"recommendations"`
-	Rows            []*InferPickerRow `json:"rows"`
+	Task            PickerTask `json:"task"`
+	Title           string     `json:"title"`
+	Baseline        string     `json:"baseline,omitempty"`
+	Pick            string     `json:"pick,omitempty"`
+	Recommendations []string   `json:"recommendations"`
+	// Why no model of this device is among the rows, empty where the device has one.
+	LocalNone InferLocalNone    `json:"local_none,omitempty"`
+	Rows      []*InferPickerRow `json:"rows"`
 }
 
 // The group of the models a person picked for their own provider keys (DESIGN-THIRD-PASS §56.5).
@@ -293,7 +295,7 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 	if task.Label() == "" || listing == nil {
 		return nil, ErrModelsKeyInvalid
 	}
-	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}}
+	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}, LocalNone: listing.LocalNone}
 	entries := map[string]*InferModelsEntry{}
 	pairs := map[string]PickerCombination{}
 	offers := map[string]int{}

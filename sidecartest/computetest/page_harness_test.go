@@ -101,6 +101,11 @@ func (self *pageHarnessApprovals) Render(approvalId sidecar.Id) (*sidecar.Approv
 	return sidecar.RenderApprovalRequest(request), nil
 }
 
+// The page asks another device for nothing here, so there is nothing to take back.
+func (self *pageHarnessApprovals) CancelAsked(ctx context.Context, asked *sidecar.ApprovalAsked, origin sidecar.SidecarActOrigin) (func(ctx context.Context) error, error) {
+	return nil, sidecar.ErrSidecarApprovalNotEligible
+}
+
 // Supplies the page's approver with the fixture's approval log.
 type pageDecisionLog struct {
 	sidecar.ApproverLog

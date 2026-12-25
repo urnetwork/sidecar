@@ -185,6 +185,6 @@ func (self *InferCatalog) withKeyRows(rows []*InferCatalogEntry) *InferCatalog {
 	if err != nil {
 		return nil
 	}
-	catalog.remoteUnavailable = self.remoteUnavailable
+	catalog.remoteUnavailable, catalog.remoteUnread, catalog.remoteRefused = self.remoteUnavailable, self.remoteUnread, self.remoteRefused
 	return catalog
 }
