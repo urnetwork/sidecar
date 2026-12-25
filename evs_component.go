@@ -38,6 +38,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -423,8 +424,10 @@ func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType,
 
 // Files this device's own RepoAdmin{add} of a repo, in the act that mark marks as such a filing, and files it once. Who
 // asks judged by a state that may lag the log, and a generation may have ended while the post of one was on its way. So
-// one this device signed that has not landed yet is waited for, ErrSidecarActPending, since it goes again by itself
-// (postPendingStatements), and nothing is filed where the log's newest state holds this device's row already.
+// one this device signed that has not landed yet is posted again first, the same bytes, since one that met the store's
+// holder away is posted by nothing else before the next start (sidecarPostGoesAgain): ErrSidecarActPending while it
+// still waits, and one past its not_after is over. Nothing is filed where the log's newest state holds this device's
+// row already.
 func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct), kind bridge.SignedType, body proto.Message) error {
 	client, identity := self.followedConfigClient(), self.currentIdentity()
 	switch {
@@ -445,7 +448,13 @@ func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct
 		return err
 	}
 	if pending {
-		return fmt.Errorf("%w: this device's RepoAdmin of the repo", ErrSidecarActPending)
+		postErr := self.PostPendingStatements(ctx)
+		if pending, err = self.ownAdminPending(repoId, identity.SidecarId); err != nil {
+			return err
+		}
+		if pending {
+			return errors.Join(fmt.Errorf("%w: this device's RepoAdmin of the repo", ErrSidecarActPending), postErr)
+		}
 	}
 	state, err := client.newestState(ctx)
 	if err != nil {
