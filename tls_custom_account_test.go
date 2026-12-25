@@ -32,6 +32,10 @@ type tlsCustomAccountCa struct {
 	keyChanges  int
 	// what a key change alone answers instead, nil for making it
 	keyChangeErr error
+	// runs at each question of an account, before its answer
+	asked func(accountUri string)
+	// what the next deactivations answer instead, in order
+	deactivateErrs []error
 }
 
 // The account of the key, made where there is none unless onlyReturnExisting.
@@ -55,6 +59,9 @@ func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signe
 
 // Whether the account stands and answers to key.
 func (self *tlsCustomAccountCa) Account(ctx context.Context, key crypto.Signer, accountUri string) error {
+	if self.asked != nil {
+		self.asked(accountUri)
+	}
 	if self.outage != nil {
 		return self.outage
 	}
@@ -79,6 +86,11 @@ func (self *tlsCustomAccountCa) KeyChange(ctx context.Context, accountUri string
 
 // Closes the account, whose key then opens nothing.
 func (self *tlsCustomAccountCa) Deactivate(ctx context.Context, key crypto.Signer, accountUri string) error {
+	if 0 < len(self.deactivateErrs) {
+		err := self.deactivateErrs[0]
+		self.deactivateErrs = self.deactivateErrs[1:]
+		return err
+	}
 	if err := self.Account(ctx, key, accountUri); err != nil {
 		return err
 	}
@@ -98,6 +110,8 @@ type tlsCustomAccountApi struct {
 	ops     []string
 	// whether the account's lock is held, under which no desktop orders
 	held bool
+	// what an operation answers instead, by its name, the row staying as it is
+	refused map[string]error
 }
 
 // The account's row, or what the test has the list answer.
@@ -107,7 +121,9 @@ func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, err
 	}
 	result := &TlsCertsResult{}
 	if self.row != nil {
-		result.Accounts = append(result.Accounts, self.row)
+		// the row as it stood when it was read
+		row := *self.row
+		result.Accounts = append(result.Accounts, &row)
 	}
 	return result, nil
 }
@@ -129,15 +145,31 @@ func (self *tlsCustomAccountApi) Progress(ctx context.Context, args *TlsCustomPr
 // Does the operation on the row, and loses the answer where the test asks for it.
 func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAccountArgs) (*TlsCustomAccount, error) {
 	self.ops = append(self.ops, args.Op)
+	if err := self.refused[args.Op]; err != nil {
+		return nil, err
+	}
 	switch args.Op {
 	case TlsCustomAccountCreate:
 		if self.row != nil {
 			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 		}
 		self.row = &TlsCustomAccount{Domain: args.Domain, Ca: "letsencrypt", AccountUri: args.AccountUri, KeySeq: 1, KeyThumbprint: args.KeyThumbprint, KeyRepoId: args.KeyRepoId}
+	case TlsCustomAccountRollBegin:
+		if self.row.NextKeyThumbprint != nil {
+			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalState}}
+		}
+		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = args.KeyThumbprint, args.KeyRepoId
+	case TlsCustomAccountRollEnd:
+		if self.row.NextKeyThumbprint == nil || !bytes.Equal(self.row.NextKeyThumbprint, args.KeyThumbprint) {
+			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalState}}
+		}
+		self.row.KeySeq, self.row.KeyThumbprint, self.row.KeyRepoId = self.row.KeySeq+1, self.row.NextKeyThumbprint, self.row.NextKeyRepoId
+		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = nil, Id{}
+		self.held = false
 	case TlsCustomAccountRollAbort:
 		self.row.NextKeyThumbprint = nil
 		self.row.NextKeyRepoId = Id{}
+		self.held = false
 	}
 	if self.loseAnswer {
 		self.loseAnswer = false
@@ -549,6 +581,106 @@ func (self tlsCustomOwnRepos) RollTarget(ctx context.Context, repoId Id) (Id, ui
 	return repoId, 1, nil
 }
 
+// This user's own key repos, whose holders last shrank at shrunkAt, with no change due for the file as it stands.
+type tlsCustomShrunkRepos struct {
+	tlsCustomOwnRepos
+	shrunkAt uint64
+}
+
+func (self tlsCustomShrunkRepos) RollTarget(ctx context.Context, repoId Id) (Id, uint64, error) {
+	return repoId, self.shrunkAt, nil
+}
+
+// A key change ends between the file with the next key and the row's record of it. The file reads as made since its
+// holders shrank, so no change is due any more, and yet the change goes on at each pass, with the key that stands, until
+// the CA takes it: the holder who was removed would keep the account's key otherwise. A key staged before another holder
+// was removed isn't used, since that holder may have read it.
+func TestTlsCustomKeyChangeGoesOnFromTheFileAlone(t *testing.T) {
+	ctx := context.Background()
+	for _, shrunk := range []bool{false, true} {
+		world := newTlsCustomAccountWorld(t)
+		if _, err := world.create(); err != nil {
+			t.Fatal(err)
+		}
+		world.orderer.deps.Repos = tlsCustomOwnRepos{}
+		noAnswer := errors.New("no answer")
+		world.api.refused = map[string]error{TlsCustomAccountRollBegin: noAnswer}
+		if err := world.orderer.RollAccount(ctx, world.api.row, tlsCustomOwnRepos{}); !errors.Is(err, noAnswer) {
+			t.Fatal(err)
+		}
+		staged, stagedData := world.file(t), slices.Clone(world.keys.files[world.repoId])
+		if staged.Next == nil || world.ca.keyChanges != 0 {
+			t.Fatalf("the file holds no next key, or the CA made %d changes", world.ca.keyChanges)
+		}
+		statuses, err := world.orderer.AccountStatus(ctx, "", tlsCustomOwnRepos{})
+		if err != nil || len(statuses) != 1 || !statuses[0].InFlight || statuses[0].RolloverDue {
+			t.Errorf("the change's status: %+v, %v", statuses, err)
+		}
+		if report, err := world.orderer.RunOnce(ctx); err != nil || 0 < len(report.Rolled) || !bytes.Equal(world.keys.files[world.repoId], stagedData) {
+			t.Errorf("a pass the row does not answer: %+v, %v, or another key was staged", report, err)
+		}
+		world.api.refused = nil
+		if shrunk {
+			world.orderer.deps.Repos = tlsCustomShrunkRepos{shrunkAt: 2}
+		}
+		report, err := world.orderer.RunOnce(ctx)
+		if err != nil || !slices.Equal(report.Rolled, []string{tlsCustomAccountTestDomain}) || world.api.row.KeySeq != 2 || world.ca.keyChanges != 1 {
+			t.Fatalf("a holder removed since %t: %+v, %v, the row at key sequence %d, %d changes at the CA", shrunk, report, err, world.api.row.KeySeq, world.ca.keyChanges)
+		}
+		file := world.file(t)
+		if key, _ := file.KeyFor(world.api.row); key == nil || file.Next != nil {
+			t.Errorf("a holder removed since %t: the file does not hold the account's key alone", shrunk)
+		}
+		if bytes.Equal(file.Key, staged.Next.Key) == shrunk {
+			t.Errorf("a holder removed since %t: the account is on the key staged before %t", shrunk, !shrunk)
+		}
+		statuses, err = world.orderer.AccountStatus(ctx, "", tlsCustomOwnRepos{})
+		if err != nil || len(statuses) != 1 || statuses[0].InFlight || statuses[0].KeySeq != 2 {
+			t.Errorf("the ended change's status: %+v, %v", statuses, err)
+		}
+	}
+}
+
+// The CA made the change after the row gave it up: the key file alone holds the account's key, and the next pass has
+// the row record it and ends the change.
+func TestTlsCustomKeyChangeTheRowGaveUpEndsOnceTheCaMadeIt(t *testing.T) {
+	world := newTlsCustomKeyChangeWorld(t)
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	world.ca.accounts[world.api.row.AccountUri] = world.api.row.NextKeyThumbprint
+	next := world.file(t).Next.Key
+	world.api.row.NextKeyThumbprint, world.api.row.NextKeyRepoId = nil, Id{}
+	report, err := world.orderer.RunOnce(context.Background())
+	if err != nil || !slices.Equal(report.Rolled, []string{tlsCustomAccountTestDomain}) || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollBegin, TlsCustomAccountRollEnd}) {
+		t.Fatalf("%+v, %v, account operations %q", report, err, world.api.ops)
+	}
+	if file := world.file(t); world.api.row.KeySeq != 2 || file.KeySeq != 2 || file.Next != nil || !bytes.Equal(file.Key, next) || 0 < len(world.alarms) {
+		t.Errorf("the row at key sequence %d, the file at %d, alarms %q", world.api.row.KeySeq, file.KeySeq, world.alarms)
+	}
+}
+
+// A due change begins nothing while the repo its next key would stand in does not read, its store's holder away: each
+// poll would leave one more key file in this device's queue. The account's lock is free meanwhile.
+func TestTlsCustomKeyChangeStagesNoKeyWhereTheRepoDoesNotRead(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	if _, err := world.create(); err != nil {
+		t.Fatal(err)
+	}
+	held, local := slices.Clone(world.keys.files[world.repoId]), slices.Clone(world.keys.locals[tlsCustomAccountTestDomain])
+	world.api.ops = nil
+	world.keys.unread = ErrTlsCustomKeyUnavailable
+	if err := world.orderer.RollAccount(ctx, world.api.row, tlsCustomOwnRepos{}); !errors.Is(err, ErrTlsCustomKeyUnavailable) || world.api.held || 0 < len(world.api.ops) {
+		t.Errorf("%v, the lock held %t, account operations %q", err, world.api.held, world.api.ops)
+	}
+	if !bytes.Equal(world.keys.files[world.repoId], held) || !bytes.Equal(world.keys.locals[tlsCustomAccountTestDomain], local) || 0 < len(world.alarms) {
+		t.Errorf("a key file was written, or alarms %q", world.alarms)
+	}
+	world.keys.unread = nil
+	if err := world.orderer.RollAccount(ctx, world.api.row, tlsCustomOwnRepos{}); err != nil || world.api.row.KeySeq != 2 {
+		t.Errorf("with the repo back: %v, the row at key sequence %d", err, world.api.row.KeySeq)
+	}
+}
+
 // A key change that ends on an error leaves the account's lock free, or no desktop would order while it is tried again
 // each poll: one that can't begin, its key's repo another member's, and one the CA refuses. One the CA did not answer
 // may be made yet, and keeps the lock until its lease ends.
@@ -632,4 +764,114 @@ func TestTlsCustomAccountKeyFileIsPutBackOverALostCreations(t *testing.T) {
 	pass(other, "no answer from the CA")
 	world.ca.outage = nil
 	pass(made, "the other account ended")
+}
+
+// The repo's file gives no key of the account in two more ways: a creation that lost ended before its account was named,
+// and the repo was put back to a day before the key changed. This desktop's own copy goes back over either.
+func TestTlsCustomAccountKeyFileIsPutBackOverAFileOfNoUse(t *testing.T) {
+	ctx := context.Background()
+	unnamed := newTlsCustomAccountWorld(t)
+	if _, err := unnamed.create(); err != nil {
+		t.Fatal(err)
+	}
+	unnamedMade := slices.Clone(unnamed.keys.files[unnamed.repoId])
+	der, _ := tlsCustomAccountTestKey(t)
+	unnamed.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", KeySeq: 1, Key: der})
+
+	earlier := newTlsCustomAccountWorld(t)
+	if _, err := earlier.create(); err != nil {
+		t.Fatal(err)
+	}
+	first := slices.Clone(earlier.keys.files[earlier.repoId])
+	if err := earlier.orderer.RollAccount(ctx, earlier.api.row, tlsCustomOwnRepos{}); err != nil {
+		t.Fatal(err)
+	}
+	earlierMade := slices.Clone(earlier.keys.files[earlier.repoId])
+	if bytes.Equal(earlierMade, first) || earlier.api.row.KeySeq != 2 {
+		t.Fatalf("the key did not change: the row is at key sequence %d", earlier.api.row.KeySeq)
+	}
+	earlier.keys.files[earlier.repoId] = first
+
+	for _, c := range []struct {
+		name  string
+		world *tlsCustomAccountWorld
+		made  []byte
+	}{
+		{name: "a creation's with no account", world: unnamed, made: unnamedMade},
+		{name: "one from before the key change", world: earlier, made: earlierMade},
+	} {
+		c.world.orderer.deps.Repos = tlsCustomOwnRepos{}
+		held := slices.Clone(c.world.keys.files[c.world.repoId])
+		c.world.ca.outage = context.DeadlineExceeded
+		if _, err := c.world.orderer.RunOnce(ctx); err != nil || !bytes.Equal(c.world.keys.files[c.world.repoId], held) {
+			t.Errorf("%s, no answer from the CA: %v, or the file changed", c.name, err)
+		}
+		c.world.ca.outage = nil
+		if _, err := c.world.orderer.RunOnce(ctx); err != nil || !bytes.Equal(c.world.keys.files[c.world.repoId], c.made) {
+			t.Errorf("%s: %v, or this desktop's copy was not put back", c.name, err)
+		}
+	}
+}
+
+// While the CA answers for the keys, another desktop puts the file back and begins a key change, whose next key stands
+// in that file alone: it is not written over, and neither is a file of a format this build does not read.
+func TestTlsCustomAccountKeyFileIsNotPutBackOverAChange(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	if _, err := world.create(); err != nil {
+		t.Fatal(err)
+	}
+	begun := world.file(t)
+	nextDer, _ := tlsCustomAccountTestKey(t)
+	begun.Next = &TlsCustomKeyFileNext{KeySeq: 2, Key: nextDer}
+	begunData, err := begun.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := tlsCustomAccountTestKey(t)
+	uri := "https://ca.example/acct/other"
+	world.ca.accounts[uri] = nil
+	world.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", AccountUri: uri, KeySeq: 1, Key: der})
+	world.ca.asked = func(accountUri string) {
+		if accountUri == uri {
+			world.keys.files[world.repoId] = begunData
+		}
+	}
+	if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(world.keys.files[world.repoId], begunData) {
+		t.Error("the file of another desktop's key change was written over")
+	}
+	world.ca.asked = nil
+	later := []byte(`{"format":2,"domain":"customer.example"}`)
+	world.keys.files[world.repoId] = later
+	if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); err != nil || !bytes.Equal(world.keys.files[world.repoId], later) {
+		t.Errorf("%v, or a later build's file was written over", err)
+	}
+}
+
+// A creation that lost ends its own account though the CA's first answers do not come: no later run would, and while
+// the CA takes its key the file that holds it stays in the place of the domain's own.
+func TestTlsCustomAccountLostEndsItsOwnThoughTheCaIsSlow(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	world.orderer.clock = &tlsCustomTestClock{now: world.orderer.clock.Now()}
+	_, thumbprint := tlsCustomAccountTestKey(t)
+	other := &TlsCustomAccount{Domain: tlsCustomAccountTestDomain, AccountUri: "https://ca.example/acct/other", KeySeq: 1, KeyThumbprint: thumbprint, KeyRepoId: NewId()}
+	world.ca.accounts[other.AccountUri] = thumbprint
+	world.api.row = other
+	world.ca.deactivateErrs = []error{context.DeadlineExceeded, &TlsAcmeProblem{Type: "serverInternal", Status: http.StatusInternalServerError}}
+	if _, err := world.create(); !errors.Is(err, ErrTlsCustomAccountExists) {
+		t.Fatal(err)
+	}
+	if own := world.file(t).AccountUri; !slices.Equal(world.ca.deactivated, []string{own}) || own == other.AccountUri {
+		t.Errorf("deactivated %q, this run's account %s", world.ca.deactivated, own)
+	}
+	// a CA that never answers holds the creation no longer than its tries
+	world.ca.deactivated, world.ca.deactivateErrs = nil, slices.Repeat([]error{context.DeadlineExceeded}, 9)
+	world.keys.files, world.keys.locals = map[Id][]byte{}, map[string][]byte{}
+	if _, err := world.create(); !errors.Is(err, ErrTlsCustomAccountExists) || len(world.ca.deactivateErrs) != 9-DefaultTlsCustomSettings().DeactivateTryCount {
+		t.Errorf("%v, %d answers left of 9", err, len(world.ca.deactivateErrs))
+	}
 }
