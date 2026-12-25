@@ -82,8 +82,8 @@ func TestInferLiteRtCancelMeetsNoOtherCall(t *testing.T) {
 				// the library ends a canceled stream with a final chunk
 				backend.chunk(streamKey, finalChunk)
 			}()
-			// the cancel is asked for while the send still runs
-			time.Sleep(5 * time.Millisecond)
+			// the cancel is asked for while the send still runs, and waits for it
+			testAwaitParked(t, "sync.Mutex.Lock", "(*inferEngineLiteRtConversation).cancel(")
 		}
 		if _, err := conversation.send([]byte("{}"), &inferEngineSendArgs{}, nil); !errors.Is(err, errInferEngineCanceled) {
 			t.Fatalf("the send answered %v", err)

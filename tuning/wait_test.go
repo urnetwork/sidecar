@@ -4,11 +4,13 @@ package tuning
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/bench/paired"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A tuning on a plan whose limit was reached, and which would go on by itself. The plan serves again.
@@ -63,7 +65,11 @@ func TestTuningGoesOnOnceItCan(t *testing.T) {
 					t.Fatalf("%s: %+v, %v", why, view, err)
 				}
 				test.clear(world)
-				time.Sleep(5 * world.tuner.settings.RetryWait)
+				if world.goesOn(id) {
+					t.Fatalf("%s: it goes on after a stop", why)
+				}
+				// one that was on its way when the stop came
+				world.tuner.goOn(id)
 				if view, err := world.tuner.Show(id); err != nil || view.State != StatePaused || view.Pause != PauseStopped {
 					t.Fatalf("%s: after a stop %+v, %v", why, view, err)
 				}
@@ -107,7 +113,7 @@ func TestTuningsWaitTheirTurnAfterTheReturn(t *testing.T) {
 	}
 	world.tuner.Return()
 	for _, id := range []sidecar.Id{first, second.Id} {
-		for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		for deadline := time.Now().Add(time.Minute); ; runtime.Gosched() {
 			view, err := world.tuner.Show(id)
 			if err != nil || time.Now().After(deadline) {
 				t.Fatalf("%+v, %v", view, err)
@@ -229,7 +235,7 @@ func TestTuningWaitsForAModelThatIsAway(t *testing.T) {
 		t.Fatalf("%+v, %v", view, err)
 	}
 	world.models.setAbsent(nil)
-	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); ; runtime.Gosched() {
 		if view, err := world.tuner.Show(id); err != nil || time.Now().After(deadline) {
 			t.Fatalf("%+v, %v", view, err)
 		} else if view.State == StateDone {
@@ -254,7 +260,8 @@ func TestTuningKeepsItsRunsOverAShortLeaving(t *testing.T) {
 			return outcome
 		})
 		world.models.held, world.models.release = make(chan struct{}, 1), make(chan struct{})
-		world.tuner.settings.LeaveTimeout = time.Second
+		clock := sidecartest.NewFakeClock(time.Now())
+		world.tuner.clock = clock
 		view, err := world.tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100_000_000_000})
 		if err != nil {
 			t.Fatal(err)
@@ -264,17 +271,18 @@ func TestTuningKeepsItsRunsOverAShortLeaving(t *testing.T) {
 		world.tuner.Return()
 		if again {
 			world.tuner.Leave()
+			clock.Advance(world.tuner.settings.LeaveTimeout)
 			if view = world.stands(view.Id); view.State != StatePaused || view.Pause != PauseLost || view.Tries != view.Runs+1 {
 				t.Fatalf("%+v", view)
 			}
 			continue
 		}
-		time.Sleep(3 * world.tuner.settings.LeaveTimeout / 2)
+		clock.Advance(2 * world.tuner.settings.LeaveTimeout)
 		if view, err = world.tuner.Show(view.Id); err != nil || view.State != StateRunning {
 			t.Fatalf("cut off with the app open: %+v, %v", view, err)
 		}
 		close(world.models.release)
-		for deadline := time.Now().Add(time.Minute); view.State != StateDone; time.Sleep(10 * time.Millisecond) {
+		for deadline := time.Now().Add(time.Minute); view.State != StateDone; runtime.Gosched() {
 			if view, err = world.tuner.Show(view.Id); err != nil || time.Now().After(deadline) || view.Pause == PauseLost {
 				t.Fatalf("%+v, %v", view, err)
 			}

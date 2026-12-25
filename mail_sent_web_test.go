@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -198,7 +199,7 @@ Content-Type: text/html; charset=utf-8
 
 func testMailSentWebWait(t *testing.T, what string, is func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(20 * time.Second); !is(); runtime.Gosched() {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s did not come", what)
 		}
@@ -433,20 +434,31 @@ func TestMailSentWebPicturesAreBounded(t *testing.T) {
 func TestMailSentWebPicturesOfAPageThatIsLeft(t *testing.T) {
 	world, ref, web := newTestMailSentWebWorld(t, "https://img.example.com/held/1", "https://img.example.com/logo")
 	settings := DefaultMailSentSettings()
-	// real time, in which the first picture's message is read too before the picture counts as asked for
-	settings.Web.IdleTimeout = testScaled(500 * time.Millisecond)
-	// the slow picture's own time is as much longer
 	settings.Web.Timeout, settings.Web.Duration = testScaled(settings.Web.Timeout), testScaled(settings.Web.Duration)
 	world.client.settings.Sent = settings
+	clock := newHarnessTestClock()
+	world.client.clock = clock
 	ctx := t.Context()
 	load, err := world.client.LoadSentPictures(ctx, ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.AfterFunc(5*settings.Web.IdleTimeout, func() { close(web.release) })
-	if _, err := world.client.ReadLoadedPicture(ctx, ref, load, 1); err != nil {
+	answered := make(chan error, 1)
+	go func() {
+		_, err := world.client.ReadLoadedPicture(ctx, ref, load, 1)
+		answered <- err
+	}()
+	testMailSentWebWait(t, "the request", func() bool {
+		web.stateLock.Lock()
+		defer web.stateLock.Unlock()
+		return web.held == 1
+	})
+	clock.Advance(5 * settings.Web.IdleTimeout)
+	close(web.release)
+	if err := <-answered; err != nil {
 		t.Errorf("a picture that took its time: %v", err)
 	}
+	clock.Advance(settings.Web.IdleTimeout)
 	select {
 	case <-web.closed:
 	case <-time.After(testScaled(30 * time.Second)):

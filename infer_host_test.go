@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -429,7 +430,8 @@ func testInferHostHolds(t *testing.T, host *testInferHost, loads int, unloads in
 		select {
 		case <-deadline:
 			t.Fatalf("%d loads and %d unloads, want %d and %d", len(loaded), len(unloaded), loads, unloads)
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 }
@@ -599,10 +601,12 @@ func TestHostEngineLoadWaitsForTheUnload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the second model's load, which model begins on a goroutine of its own
+	testAwaitParked(t, "chan receive", "(*inferHostEngine).model.func")
 	select {
 	case <-loading:
 		t.Error("the second model loaded while the first was held")
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	close(unloaded)
 	if last := testInferLast(t, events); last.Kind != InferEventEnd {

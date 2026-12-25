@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -302,11 +303,12 @@ func TestHarnessStopForAnotherDeviceStands(t *testing.T) {
 				}
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
-			case <-time.After(5 * time.Millisecond):
+			default:
 				if late {
-					// the wait's timer may be armed only now
-					world.clock.Advance(world.harness.settings.AbortTimeout)
+					// the stop's own limit, once it is set
+					world.clock.advanceIfDue(world.harness.settings.AbortTimeout)
 				}
+				runtime.Gosched()
 			}
 		}
 		if late {
@@ -398,7 +400,7 @@ func TestHarnessStopTakesBackWhatItAskedFor(t *testing.T) {
 						id = approval.log.filed[count-1].ApprovalId()
 					}
 					approval.log.stateLock.Unlock()
-					time.Sleep(time.Millisecond)
+					runtime.Gosched()
 				}
 				return id
 			}
@@ -455,7 +457,7 @@ func TestHarnessStopTakesBackWhatItAskedFor(t *testing.T) {
 				if ctx.Err() != nil {
 					t.Fatalf("park %t: the second approval sent nothing", park)
 				}
-				time.Sleep(time.Millisecond)
+				runtime.Gosched()
 			}
 			agent.Abort()
 			if err := agent.WaitForIdle(ctx); err != nil {
@@ -608,7 +610,7 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 						if ctx.Err() != nil {
 							t.Fatalf("the two calls never waited, %d requests, shown in the thread: %t", approval.log.filedCount(), thread.waits(agent.id))
 						}
-						time.Sleep(time.Millisecond)
+						runtime.Gosched()
 					}
 					want := 2
 					if same {
@@ -635,7 +637,7 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 						if ctx.Err() != nil {
 							t.Fatal("a thread opened after the stop still shows an approval to answer")
 						}
-						time.Sleep(time.Millisecond)
+						runtime.Gosched()
 					}
 					calls := len(world.router.made())
 					if err := approval.inbox.Poll(ctx); err != nil {

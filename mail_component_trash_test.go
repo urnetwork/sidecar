@@ -914,10 +914,12 @@ func TestMailComponentsEndJoinsTheShred(t *testing.T) {
 		stop()
 		close(stopped)
 	}()
+	// the end itself, which startTrash answered: the shred's own goroutine is another of its functions
+	testAwaitParked(t, "chan receive", "(*MailClient).startTrash.func2(")
 	select {
 	case <-stopped:
 		t.Error("the generation ended with its shred under way")
-	case <-time.After(20 * time.Millisecond):
+	default:
 	}
 	run.wakeTrash()
 	run.wakeTrash()

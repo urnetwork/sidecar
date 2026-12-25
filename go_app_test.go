@@ -1023,13 +1023,9 @@ func TestGoAppAnswerDuringALookAtTheVault(t *testing.T) {
 			answered <- device.apps.Answer(t.Context(), world.key, question.Key, question.Digest, &GoAppAnswer{Access: GoAppAccessReadWrite})
 		}()
 		// the answer waits for this look, or else it is through before the look goes on
-		for wait := time.After(testScaled(200 * time.Millisecond)); len(answered) == 0; {
-			select {
-			case <-wait:
-				return
-			case <-time.After(time.Millisecond):
-			}
-		}
+		evsTestAwait(t, "the answer beside the look", func() bool {
+			return len(answered) == 1 || testIsParked("sync.Mutex.Lock", "(*GoApps).changeLiveGrants(")
+		})
 	})
 	if err := device.apps.reconcile(t.Context(), false); err != nil {
 		t.Fatal(err)

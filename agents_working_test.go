@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -94,8 +95,9 @@ func (self *testAgentsWorking) await(want bool) {
 			return
 		case <-self.ctx.Done():
 			self.t.Fatalf("not told %t", want)
-		case <-time.After(time.Millisecond):
+		default:
 			self.advanceToOwed()
+			runtime.Gosched()
 		}
 	}
 }
@@ -147,7 +149,22 @@ func (self *testAgentsWorking) round() {
 		if self.ctx.Err() != nil {
 			self.t.Fatal("the watch ran no round")
 		}
-		time.Sleep(100 * time.Microsecond)
+		runtime.Gosched()
+	}
+}
+
+// Moves the clock on to just before at, the one time the watch waits for, and has it run a round there: what it says and
+// reads then is what stands until at.
+func (self *testAgentsWorking) advanceToJustBefore(at time.Time) {
+	self.t.Helper()
+	if err := self.clock.AwaitTimerAt(self.ctx, at); err != nil {
+		self.t.Fatal(err)
+	}
+	self.clock.Advance(at.Sub(self.clock.Now()) - time.Nanosecond)
+	self.round()
+	// it waits for the same time again
+	if err := self.clock.AwaitTimerAt(self.ctx, at); err != nil {
+		self.t.Fatal(err)
 	}
 }
 
@@ -208,8 +225,7 @@ func TestAgentsWorkingReadsOnlyAtAChange(t *testing.T) {
 	env.settle(1)
 	readCount := env.reads()
 	edge := wroteAt.Add(DefaultProgramSettings().StatusStaleAfter)
-	env.clock.Advance(edge.Sub(env.clock.Now()) - time.Nanosecond)
-	time.Sleep(10 * time.Millisecond)
+	env.advanceToJustBefore(edge)
 	env.requireQuiet()
 	env.clock.Advance(time.Nanosecond)
 	env.await(false)
@@ -346,14 +362,13 @@ func TestAgentsWorkingTriesAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 		readCount := env.reads()
-		env.clock.Advance(wait*time.Second - time.Nanosecond)
-		time.Sleep(5 * time.Millisecond)
+		env.advanceToJustBefore(env.clock.Now().Add(wait * time.Second))
 		if got := env.reads(); got != readCount {
 			t.Fatalf("asked again before %d s", wait)
 		}
 		env.clock.Advance(time.Nanosecond)
 		for env.reads() == readCount && env.ctx.Err() == nil {
-			time.Sleep(time.Millisecond)
+			runtime.Gosched()
 		}
 	}
 	env.await(true)
