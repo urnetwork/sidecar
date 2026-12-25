@@ -48,9 +48,10 @@ type socketCommunityWorld struct {
 // read.
 func newSocketCommunityWorld(t *testing.T) *socketCommunityWorld {
 	t.Helper()
-	ctx := t.Context()
+	ends := newSocketSuiteEnds(t)
+	ctx := ends.ctx
 	net := sidecartest.NewNet(ctx, nil)
-	t.Cleanup(net.Close)
+	ends.add(net.Close)
 	networkId := connect.NewId()
 	edgeNetworkId := connect.NewId()
 	if err := net.Fakes().Gates.Set("sidecar:\n  sockets: {enabled: true, percent: 100}\n  urnetwork_edge: " + edgeNetworkId.String() + "\n"); err != nil {
@@ -62,6 +63,7 @@ func newSocketCommunityWorld(t *testing.T) *socketCommunityWorld {
 	}
 	world := &socketSuiteWorld{
 		t:             t,
+		ends:          ends,
 		ctx:           ctx,
 		net:           net,
 		store:         sidecartest.NewFakeSocketStore(net.Clock(), nil, nil),
@@ -95,7 +97,7 @@ func newSocketCommunityWorld(t *testing.T) *socketCommunityWorld {
 		t.Fatal(err)
 	}
 	world.engine = engine.(*socketsservice.SocketsService)
-	t.Cleanup(world.gate.Close)
+	ends.add(world.gate.Close)
 	world.client = net.EngineClient(socketSuiteEngine)
 	world.awaitStarted()
 	world.awaitLoaded()

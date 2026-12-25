@@ -110,7 +110,7 @@ func newTlsSuiteWorld(t *testing.T) *tlsSuiteWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(hooks.Close)
+	world.ends.add(hooks.Close)
 	world.hooks = hooks
 	if err := world.engine.RegisterNamespace(sidecar.SocketNamespaceTls, hooks); err != nil {
 		t.Fatal(err)
@@ -788,7 +788,7 @@ func newTlsSuiteEdgeBare(t *testing.T) *tlsSuiteEdge {
 		t.Fatal(err)
 	}
 	edge.service = engine.(*tlsedgeservice.TlsEdgeService)
-	t.Cleanup(edge.service.Close)
+	edge.ends.add(edge.service.Close)
 	remove, err := fakes.Redis.AddKeyEventCallback(sidecar.TlsKillTriggerKeyPattern, func(event sidecar.RedisKeyEvent) {
 		if event.Resync {
 			edge.service.KillsResync()
@@ -803,7 +803,7 @@ func newTlsSuiteEdgeBare(t *testing.T) *tlsSuiteEdge {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(remove)
+	edge.ends.add(remove)
 	tlsSuiteAwait(t, "tlsedge's first label map", edge.service.NameLoads, 0)
 	tlsSuiteAwait(t, "tlsedge's first kill reload", edge.service.KillLoads, 0)
 	if !edge.service.Ready() {
@@ -826,7 +826,7 @@ func newTlsSuiteEdgeBare(t *testing.T) *tlsSuiteEdge {
 	go func() {
 		served <- edge.service.Serve(&tlsSuiteRecordingListener{Listener: proxyListener, accepted: edge.accepted})
 	}()
-	t.Cleanup(func() {
+	edge.ends.add(func() {
 		proxyListener.Close()
 		<-served
 	})
@@ -873,7 +873,7 @@ func (self *tlsSuiteEdge) dialVisitor() net.Conn {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	self.t.Cleanup(func() { conn.Close() })
+	self.ends.add(func() { conn.Close() })
 	conn.SetDeadline(time.Now().Add(tlsSuiteGuard))
 	header := fmt.Sprintf("PROXY TCP4 %s %s %d 443\r\n", tlsSuiteVisitor.Addr(), tlsSuiteLb, tlsSuiteVisitor.Port())
 	if _, err := io.WriteString(conn, header); err != nil {
