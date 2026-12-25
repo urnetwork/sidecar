@@ -11,7 +11,7 @@ import (
 // What one read of view brings, by type, agent and seq, and the whole of it as it stands.
 func testHarnessRemoteRead(t *testing.T, view *harnessRemoteControlView) ([]*HarnessEvent, string) {
 	t.Helper()
-	raw, err := view.read()
+	raw, _, err := view.read()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -453,13 +453,16 @@ func (self *urHarnessView) events(ctx context.Context, client *sidecar.DaemonCli
 	}
 }
 
+// What a view says where the run's host dropped events that the view never showed.
+const urHarnessGapNotice = "(some of the run's events are no longer kept, so they are not shown)"
+
 // Applies one poll to the line or console renderer on its owning goroutine.
 func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.HarnessEventsReply, after uint64) {
 	if self.work != nil {
 		self.work.setActivity(reply.Activity, reply.Closed)
 	}
 	if reply.Gap {
-		self.notice("(some of the run's events are no longer kept, so they are not shown)")
+		self.notice(urHarnessGapNotice)
 		self.questions.clear(sidecar.Id{})
 	}
 	for _, raw := range reply.Events {
