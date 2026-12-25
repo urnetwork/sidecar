@@ -204,8 +204,9 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	                             // row), SidecarId nil and Evidence the two AuthPins, this device's first
 	Evidence    [2][]byte        // head_alarm: my pin and the peer's or api's (on Community the store holder's,
 	                             // owner decision 816), as §6.5 encodes them (AuthPin,
-	                             // GroupHead, GenHead or RefHead); recovery_rebind at a void: the AuthPins
-	                             // at which keychain.wrap was sealed to the voided binding and re-sealed (5.9);
+	                             // GroupHead, GenHead or RefHead); recovery_rebind at a void or a compromise
+	                             // rebind: the AuthPins at which keychain.wrap was sealed to the binding that went
+	                             // and re-sealed (5.9);
 	                             // ct_alarm: [0], the leaf's SHA-256; key_changed: [0], the foreign key's SHA-256
 	EvsAlarm    SidecarEvsAlarm  // evs_alarm, a closed set: missing_segment, tamper (a failed entry hash, AEAD,
 	                             // oid or statement), version_rule (off §11.7's rule), epoch_overdue (a writer
@@ -802,7 +803,11 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          min after the device applied p, or though the person vetoed it there, the veto never having
          landed, or if the device first verifies a valid veto only after
          applying the activation; each device that may revoke the recovered device then offers its
-         revocation (§7.9); an answer whose statement was refused, lapsed before it landed, or
+         revocation (§7.9); a device raises each of these once, also for what its log applied before
+         it listened, as after each start, or while its keychain was locked, going on from the newest
+         entry it recorded for that log (a new device from its own admission), and for what a base
+         folded meanwhile from the rows that base keeps; a window that ended unheard is told by how
+         it ended alone; an answer whose statement was refused, lapsed before it landed, or
          went as a proposal that ended without the cosigns it needed, is no answer: the device asks
          its person again, under a new approval id; every admitted
          sidecar raises head_alarm for each of §6.4's alarms:
