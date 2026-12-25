@@ -95,7 +95,12 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 	requires("guest/mkosi.conf", read("guest/mkosi.conf"), "Bootloader=uki", "systemd.getty_auto=0", "rd.shell=0 rd.emergency=poweroff", "rd.neednet=1 ip=dhcp")
 	requires("guest/repart/10-root.conf", read("guest/repart/10-root.conf"), "Verity=data", "ReadOnly=yes")
 	requires("guest/repart/20-root-verity.conf", read("guest/repart/20-root-verity.conf"), "Verity=hash", "VerityMatchKey=root")
-	requires("dracut/ur-enclave.conf", read("dracut/ur-enclave.conf"), `compress="gzip"`, `early_microcode="no"`)
+	requires("dracut/ur-enclave.conf", read("dracut/ur-enclave.conf"), `compress="gzip"`, `early_microcode="no"`, " systemd-veritysetup ")
+	// mkosi has an initrd of its own, without the early firewall, unless finalize leaves it one
+	requires("mkosi.finalize", finalize, `mkosi-chroot dracut --force --no-hostonly --reproducible --kver "$kernel" "$ARTIFACTDIR/io.mkosi.initrd/ur-enclave.initrd"`)
+	for _, config := range []string{"guest/mkosi.conf", "ubuntu/guest/mkosi.conf"} {
+		requires(config, read(config), "KernelModulesInitrd=no")
+	}
 
 	kernel := read("kernel.config")
 	requires("kernel.config", kernel, "CONFIG_INTEL_TDX_GUEST=y", "CONFIG_SEV_GUEST=y", "CONFIG_TSM_REPORTS=y",

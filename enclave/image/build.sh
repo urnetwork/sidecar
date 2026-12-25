@@ -97,7 +97,8 @@ for role in container guest; do
         echo "an access or provisioning service was locked into $role" >&2
         exit 1
     fi
-    for package in $(cat "$recipe/$role/packages"); do
+    # packages.debian: what Debian has in a package of its own and Ubuntu in one of the common list
+    for package in $(cat "$recipe/$role/packages"; cat "$recipe/$role/packages.$distribution" 2>/dev/null); do
         if ! grep -Eq "^${package}(:amd64)?=" "$profile/packages.lock"; then
             echo "no $role version for $package" >&2
             exit 1
@@ -108,6 +109,9 @@ for role in container guest; do
     # mkosi adds the distribution's live updates, security and debug archives to the snapshot. No package comes from them.
     mkdir -p "$profile/mkosi.pkgmngr/etc/apt/preferences.d"
     printf 'Package: *\nPin: release n=%s\nPin-Priority: -1\n\n' '*-updates' '*-security' '*-debug' > "$profile/mkosi.pkgmngr/etc/apt/preferences.d/snapshot"
+    # What a package enables at its installation is off again. mkosi.finalize masks what the vendor's folders start by themselves.
+    mkdir -p "$profile/mkosi.extra/etc/systemd/system-preset"
+    echo 'disable *' > "$profile/mkosi.extra/etc/systemd/system-preset/00-ur-enclave.preset"
     cat "$configs/$role/mkosi.conf" "$snapshot" > "$profile/mkosi.conf"
     {
         echo '[Output]'
