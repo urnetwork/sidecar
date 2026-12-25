@@ -321,14 +321,21 @@ func (self *testEnclaveNet) setPolicyRules(rules ...*protocol.AclRule) {
 	}
 }
 
-// Waits until clock holds a wait of interval, and moves it there.
+// Moves clock to a link's next recheck, and waits until the link has asked for its grant there and waits for the one
+// after it: a grant that a test ends then has ended after that recheck, and before the next.
 func testSshDeviceRecheck(ctx context.Context, t *testing.T, clock *testConfigClock, interval time.Duration) {
+	t.Helper()
+	clock.Advance(interval)
+	testSshDeviceWaits(ctx, t, clock, interval)
+}
+
+// Waits until clock holds a wait of interval.
+func testSshDeviceWaits(ctx context.Context, t *testing.T, clock *testConfigClock, interval time.Duration) {
 	t.Helper()
 	for {
 		select {
 		case armed := <-clock.armed:
 			if armed == interval {
-				clock.Advance(interval)
 				return
 			}
 		case <-ctx.Done():
@@ -359,6 +366,7 @@ func TestSshDeviceLinkClosesWhenItsGrantEnds(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", ends, err)
 			}
+			testSshDeviceWaits(ctx, t, clock, interval)
 			for range 3 {
 				testSshDeviceRecheck(ctx, t, clock, interval)
 			}
@@ -375,7 +383,7 @@ func TestSshDeviceLinkClosesWhenItsGrantEnds(t *testing.T) {
 			default:
 				world.net.setPolicyRules()
 			}
-			testSshDeviceRecheck(ctx, t, clock, interval)
+			clock.Advance(interval)
 			select {
 			case <-done:
 			case <-ctx.Done():
