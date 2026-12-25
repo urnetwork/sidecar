@@ -9,7 +9,8 @@
 //	          answer sealed to the key before this one opens too
 //	opens     the plaintext must be a Signed ApprovalDecision or ApprovalCancel that the statement's own signer signed: a
 //	          sidecar cannot pass on what another answered. Anything else is dropped, and changes nothing
-//	forget    an answer older than ApprovalRequestTimeout, whose request has expired
+//	forget    an answer older than the longest request it can answer lives: a delivery review waits for its person for
+//	          DeliveryReviewTimeout, longer than ApprovalRequestTimeout, and its requester may be off for most of it
 //
 // It uses the private halves gkm's upkeep keeps and creates, derives or keeps none. An answer is no secret of this
 // device's, so nothing calls testHookSecret. Safe for concurrent use.
@@ -153,8 +154,9 @@ type openedApprovalAnswer struct {
 // See ApprovalDeliveries, for this sidecar.
 type sidecarApprovalDeliveries struct {
 	sidecarId Id
-	timeout   time.Duration
-	clock     Clock
+	// how long an answer is kept: the longest any request lives, since what it answers is sealed
+	timeout time.Duration
+	clock   Clock
 	// the network's log now, nil before one is followed
 	source func() approvalDeliverySource
 	// this sidecar's ReaderKeys, the newest first
@@ -188,7 +190,7 @@ func (self *Sidecar) approvalDeliveries() ApprovalDeliveries {
 	host := &deviceSealSidecarHost{sidecar: self, gkmSettings: self.settings.Gkm}
 	return &sidecarApprovalDeliveries{
 		sidecarId: identity.SidecarId,
-		timeout:   self.settings.Mcp.ApprovalRequestTimeout,
+		timeout:   max(self.settings.Mcp.ApprovalRequestTimeout, DefaultDeliveryReviewSettings().DeliveryReviewTimeout),
 		clock:     self.settings.ClockOrReal(),
 		source: func() approvalDeliverySource {
 			follower := self.ConfigFollower()
