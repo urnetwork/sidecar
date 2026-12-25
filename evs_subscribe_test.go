@@ -1323,6 +1323,51 @@ func TestEvsLeaseRenewsOnceOverADayAtARandomTime(t *testing.T) {
 	}
 }
 
+// A renewal that its store does not answer, as on a device with no network, waits before its next try as an owed lease
+// does, and does not go again as soon as each round ends.
+func TestEvsLeaseRenewalThatFailsWaitsForItsNextTry(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return 10 * time.Minute }
+	// keep the hourly resync out of the count
+	subscriber.nextResyncAt = test.clock.Now().Add(1000 * time.Hour)
+	test.clock.advance(test.client.settings.SubscribeRenewAge)
+	subscriber.runDue(ctx)
+	failPosts := func(count int) {
+		leases.stateLock.Lock()
+		defer leases.stateLock.Unlock()
+		leases.failPosts = count
+	}
+	failPosts(1000)
+	posts := leases.postCount()
+	test.clock.advance(10 * time.Minute)
+	subscriber.runDue(ctx)
+	failed := leases.postCount()
+	if failed == posts {
+		t.Fatal("no renewal was tried")
+	}
+	next := subscriber.runDue(ctx)
+	if leases.postCount() != failed || !next.After(test.clock.Now()) {
+		t.Fatalf("a renewal that failed went again at once %d times, the next round %s from now", leases.postCount()-failed, next.Sub(test.clock.Now()))
+	}
+	failPosts(0)
+	test.clock.advance(test.client.settings.SubscribeRetryMinWait)
+	subscriber.runDue(ctx)
+	if leases.postCount() != failed+1 {
+		t.Fatalf("%d renewals once the store answered", leases.postCount()-failed)
+	}
+	if next := subscriber.runDue(ctx); leases.postCount() != failed+1 || !next.After(test.clock.Now()) {
+		t.Fatalf("renewed again after it was renewed: %d renewals", leases.postCount()-failed)
+	}
+}
+
 // FS-4's closing case: a read finding the ref's current epoch past the lease's re-tokenizes the subscription, leases
 // it in the new epoch and deletes the old epoch's lease; a change in either epoch still names its path.
 func TestEvsPathEpochReCreatesLeasesInTheNewEpoch(t *testing.T) {

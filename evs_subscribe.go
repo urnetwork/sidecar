@@ -138,7 +138,7 @@ type evsSubscriptionState struct {
 	leasedAt time.Time
 	// whether that lease is one of a store a device holds
 	leasedHeld bool
-	// the renewal's random time once the lease passed SubscribeRenewAge, zero before
+	// the renewal's random time once the lease passed SubscribeRenewAge, zero before, and its next try's once one failed
 	renewAt time.Time
 	// when an owed lease may be tried next, and how many tries in a row failed
 	leaseDueAt        time.Time
@@ -1129,6 +1129,11 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 				state.scopeRefusedAt = time.Time{}
 			}
 			state.leaseDueAt = now.Add(wait)
+			if !state.leasedAt.IsZero() {
+				// a renewal, whose lease stands meanwhile: its next try waits as an owed one's does, since a renewal still due
+				// would be asked for again as soon as each round ends
+				state.renewAt = state.leaseDueAt
+			}
 			return
 		}
 		state.leasedAt, state.leasedHeld = now, endpoint.peerAuthenticated
