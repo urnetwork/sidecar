@@ -10,7 +10,7 @@
 // until the second pass's keychain is on main, a file stands in (finish after the second pass merges: move both into
 // the keychain through the daemon, as `ur login`'s key is held).
 
-package main
+package cli
 
 import (
 	"bytes"

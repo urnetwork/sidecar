@@ -9,7 +9,7 @@
 // (the account work, M4). Each installs its part in urMcpEnclaveParts; until both have, the command answers that the
 // MCP enclave isn't available yet.
 
-package main
+package cli
 
 import (
 	"context"
