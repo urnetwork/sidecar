@@ -69,6 +69,8 @@ type DeviceRevokeProposal struct {
 	NotAfter   time.Time
 	// Who signed so far, the proposer first, in log order: each a sidecar_id's 16 bytes or a recovery key's hash.
 	Signers [][]byte
+	// The counted signatures it takes; 0 where the authority cannot say.
+	Signatures int
 	// Whether the target is suspended while cosigns are due.
 	Suspended bool
 	// Set from the log, never by the caller: this device's cosign needs its presence check.
@@ -138,6 +140,7 @@ func (self *Sidecar) deriveRevokeProposal(authority SidecarAuthority, identity *
 	}
 	if revokes, ok := authority.(SidecarRevokeAuthority); ok {
 		plan.Suspended = revokes.Suspended(targetId)
+		plan.Signatures = revokes.RevokeSignatures(targetId)
 		if sinceTime, found := revokes.EntryTime(plan.SinceN); found && plan.SinceN != 0 {
 			plan.SinceTime = sinceTime
 		}

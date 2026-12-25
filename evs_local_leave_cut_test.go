@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -131,6 +133,64 @@ func TestEvsQueueOfALeftDeviceBringsABranchAnImportWasCutOffOf(t *testing.T) {
 				t.Errorf("%s: main stands on the island at %+v, want %v", c.name, exported.Refs, left.tip)
 			}
 		}()
+	}
+}
+
+// A branch that takes longer to fetch than a pass waits comes beside the passes: each ends without an error, so the store
+// join and the other repos go on, the status says that it moves, and the pass after its end has it on the island.
+func TestEvsQueueOfALeftDeviceGoesOnWhileABranchComes(t *testing.T) {
+	own, _ := newEvsTestImporter(t)
+	island := own.mount.repo
+	gate := filepath.Join(t.TempDir(), "gate")
+	if err := syscall.Mkfifo(gate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clock := newTestEnvelopeClock()
+	clock.firesWaits = true
+	island.git = evsTestGitOnClock(t, clock, "[ ! -e '"+gate+"' ] || { echo moved >&2; read line < '"+gate+"'; }")
+	came := make(chan struct{})
+	wake := sync.OnceFunc(func() { close(came) })
+	own.writer.test.client.writeQueue().leftWake.Store(&wake)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	left.leave(t)
+	wait := DefaultEvsSettings().GitLeftPassTimeout
+	own.writer.test.client.settings.GitLeftPassTimeout = wait
+	var fetch *evsLeftFetch
+	for range 2 {
+		waits, _ := clock.waitCount.Get()
+		go func() {
+			clock.awaitWaitDue(waits, clock.Now().Add(wait))
+			clock.Advance(wait)
+		}()
+		if taken, stays, err := left.take(t); err != nil || taken || stays != 0 {
+			t.Fatalf("with the branch coming the queue is taken %t, %v, and %d pushes stay for good", taken, err, stays)
+		}
+		left.says(t, "a branch that comes", "notes", StorageMovingNow)
+		if island.left == nil || fetch != nil && island.left != fetch {
+			t.Fatal("the next pass did not wait for the same fetch")
+		}
+		fetch = island.left
+	}
+	file, err := os.OpenFile(gate, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	<-came
+	if taken, _, err := left.take(t); err != nil || !taken {
+		t.Fatalf("once the branch came the queue is taken %t, %v", taken, err)
+	}
+	left.says(t, "a branch that came", "", "")
+	if _, exported := own.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != left.tip {
+		t.Errorf("main stands on the island at %+v, want %v", exported.Refs, left.tip)
+	}
+	if refs, err := island.Git(t.Context(), "for-each-ref", evsLocalLeftRefPrefix); err != nil || len(refs) != 0 || island.left != nil {
+		t.Errorf("the fetch left %q behind, %v", refs, err)
 	}
 }
 
