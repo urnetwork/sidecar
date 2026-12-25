@@ -74,6 +74,7 @@ func TestConfigAuthKeyNamesLiveInTheNamesFile(t *testing.T) {
 	requireNames(odd, map[Id]string{keyIds[2]: "Lab"})
 }
 
+// The names that head holds, which must read.
 func testConfigNameTable(t *testing.T, head *ConfigHead) *protocol.ConfigNameTable {
 	t.Helper()
 	table, err := head.Names()

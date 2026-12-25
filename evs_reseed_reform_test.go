@@ -45,6 +45,7 @@ type evsReseedReformClock struct {
 	waits     []time.Duration
 }
 
+// A clock that lets a reform wait a bounded number of times.
 func newEvsReseedReformClock(clock *sidecartest.FakeClock) *evsReseedReformClock {
 	return &evsReseedReformClock{FakeClock: clock, waitLimit: 100_000}
 }

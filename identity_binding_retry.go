@@ -220,7 +220,8 @@ func (self *Sidecar) removePendingBindingClient(ctx context.Context, secrets Sid
 // Continues the exact candidate a previous process may have posted, or an earlier action of this one. An enrollment,
 // unlike the lifecycle's recovery, goes past one whose client's token api refuses, with nothing bound and no error: no
 // bind of it can land, so waiting for it would keep the person from ever enrolling again. A pairing goes on from another
-// action's candidate the same way once it is bound. Called with enrollLock held.
+// action's candidate the same way once it is bound; one with the candidate's own client is told of the refusal, and the
+// candidate waits for its next try or for another client. Called with enrollLock held.
 func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace bool, source sidecarBindingSource, clientId *Id) (*SidecarIdentityBinding, error) {
 	if networkId == nil {
 		return nil, nil
@@ -251,10 +252,12 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 	}
 	defer previous.keys.erase()
 	if err := self.finishBinding(ctx, *networkId, secrets, pending, previous, hold); err != nil {
-		if source.operation != bindingRecovery && sidecarBearerRefused(err) {
+		if source.operation != bindingRecovery && sidecarBearerRefused(err) && !pending.isClient(clientId) {
 			self.log.Infof("[identity]api refuses the pending binding's client, so this enrollment goes past it: %s", err)
 			return nil, nil
 		}
+		// a pairing with that client's own token has nothing to go past it with: api binds a client once, and the removal
+		// of the one passed would end the one paired
 		return nil, err
 	}
 	if another && source.operation != bindingPair {
@@ -289,6 +292,12 @@ func (self *Sidecar) committedBindingStands(ctx context.Context, secrets Sidecar
 	return err == nil && bytes.Equal(held.Binding, record.binding)
 }
 
+// Whether the candidate's client is the caller's own, nil for a caller that has none yet.
+func (self *sidecarPendingBinding) isClient(clientId *Id) bool {
+	_, candidateId, ok := sidecarJwtClient(self.ByJwt)
+	return ok && clientId != nil && candidateId == *clientId
+}
+
 // Checks whether this caller can resume the journaled operation, using the client id to distinguish legacy pairs.
 func (self *sidecarPendingBinding) matches(operation sidecarBindingOperation, expected *Id) bool {
 	if self.Operation == bindingRecovery {
@@ -303,11 +312,7 @@ func (self *sidecarPendingBinding) matches(operation sidecarBindingOperation, ex
 	} else if self.Operation != operation {
 		return false
 	}
-	if expected != nil {
-		_, id, ok := sidecarJwtClient(self.ByJwt)
-		return ok && id == *expected
-	}
-	return true
+	return expected == nil || self.isClient(expected)
 }
 
 // Replays the exact signed bytes and publishes the new token, keys and network record before removing the old client.
@@ -327,7 +332,7 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 	if !bytes.Equal(binding.IdentityPublicKey, keys.identityPublicKey()) || !bytes.Equal(binding.ClientPublicKey, keys.clientPublicKey()) {
 		return ErrSidecarStoreFailed
 	}
-	if _, passedClientId, ok := sidecarJwtClient(pending.PassedByJwt); ok {
+	if _, passedClientId, ok := sidecarJwtClient(pending.PassedByJwt); ok && passedClientId != binding.ClientId {
 		// the client of the candidate this one passed may live yet, where one host of api's refused the token alone, so the
 		// next generation's start asks for its removal as for a replaced client's. No bind of it follows any more
 		remove := &sidecarPendingRemove{id: passedClientId.String(), replacedByJwt: pending.PassedByJwt}

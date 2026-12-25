@@ -30,6 +30,7 @@ type testHarnessDialClock struct {
 	pending   map[*func()]bool
 }
 
+// Keeps an evidence timeout for expire, and any other is the clock's.
 func (self *testHarnessDialClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	if timeout != self.timeout {
 		return self.Clock.AfterFunc(timeout, function)
@@ -49,6 +50,7 @@ func (self *testHarnessDialClock) AfterFunc(timeout time.Duration, function func
 	}
 }
 
+// Has the evidence timeout of every dial under way pass.
 func (self *testHarnessDialClock) expire() {
 	self.stateLock.Lock()
 	pending := self.pending
