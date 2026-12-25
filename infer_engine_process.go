@@ -84,6 +84,9 @@ type InferEngineProcessArgs struct {
 
 // The desktop engine (§6.5): see the file comment.
 type InferEngineProcess struct {
+	// its ordinary calls, and the question that gives way to them (infer_question_line.go)
+	questions inferQuestionLine
+
 	helperPath      string
 	helperArgs      []string
 	helperEnv       []string

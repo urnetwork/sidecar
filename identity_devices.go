@@ -261,6 +261,9 @@ func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
 			return time.UnixMilli(kept.entry.GetTimeMs()), true
 		}
 	}
+	if timeMs, ok := log.heldEntryTimeMs(n); ok {
+		return time.UnixMilli(timeMs), true
+	}
 	return time.Time{}, false
 }
 

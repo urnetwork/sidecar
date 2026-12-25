@@ -227,11 +227,12 @@ func (self *AclFollower) installWithLock(state *ConfigState) bool {
 	if current := self.args.Engine.State(); current != nil {
 		installedPin := current.Pin()
 		sameLocal := self.installedLocal() == local
+		sameRemoved := configRemovedThrough(current.view) == configRemovedThrough(state)
 		switch {
 		case pin.GetVersion() < installedPin.GetVersion():
 			// a read older than what is installed: the source never goes back, so this is a stale read, never a fork
 			return false
-		case pin.GetVersion() == installedPin.GetVersion() && bytes.Equal(pin.GetChain(), installedPin.GetChain()) && sameLocal:
+		case pin.GetVersion() == installedPin.GetVersion() && bytes.Equal(pin.GetChain(), installedPin.GetChain()) && sameLocal && sameRemoved:
 			return true
 		}
 	}

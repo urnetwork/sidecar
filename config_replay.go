@@ -332,6 +332,9 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	var previousHeader *bridge.ProjectionHeader
 	if previousBase != nil {
 		previousHeader = previousBase.header
+		if err := configCheckHeaderFeaturesKept(previousHeader, header); err != nil {
+			return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
+		}
 	}
 
 	// the kept entries before b, which the tail's re-application and the next base's fold read; those b's rows fold
@@ -420,6 +423,9 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 		if errors.Is(err, ErrConfigHeadUnavailable) {
 			return err
 		}
+		if errors.Is(err, ErrAclPolicyUnknownWord) {
+			return self.holdAtWord(start)
+		}
 		if err != nil {
 			return fmt.Errorf("%w: base %d's config head: %w", ErrConfigFork, baseN, err)
 		}
@@ -457,7 +463,7 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	testHookBarrier("config.restore", self.networkId.String())
 	// StateAt's window starts here: no state before b was built
 	self.history.reset(result, start)
-	self.state.Store(result)
+	self.storeState(result)
 	return nil
 }
 

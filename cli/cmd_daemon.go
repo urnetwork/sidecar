@@ -849,7 +849,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				if err != nil {
 					return nil, errors.New("unlock takes a pass, or nothing for the key store")
 				}
-				if !call.MayOpenKeychain() {
+				if !call.MayOpenKeychain(ctx) {
 					return nil, sidecar.ErrDaemonUnlockRefused
 				}
 				err = target.unlock(params.Pass)
