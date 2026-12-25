@@ -279,6 +279,24 @@ ur storage restore --start-new    starts new storage instead
 - Only empty storage takes an export. This computer may read and write 72 hours after the restore. Once it is let in, the
   words, entered again, end every other device's access.
 
+## ur storage migrate, to URnetwork (owner decision 1322)
+
+- Where no other migration waits, `ur storage migrate` says what moves and what it costs, and asks. A Team needs the move;
+  with a paid plan the person may make it. Until the yes nothing is sent. The offer names each device that follows and each
+  that gets full access with the yes. Where this device can't move the storage it names the device that can, or what
+  stands in the way.
+- The settings and the list of devices move first and cost nothing. For a Team the command ends there: the files stay on
+  this computer until it is paid, in the app or on ur.io, and follow by themselves while `ur` runs. With a paid plan they
+  follow at once.
+- `ur storage migrate` and `ur storage status` say how far it is and what it waits for: the payment, credit, room, another
+  admin, a connection, our servers, the person's first device, or the device that does the moving, with when it was last
+  heard from. With several devices each has its line.
+- A session that still runs, or a device that was removed here and still stands in the network's list, holds the move up:
+  `ur storage migrate` asks whether to pause the one, and whether to remove the other. Without an answer the move waits.
+- A move that failed goes on from where it stopped after a yes.
+- On another device, once the one that moves counts as lost, `ur storage migrate` says what would be gone without it and
+  asks whether to go on (owner decision 1292). A no leaves everything as it is.
+
 ## ur keychain recover and start-over (§5.9)
 
 ```text
@@ -725,6 +743,8 @@ ur admin team seats <seats> [--device]  what the change costs, a question on /de
   change the seats. `<seats>` is all that the team is to have, not how many to add.
 - `create` runs nothing. The server takes that act from a signed-in Owner alone, never from an admin token, since it is
   made once and for good.
+- `ur admin team` says how much storage with URnetwork the paid seats include, and `seats` with fewer seats from when on it
+  is less (owner decision 1341).
 - `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
 - `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
 - The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
