@@ -202,6 +202,13 @@ func TestUrGoToolchainIsInsideUr(t *testing.T) {
 	if _, err := openUrGoToolchain(); !errors.Is(err, errUrGoNoToolchain) {
 		t.Errorf("the test program: %v", err)
 	}
+	socketPath := urContainerSocketPath
+	urContainerSocketPath = "/run/ur.sock"
+	_, err := openUrGoToolchain()
+	urContainerSocketPath = socketPath
+	if !errors.Is(err, errUrGoNotInEnclave) {
+		t.Errorf("an enclave's: %v", err)
+	}
 	library := bytes.Buffer{}
 	writer := zip.NewWriter(&library)
 	entry, err := writer.Create("manifest.json")
