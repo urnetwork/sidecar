@@ -14,7 +14,9 @@
 //     action whose decision's grant has since ended is asked afresh. A publish no requests rule takes names no rule and
 //     no expiry: a standing grant that gives its audience, app mode and pin passes it, a standing name of §8.5's, and
 //     with none it is refused, filing nothing. A use that came to not_done refuses the publish, and an uncertain one
-//     answers unavailable, which the same publish asked again completes under its key (AU4).
+//     answers unavailable, which the same publish asked again completes under its key (AU4). Once the publish's grant
+//     stands, this device's own earlier grants for the name with other fields are revoked: a daemon that stopped with
+//     its publish leaves one, and the front takes a name's grant only where every rule for it agrees.
 //  3. The device's certificate is got if missing, the target is probed (tls_probe.go), and the listener and its front
 //     start: Listen("tls/<port>/<host>") with the ALPN ids and the app mode, then §13.7's front on it. The listen asks
 //     its own grant at the gate, which the publish's grant covers, so it carries no decision of the publish's; and the
@@ -211,6 +213,9 @@ type tlsPublishBackend interface {
 	serve(ctx context.Context, target *TlsFrontTarget, settings *SocketListenSettings) (tlsPublishEndpoint, error)
 	// AclGrantFiler.Revoke as the grant's subject, an own-resource filing from any origin (§8.8).
 	revokeGrant(ctx context.Context, grantId []byte, origin SidecarActOrigin) error
+	// This sidecar's own requested grants for the name a publish action asks that give its front other fields, at the
+	// newest state this device's engine holds (AclState.tlsPublishSupersededGrants).
+	supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte
 	// A re-file's precondition at the newest state this device's engine holds (AclState.tlsPublishRefilePredecessor):
 	// the expiry and the visitors-pay mode of grantId, this sidecar's exact live grant for name, or why it is none
 	// (tls_publish_refile.go).
@@ -749,6 +754,13 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	if err := tlsPublishOutcomeError(action.Outcome); err != nil {
 		return nil, err
 	}
+	// an earlier publish's grant with other fields would close the name to everyone while it runs, and only its subject,
+	// an approver or an admin can end it; no person confirmed ending it, and a subject's own needs none (§8.8)
+	for _, grantId := range self.backend.supersededGrants(stored.Action, now) {
+		if err := self.backend.revokeGrant(ctx, grantId, SidecarActUnconfirmed); err != nil {
+			return nil, fmt.Errorf("%w: an earlier publish's grant for the name has not ended yet: ask again: %w", ErrTlsPublishUnavailable, err)
+		}
+	}
 	result := &TlsPublishResult{
 		Name:                  plan.name,
 		ServerNames:           serverNames,
@@ -1066,6 +1078,22 @@ func (self *sidecarTlsPublishBackend) standingGrant(action *StoredCanonicalActio
 		return false
 	}
 	return self.args.Grants.engine.ActiveGrant(action, sidecarId, now)
+}
+
+// See tlsPublishBackend, on the grant filer's engine. None with no filer, no state or before enrollment.
+func (self *sidecarTlsPublishBackend) supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+		return nil
+	}
+	_, sidecarId, err := self.identity()
+	if err != nil {
+		return nil
+	}
+	state := self.args.Grants.engine.State()
+	if state == nil {
+		return nil
+	}
+	return state.tlsPublishSupersededGrants(sidecarId, action, now.UnixMilli())
 }
 
 // See tlsPublishBackend, on the grant filer's engine. Refused with no filer, no state or before enrollment.

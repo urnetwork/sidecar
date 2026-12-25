@@ -215,6 +215,11 @@ func (self *tlsPublishTestBackend) revokeGrant(ctx context.Context, grantId []by
 	return nil
 }
 
+// No engine here holds an earlier publish's grant.
+func (self *tlsPublishTestBackend) supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte {
+	return nil
+}
+
 // No engine here holds a re-file's predecessor.
 func (self *tlsPublishTestBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
 	return 0, 0, ErrTlsRefileRefused
