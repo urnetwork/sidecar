@@ -30,6 +30,8 @@ type testGatewayRunGateway struct {
 	tokens    []string
 	calls     []string
 	paths     []string
+	// drops the connection after the first event, as a daemon that ends mid-answer does
+	cut bool
 }
 
 func newTestGatewayRunGateway(t *testing.T) *testGatewayRunGateway {
@@ -53,6 +55,12 @@ func newTestGatewayRunGateway(t *testing.T) *testGatewayRunGateway {
 		writer.WriteHeader(http.StatusOK)
 		writer.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"))
 		writer.(http.Flusher).Flush()
+		gateway.stateLock.Lock()
+		cut := gateway.cut
+		gateway.stateLock.Unlock()
+		if cut {
+			panic(http.ErrAbortHandler)
+		}
 		writer.Write([]byte("data: [DONE]\n\n"))
 	}))
 	t.Cleanup(gateway.server.Close)
@@ -221,6 +229,35 @@ func TestRunnerKeepsWorkingPastTheHour(t *testing.T) {
 	world.gateway.stateLock.Unlock()
 	if last != minted[len(minted)-1] {
 		t.Errorf("the call past the hour went under %q, not the newest token", last)
+	}
+}
+
+// An answer the gateway broke off reaches the harness broken off too: what came of it, then an error, never a clean end,
+// which a harness that waits for no last event takes for the whole answer. The runner goes on serving after it.
+func TestRunnerPassesACutAnswerOnAsCut(t *testing.T) {
+	world := newTestGatewayRunWorld(t)
+	setCut := func(cut bool) {
+		world.gateway.stateLock.Lock()
+		defer world.gateway.stateLock.Unlock()
+		world.gateway.cut = cut
+	}
+	for _, cut := range []bool{true, false} {
+		setCut(cut)
+		request, err := http.NewRequest(http.MethodPost, world.runner.BaseUrl()+"/chat/completions", strings.NewReader(`{"stream":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+world.key())
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: testGatewayWait}
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if !strings.Contains(string(body), `"hi"`) || (err != nil) != cut || strings.Contains(string(body), "[DONE]") == cut {
+			t.Fatalf("an answer cut %t reads %q and ends %v", cut, body, err)
+		}
 	}
 }
 
