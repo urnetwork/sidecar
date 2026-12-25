@@ -352,12 +352,16 @@ func TestMovedKeysAreVouchedForWhateverBecomesOfTheHistory(t *testing.T) {
 	net.revokeLost(net.owner, phone.sidecarId)
 	state := net.log.State()
 	now := time.UnixMilli(state.TimeMs())
+	// the owner's turn at both is due by then, whichever it is
+	turned := now.Add(DefaultEvsSettings().MovedAgainTurnWait)
 	for _, signErr := range []error{ErrEvsMovedAgainUnsupported, ErrEvsMovedUnproven} {
 		keys := &testMovedKeys{repoId: repoId, owed: true}
 		client := (&testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State, signErr: signErr}).client(net.owner.sidecarId)
 		client.args = &EvsClientArgs{Gkm: keys}
+		client.movedAgain.seenTime(state, repoId, state.movedNewestEnd(repoId), now)
+		client.movedAgain.seenKeysTime(repoId, now)
 		for range 2 {
-			if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, now, true); !errors.Is(err, signErr) || keys.vouchCount != 1 {
+			if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, turned, false); !errors.Is(err, signErr) || keys.vouchCount != 1 {
 				t.Errorf("with %v: vouched %d times: %v", signErr, keys.vouchCount, err)
 			}
 		}
@@ -371,9 +375,10 @@ func TestMovedKeysAreVouchedForWhateverBecomesOfTheHistory(t *testing.T) {
 	if err := client.holdBaseMovedOwed(t.Context(), state, net.owner.sidecarId, true, now); err != nil || store.lookCount != 1 {
 		t.Fatalf("the base looked %d times: %v", store.lookCount, err)
 	}
+	client.movedAgain.seenKeysTime(repoId, now)
 	pass := func() {
 		t.Helper()
-		if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, now, true); err != nil {
+		if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, turned, false); err != nil {
 			t.Errorf("a pass: %v", err)
 		}
 	}

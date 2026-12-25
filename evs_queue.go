@@ -223,6 +223,8 @@ type evsQueueRecord struct {
 	Attempts []*evsQueueAttempt `json:"attempts,omitempty"`
 	// deliveries that failed with no final answer
 	Failures int `json:"failures,omitempty"`
+	// tries that the store of this device's own island refused, apart from what the store it was made for did
+	IslandFailures int `json:"island_failures,omitempty"`
 
 	State EvsQueueState `json:"state"`
 	// committed: the push, the ref version it committed at, and each write's path version, a removal's the one it
