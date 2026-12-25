@@ -29,12 +29,40 @@ type evsImportedTestSite struct {
 	moved     []byte
 	imported  *protocol.EvsImported
 	askCount  int
-	// each ERASE's keys, in the order taken, and whether the next is refused
+	// each ERASE's keys and statement, in the order taken, and whether the next is refused
 	erased  [][]*EvsErasedKey
+	stated  []*EvsStatement
 	refuses bool
 }
 
-// One ERASE, taken at the next version of the erasure ref, which the world does not serve.
+// The erasure ref, which the world does not serve: every ERASE taken here, past the version the reader is pinned at.
+func (self *evsImportedTestSite) serveErasures(writer http.ResponseWriter, read *protocol.EvsReadRequest) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	refId := EvsErasureRefId(self.world.repoId)
+	chain := EvsChainStart(self.world.repoId, refId)
+	statements := []*protocol.EvsReadFrame{}
+	for index, statement := range self.stated {
+		chain = EvsChainNext(chain, Id(statement.Push.GetPushId()), statement.Sha256)
+		if version := uint64(index) + 1; read.GetPinVersion() < version {
+			statements = append(statements, &protocol.EvsReadFrame{Statement: &protocol.EvsReadStatement{Version: version, Statement: statement.Bytes}})
+		}
+	}
+	head := &protocol.EvsReadFrame{Head: &protocol.EvsHeadSummary{
+		RefId: refId.Bytes(), RefKind: protocol.EvsRefKind_EVS_REF_ERASURE, RefMode: protocol.EvsRefMode_EVS_REF_FILE,
+		Version: uint64(len(self.stated)), Chain: chain[:],
+	}}
+	for _, frame := range append(append([]*protocol.EvsReadFrame{head}, statements...), &protocol.EvsReadFrame{End: true}) {
+		encoded, err := EncodeEvsReadFrame(frame)
+		if err != nil {
+			self.world.t.Error(err)
+			return
+		}
+		writer.Write(encoded)
+	}
+}
+
+// One ERASE, taken at the next version of the erasure ref.
 func (self *evsImportedTestSite) serveErase(writer http.ResponseWriter, request *http.Request) {
 	body, _ := io.ReadAll(request.Body)
 	push := &protocol.EvsPushRequest{}
@@ -66,11 +94,16 @@ func (self *evsImportedTestSite) serveErase(writer http.ResponseWriter, request 
 		self.world.t.Error(err)
 		return
 	}
-	keys := []*EvsErasedKey{}
-	for list := payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_ERASED_LIST); len(Id{})+2 <= len(list); list = list[len(Id{})+2:] {
-		keys = append(keys, &EvsErasedKey{SlotId: Id(list[:len(Id{})]), KeyIndex: binary.BigEndian.Uint16(list[len(Id{}):])})
+	items, err := EvsPayloadItems(payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_ERASED_LIST))
+	if err != nil {
+		self.world.t.Error(err)
+		return
 	}
-	self.erased = append(self.erased, keys)
+	keys := []*EvsErasedKey{}
+	for _, item := range items {
+		keys = append(keys, &EvsErasedKey{SlotId: Id(item[:len(Id{})]), KeyIndex: binary.BigEndian.Uint16(item[len(Id{}):])})
+	}
+	self.erased, self.stated = append(self.erased, keys), append(self.stated, statement)
 	reply, _ := proto.Marshal(&protocol.EvsPushReply{Version: uint64(len(self.erased))})
 	writer.Write(reply)
 }
@@ -113,6 +146,10 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 	read := &protocol.EvsReadRequest{}
 	if err := proto.Unmarshal(body, read); err != nil {
 		self.world.t.Error(err)
+	}
+	if erasureRefId := EvsErasureRefId(self.world.repoId); bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+		self.serveErasures(writer, read)
+		return
 	}
 	extra := []*protocol.EvsReadFrame{}
 	self.stateLock.Lock()
