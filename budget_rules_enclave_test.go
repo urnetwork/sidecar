@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which of its sponsor's budgets bind an agents' enclave.
+
 import (
 	"slices"
 	"testing"

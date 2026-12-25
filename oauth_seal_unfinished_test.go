@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A secret repo left between its filing and its placement (oauth_seal_unfinished.go).
+
 import (
 	"context"
 	"errors"

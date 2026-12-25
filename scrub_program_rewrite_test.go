@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A saved program rewritten without a redacted value (scrub_program_rewrite.go).
+
 import (
 	"bytes"
 	"strings"

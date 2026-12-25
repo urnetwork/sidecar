@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1407,6 +1408,87 @@ func TestCommitsTriggerFoldsOfTheOldestAndAfterIdlingTheRest(t *testing.T) {
 	for _, path := range files {
 		world.requireNewest(path)
 	}
+}
+
+// A budget whose next wait for P2 panics where a test says so.
+type panickingBudget struct {
+	sidecar.WriteBudget
+	panics atomic.Bool
+}
+
+func (self *panickingBudget) AcquireP2(ctx context.Context, clusterId string, work *sidecar.WriteP2Work) (sidecar.WriteGrant, error) {
+	if self.panics.Swap(false) {
+		panic("a fold met what it did not expect")
+	}
+	return self.WriteBudget.AcquireP2(ctx, clusterId, work)
+}
+
+// A fold off the reply path that panics ends alone, logged as any other failure: the process serves on, and the ref's
+// next trigger folds what this one left.
+func TestAFoldThatPanicsOffTheReplyPathEndsAlone(t *testing.T) {
+	world := newEvsWorld(t)
+	world.settings.FoldUnfoldedTriggerCount = 3
+	world.settings.FoldVersionCount = 2
+	lines := []string{}
+	world.folder.log = &capturingLogger{lines: &lines}
+	budget := &panickingBudget{WriteBudget: world.host.Budget}
+	world.folder.budget = budget
+	commit := func() {
+		t.Helper()
+		if _, err := world.commit(nil, world.nextWrite(worldPath("a"))); err != nil {
+			t.Fatal(err)
+		}
+		world.folder.NoteCommit("meta-1", world.repoId, world.refId, world.head.Head)
+	}
+	budget.panics.Store(true)
+	_, finished := world.folder.BackgroundFolds()
+	for range world.settings.FoldUnfoldedTriggerCount {
+		commit()
+	}
+	awaitClosed(t, finished, "the end of the fold that panicked")
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 0 || budget.panics.Load() {
+		t.Fatalf("the fold that panicked left the horizon at %d", horizon)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], sidecar.EvsKeyId(world.repoId)) || !strings.Contains(lines[0], "a fold met what it did not expect") {
+		t.Fatalf("the fold's log is %q", lines)
+	}
+	world.clock.Advance(world.settings.FoldTriggerInterval)
+	_, finished = world.folder.BackgroundFolds()
+	commit()
+	awaitClosed(t, finished, "the next trigger's fold")
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 2 {
+		t.Fatalf("after the next trigger the horizon is %d", horizon)
+	}
+}
+
+// A page-out off the reply path that panics ends alone: the ref's window stays whole, and the next commit pages it out.
+func TestAPageOutThatPanicsOffTheReplyPathEndsAlone(t *testing.T) {
+	world := newEvsWorld(t)
+	push := func() {
+		t.Helper()
+		if _, err := world.commit(world.pageOutStep(), world.nextWrite(worldPath("a"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for world.head.Version() < EvsWindowPageOutEntryCount {
+		push()
+	}
+	gated := newGatedBudget(world.host.Budget)
+	budget := &panickingBudget{WriteBudget: gated}
+	budget.panics.Store(true)
+	world.folder.budget = budget
+	_, finished := world.folder.BackgroundFolds()
+	push()
+	awaitClosed(t, finished, "the end of the page-out that panicked")
+	if start := EvsHeadWindowFirstVersion(world.head.Head); start != 1 || budget.panics.Load() {
+		t.Fatalf("the page-out that panicked left the window starting at %d", start)
+	}
+	gated.open()
+	push()
+	if start := EvsHeadWindowFirstVersion(world.head.Head); start != 64 || world.head.Head.GetFoldedThrough() < 63 {
+		t.Fatalf("the next commit's window starts at %d, folded through %d", start, world.head.Head.GetFoldedThrough())
+	}
+	world.requireNewest(worldPath("a"))
 }
 
 // §11.13's skip row: a fold of a repo neither active nor deleted issues no write.

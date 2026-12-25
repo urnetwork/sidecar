@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A person's acts on a run from another of their devices (harness_remote_person.go).
+
 import (
 	"encoding/json"
 	"errors"

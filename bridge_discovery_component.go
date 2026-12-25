@@ -151,6 +151,9 @@ type BridgeDiscoveryComponent struct {
 	reportedPublishing bool
 	// removes the routes callback
 	removeRoutesCallback func()
+	// held, by a value in it, across a share's filing and across paying owed withdrawals, so a route shared again is
+	// never withdrawn behind its share (bridge_discovery_share.go); buffered one
+	withdrawTurn chan struct{}
 
 	stateLock sync.Mutex
 	// the sealed settings, nil until the first generation's store reads; the store
@@ -162,6 +165,11 @@ type BridgeDiscoveryComponent struct {
 	watchDemandEnd time.Time
 	viewDemandEnd  time.Time
 	gatherRunning  bool
+	// whether the host loop's pass over the owed withdrawals runs now; whether the last one left any, so a failure that
+	// lasts is logged once; and when the next may start after one that did, zero for at once
+	withdrawing     bool
+	withdrawFailed  bool
+	withdrawRetryAt time.Time
 	// each host's last answer, and how many of its instances the checks dropped
 	answers      map[Id]*bridgeDiscoveryHostAnswer
 	droppedCount map[Id]int
@@ -199,6 +207,7 @@ func NewBridgeDiscoveryComponent(args *BridgeDiscoveryArgs) (*BridgeDiscoveryCom
 		cancel:       cancel,
 		done:         make(chan struct{}),
 		wake:         make(chan struct{}, 1),
+		withdrawTurn: make(chan struct{}, 1),
 		viewWake:     connect.NewMonitor(),
 		hostView:     connect.NewMonitorValue[*bridgeDiscoveryHostView](&bridgeDiscoveryHostView{version: 1}),
 		answers:      map[Id]*bridgeDiscoveryHostAnswer{},
@@ -386,6 +395,7 @@ func (self *BridgeDiscoveryComponent) run() {
 		now := self.clock.Now()
 		input, serving, published := self.refresh(now)
 		self.upkeepShares(input, now)
+		self.upkeepWithdrawals(now)
 
 		// the gatherer runs while a watch of a serving host asked, the person's own view asked, or the viewer keeps
 		// remote instances whose names the advertising proxy holds against the LAN's (Q-BRIDGE-11)
@@ -425,6 +435,9 @@ func (self *BridgeDiscoveryComponent) run() {
 				if now.Before(end) {
 					next = bridgeDiscoveryEarlier(next, end)
 				}
+			}
+			if now.Before(self.withdrawRetryAt) {
+				next = bridgeDiscoveryEarlier(next, self.withdrawRetryAt)
 			}
 		}()
 		if self.ctx.Err() != nil {

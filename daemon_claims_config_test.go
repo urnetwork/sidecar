@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A member's claims in the harness config, from one device to another (daemon_claims_config.go).
+
 import (
 	"errors"
 	"strings"

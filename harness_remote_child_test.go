@@ -254,7 +254,7 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 }
 
 // DUE-17. An agent that starts two helpers in one answer has the first one's keys and repo written as it asks for the
-// second. That waits for the write, and is judged by the configuration after it, where it was refused at once.
+// second. That waits for the write, and is judged by the configuration after it rather than refused at once.
 func TestHarnessAgentLaunchWaitsOutTheKeysWrite(t *testing.T) {
 	world := newTestRemoteChildParent(t)
 	call := &HarnessCall{run: world.parent.run, agentId: world.parent.id, toolName: HarnessToolAgentLaunch}
@@ -304,8 +304,8 @@ func TestHarnessRemoteChildRefusalKeepsItsCause(t *testing.T) {
 }
 
 // An agent that starts a child on another device in its first turn is ahead of its own status, which that device reads
-// too. The start waits for the write that is under way, where it was refused and the agent told that the other device
-// did not take the child (DUE-19).
+// too. The start waits for the write that is under way: a refusal would tell the agent that the other device did not
+// take the child (DUE-19).
 func TestHarnessRemoteChildAwaitsItsParentsStatus(t *testing.T) {
 	world := newTestRemoteChildParent(t)
 	held, release := make(chan struct{}), make(chan struct{})

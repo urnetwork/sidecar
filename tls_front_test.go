@@ -1133,10 +1133,12 @@ func TestTlsFrontFirstRequestStopsItsBound(t *testing.T) {
 	}
 }
 
-// §9.9's SetServing follows the target: false while it refuses, true once a probe reaches it again.
+// §9.9's SetServing follows the target: false while it refuses, true once a probe reaches it again. The probe of a
+// target that is away comes sooner than one of a target that answers.
 func TestTlsFrontServingFollowsTheTarget(t *testing.T) {
 	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
 		fixture.settings.TargetProbeInterval = 10 * time.Second
+		fixture.settings.TargetProbeAwayInterval = 3 * time.Second
 		fixture.backend.setRefusing(true)
 	})
 	if serving := fixture.listener.waitServing(t, 1); serving {
@@ -1145,12 +1147,16 @@ func TestTlsFrontServingFollowsTheTarget(t *testing.T) {
 	fixture.backend.setRefusing(false)
 	fixture.clock.waitArmed(t, fixture.settings.TargetProbeMinInterval, 1)
 	fixture.clock.advance(fixture.settings.TargetProbeMinInterval)
-	rest := fixture.settings.TargetProbeInterval - fixture.settings.TargetProbeMinInterval
+	rest := fixture.settings.TargetProbeAwayInterval - fixture.settings.TargetProbeMinInterval
 	fixture.clock.waitArmed(t, rest, 1)
 	fixture.clock.advance(rest)
 	if serving := fixture.listener.waitServing(t, 2); !serving {
 		t.Fatal("not serving once the target answers")
 	}
+	// while it answers, the probe is the usual one
+	fixture.clock.waitArmed(t, fixture.settings.TargetProbeMinInterval, 1)
+	fixture.clock.advance(fixture.settings.TargetProbeMinInterval)
+	fixture.clock.waitArmed(t, fixture.settings.TargetProbeInterval-fixture.settings.TargetProbeMinInterval, 1)
 	if _, byteCount := fixture.backend.counts(); byteCount != 0 {
 		t.Errorf("a probe carried %d bytes", byteCount)
 	}

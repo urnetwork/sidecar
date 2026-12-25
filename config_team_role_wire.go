@@ -112,6 +112,41 @@ type TeamRoleAnswer struct {
 // The Team's own roles, in their order.
 type TeamRolesAnswer struct {
 	Roles []*TeamRoleAnswer `json:"roles"`
+	// Whether a device's address moves with its first role; nil from a daemon from before moves.
+	AddressMoves *TeamAddressMovesAnswer `json:"address_moves,omitempty"`
+}
+
+// The words of TeamAddressMovesAnswer.State.
+const (
+	// A device whose first role changes takes an address of the new one's range.
+	TeamAddressMovesOn = "on"
+	// Every device can take a move: the next change of a role on an Owner's or Admin's device turns moves on, and a
+	// plan's own save does.
+	TeamAddressMovesReady = "ready"
+	// Devices keep the address they hold: the ones listed update first, or, with none listed, an Owner's or Admin's
+	// device with a current answer from the server says who does.
+	TeamAddressMovesWaiting = "waiting"
+)
+
+// Whether addresses move with their devices' first roles, as it is answered.
+type TeamAddressMovesAnswer struct {
+	State string `json:"state"`
+	// While waiting, the devices that must update first, and whether more must.
+	Devices     []Id `json:"devices,omitempty"`
+	DevicesMore bool `json:"devices_more,omitempty"`
+}
+
+// The answer, nil for none.
+func (self *TeamAddressMoves) Answer() *TeamAddressMovesAnswer {
+	switch {
+	case self == nil:
+		return nil
+	case self.On:
+		return &TeamAddressMovesAnswer{State: TeamAddressMovesOn}
+	case self.Ready:
+		return &TeamAddressMovesAnswer{State: TeamAddressMovesReady}
+	}
+	return &TeamAddressMovesAnswer{State: TeamAddressMovesWaiting, Devices: self.LackingSidecarIds, DevicesMore: self.LackingMore}
 }
 
 // What a change does. NeedMembers alone asks for Members.
@@ -127,6 +162,10 @@ type TeamRolePlanAnswer struct {
 	Rules *AclSavePreviewAnswer `json:"rules,omitempty"`
 	// The team's own tests of its rules that would fail, which stop the save.
 	FailedTestCount int `json:"failed_test_count,omitempty"`
+	// Whether a device's address moves with its first role: "ready" where this change turns that on for the team, for
+	// good, a role taken away as much as one made or changed, which the person is told before they confirm. Nil where
+	// addresses do not move and the change takes the team's last role away.
+	AddressMoves *TeamAddressMovesAnswer `json:"address_moves,omitempty"`
 }
 
 // What a save answers: the entry that puts it in force.
@@ -189,7 +228,7 @@ func (self *TeamRoleView) Answer() *TeamRoleAnswer {
 	return answer
 }
 
-// Views as they are answered.
+// Views as they are answered, but for whether the addresses of their devices move, which TeamAddressMoves says.
 func TeamRolesAnswerOf(views []*TeamRoleView) *TeamRolesAnswer {
 	answer := &TeamRolesAnswer{Roles: []*TeamRoleAnswer{}}
 	for _, view := range views {
@@ -209,6 +248,6 @@ func TeamRolePlanAnswerOf(plan *TeamRolePlan, err error) (*TeamRolePlanAnswer, e
 	}
 	return &TeamRolePlanAnswer{
 		Digest: hex.EncodeToString(plan.Digest[:]), PreviewOnly: plan.Save.PreviewOnly, Previous: plan.Previous.Answer(), Role: plan.Role.Answer(),
-		Rules: plan.Save.Preview.Answer(), FailedTestCount: len(plan.Save.Tests.Failures),
+		Rules: plan.Save.Preview.Answer(), FailedTestCount: len(plan.Save.Tests.Failures), AddressMoves: plan.Moves.Answer(),
 	}, nil
 }

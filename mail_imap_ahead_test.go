@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the daemon's IMAP reads ahead, reads again and keeps.
+
 import (
 	"context"
 	"errors"
@@ -409,7 +411,7 @@ func TestMailImapFetchReadsSmallMessagesTogether(t *testing.T) {
 				t.Fatalf("%d messages, %v", len(messages), err)
 			}
 			for index, message := range messages {
-				want, _, err := moving.mailTestStore.Read(t.Context(), paths[index], 1<<20)
+				want, _, err := moving.mailTestStore.Read(t.Context(), paths[index], 1024*1024)
 				if err != nil || message.UID != imap.UID(index+1) || len(message.BodySection) != 1 || string(message.BodySection[0].Bytes) != string(want) {
 					t.Errorf("message %d is another's: %v", index+1, err)
 				}
@@ -505,7 +507,7 @@ func TestMailImapFetchReadsAhead(t *testing.T) {
 				t.Error("the messages came out of order")
 			}
 			for index, message := range messages {
-				want, _, err := moving.mailTestStore.Read(t.Context(), MailMessagePath(snapshot.Messages[index].Key.Month, snapshot.Messages[index].Key.Id), 1<<20)
+				want, _, err := moving.mailTestStore.Read(t.Context(), MailMessagePath(snapshot.Messages[index].Key.Month, snapshot.Messages[index].Key.Id), 1024*1024)
 				if err != nil || len(message.BodySection) != 1 || string(message.BodySection[0].Bytes) != string(want) {
 					t.Errorf("message %d is another's: %v", index+1, err)
 				}

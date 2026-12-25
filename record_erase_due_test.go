@@ -197,3 +197,121 @@ func TestRecordEraseLateCopyOfAnUnfinishedErasureListsAllOfIt(t *testing.T) {
 	}
 	index.Sweep()
 }
+
+// An erasure ended, then a late copy of its entry landed, and the device that erased that copy went away before its CUT.
+// The erasure is open again, and the device that began it takes it up once the other had its time, though it ended it once
+// itself; and it lists the late copy's document, which the set, still listing the erasure, lacks.
+func TestRecordEraseOpenedAgainByALateCopyIsTakenUp(t *testing.T) {
+	ctx := t.Context()
+	world, index, devices, taps := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone, depositor := world.device(true).open(), world.device(false).open()
+	ref := testRecordAppend(t, depositor, testRecordNote(nil, "a note"))
+	if err := depositor.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// the phone's copy waits in its writer
+	testEraseIngest(t, phone, world.vaultId, false)
+	testEraseIngest(t, laptop.record, world.vaultId, true)
+	result, err := laptop.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	})
+	if err != nil || result.Index == nil || !result.Index.Completed {
+		t.Fatalf("the erasure: %+v, %v", result, err)
+	}
+	if err := phone.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	index.FailNext("cut", errTestEraseIndexKilled)
+	if _, err := desktop.record.Eraser().EraseLateCopies(ctx, world.vaultId); !errors.Is(err, errTestEraseIndexKilled) || len(taps[1].erases) != 1 {
+		t.Fatalf("the late copy's erasure killed before its CUT: %v, %d ERASEs", err, len(taps[1].erases))
+	}
+	listed := len(index.ErasureDocs(result.ErasureId))
+	for _, hours := range []int{0, 25} {
+		index.Advance(time.Duration(hours)*time.Hour + time.Minute)
+		taken, err := laptop.record.Eraser().ResumeOthers(ctx, world.vaultId)
+		if err != nil || len(taken) != 1 || taken[0].ErasureId != result.ErasureId || taken[0].Index.Completed != (hours != 0) {
+			t.Fatalf("the laptop %d hours on: %+v, %v", hours, taken, err)
+		}
+	}
+	entry, ok := laptop.record.Reader().Entry(world.vaultId, ref.EntryId)
+	if !ok || len(entry.Copies) != 2 {
+		t.Fatal("the note does not stand in two streams")
+	}
+	documents := index.ErasureDocs(result.ErasureId)
+	for _, entryCopy := range entry.Copies {
+		if _, ok := documents[index.DocKey(sidecartest.FakeRecordStreamRefId(world.vaultId, entryCopy.StreamSidecarId), []byte(entryCopy.Path))]; !ok {
+			t.Fatalf("the erasure ended with a copy's document unlisted: %d listed before, %d after", listed, len(documents))
+		}
+	}
+	// ended for good: the next look takes nothing up
+	if taken, err := laptop.record.Eraser().ResumeOthers(ctx, world.vaultId); err != nil || len(taken) != 0 {
+		t.Fatalf("a look after its end: %+v, %v", taken, err)
+	}
+}
+
+// The person erases an entry by its id while its one copy is still on its way from the phone, so the erasure finds no key
+// and makes no ERASE. Its erasure entry names it, by which every reader counts it erased. The copy that lands then is
+// erased as any late one, under that erasure: it would open for good, and hold each redaction of the vault open.
+func TestRecordEraseTakesAnEntryThatWasStillOnItsWay(t *testing.T) {
+	ctx := t.Context()
+	world, index, devices, taps := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone := world.device(true)
+	phoneRecord := phone.open()
+	ref := testRecordAppend(t, phoneRecord, testRecordNote(nil, "a note"))
+	result, err := laptop.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	})
+	if err != nil || !slices.Equal(result.Missing, []sidecar.Id{ref.EntryId}) || len(taps[0].erases) != 0 {
+		t.Fatalf("the erasure of an entry nobody sent yet: %+v, %v, %d ERASEs", result, err, len(taps[0].erases))
+	}
+	if err := laptop.record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := phoneRecord.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if stored := testEraseStored(world, phone.sidecarId)[ref.EntryId]; stored == nil || stored.body == nil {
+		t.Fatal("the phone's entry did not land")
+	}
+	lates, err := desktop.record.Eraser().EraseLateCopies(ctx, world.vaultId)
+	if err != nil || len(lates) != 1 || lates[0].ErasureId != result.ErasureId || lates[0].Index == nil || !lates[0].Index.Completed {
+		t.Fatalf("the look for late copies: %+v, %v", lates, err)
+	}
+	if stored := testEraseStored(world, phone.sidecarId)[ref.EntryId]; stored == nil || stored.body != nil {
+		t.Fatal("the entry the person erased still opens")
+	}
+	index.Sweep()
+	if lates, err = laptop.record.Eraser().EraseLateCopies(ctx, world.vaultId); err != nil || len(lates) != 0 {
+		t.Fatalf("a look after that: %+v, %v", lates, err)
+	}
+}
+
+// A device erased an entry and went away before the index's part. The weekly BASE of another leaves the entry's file where
+// it is until that part is done: whoever does it lists the index's documents by the entry's copies, and with the file gone
+// would find none to list, for good.
+func TestRecordRetentionBaseLeavesAnErasureThatHasNotEnded(t *testing.T) {
+	ctx := t.Context()
+	world, index, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	ref := laptop.write(testRecordNote(nil, "a note"))[0]
+	index.FailNext("cut", errTestEraseIndexKilled)
+	if _, err := laptop.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); !errors.Is(err, errTestEraseIndexKilled) {
+		t.Fatalf("the erasure killed before its CUT: %v", err)
+	}
+	base := &testRetentionBase{}
+	desktop.record.Retention().SetBase(base.base)
+	if removed, err := desktop.record.Retention().Base(ctx, world.vaultId); err != nil || removed != 0 {
+		t.Fatalf("a BASE before the erasure's end removed %d files: %v", removed, err)
+	}
+	index.Advance(25*time.Hour + time.Minute)
+	if taken, err := desktop.record.Eraser().ResumeOthers(ctx, world.vaultId); err != nil || len(taken) != 1 || !taken[0].Index.Completed {
+		t.Fatalf("the desktop a day on: %+v, %v", taken, err)
+	}
+	if removed, err := desktop.record.Retention().Base(ctx, world.vaultId); err != nil || removed != 1 {
+		t.Fatalf("a BASE after the erasure's end removed %d files: %v", removed, err)
+	}
+}

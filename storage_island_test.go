@@ -334,7 +334,7 @@ func TestIslandRecoveryBindOfferIsCommunityOnly(t *testing.T) {
 }
 
 // A device that starts again with its anchor kept reaches its log before its own store has opened: the follower waits
-// for the store and starts its client once it is served, where it had refused the log for its life.
+// for the store and starts its client once it is served, rather than refuse the log for its life.
 func TestConfigFollowerWaitsForItsOwnStoreToOpen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		instance, _, _ := enrolledInstance(t)

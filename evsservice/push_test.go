@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -240,9 +242,14 @@ func (self *pushFixture) head() *EvsStoredHead {
 // Waits for every started step 8 to finish.
 func (self *pushFixture) awaitStepEights() {
 	self.t.Helper()
+	self.awaitStepEightsOf(self.engine)
+}
+
+func (self *pushFixture) awaitStepEightsOf(engine *EvsEngine) {
+	self.t.Helper()
 	deadline := time.After(sidecartest.Scaled(10 * time.Second))
 	for {
-		started, finished, changed := self.engine.StepEights()
+		started, finished, changed := engine.StepEights()
 		if started == finished {
 			return
 		}
@@ -596,19 +603,26 @@ func TestPushBehindTheHeadReadsOnlyWhatLiesPastItsBase(t *testing.T) {
 	fixture.create(forged, "forged")
 	forged.BaseChain[0] ^= 1
 	// each on an evs with nothing cached, both signed on version 40
-	reads := func(plan *sidecar.EvsPushPlan) (*httptest.ResponseRecorder, int) {
+	reads := func(plan *sidecar.EvsPushPlan) (*httptest.ResponseRecorder, []string) {
 		engine := fixture.otherEngine()
 		body := fixture.body(plan)
-		before := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet)
+		requests := fixture.host.Blobs.WatchRequests("meta-1")
 		recorder := fixture.postOn(engine, token, body)
-		return recorder, fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet) - before
+		gets := slices.DeleteFunc(requests(), func(request string) bool {
+			return !strings.HasPrefix(request, sidecartest.FaultOpGet+" ")
+		})
+		// The next evs takes the head this one's step 8 caches for all of them. Without it that one starts on the head
+		// before, meets the 412 and reads the head and its record beside what it had read.
+		fixture.awaitStepEightsOf(engine)
+		return recorder, gets
 	}
 	recorder, straight := reads(onHead)
 	fixture.requireCommitted(recorder, 41)
 	recorder, merged := reads(behind)
 	fixture.requireCommitted(recorder, 42)
-	if straight+1 < merged {
-		t.Errorf("a push behind the head took %d reads, one on it %d", merged, straight)
+	if len(straight)+1 < len(merged) {
+		t.Errorf("a push behind the head took %d reads, one on it %d:\n%s\non it:\n%s", len(merged), len(straight),
+			strings.Join(merged, "\n"), strings.Join(straight, "\n"))
 	}
 	recorder, _ = reads(forged)
 	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)

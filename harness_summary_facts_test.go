@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a mechanical summary lists of a run (harness_summary_facts.go).
+
 import (
 	"encoding/json"
 	"fmt"

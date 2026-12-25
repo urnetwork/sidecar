@@ -71,6 +71,8 @@ func (self *testSearchRemoteAsker) waits(label string) bool {
 	return wants
 }
 
+// A file opened after a search is held to what the indexer said of it: only a text of that very version that disproves
+// the hit raises the alarm, and once.
 func TestAReadChecksWhatAnIndexerSaidOfTheFile(t *testing.T) {
 	team := newTestConfigSearchTeam(t)
 	fixture, _ := newTestSearchRemoteOpener(t, team)
@@ -158,6 +160,8 @@ func TestAReadNamesEachIndexerThatLied(t *testing.T) {
 	}
 }
 
+// What an ended search still has to check is bounded, holds no text of its hits, and goes with a lock and with its
+// repo's cache.
 func TestAnEndedSearchKeepsItsClaimsWithinBounds(t *testing.T) {
 	team := newTestConfigSearchTeam(t)
 	fixture, kept := newTestSearchRemoteOpener(t, team)
@@ -210,6 +214,7 @@ func TestAnEndedSearchKeepsItsClaimsWithinBounds(t *testing.T) {
 	}
 }
 
+// A file's content reaches its reader whole, and the copy kept for the check ends at its bound.
 func TestAnOpenedFileIsCopiedUpToItsBound(t *testing.T) {
 	for _, test := range []struct {
 		writes []string

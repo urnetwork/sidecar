@@ -390,7 +390,7 @@ func TestHarnessHostsPlacedStepMeasured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sample.At, sample.Available = clock.Now(), sample.Available-2<<30
+	sample.At, sample.Available = clock.Now(), sample.Available-2*1024*1024*1024
 	if _, err := pool.refresh(t.Context(), source, false); err != nil {
 		t.Fatal(err)
 	}
