@@ -59,6 +59,10 @@ import (
 // What a support surface answers with the release's switch off, or the client gone.
 var ErrSupportUnavailable = errors.New("support is not available in this release: reach support through the app's form")
 
+// The scan that keeps secrets and what the person hides out of a message cannot run, on a redaction list that does not
+// read, say: nothing was sent, and no confirmation stands in for it.
+var ErrSupportUnchecked = errors.New("support: the secret scan cannot run")
+
 // Where a message comes from, which decides its gate (§28.8).
 type SupportSurface string
 
@@ -575,7 +579,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	matcher, err := self.host.SecretMatcher()
 	if err != nil {
 		// a message no scan can read is never sent unchecked
-		return nil, fmt.Errorf("support: the secret scan cannot run: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
 	}
 	scanner := &supportScanner{matchers: []*SecretMatcher{matcher}, shared: self.host.ScanSharedWrite, settings: self.settings}
 	if sources.Secrets != nil {
@@ -601,7 +605,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		if errors.As(err, &refusal) {
 			return nil, self.refuse(args, refusal)
 		}
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
 	}
 	if found != nil {
 		if !person {

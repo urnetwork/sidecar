@@ -69,6 +69,12 @@ func TestSupportScanReadsThePersonsList(t *testing.T) {
 	if _, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-2"))); !errors.Is(err, ErrSidecarStoreLocked) {
 		t.Fatalf("a message no list read: %v", err)
 	}
+	// nor does the person's own word let one by that a list would have to be asked about
+	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
+	if _, err := world.send(&SupportSendArgs{Surface: SupportSurfacePerson, Text: text, SecretConfirmed: true}); !errors.Is(err, ErrRedactionListUnavailable) ||
+		!errors.Is(err, ErrSupportUnchecked) {
+		t.Fatalf("the person's confirmed message with a list that does not read: %v", err)
+	}
 	world.host.scanShared = nil
 	if result, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-3"))); err != nil || result.Outcome != SupportOutcomeQueued {
 		t.Fatalf("a plain message: %v", err)

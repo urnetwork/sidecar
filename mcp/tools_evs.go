@@ -231,6 +231,7 @@ var (
 	errMcpEvsDropScope   = NewMcpError(McpCodeRefused, "evs takes a drop's dry run only from the repo's admins", false)
 	errMcpEvsDropBudget  = NewMcpError(McpCodeRefused, "the repo's dry runs for today are spent: a person may preview it with ur history drop later", false)
 	errMcpEvsSecret      = NewMcpError(McpCodeRefused, "the content holds what reads as a secret, which a shared repo never takes: write it to your vault, or leave it out", false)
+	errMcpEvsUnchecked   = NewMcpError(McpCodeFailedPrecondition, "your person's redaction list cannot be read now, so nothing is written to a shared repo: tell them, and write it to your vault meanwhile", false)
 	errMcpEvsTooLarge    = NewMcpError(McpCodeFailed, "the file is past what a read through MCP holds: read it with ur evs in your own terminal", false)
 	errMcpEvsOutward     = NewMcpError(McpCodeRefused, "this write is outward and could not go through the gate: a person may approve it with ur approve", false)
 	errMcpEvsUncertain   = NewMcpError(McpCodeFailed, "the write's outcome is not known yet: send the same call again", true)
@@ -1018,7 +1019,7 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 		for _, text := range [][]byte{content, []byte(message)} {
 			matches, err := network.ScanSharedWrite(text)
 			if err != nil {
-				return nil, errMcpFailed
+				return nil, errMcpEvsUnchecked
 			}
 			if 0 < len(matches) {
 				return nil, errMcpEvsSecret
