@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"context"
 	"go/ast"
 	"go/build"
 	"go/parser"
@@ -246,6 +247,9 @@ func failedTestOutput(output []byte) string {
 	return strings.Join(append(kept, lines[max(begun, len(lines)-40):]...), "\n")
 }
 
+// How long before go test's own limit a program in the harness is ended.
+const harnessEndTimeout = 10 * time.Second
+
 // Runs a js/wasm binary in harness, which is workerHarness or a test's variant of it, in a node started with nodeArgs.
 func runInHarness(t *testing.T, harness string, wasmPath string, nodeArgs []string, extraEnv []string, args ...string) ([]byte, error) {
 	t.Helper()
@@ -263,7 +267,14 @@ func runInHarness(t *testing.T, harness string, wasmPath string, nodeArgs []stri
 		t.Fatal(err)
 	}
 	wasmExecPath := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js")
-	command := exec.Command(node, slices.Concat(nodeArgs, []string{harnessPath, wasmPath, wasmExecPath}, args)...)
+	ctx := t.Context()
+	if deadline, ok := t.Deadline(); ok {
+		// a program still at work is ended here, with what it printed: go test's own limit would leave its node running
+		deadlineCtx, cancel := context.WithDeadline(ctx, deadline.Add(-harnessEndTimeout))
+		defer cancel()
+		ctx = deadlineCtx
+	}
+	command := exec.CommandContext(ctx, node, slices.Concat(nodeArgs, []string{harnessPath, wasmPath, wasmExecPath}, args)...)
 	command.Env = append(os.Environ(), extraEnv...)
 	return command.CombinedOutput()
 }
