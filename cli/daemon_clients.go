@@ -982,6 +982,7 @@ var (
 	_ sidecar.GkmGroupDrafter     = (*urNetworkGkm)(nil)
 	_ sidecar.GkmConfigJoiner     = (*urNetworkGkm)(nil)
 	_ sidecar.GkmGenerationReader = (*urNetworkGkm)(nil)
+	_ sidecar.GkmMovedKeys        = (*urNetworkGkm)(nil)
 )
 
 // This host forms and follows groups through their signed generation and KeyDelivery wraps.
@@ -1166,6 +1167,43 @@ func (self *urNetworkGkm) ReadGenerations(ctx context.Context, repoId sidecar.Id
 		return &sidecar.BridgeGenerationRead{Err: err}
 	}
 	return group.ReadGenerations(ctx, repoId)
+}
+
+// The group client's, ErrGkmUnavailable before it is built, as the three below: this device takes the group a merge gave the
+// repo (sidecar.GkmMovedKeys).
+func (self *urNetworkGkm) AdoptReform(ctx context.Context, repoId sidecar.Id) (bool, error) {
+	group, err := self.group()
+	if err != nil {
+		return false, err
+	}
+	return group.AdoptReform(ctx, repoId)
+}
+
+// Who vouches for the keys a merge carried into the repo, and whether this device has to.
+func (self *urNetworkGkm) MovedFormOwed(ctx context.Context, state sidecar.GkmAuthView, repoId sidecar.Id) (voucherId sidecar.Id, owed bool, err error) {
+	group, err := self.group()
+	if err != nil {
+		return sidecar.Id{}, false, err
+	}
+	return group.MovedFormOwed(ctx, state, repoId)
+}
+
+// Vouches for them.
+func (self *urNetworkGkm) VouchMovedForm(ctx context.Context, repoId sidecar.Id) error {
+	group, err := self.group()
+	if err != nil {
+		return err
+	}
+	return group.VouchMovedForm(ctx, repoId)
+}
+
+// Hands the repo's key on to the devices that read it and lack it, and says whether another device holds it then.
+func (self *urNetworkGkm) HandOnRepoKey(ctx context.Context, repoId sidecar.Id) (bool, error) {
+	group, err := self.group()
+	if err != nil {
+		return false, err
+	}
+	return group.HandOnRepoKey(ctx, repoId)
 }
 
 func (self *urNetworkGkm) ForgetRepo(ctx context.Context, repoId sidecar.Id) error {

@@ -458,6 +458,36 @@ func TestDaemonReadsBaseOneAtTheStartsState(t *testing.T) {
 	}
 }
 
+// What the root package asks of a key client beside GkmClient reaches this host's group client, whose answer before it is
+// built is that it is unavailable: a client that lacked one of them passed for one with nothing to do, so no computer took
+// the group of a repo it had moved, vouched for the keys that a lost phone had moved in, or handed an inbox's key on.
+func TestDaemonKeyClientPassesOnWhatAMergeAndAnInboxAsk(t *testing.T) {
+	ctx, repoId := t.Context(), sidecar.NewId()
+	var keys sidecar.GkmClient = &urNetworkGkm{clients: &urNetworkClients{closed: true}}
+	moved, ok := keys.(sidecar.GkmMovedKeys)
+	if !ok {
+		t.Fatal("the daemon's key client does nothing about a merge's keys")
+	}
+	if _, err := moved.AdoptReform(ctx, repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a moved group with no group client: %v", err)
+	}
+	if _, owed, err := moved.MovedFormOwed(ctx, nil, repoId); owed || !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("who vouches with no group client: %t, %v", owed, err)
+	}
+	if err := moved.VouchMovedForm(ctx, repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a vouch with no group client: %v", err)
+	}
+	inbox, ok := keys.(interface {
+		HandOnRepoKey(ctx context.Context, repoId sidecar.Id) (bool, error)
+	})
+	if !ok {
+		t.Fatal("the daemon's key client hands no inbox's key on")
+	}
+	if handed, err := inbox.HandOnRepoKey(ctx, repoId); handed || !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a key handed on with no group client: %t, %v", handed, err)
+	}
+}
+
 // Member devices, ephemeral devices and tagged agents all use the stock KeyDelivery client.
 func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 	world := newTestUrFollowWorld(t, 3)
