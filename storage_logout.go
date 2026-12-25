@@ -60,7 +60,7 @@ func init() {
 		if storage := sidecar.storageComponent(); storage != nil && storage.fs != nil {
 			return storage.storeIsAt(networkId, placeId)
 		}
-		return sidecar.instance.storeIsAt(networkId, placeId), nil
+		return sidecar.instance.storeIsAt(networkId, placeId)
 	}
 	sidecarStorageAt = func(ctx context.Context, sidecar *Sidecar, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
 		storage := sidecar.storageComponent()

@@ -951,6 +951,50 @@ func TestAnAdmissionOnAHostedPlanLeavesAStorageThatWasNeverMoved(t *testing.T) {
 	}
 }
 
+// A storage whose directory can't be read isn't one that is not there: an admission takes nothing then. Once it reads, the
+// next wake tells it apart.
+func TestAnAdmissionTakesNothingWhileTheStorageHereDoesNotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	world := newStartedOverTestWorld(t, true)
+	newSidecarId := world.sidecar.Identity().SidecarId
+	directory := filepath.Join(world.backend.directory, storeTreeName, storePlaceName(world.api.networkId, Id{}))
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "object"), []byte("before the purchase"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.updateStorageStateRecord(func(state *StorageStateRecord) {
+		state.LastMode = string(StorageModeHosted)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(directory, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(directory, 0o700) })
+	if there, err := world.instance.storeIsAt(world.api.networkId, Id{}); there || !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("a directory that doesn't read is there: %t, %v", there, err)
+	}
+	authority := world.install(t)
+	authority.admit(newSidecarId, 0)
+	world.sidecar.dropAdmittedStartOver(world.api.networkId)
+	world.requireRetained(t)
+	if record, _ := world.sidecar.networkRecordOf(world.api.networkId); record.StorePlaceId != (Id{}) || !world.instance.keepsForAdmission(world.api.networkId) {
+		t.Fatalf("a place was chosen without reading: %+v", record)
+	}
+	if err := os.Chmod(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.dropAdmittedStartOver(world.api.networkId)
+	world.requireRetained(t)
+	if record, _ := world.sidecar.networkRecordOf(world.api.networkId); record.StorePlaceId != newSidecarId || world.instance.keepsForAdmission(world.api.networkId) {
+		t.Fatalf("the storage reads again and wasn't told apart: %+v", record)
+	}
+}
+
 // The process stops after each of the act's steps, and the next one finds the new device or the old one, whole. Where the
 // act was not done, the person takes the start over back again.
 func TestTakingAStartOverBackStoppedAtAnyStep(t *testing.T) {

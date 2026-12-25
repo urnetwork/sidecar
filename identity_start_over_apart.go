@@ -24,13 +24,16 @@ func (self *Sidecar) storeIsAt(networkId Id, placeId Id) (bool, error) {
 	if sidecarStoreIsAt != nil {
 		return sidecarStoreIsAt(self, networkId, placeId)
 	}
-	return self.instance.storeIsAt(networkId, placeId), nil
+	return self.instance.storeIsAt(networkId, placeId)
 }
 
 // The same under the instance's own directory.
-func (self *SidecarInstance) storeIsAt(networkId Id, placeId Id) bool {
+func (self *SidecarInstance) storeIsAt(networkId Id, placeId Id) (bool, error) {
 	backend, ok := self.backend.(sidecarEraseBackend)
-	return ok && 0 < backend.networkStoreByteCountAt(networkId, placeId)
+	if !ok {
+		return false, nil
+	}
+	return backend.hasNetworkStoreAt(networkId, placeId)
 }
 
 // Settles whose the storage at the place of the device in place is, where that device would else take the old one's with its
