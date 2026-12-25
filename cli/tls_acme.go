@@ -318,8 +318,9 @@ func init() {
 			"  ur tls account status [<domain>] [--network=<name>]",
 			"  ur tls account create <domain> [--agree-tos] [--network=<name>]",
 			"  ur tls account roll <domain> [--network=<name>]",
+			"  ur tls key rotate [--suspected] [--network=<name>]",
 		}, "\n"),
-		summary: "a Team custom domain's ACME account: show it, make it, change its key",
+		summary: "a Team custom domain's ACME account, and a new TLS key for this device",
 		run:     runUrTls,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urTlsAccountMethods)
@@ -572,10 +573,13 @@ var errUrTlsTermsNotAgreed = errors.New("the CA's terms are not agreed: pass --a
 var errUrTlsNoAccount = errors.New("the domain has no account")
 
 func runUrTls(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
+	if urOptionBool(options, "key") && urOptionBool(options, "rotate") {
+		return runUrTlsKeyRotate(ctx, cli, network, urOptionBool(options, "--suspected"))
+	}
 	if !urOptionBool(options, "account") {
 		return errUrTlsUsage
 	}
-	network := urOptionString(options, "--network")
 	domain := strings.ToLower(strings.TrimSuffix(urOptionString(options, "<domain>"), "."))
 	switch {
 	case urOptionBool(options, "status"):
