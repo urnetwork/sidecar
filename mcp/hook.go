@@ -119,6 +119,8 @@ type HookEvent struct {
 	// The MCP server the tool is of, empty for the harness's own tool.
 	ToolServer string
 	ToolUseId  string
+	// A PostToolUse whose call failed or was interrupted: the harness gave the model an error in place of a result.
+	Failed bool
 	// SHA-256 of the RFC 8785 form of the tool's arguments, which the hook and the MCP call alike compute (MCP.md's
 	// reading 2). Nil with no arguments, or arguments that do not canonicalize.
 	ToolInputSha256 []byte

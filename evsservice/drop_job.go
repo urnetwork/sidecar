@@ -1534,11 +1534,10 @@ func (self *dropJobRun) round(table *DropTableState) (*DropTableState, error) {
 		}
 	}
 	if 0 < len(verified.LateMarks) {
-		// marked before their bounds are read, so a run stopped there still keeps them
+		// told before anything that may stop the run: the round that comes after a stop marks them as any version's
+		// ids, so this is the only word of them. They stay either way, since no DELETE goes before snap-r
+		self.countLateMarks(verified.LateMarks, horizon)
 		if err := self.writeLateMarks(verified.LateMarks); err != nil {
-			return nil, err
-		}
-		if err := self.countLateMarks(verified.LateMarks, horizon); err != nil {
 			return nil, err
 		}
 	}
@@ -1567,9 +1566,13 @@ func (self *dropJobRun) round(table *DropTableState) (*DropTableState, error) {
 
 // Counts verify's late marks by their bound, one HEAD each, and says the ones that page. A candidate no object holds
 // any more is past every bound: a version names what an earlier round deleted.
-func (self *dropJobRun) countLateMarks(lateMarks []DropScanId, horizon time.Time) error {
+func (self *dropJobRun) countLateMarks(lateMarks []DropScanId, horizon time.Time) {
 	counts := map[string]int{}
-	for _, id := range lateMarks {
+	for i, id := range lateMarks {
+		if self.ctx.Err() != nil {
+			counts[dropLateMarkUnread] += len(lateMarks) - i
+			break
+		}
 		cluster, key := dropObjectOf(self.cluster, self.segmentCluster, self.repoId, id)
 		info, err := cluster.Head(self.ctx, key)
 		switch {
@@ -1577,8 +1580,6 @@ func (self *dropJobRun) countLateMarks(lateMarks []DropScanId, horizon time.Time
 			counts[dropLateMarkOpen] += 1
 		case err == nil, errors.Is(err, sidecar.ErrBlobNotFound):
 			counts[dropLateMarkPassed] += 1
-		case self.ctx.Err() != nil:
-			return self.ctx.Err()
 		default:
 			counts[dropLateMarkUnread] += 1
 		}
@@ -1592,7 +1593,6 @@ func (self *dropJobRun) countLateMarks(lateMarks []DropScanId, horizon time.Time
 		self.job.log.Errorf("[evs] page drop_late_mark: repo %s job %s: versions after mark's snapshot name %d candidates whose bound the horizon had passed and %d whose object did not read; they stay",
 			sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.jobId), passed, unread)
 	}
-	return nil
 }
 
 // Writes verify's late marks as the next mark file, repeating the newest file's cursor.

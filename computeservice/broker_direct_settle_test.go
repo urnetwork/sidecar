@@ -66,7 +66,9 @@ func (self *testSettleWorld) jobOver(providers ComputeDirectSettleProviders) *Co
 		Ledger:       self.ledger,
 		catalogStore: self.catalog,
 		Gamma: func(ctx context.Context, provider ComputeProviderId) (int64, error) {
-			return testSettleGammaNanoUsd, nil
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return testSettleGammaNanoUsd, self.gammaError
 		},
 		Suspend:  self.suspend,
 		Settings: self.settings.Broker,
@@ -486,6 +488,48 @@ func TestPendingSettledByNonceAfterHashGone(t *testing.T) {
 	}
 	if pending, _ := world.where(request.GetNonce()); pending {
 		t.Error("a settled call stayed pending")
+	}
+}
+
+// A finished call that cannot be priced yet outlives the in-flight index's hour: while no gamma value reads, it stands
+// uncharged with its hold, and the first run that reads one charges it once.
+func TestFinishedCallPricedPastTheInFlightHour(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	request, authorized := world.admit(testComputeId("request-1"), `{}`, 1)
+	// 2 gamma at $1.05: $2.10, times 1.20
+	world.adapter.answer(request.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: "unlisted-model", InputTokens: 5, OutputTokens: 5, ChargeNanoGamma: 2_000_000_000})
+	world.stateLock.Lock()
+	world.gammaError = errors.New("no price read")
+	world.stateLock.Unlock()
+	broker := world.settings.Broker
+	for _, wait := range []time.Duration{broker.DirectProviderWindow, broker.DirectHashTtl, broker.DirectCallTtl} {
+		world.fixture.clock.Advance(wait)
+		world.run()
+		if settled, _ := world.settled(authorized.GetOpKey()); settled != nil {
+			t.Fatalf("settled with no gamma value: %+v", settled)
+		}
+		if !world.open(authorized.GetOpKey()) || world.released(authorized.GetOpKey()) {
+			t.Fatalf("a finished call's hold went after another %s", wait)
+		}
+	}
+	if pending, _ := world.where(request.GetNonce()); !pending {
+		t.Fatal("a finished call that has no price yet was lost with the in-flight index's hour")
+	}
+	world.stateLock.Lock()
+	world.gammaError = nil
+	world.stateLock.Unlock()
+	world.run()
+	settled, answer := world.settled(authorized.GetOpKey())
+	if settled == nil || settled.ChargeNanoUsd != 2_520_000_000 || answer.AmountNanoUsd != 2_520_000_000 {
+		t.Fatalf("settled %+v %+v", settled, answer)
+	}
+	if pending, inFlight := world.where(request.GetNonce()); pending || inFlight {
+		t.Errorf("a settled call stayed pending %t, in flight %t", pending, inFlight)
+	}
+	balance := world.balance()
+	world.run()
+	if again := world.balance(); again != balance {
+		t.Errorf("another run moved the balance from %d to %d", balance, again)
 	}
 }
 
