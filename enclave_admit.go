@@ -128,8 +128,8 @@ type enclaveAdmitPlace struct {
 	enclaveId Id
 }
 
-// The place for B: B parsed and of this device's network, whichever of the sponsor's devices made it, since another
-// resumes steps 2-9 (§11.7's Resuming); the enclaves feature on, else ErrEnclaveFeatureOff naming the Owners and
+// The place for B: B parsed and of this device's network, whichever of the sponsor's devices made it, since the launch
+// that made it checks which (launchPlace, D-ENC-10); the enclaves feature on, else ErrEnclaveFeatureOff naming the Owners and
 // Admins; and this device a config_signer of its member, which for the indexer must be an Owner or Admin. Each refusal
 // before anything is signed or minted.
 func (self *EnclaveAdmitter) place(bootstrapBytes []byte) (*enclaveAdmitPlace, error) {
