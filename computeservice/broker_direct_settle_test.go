@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,6 +311,66 @@ func TestAuthorizeRetryOfASettledCallIsRefused(t *testing.T) {
 		}
 		// another request of the network is signed as ever
 		world.answer(world.authorize(world.request(testComputeId("request-2"), `{}`)))
+	}
+}
+
+// A Redis that lets something else happen once, between a retry's read of its request's pointer and that of the call.
+type testSettleBetweenReads struct {
+	sidecar.Redis
+	once    sync.Once
+	between func()
+}
+
+func (self *testSettleBetweenReads) HashGet(ctx context.Context, key string, field string) ([]byte, bool, error) {
+	self.once.Do(self.between)
+	return self.Redis.HashGet(ctx, key, field)
+}
+
+// What forgets the earlier call between a retry's two reads is judged as if it had come before the first: a settlement
+// refuses the retry as served, another retry that was signed meanwhile holds it for its own window, and a release lets it
+// be signed.
+func TestAuthorizeRetryJudgesWhatForgotTheCallMeanwhile(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		usage   *ComputeUsage
+		between func(world *testSettleWorld, requestId sidecar.Id)
+		code    ComputeRefusalCode
+		reason  string
+	}{
+		{name: "settled", usage: &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 2000, OutputTokens: 1000},
+			between: func(world *testSettleWorld, requestId sidecar.Id) { world.run() },
+			code:    ComputeRefusalInvalid, reason: ComputeDirectInvalidServed},
+		{name: "signed again", usage: &ComputeUsage{State: ComputeUsageUnknown},
+			between: func(world *testSettleWorld, requestId sidecar.Id) {
+				world.answer(world.authorize(world.request(requestId, `{}`)))
+			},
+			code: ComputeRefusalHeld, reason: ComputeDirectHeldWindow},
+		{name: "released", usage: &ComputeUsage{State: ComputeUsageUnknown},
+			between: func(world *testSettleWorld, requestId sidecar.Id) { world.run() }},
+	} {
+		world := newTestSettleWorld(t, nil)
+		requestId := testComputeId("request-1")
+		first, _ := world.admit(requestId, `{}`, 1)
+		world.adapter.answer(first.GetNonce(), c.usage)
+		world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow + world.settings.Broker.DirectUnknownGrace)
+		redis := &testSettleBetweenReads{Redis: world.fixture.redis, between: func() { c.between(world, requestId) }}
+		flights := &computeDirectFlights{
+			redis:    func(keys ...string) (sidecar.Redis, error) { return redis, nil },
+			hotkey:   world.signer.publicKey(),
+			settings: world.settings.Broker,
+		}
+		now := world.fixture.clock.Now()
+		call := &computeDirectCall{requestId: requestId, nonce: now.Add(time.Millisecond).UnixNano()}
+		refusal := world.fixture.engine.direct.retire(&ComputeRequest{Ctx: t.Context()}, flights, world.adapter, world.fixture.networkId, call, now)
+		if _, inFlight := world.where(first.GetNonce()); inFlight {
+			t.Fatalf("%s: the earlier call still stands, so nothing came between", c.name)
+		}
+		switch {
+		case c.code == "" && refusal != nil:
+			t.Errorf("%s: the retry is refused: %+v", c.name, refusal)
+		case c.code != "" && (refusal == nil || refusal.Code != c.code || refusal.Reason != c.reason):
+			t.Errorf("%s: the retry's refusal is %+v, want %s %s", c.name, refusal, c.code, c.reason)
+		}
 	}
 }
 

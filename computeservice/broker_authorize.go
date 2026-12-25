@@ -680,6 +680,15 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	if !found {
+		// a settlement or another retry of the request may have come between the two reads: what the pointer says now
+		// is judged in its place
+		named, stands, err := flights.requestNonce(request.Ctx, networkId, call.requestId)
+		if err != nil {
+			return NewComputeRefusal(ComputeRefusalUnavailable)
+		}
+		if stands && named != earlierNonce {
+			return self.retire(request, flights, adapter, networkId, call, now)
+		}
 		// gone past its life: compute_op_recover and compute_direct_settle hold its row
 		return nil
 	}
