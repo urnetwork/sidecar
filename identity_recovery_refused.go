@@ -107,10 +107,12 @@ type sidecarVetoRecord struct {
 	genesisChain [sha256.Size]byte
 }
 
+// The secret's name, by the log's genesis.
 func (self *sidecarVetoRecord) name() string {
 	return sidecarOwnVetoesPrefix + hex.EncodeToString(self.genesisChain[:])
 }
 
+// The vetoes kept, nil for none.
 func (self *sidecarVetoRecord) ReadOwnVetoes() ([]byte, error) {
 	secrets := self.sidecar.currentCoreSecrets()
 	if secrets == nil {
@@ -123,6 +125,7 @@ func (self *sidecarVetoRecord) ReadOwnVetoes() ([]byte, error) {
 	return encoded, err
 }
 
+// Keeps encoded in place of what was kept, nil to keep none.
 func (self *sidecarVetoRecord) WriteOwnVetoes(encoded []byte) error {
 	secrets := self.sidecar.currentCoreSecrets()
 	if secrets == nil {
