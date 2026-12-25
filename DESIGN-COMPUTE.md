@@ -18356,14 +18356,17 @@ A run fixes what its checks find. It never makes a check easier to pass. Before 
 suppresses  adds a suppression or widens one: `//nolint`, `//lint:ignore`, `# noqa`, `# type: ignore`,
             `# pyright: ignore`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `#[allow(…)]`,
             `#[expect(…)]`, `swiftlint:disable`, `@Suppress`, `@SuppressWarnings`, `// Stryker disable`,
-            `ast-grep-ignore`, or a tool's own form the template names
+            `ast-grep-ignore`, or a tool's own form the template names; and the forms that take a whole file, a
+            format or a condition out of a check: `# ruff: noqa`, `# mypy:` and `# pyright:` settings but
+            `strict`, `@ts-nocheck`, `@file:Suppress`, `# fmt: off`, `prettier-ignore`, `swiftformat:disable`,
+            `#[rustfmt::skip]`, `#[mutants::skip]` and an `allow` inside `#[cfg_attr(…)]`
 configures  changes a check's config, its rules or their tests, a CI workflow, CODEOWNERS, the template's
             own files, or a lockfile beyond what the fix needs
 lowers      lowers a threshold, cuts a time or example budget, or grows a baseline, a known-violations
             list, an ignore list or the quarantine
 untests     deletes, skips, focuses or ignores a test, marks it expected to fail, or drops a test id the base
             suite has: `t.Skip`, `@pytest.mark.skip`, `xfail`, `.only`, `it.skip`, `#[ignore]`, `@Disabled`,
-            `XCTSkip`
+            `XCTSkip`; or `it.fails`, `test.failing`, `@unittest.expectedFailure`, `XCTExpectFailure`
 retries     adds a retry to a test or a job
 ```
 
@@ -20975,8 +20978,12 @@ fetch     as the person: the archive this computer needs, ur-<version>-linux-<ar
 preview   one preview (DESIGN-UI.md CN21): the version from and to, how this ur came, "signed by both
           release keys", what changes, each sudo step, which daemons restart and when, and the release
           notes' link; then one question on /dev/tty, "Update ur 0.4.2 to 0.4.3? [y/N]", No by default
-copy      sudo: the archive into /usr/local/lib/ur/.incoming/; ur reads that copy, which only root can
-          change, and checks its SHA-256 again, so nothing of the person's can swap it after the first check
+asked     the steps stand on the release in use when ur looked: where another update or a rollback ended, or
+          another update began, while the person was asked, ur does nothing, says so, and asks for a new run
+copy      sudo: the archive into /usr/local/lib/ur/.incoming/, by `cp -P`, so a link put in the download's place
+          is copied as a link and root never reads what it names; ur sees that the copy is a plain file, and only
+          then opens it to readers (`chmod 0644`); it reads that copy, which only root can change, and checks its
+          SHA-256 again, so nothing of the person's can swap it after the first check
 unpack    sudo: the archive into a new folder, /usr/local/lib/ur/<version>/
 switch    sudo: a new link beside the old, then one rename over /usr/local/bin/ur, so every program that
           starts ur gets the old release or the new, never neither
@@ -20994,12 +21001,14 @@ between   until that restart a harness's next hook is already the new ur's: the 
           The daemon of an enclave's container takes its own image's hooks alone (45.5)
 clean     sudo: the release before the previous one, and .incoming's archive
 cut off   a step that fails before the switch changes nothing in use, and its folder is removed; an update
-          cut off between steps is cleaned up first by the next `ur update`, which names it in the preview
+          cut off between steps is cleaned up first by the next `ur update`, which names it in the preview. A
+          Ctrl-C is a failed step: before the switch the folder and the copy go, and during the self-test the
+          link goes back too
 back      `ur update --rollback` renames the link back to the kept previous release, after one question; the
           floor stays, so the next `ur update` offers the newer release again
 ```
 
-Each `sudo` step is a plain system command, `install`, `tar`, `ln` or `mv`, shown in the preview as it will run, so the person sees what root does. `ur` itself never runs as root (R-UPD-8).
+Each `sudo` step is a plain system command, `install`, `cp`, `chmod`, `tar`, `ln`, `mv` or `rm`, shown in the preview as it will run, so the person sees what root does. `ur` itself never runs as root (R-UPD-8).
 
 So `hook.event` is the one call that two releases share. A release changes a hook's hello and that call's parameters only in ways the release before it reads: a daemon refuses a hello with a field it doesn't know, and an event that also asks for the session's task where its parameters have one, and the event is lost with either.
 
@@ -21007,7 +21016,7 @@ So `hook.event` is the one call that two releases share. A release changes a hoo
 
 ```text
 debian    dpkg -S names URnetwork's `ur` as /usr/bin/ur's owner: ur_<version>_<arch>.deb is fetched, capped
-          at its listed size and checked as the person, copied with sudo into /var/cache/ur/, root's, checked there again, then
+          at its listed size and checked as the person, copied with sudo into /var/cache/ur/, root's, as 45.8 copies, checked there again, then
           `sudo apt-get install /var/cache/ur/ur_<version>_<arch>.deb`, or `sudo dpkg -i` with no apt-get
 fedora    rpm -qf names it: ur-<version>.<rpmarch>.rpm the same way, then `sudo dnf install …`, or
           `sudo rpm -U …` with no dnf
@@ -21026,7 +21035,9 @@ The preview and its one question are the same as for a script install, the packa
 ```text
 daily     each person's daemon checks once a day at a random minute, drawn again each day; with several
           instances, the daemon that takes the lock in $XDG_STATE_HOME/ur/ checks and the others read its
-          result; a daemon that starts more than two days after the last check checks within the hour
+          result; a daemon that starts more than two days after the last check checks within the hour, and so
+          does one that finds a last check still to come and a next one more than two days off, both kept while
+          the computer's clock ran ahead
 retry     a check that fails is tried again after 1 hour and 3 hours, then the next day
 now       `ur update` and `ur update --check` check at once
 tells     a newer release: `ur status`'s line, "ur 0.4.3 is out (this is 0.4.2): ur update", and the

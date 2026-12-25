@@ -192,6 +192,39 @@ func TestUpdateDailyCheckLockLetsOneDaemonCheck(t *testing.T) {
 	}
 }
 
+// A check made while the computer's clock ran weeks ahead kept its own time and a next one just as far off. Once the clock
+// is set right, the person's next daemon checks within the hour and then once a day, as if it had never checked; a
+// next check drawn less than two periods off is an ordinary one, and stands.
+func TestUpdateDailyCheckOutlivesAClockThatRanAhead(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	ahead := testUpdateStart.Add(40 * 24 * time.Hour)
+	reads := func() int { return testUpdateStatementReads(world.urio.recorded()) }
+	stepTestUpdateDaemons(t, []*testUpdateDaemon{{world: world, updater: world.updater(), next: ahead}}, ahead.Add(2*time.Hour), nil)
+	if state := world.readState(); reads() != 1 || state.CheckedAt.Before(ahead) || state.NextCheckAt.Before(ahead) {
+		t.Fatalf("under the clock that ran ahead: %d checks, %+v", reads(), state)
+	}
+
+	checks := []time.Time{}
+	stepTestUpdateDaemons(t, []*testUpdateDaemon{{world: world, updater: world.updater(), next: testUpdateStart}}, testUpdateStart.Add(5*24*time.Hour), func(world *testUpdateWorld, at time.Time) {
+		checks = append(checks, at)
+	})
+	if len(checks) == 0 || testUpdateStart.Add(world.settings.StaleCheckWithin).Before(checks[0]) {
+		t.Fatalf("with the clock set right at %s ur checked at %v, want within the hour", testUpdateStart, checks)
+	}
+	if len(checks) < 4 || 6 < len(checks) {
+		t.Fatalf("ur checked %d times in the five days after: %v", len(checks), checks)
+	}
+
+	// a clock a few minutes ahead at the last check is no reason to check again
+	drawn := world.readState().NextCheckAt
+	world.clock = world.readState().CheckedAt.Add(-5 * time.Minute)
+	if step := world.updater().dailyStep(context.Background()); step.checked || step.err != nil || !world.readState().NextCheckAt.Equal(drawn) {
+		t.Fatalf("minutes before the last check: %+v, and the next is drawn for %s, not %s", step, world.readState().NextCheckAt, drawn)
+	}
+}
+
 // A failed check is tried again after an hour, then after three, then at the next day's drawn minute.
 func TestUpdateDailyCheckRetriesAfterOneHourAndThreeHours(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
