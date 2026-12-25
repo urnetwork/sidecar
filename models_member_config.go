@@ -80,6 +80,9 @@ var (
 	ErrHarnessConfigRefused = errors.New("the harness config is written only by the person's own act on an approval-capable device, never through MCP, a hook or a harness")
 	// No verified config state, or no evs client: nothing was read or written.
 	ErrHarnessConfigUnavailable = errors.New("the harness config cannot be read now")
+	// An Admin admitted this device in the member's name and the member has yet to confirm it, so their vault is shut to
+	// it (DESIGN §8.5). Nothing was asked of the store, nothing read or written.
+	errHarnessConfigUnconsented = fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, ErrDeviceUnconsented)
 	// The store has not answered a read a run goes on without. Nothing was read yet.
 	errHarnessConfigLate = fmt.Errorf("%w: the store has not answered yet", ErrHarnessConfigUnavailable)
 	// The follower or the instance a read began under ended before it did.
@@ -125,6 +128,8 @@ type MemberHarnessConfigAuthority interface {
 	Removed(sidecarId Id) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
+	// Whether nothing but the member's consent to the sidecar keeps their vault shut to it.
+	Unconsented(sidecarId Id, memberId Id) bool
 }
 
 // The store's judgments at one verified state: its rows, its acl and its record logs.
@@ -193,6 +198,15 @@ func (self *memberHarnessConfigStateAuthority) Removed(sidecarId Id) bool {
 func (self *memberHarnessConfigStateAuthority) ApprovalCapable(sidecarId Id) bool {
 	row := self.state.SidecarRow(sidecarId)
 	return row != nil && !configRowEnclave(row) && self.acl.ApprovalCapable(sidecarId)
+}
+
+// AclState.harnessUnconsented, of a vault that opens to the sidecar by nothing else either.
+func (self *memberHarnessConfigStateAuthority) Unconsented(sidecarId Id, memberId Id) bool {
+	if !self.acl.harnessUnconsented(AclSidecarSubject(sidecarId), self.state.TimeMs()) {
+		return false
+	}
+	vaultId, held := self.auth.Vault(memberId)
+	return !held || !self.auth.Reads(vaultId, sidecarId)
 }
 
 // What a store runs on.
@@ -387,6 +401,10 @@ func (self *MemberHarnessConfig) place() (*memberHarnessConfigPlace, *MemberHarn
 	vaultId, held := authority.Vault(memberId)
 	if !held {
 		return nil, &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing}, nil
+	}
+	if authority.Unconsented(sidecarId, memberId) {
+		// the store would refuse each read after half a minute of tries, and name no cause
+		return nil, nil, errHarnessConfigUnconsented
 	}
 	var vault MemberHarnessConfigVault
 	if self.args.Vault != nil {
