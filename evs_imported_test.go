@@ -936,8 +936,9 @@ func TestEvsImportGoesOnAfterAStop(t *testing.T) {
 }
 
 // A whole move of the store takes a repo's import along as its driver signed it, so a device that was away since its export
-// reads the repo in the store it moved to; a repo with none files none; and a store that refuses the statement gets the repo
-// without it, where any other failure stops the move at that step.
+// reads the repo in the store it moved to; a repo with none files none, nor does one whose store is of an older build, which
+// says nothing of an import; and a store that refuses the statement gets the repo without it, where any other failure stops
+// the move at that step.
 func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 	check := newEvsImportedTestCase(t)
 	world := check.world
@@ -975,6 +976,22 @@ func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 	if filed, err := carry(nil); err != nil || len(filed) != 0 {
 		t.Errorf("a repo that came by no import: %d filed, %v", len(filed), err)
 	}
+	check.site.leaveUnanswered(func(writer http.ResponseWriter, request *http.Request) {
+		// an older build knows no ask for an import, and serves the read alone
+		body, _ := io.ReadAll(request.Body)
+		read := &protocol.EvsReadRequest{}
+		if err := proto.Unmarshal(body, read); err != nil {
+			t.Error(err)
+		}
+		read.Imported = false
+		body, _ = proto.Marshal(read)
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		world.ServeHTTP(writer, request)
+	})
+	if filed, err := carry(nil); err != nil || len(filed) != 0 {
+		t.Errorf("a repo whose store is of an older build: %d filed, %v", len(filed), err)
+	}
+	check.site.leaveUnanswered(nil)
 	check.bringBack(t, check.admin)
 	signed := check.site.imported
 	filed, err := carry(nil)
