@@ -102,6 +102,7 @@ type SidecarProposalProgressAuthority interface {
 
 var _ SidecarProposalProgressAuthority = (*ConfigAuthority)(nil)
 
+// Registers the approvals' item of a proposal, which takes no decision while it waits and a dismissal once it ended.
 func init() {
 	registerSidecarApprovalKind(SidecarApprovalProposal, &sidecarApprovalKind{
 		decisions: []string{SidecarDecisionDeny},
@@ -524,6 +525,7 @@ func (self *Sidecar) watchOwnProposals() {
 	self.watchOwnProposalsAfter(time.UnixMilli(first.Proposal.NotAfterMs).Add(self.settings.alarmSettings().ProposalLapseMargin).Sub(self.statementTime()))
 }
 
+// Reads the lapsed proposals after timeout, in place of any wait set before.
 func (self *Sidecar) watchOwnProposalsAfter(timeout time.Duration) {
 	stop := self.clock.AfterFunc(max(timeout, 0), func() { go self.readLapsedProposals() })
 	self.alarms.stateLock.Lock()
