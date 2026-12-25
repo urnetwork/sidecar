@@ -566,8 +566,8 @@ func (self *RecordApprovals) AskAgain(approvalId Id) {
 	if err != nil || route.deposit {
 		return
 	}
-	entry, _, ok := self.requestEntry(route.logId, approvalId)
-	if !ok || recordIdOf(entry.Header.Header.GetWriterSidecarId()) != self.writer.sidecarId {
+	entry, _, ok := self.ownRequestEntry(route.logId, approvalId)
+	if !ok {
 		return
 	}
 	request, err := ParseStoredApprovalRequest(entry.Body)
