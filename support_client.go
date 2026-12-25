@@ -1504,10 +1504,13 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		}
 		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Hold = ""
-			if SupportRefusalOf(err) == SupportRefusalPaused {
+			switch {
+			case SupportRefusalOf(err) == SupportRefusalPaused:
 				stored.Hold = SupportHoldPaused
-			} else if SupportRefusalOf(err) == SupportRefusalSecretInMessage {
+			case SupportRefusalOf(err) == SupportRefusalSecretInMessage:
 				stored.Hold, stored.SecretConfirmed, stored.SecretPlaces = SupportHoldSecret, false, item.SecretPlaces
+			case errors.Is(err, ErrSupportUnchecked):
+				stored.Hold = SupportHoldUnscanned
 			}
 			stored.Attempts = attempts
 			if givenUp {

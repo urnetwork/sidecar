@@ -117,7 +117,7 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden}) {
 		t.Fatalf("with no list to ask %q left", texts)
 	}
-	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "sending" {
+	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "sending" || message.Hold != SupportHoldUnscanned {
 		t.Fatalf("with no list to ask the message is %+v", message)
 	}
 
