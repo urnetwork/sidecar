@@ -1,5 +1,7 @@
 package sidecar
 
+// The name of the table case a test failed in.
+
 import "testing"
 
 // Names the table case a test failed in. Defer the returned func at the top of the case: it runs even when the case
@@ -13,7 +15,7 @@ func nameTestCase(t *testing.T, name string) func() {
 	}
 }
 
-// NameTestCaseForTest is nameTestCase for the external tests.
+// See nameTestCase, for the external tests.
 func NameTestCaseForTest(t *testing.T, name string) func() {
 	return nameTestCase(t, name)
 }

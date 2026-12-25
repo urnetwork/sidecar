@@ -285,7 +285,7 @@ func TestStorageMigrateKeysFollowAHolderTheDestinationLost(t *testing.T) {
 
 // A cut whose repo then failed to activate leaves its plan, and the destination's holders change before the next one: a
 // device joins, one goes and its owner takes it back. Nothing was delivered by that plan, so each later cut plans anew
-// for the holders as they are and passes, where it once refused the repo for good; a REMOVE an earlier cut asked for
+// for the holders as they are and passes, rather than refuse the repo for good; a REMOVE an earlier cut asked for
 // stays.
 func TestStorageMigrateKeysPlansAnewForALaterCut(t *testing.T) {
 	carry := newStorageMigrateKeysCarry(t)

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A room's exits and one setup's gate, for the tests outside the package.
+
 import (
 	"net"
 	"net/netip"

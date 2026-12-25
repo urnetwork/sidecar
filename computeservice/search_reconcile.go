@@ -1,7 +1,8 @@
 // ComputeSearchReconcileDay, web search's day in compute_reconcile (DESIGN-COMPUTE §21.8's Reconciliation, §14.5,
-// §14.7, D-SRCH-13, compute-10; SRCH-M13-09), which GAMMA's compute_reconcile runs at 04:00 UTC for the day before,
-// when every authorization of it is final and answered. There is no Parallel bill to match: the signer's own count of
-// Base's settlements is the other side.
+// §14.7, D-SRCH-13, compute-10; SRCH-M13-09), run at 04:00 UTC for the day before, when every authorization of it is
+// final and answered. The broker runs it (computeSearchDayBalance), not taskworker, since only the broker reaches the
+// signer (§14.2, §21.5). There is no Parallel bill to match: the signer's own count of Base's settlements is the other
+// side.
 //
 //	read     the signer's totals for the day over its mTLS API (SearchSignerClient.Day, with no network), and the
 //	         day's kind-6 charges from compute_charge by their minute, still within the 72 hours their rows live:
@@ -330,4 +331,49 @@ func ComputeSearchReconcileMonth(days []*ComputeSearchReconcileResult) *ComputeS
 	}
 	month.Balanced = month.Balanced && month.SettledNanoUsd == month.ChargeCostNanoUsd-month.RefundNanoUsd+month.ExpenseNanoUsd
 	return month
+}
+
+// The day before's balance on this broker instance, after the report loop's pulls. Every instance reads it for itself, a
+// read of two totals, so that their gauges tell one day and none goes on telling an older one. Not safe for concurrent
+// use: the report loop's alone.
+type computeSearchDayBalance struct {
+	admission *ComputeSearchAdmission
+	reconcile *ComputeSearchReconcileDay
+	// The newest day read, and when.
+	day    time.Time
+	readAt time.Time
+}
+
+// Balances the newest day that ended ReconcileAfterDay ago, where this instance has not within ReconcileRepeatInterval.
+// One that could not be read is read again at the next call.
+func (self *computeSearchDayBalance) pass(ctx context.Context) error {
+	engine, settings := self.admission.engine, self.admission.settings
+	now := engine.clock.Now().UTC()
+	day := now.Add(-settings.ReconcileAfterDay).Truncate(computeSearchDay).Add(-computeSearchDay)
+	if self.day.Equal(day) && now.Before(self.readAt.Add(settings.ReconcileRepeatInterval)) {
+		return nil
+	}
+	if !engine.GroupLinked(ComputeMigrationGroupC1) {
+		// no charges to read
+		return nil
+	}
+	if self.reconcile == nil {
+		args := &ComputeSearchReconcileArgs{
+			Env: engine.Env(), Signer: self.admission.signer, Settings: settings, LedgerSettings: engine.brokerSettings().ledger(),
+			Clock: engine.clock, Metrics: engine.host.Metrics, Log: engine.log,
+		}
+		if test := engine.deps.testSearch; test != nil {
+			args.testCharges = test.charges
+		}
+		reconcile, err := NewComputeSearchReconcileDay(args)
+		if err != nil {
+			return err
+		}
+		self.reconcile = reconcile
+	}
+	if _, err := self.reconcile.Run(ctx, day); err != nil {
+		return err
+	}
+	self.day, self.readAt = day, now
+	return nil
 }

@@ -130,6 +130,7 @@ func TestEvsErasuresNamesWhoMayHoldACopy(t *testing.T) {
 		{ErasureId: sidecar.NewId(), State: sidecar.SidecarErasureDone, ErasedAt: at, HoldersKnown: true},
 		{ErasureId: sidecar.NewId(), State: sidecar.SidecarErasureDone, ErasedAt: at},
 		{ErasureId: sidecar.NewId(), State: sidecar.SidecarErasureWaiting, Path: "team/cut.md", EraserSidecarId: laptop, NextTry: at.Add(time.Hour)},
+		{ErasureId: sidecar.NewId(), State: sidecar.SidecarErasureStalled, Path: "team/left.md", EraserSidecarId: phone, ErasedAt: at},
 	}, map[sidecar.Id]string{laptop: "Laptop", tablet: "Tablet"})}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
@@ -143,6 +144,7 @@ func TestEvsErasuresNamesWhoMayHoldACopy(t *testing.T) {
 		phone.String() + ", no sync known, access removed: it will not sync again\n",
 		"every device that could read it has read past the erasure since, and UR deletes its copies there as that sync ends\n",
 		" by Laptop: waiting, next try 2026-12-22 11:00:00Z\n  its content is not destroyed yet\n",
+		": stalled; ur evs erasures on a repo admin's device goes on with it; if it stays stalled there, erase the path again, which erases the file there now too\n",
 		"which devices have synced since is not known now", sidecar.SidecarErasureUnknownCopies,
 	} {
 		if !strings.Contains(stdout.String(), want) {
@@ -154,7 +156,7 @@ func TestEvsErasuresNamesWhoMayHoldACopy(t *testing.T) {
 		t.Fatalf("--json: exit %d: %s", code, stderr.String())
 	}
 	reply := &urEvsErasuresReply{}
-	if err := json.Unmarshal([]byte(stdout.String()), reply); err != nil || len(reply.Erasures) != 4 || len(reply.Erasures[0].Holders) != 2 ||
+	if err := json.Unmarshal([]byte(stdout.String()), reply); err != nil || len(reply.Erasures) != 5 || len(reply.Erasures[0].Holders) != 2 ||
 		reply.Erasures[0].Holders[0].SidecarId != tablet.String() || reply.UnknownCopies != sidecar.SidecarErasureUnknownCopies {
 		t.Fatalf("--json: %s: %v", stdout.String(), err)
 	}

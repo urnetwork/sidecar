@@ -1,5 +1,7 @@
 package sidecar
 
+// A record query's rows at the result guard.
+
 import (
 	"crypto/sha256"
 	"encoding/json"

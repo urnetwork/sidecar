@@ -329,7 +329,8 @@ func (self *directoryHost) SignRepoAccess(ctx context.Context, access *Directory
 }
 
 // See DirectoryStatements. The statement is kept pending before it is posted, so a post whose answer was lost is made
-// again with the same bytes, by this or by PostPendingStatements, and api answers both with the one entry.
+// again with the same bytes, by this or by PostPendingStatements, and api answers both with the one entry. Until then
+// it answers ErrSidecarActPending: the decision is made, and nobody is told that it was refused.
 func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (uint64, error) {
 	envelope := &bridge.Signed{}
 	if err := proto.Unmarshal(signed, envelope); err != nil {
@@ -357,8 +358,12 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 		return 0, err
 	}
 	pin, err := self.sidecar.postPendingInOrder(ctx, pending)
-	if err != nil {
+	if errors.Is(err, ErrSidecarActRefused) {
 		return 0, err
+	}
+	if err != nil {
+		self.sidecar.retryPendingStatements(err)
+		return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 	}
 	return pin.GetVersion(), nil
 }

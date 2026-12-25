@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A holder that refuses a peer whose admission it has not read yet.
+
 import (
 	"context"
 	"errors"

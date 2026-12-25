@@ -1,5 +1,7 @@
 package sidecar
 
+// An ingestor's scores after its mailbox's filter learned more.
+
 import (
 	"context"
 	"testing"
