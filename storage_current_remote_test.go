@@ -709,6 +709,9 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 	if client.nextStore == nil || projection.directory != sidecarAuthlogDirectoryFor(StorageModeNetwork, genesis) {
 		t.Fatalf("the log's kept copy stayed in %q", projection.directory)
 	}
+	if again, err := projection.authlogStore(projection.directory); err != nil || again != client.nextStore {
+		t.Fatalf("a log that comes back there would be given another store, whose files go as one it left: %v", err)
+	}
 	client.nextStore = nil
 	storageCurrentTestDesignate(device, other.holderId, "other desk")
 	if _, err := device.completeStoreJoin(other.genesis, &other.holderId); err != nil {

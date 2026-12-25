@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -33,6 +34,8 @@ type testConfigVetoWorld struct {
 	record ConfigVetoRecord
 	// the phone's MaxHeldVetoCount, 0 for the default
 	maxHeldVetoCount int
+	// the stores a move of the log left something in before the phone's client starts
+	leftStores []SidecarStore
 
 	alarms  []*ConfigRecoveryAlarm
 	ended   [][]byte
@@ -78,6 +81,7 @@ func (self *testConfigVetoWorld) phoneClient(fullTail bool) *ConfigClient {
 			self.ended = append(self.ended, proposalIds...)
 		}
 		args.OwnVetoes = self.record
+		args.leftStores = self.leftStores
 	})
 	client.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
 		self.stateLock.Lock()
@@ -939,6 +943,165 @@ func TestAVetoUnreadInTheStoreTheLogLeavesIsNotLost(t *testing.T) {
 	world.refuses(client, before)
 	world.revoke(testConfigCompromise, a)
 	world.goesOn(client)
+}
+
+// A device whose log moved to another store while a peer's veto did not read in the one it left, and which stopped then,
+// reads it there once it starts again, whether it reads at once by then or later: the new store's file does not name it.
+func TestAVetoLeftByAMoveIsReadAfterARestart(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		world := newTestConfigVetoWorld(t)
+		record := &testConfigVetoRecord{}
+		world.record = record
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		if err := client.HoldVeto(context.Background(), world.veto); err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+		world.locksVetoes(record, true)
+		client = world.phoneClient(true)
+		world.caughtUp(client)
+		left, kept := world.store, newTestConfigClientStore()
+		client.keepIn(kept)
+		testConfigRollbackFollow(t, client, nil)
+		client.Close()
+		if !left.has(configVetoFileName) || kept.has(configVetoFileName) || !kept.has(configClientFileName) {
+			t.Fatalf("locked %t: at the stop the veto is where it was %t, in the new store %t, the log there %t",
+				locked, left.has(configVetoFileName), kept.has(configVetoFileName), kept.has(configClientFileName))
+		}
+		if !locked {
+			world.locksVetoes(record, false)
+		}
+		world.leftStores = []SidecarStore{left}
+		world.store = kept
+		client = world.phoneClient(true)
+		world.caughtUp(client)
+		testConfigRollbackFollow(t, client, nil)
+		if locked {
+			if !left.has(configVetoFileName) || len(client.Vetoes()) != 0 {
+				t.Fatalf("while it does not read: the veto is left there %t, %d held", left.has(configVetoFileName), len(client.Vetoes()))
+			}
+			world.store = left
+			world.locksVetoes(record, false)
+			world.store = kept
+			testConfigRollbackFollow(t, client, nil)
+		}
+		if len(client.Vetoes()) != 1 || left.has(configVetoFileName) || !kept.has(configVetoFileName) {
+			t.Fatalf("locked %t: %d vetoes held, still in the store it left %t, in the new one %t",
+				locked, len(client.Vetoes()), left.has(configVetoFileName), kept.has(configVetoFileName))
+		}
+		before := world.net.n
+		a := world.takesEffect()
+		world.refuses(client, before)
+		world.revoke(testConfigCompromise, a)
+		world.goesOn(client)
+	}
+}
+
+// A log that moves again before what it left in a store went, to a third store, back to the first, or back to it before
+// it ever was in the second: each store it left ends empty, and the one in use holds the log and the veto.
+func TestALogThatMovesAgainLeavesNothingBehind(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		// the stores the log moves to from the first, 0, one after the other
+		to []int
+		// the device follows the log between two moves
+		follow bool
+	}{
+		{name: "to a third", to: []int{1, 2}, follow: true},
+		{name: "back", to: []int{1, 0}, follow: true},
+		{name: "back at once", to: []int{1, 0}},
+	} {
+		world := newTestConfigVetoWorld(t)
+		record := &testConfigVetoRecord{}
+		world.record = record
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		if err := client.HoldVeto(context.Background(), world.veto); err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+		world.locksVetoes(record, true)
+		client = world.phoneClient(true)
+		world.caughtUp(client)
+		stores := []*testConfigClientStore{world.store, newTestConfigClientStore(), newTestConfigClientStore()}
+		for _, to := range row.to {
+			client.keepIn(stores[to])
+			if row.follow {
+				testConfigRollbackFollow(t, client, nil)
+			}
+		}
+		testConfigRollbackFollow(t, client, nil)
+		world.locksVetoes(record, false)
+		testConfigRollbackFollow(t, client, nil)
+		for i, store := range stores {
+			inUse := i == row.to[len(row.to)-1]
+			if store.has(configClientFileName) != inUse || store.has(configVetoFileName) != inUse {
+				t.Errorf("%s: store %d in use %t holds the log %t and the veto %t", row.name, i, inUse,
+					store.has(configClientFileName), store.has(configVetoFileName))
+			}
+		}
+		if len(client.Vetoes()) != 1 {
+			t.Errorf("%s: %d vetoes held", row.name, len(client.Vetoes()))
+		}
+		client.Close()
+	}
+}
+
+// An island's own log and the network store's go by one network id: a device takes no veto of the one for the other's,
+// and leaves what the other keeps where it is.
+func TestTheOtherLogsVetoesStayWhereTheyAre(t *testing.T) {
+	for _, logKept := range []bool{true, false} {
+		world := newTestConfigVetoWorld(t)
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		if err := client.HoldVeto(context.Background(), world.veto); err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+		other := world.store
+		if !logKept {
+			other.Remove(configClientFileName)
+		}
+		// the same files, as another log's: the vetoes name it, and so does the copy of the log where one is kept
+		func() {
+			other.stateLock.Lock()
+			defer other.stateLock.Unlock()
+			document := &configVetoDocument{}
+			if err := json.Unmarshal(other.files[configVetoFileName], document); err != nil || len(document.Vetoes) != 1 {
+				t.Fatalf("the kept vetoes: %d, %v", len(document.Vetoes), err)
+			}
+			otherLog := sha256.Sum256([]byte("another log"))
+			document.GenesisSha256 = otherLog[:]
+			if logKept {
+				// an older build's names no log
+				document.GenesisSha256 = nil
+				kept := &configClientDocument{}
+				if err := json.Unmarshal(other.files[configClientFileName], kept); err != nil {
+					t.Fatal(err)
+				}
+				kept.SignedGenesis = []byte("another log's Genesis")
+				other.files[configClientFileName] = testConfigJson(t, kept)
+			}
+			other.files[configVetoFileName] = testConfigJson(t, document)
+		}()
+		world.leftStores, world.store = []SidecarStore{other}, newTestConfigClientStore()
+		client = world.phoneClient(true)
+		world.caughtUp(client)
+		testConfigRollbackFollow(t, client, nil)
+		if len(client.Vetoes()) != 0 || !other.has(configVetoFileName) || other.has(configClientFileName) != logKept {
+			t.Errorf("the other log's copy %t: %d of its vetoes held here, still there %t", logKept, len(client.Vetoes()), other.has(configVetoFileName))
+		}
+	}
+}
+
+func testConfigJson(t testing.TB, value any) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
 }
 
 // api shows the reversal and then another history without it: the device that began to go on stops at the first entry it

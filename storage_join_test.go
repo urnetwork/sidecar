@@ -1435,6 +1435,29 @@ func TestAFollowerStartsFromTheLogItLeft(t *testing.T) {
 	if !configClientKeepsLogOf(left, genesisChain) {
 		t.Fatal("the copy went before the log was kept anywhere else")
 	}
+	// a store it left before that holds a peer's veto still, which was never written to the next one
+	joined, err := running.LocalStore().Directory(sidecarJoinedAuthlogDirectoryFor(genesisChain), sidecarAuthlogClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vetoes, err := json.Marshal(&configVetoDocument{Version: configVetoDocumentVersion, NetworkId: log.networkId, GenesisSha256: genesisChain[:],
+		Vetoes: []*configVetoRecord{{ProposalId: make([]byte, sha256.Size), Signed: []byte("a peer's veto")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := joined.Create(configVetoFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(vetoes); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(writer.Commit(), writer.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if client := start(); len(client.vetoes.held.all()) != 1 {
+		t.Fatalf("%d vetoes are held of the one a store the log left still holds", len(client.vetoes.held.all()))
+	}
 }
 
 func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
