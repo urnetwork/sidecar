@@ -8,9 +8,10 @@
 // destination's mode, which frees its objects by the shred's phases under the migration's id (evsservice/shred.go).
 //
 // A device uploads a push's segments and map parts before the push, so the source may hold some whose push it refused, as
-// it refuses every one once the repo is moving, until its collection takes them. No version names them, so they are no
-// part of the history that moves and the compare passes them over: those the destination lacks that the move's mirror,
-// caught up to the source's heads once more, does not hold.
+// it refuses every one once the repo is moving, until its collection takes them. evs files a push's slots before the head
+// they go with, so a push that lost its head to another device's leaves its slots too, which no collection takes. No
+// version names any of these, so they are no part of the history that moves and the compare passes them over: those the
+// destination lacks that the move's mirror, caught up to the source's heads once more, does not hold.
 //
 // The destination stays arriving while its admin lists it for verification. Each signed statement is compared byte
 // for byte via its SHA-256, as are the path maps, reseed markers, segments and slots.
@@ -61,7 +62,7 @@ func (self *storageMigrationRun) compare(ctx context.Context, repoId Id) (string
 	var mirror *EvsMirror
 	return storageMigrateCompare(ctx, self.source, self.destination, repoId, self.mergeAccess != nil, func(key string) (bool, error) {
 		object, err := ParseEvsMirrorName(key)
-		if err != nil || object.Family != EvsMirrorSegments && object.Family != EvsMirrorMapParts {
+		if err != nil || object.Family != EvsMirrorSegments && object.Family != EvsMirrorMapParts && object.Family != EvsMirrorSlots {
 			return false, nil
 		}
 		if mirror == nil {
@@ -436,7 +437,7 @@ func (self *storageMigrationRun) checkMerged(ctx context.Context, repo *SidecarM
 
 // Keeps a changed or temporarily unreachable cut pending. Other refusals keep their original status.
 func storageMigrateSourceReleaseError(err error) error {
-	if storageMigrateRetryableRepoError(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
+	if StoreUnanswered(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED) {
 		return errors.Join(errStorageMigrateSourcePending, err)
 	}
 	return err
@@ -465,7 +466,7 @@ func (self *storageMigrationRun) finishMergeSource(ctx context.Context, repo *Si
 	switch {
 	case err == nil, errors.Is(err, ErrStorageMigrateKeysWaits):
 		return repo.Step, pending
-	case storageMigrateRetryableRepoError(err):
+	case StoreUnanswered(err):
 		return repo.Step, errors.Join(pending, err)
 	default:
 		return repo.Step, err

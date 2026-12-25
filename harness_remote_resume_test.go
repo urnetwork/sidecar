@@ -304,6 +304,9 @@ func TestHarnessSessionRefused(t *testing.T) {
 		{"evidence refused", ErrEnclaveEvidenceRefused, true},
 		{"a link cut in the handshake", cut, false},
 		{"no route", errors.New("no route"), false},
+		{"no enclave of that name", sshEnclaveReadError(ErrEnclaveNameMissing), true},
+		{"an enclave whose settings' holder is away", sshEnclaveReadError(ErrEnclaveSettingsUnavailable), false},
+		{"an enclave whose settings' holder left meanwhile", sshEnclaveReadError(&EvsHolderOfflineError{Holder: "desk", Err: ErrStorageHolderOffline}), false},
 		{"a timeout", context.DeadlineExceeded, false},
 	} {
 		if refused := harnessSessionRefused(c.err); refused != c.refused {

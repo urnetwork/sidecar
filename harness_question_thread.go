@@ -127,14 +127,14 @@ func (self *harnessThreads) questionAnswered(ctx context.Context, request *Harne
 				continue
 			}
 			close := &ThreadClose{By: ThreadCloserPerson, AtMillis: self.store.Now().UnixMilli(), Evidence: ThreadEvidenceAnswer,
-				Text: threadAnswerText(answer.answerText(&request.Questions[at], at), settings)}
+				Text: threadAnswerText(self.store, &request.RunId, answer.answerText(&request.Questions[at], at))}
 			switch answer.Source {
 			case HarnessQuestionWithdrawn:
-				close.By, close.Evidence, close.Text = ThreadCloserAgent, ThreadEvidenceWithdrawn, threadTextCut(answer.Why, settings.WhyMaxCharCount)
+				close.By, close.Evidence, close.Text = ThreadCloserAgent, ThreadEvidenceWithdrawn, self.store.Words(&request.RunId, answer.Why, settings.WhyMaxCharCount)
 			case HarnessQuestionPerson:
 			default:
 				close.By, close.Evidence = ThreadCloserEvidence, ThreadEvidenceSettled
-				close.Text = threadTextCut("decided for you: "+answer.answerText(&request.Questions[at], at), settings.WhyMaxCharCount)
+				close.Text = self.store.Words(&request.RunId, "decided for you: "+answer.answerText(&request.Questions[at], at), settings.WhyMaxCharCount)
 			}
 			if _, err := self.store.Close(ctx, thread.Id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
 				self.harness.log.Warningf("[harness]the answered question's thread did not close: %v", err)
@@ -144,8 +144,8 @@ func (self *harnessThreads) questionAnswered(ctx context.Context, request *Harne
 }
 
 // A close's evidence where the person answered: their own words, as Recently closed shows them (§36.13).
-func threadAnswerText(answer string, settings *ThreadSettings) string {
-	return threadTextCut("your answer: "+answer, settings.WhyMaxCharCount)
+func threadAnswerText(store HarnessThreads, runId *Id, answer string) string {
+	return store.Words(runId, "your answer: "+answer, store.Settings().WhyMaxCharCount)
 }
 
 // A drop of a question that still waits, by the card or by the thread it was filed as. Before the run ends there is no

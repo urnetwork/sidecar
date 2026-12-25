@@ -381,10 +381,15 @@ type evsQueue struct {
 	client *EvsClient
 	// what the status source reads without the lock
 	waitingCount atomic.Int64
+	// those of them on their way onto this device's own island (evs_queue_leave.go), by queue id, and how many
+	going      map[Id]bool
+	goingCount atomic.Int64
 	// the changes among them an import set aside
 	keptCount atomic.Int64
 	// the repo a left store's changes are being brought over of, nil for none (evs_queue_leave.go)
 	leftWait atomic.Pointer[evsQueueLeftWait]
+	// has the store join look at those changes again, nil before its first look
+	leftWake atomic.Pointer[func()]
 
 	lock   sync.Mutex
 	loaded bool
@@ -740,6 +745,14 @@ func (self *evsQueue) loadWithLock() error {
 	self.waitingCount.Store(waiting)
 	self.keptCount.Store(kept)
 	self.loaded = true
+	left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
+	if err == nil {
+		err = self.countGoingWithLock(store, left)
+	}
+	if err != nil {
+		self.loaded = false
+		return err
+	}
 	self.loadedOnce.Store(true)
 	return nil
 }
@@ -1595,6 +1608,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 				delete(self.pendingBySource, record.Source.GenesisSha256)
 			}
 		}
+		self.goesNoMoreWithLock(record.QueueId)
 		switch record.State {
 		case EvsQueueConflict:
 			self.conflicts += 1
@@ -1811,7 +1825,8 @@ func (self *EvsClient) queuedGitUpdates() int {
 
 // The storage status's queue fields (§5.4's SidecarStorageState.Queued): the waiting count this client keeps in
 // memory, read with no lock and no I/O once the queue was loaded, as a StorageStatusSource must. On a device's own
-// island it is Left's.
+// island it counts what is still on its way there from a store that left the device, and Left what stays, which is what
+// `ur storage left` lists.
 func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 	queue := self.writeQueue()
 	if !queue.loadedOnce.Load() {
@@ -1823,8 +1838,10 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 	}
 	waiting := int(queue.waitingCount.Load())
 	if state.Mode == string(StorageModeIsland) {
-		// an island queues nothing: what waits is for a store that left this device (evs_queue_leave.go)
-		state.Left += waiting
+		// an island queues nothing of its own: what waits is for a store that left this device (evs_queue_leave.go)
+		going := min(int(queue.goingCount.Load()), waiting)
+		state.Queued += going
+		state.Left += waiting - going
 		if wait := queue.leftWait.Load(); wait != nil {
 			state.MovingRepo, state.MovingWait = wait.repo, wait.why
 		}

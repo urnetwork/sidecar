@@ -93,8 +93,8 @@ type agentMessageJudge struct {
 	memberId  Id
 	card      func(name AgentName) (*AgentCard, error)
 	// Whether repoId is memberId's agent repo labeled agent/<name> (AgentsClient.AgentRepoLabeled), the check of
-	// another member's from.repo; nil confirms none.
-	labeled func(memberId Id, name AgentName, repoId Id) bool
+	// another member's from.repo; nil confirms none, and a key that could not be read leaves the message unjudged.
+	labeled func(memberId Id, name AgentName, repoId Id) (bool, error)
 }
 
 // The verdict on message, written by signer under provenance (see the file header): its class from the provenance
@@ -145,10 +145,16 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 			trust.Sender.RepoId = card.AgentRepo
 			repoHolds = card.AgentRepo == from.RepoId
 		}
-	case from.MemberId != self.memberId && self.labeled != nil && self.labeled(from.MemberId, from.Name, from.RepoId):
+	case from.MemberId != self.memberId && self.labeled != nil:
 		// another member's agent, as a Team inbox's writer: its repo by the label (QD-1434)
-		trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
-		repoHolds = true
+		labeled, err := self.labeled(from.MemberId, from.Name, from.RepoId)
+		if err != nil {
+			return nil, err
+		}
+		if labeled {
+			trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
+			repoHolds = true
+		}
 	}
 	trust.FromVerified = memberHolds && sidecarHolds && agentHolds && repoHolds
 	if trust.FromVerified && untaintedOnMemberDevice {

@@ -199,11 +199,21 @@ func TestComputeCustodyInSupportScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused := supportScan(matcher, nil, text, nil, nil)
+	scan := func(text string, files ...*SupportFile) *SupportRefusalError {
+		scanner := &supportScanner{matchers: []*SecretMatcher{matcher}, shared: (&testSupportHost{}).ScanSharedWrite, settings: DefaultSupportSettings()}
+		refused, err := scanner.scan(text, nil, slices.Repeat([]uint32{supportFileTypeText}, len(files)), func(index int) ([]byte, func(), error) {
+			return files[index].Data, func() {}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return refused
+	}
+	refused := scan(text)
 	if refused == nil || refused.Refusal != SupportRefusalSecretInMessage || refused.SecretClass != SecretMatchCredential || refused.FileIndex != -1 {
 		t.Errorf("the text: %+v", refused)
 	}
-	refused = supportScan(matcher, nil, "the file has it", []*SupportFile{file}, []uint32{supportFileTypeText})
+	refused = scan("the file has it", file)
 	if refused == nil || refused.Refusal != SupportRefusalSecretInMessage || refused.FileIndex != 0 {
 		t.Errorf("a text file: %+v", refused)
 	}
@@ -213,7 +223,7 @@ func TestComputeCustodyInSupportScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if refused := supportScan(matcher, nil, text, []*SupportFile{file}, []uint32{supportFileTypeText}); refused != nil {
+	if refused := scan(text, file); refused != nil {
 		t.Errorf("removed, still refused: %+v", refused)
 	}
 }

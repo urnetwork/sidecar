@@ -105,6 +105,10 @@ type EvsLocalRepo struct {
 	httpSecret []byte
 	// how long, in nanoseconds, the next fetch into the mount may go without a word, once one ended at that
 	fetchSilence atomic.Int64
+
+	leftLock sync.Mutex
+	// the branches of a store left that are being fetched into this mount, nil for none (evs_local_leave.go)
+	left *evsLeftFetch
 }
 
 // The mount's locks: P_r, L_r and M (DESIGN-DETAILS 8.2.9).
@@ -128,8 +132,8 @@ func (self *EvsLocalRepo) Git(ctx context.Context, args ...string) ([]byte, erro
 }
 
 // Fetches refspec of the repository at dir as one pack, whatever its size. The bound follows the work: only a fetch
-// that says nothing new for GitCommandTimeout ends, and the next may be silent for twice as long, so a repository that
-// takes longer than any bound comes over too.
+// that says nothing new for GitCommandTimeout ends, and the next may be silent for twice as long, so a large repository
+// comes over too. GitMovingMaxTimeout ends one that never would.
 func (self *EvsLocalRepo) fetchPack(ctx context.Context, dir string, refspec string) error {
 	silence := max(time.Duration(self.fetchSilence.Load()), self.git.settings.GitCommandTimeout)
 	err := self.writePack(func() error {
@@ -146,7 +150,8 @@ func (self *EvsLocalRepo) fetchPack(ctx context.Context, dir string, refspec str
 }
 
 // Runs write, one git command that writes a pack in the bare repository. git leaves the pack of one that failed half
-// written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once.
+// written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once, and
+// that of one a stop cut off at the next start.
 func (self *EvsLocalRepo) writePack(write func() error) error {
 	err := func() error {
 		self.locks.packLock.RLock()
@@ -322,6 +327,17 @@ func (self *EvsMounts) StartWorkers() {
 		self.startWorkerWithLock(mount)
 	}
 	self.managed.Store(true)
+}
+
+// Runs work beside the caller until it ends or the client closes. False where the client closed already.
+func (self *EvsMounts) goWorker(work func(ctx context.Context)) bool {
+	self.mountLock.Lock()
+	defer self.mountLock.Unlock()
+	if self.workerCtx.Err() != nil {
+		return false
+	}
+	self.workers.Go(func() { work(self.workerCtx) })
+	return true
 }
 
 // Recovers before serving the mount, so restart's stale-lock cleanup cannot race a live git process.

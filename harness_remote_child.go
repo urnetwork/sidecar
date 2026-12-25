@@ -527,6 +527,9 @@ func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent,
 	}
 	attempt.step = "its place in the parent's session"
 	registered := child.registration
+	if !parent.childIdFree(registered.Agent) {
+		return nil, ErrHarnessRpcRefused
+	}
 	event := &HarnessAgentLink{ChildId: registered.Agent, Name: registered.Name, Model: offer.Model, RunId: registered.Run, Where: target.Name}
 	entry := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), offer.Leaf, self.clock.Now(), &HarnessPiLink{To: "child", AgentId: registered.Agent, RunId: registered.Run, Place: target.Name})
 	if err := parent.journalChild(life, entry, spec); err != nil {

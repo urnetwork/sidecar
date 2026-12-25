@@ -80,6 +80,9 @@ const sshUnauthenticatedText = "ssh: unable to authenticate"
 // Whether err is a host's or this device's no to a session, which another dial
 // would meet again. Any other error of a dial is of the way to the host.
 func harnessSessionRefused(err error) bool {
+	if errors.Is(err, errRemoteHarnessUnread) {
+		return false
+	}
 	for _, refusal := range []error{ErrHarnessRpcRefused, ErrHarnessRpcMalformed, ErrHarnessRpcLineTooLong,
 		ErrHarnessAttachOriginRefused, ErrRemoteHarnessUnavailable, ErrSshDeviceKeyRefused, ErrSshCommandRefused,
 		ErrDeviceUnconsented, ErrEnclaveEvidenceInvalid, ErrEnclaveEvidenceRefused} {

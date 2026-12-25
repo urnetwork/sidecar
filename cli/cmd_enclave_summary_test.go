@@ -25,7 +25,8 @@ func (self *testUrEnclaveSummary) enclaveSummaries(ctx context.Context, call *si
 		return nil, sidecar.ErrEnclaveSettingsUnavailable
 	}
 	cards := []*sidecar.EnclaveSummary{
-		{EnclaveId: self.stopped, Name: "studio", Incarnation: 1, State: "stopped", StopCause: "balance", Role: "agents", Label: "AP"},
+		{EnclaveId: self.stopped, Name: "studio", Incarnation: 1, State: "stopped", StopCause: "balance", Role: "agents", Label: "AP",
+			KeeperHint: "No device keeps it: ur enclave keeper studio <device>"},
 		{EnclaveId: self.lost, Name: "attic", Incarnation: 2, State: "failed", StopCause: "loss", Role: "agents", Label: "AP",
 			Waits: []string{"a person's device to start the enclave again", "the enclave's next incarnation"}},
 		{EnclaveId: self.running, Name: "office", Incarnation: 3, State: "running", Unreachable: true, Role: "indexer",
@@ -60,6 +61,10 @@ func TestUrEnclaveListAndShow(t *testing.T) {
 			if !strings.Contains(stdout.String(), clue) {
 				t.Fatalf("%q absent from %q", clue, stdout.String())
 			}
+		}
+		// an enclave that no device keeps says so, and what appoints one
+		if strings.Contains(stdout.String(), "  No device keeps it: ur enclave keeper studio <device>\n") != (args[2] == "ls") {
+			t.Fatalf("the hint for an enclave without a keeper: %q", stdout.String())
 		}
 		if strings.Contains(stdout.String(), "stopped, reason balance") != (args[2] == "ls") {
 			t.Fatal("wrong member selection", stdout.String())
