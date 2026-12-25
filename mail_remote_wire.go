@@ -489,18 +489,6 @@ type mailRemoteAttachmentRequest struct {
 	Index int           `json:"index"`
 }
 
-// A reply's body from a blob, which closing drops.
-type mailRemoteBlobBody struct {
-	*BlobReader
-	blob *Blob
-}
-
-// See io.Closer.
-func (self *mailRemoteBlobBody) Close() error {
-	self.BlobReader.Close()
-	return self.blob.Close()
-}
-
 // read's reply beside its body, the text: MailReadResult less Text.
 type mailRemoteReadResult struct {
 	RepoId          Id                    `json:"repo_id"`

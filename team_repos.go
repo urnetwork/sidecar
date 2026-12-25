@@ -242,7 +242,12 @@ func fileNewTeamRecord(ctx context.Context, args *TeamDirectoryArgs) (Id, error)
 		return Id{}, fmt.Errorf("%w: a new team record is an Owner's or Admin's device's to file", ErrTeamDirectoryNotWriter)
 	}
 	if standing := state.teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD); standing != nil && !teamRepoDeleted(standing) {
-		return Id{}, fmt.Errorf("%w: %x", ErrTeamRecordStands, standing.GetRepoId())
+		filer := ""
+		if teamRepoCreatedBy(standing, args.SidecarId) {
+			// a person asks again after a run whose answer was lost, and is told that it is the one they filed
+			filer = ", which this device filed"
+		}
+		return Id{}, fmt.Errorf("%w: %s%s", ErrTeamRecordStands, Id(standing.GetRepoId()), filer)
 	}
 	args.InPlaceOfDeleted = true
 	result, err := FileTeamRecord(ctx, args)

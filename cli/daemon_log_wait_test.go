@@ -50,8 +50,8 @@ func TestUrCallOutlastsItsWaitForTheLog(t *testing.T) {
 	}
 }
 
-// Ctrl-C while a record command waits for the log leaves nothing behind: the daemon ends the wait and does not go on to
-// what the command was to do. The answer that the log is unread says why.
+// Ctrl-C while a record command, a prune of a harness's runs or a new team record waits for the log leaves nothing behind:
+// the daemon ends the wait and does not go on to what the command was to do. The answer that the log is unread says why.
 func TestUrRecordCommandStoppedAsItWaitsDoesNothing(t *testing.T) {
 	world := newTestUrFollowWorldWithSettings(t, 1, func() *sidecar.SidecarSettings {
 		return testUrHostedDaemonSettings(sidecar.DefaultSidecarSettings())
@@ -75,14 +75,13 @@ func TestUrRecordCommandStoppedAsItWaitsDoesNothing(t *testing.T) {
 	running := world.host(network, nil)
 	hosted := world.daemon(running)
 	target := &urDaemonNetwork{daemon: hosted.daemon}
-	cli, _, _ := newTestUrCli(hosted.socketPath)
-	for name, command := range map[string]func(ctx context.Context) error{
+	for name, record := range map[string]func(ctx context.Context) error{
 		"test.record": func(ctx context.Context) error {
 			_, _, err := target.standingRecord(ctx)
 			return err
 		},
-		"test.runs_prune": func(ctx context.Context) error {
-			_, err := target.harnessRunsPrune(ctx, running, &sidecar.SessionPruneSpec{EntryIds: []sidecar.Id{sidecar.NewId()}})
+		"test.runs": func(ctx context.Context) error {
+			_, err := urHarnessRunsRecord(ctx, running)
 			return err
 		},
 		"test.record_new": func(ctx context.Context) error {
@@ -93,23 +92,25 @@ func TestUrRecordCommandStoppedAsItWaitsDoesNothing(t *testing.T) {
 		asked, ended := make(chan struct{}), make(chan error, 1)
 		if err := hosted.daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			close(asked)
-			err := command(ctx)
+			err := record(ctx)
 			ended <- err
 			return nil, err
 		}}); err != nil {
 			t.Fatal(err)
 		}
+		cli, _, _ := newTestUrCli(hosted.socketPath)
 		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
 		go func() {
 			<-asked
 			stop()
 		}()
 		if err := cli.callDaemon(ctx, name, nil, false, nil); !errors.Is(err, context.Canceled) {
-			t.Fatalf("%s, stopped: %v", name, err)
+			t.Fatalf("%s, the stopped command: %v", name, err)
 		}
-		// the wait's own error: one that says the log is unread comes from what the command did after it
+		// the wait's own error: any other comes from what the command did after it
 		if err := <-ended; err == nil || !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "the caller left") {
-			t.Errorf("%s: the daemon went on with a command its person stopped: %v", name, err)
+			t.Fatalf("%s: the daemon went on with a command its person stopped: %v", name, err)
 		}
 	}
 

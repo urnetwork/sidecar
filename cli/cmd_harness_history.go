@@ -52,8 +52,8 @@ type urHarnessHistoryTarget interface {
 	harnessExport(ctx context.Context, params *sidecar.HarnessExportParams, pid int, confirmed bool) (*sidecar.HarnessExportReply, error)
 }
 
-// The continuer of the network a call names, of the only one hosted where it names none, once its log stands: before that
-// the vault a run is read from has no name.
+// The continuer of the network a call names, of the only one hosted where it names none, once that network's log stands:
+// before that the vault a run is read from has no name.
 func (self *urDaemonNetwork) sessionContinue(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.SessionContinue, error) {
 	running, _, err := self.standingRecordOf(ctx, network)
 	if err != nil {
