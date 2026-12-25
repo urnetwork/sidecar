@@ -7446,7 +7446,7 @@ A name is `[a-z0-9][a-z0-9-]{0,47}`, unique among the member's agents in the net
  "started": "2026-12-01T10:00:00Z", "parent": "orchestrator | null"}
 ```
 
-A card is retired, not deleted, when its agent ends for good (`AgentRevoke`, an enclave removed) or has written no status for 30 days: the Harness, or for an idle card any device of its member, sets `"retired"`, and the name is reusable 30 days later, as an overlay address's tombstone is (DESIGN §17.4). `agent_list` and `agent_find` skip retired cards, `agent_list` returning them when asked (`include_retired`, 20.10), and an agent that runs again after its card retired registers again.
+A card is retired, not deleted, when its agent ends for good (`AgentRevoke`, an enclave removed) or has written no status for 30 days: the Harness, or for an idle card any device of its member, sets `"retired"`, and the name is reusable 30 days later, as an overlay address's tombstone is (DESIGN §17.4). `agent_list` and `agent_find` skip retired cards, `agent_list` returning them when asked (`include_retired`, 20.10), and an agent that runs again after its card retired registers again; one at work all along, on a device that was away for so long, has its card stand again with its next status.
 
 ### 20.6 Status and summaries
 

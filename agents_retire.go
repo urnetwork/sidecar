@@ -10,8 +10,8 @@
 //	again  a pass that failed is made again after SkillSettings.RetireRetryWait. One card that can't be read or written
 //	       holds none of the others. A network with no agents repo yet, or with the feature off, waits for the next check
 //
-// An agent that runs again after its card retired registers again (agents_register.go), so a card retired early costs it
-// its messages until then, never its name.
+// An agent that runs again after its card retired registers again (agents_register.go), and one that worked on has it stand
+// again at its next status (agents_status.go), so a card retired early costs it its messages until then, never its name.
 
 package sidecar
 

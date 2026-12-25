@@ -977,6 +977,47 @@ func (self *AgentsClient) stillIdle(ctx context.Context, place *agentsPlace) fun
 	}
 }
 
+// Has the card at name stand again where it retired while its agent worked on: a device that was away for
+// SkillSettings.RetireAfterIdle comes back with its sessions open, and a harness that starts a session after so long
+// registered its agent before. What Register does for an agent that starts again (§20.5), for one that does not.
+// ErrAgentCardAbsent where no card of this sidecar's own agent is there, or AgentRevoke ended its registration. agentId
+// is the agent's where the caller knows it, else zero.
+func (self *AgentsClient) standAgain(ctx context.Context, name AgentName, agentId Id) error {
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return err
+	}
+	var moved error
+	for range max(self.settings.CardWriteAttemptCount, 1) {
+		read, err := self.readCard(ctx, place, name)
+		if err != nil {
+			return err
+		}
+		if read.Card == nil || read.Card.Person() || read.Card.SidecarId != place.sidecarId ||
+			(agentId != (Id{}) && read.Card.AgentId != agentId) {
+			return fmt.Errorf("%w: %s", ErrAgentCardAbsent, name)
+		}
+		if !read.Card.IsRetired() {
+			return nil
+		}
+		if self.args.AgentRevoked != nil {
+			revoked, err := self.args.AgentRevoked(read.Card.AgentId)
+			if err != nil {
+				return err
+			}
+			if revoked {
+				return fmt.Errorf("%w: %s's registration ended", ErrAgentCardAbsent, name)
+			}
+		}
+		standing := *read.Card
+		standing.Retired = time.Time{}
+		if _, moved = self.writeCard(ctx, place, &standing, read.Newest); !agentsWriteConflict(moved) {
+			return moved
+		}
+	}
+	return moved
+}
+
 // Whether a name may be taken by an agent whose card is not the one standing there: the card is retired, and has been
 // NameReuseAfter (§20.5).
 func (self *AgentsClient) reusable(card *AgentCard, now time.Time) bool {
