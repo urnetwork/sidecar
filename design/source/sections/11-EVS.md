@@ -3756,7 +3756,11 @@ older     an import merges a store as old as its export, so a device that went o
           ascending by ref id. The migrate route takes it with those rows from that driver alone and only while the
           repo arrives under the migration, and evs keeps both at reseed-import/<repo>/_, for a reader that asks.
           A device asks once a migration, at its first read of the repo that shows the EvsMoved, or a head below its
-          pin; judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
+          pin. An ask that is refused, cut, held open or answered with junk explains nothing: the head is judged as
+          with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
+          with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
+          the device's log withholds the read with no alarm for one follow's bound, 60 s from the first time, and
+          past it explains nothing. The device judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
           lowers at once every pin of the repo above its row, one with no row to the ref's start, each kept as a loss
           that names the import. A pin at a row's version with another chain is another history: nothing falls, and
           the head is refused as forked. The device keeps the migration as settled, also where it lowered nothing or
