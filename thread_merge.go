@@ -297,7 +297,13 @@ func ThreadInspectFinish(ctx context.Context, v *ThreadVersion, location *Thread
 	if location.Run == (Id{}) || t.Source.Kind == ThreadSourceSession && location.Session == "" {
 		return nil, ErrThreadNoSession
 	}
-	if !threadFinishRef(t.Where.Branch) || !threadFinishRef(location.Target) || location.Target == t.Where.Branch || location.Checkout == "" {
+	if !threadFinishRef(location.Target) || location.Checkout == "" {
+		return nil, ErrThreadInvalid
+	}
+	if t.Where.Branch == "" || t.Where.Branch == location.Target {
+		return nil, errThreadContainerBranch
+	}
+	if !threadFinishRef(t.Where.Branch) {
 		return nil, ErrThreadInvalid
 	}
 	settings = threadSettingsOr(settings)

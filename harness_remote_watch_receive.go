@@ -98,7 +98,7 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		return seq
 	}
 	follow := func(id Id, after uint64) {
-		from, lost, follows := view.resume(id, after, self.harness.stamper.seqOf(id))
+		from, lost, follows := view.resume(id, after, self.harness.stamper.seqOf(id), opts.Level == "status")
 		if lost && follows {
 			from = asked(id, from)
 			// a status watch takes nothing else, and one that takes everything is spared what a working agent did

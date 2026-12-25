@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -299,6 +300,8 @@ type testDirectoryLossCards struct {
 
 	taken       []*sidecar.RecordStreamLoss
 	lookedCount int
+	// what each look answers instead, while it is set
+	lookErr error
 }
 
 func (self *testDirectoryLossCards) ReadStreams(ctx context.Context, repoId sidecar.Id, reads []*sidecar.DirectoryStreamRead) ([]*sidecar.DirectoryStreamVersions, error) {
@@ -326,6 +329,9 @@ func (self *testDirectoryLossCards) StreamCuts(ctx context.Context, repoId sidec
 
 func (self *testDirectoryLossCards) LookStreams(ctx context.Context, repoId sidecar.Id, writerSidecarIds []sidecar.Id) error {
 	self.lookedCount += 1
+	if self.lookErr != nil {
+		return self.lookErr
+	}
 	if slices.Contains(writerSidecarIds, self.writerId) {
 		self.taken = []*sidecar.RecordStreamLoss{self.loss}
 	}
@@ -358,5 +364,65 @@ func TestDirectorySyncReadsAgainPastASignedLoss(t *testing.T) {
 	}
 	if alarms := reader.alarmReasons(); len(alarms) != 0 || cards.lookedCount != 1 {
 		t.Errorf("the loss raised %v, after %d looks", alarms, cards.lookedCount)
+	}
+}
+
+// A stream listed shorter whose head evs then will not show is one wound back, as with no loss at all: it alarms
+// chain_fork, the copy keeps what it verified, though the refusal is one that ends the read of a whole directory, and the
+// other streams are read on. A look that evs could not answer for now fails the first sync alone, with no alarm. Each
+// later sync looks again, whatever moved meanwhile, and takes the loss once evs shows it.
+func TestDirectorySyncAlarmsAStreamWhoseLookFails(t *testing.T) {
+	for _, c := range []struct {
+		lookErr error
+		waits   bool
+	}{
+		{lookErr: &sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}},
+		{lookErr: &sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}},
+		{lookErr: &sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE}, waits: true},
+		{lookErr: errors.New("evs is away"), waits: true},
+	} {
+		world := newTestDirectoryWorld(t, nil)
+		writer, other := world.writer(), world.writer()
+		world.publish()
+		writer.push(3)
+		other.push(1)
+		reader := world.reader(nil)
+		cards := &testDirectoryLossCards{DirectoryCards: world.cardsFor(world.readerId), writerId: writer.sidecarId, loss: &sidecar.RecordStreamLoss{
+			RefId: sidecartest.FakeRecordStreamRefId(world.directoryId, writer.sidecarId), IncidentId: []byte("synthetic incident"), Version: 1,
+		}}
+		reader.client.Bind(cards, nil)
+		reader.mustSync(t)
+
+		cards.lookErr = c.lookErr
+		world.windBack(writer.sidecarId, 1)
+		other.push(1)
+		if c.waits {
+			if err := reader.client.Sync(t.Context()); !errors.Is(err, c.lookErr) {
+				t.Errorf("%v: the first sync answered %v", c.lookErr, err)
+			}
+			if alarms, entries := reader.alarmReasons(), reader.client.Entries(); len(alarms) != 0 || len(entries) != 4 {
+				t.Errorf("%v: the first sync raised %v and left %d entries", c.lookErr, alarms, len(entries))
+			}
+		}
+		for count := range 2 {
+			if err := reader.client.Sync(t.Context()); err != nil {
+				t.Fatalf("%v: a sync past the look that failed: %v", c.lookErr, err)
+			}
+			alarms := reader.alarmReasons()
+			if len(alarms) != count+1 || slices.ContainsFunc(alarms, func(reason sidecar.SidecarRecordAlarm) bool {
+				return reason != sidecar.SidecarRecordAlarmChainFork
+			}) || reader.alarmsNaming(sidecar.SidecarRecordAlarmChainFork, writer.sidecarId) != count+1 {
+				t.Errorf("%v: alarms %v after %d syncs", c.lookErr, alarms, count+1)
+			}
+			if entries := reader.client.Entries(); len(entries) != 5 {
+				t.Errorf("%v: %d entries, not the three of the stream wound back and the other's two", c.lookErr, len(entries))
+			}
+		}
+
+		cards.lookErr, cards.cut = nil, 1
+		reader.mustSync(t)
+		if alarms, entries := reader.alarmReasons(), reader.client.Entries(); len(alarms) != 2 || len(entries) != 3 {
+			t.Errorf("%v: once evs shows the loss, alarms %v and %d entries", c.lookErr, alarms, len(entries))
+		}
 	}
 }

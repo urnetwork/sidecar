@@ -9,7 +9,10 @@
 //	        finds an empty copy, which any loss leaves as it is
 //	asked   before a sync reads, once the cards ref is read, which settles an import of the whole directory, after a sync
 //	        that failed, and before a stream listed below what the copy holds alarms: the binding then looks at that
-//	        stream's head first, which takes a re-seed of that ref alone. With no loss it alarms as ever
+//	        stream's head first, which takes a re-seed of that ref alone. With no loss it alarms as ever, and so it does
+//	        where evs refuses the look, which explains nothing. A look evs could not answer for now fails the sync, and
+//	        alarms where the next sync's fails too, so no stream wound back stays unsaid for as long as evs answers so.
+//	        A sync that alarmed over a failed look goes on with the other streams, and the next looks again
 //	reader  the directory's reader has the losses the copy went on from, and the binding's word on any other, for the
 //	        gaps they left in its writers' chains (record_reader_loss.go)
 
@@ -20,6 +23,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // DirectoryCards that say what the directory's refs lost. Optional: over a binding without it a stream below what the
@@ -36,7 +41,7 @@ var errDirectoryLossTaken = errors.New("directory: it came back shorter under a 
 
 // syncFrom, and once more from the start where the directory came back shorter than the copy holds.
 func (self *DirectoryClient) syncPastLosses(ctx context.Context, cards DirectoryCards, directoryId Id) error {
-	if _, err := self.takeLosses(ctx, cards, directoryId, nil); err != nil {
+	if _, err := self.takeLosses(ctx, cards, directoryId); err != nil {
 		return err
 	}
 	err := self.syncFrom(ctx, cards, directoryId)
@@ -44,24 +49,57 @@ func (self *DirectoryClient) syncPastLosses(ctx context.Context, cards Directory
 		return nil
 	}
 	if !errors.Is(err, errDirectoryLossTaken) {
-		if taken, lossErr := self.takeLosses(ctx, cards, directoryId, nil); lossErr != nil || !taken {
+		if taken, lossErr := self.takeLosses(ctx, cards, directoryId); lossErr != nil || !taken {
 			return err
 		}
 	}
 	return self.syncFrom(ctx, cards, directoryId)
 }
 
-// Takes what cards says the directory lost since this copy last asked, after a look at the streams of lookIds. True where
-// the copy held anything, which is then deleted. The caller holds syncLock.
-func (self *DirectoryClient) takeLosses(ctx context.Context, cards DirectoryCards, directoryId Id, lookIds []Id) (bool, error) {
+// Whether evs answered a look with a refusal of it, rather than with a wait, with something else or not at all.
+func directoryLookRefused(err error) bool {
+	code, ok := RecordStreamRefusalCode(err)
+	return ok && (!EvsRefusalRefusesNothing(code) || code == protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+}
+
+// Looks at the streams of woundIds, each listed below what the copy holds, for a loss that explains it (the file header's
+// asked row). False where a look failed and is to be made again at the next sync, the streams no loss explains alarming
+// meanwhile; an error where the sync ends instead. The caller holds syncLock.
+func (self *DirectoryClient) lookAtWound(ctx context.Context, cards DirectoryCards, directoryId Id, woundIds []Id) (bool, error) {
+	failedBefore := self.lookFailed
+	self.lookFailed = false
+	binding, ok := cards.(DirectoryLossCards)
+	if !ok {
+		return true, nil
+	}
+	looked := true
+	for _, writerId := range woundIds {
+		err := binding.LookStreams(ctx, directoryId, []Id{writerId})
+		if err == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			self.lookFailed = failedBefore
+			return false, err
+		}
+		if !directoryLookRefused(err) {
+			self.lookFailed = true
+			if !failedBefore {
+				return false, err
+			}
+		}
+		looked = false
+		self.log.Warningf("[directory]%s lists less of a stream than this device had read, and gave no look at it: %v", recordChainIdText(directoryId), err)
+	}
+	return looked, nil
+}
+
+// Takes what cards says the directory lost since this copy last asked. True where the copy held anything, which is then
+// deleted. The caller holds syncLock.
+func (self *DirectoryClient) takeLosses(ctx context.Context, cards DirectoryCards, directoryId Id) (bool, error) {
 	binding, ok := cards.(DirectoryLossCards)
 	if !ok {
 		return false, nil
-	}
-	if 0 < len(lookIds) {
-		if err := binding.LookStreams(ctx, directoryId, lookIds); err != nil {
-			return false, err
-		}
 	}
 	losses, err := binding.StreamLosses(ctx, directoryId)
 	if err != nil {

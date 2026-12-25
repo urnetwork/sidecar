@@ -126,6 +126,8 @@ type DirectoryClient struct {
 	syncLock sync.Mutex
 	// the record reader over the copy, replaced at a lost read
 	reader *RecordReader
+	// whether evs could not answer the last sync's look at a stream it listed below the copy (directory_loss.go)
+	lookFailed bool
 
 	stateLock sync.Mutex
 	cards     DirectoryCards

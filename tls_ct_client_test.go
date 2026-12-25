@@ -7,13 +7,18 @@
 package sidecar
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"go/parser"
 	"go/token"
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -429,6 +434,65 @@ func TestTlsCtClientKeepsWhatASourceGaveBeforeItFailed(t *testing.T) {
 			t.Errorf("%s: the rest is %d certificates to %q, %v", source.Name(), len(rest), next, err)
 		}
 	}
+}
+
+// certificate, a PEM fixture, with its serial number made negative, which x509 does not parse, and its leaf's SHA-256.
+func tlsCtTestUnparsed(t *testing.T, certificate string) (string, [sha256.Size]byte) {
+	t.Helper()
+	block, _ := pem.Decode([]byte(certificate))
+	if block == nil {
+		t.Fatal("the fixture is no pem")
+	}
+	// a two-byte INTEGER, the fixtures' serials 0x1001 on
+	serial := bytes.Index(block.Bytes, []byte{0x02, 0x02, 0x10})
+	if serial < 0 {
+		t.Fatal("the fixture's serial number")
+	}
+	block.Bytes[serial+2] = 0x90
+	if _, err := x509.ParseCertificate(block.Bytes); err == nil {
+		t.Fatal("the certificate still parses")
+	}
+	return string(pem.EncodeToMemory(block)), sha256.Sum256(block.Bytes)
+}
+
+// A certificate crt.sh gives whole that does not parse is read past, answered with no key, by its hash and the listing's
+// names and validity. It stopped the source at its id on every read, so nothing logged after it was ever shown. A page
+// that is no certificate, and an entry that says nothing of its certificate, are still the source failing.
+func TestTlsCtClientReadsPastACertificateThatDoesNotParse(t *testing.T) {
+	transport := newTlsCtFixtureTransport(t)
+	source := newTlsCtFixtureClient(t, transport, "").Sources()[1]
+	const unparsedEntry = "7000002"
+	certificate, certSha256 := tlsCtTestUnparsed(t, transport.crtSh.Certificates[unparsedEntry])
+	transport.crtSh.Certificates[unparsedEntry] = certificate
+	certificates, cursor, err := source.Issuances(t.Context(), tlsCtTestZone, "")
+	if err != nil || len(certificates) != 3 || cursor != "7000003" {
+		t.Fatalf("%d certificates to %q, %v", len(certificates), cursor, err)
+	}
+	parsed, unparsed := certificates[0], certificates[1]
+	if unparsed.Source != TlsCtSourceCrtSh || unparsed.SourceId != unparsedEntry || unparsed.CertSha256 != certSha256 || unparsed.SpkiSha256 != ([sha256.Size]byte{}) {
+		t.Errorf("the certificate that does not parse %+v", unparsed)
+	}
+	// its precertificate, the entry before it, has the same names and validity
+	if !slices.Equal(unparsed.DnsNames, parsed.DnsNames) || !unparsed.NotBefore.Equal(parsed.NotBefore) || !unparsed.NotAfter.Equal(parsed.NotAfter) {
+		t.Errorf("the listing's names and validity %+v, want those of %+v", unparsed, parsed)
+	}
+
+	fails := func(what string) {
+		t.Helper()
+		certificates, cursor, err := source.Issuances(t.Context(), tlsCtTestZone, "")
+		if !errors.Is(err, ErrTlsCtSource) || len(certificates) != 1 || cursor != "7000001" {
+			t.Errorf("%s: %d certificates to %q, %v", what, len(certificates), cursor, err)
+		}
+	}
+	transport.crtSh.Certificates[unparsedEntry] = "<html>busy</html>"
+	fails("a page that is no certificate")
+	transport.crtSh.Certificates[unparsedEntry] = certificate
+	for _, entry := range transport.crtSh.Listing {
+		if entry["id"].(float64) == 7000002 {
+			delete(entry, "not_after")
+		}
+	}
+	fails("an entry with no validity")
 }
 
 func TestNewTlsCtClientDialsDirectlyAndRefusesBadSettings(t *testing.T) {
