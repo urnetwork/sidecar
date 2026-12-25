@@ -17283,8 +17283,9 @@ cut       an erasure's first push on the index's ref (the entry's own, or ur/ind
           mask each listed document, at or below its version, from the CUT on, a run card being listed through the
           epoch its CUT names, so at every version of that epoch or an older one (owner decision 459); a set
           version from a signer who may not erase its documents is ignored and alarms (the directory, §16.11), the
-          signer of a CUT judged at its push's own auth pin (11.8's judge), so a set goes on counting once the admin
-          who signed it has gone, and another admin's erasures and the ref's index go on over it; a
+          signer of a CUT judged at its push's own auth pin, one pinned before the device's window taken unjudged as
+          every such statement is (11.9's judged row), so a set goes on counting once the admin who signed it has
+          gone, and another admin's erasures and the ref's index go on over it; a
           CUT that lists documents again for an erasure already complete, a late copy's or the directory's
           30-day sweep's later-signed card's, has its call's rewrite list again (erase, below; owner decision 673),
           a rewrite that finds the erasure dropped from the set since, by another erasure's CUT, saying so, and

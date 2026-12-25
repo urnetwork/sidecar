@@ -61,7 +61,8 @@ type indexFileVersion struct {
 	signerSidecarId Id
 	signedTimeMs    int64
 	// Whether that push was a CUT. evs's reader takes one only from a signer who administered the repo at the push's own
-	// auth pin (evs_verify_format2.go), whoever does now. A listing alone gives it.
+	// auth pin (evs_verify_format2.go), whoever does now. One pinned before what this device retains it takes unjudged, as
+	// it does every right at such a pin (EvsVerifier.takeUnjudged). A listing alone gives it.
 	cut bool
 }
 

@@ -224,8 +224,8 @@ type searchSyncRefArgs struct {
 	// more"'s, as phones keep the team directory. Nil keeps it.
 	keepLatest func() bool
 	// Whether signer could erase the repo's documents at signedTimeMs: an admin of the repo, the directory's too
-	// (§11.12's cut and directory rows). Asked of a set version whose push is not known a CUT, whose signer evs's reader
-	// has judged at its pin. An erasure set version from any other signer is ignored and alarmed, and the
+	// (§11.12's cut and directory rows). Asked of a set version whose push is not known a CUT, whose signer is evs's
+	// reader's to judge. An erasure set version from any other signer is ignored and alarmed, and the
 	// last set one who could signed keeps masking (§11.14's cut row). Required, so a composition cannot leave it out.
 	mayErase func(signer Id, signedTimeMs int64) bool
 }

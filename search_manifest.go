@@ -199,7 +199,7 @@ type SearchSyncWanted struct {
 	CommitVersion uint64
 	// Its push's signed time_ms, at which the erasure set's signer is judged (§11.14's cut row).
 	SignedTimeMs int64
-	// Whether that push was a CUT, whose signer evs's reader has judged at the push's own auth pin.
+	// Whether that push was a CUT, whose signer is evs's reader's to judge (indexFileVersion's cut).
 	Cut bool
 }
 
