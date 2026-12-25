@@ -222,6 +222,7 @@ func (self *ConfigClient) saveVetoes() error {
 	return err
 }
 
+// Keeps every veto held in the store's file, which goes once none is left. The caller holds the vetoes' storeLock.
 func (self *ConfigClient) storeVetoesWithLock() error {
 	keeper := &self.vetoes
 	if keeper.store == nil {
@@ -253,6 +254,8 @@ func (self *ConfigClient) storeVetoesWithLock() error {
 	return writer.Commit()
 }
 
+// Keeps the vetoes this device signed in the record beside the store as well, so they outlive its file. The caller holds the
+// vetoes' storeLock.
 func (self *ConfigClient) recordOwnVetoesWithLock() error {
 	keeper := &self.vetoes
 	if keeper.record == nil {

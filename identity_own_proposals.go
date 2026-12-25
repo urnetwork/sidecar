@@ -547,7 +547,10 @@ func (self *Sidecar) readLapsedProposals() {
 		return
 	}
 	retry := self.settings.alarmSettings().ProposalLapseRetryInterval
-	if catchUp, ok := authority.(SidecarAuthorityCatchUp); ok {
+	// SidecarAuthorityCatchUp, which the page Worker's leg does not name
+	if catchUp, ok := authority.(interface {
+		CatchUp(ctx context.Context) error
+	}); ok {
 		ctx, cancel := context.WithCancel(self.ctx)
 		stop := self.clock.AfterFunc(retry, cancel)
 		err := catchUp.CatchUp(ctx)
