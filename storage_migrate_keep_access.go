@@ -191,7 +191,7 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 		}
 		proposal.Count = self.EvsClient() != nil
 	}
-	migration, err := storageMoveProposeOnce(ctx, engine, proposal, true)
+	migration, err := self.recordStoreRemoval(ctx, engine, identity, inUse, state, proposal)
 	if _, away := EvsHolderOfflineOf(err); away {
 		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRemovalRefusedAway}
 	}
@@ -202,6 +202,16 @@ func (self *Sidecar) ProposeStoreRemoval(ctx context.Context, origin SidecarActO
 	self.offerStoreTake(ctx)
 	self.StorageChanged()
 	return migration, nil
+}
+
+// Records proposal, a removal under state, or answers the one recorded that stands under it. One that a naming since took
+// back goes first: this device may read that naming only now, and asking for the removal again would answer the old record,
+// which the next look takes away, so that the person had asked and nothing stood.
+func (self *Sidecar) recordStoreRemoval(ctx context.Context, engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, state *ConfigState, proposal *StorageMigrationProposal) (*SidecarMigration, error) {
+	if _, err := self.standingStoreRemoval(engine, identity, inUse, state); err != nil {
+		return nil, err
+	}
+	return storageMoveProposeOnce(ctx, engine, proposal, true)
 }
 
 // The removal recorded here that still stands, nil for none (the file header's give up row): one no one started goes

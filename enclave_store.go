@@ -8,8 +8,9 @@
 //	            chip identities its incarnations used (§11.7's keeper rule); the versions released from §7.8's hold with
 //	            their effect keys and the egress-off version naming kind 20's; and per incarnation its provisioning
 //	            state (EnclaveProvisionState): B as sent, the nonce, the setup session's secret s, the keys and
-//	            AttestationResult the evidence bound, the step reached and the tries used, so any untagged consented
-//	            device of the sponsor resumes steps 2-9 from the last step done (§11.7's Resuming)
+//	            AttestationResult the evidence bound, the step reached and the tries used. No device resumes a launch cut
+//	            off before running (D-ENC-10): from the step it reached, any untagged consented device of the sponsor
+//	            closes what it left (enclave_provision_recover.go), and the next start counts its try
 //	format      UTF-8 JSON, one object, "version": 1, at most EnclaveSettings.SettingsFileMaxByteCount; a field this
 //	            build does not know makes the file unreadable here, so no write drops what a newer release wrote
 //	readers     a version is taken only where its push's writer is consented for the member at the newest verified
@@ -18,8 +19,8 @@
 //	            and alarmed (record_alarm path_rule, once a push), and the newest version the read takes is read
 //	            instead (§11.4, §16.6's reading row; IC-23)
 //	writes      by a device that is itself such a writer (ErrEnclaveSettingsWriter otherwise, before anything is read),
-//	            one base-versioned write of the whole file at the version its read saw, a compare-and-set: two devices
-//	            resuming at once each write on the version they read, one lands and the other is refused
+//	            one base-versioned write of the whole file at the version its read saw, a compare-and-set: of two devices
+//	            that write on the version they both read, one lands and the other is refused
 //	            ErrEnclaveSettingsConflict and reads again, so a step advances once
 //	secrets     s, B and the bound keys live only in the vault's EVS ciphertext: the store hands them to the vault's
 //	            one write and to its caller, never to a log, an alarm, an error or a file outside the vault
@@ -96,7 +97,7 @@ type EnclaveReleasedVersion struct {
 	EffectKey string `json:"effect_key"`
 }
 
-// One incarnation's provisioning, as far as steps 2-9 have reached (§11.7's Resuming). Its B, nonce, secret and bound
+// One incarnation's provisioning, as far as steps 2-9 have reached, which no other device goes on with. Its B, nonce, secret and bound
 // keys are the vault's alone.
 type EnclaveProvisionState struct {
 	Incarnation uint64 `json:"incarnation"`

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
 package sidecar
 
@@ -13,26 +13,26 @@ import (
 
 // A mount's state on a disk that fails for a time: a journal does not read, the journals are not listed, or no file is
 // written, as fails says.
-type evsTestFailingStore struct {
+type evsTestFailingMountStore struct {
 	SidecarStore
 	fails string
 }
 
-func (self *evsTestFailingStore) Open(name string) (io.ReadCloser, error) {
+func (self *evsTestFailingMountStore) Open(name string) (io.ReadCloser, error) {
 	if self.fails == "read" && strings.Contains(name, "/"+string(EvsLocalJournals)+"/") {
 		return nil, syscall.EIO
 	}
 	return self.SidecarStore.Open(name)
 }
 
-func (self *evsTestFailingStore) List(prefix string) ([]SidecarStoreEntry, error) {
+func (self *evsTestFailingMountStore) List(prefix string) ([]SidecarStoreEntry, error) {
 	if self.fails == "list" && strings.HasSuffix(prefix, "/"+string(EvsLocalJournals)+"/") {
 		return nil, syscall.EIO
 	}
 	return self.SidecarStore.List(prefix)
 }
 
-func (self *evsTestFailingStore) Create(name string) (SidecarStoreWriter, error) {
+func (self *evsTestFailingMountStore) Create(name string) (SidecarStoreWriter, error) {
 	if self.fails == "write" {
 		return nil, syscall.EIO
 	}
@@ -60,7 +60,7 @@ func TestEvsLocalReceiveRestartTriesAgainOnWhatItFound(t *testing.T) {
 			t.Fatal(err)
 		}
 		clock.advance(time.Second)
-		disk := &evsTestFailingStore{SidecarStore: state.store, fails: fails}
+		disk := &evsTestFailingMountStore{SidecarStore: state.store, fails: fails}
 		state.store = disk
 		restarted := newEvsGitReceiver(receiver.mounts, receiver.mount)
 		if err := restarted.Start(ctx); !errors.Is(err, syscall.EIO) {

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"slices"
+	"strings"
 )
 
 const (
@@ -107,6 +108,11 @@ func evsQueueGoesAlong(record *evsQueueRecord, genesis [sha256.Size]byte) bool {
 		return record.Git != nil && !bytes.HasPrefix(record.RefName, []byte(evsGitTagPrefix))
 	}
 	return false
+}
+
+// Whether two paths are one, or one is below the other.
+func evsQueuePathsMeet(a string, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
 // The waiting changes that take says yes to, in the order made; the caller holds the queue's lock.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -143,6 +144,38 @@ func TestEvsReadAsksAgainWhereHttp2LosesItsAnswer(t *testing.T) {
 			}
 		} else if err != nil || reply.GetPushSequence() != 42 {
 			t.Errorf("%s: %v, %v", test.name, reply, err)
+		}
+	}
+}
+
+// A listing of a repo's refs is asked for again as any read is, also where its answer is cut in its middle, and one that is
+// lost each time is made again soon: a hint's listing given up for good is next made at the hourly resync.
+func TestEvsRefsListingAsksAgainWhereHttp2LosesItsAnswer(t *testing.T) {
+	body, err := proto.Marshal(&protocol.EvsRefsReply{Format: 1, PushSequence: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	died, went := http2.ErrCodeInternal, http2.ErrCodeNo
+	for _, end := range []evsTestHttp2End{{byteCount: 1, code: died}, {byteCount: -1, code: died}, {byteCount: 1, code: went}, {byteCount: -1, code: went}} {
+		for _, lost := range []int{1, 8} {
+			front := &evsTestHttp2Front{body: body, ends: slices.Repeat([]evsTestHttp2End{end}, lost)}
+			server := front.start(t)
+			client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+			client.http.baseUrl, client.http.transport = server.URL, server.Client().Transport
+			repoId := evsTestId("repo")
+			reply, _, err := client.Repo(repoId).listRefHeads(t.Context(), nil)
+			if lost == 1 {
+				if err != nil || reply.GetPushSequence() != 42 || front.count.Load() != 2 {
+					t.Errorf("%+v once: %v, %v, %d requests", end, reply, err, front.count.Load())
+				}
+				continue
+			}
+			if err == nil || int(front.count.Load()) != client.settings.ReadRetryCount+1 {
+				t.Errorf("%+v each time: %v, %d requests", end, err, front.count.Load())
+			}
+			if wait := client.subscriber.refDiscoveryRetryWait(repoId, err); wait != client.settings.ReadRetryWait {
+				t.Errorf("%+v each time: the next listing after %s: %v", end, wait, err)
+			}
 		}
 	}
 }

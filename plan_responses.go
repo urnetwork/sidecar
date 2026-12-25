@@ -265,6 +265,13 @@ func (self *planResponseFrame) finish(call *InferCall, text string, emit InferEm
 	tools := []*InferToolCall{}
 	ids := map[string]bool{}
 	var completed strings.Builder
+	// how many reasoning items something that goes back follows
+	followed := 0
+	reasoned := func() {
+		if usage.planReasoning != nil {
+			followed = len(usage.planReasoning.Items)
+		}
+	}
 	for _, raw := range self.Response.Output {
 		var item struct {
 			Type      string `json:"type"`
@@ -292,6 +299,9 @@ func (self *planResponseFrame) finish(call *InferCall, text string, emit InferEm
 					return errPlanStream
 				}
 				completed.WriteString(part.Text)
+				if part.Text != "" {
+					reasoned()
+				}
 			}
 		case "function_call":
 			if usage.outputCut && item.Status != "completed" {
@@ -306,12 +316,20 @@ func (self *planResponseFrame) finish(call *InferCall, text string, emit InferEm
 			}
 			ids[item.CallId] = true
 			tools = append(tools, &InferToolCall{Id: item.CallId, Name: item.Name, Arguments: item.Arguments})
+			reasoned()
 		default:
 			return errPlanStream
 		}
 	}
 	if text != completed.String() {
 		return errPlanStream
+	}
+	if usage.outputCut && usage.planReasoning != nil {
+		// the reasoning the cut fell in, or whose call it cut, leads to nothing that goes back, and a company may refuse a
+		// request with reasoning that nothing follows
+		if usage.planReasoning.Items = usage.planReasoning.Items[:followed]; followed == 0 {
+			usage.planReasoning = nil
+		}
 	}
 	for _, tool := range tools {
 		emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: tool})

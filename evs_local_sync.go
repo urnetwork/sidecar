@@ -406,7 +406,7 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 	if ref, err = self.restartPastImport(ctx, ref, false); err != nil {
 		return nil, err
 	}
-	if ref, err = self.restartPastReseed(ctx, ref, head.Version); err != nil {
+	if ref, err = self.restartPastReseed(ctx, ref, head); err != nil {
 		return nil, err
 	}
 	if head.Version < ref.Version {

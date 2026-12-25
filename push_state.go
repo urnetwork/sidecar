@@ -58,8 +58,11 @@
 // looked, may show in no page. A page that omits a topic the one before it showed, that comes an hour or more
 // after it, or that comes late and shows nothing as that one did, may have missed one, and so may the first page
 // once the push has been away for longer than UnhintedRefetchInterval (setReached). The next page someone looks
-// at, or the first once the push is back, then tells the subscribers of every topic it omits to look. A native
-// client's pages do none of this.
+// at, or the first once the push is back, then tells the subscribers of every topic it omits to look, and those
+// of the repos to look at every repo they follow, since a repo's first hint may be the lost one. A computer that
+// slept with its socket standing got none of the hints either, and the socket falls, if it does, only once it is
+// awake: the feed marks every UnhintedRefetchInterval that it runs, and a gap longer than AsleepMinGap is time the
+// push was away, for which it asks for a page at once. A native client's pages do none of this.
 //
 // A Community device's holder lanes (push_holder.go; §6.8's Local stores, D-PROTO-24) feed the same machine
 // from each holder's evs/store hints stream, by the rules above with three differences. A lane keeps its own
@@ -106,6 +109,10 @@ type PushClientSettings struct {
 	// waits at it (the file header): SidecarProtocolSettings.UnhintedRefetchInterval's value. Zero or less
 	// leaves it to SyncRefetchInterval, the default.
 	UnhintedRefetchInterval time.Duration
+	// The longest the client may go without running before it takes its computer for one that slept, on a leg whose
+	// pages stand in for hints, which looks every UnhintedRefetchInterval: 1 min. A socket that stands through a
+	// longer sleep may have brought none of its hints. Zero or less: no gap is taken for a sleep.
+	AsleepMinGap time.Duration
 	// The most topics the client tracks, and the most a reset run may name, so a run that never
 	// completes costs a bound: 65,536, past every repo and group a member reads. A run past it is
 	// abandoned for versions, and a topic past it is not tracked.
@@ -126,6 +133,7 @@ type PushClientSettings struct {
 func DefaultPushClientSettings() *PushClientSettings {
 	return &PushClientSettings{
 		SyncRefetchInterval: 1 * time.Hour,
+		AsleepMinGap:        1 * time.Minute,
 		MaxTopicCount:       64 * 1024,
 		RetryMinInterval:    1 * time.Second,
 		RetryMaxInterval:    5 * time.Minute,
@@ -136,6 +144,8 @@ func DefaultPushClientSettings() *PushClientSettings {
 // What a subscriber is told: a hint that raised a topic, or a resync notice that its state may have
 // moved without one.
 type PushNotice struct {
+	// The topic, or evs: alone on a resync notice for every repo of the family, those the client never held a version of
+	// among them.
 	Topic   string
 	Version uint64
 	// The hint's owner MessageType and bytes, when a hint raised the topic: ids, kinds and versions,
@@ -211,6 +221,8 @@ type pushMachine struct {
 	aloneSince time.Time
 	// how often reached turned, by which a page tells whether it was asked for since the push is back
 	reachCount uint64
+	// when the client last marked that it runs, zero where nothing marks it (mark)
+	markedAt time.Time
 	// the topics of the last versions page since the push fell away, nil for none
 	aloneTopics map[string]uint64
 	// whether aloneTopics' core is ver's, as two pages in a row showed it, and not api's clock
@@ -330,12 +342,38 @@ func (self *pushMachine) reach(reached bool, at time.Time) {
 	switch {
 	case !reached:
 		if self.aloneSince.IsZero() {
-			self.aloneSince, self.aloneTopics, self.verExpired = at, nil, false
+			// a computer that slept hears of the fall once it is awake
+			self.aloneSince, self.aloneTopics, self.verExpired = self.mark(at), nil, false
 		}
 	case !self.verExpired && at.Sub(self.aloneSince) <= self.settings.UnhintedRefetchInterval:
 		// too short a time to have cost a hint, and the next page may be an hour on
 		self.aloneSince, self.aloneTopics = time.Time{}, nil
 	}
+}
+
+// Marks that the client runs at at, and answers since when it does: at, or the mark before where longer than AsleepMinGap
+// passed since, as its computer slept.
+func (self *pushMachine) mark(at time.Time) time.Time {
+	last := self.markedAt
+	if last.IsZero() {
+		return at
+	}
+	self.markedAt = at
+	if self.settings.AsleepMinGap < at.Sub(last) {
+		return last
+	}
+	return at
+}
+
+// The mark at at while nothing else is heard. Whether the computer slept with the push reaching the client: the time since
+// the mark before is then one the push was away, which a page asked for now answers for.
+func (self *pushMachine) woke(at time.Time) bool {
+	since := self.mark(at)
+	if since.Equal(at) || !self.aloneSince.IsZero() {
+		return false
+	}
+	self.aloneSince, self.aloneTopics, self.verExpired = since, nil, false
+	return true
 }
 
 // What a versions page asked for at askedAt cannot show of the time pages alone told the client what moved, into
@@ -406,6 +444,8 @@ func (self *pushMachine) standIn(topicVersions map[string]uint64, askedAt time.T
 			action.notices = append(action.notices, PushNotice{Topic: topic, Version: omitted[topic], Resync: true})
 		}
 	}
+	// and so may a repo, which no topic held names
+	action.notices = append(action.notices, PushNotice{Topic: PushTopicEvsPrefix, Resync: true})
 }
 
 // Whether ver may have expired and been made anew since the last page: that one showed topics of it, and every one was
@@ -766,6 +806,8 @@ type pushFeed struct {
 	// whether a person waits at the client while no push reaches it (setUnhinted)
 	unhinted *MonitorValue[bool]
 	done     chan struct{}
+	// the marks that the client runs (runMarks), where any are made
+	marks sync.WaitGroup
 }
 
 // One Subscribe.
@@ -800,6 +842,10 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 		done:              make(chan struct{}),
 	}
 	self.machine.aloneSince = self.wallNow()
+	if 0 < settings.UnhintedRefetchInterval && 0 < settings.AsleepMinGap {
+		self.machine.markedAt = self.machine.aloneSince
+		self.marks.Go(self.runMarks)
+	}
 	go self.run()
 	return self, nil
 }
@@ -810,6 +856,7 @@ func (self *pushFeed) close() {
 	self.cancel()
 	self.stateLock.Unlock()
 	<-self.done
+	self.marks.Wait()
 	self.pendingWrites.Wait()
 }
 
@@ -846,6 +893,26 @@ func (self *pushFeed) setReached(reached bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.machine.reach(reached, self.wallNow())
+}
+
+// Marks every UnhintedRefetchInterval that the client runs, and asks for a page where it finds that it slept, until the
+// feed ends.
+func (self *pushFeed) runMarks() {
+	for {
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-self.clock.After(self.settings.UnhintedRefetchInterval):
+		}
+		woke := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.machine.woke(self.wallNow())
+		}()
+		if woke {
+			self.resync()
+		}
+	}
 }
 
 // Now as a time of day, with no monotonic reading, so that a computer's sleep counts toward ver's hour.
@@ -922,14 +989,14 @@ func (self *pushFeed) subscribeCaughtUp(topic string, callback PushNoticeFunctio
 	return remove, nil
 }
 
-// Every subscriber notice reaches, snapshot under the lock.
+// Every subscriber notice reaches, snapshot under the lock. A family's prefix alone reaches those of the family.
 func (self *pushFeed) subscribersOfWithLock(topic string) []*pushSubscriber {
 	subscribers := []*pushSubscriber{}
 	for subscriber := range self.topicSubscribers[topic] {
 		subscribers = append(subscribers, subscriber)
 	}
 	for _, prefix := range []string{PushTopicGkmGroupPrefix, PushTopicEvsPrefix} {
-		if len(prefix) < len(topic) && topic[:len(prefix)] == prefix {
+		if strings.HasPrefix(topic, prefix) {
 			for subscriber := range self.familySubscribers[prefix] {
 				subscribers = append(subscribers, subscriber)
 			}

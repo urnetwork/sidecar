@@ -794,7 +794,10 @@ type sidecarRunBudgets struct {
 	sidecar *Sidecar
 }
 
-var _ HarnessRunBudgets = (*sidecarRunBudgets)(nil)
+var (
+	_ HarnessRunBudgets        = (*sidecarRunBudgets)(nil)
+	_ harnessAgentBudgetRaises = (*sidecarRunBudgets)(nil)
+)
 
 // See HarnessRunBudgets.
 func (self *sidecarRunBudgets) Ledger() (HarnessRunBudgetLedger, error) {
@@ -808,6 +811,22 @@ func (self *sidecarRunBudgets) Ledger() (HarnessRunBudgetLedger, error) {
 // See HarnessRunBudgets.
 func (self *sidecarRunBudgets) WorstCase(entry *InferCatalogEntry) (uint64, bool) {
 	return computeBudgetWorstCase(entry)
+}
+
+// See harnessAgentBudgetRaises.
+func (self *sidecarRunBudgets) raisedAgentBudget(agentId Id, period ComputeBudgetPeriod) uint64 {
+	budgets, err := sidecarComputeComponent[sidecarBudgets](self.sidecar, budgetComponentName)
+	identity := self.sidecar.currentIdentity()
+	if err != nil || identity == nil {
+		return 0
+	}
+	now, raised := self.sidecar.clock.Now(), uint64(0)
+	for _, raise := range budgets.raisesOf(identity) {
+		if raise.Name == ComputeBudgetNameAgent && raise.SubjectId == agentId && raise.Period == period && now.Before(raise.NotAfter) {
+			raised = max(raised, raise.CapNanoUsd)
+		}
+	}
+	return raised
 }
 
 // Wires the budgets: the component, the router's device-side check (§6.4's step 3), compute_balance's view and the

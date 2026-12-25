@@ -270,6 +270,9 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 	if err := self.daemon.AddSidecar(networkId, running); err != nil {
 		return err
 	}
+	if self.mcpServer != nil {
+		self.mcpServer.Binder().TakeSpooledTaint(running)
+	}
 	if self.searchBudget != nil {
 		if _, err := self.daemon.HostRemoteSearch(networkId, self.searchBudget); err != nil {
 			self.daemon.RemoveSidecar(networkId)
@@ -284,6 +287,15 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 		}
 	}
 	return nil
+}
+
+// Serves mcpServer beside the hosted networks: each one's record, and each later one's, applies the taints that the
+// server's hooks spooled while the network was Locked.
+func (self *urDaemonNetwork) serveMcp(mcpServer *mcp.McpServer) {
+	self.mcpServer = mcpServer
+	for _, network := range self.hosted() {
+		mcpServer.Binder().TakeSpooledTaint(network.Sidecar)
+	}
 }
 
 // The hosted Sidecars, in network order.
@@ -881,6 +893,16 @@ func urDaemonAlwaysOn(options docopt.Opts) bool {
 	return unit && !ephemeral
 }
 
+// The settings the daemon of instance starts from. A cloud VM opens no inbound port (D-SOCK-20), so the daemon
+// --cloud-boot starts there, at every start, opens none of its own to the internet; cloudBoot is empty on any other host.
+func newUrDaemonSettings(instance string, log sidecar.Logger, cloudBoot cloudBootProvider) *sidecar.SidecarSettings {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Instance = instance
+	settings.Log = log
+	settings.LocalSettings.EgressOnly = cloudBoot != ""
+	return settings
+}
+
 // Runs the daemon until ctx ends and the gateway's calls in flight with it, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
@@ -889,9 +911,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
+	// what a signal ends; the context the daemon serves on below has ended by its log's end, however it ended
+	stopping := ctx
 	// ends last, after everything this daemon runs has said what it had to
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
-	defer func() { logFile.end(runErr) }()
+	// the daemon's own word once it runs: an auto-spawned one also ends by another ur's
+	idledOut := func() bool { return false }
+	defer logFile.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+		return runErr, urSupportStopReason(stopping, runErr, idledOut())
+	})
 	log := newUrDaemonLogger(cli.stderr, logFile)
 	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
@@ -909,9 +937,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	} else {
 		logFile.at(stateDirectory)
 	}
-	settings := sidecar.DefaultSidecarSettings()
-	settings.Instance = cli.instance
-	settings.Log = log
+	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.Ingest.Scrub.Environment = urEnviron
 	// a Community network's held store runs evs and gkm in this process (storage_engines.go)
 	settings.Connect.StorageEngines = urStorageEngines
@@ -1032,6 +1058,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}
 		return err
 	}
+	idledOut = daemon.IdledOut
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
 	if gateway != nil {
@@ -1051,7 +1078,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	closeSupportLog := sync.OnceFunc(func() {
-		stopSupportLog(urSupportStopReason(ctx, errors.Join(runErr, daemon.Err()), autoSpawned))
+		stopSupportLog(urSupportStopReason(ctx, errors.Join(runErr, daemon.Err()), daemon.IdledOut()))
 	})
 	defer closeSupportLog()
 	// §16.6's presence prompt: the host's authenticator, nil where it has none (presence.go)
@@ -1366,7 +1393,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §16's MCP, whatever the networks' states: a call on a Locked or Unenrolled one names what the person runs
 	mcpServer := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
-	network.mcpServer = mcpServer
+	network.serveMcp(mcpServer)
 	if settings.Directory.SearchInstructions {
 		// §16.11's instructions from M10: search_agents as their tool, and a personal network's text
 		mcpServer.SetClaimsInstructions(mcp.DirectoryInstructionsSearch)

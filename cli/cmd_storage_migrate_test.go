@@ -199,6 +199,32 @@ func testUrParams(t *testing.T, call *testUrStorageCall) map[string]string {
 	return params
 }
 
+// The time beside the total is the whole move's until it starts, though a repo is left out of it already, and what is left
+// of it from then on, though its first repo, large as it may be, is not freed yet.
+func TestUrStorageMigrateSaysWhatIsLeftOnceItMoves(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	for _, c := range []struct {
+		state sidecar.SidecarMigrationState
+		notes string
+		vault string
+		total string
+	}{
+		{state: sidecar.SidecarMigrationPending, notes: "inventoried", vault: "skipped", total: "total: 3 MiB of 100 GiB room there, about 1m30s"},
+		{state: sidecar.SidecarMigrationRunning, notes: "copied", vault: "inventoried", total: "total: 3 MiB of 100 GiB room there, about 1m30s left"},
+		{state: sidecar.SidecarMigrationPaused, notes: "freed", vault: "inventoried", total: "total: 3 MiB of 100 GiB room there, about 1m30s left"},
+	} {
+		if lines := urStorageWhatMovesLines(scene.migration(c.state, false, c.notes, c.vault)); !slices.Contains(lines, c.total) {
+			t.Errorf("%s: %q", c.state, lines)
+		}
+	}
+	// a review that waits comes before it too
+	waits := scene.migration(sidecar.SidecarMigrationPaused, false, "skipped", "inventoried")
+	waits.NeedsReview = true
+	if lines := urStorageWhatMovesLines(waits); !slices.Contains(lines, "total: 3 MiB of 100 GiB room there, about 1m30s") {
+		t.Errorf("a review: %q", lines)
+	}
+}
+
 // Keep both says which of the two takes the second name: the one that comes over, or, in a store an export brought
 // back, the one from the export.
 func TestUrStorageKeepBothSaysWhichRepoIsRenamed(t *testing.T) {

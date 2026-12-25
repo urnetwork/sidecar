@@ -129,6 +129,52 @@ func TestHarnessMailPresenceOfAWaitingMessage(t *testing.T) {
 	}
 }
 
+// A message missing from a month the receiver reads in part is unknown to the device paired with it too, as it is to the
+// receiver, and no message for its screens as before.
+func TestHarnessMailPresenceOfAMonthTheReceiverReadsInPart(t *testing.T) {
+	pair := newMailRemoteTestPair(t)
+	device, receiver := pair.paired.client, pair.receiver.client
+	tools, err := NewHarnessMailTools(&HarnessMailToolsArgs{
+		Mail: func() (*MailClient, error) { return device, nil }, MailboxId: device.readMailboxId,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	month := MailYearMonth(202611)
+	mailbox := newMailTestStore()
+	testMailAppend(t, mailbox, testMailIndexEntry(1, testMailDayMillis(month, 1)))
+	bind := func() {
+		view := NewMailView(&MailViewArgs{
+			MailboxId: pair.mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings(),
+			Groups: func(ctx context.Context, repoId Id) (mailStore, error) { return nil, ErrEvsPathAbsent },
+		})
+		receiver.stateLock.Lock()
+		defer receiver.stateLock.Unlock()
+		receiver.views[pair.mailboxId] = view
+	}
+	missing := &MailReadArgs{Month: month, Id: testMailId(3)}
+	stands := func() error {
+		return NewHarnessMailPresence(tools).Stands(t.Context(), &SessionMailReference{MessageIds: []string{MailMessageRefText(month, missing.Id)}})
+	}
+	bind()
+	if err := stands(); !errors.Is(err, ErrSessionMailErased) {
+		t.Errorf("a message missing from a month the receiver reads whole: %v", err)
+	}
+	// its group is one the receiver no longer reads
+	content, err := proto.Marshal(&protocol.MailGroupRef{RepoId: testMailId(0xdd).Bytes(), MessageId: missing.Id.Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox.put(MailGroupRefPath(month, missing.Id), content)
+	bind()
+	if err := stands(); err == nil || errors.Is(err, ErrSessionMailErased) {
+		t.Errorf("a message the receiver cannot read: %v", err)
+	}
+	if _, err := device.Read(t.Context(), missing); !errors.Is(err, ErrMailViewEntryAbsent) {
+		t.Errorf("a read of it: %v", err)
+	}
+}
+
 // A device paired with a receiver holds none of its mail: the receiver says whether a message stands. While it is away the
 // device's own kept copy proves nothing, and one rebuild waits on it once however many of its calls read mail.
 func TestHarnessMailPresenceThroughThePairedReceiver(t *testing.T) {
