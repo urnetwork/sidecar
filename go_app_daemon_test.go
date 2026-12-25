@@ -65,8 +65,11 @@ func (self *goAppTestDaemon) want(name string, params any) *DaemonGoAppsReply {
 func TestGoAppDaemonMethodsAreTheCores(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
+	// the storage has the note before the program has its answer
+	answered := make(chan struct{}, 1)
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		program.call("evs.write", map[string]any{"path": "notes/a"}, "one").want(t, "writing", 0)
+		answered <- struct{}{}
 		<-program.ctx.Done()
 		return 0
 	})
@@ -91,7 +94,10 @@ func TestGoAppDaemonMethodsAreTheCores(t *testing.T) {
 	daemon.want(DaemonMethodGoAppsRun, &DaemonGoAppsRunParams{Key: world.key, Digest: daemon.want(DaemonMethodGoAppsReview, params).Review.Digest})
 	question := device.question("notes")
 	daemon.want(DaemonMethodGoAppsAnswer, &DaemonGoAppsAnswerParams{Key: world.key, QuestionKey: question.Key, Digest: question.Digest, Answer: &GoAppAnswer{Access: GoAppAccessReadWrite}})
-	world.await("the note", func() bool { content, _ := world.storage.newest("notes-api/notes/a"); return content == "one" })
+	world.await("the note", func() bool {
+		content, _ := world.storage.newest("notes-api/notes/a")
+		return len(answered) == 1 && content == "one"
+	})
 	page := daemon.want(DaemonMethodGoAppsPage, params).Page
 	if page == nil || len(page.App.Runs) != 1 || len(page.Permissions) != 1 {
 		t.Fatalf("the page is %+v", page)
