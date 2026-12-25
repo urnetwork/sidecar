@@ -28,9 +28,7 @@ type mailSendDaemonTestWorld struct {
 
 func newMailSendDaemonTestWorld(t *testing.T, backends *DaemonMailSendBackends) *mailSendDaemonTestWorld {
 	t.Helper()
-	sidecar, instance, _ := newIdentityTestSidecar(t)
-	// its runs, which say that the test's own process is no agent's
-	sidecar.instance = instance
+	sidecar, _, _ := newIdentityTestSidecar(t)
 	identity := sidecar.Identity()
 	daemon := newDispatchTestDaemon(t)
 	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
