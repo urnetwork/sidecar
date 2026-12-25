@@ -582,6 +582,11 @@ func (self *evsMirrorRun) syncRef(
 		}
 		return refState, nil
 	}
+	if refId == EvsErasureRefId(mirror.repoId) {
+		// an ERASE past what is held may be one whose records were missing when a later one was applied, or another store's
+		// under a number applied before an import
+		self.erasedThrough = min(self.erasedThrough, fromVersion)
+	}
 	head := &EvsVerifiedHead{
 		RepoId: mirror.repoId, RefId: refId, Head: summary, Version: summary.GetVersion(), Chain: headChain,
 		FromVersion: fromVersion, ask: ask, fromChain: fromChain, ownStart: true,

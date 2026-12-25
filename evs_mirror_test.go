@@ -552,3 +552,48 @@ func TestEvsMirrorAppliesTheErasuresOfTheStoreAnImportLeftInUse(t *testing.T) {
 		t.Errorf("%d alarms", alarms)
 	}
 }
+
+// Puts a slot copy under each name into mirror, and answers whether mirror holds one under a name.
+func evsMirrorTestSlots(t *testing.T, mirror *EvsMirror, names ...string) func(name string) bool {
+	t.Helper()
+	for _, name := range names {
+		if err := mirror.Store().Put(EvsMirrorSlotKey(evsTestId(name).Bytes()), strings.NewReader("a slot's bytes")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func(name string) bool {
+		t.Helper()
+		held, err := mirror.Store().Has(EvsMirrorSlotKey(evsTestId(name).Bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+}
+
+// An ERASE whose record the store did not serve at first is applied by the sync that finds it, though a later ERASE was
+// applied before.
+func TestEvsMirrorAppliesAnErasureFoundAfterALaterOne(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	erasures := check.world.erasureRef(check.admin)
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	sync()
+	holds := evsMirrorTestSlots(t, mirror, "erased first", "erased next")
+	first := erasures.erase(&EvsErasedKey{SlotId: evsTestId("erased first")})
+	erasures.erase(&EvsErasedKey{SlotId: evsTestId("erased next")})
+	erasures.missingRecords = map[uint64]bool{first: true}
+	if result := sync(); result.MissingCount != 1 || !holds("erased first") || holds("erased next") {
+		t.Fatalf("a sync that misses the first ERASE's record: %+v", result)
+	}
+	erasures.missingRecords = nil
+	if result := sync(); result.MissingCount != 0 || holds("erased first") {
+		t.Fatalf("a sync that finds the first ERASE's record: %+v, the copy it destroys held: %t", result, holds("erased first"))
+	}
+	if held, ok, err := mirror.Store().Ref(erasures.refId); err != nil || !ok || held.Version != 2 {
+		t.Errorf("what the mirror holds of the erasure ref: %+v %v", held, err)
+	}
+	if result := sync(); result.ErasureCount != 0 {
+		t.Errorf("a sync with no ERASE since: %+v", result)
+	}
+}
