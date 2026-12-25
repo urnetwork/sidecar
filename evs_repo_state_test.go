@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -152,6 +153,18 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	floorKept := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
 	floorKept.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
 	floorKept.MovedGkmFloor = 3
+	// a merge's hidden copy, and the next one, which follows only the one given up before it
+	merged := func(migrationId Id) *protocol.EvsRepoObject {
+		object := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, "m2", 0)
+		object.MigrationId, object.MigrationSourceGenesis = migrationId.Bytes(), bytes.Repeat([]byte{6}, sha256.Size)
+		return object
+	}
+	givenUpId := evsTestId("m2")
+	givenUpDone := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	givenUpDone.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE
+	givenUpGenesis := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	givenUpGenesis.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	givenUpGenesis.MigrationSourceGenesis = bytes.Repeat([]byte{6}, sha256.Size)
 	cases := []struct {
 		prior, next *protocol.EvsRepoObject
 		ok          bool
@@ -159,6 +172,16 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 		{prior: arriving, next: givenUp, ok: true},
 		{prior: whole, next: givenUp, ok: true},
 		{prior: bound, next: givenUp, ok: true},
+		{prior: merged(givenUpId), next: givenUp, ok: true},
+		{prior: merged(givenUpId), next: givenUpWhole},
+		{prior: merged(givenUpId), next: givenUpGenesis},
+		{prior: merged(evsTestId("m3")), next: givenUp},
+		{prior: givenUpDone, next: merged(NextHostedMergeArrivalId(givenUpId)), ok: true},
+		{prior: givenUp, next: merged(NextHostedMergeArrivalId(givenUpId))},
+		{prior: givenUpDone, next: merged(givenUpId)},
+		{prior: givenUpDone, next: merged(evsTestId("m3"))},
+		{prior: givenUpDone, next: merged(NextHostedMergeArrivalId(NextHostedMergeArrivalId(givenUpId)))},
+		{prior: active, next: merged(givenUpId)},
 		{prior: arriving, next: givenUpWhole},
 		{prior: arriving, next: begun},
 		{prior: bound, next: floorKept},

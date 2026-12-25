@@ -274,3 +274,22 @@ func TestHostedDesignationIsNotEndedByALateRetirement(t *testing.T) {
 	net.mustPost(laptop, set, net.hostedMergeSet(laptop, "laptop"))
 	net.everyVerifierAgrees()
 }
+
+// The entry names the move alone, and brings a repo's first copy and the three that may follow it, one id after the other.
+func TestHostedMergeBringsTheCopiesMadeAnew(t *testing.T) {
+	merge := ConfigHostedMerge{MigrationId: testConfigId("the move")}
+	seen := map[Id]bool{}
+	arrivalId := merge.MigrationId
+	for i := range HostedMergeCopyMaxCount + 1 {
+		if !merge.Brings(arrivalId) || seen[arrivalId] {
+			t.Fatalf("copy %d under %s", i, arrivalId)
+		}
+		seen[arrivalId] = true
+		arrivalId = NextHostedMergeArrivalId(arrivalId)
+	}
+	for _, foreignId := range []Id{arrivalId, {}, testConfigId("another move"), NextHostedMergeArrivalId(testConfigId("another move"))} {
+		if merge.Brings(foreignId) {
+			t.Errorf("the entry brings %s", foreignId)
+		}
+	}
+}

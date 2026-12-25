@@ -3,6 +3,8 @@ package evsservice
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -735,4 +737,113 @@ func TestMoveBackUpWaitsNoLongerForAnUnfinishedRemoval(t *testing.T) {
 			fixture.plantRepoObjects(newId)
 		}
 	}
+}
+
+// A gate view of the network's log, whose designated device gives its store over by entry, nil until it does.
+type mergeCopyTestGateViews struct {
+	hostedStorageTestGateViews
+	entry *sidecar.ConfigHostedMerge
+}
+
+type mergeCopyTestView struct {
+	hostedStorageTestView
+	entry *sidecar.ConfigHostedMerge
+}
+
+func (self *mergeCopyTestGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, EvsAuthAnswer) {
+	if networkId != self.networkId {
+		return nil, EvsAuthUnknown
+	}
+	return &mergeCopyTestView{hostedStorageTestView: hostedStorageTestView{sidecarIds: self.sidecarIds}, entry: self.entry}, EvsAuthAllowed
+}
+
+func (self *mergeCopyTestView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	if self.entry == nil || self.entry.SourceGenesisSha256 != sourceGenesisSha256 {
+		return sidecar.ConfigHostedMerge{}, false
+	}
+	return *self.entry, true
+}
+
+// A merge's hidden copy is given up by its own move until the log says that its store was given over, and by nobody once it
+// does or while the log can't be read. The next copy arrives once the last one is gone, under the id that follows, and
+// never where a repo of this network's own moved away.
+func TestMoveGivesUpAMergedCopyUntilItsStoreIsGivenOver(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin, moveId := testId("merged repo"), testId("sidecar-a"), testId("the move")
+	fixture.projectRepo(repoId, admin)
+	views := &mergeCopyTestGateViews{hostedStorageTestGateViews: hostedStorageTestGateViews{networkId: testId("network-a"), sidecarIds: []sidecar.Id{admin}}}
+	fixture.engine.deps.GateViews = views
+	host := fixture.host.ServiceHost()
+	genesis := sha256.Sum256([]byte("the store that is merged"))
+	placeAt := func(repoId sidecar.Id, arrivalId sidecar.Id) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration=merge-"+sidecar.EvsKeyId(arrivalId)+
+			"&source_genesis="+hex.EncodeToString(genesis[:]), fixture.token(admin, repoScope(repoId, "admin")), nil)
+	}
+	place := func(arrivalId sidecar.Id) *httptest.ResponseRecorder { return placeAt(repoId, arrivalId) }
+	giveUp := func(arrivalId sidecar.Id) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/move", fixture.token(admin, repoScope(repoId, "admin")),
+			mustMarshal(t, &protocol.EvsMoveRequest{MigrationId: arrivalId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND}))
+	}
+	requireArriving := func(recorder *httptest.ResponseRecorder, arrivalId sidecar.Id) {
+		t.Helper()
+		object := fixture.repoObject(repoId)
+		if recorder.Code != http.StatusOK || object.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING ||
+			!bytes.Equal(object.GetMigrationId(), arrivalId.Bytes()) || !bytes.Equal(object.GetMigrationSourceGenesis(), genesis[:]) {
+			t.Fatalf("%d, repo/ %v", recorder.Code, object)
+		}
+	}
+	requireArriving(place(moveId), moveId)
+	nextId := sidecar.NextHostedMergeArrivalId(moveId)
+	if recorder := giveUp(nextId); recorder.Code == http.StatusOK {
+		t.Fatal("another copy's id gave the copy up")
+	}
+	requireArriving(place(moveId), moveId)
+
+	fixture.engine.deps.GateViews = nil
+	requireRefusal(t, giveUp(moveId), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	fixture.engine.deps.GateViews = views
+	for range 2 {
+		if recorder := giveUp(moveId); recorder.Code != http.StatusOK {
+			t.Fatalf("the copy was not given up: %d", recorder.Code)
+		}
+		if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED ||
+			object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN || len(object.GetMigrationSourceGenesis()) != 0 {
+			t.Fatalf("a copy given up is %v", object)
+		}
+	}
+	requireRefusal(t, place(nextId), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	fixture.clock.Advance(evsShredSettleWait)
+	for _, final := range []bool{false, true} {
+		if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, moveId, final)); err != nil {
+			t.Fatalf("final %t: %v", final, err)
+		}
+		fixture.clock.Advance(evsShredStragglerWait)
+	}
+	for _, foreignId := range []sidecar.Id{moveId, testId("another move"), sidecar.NextHostedMergeArrivalId(nextId)} {
+		requireRefusal(t, place(foreignId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	}
+	// the first call after a removal names a wait, which the next one is past
+	recorder := place(nextId)
+	if recorder.Code == http.StatusTooManyRequests {
+		fixture.clock.Advance(evsShredSettleWait)
+		recorder = place(nextId)
+	}
+	requireArriving(recorder, nextId)
+
+	// from the entry on the copy is the only one that opens again, ended or not
+	entry := sidecar.ConfigHostedMerge{SourceGenesisSha256: genesis, SidecarId: admin, MigrationId: moveId, At: 1}
+	ended := entry
+	ended.EndedAt = 2
+	for _, given := range []sidecar.ConfigHostedMerge{entry, ended} {
+		views.entry = &given
+		requireRefusal(t, giveUp(nextId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+		requireArriving(place(nextId), nextId)
+	}
+
+	// a repo of this network's own that moved away takes nothing of another log
+	views.entry = nil
+	ownId, awayId := testId("own repo"), testId("moved away")
+	fixture.activeRepo(ownId, admin)
+	fixture.moveOut(ownId, admin, awayId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	requireRefusal(t, placeAt(ownId, moveId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 }

@@ -160,6 +160,11 @@ func (self *storageSecondRun) bringPair(ctx context.Context, pair *SidecarMigrat
 	if merge == nil {
 		return fmt.Errorf("%w: no merge of a %s repo", ErrStorageMergeRefused, pair.Kind)
 	}
+	return self.mergePair(ctx, pair, merge)
+}
+
+// bringPair with the kind's merge. The pair is through only once a pass that wrote nothing found nothing missing.
+func (self *storageSecondRun) mergePair(ctx context.Context, pair *SidecarMigrationPair, merge StorageMergeFunc) error {
 	if _, err := merge(ctx, self.mergeArgs(pair)); err != nil {
 		return err
 	}
