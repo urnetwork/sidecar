@@ -528,6 +528,205 @@ func TestIdleCoverageThenContinues(t *testing.T) {
 	}
 }
 
+// The one coverage entry of the env's writer; fails when there is another count.
+func (self *ingestTestEnv) coverage() *protocol.Coverage {
+	self.t.Helper()
+	coverages := self.writer.of(sidecar.RecordKindCoverage)
+	if len(coverages) != 1 {
+		self.t.Fatalf("%d coverages", len(coverages))
+	}
+	return coverages[0].Body.(*protocol.Coverage)
+}
+
+// The hook events of a Claude Code session that has read nothing untrusted: its start and one prompt.
+func (self *ingestTestEnv) startedSession(sessionId string) (*sidecartest.FakeHarness, sidecar.Id) {
+	self.t.Helper()
+	self.writeTranscript(sessionId, "{}\n")
+	harness := self.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	if err := harness.SessionStart(sessionId, "startup"); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := harness.Hook(harness.Payload(sessionId, "UserPromptSubmit", map[string]any{"prompt": "Fix the build"})); err != nil {
+		self.t.Fatal(err)
+	}
+	return harness, self.runOf("claude", sessionId)
+}
+
+// A coverage entry names every gap (M3's exit), so none is sealed while the run's file, which holds them, does not open:
+// the run idling while its network is Locked waits, and is covered once the file reads, the events the lock lost named
+// though no later event of the session came.
+func TestCoverageWaitsWhileTheRunFileIsLocked(t *testing.T) {
+	env := newIngestTestEnv(t)
+	harness, runId := env.startedSession("s1")
+	idle := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout
+
+	runs := env.network.runs
+	env.network.setState(sidecar.SidecarStateLocked)
+	env.network.runs = nil
+	if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "and then the tests"})); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(3*idle + time.Second)
+	if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != 0 {
+		t.Fatalf("a run whose file does not open was covered: %+v", coverages[0].Body)
+	}
+
+	env.network.runs = runs
+	env.network.setState(sidecar.SidecarStateOnline)
+	env.clock.Advance(idle + time.Second)
+	coverage := env.coverage()
+	if !slices.Contains(coverage.Gaps, sidecar.RecordCoverageGapMissedEvent) {
+		t.Errorf("the coverage names no event the lock lost: %v", coverage.Gaps)
+	}
+	if env.runFile(runId).CoverageMillis == 0 {
+		t.Error("the run file does not note the coverage")
+	}
+}
+
+// A daemon closing while its network is Locked covers no run it cannot read: the run's next event finds it uncovered
+// and counts the downtime.
+func TestCloseLeavesARunWhoseFileIsLocked(t *testing.T) {
+	env := newIngestTestEnv(t)
+	_, runId := env.startedSession("s1")
+	runs := env.network.runs
+	env.network.runs = nil
+	env.ingest.Close(context.Background())
+	if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != 0 {
+		t.Fatalf("a run whose file does not open was covered: %+v", coverages[0].Body)
+	}
+	env.network.runs = runs
+	env.restartIngest()
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "again"})); err != nil {
+		t.Fatal(err)
+	}
+	if !env.hasGap(runId, sidecar.RecordCoverageGapDowntime) {
+		t.Errorf("the run's gaps after the restart: %v", env.runFile(runId).Gaps)
+	}
+}
+
+// A run that lost its file lost the gaps in it, so its coverage names that one.
+func TestCoverageNamesALostRunFile(t *testing.T) {
+	env := newIngestTestEnv(t)
+	_, runId := env.startedSession("s1")
+	if err := env.network.store.Root().Remove("runs/" + runId.String()); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout + time.Second)
+	if coverage := env.coverage(); !slices.Equal(coverage.Gaps, []string{sidecar.RecordCoverageGapRunFileMissing}) {
+		t.Errorf("the coverage of a run with no file names %v", coverage.Gaps)
+	}
+}
+
+// An entry the record did not take covers nothing: the run is covered when the record takes one.
+func TestCoverageIsTriedAgainUntilItSeals(t *testing.T) {
+	env := newIngestTestEnv(t)
+	refused := errors.New("the record takes nothing")
+	var writerErr error
+	env.ingest = NewIngest(&IngestArgs{
+		Server:    env.server,
+		Writers:   func(network McpNetwork) (sidecar.RecordWriter, error) { return env.writer, writerErr },
+		Redactors: func(network McpNetwork) (*sidecar.Redactor, error) { return env.redactor, nil },
+		Record:    sidecar.DefaultSidecarSettings().Record,
+	})
+	harness, runId := env.startedSession("s1")
+	writerErr = refused
+	if err := harness.SessionEnd("s1", "exit"); err != nil {
+		t.Fatal(err)
+	}
+	if env.runFile(runId).CoverageMillis != 0 {
+		t.Error("the run file notes a coverage no record holds")
+	}
+	writerErr = nil
+	env.clock.Advance(sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout + time.Second)
+	if coverage := env.coverage(); !slices.ContainsFunc(coverage.Gaps, func(gap string) bool {
+		code, _, _ := sidecar.RecordCoverageGapParse(gap)
+		return code == sidecar.RecordCoverageGapMissedEvent
+	}) {
+		t.Errorf("the coverage names no entry the record refused: %v", coverage.Gaps)
+	}
+	if env.runFile(runId).CoverageMillis == 0 {
+		t.Error("the run file does not note the coverage")
+	}
+}
+
+// A run idling while nothing can be redacted is not forgotten: it is covered once the redactor is there.
+func TestIdleRunWaitsForItsRedactor(t *testing.T) {
+	env := newIngestTestEnv(t)
+	var redactorErr error
+	env.ingest = NewIngest(&IngestArgs{
+		Server:    env.server,
+		Writers:   func(network McpNetwork) (sidecar.RecordWriter, error) { return env.writer, nil },
+		Redactors: func(network McpNetwork) (*sidecar.Redactor, error) { return env.redactor, redactorErr },
+		Record:    sidecar.DefaultSidecarSettings().Record,
+	})
+	env.startedSession("s1")
+	idle := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout
+	redactorErr = ErrIngestNoRedactor
+	env.clock.Advance(idle + time.Second)
+	if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != 0 {
+		t.Fatal("covered with nothing to redact its last lines")
+	}
+	redactorErr = nil
+	env.clock.Advance(idle + time.Second)
+	env.coverage()
+}
+
+// The events of a session seen while Locked are counted at its run's first event after the unlock, which on a harness
+// that reports no start is the event that opens the run.
+func TestLockedEventsCountAtARunsFirstEvent(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		env := newIngestTestEnv(t)
+		codex := env.harnessIn(sidecartest.FakeHarnessCodex)
+		prompt := func(text string) {
+			t.Helper()
+			if err := codex.Hook(codex.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": text})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if locked {
+			env.network.setState(sidecar.SidecarStateLocked)
+			prompt("Fix the build")
+			env.network.setState(sidecar.SidecarStateOnline)
+		}
+		prompt("and then the tests")
+		if counted := env.hasGap(env.runOf("codex", "s1"), sidecar.RecordCoverageGapMissedEvent); counted != locked {
+			t.Errorf("with events seen while Locked %t, the run's gaps are %v", locked, env.runFile(env.runOf("codex", "s1")).Gaps)
+		}
+	}
+}
+
+// An ingest state that does not read ends no capture: the run starts over, its transcript from the first line, and the
+// gap says so.
+func TestUnreadableIngestStateStartsOver(t *testing.T) {
+	env := newIngestTestEnv(t)
+	_, runId := env.startedSession("s1")
+	env.ingest.detach()
+	writer, err := env.network.store.Root().Create("ingest/" + runId.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte("no state")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	env.restartIngest()
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	before := len(env.writer.of(sidecar.RecordKindTranscript))
+	if err := harness.Hook(harness.Payload("s1", "Stop", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if transcripts := env.writer.of(sidecar.RecordKindTranscript); len(transcripts) != before+1 {
+		t.Errorf("%d transcript entries after the state was lost, %d before", len(transcripts), before)
+	}
+	if !env.hasGap(runId, sidecar.RecordCoverageGapDowntime) {
+		t.Errorf("the run's gaps: %v", env.runFile(runId).Gaps)
+	}
+}
+
 // The initial context keeps each instruction file's base name, scope and the hash and size of its redacted bytes (QD-1925).
 func TestInstructionFilesByHashOnly(t *testing.T) {
 	env := newIngestTestEnv(t)
