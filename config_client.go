@@ -1439,6 +1439,13 @@ func (self *ConfigClient) followJoining(ctx context.Context) error {
 	return confirmErr
 }
 
+// Whether the keychain held no generation of the config repo as a joining device's last follow began.
+func (self *ConfigClient) lacksConfigKey() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.configKeyLacked
+}
+
 // Whether a full pass stopped for want of a config key: the keychain holds a generation of the config repo, but a head
 // is sealed under one made since, which the key client takes only at a state, and it has none before this log stands.
 // The rows-only pass gives it the unconfirmed one, for the config repo's keys alone, as for a device that holds none.
@@ -2187,8 +2194,13 @@ func (self *ConfigClient) floorPin() *bridge.AuthPin {
 // One applied entry as AddEntryCallback reports it: its verdict, its Signed and signers, what took effect there, the
 // recovery windows it moved, the bindings its cascade voided, and the admissions and AdminSet after it.
 func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, after *ConfigState, verdict ConfigVerdict) *SidecarAuthorityEntry {
+	return self.authorityEntryOf(log, log.keptEntry(verdict.Pin.GetVersion()), before, after, verdict)
+}
+
+// authorityEntry of the entry kept, which reads nothing that the log's applying goroutine alone may read; nil for one the
+// log keeps no more.
+func (self *ConfigClient) authorityEntryOf(log *ConfigLog, kept *configKeptEntry, before *ConfigState, after *ConfigState, verdict ConfigVerdict) *SidecarAuthorityEntry {
 	entry := &SidecarAuthorityEntry{Pin: proto.Clone(verdict.Pin).(*bridge.AuthPin), Kind: verdict.Kind, Applied: verdict.Accepted()}
-	kept := log.keptEntry(verdict.Pin.GetVersion())
 	if kept != nil {
 		entry.TimeMs = kept.entry.GetTimeMs()
 		switch kept.entry.GetKind() {
@@ -2224,17 +2236,22 @@ func (self *ConfigClient) authorityEntry(log *ConfigLog, before *ConfigState, af
 		}
 	}
 	entry.VoidedBindings = configVoidedBindings(before, after)
-	for _, sidecarId := range after.SidecarIds() {
-		if row := after.SidecarRow(sidecarId); row.GetRevokedAt() == 0 {
-			entry.AdmissionCount += 1
-		}
-	}
-	for _, memberId := range after.MemberIds() {
-		if configRoleInAdminSet(after.Member(memberId).GetRole()) {
-			entry.AdminMemberIds = append(entry.AdminMemberIds, memberId)
-		}
-	}
+	entry.countAdmissions(after)
 	return entry
+}
+
+// The live admissions and the AdminSet's members at state.
+func (self *SidecarAuthorityEntry) countAdmissions(state *ConfigState) {
+	for _, sidecarId := range state.SidecarIds() {
+		if row := state.SidecarRow(sidecarId); row.GetRevokedAt() == 0 {
+			self.AdmissionCount += 1
+		}
+	}
+	for _, memberId := range state.MemberIds() {
+		if configRoleInAdminSet(state.Member(memberId).GetRole()) {
+			self.AdminMemberIds = append(self.AdminMemberIds, memberId)
+		}
+	}
 }
 
 // A statement that took effect, as an entry's Effects names it.
@@ -2258,29 +2275,32 @@ func configMovedWindows(before *ConfigState, after *ConfigState) []SidecarRecove
 			proto.Equal(previous.row, proposal.row) {
 			continue
 		}
-		window, ok := after.RecoveryWindow(proposalId[:])
-		if !ok {
-			continue
+		if window, ok := after.RecoveryWindow(proposalId[:]); ok {
+			windows = append(windows, configAuthorityWindow(proposalId[:], window))
 		}
-		state := SidecarRecoveryWindowPending
-		switch {
-		case window.Closed == ConfigProposalActivated:
-			state = SidecarRecoveryWindowActivated
-		case window.Closed == ConfigProposalVetoed:
-			state = SidecarRecoveryWindowVetoed
-		case window.ClosedAt != 0 || window.Expired:
-			state = SidecarRecoveryWindowExpired
-		}
-		windows = append(windows, SidecarRecoveryWindow{
-			ProposalId:     bytes.Clone(proposalId[:]),
-			State:          state,
-			Start:          window.Row.GetWindowEntry(),
-			MemberId:       window.MemberId,
-			SidecarId:      window.SidecarId,
-			RecoverySigned: window.Row.GetWindowEntry() != 0,
-		})
 	}
 	return windows
+}
+
+// A recovery window as an entry reports it.
+func configAuthorityWindow(proposalId []byte, window *ConfigRecoveryWindow) SidecarRecoveryWindow {
+	state := SidecarRecoveryWindowPending
+	switch {
+	case window.Closed == ConfigProposalActivated:
+		state = SidecarRecoveryWindowActivated
+	case window.Closed == ConfigProposalVetoed:
+		state = SidecarRecoveryWindowVetoed
+	case window.ClosedAt != 0 || window.Expired:
+		state = SidecarRecoveryWindowExpired
+	}
+	return SidecarRecoveryWindow{
+		ProposalId:     bytes.Clone(proposalId),
+		State:          state,
+		Start:          window.Row.GetWindowEntry(),
+		MemberId:       window.MemberId,
+		SidecarId:      window.SidecarId,
+		RecoverySigned: window.Row.GetWindowEntry() != 0,
+	}
 }
 
 // The recovery bindings an entry's cascade voided: a member's newest binding no cascade voided before the entry and one

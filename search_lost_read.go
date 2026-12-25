@@ -1,9 +1,10 @@
 //go:build !ios_extension
 
-// What goes from a device's index cache when it may read a repo no longer (§5.9's delete row; D-CORE-16; I-19): every
-// file of the repo with its derived data, at once and not at the next search, which on a device whose person was taken
-// off a team may never come. The network's config log says what this sidecar reads, so each entry of it is looked at,
-// and once a start what changed while the device was off.
+// What goes from a device's index cache, and from its cache of another device's store (evs_mirror_cache_destroyed.go's
+// lost row), when it may read a repo no longer (§5.9's delete row; D-CORE-16; I-19): every file of the repo with its
+// derived data, at once and not at the next search, which on a device whose person was taken off a team may never come.
+// The network's config log says what this sidecar reads, so each entry of it is looked at, and once a start what changed
+// while the device was off.
 //
 //	lost    a repo the cache holds and this sidecar has no read right in: its grant or its Team ended, its member or it
 //	        was removed, its consent is not there, or the repo is deleted
@@ -20,8 +21,10 @@ import (
 
 // One network's watch over what its index cache may no longer hold.
 type searchLostReads struct {
-	state  func() *ConfigState
-	cache  func() (*SearchCache, error)
+	state func() *ConfigState
+	cache func() (*SearchCache, error)
+	// EvsClient.cacheDropUnread, given the log's Genesis and the repos this sidecar reads; nil for none
+	unread func(genesis []byte, readable map[Id]bool) error
 	clock  Clock
 	log    Logger
 	self   Id
@@ -32,9 +35,9 @@ type searchLostReads struct {
 	readable map[Id]bool
 }
 
-// Deletes what a lost read leaves in this network's index cache, from the follower's standing until the function
+// Deletes what a lost read leaves in this network's index cache and in evs's cache, from the follower's standing until the function
 // answered is called.
-func (self *SidecarConfigFollower) bindLostReads(config *ConfigClient, sidecarId Id) func() {
+func (self *SidecarConfigFollower) bindLostReads(config *ConfigClient, evs *EvsClient, sidecarId Id) func() {
 	active := self.recordClientActive(config)
 	lost := &searchLostReads{
 		state: func() *ConfigState {
@@ -43,7 +46,8 @@ func (self *SidecarConfigFollower) bindLostReads(config *ConfigClient, sidecarId
 			}
 			return config.State()
 		},
-		cache: self.sidecar.SearchCache, clock: self.clock, log: loggerOrDefault(self.log), self: sidecarId,
+		cache: self.sidecar.SearchCache, unread: evs.cacheDropUnread,
+		clock: self.clock, log: loggerOrDefault(self.log), self: sidecarId,
 		wake: make(chan struct{}, 1), done: make(chan struct{}),
 	}
 	ctx, cancel := context.WithCancel(self.ctx)
@@ -80,7 +84,7 @@ func (self *searchLostReads) run(ctx context.Context) {
 		case <-self.wake:
 		}
 		if err := self.look(ctx); err != nil && ctx.Err() == nil {
-			self.log.Infof("[search]what this device may read no longer stays in its index cache for now: %v", err)
+			self.log.Infof("[search]what this device may read no longer stays in its caches for now: %v", err)
 		}
 	}
 }
@@ -111,15 +115,19 @@ func (self *searchLostReads) look(ctx context.Context) error {
 		self.readable = readable
 		return nil
 	}
+	errs := []error{}
+	if self.unread != nil {
+		// first, since an index cache that cannot open holds up only its own
+		errs = append(errs, self.unread(state.GenesisSha256(), readable))
+	}
 	cache, err := self.cache()
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
 	repoIds, err := cache.RepoIds()
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
-	errs := []error{}
 	for _, repoId := range repoIds {
 		if readable[repoId] {
 			continue

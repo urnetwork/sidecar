@@ -312,8 +312,13 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	}
-	if end.stopReason == HarnessStopEnded || end.stopReason == HarnessStopAborted {
-		if err := self.deliverPartial(context.WithoutCancel(ctx)); err != nil {
+	if end.stopReason != HarnessStopBackgrounded && end.stopReason != HarnessStopPlanPending {
+		// whatever ended it, a run past its deadline lists what is left (§35.9)
+		self.stopAtDeadline(self.harness.clock.Now(), false)
+	}
+	if end.deliversPartial() {
+		if err := self.deliverPartial(context.WithoutCancel(ctx)); err != nil && end.errorMessage == "" {
+			// what ended the run already says more than its delivery's failure
 			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	}

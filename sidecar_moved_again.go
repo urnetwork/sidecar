@@ -5,7 +5,8 @@
 //
 //	removal  before the MemberRevoke of a person is signed, this device signs for what their devices moved in; what it
 //	         can't sign for holds the removal, unless the person read that and goes on (config_inbox_keys.go's rows)
-//	role     so it does before a change of roles, for the repos the member's devices administer by the old role alone
+//	role     so it does before a change of roles, for the repos the member's devices administer by the old role alone, by
+//	         a row that ends with it too, as the one the Team record's or directory's maker filed does (aclTeamOwnRow)
 //	lost     the revocation of a lost or stolen device is signed at once, and this device signs right after it landed,
 //	         before the base that its bridge block takes, which waits for the repos whose signer the log or this device's
 //	         last look tells is gone, and for MovedAgainSaveHold at most; the keeper looks at the others
@@ -70,6 +71,8 @@ func evsMovedHoldsBase(owed []*EvsMovedOwed) bool {
 type evsMovedAsk struct {
 	repoId     Id
 	leavingIds []Id
+	// the rows name an admin who is gone, with no position, and this device looked at the repo never yet
+	roleGone bool
 	// whether it was looked at, none after a store that did not answer where the looks end there
 	looked bool
 	owed   []*EvsMovedOwed
@@ -454,7 +457,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 	}
 	asks := []*evsMovedAsk{}
 	for _, repoId := range state.movedRepoIds() {
-		_, rowEnd := state.movedRowAdminsGone(repoId, nil)
+		goneIds, rowEnd := state.movedRowAdminsGone(repoId, nil)
 		rowGone := passed < rowEnd
 		if !state.movedReads(repoId, ownId) {
 			switch {
@@ -465,12 +468,21 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			}
 			continue
 		}
-		if looked, due := self.movedAgain.due(state, repoId); due && (looked || rowGone) && !self.movedAgain.streamsAlone(repoId) {
-			asks = append(asks, &evsMovedAsk{repoId: repoId})
+		// A row that counted only while its device's member had a role, as the Team record's maker's does, says of no position
+		// that it ended there: the store is asked once a start, and one that is away may hide what that device signed, but
+		// for one that the newest base passed.
+		looked, due := self.movedAgain.due(state, repoId)
+		roleGone := !looked && slices.ContainsFunc(goneIds, func(goneId Id) bool {
+			return state.movedAdminEnd(repoId, goneId) == 0 && !state.movedEndPassed(repoId, goneId)
+		})
+		if due && (looked || rowGone || roleGone) && !self.movedAgain.streamsAlone(repoId) {
+			asks = append(asks, &evsMovedAsk{repoId: repoId, roleGone: roleGone})
 		}
 	}
 	// any device's end has every merged repo looked at once more
-	adminGone := func(ask *evsMovedAsk) bool { return self.movedAgain.adminGone(state, ask.repoId, passed) }
+	adminGone := func(ask *evsMovedAsk) bool {
+		return ask.roleGone || self.movedAgain.adminGone(state, ask.repoId, passed)
+	}
 	self.lookMovedTogether(ctx, state, asks, adminGone)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -485,8 +497,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 		if err == nil {
 			// a base that passed the end already leaves nothing to hold
 			owed = slices.DeleteFunc(owed, func(ref *EvsMovedOwed) bool {
-				end := state.movedAdminEnd(repoId, ref.SignerId)
-				return ref.vouch != nil || end != 0 && end <= passed
+				return ref.vouch != nil || state.movedEndPassed(repoId, ref.SignerId)
 			})
 			if len(owed) == 0 {
 				continue

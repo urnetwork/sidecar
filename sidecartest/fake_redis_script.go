@@ -202,6 +202,30 @@ func (self *fakeRedisTwinStore) StreamGroupCreateFromStartWithLock(key string, g
 	return true, nil
 }
 
+func (self *fakeRedisTwinStore) StreamGroupKeepWithLock(key string, group string, consumer string, entryId string) (bool, error) {
+	id, err := parseRedisStreamId(entryId)
+	if err != nil {
+		return false, err
+	}
+	entry, groupState, err := self.redis.groupWithLock(key, group)
+	if err != nil {
+		return false, err
+	}
+	at := slices.IndexFunc(groupState.pending, func(pending *fakeRedisPending) bool {
+		return pending.id == id && pending.consumer == consumer
+	})
+	if at < 0 {
+		return false, nil
+	}
+	if !slices.ContainsFunc(entry.stream.entries, func(streamEntry *fakeRedisStreamEntry) bool { return streamEntry.id == id }) {
+		// an entry trimmed from the stream leaves the pending list too (Redis 7's XCLAIM)
+		groupState.pending = slices.Delete(groupState.pending, at, at+1)
+		return false, nil
+	}
+	groupState.pending[at].deliveredAt = self.redis.clock.Now()
+	return true, nil
+}
+
 func (self *fakeRedisTwinStore) StreamLastWithLock(key string) (*sidecar.RedisStreamEntry, bool, error) {
 	entry, err := self.redis.streamEntryWithLock(key, false)
 	if err != nil || entry == nil || len(entry.stream.entries) == 0 {

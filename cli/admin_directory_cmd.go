@@ -2,6 +2,7 @@
 // RECORD-M6-23, RECORD-M10-04):
 //
 //	ur admin directory [--runs=<runs>] [--workers=<workers>] [--window=<days>] [--keep=<days>] [--searchable=<days>]
+//	ur admin directory new        the next directory, in place of one a person deleted (cmd_admin_directory_new.go)
 //
 // With no option it prints the team's settings as this device honors them. Otherwise it signs, only after a yes on
 // /dev/tty, through a Confirm method: --runs and --workers file ServiceSettings.directory into the config head (an
@@ -40,9 +41,12 @@ const (
 )
 
 var _ = registerUrAdminPart(&urAdminPart{
-	word:  "directory",
-	usage: []string{"  ur admin directory [--runs=<runs>] [--workers=<workers>] [--window=<days>] [--keep=<days>] [--searchable=<days>] [--network=<network>]"},
-	run:   runUrAdminDirectory,
+	word: "directory",
+	usage: []string{
+		"  ur admin directory [--runs=<runs>] [--workers=<workers>] [--window=<days>] [--keep=<days>] [--searchable=<days>] [--network=<network>]",
+		"  ur admin directory new",
+	},
+	run: runUrAdminDirectory,
 })
 
 func init() {
@@ -264,6 +268,9 @@ func urAdminDirectoryParamsOf(options docopt.Opts) (*urAdminDirectoryParams, err
 
 // Prints the settings, or signs the change after a yes on /dev/tty.
 func runUrAdminDirectory(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if urOptionBool(options, "new") {
+		return runUrAdminDirectoryNew(ctx, cli)
+	}
 	params, err := urAdminDirectoryParamsOf(options)
 	if err != nil {
 		return err

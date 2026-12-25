@@ -454,41 +454,12 @@ func TestIndexCutPartsWaitOnAFullSet(t *testing.T) {
 	}
 }
 
-// ur evs erasures lists an erasure in parts once, under its own id, not done while its own last CUT is out.
+// ur evs erasures lists an erasure in parts once, under its own id: not done while its own last CUT is out, though each
+// part's last ERASE says that part complete, and not stalled while its parts end one after the other. The ERASEs are sent
+// here as an eraser sends them, since the stand-in's repo is a general one, whose history proves no part rewritten. That an
+// eraser sends them is TestIndexCutPartsListsEveryDocument's and, on evs's engine,
+// TestEvsFileEraseOfMoreDocumentsThanOneCutEndsEndToEnd's.
 func TestEvsErasuresListAnErasureInPartsOnce(t *testing.T) {
-	ctx := context.Background()
-	writer, _, _, key := testDropLimitShardWorld(t)
-	writer.world.autoRefs = true
-	erasureId := evsTestId("erasure")
-	if _, err := writer.repo.Erase(ctx, &EvsEraseArgs{
-		ErasureId: erasureId, Keys: []*EvsErasedKey{{SlotId: evsTestId("entry slot")}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	events := []*SidecarErasure{}
-	result, err := testIndexLimitEraser(t, writer, nil, &events).CutParts(ctx, &IndexCutPartsArgs{
-		ErasureId: erasureId, DocumentCount: 1,
-		Documents: []*IndexCutDocument{{Key: key, Version: 1}, {Key: [indexIdByteCount]byte{0xff, 1}, Version: 1}, {Key: [indexIdByteCount]byte{0xff, 2}, Version: 1}},
-	})
-	if err != nil || !result.Through {
-		t.Fatalf("%+v, %v", result, err)
-	}
-	if erases, err := writer.repo.ReadErasures(ctx, 0); err != nil || len(erases) != 2 {
-		t.Fatalf("%d ERASEs, the entry's and the first part's: %v", len(erases), err)
-	}
-	listed, err := writer.repo.Erasures(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(listed) != 1 || listed[0].ErasureId != erasureId || listed[0].State != SidecarErasureRewriting {
-		t.Fatalf("the erasures listed: %+v", listed)
-	}
-}
-
-// It is listed so to its end: not done while its own last CUT is out, though each part's last ERASE says that part
-// complete, and not stalled while its parts end one after the other. That an eraser sends these ERASEs is
-// TestIndexCutPartsListsEveryDocument's and, on evs's engine, TestEvsFileEraseOfMoreDocumentsThanOneCutEndsEndToEnd's.
-func TestEvsErasuresListAnErasureInPartsToItsEnd(t *testing.T) {
 	ctx := context.Background()
 	writer, _, _ := newEvsTestDropPusher(t)
 	writer.world.autoRefs = true
