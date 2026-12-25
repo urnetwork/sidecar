@@ -1026,9 +1026,9 @@ type GkmSettings struct {
 	PendingPassCount int
 	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
 	CommitSendCount int
-	// How many times a group's creation is sent while gkm sheds it: 6, over 25 s. An idle gkm process keeps a share of
-	// the write budget (§11.13, P1EvenShare), but one that spent it hears of a larger one up to three intervals of 5 s
-	// after a write asks. Non-positive sends it once.
+	// How many times a group's creation is sent while gkm sheds it: 6, over 25 s. While others' writes take all
+	// of the write budget (§11.13) an idle gkm process has no share, and its next comes up to three intervals of 5 s
+	// after a write asks for one. Non-positive sends it once.
 	CreateShedSendCount int
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
