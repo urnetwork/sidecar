@@ -38,6 +38,8 @@ func computeChutesUsdcStoreError(err error) error {
 		return errComputeUsdcRequestReserved
 	case errors.Is(err, model.ErrComputeUsdcRequestNotReserved):
 		return errComputeUsdcRequestNotReserved
+	case errors.Is(err, model.ErrComputeUsdcNetworkShare):
+		return errComputeUsdcNetworkShare
 	default:
 		return err
 	}
@@ -45,14 +47,14 @@ func computeChutesUsdcStoreError(err error) error {
 
 // Runs the check against the account state locked for admission.
 func (self *computeChutesUsdcPostgresStore) reserve(ctx context.Context, account computeUsdcAccountRef, requestId operator.Id,
-	units computeUsdcUnits, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
+	units computeUsdcUnits, share *model.ComputeUsdcNetworkShare, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
 	if self.now == nil || check == nil {
 		return errComputeUsdcInput
 	}
 	barrierKey := sidecar.EvsKeyId(requestId)
 	testHookBarrier(BarrierComputeChutesUsdcReserveBefore, barrierKey)
 	defer testHookBarrier(BarrierComputeChutesUsdcReserveAfter, barrierKey)
-	err := model.ComputeUsdcReserve(self.env, ctx, computeChutesUsdcModelAccount(account), requestId, int64(units), self.now(),
+	err := model.ComputeUsdcReserveWithin(self.env, ctx, computeChutesUsdcModelAccount(account), requestId, int64(units), self.now(), share,
 		func(state model.ComputeUsdcAccountState) error {
 			var balance *computeUsdcBalance
 			if state.Balance != nil {
@@ -65,6 +67,13 @@ func (self *computeChutesUsdcPostgresStore) reserve(ctx context.Context, account
 			})
 		})
 	return computeChutesUsdcStoreError(err)
+}
+
+// Reads the network's open reservations without reserving.
+func (self *computeChutesUsdcPostgresStore) networkFull(ctx context.Context, account computeUsdcAccountRef, share *model.ComputeUsdcNetworkShare,
+	units computeUsdcUnits) (bool, error) {
+	full, err := model.ComputeUsdcNetworkFull(self.env, ctx, computeChutesUsdcModelAccount(account), share, int64(units))
+	return full, computeChutesUsdcStoreError(err)
 }
 
 // Supplies the durable billing-id lookup to reconciliation and returns the outcome after the transaction.

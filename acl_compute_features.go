@@ -6,7 +6,7 @@
 //	reserve   ServiceSettings.auth_features (11) and ProjectionSettings.auth_features (3), uint32 bits: agent_repos 1,
 //	          compute_policy 2, listeners 4, enclaves 8, implicit_tag_owners 16 (AuthFeature; QD-1754, QD-1801, whose
 //	          activation is a reviewed act of its own, never a first head's default nor TurnOnAuthFeature's: see
-//	          acl_compile_implicit_tags.go); SIDECAR_CAPABILITY_ENCLAVE (8), capability
+//	          acl_compile_implicit_tags.go), mail_rules 32 (acl_mail_rules.go); SIDECAR_CAPABILITY_ENCLAVE (8), capability
 //	          bit 3, beside them, which admissions refuse as an unknown bit before the base that turns enclaves on
 //	          (config_enclave.go, which registers it)
 //	compile   each base's rows carry ProjectionSettings.auth_features from its head's ServiceSettings
@@ -81,6 +81,9 @@ const (
 	// (acl_compile_implicit_tags.go, config_admit.go). Turned on only by the reviewed activation
 	// (Sidecar.ActivateImplicitTagOwners), which seals the inventory's commitment beside the bit.
 	AuthFeatureImplicitTagOwners AuthFeature = 16
+	// The default policies' mail rules (acl_mail_rules.go): each member's own addresses, an Owner's or Admin's groups and
+	// admin's, a receiver's ask with no end, and the forms mail:autogroup:self and mail:autogroup:groups.
+	AuthFeatureMailRules AuthFeature = 32
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -93,11 +96,12 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureListeners, name: "listeners"},
 	{feature: AuthFeatureEnclaves, name: "enclaves"},
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
+	{feature: AuthFeatureMailRules, name: "mail_rules"},
 }
 
 // Every bit the format names.
 const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
-	AuthFeatureImplicitTagOwners
+	AuthFeatureImplicitTagOwners | AuthFeatureMailRules
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"
@@ -260,7 +264,7 @@ func (self *ConfigState) RequireAuthFeature(feature AuthFeature, position uint64
 	switch {
 	case feature == 0 || feature&^authFeaturesKnown != 0:
 		return fmt.Errorf("%w: %d names no feature", ErrAuthFeatureOff, feature)
-	case !self.AuthFeatureOn(feature):
+	case !self.recordedFeatureOn(feature):
 		return fmt.Errorf("%w: %s is not on at position %d", ErrAuthFeatureOff, feature, position)
 	case position <= self.base.n:
 		return fmt.Errorf("%w: position %d is not past the base at %d", ErrAuthFeatureOff, position, self.base.n)

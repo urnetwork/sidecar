@@ -32,7 +32,7 @@ const (
 var releaseStepFunctionNames = []string{
 	"go_mod_edit_module", "go_mod_edit_require", "go_mod_edit_gvisor", "go_mod_drop_require", "go_edit_require",
 	"go_edit_require_subpackages", "go_mod_fork_rebase_local_replaces", "go_mod_fork_prepare", "go_mod_fork_tidy",
-	"go_mod_fork", "sidecar_release_edit", "smtpproof_release_edit", "sidecar_cli_release_edit",
+	"go_mod_fork", "sidecar_cli_restore_paths", "sidecar_release_edit", "smtpproof_release_edit", "sidecar_cli_release_edit",
 }
 
 // The edits, in the order sidecar_release_publish runs them, without its commits and tags.
@@ -117,7 +117,8 @@ func (self *fixture) writeReleaseInputs() {
 	smtpproofPaths := "var smtpproofPaths = []string{\"@module@/smtpproof\", \"example.com/x/v2\"}\n"
 	self.write("release_paths.go", "package sidecar\n\nvar releasePaths = []string{\"@module@\", \"@module@/protocol\"}\n\n"+smtpproofPaths)
 	self.write("smtpproof/release_paths.go", "package smtpproof\n\n"+smtpproofPaths)
-	self.write("cli/release_paths.go", "package main\n\n"+smtpproofPaths)
+	self.write("cli/release_paths.go", "package cli\n\n"+smtpproofPaths)
+	self.write("cli/engine/engine.go", "package engine\n\nimport _ \"@module@/protocol\"\n\nvar enginePaths = []string{\"@module@/cli\", \"@module@/cli/engine\"}\n")
 	self.write("LICENSE", fixtureMplLicense)
 	for _, name := range []string{"DESIGN.md", "DESIGN-REVIEW1.md", "HANDOFF.md", "FEEDBACK-SYSTEM.md", "design/source/a.md", "research_notes/a.md"} {
 		self.write(name, "a document\n")
@@ -293,7 +294,7 @@ func TestReleaseStepFindingsCatchEachKindOfDifference(t *testing.T) {
 		change func(string) string
 		want   string
 	}{
-		{"cli/main.go", func(text string) string {
+		{"cli/program.go", func(text string) string {
 			return strings.ReplaceAll(text, "smtpproof"+releaseSuffix, strings.TrimPrefix(releaseSuffix, "/")+"/smtpproof")
 		}, "the two rewrites differ"},
 		{"cli/go.mod", func(text string) string { return text + "\nreplace " + sidecarBasePath + " => ..\n" }, "run.sh replaces"},

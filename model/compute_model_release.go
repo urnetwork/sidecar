@@ -10,10 +10,10 @@
 // pin in place, before it is the release's manifest. The release's pipeline signs it after (DESIGN §4.10).
 //
 // SHA256SUMS is `shasum -a 256`'s text form, as build/all/ursums writes it: one line a file, its lowercase hex SHA-256,
-// two spaces and its plain name, each line ended by a newline. The release key signs it under ur-release
-// (sidecar.VerifyComputeReleaseSignature); the mirror serves a released manifest's files only once those signed sums
-// list the manifest's own SHA-256, so an unsigned or draft manifest serves nothing. A build pins no release key until
-// the key ceremony, so until then every manifest is refused.
+// two spaces and its plain name, each line ended by a newline. A release of ur carries it with two signatures, both
+// required, as ur update requires them: Ed25519 and ML-DSA-87, by the keys every app of ours is released with
+// (connect's releasesig; owner decision 1149). The mirror serves a released manifest's files only once those signed
+// sums list the manifest's own SHA-256, so an unsigned or draft manifest serves nothing.
 //
 // Every function here is a function of its arguments, so safe for concurrent use.
 
@@ -26,9 +26,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/urnetwork/connect/releasesig"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -36,9 +38,18 @@ import (
 // The label a missing pin's placeholder is derived under.
 const computeModelDraftPinLabel = "urnetwork compute model draft pin "
 
-// A release's sums or their signature refused: past their bounds, not shasum's form, not signed by the release key, or
-// not listing what they must. Wrapped beside the signature's own refusal where that is the reason.
+// The line of a release's sums that names it a release of ur, and its version: the archive every release of ur lists
+// (build/all/ur/artifacts.txt). The same keys sign the apps' releases, whose sums list none.
+var computeModelReleaseArchiveRegex = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[0-9a-f]{64}  (ur-([0-9]+\.[0-9]+\.[0-9]+-[0-9]+)-linux-amd64\.tar\.gz)$`)
+})
+
+// A release's sums or their signatures refused: past their bounds, not shasum's form, not signed by both release keys,
+// or not a release of ur's.
 var ErrComputeModelReleaseRefused = errors.New("release sums refused")
+
+// The refusal's reason where SHA256SUMS isn't signed by both release keys as a release of ur.
+var errComputeModelReleaseSignature = errors.New("SHA256SUMS is not signed by both release keys as a release of ur")
 
 // The manifest data holds, a draft: as sidecar.ParseInferManifest, but a model file may carry no index_sha256, which
 // reads empty. Refused with sidecar.ErrInferManifestInvalid as ParseInferManifest refuses.
@@ -143,23 +154,44 @@ func ComputeModelDraftManifestPinned(manifest *sidecar.InferManifest, sha256Inde
 	return data, nil
 }
 
-// A release's SHA256SUMS whose signature verified: each file's lowercase hex SHA-256 to the name it is listed under.
+// A release's signed sums, as ur release fetch writes them beside each other.
+type ComputeModelReleaseFiles struct {
+	// SHA256SUMS; SHA256SUMS.sig, the Ed25519 signature; SHA256SUMS.sigs, both signatures with their keys' ids.
+	Sums       []byte
+	Signature  []byte
+	Signatures []byte
+}
+
+// A release's SHA256SUMS whose signatures verified: each file's lowercase hex SHA-256 to the name it is listed under.
 type ComputeModelReleaseSums struct {
 	sha256Names map[string]string
 	names       map[string]bool
 }
 
-// The sums of a release, once signature, an armored SSHSIG over sums' exact bytes, verifies under ur-release by one of
-// releaseKeys, and sums is shasum's text form: one line a file, a lowercase hex SHA-256, two spaces and a plain name,
-// no name twice. Refused with ErrComputeModelReleaseRefused past the settings' bounds, with the signature's own refusal
-// beside it, sidecar.ErrComputeReleaseKeyAbsent where releaseKeys is empty, and for any line not of that form.
-func VerifyComputeModelReleaseSums(sums []byte, signature []byte, releaseKeys []ssh.PublicKey, settings *ComputeModelMirrorSettings) (*ComputeModelReleaseSums, error) {
-	if settings.ReleaseSumsMaxByteCount < int64(len(sums)) || settings.ReleaseSignatureMaxByteCount < int64(len(signature)) {
-		return nil, fmt.Errorf("%w: past %d bytes of sums or %d of signature", ErrComputeModelReleaseRefused,
+// The sums of a release of ur, once both of its signatures verify under releaseKeys, releasesig.ReleaseKeys in a build,
+// and the sums are shasum's text form: one line a file, a lowercase hex SHA-256, two spaces and a plain name, no name
+// twice. Refused with ErrComputeModelReleaseRefused past the settings' bounds, where either signature is missing or
+// doesn't verify, where the sums are another app's, and for any line not of that form.
+func VerifyComputeModelReleaseSums(files *ComputeModelReleaseFiles, releaseKeys releasesig.Keys, settings *ComputeModelMirrorSettings) (*ComputeModelReleaseSums, error) {
+	sums := files.Sums
+	if settings.ReleaseSumsMaxByteCount < int64(len(sums)) ||
+		settings.ReleaseSignatureMaxByteCount < int64(max(len(files.Signature), len(files.Signatures))) {
+		return nil, fmt.Errorf("%w: past %d bytes of sums or %d of a signature file", ErrComputeModelReleaseRefused,
 			settings.ReleaseSumsMaxByteCount, settings.ReleaseSignatureMaxByteCount)
 	}
-	if err := sidecar.VerifyComputeReleaseSignature(sums, signature, releaseKeys); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrComputeModelReleaseRefused, err)
+	// read before anything is verified, but only as what the check is then held to: these same sums must be signed
+	archive := computeModelReleaseArchiveRegex().FindSubmatch(sums)
+	if archive == nil {
+		return nil, fmt.Errorf("%w: %w: it lists no archive of ur", ErrComputeModelReleaseRefused, errComputeModelReleaseSignature)
+	}
+	_, err := releasesig.Check(releasesig.Policy{State: releasesig.State2}, releaseKeys, releasesig.Release{
+		Version:    string(archive[2]),
+		Sha256Sums: sums,
+		Sig:        files.Signature,
+		Sigs:       files.Signatures,
+	}, string(archive[1]))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w: %w", ErrComputeModelReleaseRefused, errComputeModelReleaseSignature, err)
 	}
 	refuse := func(line int, why string) error {
 		return fmt.Errorf("%w: line %d %s", ErrComputeModelReleaseRefused, line, why)

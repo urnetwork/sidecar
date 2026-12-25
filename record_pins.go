@@ -2,16 +2,17 @@
 // read it, across every stream of the log, since two ingesters can split one writer's entries, and the pins it keeps
 // in the record component's sealed directory, so a stream wound back or a chain rewritten after a restart shows:
 //
-//	read/<log_id>   each stream's version read through, and each writer's contiguous head {seq, leaf}
+//	read/<log_id>   each stream's version read through, and each writer's contiguous head {seq, leaf} as far as every
+//	                entry was judged (record_unchecked.go): never a head this device merely read
 //
 // A writer's chain runs seq from 1, prev_sha256 32 zero bytes at seq 1 and the leaf before after it. A leaf already
 // held is a copy, shown once with every copy's place kept. A seq held with another leaf, or an entry whose prev is not
 // the held leaf at seq - 1, is a fork, whichever of the two arrives first: both are kept, the later shown forked, and
 // chain_fork raised. A seq past the contiguous head + 1 is a gap: kept, and chain_gap raised at once for a writer with
 // no deposit right on the log, whose stream lands in seq order, and past ChainGapTimeout for one that deposits, since
-// one ingester's push can land before another's. After a sync, a head below its pin, or a pinned seq holding another leaf, alarms; a stream's version
-// below its pin is a stream wound back, chain_fork. Expiry by BASE (section 5.5's expired row) is not told from a gap
-// here: BASE is not yet on RecordStreams, so a chain cut by expiry alarms too.
+// one ingester's push can land before another's. After a sync, a head below its pin, or a pinned seq holding another
+// leaf, alarms; a stream's version below its pin is a stream wound back, chain_fork. Expiry by BASE (section 5.5's
+// expired row) is not told from a gap here: BASE is not yet on RecordStreams, so a chain cut by expiry alarms too.
 //
 // Not safe for concurrent use: the reader holds each log's sync lock around it.
 
@@ -47,6 +48,15 @@ type recordReadChain struct {
 	// the highest seq held, and how many were held when it was found: seqs are only added
 	highestSeq   uint64
 	highestCount int
+	// the unforked entries held whose writer's right was not judged at their own pin, by seq, and, while there are any,
+	// how far up the chain a judged entry vouches for them (record_unchecked.go)
+	unjudged   map[uint64]*RecordReadEntry
+	vouchedSeq uint64
+	// how far up the chain other devices' words judge it (record_judged_word.go): those entries stay in unjudged, so
+	// that no pin of this device's rests on them
+	wordSeq uint64
+	// this run raised that the chain does not hold what this device keeps of it
+	judgedAlarmed bool
 	// when the current gap was first seen, Unix milliseconds, 0 for none
 	gapMillis  int64
 	gapAlarmed bool

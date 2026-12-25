@@ -18,7 +18,7 @@
 // stdout carries frames and nothing else: every log, refusal and error goes to stderr. A request's reply never holds a
 // token, a key or the pass, which the daemon's walk refuses before this process sees it.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -8,7 +8,7 @@
 // IPv6 query while the translator is off; its packets read back on either family with their checksums, and the tun
 // hands it only a query to mDNS's group from the host's own address, or over IPv6 a link-local one.
 
-package main
+package cli
 
 import (
 	"bytes"

@@ -325,6 +325,9 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	if ctx != nil && self.KeyDeliveryOnly() && before != nil {
 		go self.runHintItem(ctx, func() { self.deliverAdmittedFirstWraps(ctx, before, state) })
 	}
+	if ctx != nil {
+		go self.runHintItem(ctx, func() { self.forgetShredded(ctx, state) })
+	}
 }
 
 // The first wraps of the admissions this device signed (§3.7's F1 and §7.9's wrapped row: "signing an admission, it
@@ -1459,11 +1462,15 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 		return
 	}
 	hints.setWorkWait(self.args.beforeWork)
-	func() {
+	state := func() GkmAuthView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.hintsCtx = ctx
+		return self.state
 	}()
+	if state != nil {
+		go self.runHintItem(ctx, func() { self.forgetShredded(ctx, state) })
+	}
 	pending := func(repoId Id) {
 		self.hintTask(ctx, "pending", repoId, func() {
 			var granting bool

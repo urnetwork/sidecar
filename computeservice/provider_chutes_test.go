@@ -1,7 +1,7 @@
 // Chutes' provider adapter (provider_chutes.go) against the synthetic Chutes API of broker_chutes_test.go, on the relay
 // world's signed policy: the registered constructor refusing the defaults, the instance list and the invoke on the
-// route the policy pins alone, one instance's evidence relayed as fetched, and the usage lookup and catalog read it
-// refuses. The API answers in the provider's published shapes; it is no capture of Chutes' live API.
+// route the policy pins alone, one instance's evidence relayed as fetched, and the usage lookup it refuses. The API
+// answers in the provider's published shapes; it is no capture of Chutes' live API.
 package computeservice
 
 import (
@@ -78,6 +78,12 @@ func TestComputeChutesProviderDoesNotBuildOnTheDefaults(t *testing.T) {
 		},
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) {
 			settings.Broker.PrepareTimeout = 0
+		},
+		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) {
+			settings.ModelsUrl = "http://models.example/v1/models"
+		},
+		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) {
+			settings.CatalogMaxByteCount = 0
 		},
 		func(args *ComputeProviderArgs, settings *ComputeChutesProviderSettings) { settings.Tee = nil },
 	} {
@@ -303,8 +309,8 @@ func TestComputeChutesProviderRelaysOneInstancesEvidence(t *testing.T) {
 	}
 }
 
-// The usage lookup and the catalog read are refused, never answered unknown or empty, and Chutes' payment and balance
-// stay unbuilt here: no payment, the balance not offered.
+// The usage lookup is refused, never answered unknown, and Chutes' payment and balance stay unbuilt here: no payment,
+// the balance not offered.
 func TestComputeChutesProviderRefusesItsUnbuiltCalls(t *testing.T) {
 	ctx := context.Background()
 	w := newTestTeeRelay(t)
@@ -312,9 +318,6 @@ func TestComputeChutesProviderRefusesItsUnbuiltCalls(t *testing.T) {
 	provider := newTestChutesProvider(t, w, api, testChutesProviderCredentials)
 	if usage, err := provider.Usage(ctx, "served"); err == nil || usage != nil || !errors.Is(err, errComputeChutesProvider) {
 		t.Errorf("the usage lookup answered %v, %v", usage, err)
-	}
-	if catalog, err := provider.Catalog(ctx); err == nil || catalog != nil {
-		t.Errorf("the catalog read answered %v, %v", catalog, err)
 	}
 	if provider.Payment().Method != ComputeProviderPaymentDirect {
 		t.Error("Chutes lost the explicit fallback")

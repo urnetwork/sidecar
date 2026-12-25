@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The only block data a receiver gets (§15.9.2, D-BW-5). The repo is
 // member-owned. A reader needs its device's own ReaderKey even when it

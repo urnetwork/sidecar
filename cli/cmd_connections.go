@@ -16,7 +16,7 @@
 // The daemon refuses connections.disconnect to a caller with a harness process among its ancestors, so an agent's shell
 // cannot disconnect a service. Every string the daemon answers reaches the terminal through HarnessSanitizeLine.
 
-package main
+package cli
 
 import (
 	"context"

@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -38,6 +39,11 @@ type harnessTurnRoute struct {
 	tried      []string
 	once       string
 	moveReason string
+	// Where the run chose another verified seller, and the one it went back from in this turn (harness_turn_seller.go).
+	seller *inferTeeSellerMove
+	left   string
+	// An attempt that lost its race by failing may have been paid, so the turn makes no further one by itself.
+	lost bool
 }
 
 // Start a separately charged attempt under its actual selection.
@@ -48,9 +54,11 @@ func (self *harnessTurnRoute) open(ctx context.Context, selection *InferCatalogR
 // The second TEE instance receives its own hold and independent router admission.
 func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *InferCatalogResolution, hold *harnessRunBudgetHold, hedge bool, target *inferTeeHedge) (*harnessTurnAttempt, error) {
 	call := *self.request
-	call.gatewayPlan = nil
+	call.gatewayPlan, call.gatewayKey = nil, nil
 	call.turnCharge = &inferTurnCharge{}
-	if self.primary.Name != selection.Name {
+	if self.seller != nil && self.seller.selection.Name == selection.Name {
+		call.alternate = self.seller.alternate()
+	} else if self.primary.Name != selection.Name {
 		call.alternate = &inferAlternate{name: selection.Name, once: selection.Name == self.once}
 		self.tried = append(self.tried, selection.Name)
 	}
@@ -102,7 +110,12 @@ func (self *harnessTurnRoute) other(ctx context.Context, hedge bool, before func
 	if self.once != "" && len(self.tried) == 0 {
 		selection = self.router.alternateSelection(ctx, self.primary, &inferAlternate{name: self.once, once: true})
 	} else {
-		selection = self.router.nextAlternate(ctx, self.primary, self.tried)
+		tried := self.tried
+		if self.seller != nil {
+			// the seller that is answering is no second one
+			tried = append(slices.Clone(tried), self.seller.selection.Name)
+		}
+		selection = self.router.nextAlternate(ctx, self.primary, tried)
 	}
 	if selection == nil {
 		return nil, nil
@@ -158,24 +171,42 @@ func (self *harnessTurnRoute) choose(ctx context.Context, hold *harnessRunBudget
 		if first == nil && err == nil {
 			return nil, nil, newInferError(InferErrorModelRefused, "the selected alternate is no longer available")
 		}
+	} else if self.seller != nil {
+		var held bool
+		if hold, held = self.agent.holdAtSeller(self.seller, hold); held {
+			first, err = self.open(ctx, self.seller.selection, hold, false)
+		}
+		if !held || err != nil && ctx.Err() == nil {
+			first, err = self.toPicked(ctx)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
 	} else {
 		first, err = self.open(ctx, self.primary, hold, false)
 	}
 	if err != nil {
-		if !inferCanFailOver(inferErrorOf(err)) {
+		if first, err = self.failOver(ctx, err); err != nil {
 			return nil, nil, err
 		}
-		self.moveReason = inferErrorOf(err).Reason
-		next, nextErr := self.other(ctx, false, nil)
-		if nextErr != nil {
-			return nil, nil, nextErr
-		}
-		if next == nil {
-			return nil, nil, err
-		}
-		first = next
 	}
 	return self.race(ctx, first)
+}
+
+// Another provider's attempt after a refusal that permits the move; else the refusal itself.
+func (self *harnessTurnRoute) failOver(ctx context.Context, err error) (*harnessTurnAttempt, error) {
+	if !inferCanFailOver(inferErrorOf(err)) {
+		return nil, err
+	}
+	self.moveReason = inferErrorOf(err).Reason
+	next, nextErr := self.other(ctx, false, nil)
+	if nextErr != nil {
+		return nil, nextErr
+	}
+	if next == nil {
+		return nil, err
+	}
+	return next, nil
 }
 
 // Catalog and admission can touch storage. Never put those reads in front
@@ -281,8 +312,31 @@ func (self *harnessTurnRoute) race(ctx context.Context, first *harnessTurnAttemp
 			}
 			if second != nil {
 				self.discard(first, event.Error)
+				self.lost = self.lost || event.Error.taken
 				first, second = second, nil
 				continue
+			}
+			if self.lost && !event.Error.taken {
+				// the hedge was refused, but the call it raced may have been paid: the turn ends as that one's does
+				failure := event.Error.clone()
+				failure.taken = true
+				if self.seller != nil {
+					self.seller.leave()
+				}
+				return first, &InferEvent{Kind: InferEventError, Error: failure}, nil
+			}
+			if self.seller != nil && harnessSellerCannot(event.Error) {
+				self.discard(first, event.Error)
+				next, err := self.toPicked(ctx)
+				if err != nil {
+					return nil, nil, err
+				}
+				first = next
+				alarm = nil
+				continue
+			}
+			if self.seller != nil && harnessSellerLost(event.Error) {
+				self.seller.leave()
 			}
 			if inferCanFailOver(event.Error) {
 				self.moveReason = event.Error.Reason
@@ -310,7 +364,7 @@ func (self *harnessTurnRoute) race(ctx context.Context, first *harnessTurnAttemp
 // Keep the ordinary path for local engines and injected routers. The native
 // remote path routes this one turn without changing the agent's next model.
 func (self *harnessAgent) turnRoute(ctx context.Context, request *InferRequest, primary *InferCatalogResolution) *harnessTurnRoute {
-	if !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan {
+	if !primary.Entry.remote() || primary.Entry.Kind.personal() {
 		return nil
 	}
 	router := self.harness.turnRouter()
@@ -319,6 +373,9 @@ func (self *harnessAgent) turnRoute(ctx context.Context, request *InferRequest, 
 	}
 	route := &harnessTurnRoute{agent: self, router: router, primary: primary, request: request, once: self.takeProviderChoice(primary.Name)}
 	route.tokens = self.harness.hedgePromptTokens(ctx, primary.Entry, request)
+	if route.once == "" {
+		route.seller = self.runSeller(ctx, router, primary, route.tokens)
+	}
 	return route
 }
 

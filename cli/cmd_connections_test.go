@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur connect's service forms, ur connections and ur disconnect (cmd_connect.go, cmd_connections.go,
 // cmd_connections_connect.go; CONN-M13-10): each form to its method with its params, the acts confirmed on /dev/tty
@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -74,7 +75,9 @@ func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
 			},
 		})
 	}
-	return urConnectionsGuardMethods(methods)
+	return urConnectionsGuardMethods(methods, func(ctx context.Context, call *sidecar.DaemonCall) bool {
+		return urConnectionsUnderHarness(ctx, call)
+	})
 }
 
 func (self *testUrConnectionsStand) recorded() ([]string, []bool, []json.RawMessage) {
@@ -476,5 +479,45 @@ func TestUrDisconnectListsLinks(t *testing.T) {
 	if !strings.Contains(out, "failed (temporarily_unavailable)") || !strings.Contains(out, "removed the calendar link work") ||
 		!strings.Contains(out, "disconnected personal") {
 		t.Fatalf("the disconnect printed %q", out)
+	}
+}
+
+// Making, ending and rerouting a connection are refused under a harness of any network ur hosts, not only of the one the
+// call is for: with the call's own network's check passed, the daemon's own look at the caller still refuses, here one it
+// cannot name.
+func TestUrConnectionsGuardLooksAtEveryHostedNetwork(t *testing.T) {
+	started, stop := startTestUrSupportDaemon(t, shortTestDirectory(t))
+	defer stop(sidecar.SupportLogStopReasonClosed)
+	underHarness := urConnectionsUnderHarness
+	defer func() { urConnectionsUnderHarness = underHarness }()
+	urConnectionsUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool { return false }
+	guarded := 0
+	for _, method := range urConnectionsMethods(&urDaemonNetwork{daemon: started.daemon}) {
+		if !slices.Contains(urConnectionsGuardedMethods, method.Name) {
+			continue
+		}
+		guarded += 1
+		call := &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, Confirmed: true}
+		if _, err := method.Handler(t.Context(), call); !errors.Is(err, errUrConnectionsUnderHarness) {
+			t.Errorf("%s: %v", method.Name, err)
+		}
+	}
+	if guarded != len(urConnectionsGuardedMethods) {
+		t.Fatalf("%d guarded methods", guarded)
+	}
+}
+
+// Each way a sign-in ends without a connection has words of its own.
+func TestUrConnectionEndingsHaveWords(t *testing.T) {
+	words := map[string]string{}
+	for _, code := range []string{
+		sidecar.DaemonConnectionCodeDeclined, sidecar.DaemonConnectionCodeExpired, sidecar.DaemonConnectionCodeReplaced,
+		sidecar.DaemonConnectionCodeOtherMember, sidecar.DaemonConnectionCodeRedirect,
+	} {
+		fix := urConnectionRefusalFix(&sidecar.DaemonConnectionRefusal{Code: code})
+		if other, ok := words[fix]; ok || fix == "" {
+			t.Errorf("%s and %s both say %q", code, other, fix)
+		}
+		words[fix] = code
 	}
 }

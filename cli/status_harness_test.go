@@ -1,4 +1,4 @@
-package main
+package cli
 
 // `ur status`'s harness lines (MCP-M6-04): a harness installed fail-closed is named with what the form does there,
 // one installed fail-open is not.

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -250,14 +251,32 @@ type ConfigAdoptedRun struct {
 	policy     configAdoptPolicy
 }
 
-// The rules that can change a verdict. A spend check is an opaque callback,
-// so its evidence belongs to the verifier that ran it.
+// The rules that can change a verdict. The verifier that judged a run holds a
+// copy of the settings of the one that writes it (ConfigSequencer's
+// verifierSettings), so the rules compare by value and never by where they are.
 type configAdoptPolicy struct {
 	pinRetentionMs int64
 	recovery       ConfigRecoverySettings
 	prefix         AclPrefixSettings
-	spend          *ConfigLogSettings
+	spend          any
 	keyed          bool
+}
+
+// A spend check as its rules compare: ours by its settings, nil for none, and
+// any other by itself. One that does not compare is the same only within the
+// settings that hold it.
+func configAdoptSpendRules(settings *ConfigLogSettings) any {
+	switch check := settings.AclSpendCheck.(type) {
+	case nil:
+		return nil
+	case *SpendCheck:
+		return *check.settings
+	default:
+		if reflect.ValueOf(check).Comparable() {
+			return check
+		}
+		return settings
+	}
 }
 
 // The policy a verifier's settings give, by which WriteRun refuses a run
@@ -267,16 +286,13 @@ func configAdoptPolicyOf(settings *ConfigLogSettings) configAdoptPolicy {
 	if prefix == nil {
 		prefix = DefaultAclPrefixSettings()
 	}
-	policy := configAdoptPolicy{
+	return configAdoptPolicy{
 		pinRetentionMs: settings.BasePinRetention.Milliseconds(),
 		recovery:       *settings.recovery(),
 		prefix:         *prefix,
+		spend:          configAdoptSpendRules(settings),
 		keyed:          settings.BridgeBodyJudge != nil,
 	}
-	if settings.AclSpendCheck != nil {
-		policy.spend = settings
-	}
-	return policy
 }
 
 // The run's newest verified pin, nil for no run.

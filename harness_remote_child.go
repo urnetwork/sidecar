@@ -29,6 +29,7 @@ type HarnessRemoteChild struct {
 	ended        bool
 	checked      bool
 	answer       string
+	leavesActs   bool
 	listeners    []func()
 }
 
@@ -185,6 +186,7 @@ func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemot
 			return "", false
 		}
 		if result.Ended {
+			self.leavesActs = result.Open
 			return self.accept(ctx, result)
 		}
 		if result.Text != "" || result.Checked || result.Tainted || result.Marks != 0 {
@@ -360,6 +362,16 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	if err := parent.journalWith(life, entry, nil, false, ""); err != nil {
 		return nil, err
 	}
+	// the child acts from the first subscription on
+	ended, err := parent.nameRemoteChild(life, registered.Run, target.writer)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if !keep {
+			ended(true, false)
+		}
+	}()
 	if !stop() || life.Err() != nil {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -385,6 +397,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 		}
 		remote.Close()
 		cancel()
+		ended(text != "", child.leavesActs)
 		reason := HarnessStopError
 		if text != "" {
 			reason = HarnessStopEnded

@@ -115,6 +115,8 @@ type ApproverLog interface {
 	FileDecision(ctx context.Context, logId Id, storedSigned []byte, runId *Id) (*RecordEntryRef, error)
 	// Files a cancel, its Signed as stored, beside its request in logId.
 	FileCancel(ctx context.Context, logId Id, storedSigned []byte) (*RecordEntryRef, error)
+	// The request of approvalId in this member's own vault, answered or not, and that log.
+	VaultRequest(ctx context.Context, approvalId Id) (Id, *StoredApprovalRequest, error)
 	// The logs this device reads approvals in.
 	approvalLogs() ([]Id, error)
 }
@@ -577,7 +579,7 @@ func (self *ApprovalApprover) find(ctx context.Context, approvalId Id) (*RecordP
 // person's confirmation; check is the presence check this sidecar's own request takes, asked over the countersigned
 // bytes of the decision's act of one, nil where the host holds no presence key, which refuses an own request.
 func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decision *SidecarRequestDecision, origin SidecarActOrigin, check SidecarPresenceCheck) error {
-	if origin != SidecarActConfirmed {
+	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return ErrSidecarActMode
 	}
 	if decision == nil || (decision.Decision != SidecarDecisionApprove && decision.Decision != SidecarDecisionDeny) {
@@ -603,7 +605,8 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		// this computer's own request, which its person withdraws with no unlock
 		switch {
 		case decision.Decision == SidecarDecisionDeny && decision.Selected == nil:
-			return self.Cancel(ctx, approvalId, origin)
+			// in the log it was shown from, as a decision is filed
+			return self.cancelIn(ctx, approvalId, []Id{waiting.LogId})
 		case channel == ApprovalChannelUnlock:
 			return ErrApprovalTakesUnlock
 		}
@@ -748,17 +751,23 @@ func approverPresenceKey(authority SidecarAuthority, identity *SidecarIdentity, 
 // approval logs holds it, after the person's confirmation alone. A use reserved before it still completes (§16.6's
 // cancel row).
 func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin SidecarActOrigin) error {
-	if origin != SidecarActConfirmed {
+	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return ErrSidecarActMode
 	}
 	if _, _, _, err := self.standing(); err != nil {
 		return err
 	}
-	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
+	logIds, err := self.log.approvalLogs()
 	if err != nil {
 		return err
 	}
-	logIds, err := self.log.approvalLogs()
+	return self.cancelIn(ctx, approvalId, logIds)
+}
+
+// Signs the cancel of approvalId and files it in the first of logIds that holds its request. The caller has judged who
+// asks and this device's standing.
+func (self *ApprovalApprover) cancelIn(ctx context.Context, approvalId Id, logIds []Id) error {
+	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
 	if err != nil {
 		return err
 	}

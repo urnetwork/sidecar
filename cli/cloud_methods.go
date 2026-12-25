@@ -8,7 +8,7 @@
 // CLOUD_NOT_OFFERED. A confirmed create uses the hosted device's mint for an ordinary, untagged VM. The daemon
 // supplies no authority for a tagged indexer enclave. The native host relays no cloud method.
 
-package main
+package cli
 
 import (
 	"sync"

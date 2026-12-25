@@ -48,10 +48,6 @@ func (self *Daemon) mayOpenKeychains(hello *DaemonHello) bool {
 	})
 }
 
-// A caller that may not open a keychain (DaemonCall.MayOpenKeychain) asked to.
-var ErrDaemonUnlockRefused = errors.New(
-	"only the person can open the keychain, and under an agent or an editor ur can't tell the two apart: use the URnetwork app, or ur unlock in an ordinary terminal")
-
 // Whether the call's session may open a keychain that is shut (Daemon.mayOpenKeychains).
 func (self *DaemonCall) MayOpenKeychain() bool {
 	return self.daemon != nil && self.daemon.mayOpenKeychains(self.Hello)

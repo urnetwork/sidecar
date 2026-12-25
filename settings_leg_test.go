@@ -257,11 +257,11 @@ func TestDefaultsAreTheLegs(t *testing.T) {
 			got:  settings.MemoryBudgetByteCount,
 			want: [4]any{int64(128 * 1024 * 1024), int64(32 * 1024 * 1024), int64(16 * 1024 * 1024), int64(32 * 1024 * 1024)},
 		},
-		// §18.4's app hosts, which receive only while open and never index mail (owner decision 197)
+		// §18.4's app hosts and ur.io's page, which receive only while open and never index mail (owner decisions 197, 1150)
 		{
 			name: "mail profile",
 			got:  DefaultMailSettings().Profile,
-			want: [4]any{MailHostProfileDaemon, MailHostProfileIos, MailHostProfileAndroid, MailHostProfileDaemon},
+			want: [4]any{MailHostProfileDaemon, MailHostProfileIos, MailHostProfileAndroid, MailHostProfilePage},
 		},
 	}
 	for _, check := range checks {

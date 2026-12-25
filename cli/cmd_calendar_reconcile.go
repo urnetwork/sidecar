@@ -11,7 +11,7 @@
 // among its ancestors: the answer is the person's, never an agent's. Every string the daemon answers reaches the
 // terminal through HarnessSanitizeLine.
 
-package main
+package cli
 
 import (
 	"context"

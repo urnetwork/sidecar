@@ -32,15 +32,6 @@ func (self *evsTestWriter) dropDevice(t *testing.T, server *evsTestDropServer, s
 	return device
 }
 
-// evs's word on a drop.
-func (self *evsTestWriter) dropStatus(drop *EvsDropHistoryResult, state protocol.EvsDropState) *protocol.EvsDropStatus {
-	pushed := drop.Pushes[0]
-	return &protocol.EvsDropStatus{
-		DropId: pushed.DropId.Bytes(), RefId: self.world.refId.Bytes(), PushId: pushed.PushId.Bytes(), Version: pushed.Version,
-		NotBeforeMs: pushed.NotBefore.UnixMilli(), State: state,
-	}
-}
-
 // Syncs the mirror whole while evs still serves every segment, as one made before the drop's job ran.
 func (self *evsTestDropDevice) mirrorsBefore(t *testing.T) {
 	t.Helper()

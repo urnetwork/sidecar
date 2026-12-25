@@ -13,6 +13,11 @@
 //     move to held (owner decision 184), so no hold is ever billed or shown. Logical bytes, never provisioned capacity.
 //   - Who is charged is the host's to say (ComputeStorageSampler): server names the networks whose hosted bytes are on
 //     credits. A network with no bytes, or whose hour comes to zero, is charged nothing.
+//   - A suspended network is charged for the StorageSuspendDeleteAfter (30 days) its reserve pays and for no hour that
+//     ends later (computeStorageCarried): a store that stays longer, since nobody can bring it home yet, is carried by
+//     URnetwork (owner decisions 1203 and 1236), never a debt that a later top-up pays first. The sample still names
+//     the network, so its reserve is not released as an emptied store's is; the first hour after its suspension ends is
+//     charged again.
 //   - An hour no run reached is not charged afterwards: a run reads the count as it stands, and never bills an earlier
 //     hour at a count it did not read, so a missed hour is under-billed rather than guessed.
 //   - Its cost is zero: no provider bills a stored byte by the hour, and the storage cost per GB is a measurement
@@ -110,9 +115,12 @@ func ComputeWriteStorageHour(env operator.Env, ctx context.Context, settings *mo
 type ComputeStorageChargeResult struct {
 	// The hour charged: its start.
 	HourStart time.Time
-	// Networks the sample named, and of them those whose hour this run wrote; the rest stood already or came to nothing.
+	// Networks the sample named, and of them those whose hour this run wrote; the rest stood already, came to nothing or
+	// are carried.
 	SampledCount int
 	WrittenCount int
+	// Networks suspended for longer than their reserve pays, whose hour is not charged.
+	CarriedCount int
 	// What the written hours charged in all.
 	AmountNanoUsd int64
 	// Networks the sample no longer names whose retention reserve this run released, and what it returned to their
@@ -134,7 +142,9 @@ func ComputeStorageCharge(env operator.Env, ctx context.Context, settings *model
 		return nil, err
 	}
 	recorder := &computeStorageSampleRecorder{sampler: sampler, sampled: map[operator.Id]bool{}}
-	result, err := computeStorageChargeRun(ctx, settings, recorder, clock.Now(), func(request *ComputeStorageHourRequest) (*ComputeWriteAnswer, error) {
+	result, err := computeStorageChargeRun(ctx, settings, recorder, clock.Now(), func(networkIds []operator.Id) ([]*model.ComputeStorageSuspended, error) {
+		return model.ComputeStorageSuspendedOf(env, ctx, networkIds)
+	}, func(request *ComputeStorageHourRequest) (*ComputeWriteAnswer, error) {
 		return ComputeWriteStorageHour(env, ctx, settings, request)
 	})
 	if result == nil || !recorder.readEverything() || ctx.Err() != nil {
@@ -156,8 +166,22 @@ func ComputeStorageCharge(env operator.Env, ctx context.Context, settings *model
 	return result, errors.Join(err, releaseErr)
 }
 
-// ComputeStorageCharge's run at now, each network's hour through write.
-func computeStorageChargeRun(ctx context.Context, settings *model.ComputeLedgerSettings, sampler ComputeStorageSampler, now time.Time, write func(*ComputeStorageHourRequest) (*ComputeWriteAnswer, error)) (*ComputeStorageChargeResult, error) {
+// Whether URnetwork carries suspended's storage hour that ends at hourEnd (see the file header): it ends after the days
+// from the suspension that the reserve pays.
+func computeStorageCarried(settings *model.ComputeLedgerSettings, suspended *model.ComputeStorageSuspended, hourEnd time.Time) bool {
+	return 0 < settings.StorageSuspendDeleteAfter && suspended.StateTime.Add(settings.StorageSuspendDeleteAfter).Before(hourEnd)
+}
+
+// ComputeStorageCharge's run at now, the suspended among each page read through read and each network's hour written
+// through write.
+func computeStorageChargeRun(
+	ctx context.Context,
+	settings *model.ComputeLedgerSettings,
+	sampler ComputeStorageSampler,
+	now time.Time,
+	read func([]operator.Id) ([]*model.ComputeStorageSuspended, error),
+	write func(*ComputeStorageHourRequest) (*ComputeWriteAnswer, error),
+) (*ComputeStorageChargeResult, error) {
 	if settings.StorageChargeInterval <= 0 || settings.StorageSamplePageSize <= 0 {
 		return nil, fmt.Errorf("%w: a storage hour of %v and a sample page of %d", ErrComputeLedgerArgs, settings.StorageChargeInterval, settings.StorageSamplePageSize)
 	}
@@ -178,6 +202,19 @@ func computeStorageChargeRun(ctx context.Context, settings *model.ComputeLedgerS
 		if err != nil {
 			return result, errors.Join(append(writeErrors, err)...)
 		}
+		networkIds := make([]operator.Id, 0, len(page))
+		for _, sample := range page {
+			networkIds = append(networkIds, sample.NetworkId)
+		}
+		// unread, a page is not charged: the next run in the hour retries it
+		suspendedRows, err := read(networkIds)
+		if err != nil {
+			return result, errors.Join(append(writeErrors, err)...)
+		}
+		carried := map[operator.Id]bool{}
+		for _, suspended := range suspendedRows {
+			carried[suspended.NetworkId] = computeStorageCarried(settings, suspended, currentStart)
+		}
 		for _, sample := range page {
 			if after != nil && sample.NetworkId.Cmp(*after) <= 0 {
 				// a page out of order would charge a network twice in a run or skip one: stop, and the next run retries
@@ -186,6 +223,10 @@ func computeStorageChargeRun(ctx context.Context, settings *model.ComputeLedgerS
 			networkId := sample.NetworkId
 			after = &networkId
 			result.SampledCount += 1
+			if carried[networkId] {
+				result.CarriedCount += 1
+				continue
+			}
 			answer, err := write(&ComputeStorageHourRequest{NetworkId: sample.NetworkId, StoredByteCount: sample.StoredByteCount, At: hourStart})
 			if err != nil {
 				writeErrors = append(writeErrors, fmt.Errorf("compute storage: %s: %w", sample.NetworkId, err))

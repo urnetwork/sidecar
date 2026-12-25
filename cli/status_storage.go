@@ -3,7 +3,7 @@
 // the data or that changes wait for an offline holder. Nothing when the daemon hosts several networks and none is
 // named, or answers no storage state.
 
-package main
+package cli
 
 import (
 	"context"
@@ -36,6 +36,9 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 		if 0 < state.Queued {
 			line += fmt.Sprintf(", %d changes waiting", state.Queued)
 		}
+	}
+	if moving := urStorageMovingText(state); moving != "" {
+		line += "\n            " + moving
 	}
 	return line
 }

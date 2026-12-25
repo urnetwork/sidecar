@@ -1,6 +1,6 @@
 // The boot metadata client is exercised through in-memory HTTP replies, with a synthetic environment and keys.
 
-package main
+package cli
 
 import (
 	"bytes"

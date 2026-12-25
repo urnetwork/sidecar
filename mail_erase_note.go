@@ -22,6 +22,9 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -165,17 +168,27 @@ type mailErasedView struct {
 	// Each message a committed mail ERASE named, with its month and that erasure's id.
 	messageErasureIds map[Id]Id
 	messageMonths     map[Id]MailYearMonth
+	// Each message a mail ERASE names that nobody here can vouch for (evs_erase_judged.go): it stays as it is.
+	unchecked map[Id]*mailUncheckedMessage
 	// The erasure ref's version the view read through.
 	through uint64
 }
 
+// A message named by an ERASE that nobody here can vouch for.
+type mailUncheckedMessage struct {
+	month    MailYearMonth
+	eraserId Id
+	// Its key was found gone: an honest erasure destroyed it at once.
+	gone bool
+}
+
 // A view that read nothing yet.
 func newMailErasedView() *mailErasedView {
-	return &mailErasedView{messageErasureIds: map[Id]Id{}, messageMonths: map[Id]MailYearMonth{}}
+	return &mailErasedView{messageErasureIds: map[Id]Id{}, messageMonths: map[Id]MailYearMonth{}, unchecked: map[Id]*mailUncheckedMessage{}}
 }
 
 // Reads the erasure ref on from where the view reached, through erasures (EvsRepo.ReadErasures), and gives the
-// ERASEs it had not seen, oldest first.
+// ERASEs it had not seen, oldest first. One that nobody here can vouch for is not among them, and erases nothing.
 func (self *mailErasedView) refresh(ctx context.Context, erasures func(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error)) ([]*EvsErasure, error) {
 	through := func() uint64 {
 		self.stateLock.Lock()
@@ -189,22 +202,114 @@ func (self *mailErasedView) refresh(ctx context.Context, erasures func(ctx conte
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	fresh := []*EvsErasure{}
+	// another refresh may have read on meanwhile
+	held := self.through
 	for _, erasure := range read {
-		if erasure.Version <= self.through {
+		if erasure.Version <= held {
+			continue
+		}
+		self.through = max(self.through, erasure.Version)
+		messages, _, ok := parseMailErasureNote(erasure.Note)
+		if erasure.Unchecked {
+			for _, message := range messages {
+				if self.unchecked[message.MessageId] == nil {
+					self.unchecked[message.MessageId] = &mailUncheckedMessage{month: message.Month, eraserId: erasure.EraserSidecarId}
+				}
+			}
 			continue
 		}
 		fresh = append(fresh, erasure)
-		if messages, _, ok := parseMailErasureNote(erasure.Note); !erasure.Completion && ok {
+		if !erasure.Completion && ok {
 			for _, message := range messages {
 				self.messageErasureIds[message.MessageId] = erasure.ErasureId
 				self.messageMonths[message.MessageId] = message.Month
 			}
 		}
 	}
-	for _, erasure := range fresh {
-		self.through = max(self.through, erasure.Version)
-	}
 	return fresh, nil
+}
+
+// The message as an ERASE nobody here can vouch for names it, false where none does or another ERASE took it.
+func (self *mailErasedView) uncheckedMessage(messageId Id) (mailUncheckedMessage, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	message := self.unchecked[messageId]
+	if _, erased := self.messageErasureIds[messageId]; erased || message == nil {
+		return mailUncheckedMessage{}, false
+	}
+	return *message, true
+}
+
+// Whether such a message opens no more in store: gone, as after any erasure, and nothing to alarm about or to ask.
+func (self *mailErasedView) uncheckedGone(ctx context.Context, store mailStore, messageId Id) (bool, error) {
+	message, named := self.uncheckedMessage(messageId)
+	if !named || message.gone {
+		return message.gone, nil
+	}
+	// the version is opened whole before its size is held to the bound
+	_, _, err := store.Read(ctx, MailMessagePath(message.month, messageId), 1)
+	if err == nil || errors.Is(err, ErrMailStoreTooLarge) {
+		return false, nil
+	}
+	if !mailBodyGone(err) {
+		return false, err
+	}
+	if errors.Is(err, ErrEvsErased) {
+		// a key gone stays gone; a message not there yet may still be a deposit
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.unchecked[messageId].gone = true
+	}
+	return true, nil
+}
+
+// Whether a read of a message failed for want of the message: its key gone, or no version there.
+func mailBodyGone(err error) bool {
+	return errors.Is(err, ErrEvsErased) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsObjectMissing) || errors.Is(err, ErrEvsSealInvalid)
+}
+
+// What the ERASEs of one device name in a mailbox that nobody here can vouch for: that device was removed, and whether
+// the person signed them on it nobody can tell. The mail stays, and to erase it is an erasure of this device's own.
+type MailUncheckedErasure struct {
+	EraserSidecarId Id
+	// The messages that still open, by month and id.
+	Messages []MailUncheckedMessage
+}
+
+// One of its messages.
+type MailUncheckedMessage struct {
+	Month     MailYearMonth
+	MessageId Id
+}
+
+// The mail in store that such ERASEs name and that still opens, one row a device, in id order.
+func (self *mailErasedView) uncheckedErasures(ctx context.Context, store mailStore) ([]*MailUncheckedErasure, error) {
+	messageIds := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.SortedFunc(maps.Keys(self.unchecked), Id.Cmp)
+	}()
+	eraserIdErasures := map[Id]*MailUncheckedErasure{}
+	for _, messageId := range messageIds {
+		message, named := self.uncheckedMessage(messageId)
+		if !named {
+			continue
+		}
+		if gone, err := self.uncheckedGone(ctx, store, messageId); err != nil {
+			return nil, err
+		} else if gone {
+			continue
+		}
+		erasure := eraserIdErasures[message.eraserId]
+		if erasure == nil {
+			erasure = &MailUncheckedErasure{EraserSidecarId: message.eraserId}
+			eraserIdErasures[message.eraserId] = erasure
+		}
+		erasure.Messages = append(erasure.Messages, MailUncheckedMessage{Month: message.month, MessageId: messageId})
+	}
+	return slices.SortedFunc(maps.Values(eraserIdErasures), func(a *MailUncheckedErasure, b *MailUncheckedErasure) int {
+		return a.EraserSidecarId.Cmp(b.EraserSidecarId)
+	}), nil
 }
 
 // Marks a message erased ahead of the next read: the eraser's own ERASE, as it commits.

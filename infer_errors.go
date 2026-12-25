@@ -7,7 +7,8 @@
 // rule that refused. The Harness and the gateway turn a code into §7.4's choice or each API's own error; nothing turns
 // one into a call to another model (R-INFER-3).
 //
-// A message is the router's or a path's own words, never text a provider or a server sent.
+// A message is the router's or a path's own words, never text a provider or a server sent. What the provider of a
+// person's own key said has a field of its own, ProviderText.
 
 package sidecar
 
@@ -15,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // A pause affects paid requests only, on every device including the web build.
@@ -36,6 +38,17 @@ const (
 	InferErrorPlanNotAllowed InferErrorCode = "plan_not_allowed"
 	// The company gave the time at which the subscription's limit resets.
 	InferErrorPlanLimit InferErrorCode = "plan_limit"
+	// A call on the person's own provider key (DESIGN-THIRD-PASS §56.7): the key's monthly limit or the provider's own is
+	// reached, which Reason tells apart, with a time where one is known.
+	InferErrorKeyLimit InferErrorCode = "key_limit"
+	// The provider doesn't take the key, or this device has none it may use, which Reason says.
+	InferErrorKeyRefused InferErrorCode = "key_refused"
+	// The provider doesn't serve the place the call left from.
+	InferErrorKeyRegion InferErrorCode = "key_region"
+	// The model is not at the provider, or not open to this key.
+	InferErrorModelUnavailable InferErrorCode = "model_unavailable"
+	// The provider refused this very request, and another try would be refused too.
+	InferErrorRequestRefused InferErrorCode = "request_refused"
 	// The balance, a budget or open holds stand in the way: Reason says which (§6.6).
 	InferErrorInsufficientQuota InferErrorCode = "insufficient_quota"
 	// The request is too large for the model, or for the direct path's window.
@@ -64,6 +77,10 @@ const (
 	InferQuotaReasonHeld = "held"
 )
 
+// Why a call is held where it is not the balance, as the broker's refusal names it: the network's own open calls fill
+// its share of what URnetwork pays the provider in a day, so one of them has to end first (owner decision 1266).
+const InferHeldNetworkCalls = "network_calls"
+
 // disclosure_required's reasons (§2.8).
 const (
 	// No acknowledgment covers the disclosure's current version, or its previous one within the grace, and no person is
@@ -78,13 +95,21 @@ const (
 type InferError struct {
 	// Only the checked device's plan path can supply a standing wait.
 	planWait bool
-	Code     InferErrorCode `json:"code"`
+	// The call cost nothing: its path sent nothing, or was refused unpaid. Only a provider key's path says so.
+	unspent bool
+	// The broker or the provider had taken the request and did not refuse it, so the call may have been charged though no
+	// usage came. Every path that is paid by the call says so, and such a call is made again only when a person asks for
+	// it (decision 1246): MaybeCharged.
+	taken bool
+	Code  InferErrorCode `json:"code"`
 	// Why, in the router's or the path's own words.
 	Message string `json:"message"`
 	// The canonical name the call ran under, or the name asked where none resolved.
 	Model string `json:"model,omitempty"`
 	// insufficient_quota's reason; disclosure_required's; model_refused's rule, where a rule refused.
 	Reason string `json:"reason,omitempty"`
+	// Reason held: what holds the call where it is not the balance (InferHeldNetworkCalls); empty for the balance's holds.
+	HeldBy string `json:"held_by,omitempty"`
 	// insufficient_quota's budget and its period (day, month or run), where a budget ran out.
 	Budget string `json:"budget,omitempty"`
 	Period string `json:"period,omitempty"`
@@ -93,6 +118,32 @@ type InferError struct {
 	// disclosure_required: the disclosure and its current version.
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
+	// What the provider of a person's own key said. Never part of Message or Error, which a model may read.
+	ProviderText ProviderWords `json:"provider_text,omitempty"`
+}
+
+// What a provider said about a call on a person's own key: untrusted text, already without anything of the key
+// (providerKeyErrorText), that may still quote what the person sent. It goes to their own session and screen and nowhere
+// else, by Shown or as JSON. Formatted, as in a log line, an error's text or a panic's value, it is only that a provider
+// said something. It stands in exported fields alone, since fmt asks no method of an unexported one's value.
+type ProviderWords string
+
+// That there are words, and none of them.
+func (self ProviderWords) String() string {
+	if self == "" {
+		return ""
+	}
+	return "[a provider's words]"
+}
+
+// String under every verb and flag, those that would show the value as Go code or as bytes too.
+func (self ProviderWords) Format(state fmt.State, verb rune) {
+	_, _ = io.WriteString(state, self.String())
+}
+
+// The words, for the screen or the session of the person who made the call.
+func (self ProviderWords) Shown() string {
+	return string(self)
 }
 
 // The code and why.
@@ -114,6 +165,38 @@ func (self *InferError) Is(target error) bool {
 func (self *InferError) clone() *InferError {
 	clone := *self
 	return &clone
+}
+
+// Whether the call may have been paid although it failed. Nothing repeats such a call by itself, at any seller or
+// alternate or with a person's own key: the person is asked, and told that the first try may have been charged.
+// An answer that the context is too long says that nothing ran, however it came.
+func (self *InferError) MaybeCharged() bool {
+	return self != nil && self.taken && self.Code != InferErrorContextLength
+}
+
+// Whether an answer's status is a failure inside the provider or of a gateway before it, which says nothing of whether the
+// call ran and was charged. Every other failure is a refusal: 4xx, and the two that say there is no room, 503 and 529.
+func inferStatusFailedInside(status int) bool {
+	return 500 <= status && status != 503 && status != 529
+}
+
+// err as the error of a call that may have been paid; nil for none.
+func inferMaybeCharged(err error) error {
+	if err == nil {
+		return nil
+	}
+	charged := inferErrorOf(err).clone()
+	charged.taken = true
+	return charged
+}
+
+// The error in err of a call that may have been paid, nil for any other.
+func inferMaybeChargedOf(err error) *InferError {
+	var failure *InferError
+	if errors.As(err, &failure) && failure.MaybeCharged() {
+		return failure
+	}
+	return nil
 }
 
 // An error of code, its message from format.

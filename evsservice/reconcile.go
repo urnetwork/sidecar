@@ -132,7 +132,7 @@ func reconcileHeld(ctx context.Context, host *sidecar.ServiceHost, log sidecar.L
 		startAfter = strings.TrimSuffix(folder, "/") + "0"
 		if err := reconcileHeldFolder(ctx, host, repos, blobs, repoId, removalId, counts); err != nil {
 			counts.Failed += 1
-			log.Warningf("[evs] reconcile of what a hold keeps of repo %s: %v", sidecar.EvsKeyId(repoId), err)
+			log.Warningf("[evs] reconcile of repo %s: %v", sidecar.EvsKeyId(repoId), err)
 		}
 	}
 }

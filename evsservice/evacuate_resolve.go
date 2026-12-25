@@ -316,8 +316,8 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 			self.fail(err)
 		}
 	}
+	// no line of the log says that a repo is held (owner decision 184)
 	waitUnderHold := func(why string) {
-		self.alarm("evacuate_repo_waits", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s stays: %s", minute.minute, self.clusterId, why)
 		self.result.WaitingCount += 1
 		minute.waitUnderHold(why)
 	}

@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
@@ -69,6 +70,9 @@ type testCloudDaemonWorld struct {
 	vmId      Id
 	vmSafety  string
 	clock     *testCloudClock
+	// the member's vault of stack records and who counts there
+	vault     *testEnclaveVault
+	authority *testMemberConfigAuthority
 }
 
 // The world (the type's comment).
@@ -158,7 +162,7 @@ func newTestCloudDaemonWorldWith(t *testing.T, adapters func(world *testCloudDae
 		t.Fatal(err)
 	}
 	credentials := NewCloudCredentialStore(sidecar.currentCoreSecrets())
-	world := &testCloudDaemonWorld{revokeTestWorld: revoke, transport: transport, minter: minter, vmId: vmId, vmSafety: safety, clock: clock}
+	world := &testCloudDaemonWorld{revokeTestWorld: revoke, transport: transport, minter: minter, vmId: vmId, vmSafety: safety, clock: clock, vault: vault, authority: authority}
 	wizard, err := NewCloudWizard(&CloudWizardArgs{
 		Sidecar: sidecar, Adapters: adapters(world, keyring, credentials, clock.Now), Stacks: stacks, Keyring: keyring,
 		Credentials: credentials, Minter: minter, Now: clock.Now, Wait: clock.Wait,
@@ -170,7 +174,11 @@ func newTestCloudDaemonWorldWith(t *testing.T, adapters func(world *testCloudDae
 	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range DaemonCloudMethods(&DaemonCloudBackends{Wizard: func(*Sidecar) (*CloudWizard, error) { return wizard, nil }}) {
+	// a dispatched line has no process to look at; the sign-in's own tests look at one
+	for _, method := range DaemonCloudMethods(&DaemonCloudBackends{
+		Wizard:       func(*Sidecar) (*CloudWizard, error) { return wizard, nil },
+		UnderHarness: func(context.Context, *DaemonCall) bool { return false },
+	}) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)
 		}
@@ -323,8 +331,8 @@ func TestCloudDaemonMethodsNeedConfirmation(t *testing.T) {
 		}
 	}
 	slices.Sort(confirmed)
-	want := []string{DaemonMethodCloudCreate, DaemonMethodCloudDelete, DaemonMethodCloudEnclaveOffers, DaemonMethodCloudRegions, DaemonMethodCloudResize,
-		DaemonMethodCloudShare, DaemonMethodCloudStart, DaemonMethodCloudStop}
+	want := []string{DaemonMethodCloudCreate, DaemonMethodCloudDelete, DaemonMethodCloudEnclaveOffers, DaemonMethodCloudForget, DaemonMethodCloudRegions,
+		DaemonMethodCloudResize, DaemonMethodCloudShare, DaemonMethodCloudSignIn, DaemonMethodCloudStart, DaemonMethodCloudStop}
 	slices.Sort(want)
 	if !slices.Equal(confirmed, want) {
 		t.Fatalf("confirm methods %v, want %v", confirmed, want)

@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// git's commit-graph file in the device's store (DESIGN-COMPUTE §52.2's speed row, §53.5; gitformat-commit-graph): each
+// git's commit-graph file in the device's store (DESIGN-COMPUTE §52.2's graph row, §53.5; gitformat-commit-graph): each
 // commit's tree, parents, committer's time and generation in one sorted file, so a history walk opens it once instead
 // of an object a commit. Stock git reads the same file through a worktree's alternates.
 //
@@ -265,17 +265,13 @@ func gitGraphNodes(ctx context.Context, open gitObjectOpen, roots []EvsGitOid) (
 		}
 		return oidNodes[oid]
 	}
-	queue := slices.Clone(roots)
 	read := map[EvsGitOid]bool{}
-	for 0 < len(queue) {
+	queue := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return read[oid] }, roots...)
+	for 0 < queue.count() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		oid := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		if read[oid] {
-			continue
-		}
+		oid := queue.takeLast()
 		read[oid] = true
 		kind, size, content, err := open(ctx, oid)
 		if errors.Is(err, ErrEvsGitObjectMissing) {
@@ -303,7 +299,7 @@ func gitGraphNodes(ctx context.Context, open gitObjectOpen, roots []EvsGitOid) (
 			if err != nil || oidNodes[oid] != nil {
 				return nil, nil
 			}
-			queue = append(queue, tag.ObjectOid)
+			queue.push(tag.ObjectOid)
 			continue
 		}
 		treeOid, parentOids, err := EvsGitCommitGraph(buffer.Bytes())
@@ -319,7 +315,7 @@ func gitGraphNodes(ctx context.Context, open gitObjectOpen, roots []EvsGitOid) (
 		}
 		for _, parentOid := range parentOids {
 			commit.parents = append(commit.parents, node(parentOid))
-			queue = append(queue, parentOid)
+			queue.push(parentOid)
 		}
 	}
 	nodes := make([]*gitGraphNode, 0, len(oidNodes))

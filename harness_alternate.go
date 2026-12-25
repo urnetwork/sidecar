@@ -33,13 +33,13 @@ func (self *harnessAgent) offerProviders(ctx context.Context) []string {
 	}
 	catalog := router.brokerCatalog(ctx)
 	primary, err := catalog.Resolve(self.currentModel(), "")
-	if err != nil || !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan {
+	if err != nil || !primary.Entry.remote() || primary.Entry.Kind.personal() {
 		return nil
 	}
 	facts := checker.read(ctx, true)
 	names := []string{}
 	for _, entry := range catalog.Entries() {
-		if !entry.remote() || entry.Kind == InferCatalogKindPlan || entry.Provider == primary.Entry.Provider || entry.Model != primary.Entry.Model || entry.Label != primary.Entry.Label {
+		if !entry.remote() || entry.Kind.personal() || entry.Provider == primary.Entry.Provider || entry.Model != primary.Entry.Model || entry.Label != primary.Entry.Label {
 			continue
 		}
 		route := &inferAlternate{name: entry.Name(primary.Effort), once: true}
@@ -120,7 +120,10 @@ func (self *harnessAgent) rememberedProvider(model, name string, err error) *har
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrSidecarActPresence):
-		self.emit(newHarnessEventOf(HarnessEventProviderOnce, "provider", name, "model", model))
+		// one of the Harness's own events, which emit's way refuses
+		if _, err := self.harness.publishEvent(self.id, newHarnessEventOf(HarnessEventProviderOnce, "provider", name, "model", model), nil); err != nil {
+			self.harness.log.Warningf("[harness]a provider used once wasn't said: %v", err)
+		}
 	default:
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}

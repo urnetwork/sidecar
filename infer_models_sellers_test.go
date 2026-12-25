@@ -43,9 +43,11 @@ func testModelsSellerWorld(t *testing.T, sellers []testModelsSeller) (*InferCata
 		if !seller.unlisted {
 			provider.PriceList = &ComputePolicyTeeEndpoint{Host: "prices." + seller.provider + ".example", Path: "/models"}
 		}
-		provider.Models = []*ComputePolicyModel{{
-			Model: "test-model-27b", ProviderModelId: seller.provider + "-0001", Weights: seller.weights, BenchTasks: seller.tasks, BenchScore: &score,
-		}}
+		pinned := &ComputePolicyModel{Model: "test-model-27b", ProviderModelId: seller.provider + "-0001", Weights: seller.weights}
+		if seller.tasks != "" {
+			pinned.BenchTasks, pinned.BenchScore = seller.tasks, &score
+		}
+		provider.Models = []*ComputePolicyModel{pinned}
 		provider.Profiles = []*ComputePolicyProfile{testAttestBuildProfile(seller.provider+"-2026.12.1", ComputePolicyReviewReproduced, "")}
 		changes.Providers = append(changes.Providers, provider)
 		changes.Disclosures = append(changes.Disclosures, &ComputePolicyDisclosureChange{
@@ -193,12 +195,12 @@ func TestInferModelsSellersNeedASellersOwnPrice(t *testing.T) {
 		{provider: "qtest", weights: "q-fp8", tasks: "tasks-1", score: 90, input: 30, output: 500},
 	})
 	read := func(ctx context.Context, offer inferTeeOffer) (InferOfferTier, error) { return offer.tier, nil }
-	for _, infer := range []*sidecarInfer{{}, {sellerPrice: read}} {
+	for _, infer := range []*sidecarInfer{{router: &inferRouter{}}, {router: &inferRouter{sellers: newInferTeeSellers(DefaultInferTeeSettings(), clockOrReal(nil), read, nil)}}} {
 		listing := InferModelsListingOf(catalog, nil, policy, nil)
 		infer.addSellers(listing, catalog, policy, nil, testAttestNow)
 		for _, row := range listing.Entries {
-			if !row.SellerEligible || (row.Sellers != nil) != (infer.sellerPrice != nil) {
-				t.Errorf("%s: the sellers are %+v with a price source %t", row.Name, row.Sellers, infer.sellerPrice != nil)
+			if !row.SellerEligible || (row.Sellers != nil) != (infer.router.sellers != nil) {
+				t.Errorf("%s: the sellers are %+v with a price source %t", row.Name, row.Sellers, infer.router.sellers != nil)
 			}
 		}
 	}

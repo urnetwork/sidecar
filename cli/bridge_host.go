@@ -13,7 +13,7 @@
 // nothing else private leaves through it. Its window clients' delegations name the share, which the Sidecar signs with
 // the share's signer. With no generation attached, every build is refused and the link fails closed.
 
-package main
+package cli
 
 import (
 	"context"

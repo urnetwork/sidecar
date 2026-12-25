@@ -401,6 +401,9 @@ type ForwarderSink interface {
 	ApplyDeltas(log *BridgeStateLog) error
 	// The app's sidecar role, a full reader, found a base that does not compile from its head, or cleared it.
 	SetFork(fork bool) error
+	// The app's sidecar role refused the base at from: a state compiled at or past it is dropped, and the role stays
+	// pending until SetState brings another.
+	DropState(from uint64) error
 	Decision() BridgeSinkDecision
 }
 
@@ -775,6 +778,18 @@ func (self *Forwarder) Witness(pin *bridge.AuthPin, fork bool) error {
 	return self.onRun(func() {
 		self.witness(pin, fork)
 	})
+}
+
+// The app's sidecar role refused the base refused names, which its full reading found false. What this device compiled at
+// or past that base is dropped, so the end of the fork brings none of it back: the sink is pending until a compile after
+// it. A state compiled before the base stays, held by the fork. The stored log stays too, since each compile judges it
+// again. The app tells it again until this answers without an error.
+func (self *Forwarder) WitnessRefused(refused *bridge.AuthPin) error {
+	var dropErr error
+	if err := self.onRun(func() { dropErr = self.dropRefused(refused) }); err != nil {
+		return err
+	}
+	return dropErr
 }
 
 // What the Forwarder holds, for a status.

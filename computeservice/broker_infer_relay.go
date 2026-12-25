@@ -1,6 +1,7 @@
 // Relays the complete SSE frames from a TEE provider through an already open ComputeStream (§6.6). The provider's
-// ciphertext is opaque. The broker owns ur_usage and the stream's writer owns its keepalives. A buffered call's answer
-// (QD-1832) is read whole and carried as one e2e_buffered event (relayComputeInferBuffered).
+// ciphertext is opaque. The broker owns ur_usage and ur_refused, and the stream's writer owns its keepalives. A buffered
+// call's answer (QD-1832) is read whole and carried as one e2e_buffered event (relayComputeInferBuffered). An answer that
+// alone says what its call used is read to its end, whoever still listens (relayComputeInferMetered).
 package computeservice
 
 import (
@@ -12,10 +13,12 @@ import (
 	"io"
 )
 
-// The broker's settlement event (§6.6), and a buffered call's one answer event (QD-1832): identifiers of the TEE
-// stream's wire, which the device's client (the root's infer_tee_broker_client.go) reads.
+// The broker's settlement event (§6.6), the status of a call that nothing ran for, in place of its answer, and a
+// buffered call's one answer event (QD-1832): identifiers of the TEE stream's wire, which the device's client (the
+// root's infer_tee_broker_client.go) reads.
 const (
 	computeInferUsageEvent    = "ur_usage"
+	computeInferRefusedEvent  = "ur_refused"
 	computeInferBufferedEvent = "e2e_buffered"
 )
 
@@ -30,34 +33,18 @@ const computeInferSseBom = "\xef\xbb\xbf"
 
 var (
 	errComputeInferFrameTooLarge  = errors.New("provider SSE frame exceeds its byte limit")
-	errComputeInferReservedEvent  = errors.New("provider SSE frame names the broker's usage event")
+	errComputeInferReservedEvent  = errors.New("provider SSE frame names one of the broker's events")
 	errComputeInferSseFormat      = errors.New("provider SSE must use LF endings and omit the leading BOM")
 	errComputeInferSseUnsupported = errors.New("unsupported provider SSE wire format")
+	errComputeInferPastLimits     = errors.New("the answer goes past what the call was admitted for")
 )
 
 // Takes ownership of the provider's body. Its Close must unblock a concurrent Read. The caller supplies the pinned
 // codec's wire format and a positive byte limit for a frame with its delimiters. Only a stream opened with the
 // downstream write bound can accept a provider body. Clean EOF leaves the stream open for settlement.
 func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.ReadCloser, wireFormat computeInferSseWireFormat, maxFrameByteCount int) error {
-	if body == nil {
-		return errors.New("missing provider inference stream body")
-	}
-	var validationError error
-	switch {
-	case stream == nil || stream.request == nil || stream.request.writer == nil:
-		validationError = ErrComputeStreamEnded
-	case wireFormat != computeInferChutesSseLf:
-		validationError = errComputeInferSseUnsupported
-	case maxFrameByteCount <= 0:
-		validationError = errors.New("provider SSE frame byte limit must be positive")
-	default:
-		if _, ok := stream.request.writer.ResponseWriter.(*computeInferWriter); !ok {
-			validationError = errComputeInferWriterUnsupported
-		}
-	}
-	if validationError != nil {
-		body.Close()
-		return validationError
+	if err := computeInferRelayable(stream, body, wireFormat, maxFrameByteCount); err != nil {
+		return err
 	}
 
 	requestDone := stream.request.Ctx.Done()
@@ -142,6 +129,86 @@ func relayComputeInferBody(ctx context.Context, stream *ComputeStream, body io.R
 	}
 }
 
+// Whether body can go through stream: an error, with body closed, where it can't.
+func computeInferRelayable(stream *ComputeStream, body io.ReadCloser, wireFormat computeInferSseWireFormat, maxFrameByteCount int) error {
+	if body == nil {
+		return errors.New("missing provider inference stream body")
+	}
+	var validationError error
+	switch {
+	case stream == nil || stream.request == nil || stream.request.writer == nil:
+		validationError = ErrComputeStreamEnded
+	case wireFormat != computeInferChutesSseLf:
+		validationError = errComputeInferSseUnsupported
+	case maxFrameByteCount <= 0:
+		validationError = errors.New("provider SSE frame byte limit must be positive")
+	default:
+		if _, ok := stream.request.writer.ResponseWriter.(*computeInferWriter); !ok {
+			validationError = errComputeInferWriterUnsupported
+		}
+	}
+	if validationError != nil {
+		body.Close()
+	}
+	return validationError
+}
+
+// relayComputeInferBody for an answer whose own clear frames say what the call used: each frame goes to meter, then to
+// the device while it listens. The provider runs the call to its end and is paid for it whether the device stays or
+// not, so a device that leaves ends what it is sent and nothing else: the answer is read on to its EOF, for the counts
+// at its end, until ctx ends, which must not be the request's own. An answer that goes past maxInput or maxOutput, which
+// only a changed app can ask the instance for, ends there: that frame is not sent on, and closing the body ends the
+// provider's call.
+func relayComputeInferMetered(ctx context.Context, stream *ComputeStream, body io.ReadCloser, wireFormat computeInferSseWireFormat,
+	maxFrameByteCount int, meter computeTeeMeter, maxInput uint64, maxOutput uint64) error {
+	if err := computeInferRelayable(stream, body, wireFormat, maxFrameByteCount); err != nil {
+		return err
+	}
+	defer body.Close()
+	stopClose := context.AfterFunc(ctx, func() { body.Close() })
+	defer stopClose()
+	reader := &computeInferFrameReader{input: bufio.NewReader(body), maxFrameByteCount: maxFrameByteCount, firstFrame: true}
+	listening := true
+	for {
+		frameBytes, err := reader.readFrame()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		meter.frame(frameBytes)
+		if meter.over(maxInput, maxOutput) {
+			return errComputeInferPastLimits
+		}
+		if listening {
+			listening = stream.sendFrame(ctx, frameBytes) == nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+}
+
+// Writes one whole frame and waits until it is written: ErrComputeStreamEnded once the stream has ended.
+func (self *ComputeStream) sendFrame(ctx context.Context, frameBytes []byte) error {
+	frame := &computeStreamFrame{bytes: frameBytes, result: make(chan error, 1)}
+	select {
+	case self.frames <- frame:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-self.closed:
+		return ErrComputeStreamEnded
+	case <-self.done:
+		return ErrComputeStreamEnded
+	}
+	// the writer bounds its write and answers every frame it takes
+	return <-frame.result
+}
+
 // Holds at most one frame within the caller's wire bound, plus the buffered reader's bounded read-ahead.
 type computeInferFrameReader struct {
 	input             *bufio.Reader
@@ -182,9 +249,11 @@ func (self *computeInferFrameReader) readFrame() ([]byte, error) {
 		if len(lineBytes) == 0 {
 			return frameBytes, nil
 		}
-		if value, ok := bytes.CutPrefix(lineBytes, []byte("event:")); ok &&
-			bytes.Equal(bytes.TrimPrefix(value, []byte(" ")), []byte(computeInferUsageEvent)) {
-			return nil, errComputeInferReservedEvent
+		if value, ok := bytes.CutPrefix(lineBytes, []byte("event:")); ok {
+			switch string(bytes.TrimPrefix(value, []byte(" "))) {
+			case computeInferUsageEvent, computeInferRefusedEvent:
+				return nil, errComputeInferReservedEvent
+			}
 		}
 		lineStart = len(frameBytes)
 	}

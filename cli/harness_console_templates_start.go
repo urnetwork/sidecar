@@ -1,6 +1,6 @@
 // The bare program picker owns the controlling terminal without opening a
 // Harness session. All model, transcript and prompt paths remain detached.
-package main
+package cli
 
 import (
 	"context"
