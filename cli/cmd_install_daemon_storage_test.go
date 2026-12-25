@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -228,6 +229,55 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 			strings.Contains(tty.written.String(), "Delete the 1 store(s) this device holds, 3 MiB of the network's data, for good?")
 		if warned != c.warned {
 			t.Errorf("%s: warned %v: stdout %q, tty %q", c.name, warned, stdout.String(), tty.written.String())
+		}
+	}
+}
+
+// --purge ends a daemon that no unit runs before it deletes the state under it, and keeps the state of one that doesn't
+// end.
+func TestUrUninstallDaemonPurgeEndsADaemonWithoutAUnit(t *testing.T) {
+	for _, ends := range []bool{true, false} {
+		runner := &testUnitRunner{}
+		target := &testStoreUrDaemonTarget{testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner}}
+		state := filepath.Join(shortTestDirectory(t), "state")
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		daemon := startTestUrDaemon(t, state, func(daemon *sidecar.Daemon) {
+			if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if !ends {
+				return
+			}
+			for _, method := range urDaemonEndMethods(&urDaemonNetwork{daemon: daemon}) {
+				if err := daemon.RegisterMethod(method); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+		cli, _, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, "y")
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		if !ends {
+			cli.settings.CloseTimeout = 300 * time.Millisecond
+		}
+		stderr := &strings.Builder{}
+		cli.stderr = stderr
+		code := cli.main(t.Context(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		_, unitErr := os.Stat(unitPath)
+		_, stateErr := os.Stat(state)
+		if !errors.Is(unitErr, os.ErrNotExist) {
+			t.Errorf("ends %t: the unit %v", ends, unitErr)
+		}
+		if ends {
+			if code != urExitOk || !errors.Is(stateErr, os.ErrNotExist) {
+				t.Errorf("exit %d, %q, state %v", code, stderr.String(), stateErr)
+			}
+			<-daemon.done
+			continue
+		}
+		if code != urExitFailed || stateErr != nil || !strings.Contains(stderr.String(), "its state stays in "+state) {
+			t.Errorf("a daemon that doesn't end: exit %d, %q, state %v", code, stderr.String(), stateErr)
 		}
 	}
 }

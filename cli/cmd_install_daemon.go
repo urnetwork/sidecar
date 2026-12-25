@@ -9,6 +9,9 @@
 // signing its SidecarRevoke{removed} first (CORE-M2-07), and stops with everything kept if one cannot; then the unit
 // goes and, with --purge, <state>.
 //
+// A daemon that no unit runs, spawned by a ur or started by hand, goes on after the unit is gone. --purge ends it too
+// (daemon.end) and waits until it has closed all it had open; one that doesn't end keeps the state.
+//
 // Before anything else --purge is refused while the URnetwork app runs the daemon in its own process, since the app would
 // go on over a state that is gone, and a person whose cloud enclave waits for their yes is asked, since the daemon alone
 // can finish it.
@@ -28,6 +31,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -165,11 +169,85 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err != nil {
 			return err
 		}
+		if err := endDaemonWithoutUnit(ctx, cli, stateDirectory); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(stateDirectory); err != nil {
 			return err
 		}
 	}
 	cli.printf("the daemon unit of instance %s is removed\n", cli.instance)
+	return nil
+}
+
+// Waits until no daemon has the instance's lock, asking one that still answers to end: it has no unit that would.
+func endDaemonWithoutUnit(ctx context.Context, cli *urCli, stateDirectory string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.CloseTimeout)
+	defer cancel()
+	isAsked := false
+	for {
+		held, err := sidecar.DaemonLockHeld(stateDirectory)
+		if err != nil {
+			return fmt.Errorf("whether a daemon still runs could not be read, so the state stays in %s: %w", stateDirectory, err)
+		}
+		if !held {
+			return nil
+		}
+		if !isAsked {
+			isAsked = askDaemonToEnd(waitCtx, cli) == nil
+		}
+		select {
+		case <-waitCtx.Done():
+			return fmt.Errorf("a daemon of instance %s still runs, so its state stays in %s: end it, then delete that folder", cli.instance, stateDirectory)
+		case <-time.After(cli.settings.SpawnRetryInterval):
+		}
+	}
+}
+
+// Asks the daemon that answers now to end, and spawns none.
+func askDaemonToEnd(ctx context.Context, cli *urCli) error {
+	socketPath, err := cli.socketPath(cli.instance)
+	if err != nil {
+		return err
+	}
+	client, err := cli.dialDaemon(ctx, socketPath, cli.hello(sidecar.DaemonModeControl))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.Call(ctx, urMethodDaemonEnd, nil, true, nil)
+}
+
+// daemon.end, which --purge sends to a daemon that no unit runs.
+const urMethodDaemonEnd = "daemon.end"
+
+func init() {
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDaemonEndMethods)
+}
+
+// The method over a target that can end its daemon.
+func urDaemonEndMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	ending, ok := target.(interface{ endDaemon() error })
+	if !ok {
+		return nil
+	}
+	return []*sidecar.DaemonMethod{{
+		Name:    urMethodDaemonEnd,
+		Confirm: true,
+		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return nil, ending.endDaemon()
+		},
+	}}
+}
+
+// Ends the daemon for good: none is started in its place.
+func (self *urDaemonNetwork) endDaemon() error {
+	if self.inApp {
+		return errUrPurgeInApp
+	}
+	self.endedForGood.Store(true)
+	// closing ends the session that asks, so not before its answer
+	go self.daemon.Close()
 	return nil
 }
 
