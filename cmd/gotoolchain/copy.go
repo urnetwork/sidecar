@@ -44,6 +44,9 @@ var ownDirectories = []bootstrapDirectory{{path: "flag"}}
 // copy, since a tag of a whole build would reach the standard library too.
 const bootstrapTag = "compiler_bootstrap"
 
+// The tag of cmd/dist's first go command, which stands beside the other in some files. The copy is no part of that one.
+const goCommandBootstrapTag = "cmd_go_bootstrap"
+
 // The two commands' documentation, which is of package main. The copy makes a package of each command (tool/), and a
 // folder holds one package.
 var leftOutFiles = []string{"cmd/compile/doc.go", "cmd/link/doc.go"}
@@ -223,7 +226,7 @@ func readCopyFiles(source fs.FS, directories []bootstrapDirectory, backends []st
 	return copyFiles, nil
 }
 
-// The file as a build with bootstrapTag has it, without the tag, and false for one that such a build leaves out.
+// The file as a build with bootstrapTag has it, without its constraint, and false for one that such a build leaves out.
 func settleBootstrapTag(filePath string, content []byte) ([]byte, bool, error) {
 	start := 0
 	for line := range strings.Lines(string(content)) {
@@ -236,14 +239,20 @@ func settleBootstrapTag(filePath string, content []byte) ([]byte, bool, error) {
 			if err != nil {
 				return nil, false, fmt.Errorf("%s: %w", filePath, err)
 			}
-			switch expression.String() {
-			case bootstrapTag:
-				return slices.Concat(content[:start], content[start+len(line):]), true, nil
-			case "!" + bootstrapTag:
-				return nil, false, nil
+			tags := map[string]bool{}
+			for _, tag := range strings.FieldsFunc(expression.String(), func(r rune) bool { return strings.ContainsRune(" !&|()", r) }) {
+				tags[tag] = true
 			}
-			if strings.Contains(text, bootstrapTag) {
-				return nil, false, fmt.Errorf("%s: %s together with another tag: %s", filePath, bootstrapTag, text)
+			if tags[bootstrapTag] {
+				delete(tags, bootstrapTag)
+				delete(tags, goCommandBootstrapTag)
+				if len(tags) != 0 {
+					return nil, false, fmt.Errorf("%s: %s together with another tag: %s", filePath, bootstrapTag, text)
+				}
+				if !expression.Eval(func(tag string) bool { return tag == bootstrapTag }) {
+					return nil, false, nil
+				}
+				return slices.Concat(content[:start], content[start+len(line):]), true, nil
 			}
 		}
 		start += len(line)

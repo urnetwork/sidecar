@@ -56,7 +56,11 @@ type TeamAccessProposal struct {
 	ProposedAt uint64 `json:"proposed_at"`
 	NotAfterMs int64  `json:"not_after_ms"`
 	// Whether a recovery key signed it, so §7.9's window holds it however many sign.
-	Window  bool                `json:"window,omitempty"`
+	Window bool `json:"window,omitempty"`
+	// With Window: who may stop it, SidecarStopByOwner or SidecarStopByAdmin, and whether nobody else has to sign it, as an
+	// Owner's own recovery (config_recovery_owner.go).
+	StopBy  string              `json:"stop_by,omitempty"`
+	Alone   bool                `json:"alone,omitempty"`
 	Signers []*TeamAccessSigner `json:"signers"`
 	// How many signatures count now, and how many it takes.
 	Counted int `json:"counted"`

@@ -1,4 +1,4 @@
-//go:build sidecar_testhooks
+//go:build sidecar_testhooks && !smtpproof_part
 
 // The malicious senders of FS-31 (fs31_test.go, adversary_test.go) for tests in other modules, such as server's T3
 // (server/smtpedgehost/fs31_test.go): this package's Prover under a RelationKeySet, with one break of one rule in

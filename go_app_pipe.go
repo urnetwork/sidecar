@@ -2,7 +2,7 @@
 
 // The app's end of the pipe to a Go app's file (DESIGN-COMPUTE.md §58.5; CO-200; WASM-18): each stream that the file
 // opens is one call, answered on a goroutine of its own, so a call that waits holds up nothing but itself. The frames,
-// the streams and their credit are ur/wire's.
+// the streams and their credit are protocol/wire's.
 //
 // The pipe has no other door: no socket, no port and no file. It ends with the file, or with the run's context, whichever
 // is first, and ends every stream with it.
@@ -16,7 +16,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The file's frames broke the pipe's rules.

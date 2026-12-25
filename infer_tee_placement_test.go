@@ -170,8 +170,8 @@ func TestTeePlacementAnonymousBilling(t *testing.T) {
 		t.Fatal(reason)
 	}
 	private := inferTeePlacementOf(admin, nil)
-	private.private = true
-	if !strings.Contains(private.refusal(nil), "anonymous_private") {
+	private.private, private.privateNamedOnly = true, true
+	if !strings.Contains(private.refusal(nil), "holder isn't named") {
 		t.Fatal("billing outcome overrode a private mark")
 	}
 	admin.Residency = `"custodian"`

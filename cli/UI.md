@@ -853,16 +853,19 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
                                         the same way
 ```
 
-- The settings go in jj's own config for that one repository. In an agents' enclave a fourth, `snapshot.auto-track`,
-  stops jj from tracking a new file until it is named (Q-JJ-5).
+- The settings go in jj's own config for that one repository. `snapshot.auto-track` stays as the person has it, in an
+  agents' enclave too, so jj takes each new file that `.gitignore` doesn't name: look at `jj status` before a push (Q-JJ-5).
 - jj keeps the committer a change was made with, and a push of one ur doesn't know is refused, so setup restates those
   too. Their authors, contents and change ids stay, and `jj undo` takes it back. It touches nothing a remote holds.
 - The network is the one the repository's ur:// remotes name. `--network` is for a repository with none.
 - Setup needs jj on PATH and a git of 2.42 or later, and refuses a repository whose files need git-lfs, which jj
   checks out as pointers. It says so when the jj release is one that hasn't been tested with ur://.
 - `--json` answers `dir`, `jj_version`, `git_version`, `settings`, `restated_count` and `untested`, with `network_id`,
-  `client_id`, `sidecar_id`, `agent` and `enclave`.
+  `client_id`, `sidecar_id` and `agent`.
 - After it, push with `jj git push -c @`.
+- `ur mount add`, with `--jj` or for a clone you have, leaves the pushed history once on this computer: the clone reads it
+  from the daemon's store (§52.2) and keeps only what isn't pushed. `ur logout` puts it back into the clone first. A linked
+  worktree and a shallow or partial clone keep their own, and `ur mount add` says so.
 
 ## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
 

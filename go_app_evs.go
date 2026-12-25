@@ -25,7 +25,7 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // Where a call reaches: a repo, the path in it from its root, and the folder that the person is asked for.

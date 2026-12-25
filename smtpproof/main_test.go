@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/urnetwork/sidecar/smtpedgeservice/proofprocess"
+	"github.com/urnetwork/sidecar/smtpproof/proofprocess"
 )
 
 // The argument that makes this test program the edge's check program, cmd/smtpproofcheck.
