@@ -769,10 +769,15 @@ func TestDirectSendsHashedBytesOnce(t *testing.T) {
 	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 {
 		t.Errorf("model_call %v %v", body, err)
 	}
-	// a recorder that has the usage event alone, as the Harness and the daemon have, names the version too
+	// a recorder that has the usage event alone, as the Harness and the daemon have, names the version too, and the id
+	// the broker charges the call under
+	requestId, err := sidecar.IdFromBytes(asked[0].GetRequestId())
+	if err != nil {
+		t.Fatal(err)
+	}
 	body, err = sidecar.InferModelCall(&sidecar.InferModelCallArgs{Call: world.call("hello"), Usage: usage.Usage})
-	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 {
-		t.Errorf("model_call of the usage event %v %v", body, err)
+	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 || body.GetRequestId() != requestId.String() {
+		t.Errorf("model_call of the usage event %v %v, want the request %s", body, err, requestId)
 	}
 }
 

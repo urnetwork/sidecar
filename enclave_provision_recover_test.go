@@ -48,6 +48,7 @@ type testEnclaveLogAuthority struct {
 	log *ConfigLog
 }
 
+// The log's state now.
 func (self *testEnclaveLogAuthority) configVerifiedState() *ConfigState { return self.log.State() }
 
 // One incarnation saved at step, and admitted by its sponsor.
@@ -110,6 +111,7 @@ func newTestEnclaveCutOff(t *testing.T, step int) *testEnclaveCutOff {
 	return test
 }
 
+// The step the newest incarnation's record stands at.
 func (self *testEnclaveCutOff) step(t *testing.T) int {
 	t.Helper()
 	read, err := self.store.Read(t.Context(), self.enclaveId)
@@ -348,6 +350,100 @@ func TestEnclaveStartRevokesEveryEarlierIncarnation(t *testing.T) {
 	}
 }
 
+// §11.4, §11.12: where self_admit is off, a second person's cosign may admit a guest after its enclave was removed. The
+// daemon's pass knows the enclave by the removal's entry, made once, and revokes the guest. An enclave whose settings
+// stand, one whose removal no device of the member's recorded and a record that does not read revoke nothing.
+func TestEnclaveGuestAdmittedAfterItsRemovalIsRevoked(t *testing.T) {
+	approvalId := testConfigId("the removal's decision")
+	removed := func(t *testing.T, writer func(test *testEnclaveCutOff) Id) *testEnclaveCutOff {
+		t.Helper()
+		test := newTestEnclaveCutOff(t, EnclaveStepVerified)
+		test.stops = &EnclaveStopReader{Entries: func(ctx context.Context) ([]*RecordReadEntry, func(writer Id) bool, error) {
+			test.looks++
+			return test.entries, func(writer Id) bool { return writer == test.net.sponsorDevice.sidecarId }, test.entryErr
+		}}
+		test.revoke = func(ctx context.Context, target EnclaveLifecycleTarget, key []byte) error {
+			if target.EnclaveId != test.enclaveId || key != nil {
+				t.Errorf("revoked %+v under %x", target, key)
+			}
+			test.revoked = append(test.revoked, target.SidecarId)
+			test.net.mustPost(test.net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+				test.net.revocation(testConfigDevice{sidecarId: target.SidecarId}, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+			return nil
+		}
+		read, err := test.store.Read(t.Context(), test.enclaveId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, _, err := enclaveRemovalSubject(read.File, test.store.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := test.recordRemoval(t.Context(), target, approvalId); err != nil {
+				t.Fatal(err)
+			}
+			if len(test.records) != 1 {
+				t.Fatalf("the removal is recorded as %v", test.records)
+			}
+			body := test.records[0]
+			if body.GetEvent() != enclaveRecordRemove || body.GetCause() != enclaveRecordPerson || Id(body.GetApprovalId()) != approvalId ||
+				Id(body.GetEnclaveId()) != test.enclaveId || Id(body.GetSidecarId()) != target.SidecarId || body.GetIncarnation() != target.Incarnation {
+				t.Fatalf("the removal's entry: %v", body)
+			}
+			data, err := proto.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			header := &protocol.RecordHeader{WriterSidecarId: test.net.sponsorDevice.sidecarId.Bytes(), Kind: uint32(RecordKindEnclave), TimeMillis: test.device.clock.Now().UnixMilli()}
+			test.entries = []*RecordReadEntry{{EntryId: NewId(), Header: &StoredRecordHeader{Header: header}, Body: data, State: RecordEntryLive}}
+		}
+		test.entries[0].Header.Header.WriterSidecarId = writer(test).Bytes()
+		return test
+	}
+	sponsor := func(test *testEnclaveCutOff) Id { return test.net.sponsorDevice.sidecarId }
+	erase := func(t *testing.T, test *testEnclaveCutOff) {
+		t.Helper()
+		read, err := test.store.Read(t.Context(), test.enclaveId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := test.store.Remove(t.Context(), read); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	test := removed(t, sponsor)
+	looks := test.looks
+	if err := test.revokeRemoved(t.Context(), []Id{test.enclaveId}); err != nil || test.looks != looks || len(test.revoked) != 0 {
+		t.Fatalf("with its settings named: revoked %v after %d looks, %v", test.revoked, test.looks-looks, err)
+	}
+	if err := test.revokeRemoved(t.Context(), nil); err != nil || len(test.revoked) != 0 {
+		t.Fatalf("with its settings read again: revoked %v, %v", test.revoked, err)
+	}
+	erase(t, test)
+	for range 2 {
+		if err := test.revokeRemoved(t.Context(), nil); err != nil || len(test.revoked) != 1 {
+			t.Fatalf("after the removal: revoked %v, %v", test.revoked, err)
+		}
+	}
+	if standing, err := test.standing(test.enclaveId); err != nil || len(standing) != 0 {
+		t.Fatalf("%v stands after the pass, %v", standing, err)
+	}
+
+	stranger := removed(t, func(*testEnclaveCutOff) Id { return testConfigId("an agent in an enclave") })
+	erase(t, stranger)
+	if err := stranger.revokeRemoved(t.Context(), nil); err != nil || len(stranger.revoked) != 0 {
+		t.Errorf("an entry no device of the member's wrote: revoked %v, %v", stranger.revoked, err)
+	}
+	unread := removed(t, sponsor)
+	erase(t, unread)
+	unread.entryErr = errors.New("the synthetic record is away")
+	if err := unread.revokeRemoved(t.Context(), nil); !errors.Is(err, unread.entryErr) || len(unread.revoked) != 0 {
+		t.Errorf("a record that does not read: revoked %v, %v", unread.revoked, err)
+	}
+}
+
 // A scripted broker's next answers, one for each request: a view's state, a refusal's code, or a lost answer.
 type testEnclaveAnswers struct {
 	view    *protocol.EnclaveView
@@ -355,6 +451,7 @@ type testEnclaveAnswers struct {
 	asked   []string
 }
 
+// A client whose broker gives those answers, the methods it was asked with noted.
 func (self *testEnclaveAnswers) client(t *testing.T) *EnclaveClient {
 	return newTestEnclaveClient(t, testEnclaveClientBrokerUrl, &testComputeCredentials{tokens: []string{"synthetic-room-token"}}, func(request *http.Request) (*http.Response, error) {
 		self.asked = append(self.asked, request.Method)

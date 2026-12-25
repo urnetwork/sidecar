@@ -243,6 +243,38 @@ func TestReportedSoaReaderReadsEveryBlockBehindAnNs(t *testing.T) {
 	}
 }
 
+// A block behind an NS counts though its report is from after the reader's now, as one is that another API block took
+// on a clock ahead of this one's, or that landed as the reader read the store: the NS stays at that block's serial, and
+// the restore lands above it. Left out, the block was waited for by nobody, so GET ready answered ready while it still
+// served the zone from before a challenge. One further ahead than an entry is fresh reads as silent, which waits too.
+func TestReportedSoaReaderCountsABlockWhoseReportIsAheadOfItsClock(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	settings := edgeTestSettings(t)
+	store := sidecartest.NewFakeDnsEdgeReportStore(nil)
+	reader := dnsservice.NewDnsReportedSoaReader(store, settings, clock)
+	record := func(block string, serial uint64, reportTime time.Time) {
+		t.Helper()
+		report := &dnsservice.DnsEdgeReport{Format: dnsservice.DnsFormat, Host: "edge-a", Block: block, Ns: []string{"ns1"}, ServedSerial: serial, ReportTime: reportTime}
+		if err := store.RecordEdgeReport(t.Context(), edgeTestRoot, report, time.Duration(settings.Api.EdgeReportKeepSeconds)*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh := time.Duration(settings.Api.EdgeReportFreshSeconds) * time.Second
+	record("g1", 9, clock.Now())
+	record("g2", 7, clock.Now().Add(time.Millisecond))
+	if serial, err := reader.ServedSerial(t.Context(), edgeTestRoot, "ns1"); err != nil || serial != 7 {
+		t.Fatalf("a block a millisecond ahead: %d %v, want its 7", serial, err)
+	}
+	record("g2", 12, clock.Now().Add(time.Millisecond))
+	if highest, err := dnsservice.DnsEdgeReportsMaxServed(t.Context(), store, settings, edgeTestRoot, clock.Now()); err != nil || highest != 12 {
+		t.Fatalf("the highest with a block ahead: %d %v, want its 12", highest, err)
+	}
+	record("g2", 12, clock.Now().Add(fresh))
+	if _, err := reader.ServedSerial(t.Context(), edgeTestRoot, "ns1"); !errors.Is(err, dnsservice.ErrDnsNsSilent) {
+		t.Fatalf("a block further ahead than fresh: %v", err)
+	}
+}
+
 // GET edges lists every kept block for the site's monitor alone, with the root's serial and which are fresh,
 // and a block with no store answers it 503.
 func TestEdgesListsEveryBlockForTheSiteMonitor(t *testing.T) {

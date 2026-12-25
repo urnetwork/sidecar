@@ -4,7 +4,8 @@
 // when kind 21's use reaches it. The device's ledger holds the same caps ahead of the broker, so it reads the same
 // answer: from the use as it completes, and after a restart from the approval ledger's outcomes. A raise lifts its
 // subject's budgets of its period until that period ends. A run's is not the ledger's to lift. A gateway grant's names
-// its agent beside it, whose budgets it lifts here and at the broker (QD-1436).
+// its agent beside it, whose budgets it lifts here and at the broker (QD-1436), and the grant keeps its approval, by which
+// the same raise lifts the grant's own amount for as long, however late the person approved it.
 //
 // filedBudgetRaises is what a raise asked for again is matched to: the approvals that can still answer it.
 //
@@ -42,11 +43,13 @@ func computeBudgetRaisesOf(answer *protocol.ComputeBudgetRaiseAnswer, sidecarId 
 	if subjectId == sidecarId {
 		names = []string{ComputeBudgetNameDevice, ComputeBudgetNameCeiling, ComputeBudgetNameSubject, ComputeBudgetNameTagged}
 	}
+	// zero for an answer that names none
+	approvalId, _ := IdFromBytes(answer.GetApprovalId())
 	raises := []*ComputeBudgetRaise{}
 	for _, name := range names {
 		raises = append(raises, &ComputeBudgetRaise{
 			Name: name, SubjectId: subjectId, Period: period, CapNanoUsd: answer.GetAmount(),
-			NotAfter: time.UnixMilli(min(endsMs, answer.GetExpireMs())),
+			NotAfter: time.UnixMilli(min(endsMs, answer.GetExpireMs())), ApprovalId: approvalId,
 		})
 	}
 	return raises

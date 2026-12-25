@@ -635,6 +635,10 @@ func (self *ProgramImportRooms) importObservation(ctx context.Context, target En
 	observation.unlinked = observed.Phase == programImportRoomReady && !observed.Bound
 	if observed.Phase == programImportRoomFailed {
 		observation.failure = "run"
+		if !observed.Restored {
+			// its device went away while it restored, or was refused and could not stop it: no harness ran in it
+			observation.failure = "cut"
+		}
 	}
 	if observed.IdleMillis != nil {
 		idle := time.Duration(*observed.IdleMillis) * time.Millisecond

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A person's veto that crosses the activation it is of: the recovery stands, and the person is told so.
+
 import (
 	"testing"
 )

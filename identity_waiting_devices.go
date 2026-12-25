@@ -21,17 +21,6 @@ import (
 	"fmt"
 )
 
-// What the reading of api's list is held to.
-type sidecarWaitingDevicesSettings struct {
-	// The most devices of one answer that are looked at: 16, as api names (SidecarMemberDevicesSettings).
-	DeviceCount int
-}
-
-// The defaults, a fresh value each call.
-func defaultSidecarWaitingDevicesSettings() *sidecarWaitingDevicesSettings {
-	return &sidecarWaitingDevicesSettings{DeviceCount: 16}
-}
-
 // Follows the member's devices as api names them, and the authority log, for the devices that wait.
 func init() {
 	registerSidecarCoreListener(func(self *Sidecar, core *SidecarSyncCore) {
@@ -62,6 +51,14 @@ func (self *Sidecar) openWaitingDevices() {
 	}()
 }
 
+// How many devices of one of api's answers are looked at (SidecarSettings.WaitingDeviceCount).
+func (self *SidecarSettings) waitingDeviceCount() int {
+	if self.WaitingDeviceCount <= 0 {
+		return DefaultSidecarSettings().WaitingDeviceCount
+	}
+	return self.WaitingDeviceCount
+}
+
 // Looks at each device api named, and opens an item for one the log does not admit and this device may.
 func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 	if err := self.closeAdmittedItems(); err != nil {
@@ -71,7 +68,7 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 		return err
 	}
 	devices := self.waitingDevices.get()
-	if most := defaultSidecarWaitingDevicesSettings().DeviceCount; most < len(devices) {
+	if most := self.settings.waitingDeviceCount(); most < len(devices) {
 		devices = devices[:most]
 	}
 	identity, authority := self.currentIdentity(), self.authority()

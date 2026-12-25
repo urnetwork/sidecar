@@ -69,6 +69,7 @@ type testHeldStore struct {
 	released chan struct{}
 }
 
+// Tells of the request and waits for the release or its end.
 func (self *testHeldStore) RoundTrip(request *http.Request) (*http.Response, error) {
 	select {
 	case self.asked <- struct{}{}:

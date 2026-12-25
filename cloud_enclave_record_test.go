@@ -67,8 +67,8 @@ func (self *testCloudEnclaveDaemonWorld) recorded(t *testing.T) []*protocol.Encl
 }
 
 // The enclave the person made in their own cloud is in their record as a broker's is: that it runs, with the attestation
-// their device verified and the cloud it runs in; that they stopped it, once however often they ask; and its next
-// incarnation. A stop's entry that cannot be made does not keep the VM running.
+// their device verified and the cloud it runs in; that they stopped it, once however often they ask; its next
+// incarnation; and that they removed it. A stop's entry that cannot be made does not keep the VM running.
 func TestCloudEnclaveIsInItsMembersRecord(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
 	first := world.finished(t, CloudKindAgentsEnclave)
@@ -115,12 +115,24 @@ func TestCloudEnclaveIsInItsMembersRecord(t *testing.T) {
 		t.Fatalf("after its next start the record holds %v", recorded)
 	}
 
+	posted = len(world.posted(t))
 	world.failAppends(errors.New("the synthetic append failed"))
 	if err := wizard.Stop(t.Context(), first.StackId); err != nil {
 		t.Fatalf("a stop whose entry could not be made: %v", err)
 	}
 	if state, _ := world.adapter.vmState(second.Resources); state != "stopped" || len(world.recorded(t)) != 3 {
 		t.Fatalf("the VM is %q after a stop whose entry could not be made", state)
+	}
+	world.logRevocation(t, posted, *second.SidecarId)
+
+	world.failAppends(nil)
+	if err := world.currentWizard().Delete(t.Context(), first.StackId, false); err != nil {
+		t.Fatal(err)
+	}
+	recorded = world.recorded(t)
+	if len(recorded) != 4 || recorded[3].GetEvent() != enclaveRecordRemove || recorded[3].GetCause() != enclaveRecordPerson ||
+		recorded[3].GetIncarnation() != 2 || Id(recorded[3].GetSidecarId()) != *second.SidecarId {
+		t.Fatalf("after its removal the record holds %v", recorded)
 	}
 }
 

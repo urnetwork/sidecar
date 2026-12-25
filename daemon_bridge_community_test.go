@@ -28,6 +28,7 @@ type testDaemonForwardingCommunity struct {
 	sessionDone chan struct{}
 }
 
+// That Sidecar, its session open.
 func newTestDaemonForwardingCommunity(hand daemonForwardingCommunityHand) *testDaemonForwardingCommunity {
 	methods := daemonForwardingMethods(func(sidecar *Sidecar) bool { return true }, hand)
 	return &testDaemonForwardingCommunity{
@@ -35,6 +36,7 @@ func newTestDaemonForwardingCommunity(hand daemonForwardingCommunityHand) *testD
 	}
 }
 
+// Hands params to the method as the daemon does, and reads its reply.
 func (self *testDaemonForwardingCommunity) step(t *testing.T, params *DaemonForwardingCommunityParams) (*DaemonForwardingCommunityReply, error) {
 	t.Helper()
 	encoded, err := json.Marshal(params)
@@ -154,6 +156,61 @@ func TestDaemonForwardingCommunityAnswersWhatFails(t *testing.T) {
 		if reply, err := community.step(t, &DaemonForwardingCommunityParams{Run: first.Run, Standing: standing}); err == nil {
 			t.Errorf("a standing %+v was taken: %+v", standing, reply)
 		}
+	}
+}
+
+// A hand that ends while the component works on its page, as at its RunTimeout, tells the app's next step what did not go,
+// and the step after that finds no hand. Another begins though nobody asked, and a session's end leaves nothing.
+func TestDaemonForwardingCommunityTellsAnEndBetweenSteps(t *testing.T) {
+	runs := newDaemonForwardingCommunityRuns(func(ctx context.Context, sidecar *Sidecar, networkId Id, hand ForwardingCommunityHand) (*ForwardingCommunityHandResult, error) {
+		if _, err := hand(ctx, &ForwarderCommunityPage{Entries: [][]byte{[]byte("entry")}}); err != nil {
+			return &ForwardingCommunityHandResult{Incomplete: []string{"log"}}, errors.Join(ErrForwardingCommunityIncomplete, err)
+		}
+		return &ForwardingCommunityHandResult{}, nil
+	})
+	sessionDone := make(chan struct{})
+	owner, networkId := &Sidecar{}, NewId()
+	step := func(params *DaemonForwardingCommunityParams) (*DaemonForwardingCommunityReply, error) {
+		return runs.step(t.Context(), &DaemonCall{Params: mustJson(params), NetworkId: networkId, Sidecar: owner, SessionDone: sessionDone})
+	}
+	standing := func() *daemonForwardingCommunityRun {
+		runs.stateLock.Lock()
+		defer runs.stateLock.Unlock()
+		return runs.runs[owner]
+	}
+	// begins a hand that ends with its page at the component
+	cutOff := func() (string, *daemonForwardingCommunityRun) {
+		t.Helper()
+		first, err := step(&DaemonForwardingCommunityParams{})
+		if err != nil || first.Page == nil {
+			t.Fatalf("the first step: %+v, %v", first, err)
+		}
+		run := standing()
+		run.cancel()
+		<-run.ended
+		return first.Run, run
+	}
+	id, _ := cutOff()
+	answer := &DaemonForwardingCommunityParams{Run: id, Standing: &DaemonForwardingCommunityStanding{Community: true}}
+	if last, err := step(answer); err != nil || last.Page != nil || !slices.Equal(last.Incomplete, []string{"log"}) || last.Cause == "" {
+		t.Fatalf("the step after the end: %+v, %v", last, err)
+	}
+	if _, err := step(answer); !errors.Is(err, ErrDaemonForwardingCommunityRun) {
+		t.Fatalf("a step once the end was told: %v", err)
+	}
+	id, _ = cutOff()
+	_, run := cutOff()
+	if _, err := step(&DaemonForwardingCommunityParams{Run: id, Refusal: "late"}); !errors.Is(err, ErrDaemonForwardingCommunityRun) {
+		t.Fatalf("a step of the replaced hand: %v", err)
+	}
+	close(sessionDone)
+	select {
+	case <-run.gone:
+	case <-t.Context().Done():
+		t.Fatal("a hand outlived its session")
+	}
+	if standing() != nil {
+		t.Fatal("the ended session's hand is still kept")
 	}
 }
 

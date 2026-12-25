@@ -31,6 +31,7 @@ func (self *testFollowSource) ask(name string) {
 	}
 }
 
+// A source with nothing published yet.
 func newTestFollowSource() *testFollowSource {
 	return &testFollowSource{policies: map[uint64][2][]byte{}, tickets: map[string][]byte{}}
 }

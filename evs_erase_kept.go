@@ -9,12 +9,20 @@
 //	         back takes the versions past its export anew, so two ERASEs of one version are both kept
 //	due      as an import is settled (evs_imported.go), and before any pin falls, each ERASE past the version of the
 //	         erasure ref the export held moves to erasures-due/<repo_id>/. A repo the import holds no erasure ref of has
-//	         all of them due. An ERASE raises no pin before a read of its ref, so one may be due where no pin falls
+//	         all of them due. An ERASE raises no pin before a read of its ref, so one may be due where no pin falls.
+//	         Each store numbers its ERASEs past its own export's, so after an earlier import a held one's version tells
+//	         nothing past where that export ended: each past the lowest end of all of them is due
 //	again    then StorageImportResidual.Reapply sends them to the store in use, oldest first, before the read that met
 //	         the import returns; each is destroyed again, or found gone. What fails, for a holder that is away, is tried
 //	         again at a read of the repo ImportedAgainInterval later, until all went. A device that is no repo admin
 //	         cannot send an ERASE: it keeps them, and sends them once it is one; every admin that held one sends it, and
 //	         two that send the same do no harm
+//	held     one that went is held again as it was, whatever it found: a second export brought in, taken between the
+//	         first and the ERASE, has the keys that the first lacked, and one as old as the first brings back those that
+//	         another device destroyed before this one
+//
+// The files change hands under erasureLock, which is not held while an ERASE is sent: a second send of the same repo, or
+// an import being settled, reads them meanwhile.
 //
 // A held ERASE names slots and key indexes, which open nothing, and the note its eraser sealed for every reader.
 
@@ -189,6 +197,11 @@ func (self *EvsPinStore) erasures(directory string, repoId Id) ([]*EvsErasure, e
 // The due row, for an import whose erasure ref ends at version. A stop part way moves the rest again.
 func dueEvsErasures(client *EvsClient, repoId Id, version uint64) error {
 	pins := client.pins
+	if _, before, imported, err := pins.importedErasures(repoId); err != nil {
+		return err
+	} else if imported {
+		version = min(version, before)
+	}
 	pins.erasureLock.Lock()
 	defer pins.erasureLock.Unlock()
 	heldDirectory, dueDirectory := evsHeldErasureDirectory+repoId.String()+"/", evsDueErasureDirectory+repoId.String()+"/"
@@ -246,7 +259,7 @@ func reapplyEvsErasures(ctx context.Context, client *EvsClient, repoId Id) {
 	if due == nil {
 		return
 	}
-	done, err := client.reapplyErasures(ctx, repoId)
+	done, err := client.reapplyErasures(ctx, repoId, due)
 	if err != nil {
 		client.log.Warningf("[evs]the erasures of repo %s that its import predates are not all sent again: %v", repoId, err)
 	}
@@ -255,20 +268,57 @@ func reapplyEvsErasures(ctx context.Context, client *EvsClient, repoId Id) {
 	due.running, due.done, due.next = false, done, client.clock.Now().Add(client.settings.ImportedAgainInterval)
 }
 
-// Sends every due ERASE again and lets it go. True once none is left.
-func (self *EvsClient) reapplyErasures(ctx context.Context, repoId Id) (bool, error) {
-	directory := evsDueErasureDirectory + repoId.String() + "/"
-	names, err := self.pins.erasureNames(directory)
+// The due ERASEs of a repo, oldest first, and their files' names.
+func (self *EvsPinStore) dueErasures(repoId Id) ([]string, []*EvsErasure, error) {
+	self.erasureLock.Lock()
+	defer self.erasureLock.Unlock()
+	names, err := self.erasureNames(evsDueErasureDirectory + repoId.String() + "/")
+	if err != nil {
+		return nil, nil, err
+	}
+	erasures, err := self.erasures(evsDueErasureDirectory, repoId)
+	if err != nil {
+		return nil, nil, err
+	}
+	return names, erasures, nil
+}
+
+// The held row: the due ERASEs of names, which the send of due sent, are held as before. Where another import was settled
+// since, or the repo let go, they stay as that left them: they may have gone to the store before it.
+func (self *EvsPinStore) holdSentErasures(repoId Id, due *evsDueErasures, names []string) error {
+	self.erasureLock.Lock()
+	defer self.erasureLock.Unlock()
+	anew := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.repoIdDueErasures[repoId] != due
+	}()
+	if anew {
+		return nil
+	}
+	heldDirectory, dueDirectory := evsHeldErasureDirectory+repoId.String()+"/", evsDueErasureDirectory+repoId.String()+"/"
+	// the names are listed again at the next ERASE kept
+	defer delete(self.repoIdHeldErasures, repoId)
+	for _, name := range names {
+		data, err := self.readFile(dueDirectory + name)
+		if err != nil {
+			return err
+		}
+		if err := self.writeFile(heldDirectory+name, data); err != nil {
+			return err
+		}
+		if err := self.store.Remove(dueDirectory + name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Sends every ERASE of due again and holds it as before. True once none is left.
+func (self *EvsClient) reapplyErasures(ctx context.Context, repoId Id, due *evsDueErasures) (bool, error) {
+	names, erasures, err := self.pins.dueErasures(repoId)
 	if err != nil || len(names) == 0 {
 		return err == nil, err
-	}
-	erasures := []*EvsErasure{}
-	for _, name := range names {
-		erasure, err := self.pins.erasureOf(directory + name)
-		if err != nil {
-			return false, err
-		}
-		erasures = append(erasures, erasure)
 	}
 	state, err := self.verifier.config()
 	if err != nil {
@@ -284,10 +334,8 @@ func (self *EvsClient) reapplyErasures(ctx context.Context, repoId Id) (bool, er
 	if err != nil {
 		return false, err
 	}
-	for _, name := range names {
-		if err := self.pins.store.Remove(directory + name); err != nil {
-			return false, err
-		}
+	if err := self.pins.holdSentErasures(repoId, due, names); err != nil {
+		return false, err
 	}
 	self.log.Infof("[evs]%d erasures of repo %s that its import predates went again, %d of them anew", len(erasures), repoId, count)
 	return true, nil

@@ -104,6 +104,24 @@ func (self *templateHealthOrigin) following(log *recordReadLog, at templateHealt
 	return later
 }
 
+// Whether an entry that reads is about another schedule or another approval, whatever stream holds it: the request of a
+// sidecar that deposits stands in the stream of the device that took it in. One that doesn't read may be about any.
+func (self *templateHealthOrigin) others(entry *RecordReadEntry) bool {
+	if entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric || len(entry.Body) == 0 {
+		return false
+	}
+	switch entry.Kind() {
+	case RecordKindProgramSchedule:
+		body := &protocol.ProgramScheduleBody{}
+		return proto.Unmarshal(entry.Body, body) == nil && !bytes.Equal(body.GetScheduleId(), self.ScheduleId[:])
+	case RecordKindApproval:
+		request := &protocol.ApprovalRequest{}
+		return proto.Unmarshal(entry.Body, request) == nil && !bytes.Equal(request.GetApprovalId(), self.ApprovalId[:])
+	}
+	id, ok := recordAnswerApprovalId(entry)
+	return ok && id != self.ApprovalId
+}
+
 // Reconstruct only this schedule at the observed position. An unreadable
 // earlier cancellation, decision or schedule cannot be treated as absent.
 func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, at templateHealthPosition) (*templateHealthPrefix, error) {
@@ -116,6 +134,9 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, a
 		switch entry.Kind() {
 		case RecordKindProgramSchedule, RecordKindApproval, RecordKindApprovalCancel, RecordKindApprovalDecision:
 		default:
+			continue
+		}
+		if self.others(entry) {
 			continue
 		}
 		position, part := templateHealthPositionOf(entry, log.logId)
@@ -132,9 +153,6 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, a
 			if proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
-			if !bytes.Equal(body.GetScheduleId(), self.ScheduleId[:]) {
-				continue
-			}
 			if !included {
 				if following == nil {
 					following = self.following(log, at)
@@ -149,24 +167,13 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, a
 				entryId: entry.EntryId, leaf: entry.Leaf, actionId: entry.Header.Header.GetActionId(), writtenMillis: entry.Header.Header.GetTimeMillis(),
 			})
 		case RecordKindApproval:
-			request := &protocol.ApprovalRequest{}
-			if proto.Unmarshal(entry.Body, request) != nil {
-				return nil, ErrProgramStandingHistoryUnproved
-			}
-			if !bytes.Equal(request.GetApprovalId(), self.ApprovalId[:]) {
-				continue
-			}
-			if !included || prefix.request != nil {
+			if !included || prefix.request != nil || proto.Unmarshal(entry.Body, &protocol.ApprovalRequest{}) != nil {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
 			prefix.request = entry
 		case RecordKindApprovalCancel, RecordKindApprovalDecision:
-			id, ok := recordAnswerApprovalId(entry)
-			if !ok {
+			if _, ok := recordAnswerApprovalId(entry); !ok {
 				return nil, ErrProgramStandingHistoryUnproved
-			}
-			if id != self.ApprovalId {
-				continue
 			}
 			if !included || prefix.decision != nil || entry.Kind() == RecordKindApprovalCancel {
 				return nil, ErrProgramStandingHistoryUnproved

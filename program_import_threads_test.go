@@ -144,6 +144,7 @@ type importBranchFixture struct {
 	err   error
 }
 
+// The one branch, for the import asked for.
 func (self *importBranchFixture) importBranches(_ context.Context, name string) ([]ProgramImportBranchRow, error) {
 	if name != self.asked {
 		return nil, ErrProgramImportChanged
