@@ -19,6 +19,8 @@ const urHarnessThreadsPill = "Left open"
 type urHarnessLeftOpen struct {
 	review *sidecar.ThreadReview
 	here   urLeftHere
+	// the line of a network that needs a newer version, "" for none (cmd_newer_version.go)
+	newerVersion string
 }
 
 // A snapshot received by the terminal's event loop. An unavailable daemon is not a verified zero.
@@ -100,13 +102,14 @@ func (self *urHarnessView) threadFeed(ctx context.Context) <-chan urHarnessLeftO
 		cursor := ""
 		first := true
 		var here urLeftHere
+		newerVersion := ""
 		for ctx.Err() == nil {
 			review, err := self.threadRead(ctx, cursor)
-			before := here
-			here = self.threadLeft(ctx)
-			if first || here != before || err != nil && cursor != "" || err == nil && cursor != review.Cursor {
+			before, versionBefore := here, newerVersion
+			here, newerVersion = self.threadLeft(ctx), self.cli.readNewerVersion(ctx)
+			if first || here != before || newerVersion != versionBefore || err != nil && cursor != "" || err == nil && cursor != review.Cursor {
 				select {
-				case out <- urHarnessLeftOpen{review: review, here: here}:
+				case out <- urHarnessLeftOpen{review: review, here: here, newerVersion: newerVersion}:
 				case <-ctx.Done():
 					return
 				}
@@ -185,6 +188,7 @@ func (self *urHarnessLiveScreen) threadSnapshot(left urHarnessLeftOpen) {
 	prior, review := self.input.frame.threads.review, left.review
 	cursor := func(v *sidecar.ThreadReview) string { s, _, _ := strings.Cut(v.Cursor, "."); return s }
 	self.input.frame.threads = left
+	self.input.frame.newerVersion = left.newerVersion
 	self.input.frame.threadHint = urHarnessThreadsHere(review)
 	if self.input.activePill.choice == urHarnessThreadsPill && (prior == nil || review == nil || cursor(prior) != cursor(review)) {
 		self.input.prompt()
@@ -252,7 +256,7 @@ func urHarnessThreadAge(row *sidecar.ThreadReviewRow) string {
 // Reload from the daemon before opening the rows. Never reuse a snapshot from another network.
 func (self *urHarnessLiveScreen) threadOpen(ctx context.Context) error {
 	review, err := self.view.threadRead(ctx, "")
-	left := urHarnessLeftOpen{review: review, here: self.view.threadLeft(ctx)}
+	left := urHarnessLeftOpen{review: review, here: self.view.threadLeft(ctx), newerVersion: self.input.frame.newerVersion}
 	self.threadSnapshot(left)
 	if err != nil {
 		self.input.prompt()

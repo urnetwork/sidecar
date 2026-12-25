@@ -354,6 +354,7 @@ func (self *Sidecar) keepRecoveryRecord(secrets SidecarSecrets, record *sidecarR
 	return persistSidecarRecoveryRecord(secrets, record)
 }
 
+// Deletes the stored recovery record.
 func (self *Sidecar) dropRecoveryRecord(secrets SidecarSecrets) error {
 	self.recoveries.recordLock.Lock()
 	defer self.recoveries.recordLock.Unlock()
@@ -549,6 +550,7 @@ func (self *Sidecar) recoveryOver(ctx context.Context, record *sidecarRecoveryRe
 	return end != SidecarRecoveryEndNone, nil
 }
 
+// What is shown of a filed recovery statement.
 func (self *sidecarRecoveryRecord) filed() *SidecarRecoveryFiled {
 	return &SidecarRecoveryFiled{StatementId: self.StatementId, LandedAt: self.LandedAt, NotAfterMs: self.NotAfterMs, Refused: self.Refused}
 }

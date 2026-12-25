@@ -54,6 +54,7 @@ type DaemonStorageRestoreWordsParams struct {
 	Words    []byte `json:"words"`
 }
 
+// Marks params that carry a secret.
 func (self *DaemonStorageRestoreWordsParams) daemonSecret() {}
 
 // One device that an export knows.
@@ -313,6 +314,7 @@ func (self *Sidecar) holdsNoEmptyStore() bool {
 	return err == nil
 }
 
+// The wire form of an export that storage can be restored from, or nil.
 func newDaemonStorageRestoreExport(export *StorageRestoreAloneExport) *DaemonStorageRestoreExport {
 	if export == nil {
 		return nil

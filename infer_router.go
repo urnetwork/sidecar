@@ -222,9 +222,10 @@ func (self *inferRouter) engine() InferLocalEngine {
 }
 
 // A catalog of no entry, saying why it lists no local one.
-func (self *inferRouter) emptyCatalog(localUnavailable string) *InferCatalog {
+func (self *inferRouter) emptyCatalog(none InferLocalNone, localUnavailable string) *InferCatalog {
 	// with no entry nothing can fail
 	catalog, _ := newInferCatalog(nil, nil, localUnavailable, self.settings)
+	catalog.localNone = none
 	return catalog
 }
 
@@ -241,18 +242,18 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 	}
 	switch {
 	case self.manifestErr != nil:
-		return self.emptyCatalog("this build's release manifest does not read: " + self.manifestErr.Error())
+		return self.emptyCatalog(InferLocalNoneUnsupported, "this build's release manifest does not read: "+self.manifestErr.Error())
 	case engine == nil:
-		return self.emptyCatalog("no local engine runs on this host")
+		return self.emptyCatalog(InferLocalNoneUnsupported, "no local engine runs on this host")
 	}
 	capabilities, err := engine.Capabilities(ctx)
 	if err != nil {
 		// not kept: a later call asks again
-		return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
+		return self.emptyCatalog(inferLocalNoneOf(err), "the local engine does not say what this device can run: "+err.Error())
 	}
 	view, err = NewInferLocalCatalog(self.manifest, capabilities, self.settings)
 	if err != nil {
-		return self.emptyCatalog("the local view does not build: " + err.Error())
+		return self.emptyCatalog(InferLocalNoneUnread, "the local view does not build: "+err.Error())
 	}
 	func() {
 		self.stateLock.Lock()
@@ -326,6 +327,7 @@ func inferCatalogWithRemoteUnavailable(catalog *InferCatalog, reason string) *In
 		return entry
 	})
 	derived.remoteUnavailable = reason
+	derived.remoteUnread = true
 	return derived
 }
 

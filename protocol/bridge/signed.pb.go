@@ -347,7 +347,7 @@ type Signed struct {
 	// itself riding in public_key (VerifyRecoverySigned)
 	Signature []byte            `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
 	Webauthn  *WebAuthnEvidence `protobuf:"bytes,5,opt,name=webauthn,proto3" json:"webauthn,omitempty"` // a presence key's evidence: for Signed's own signature by a
-	// webauthn-es256 key, or, key_id set, §7.9's presence
+	// WebAuthn key, or, key_id set, §7.9's presence
 	// countersignature beside an identity key's
 	Type          uint32 `protobuf:"varint,6,opt,name=type,proto3" json:"type,omitempty"`                           // SignedType (§6.11)
 	PublicKey     []byte `protobuf:"bytes,7,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"` // a double signing key (D-PROTO-27), where a verifier may hold only its hash;
@@ -439,10 +439,10 @@ func (x *Signed) GetPublicKey() []byte {
 // act order; "presence-act" is no §6.11 purpose
 type WebAuthnEvidence struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
-	AuthenticatorData []byte                 `protobuf:"bytes,1,opt,name=authenticator_data,json=authenticatorData,proto3" json:"authenticator_data,omitempty"` // webauthn-es256 keys only
-	ClientDataJson    []byte                 `protobuf:"bytes,2,opt,name=client_data_json,json=clientDataJson,proto3" json:"client_data_json,omitempty"`        // webauthn-es256 keys only
+	AuthenticatorData []byte                 `protobuf:"bytes,1,opt,name=authenticator_data,json=authenticatorData,proto3" json:"authenticator_data,omitempty"` // webauthn-es256 and webauthn-rs256 keys only
+	ClientDataJson    []byte                 `protobuf:"bytes,2,opt,name=client_data_json,json=clientDataJson,proto3" json:"client_data_json,omitempty"`        // webauthn-es256 and webauthn-rs256 keys only
 	KeyId             []byte                 `protobuf:"bytes,3,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`                                     // countersignature: the presence key's KeyRegister key_id
-	Signature         []byte                 `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`                                          // countersignature: its DER ECDSA P-256 signature (§16.6)
+	Signature         []byte                 `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`                                          // countersignature: its signature, as its profile has it (§16.6)
 	ActSize           uint32                 `protobuf:"varint,5,opt,name=act_size,json=actSize,proto3" json:"act_size,omitempty"`                              // m, the act's statements: 1 to 65,535
 	ActIndex          uint32                 `protobuf:"varint,6,opt,name=act_index,json=actIndex,proto3" json:"act_index,omitempty"`                           // this statement's leaf, 0 to m - 1
 	ActPath           [][]byte               `protobuf:"bytes,7,rep,name=act_path,json=actPath,proto3" json:"act_path,omitempty"`                               // its RFC 9162 §2.1.3 inclusion path, at most 16 hashes

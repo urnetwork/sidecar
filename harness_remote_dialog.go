@@ -51,6 +51,7 @@ func (self *HarnessManagement) respondUi(ctx context.Context, channel *HarnessRe
 	return nil
 }
 
+// Sends the answer to an agent's dialog back over the link.
 func (self *HarnessRemoteSession) respondUi(ctx context.Context, agent Id, request *HarnessUiRequest, response *HarnessUiResponse) error {
 	cmd := NewHarnessRpcCommand(self.codec.newId(), HarnessRpcUiResponse)
 	if cmd.SetField("agent", agent.String()) != nil || cmd.SetField("request_id", request.Id) != nil ||

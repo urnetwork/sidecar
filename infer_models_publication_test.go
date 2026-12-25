@@ -180,8 +180,7 @@ func testInferModelsOfferPolicy(t *testing.T, world *testAttestGateWorld, change
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, namespace := world.signer()
-	policy, err := world.policyStore.Offer(built.Document, testAttestSign(t, signer, namespace, built.Document))
+	policy, err := world.policyStore.Offer(built.Document, testAttestSign(t, world.keys.release, world.verifier.Namespace(), built.Document))
 	if err != nil {
 		t.Fatal(err)
 	}

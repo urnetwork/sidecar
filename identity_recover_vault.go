@@ -89,6 +89,7 @@ type sidecarVaultAuthority interface {
 	memberVault(sidecarId Id, memberId Id) (Id, error)
 }
 
+// The member's vault as the config state gives it to this sidecar.
 func (self *ConfigAuthority) memberVault(sidecarId Id, memberId Id) (Id, error) {
 	return configMemberVault(self.client.State(), sidecarId, memberId)
 }
