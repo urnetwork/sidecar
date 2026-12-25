@@ -13,8 +13,8 @@
 //	           the reference in its place (harness_record.go's exact)
 //	presence   HarnessMailPresence, the journal's SessionMailPresence: whether each message a reference names still
 //	           stands in the mailbox's view, a read's or a listing's alike, so a rebuild reads a node erased once
-//	           DESIGN §15.7's erasure took one; it reads no message's text. No rebuild is given it yet (ur harness show
-//	           passes none), so a mail node reads by its reference alone there
+//	           DESIGN §15.7's erasure took one; it reads no message's text. ur harness show gives its rebuild the
+//	           Sidecar's (session_daemon_show.go)
 //
 // Safe for concurrent use.
 

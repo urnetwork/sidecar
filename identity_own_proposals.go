@@ -19,7 +19,7 @@
 //	         item of the same kind, unless another signature did it meanwhile
 //	unread   a statement whose time ended before its post was answered may be in the log all the same, where another
 //	         member may have completed it. Its item says so until this device read the log to its end, and then how it
-//	         ended
+//	         ended; that it is closed, where the log grew past what its state remembers since the statement was signed
 //	bounds   an ended item keeps no statement, SidecarAlarmSettings.EndedProposalMaxCount of them stay listed, and one
 //	         taken away leaves the record once its statement can come back in no entry and no post's answer
 
@@ -89,6 +89,8 @@ type sidecarOwnProposal struct {
 	Name string `json:"name,omitempty"`
 	// shown to nobody: another item answers for it
 	Silent bool `json:"silent,omitempty"`
+	// the question it answered, if any, was asked again as its statement was dropped (askAgainAfter)
+	Asked bool `json:"asked,omitempty"`
 	// empty while it waits
 	Outcome string `json:"outcome,omitempty"`
 	EndedAt uint64 `json:"ended_at,omitempty"`
@@ -119,6 +121,9 @@ type SidecarStatementAuthority interface {
 	// The position of the applied statement statementId among the entries the newest state remembers (§7.9's replay
 	// row), false for none.
 	StatementPosition(statementId []byte) (uint64, bool)
+	// Whether StatementPosition knows every statement applied at at or after: a log that grew past the replay row's entries
+	// since then may have taken one and forgotten it.
+	RemembersStatementsSince(at time.Time) bool
 }
 
 var _ SidecarStatementAuthority = (*ConfigAuthority)(nil)
@@ -160,6 +165,12 @@ func (self *ConfigAuthority) StatementPosition(statementId []byte) (uint64, bool
 		return 0, false
 	}
 	return state.ringFind(state.n+1, [sha256.Size]byte(statementId))
+}
+
+// See SidecarStatementAuthority.
+func (self *ConfigAuthority) RemembersStatementsSince(at time.Time) bool {
+	log := self.client.configLog.Load()
+	return log != nil && log.remembersStatementsSince(at.UnixMilli())
 }
 
 // See SidecarProposalProgressAuthority, by this state: k of n members but the act's targets for an authority statement
@@ -309,11 +320,12 @@ func (self *Sidecar) ownActDropped(pending *sidecarPendingStatement) {
 
 // Records item, a statement whose post got no answer and goes no more, unless what it was to bring holds by another's
 // signature: refused, with its event, where the network refused it. One whose time ended may have landed with the answer
-// lost, so it is told once the log was read (readLapsedProposals).
+// lost, so it is told once the log was read (readLapsedProposals). The question it answered was asked again by now.
 func (self *Sidecar) tellDropped(pending *sidecarPendingStatement, item *sidecarApprovalRecord) {
 	if holds, _ := sidecarStatementHolds(self.authority(), item); holds {
 		return
 	}
+	item.Proposal.Asked = true
 	if self.statementTime().UnixMilli() < pending.notAfterMs {
 		item.Proposal.Outcome = SidecarProposalRefused
 	}
@@ -468,6 +480,13 @@ func (self *sidecarApprovalRecord) landedAt(authority SidecarAuthority) uint64 {
 	return position
 }
 
+// Whether the log may have taken a waiting item's statement and no longer say so: it was signed at most the longest life
+// of a statement before its not_after, and the network signed more since than the state remembers.
+func (self *sidecarApprovalRecord) forgotten(authority SidecarAuthority) bool {
+	statements, ok := authority.(SidecarStatementAuthority)
+	return ok && !statements.RemembersStatementsSince(time.UnixMilli(self.Proposal.NotAfterMs-configStatementMaxLifetimeMs))
+}
+
 // How a waiting item stands after entry, or, for nil, by the newest state, read whether that is the log's end by now:
 // its outcome, empty while it waits on, and the entry it ended at. item takes its place in the log where its post's
 // answer was lost and the state knows it.
@@ -527,6 +546,8 @@ func (self *Sidecar) ownProposalOutcome(authority SidecarAuthority, item *sideca
 		return "", 0
 	case item.Position == 0 && holds:
 		return SidecarProposalEffective, 0
+	case item.Position == 0 && !shown && item.forgotten(authority):
+		return SidecarProposalClosed, 0
 	}
 	return SidecarProposalLapsed, 0
 }
@@ -595,6 +616,10 @@ func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *Sidec
 		for _, item := range record.Items {
 			if end, ok := ends[item.ItemId]; ok && item.Proposal != nil && item.Proposal.Outcome == "" {
 				item.Position, item.Proposal.Outcome, item.Proposal.EndedAt = end.position, end.outcome, end.at
+				if item.Proposal.SignedAt == 0 {
+					// its own entry may still come here, and must find the item (boundOwnProposals)
+					item.Proposal.SignedAt = end.position
+				}
 				copied, proposal := *item, *item.Proposal
 				copied.Proposal = &proposal
 				ended = append(ended, &copied)
@@ -611,7 +636,8 @@ func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *Sidec
 		if !item.Proposal.Silent {
 			self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: item.SidecarId, ApprovalId: &item.ItemId})
 		}
-		if item.Proposal.Outcome != SidecarProposalEffective {
+		// once for one statement: the person may have answered again since, and that answer stands
+		if item.Proposal.Outcome != SidecarProposalEffective && !item.Proposal.Asked {
 			if _, err := self.askAgain(sidecarSignedAnswerOf(bridge.SignedType(item.Proposal.StatementType), item.Proposal.Statement)); err != nil {
 				self.log.Warningf("[identity]a person was not asked again after their act lapsed: %s", err)
 			}

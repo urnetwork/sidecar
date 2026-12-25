@@ -11,7 +11,10 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"net"
+	"net/netip"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -409,6 +412,197 @@ func TestStrictRefreshTwoDevicesRaceKeepGrant(t *testing.T) {
 	}
 	connection := connect.world.Connection(repoId)
 	if connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil || connection.Tokens[0].Generation != 3 {
+		t.Fatalf("the record: %s %+v generation %d", connection.State, connection.Refresh, connection.Tokens[0].Generation)
+	}
+}
+
+// The fakes' egress with its way out cut while out holds: a window opens and names resolve, and no connection does.
+type testConnectOutage struct {
+	sidecar.ServiceEgressDialer
+	out atomic.Bool
+}
+
+// See sidecar.ServiceEgressDialer.
+func (self *testConnectOutage) Session(ctx context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
+	session, err := self.ServiceEgressDialer.Session(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	return &testConnectOutageSession{ServiceEgressDialSession: session, outage: self}, nil
+}
+
+// One window of a testConnectOutage.
+type testConnectOutageSession struct {
+	sidecar.ServiceEgressDialSession
+	outage *testConnectOutage
+}
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testConnectOutageSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
+	if self.outage.out.Load() {
+		return nil, errors.New("the service refused the connection")
+	}
+	return self.ServiceEgressDialSession.DialPinned(ctx, host, port, addrs)
+}
+
+// Puts an outage before the egress of connect's world.
+func (self *testConnect) outage() *testConnectOutage {
+	self.t.Helper()
+	outage := &testConnectOutage{ServiceEgressDialer: self.google.Egress()}
+	egress, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Dialer: outage, RootCAs: self.google.RootCAs(), Clock: self.world.Clock()})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.world.SetEgress(egress)
+	return outage
+}
+
+// A strict provider that is down is not a lost answer: the refresh's request never left, so the connection stands as it
+// was, holding no other device, and is refreshed once the provider answers, its token presented then for the first time.
+func TestStrictRefreshOfAnUnreachedProviderKeepsTheConnection(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	outage := connect.outage()
+	desktop := connect.world.Device(nil)
+	repoId := connect.connectOwn(desktop).Entry.RepoId
+	token := testConnectCurrentToken(t, connect.strict, 0)
+	outage.out.Store(true)
+	for range 2 {
+		if _, err := desktop.Client.Token(testConnectContext(t), &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable {
+			t.Fatalf("a refresh with the provider down: %v", err)
+		}
+		if connection := connect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+			t.Fatalf("the record: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
+		}
+	}
+	outage.out.Store(false)
+	access, err := desktop.Client.Token(testConnectContext(t), &sidecar.ConnectionTokenArgs{RepoId: repoId})
+	if err != nil {
+		t.Fatalf("the provider answers again: %v", err)
+	}
+	access.Clear()
+	if count := connect.strict.PresentationCount(token); count != 1 {
+		t.Fatalf("the token was presented %d times", count)
+	}
+	if notes := desktop.Notes.Everything(); len(notes) != 0 {
+		t.Fatalf("%d notes of resolved attempts stay", len(notes))
+	}
+}
+
+// A provider that offers a grace: the first answer lost and the retry never sent, the retry is still to come, once, within
+// the grace, and past it the connection is rejected with nothing presented.
+func TestStrictRetryThatNeverLeftIsStillToCome(t *testing.T) {
+	for _, past := range []bool{false, true} {
+		connect := newTestConnect(t, nil)
+		outage := connect.outage()
+		desktop := connect.world.Device(nil)
+		result, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "okta", Features: []string{"files"}},
+			connect.grace, &computetest.FakeOauthConsent{User: testConnectUser})
+		if err != nil {
+			t.Fatal(err)
+		}
+		repoId := result.Entry.RepoId
+		token := testConnectCurrentToken(t, connect.grace, 0)
+		stop := connect.grace.StopAfterApplying(&computetest.FakeOauthStopMatch{GrantType: computetest.FakeOauthGrantRefreshToken})
+		call := testConnectTokenAsync(testConnectContext(t), desktop, repoId)
+		testConnectReached(t, stop)
+		outage.out.Store(true)
+		stop.Drop()
+		if _, err := call.wait(t); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable {
+			t.Fatalf("the retry with the provider down: %v", err)
+		}
+		outage.out.Store(false)
+		if past {
+			connect.world.Advance(31 * time.Second)
+		}
+		access, err := desktop.Client.Token(testConnectContext(t), &sidecar.ConnectionTokenArgs{RepoId: repoId})
+		presented := 2
+		if past {
+			presented = 1
+			if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+				t.Fatalf("past the grace: %v", err)
+			}
+		} else {
+			if err != nil {
+				t.Fatalf("within the grace: %v", err)
+			}
+			access.Clear()
+		}
+		if count := connect.grace.PresentationCount(token); count != presented {
+			t.Fatalf("past %v: the token was presented %d times, want %d", past, count, presented)
+		}
+		if grants := connect.grace.Grants(); grants[0].Ended {
+			t.Fatalf("past %v: the grant ended: %s", past, grants[0].EndReason)
+		}
+	}
+}
+
+// A person who stops a run while its call refreshes a strict connection keeps the connection: the call ends at once, the
+// presentation goes on to its answer's write, and the next call, which waits for it, takes the token it brought.
+func TestStrictRefreshOutlivesItsCall(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	repoId := connect.connectOwn(desktop).Entry.RepoId
+	token := testConnectCurrentToken(t, connect.strict, 0)
+	stop := connect.strict.StopAfterApplying(&computetest.FakeOauthStopMatch{GrantType: computetest.FakeOauthGrantRefreshToken})
+	ctx, stopRun := context.WithCancel(testConnectContext(t))
+	defer stopRun()
+	stopped := testConnectTokenAsync(ctx, desktop, repoId)
+	testConnectReached(t, stop)
+	stopRun()
+	if _, err := stopped.wait(t); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the stopped run's call: %v", err)
+	}
+	next := testConnectTokenAsync(testConnectContext(t), desktop, repoId)
+	stop.Release()
+	access, err := next.wait(t)
+	if err != nil {
+		t.Fatalf("the next call: %v", err)
+	}
+	if access.Fresh || len(access.AccessToken()) == 0 {
+		t.Fatal("the next call did not take the token the first one's refresh brought")
+	}
+	access.Clear()
+	if count := connect.strict.PresentationCount(token); count != 1 {
+		t.Fatalf("the token was presented %d times", count)
+	}
+	connection := connect.world.Connection(repoId)
+	if connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil || connection.Tokens[0].Generation != 2 {
+		t.Fatalf("the record: %s %s %+v generation %d", connection.State, connection.Reason, connection.Refresh, connection.Tokens[0].Generation)
+	}
+}
+
+// A strict answer the store does not take at once is offered to it again: the token it holds is the only one the provider
+// takes now.
+func TestStrictAnswerWaitsForTheStore(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	repoId := connect.connectOwn(desktop).Entry.RepoId
+	stop := connect.strict.StopAfterApplying(&computetest.FakeOauthStopMatch{GrantType: computetest.FakeOauthGrantRefreshToken})
+	call := testConnectTokenAsync(testConnectContext(t), desktop, repoId)
+	testConnectReached(t, stop)
+	desktop.FailWrites(errors.New("evs does not answer"))
+	waits := connect.world.WaitCount()
+	stop.Release()
+	poll := sidecar.DefaultOauthSettings().StrictAttemptPollInterval
+	due := make(chan struct{})
+	go func() {
+		defer close(due)
+		connect.world.AwaitWaitDue(waits, poll)
+	}()
+	select {
+	case <-due:
+	case <-call.done:
+		t.Fatalf("the refresh ended with its answer unwritten: %v", call.err)
+	}
+	desktop.FailWrites(nil)
+	connect.world.Advance(poll)
+	access, err := call.wait(t)
+	if err != nil {
+		t.Fatalf("the refresh whose answer waited: %v", err)
+	}
+	access.Clear()
+	connection := connect.world.Connection(repoId)
+	if connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil || connection.Tokens[0].Generation != 2 {
 		t.Fatalf("the record: %s %+v generation %d", connection.State, connection.Refresh, connection.Tokens[0].Generation)
 	}
 }

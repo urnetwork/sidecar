@@ -1,5 +1,7 @@
 package sidecar
 
+// A folder's months read several at a time.
+
 import (
 	"context"
 	"slices"

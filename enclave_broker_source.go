@@ -698,7 +698,9 @@ func (self *enclaveBrokerSource) status(ctx context.Context, target EnclaveLifec
 		case protocol.EnclaveState_ENCLAVE_STATE_DELETED:
 			status.VmGone = true
 		case protocol.EnclaveState_ENCLAVE_STATE_RUNNING, protocol.EnclaveState_ENCLAVE_STATE_STOPPING,
-			protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
+			protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED,
+			protocol.EnclaveState_ENCLAVE_STATE_DELETING:
+			// one whose delete the seller has not confirmed is asked for again
 		default:
 			status.Starting = true
 		}

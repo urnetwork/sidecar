@@ -524,6 +524,13 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		})
 	pushClientSettings := DefaultPushClientSettings()
 	pushClientSettings.SyncRefetchInterval = settings.ProtocolSettings.SyncRefetchInterval
+	pushClientSettings.UnhintedRefetchInterval = settings.ProtocolSettings.UnhintedRefetchInterval
+	var refused func()
+	if generation.coreByRequests {
+		// a page whose socket is refused hears of a closed account or an ended session by its requests alone: a 401 asks
+		// for a refresh and nothing more, whose own refusal ends the generation (§5.6)
+		refused = func() { generation.authorizationClosed(false) }
+	}
 	pushClient, err := NewPushClient(generation.ctx, &PushClientEnv{
 		Subprotocol: subprotocol,
 		Store:       store,
@@ -534,6 +541,7 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		Event:       self.sidecar.emitEvent,
 		// a resident made again may follow a loss of what the platform kept of this client
 		ResidentStarted: keyListing.residentStarted,
+		Refused:         refused,
 	})
 	if err != nil {
 		subprotocol.Close()
@@ -619,13 +627,15 @@ func (self *sidecarConnectGeneration) start() {
 	self.reconcileComponents()
 }
 
-// Online and Offline as the client connects and loses its connection, until the generation ends.
+// Online and Offline as the client connects and loses its connection, until the generation ends, and, while it is not
+// connected, whether a person looks at the app: they wait at it for what no push can tell it (§6.8).
 func (self *sidecarConnectGeneration) watchConnection() {
 	defer close(self.watchDone)
 	reported := false
 	first := true
 	for {
 		connected, changed := self.platformClient.Connected()
+		foreground, foregroundChanged := self.leg.sidecar.SearchForeground()
 		if first || connected != reported {
 			// a reconnect resyncs every topic: what was hinted while away is gone (§6.8)
 			if connected && !first {
@@ -637,10 +647,12 @@ func (self *sidecarConnectGeneration) watchConnection() {
 			reported = connected
 			self.generation.connectionChanged(connected)
 		}
+		self.pushClient.SetUnhinted(!connected && foreground)
 		select {
 		case <-self.generation.ctx.Done():
 			return
 		case <-changed:
+		case <-foregroundChanged:
 		}
 	}
 }

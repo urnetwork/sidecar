@@ -35,6 +35,18 @@ type harnessContextEditStart struct {
 	Tail    string   `json:"tail"`
 	Op      string   `json:"op"`
 	Targets []string `json:"targets"`
+	// More targets than HarnessSettings.ContextEditTargetCount, an id a line, in place of Targets. Raw, since a string the
+	// journal kept by its hash alone is another value here, which loses the list and leaves the branch readable.
+	TargetLines json.RawMessage `json:"target_lines,omitempty"`
+}
+
+// The original entries the edit replaced, in either form.
+func (self *harnessContextEditStart) targets() []string {
+	lines := ""
+	if json.Unmarshal(self.TargetLines, &lines) != nil {
+		return self.Targets
+	}
+	return strings.Split(lines, "\n")
 }
 
 // The start entry's data, and whether entry starts a context_edit branch.
@@ -130,6 +142,27 @@ type harnessContextEditBranch struct {
 	entries          []*harnessContextEditNode
 	tainted          bool
 	marks            HarnessMark
+}
+
+// Names more replaced entries than targetCount as one text. The journal takes an entry past the session record's item
+// (RecordBodySettings.SessionItemByteCount) only where strings set apart make it fit, and an entry id is too short to be.
+func (self *harnessContextEditBranch) packTargets(targetCount int) error {
+	entry := self.entries[0].entry
+	start, ok := harnessContextEditStartOf(entry)
+	if !ok || len(start.Targets) <= targetCount {
+		return nil
+	}
+	lines, err := json.Marshal(strings.Join(start.Targets, "\n"))
+	if err != nil {
+		return err
+	}
+	start.Targets, start.TargetLines = []string{}, lines
+	data, err := json.Marshal(start)
+	if err != nil {
+		return err
+	}
+	entry.object.setRaw("data", data)
+	return nil
 }
 
 // A completed assistant turn and all of its results, consecutive and ordered.

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An attached harness's words, redacted whole before they are cut.
+
 import (
 	"crypto/rand"
 	"strings"

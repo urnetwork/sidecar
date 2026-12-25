@@ -141,7 +141,8 @@ func (self *tlsEdgeConnection) reserveChunk(byteCount int) (*tlsEdgeLease, bool)
 
 // Ends what a network whose lease ran out pays for (§13.6, §20.6): its own listeners' connections it pays for
 // reset with RST_QUOTA, and each binding it pays for as a visitor ends as its grant says, falling back under ask.
-// A connection its network listens for and a visitor pays for goes on. Called off every lock, once a lease.
+// A connection its network listens for and a visitor pays for goes on, and so does one on a newer lease, which
+// the network's next purchase gave it (lease.go). Called off every lock, once a lease.
 func (self *TlsEdgeService) resetSpent(networkId sidecar.Id) {
 	bindings, connections := func() ([]*tlsChargeBinding, []*tlsEdgeConnection) {
 		self.stateLock.Lock()
@@ -150,8 +151,10 @@ func (self *TlsEdgeService) resetSpent(networkId sidecar.Id) {
 		connections := []*tlsEdgeConnection{}
 		for connection := range self.payerNetworkIdSplices[networkId] {
 			if binding := connection.chargeBinding; binding != nil && binding.state == tlsChargeBindingLive && binding.visitorNetworkId == networkId {
-				bindings = append(bindings, binding)
-			} else {
+				if binding.lease.spent.Load() {
+					bindings = append(bindings, binding)
+				}
+			} else if connection.lease.spent.Load() {
 				connections = append(connections, connection)
 			}
 		}

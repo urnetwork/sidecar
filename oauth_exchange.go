@@ -21,7 +21,9 @@
 //	           never read past Entra's code
 //	lost       anything else (errConnectTokenLost): no answer within the bound, a broken connection, a 5xx, a redirect,
 //	           an answer past its bound or one that does not read, any of which the provider may have applied first,
-//	           so a strict definition's refresh treats its token as spent (§25.7)
+//	           so a strict definition's refresh treats its token as spent (§25.7). Where the request got no connection to
+//	           leave by, an outage of the provider's, the exit's or this device's, it is errConnectTokenUnsent too:
+//	           nothing of it left the device, and its token is as good as before
 //
 // A token, a code or a verifier reaches no error, log line or event here; testHookSecret sees each value received.
 // Safe for concurrent use: nothing here keeps state.
@@ -35,8 +37,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -57,6 +61,9 @@ const (
 
 // An answer that may have been applied and did not arrive (see the file header).
 var errConnectTokenLost = errors.New("connect: the provider's answer was lost")
+
+// A request that never left this device (see the file header), which errConnectTokenLost wraps too.
+var errConnectTokenUnsent = errors.New("the request did not leave this device")
 
 // What a token request leaves by: a connection's egress session (ServiceEgressSession), or a plan's client over the
 // exit its person chose (plan_renew.go), each following no redirect.
@@ -101,8 +108,11 @@ func (self *connectTokenRefusal) Error() string {
 	return text + ")"
 }
 
-// A lost answer wrapping its cause, which names no value.
+// A lost answer wrapping its cause, nil for none, which names no value.
 func connectTokenLost(cause error, format string, args ...any) error {
+	if cause == nil {
+		return fmt.Errorf("%w: %s", errConnectTokenLost, fmt.Sprintf(format, args...))
+	}
 	return fmt.Errorf("%w: %s: %w", errConnectTokenLost, fmt.Sprintf(format, args...), cause)
 }
 
@@ -155,6 +165,12 @@ type connectTokenJson struct {
 func connectTokenPost(ctx context.Context, session connectHttpDoer, endpoint string, form url.Values, asked []string, settings *OauthSettings, clock Clock) (*connectTokenAnswer, error) {
 	requestCtx, timedOut, end := connectRequestContext(ctx, settings, clock)
 	defer end()
+	// a request writes nothing before it has a connection: one that asked for a connection and got none never left
+	var sought, left atomic.Bool
+	requestCtx = httptrace.WithClientTrace(requestCtx, &httptrace.ClientTrace{
+		GetConn: func(hostPort string) { sought.Store(true) },
+		GotConn: func(info httptrace.GotConnInfo) { left.Store(true) },
+	})
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, serviceRefusal(ServiceCodeRefused, nil, "a token endpoint that is no URL")
@@ -166,6 +182,10 @@ func connectTokenPost(ctx context.Context, session connectHttpDoer, endpoint str
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if code := ServiceErrorCodeOf(err); !left.Load() && (sought.Load() || code == ServiceCodeHostRefused || code == ServiceCodeRefused) {
+			// no connection, or the egress refused the request itself, before it dialed
+			return nil, connectTokenLost(fmt.Errorf("%w: %w", errConnectTokenUnsent, err), "the provider was not reached")
 		}
 		if timedOut() {
 			return nil, connectTokenLost(err, "no answer within %s", settings.TokenRequestTimeout)

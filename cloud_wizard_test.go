@@ -155,6 +155,8 @@ type testCloudAdapter struct {
 	stacks    map[Id]*testCloudStack
 	calls     []string
 	failOnce  map[string]error
+	// what the next console reads answer, one each, nil the console
+	consoleErrs []error
 	// CreateStack makes the stack, then answers this error, as a lost answer would
 	loseCreateAnswer error
 	silent           bool
@@ -301,6 +303,13 @@ func (self *testCloudAdapter) ReadConsole(ctx context.Context, stack *CloudStack
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if 0 < len(self.consoleErrs) {
+		err := self.consoleErrs[0]
+		self.consoleErrs = self.consoleErrs[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
 	found, ok := self.vmWithLock(stack)
 	if !ok {
 		return nil, cloudRefusal(CloudCodeUnknownStack, "no such VM")

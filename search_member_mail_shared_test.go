@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The one shared mailbox a burner's search reads.
+
 import (
 	"testing"
 	"time"

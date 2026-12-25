@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The names read from the pushes past an index's partition (evs_index_names_since.go).
+
 import (
 	"bytes"
 	"errors"

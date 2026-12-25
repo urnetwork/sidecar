@@ -53,20 +53,29 @@ func (self *testKeepingUrDaemonTarget) methods() []*sidecar.DaemonMethod {
 				return nil, nil
 			},
 		},
+		{
+			Name: sidecar.DaemonMethodStorageDesignate, Confirm: true,
+			Handler: func(ctx context.Context, _ *sidecar.DaemonCall) (any, error) {
+				self.order.run(ctx, "designate")
+				return &sidecar.DaemonStorageReply{}, nil
+			},
+		},
 	}
 }
 
 func startTestKeepingDaemon(t *testing.T, target *testKeepingUrDaemonTarget) *testUrDaemon {
 	t.Helper()
 	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		stubbed := map[string]bool{}
 		for _, method := range target.methods() {
+			stubbed[method.Name] = true
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
 			}
 		}
 		methods := urDaemonMethods("test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil })
 		for _, method := range methods {
-			if method.Name == urMethodIndexerRetireOne {
+			if stubbed[method.Name] {
 				continue
 			}
 			if err := daemon.RegisterMethod(method); err != nil {
@@ -224,6 +233,26 @@ func TestIndexerRmEndsWhatRestsOnIt(t *testing.T) {
 	}
 }
 
+// A store that moves off this device takes its designation along at the end of the move, so the question that starts it
+// names what rests on that. The appointments stand until then.
+func TestIndexerRmStoreNamesWhatRestsOnIt(t *testing.T) {
+	target := &testKeepingUrDaemonTarget{kept: newTestKept("build")}
+	run := runTestKeeping(t, target, []string{"yes"}, "indexer", "rm", "--store")
+	if run.code != urExitOk || !slices.Equal(run.ran, []string{"designate"}) || len(target.kept) != 1 ||
+		!strings.Contains(run.asked, "keeps the enclave build: once the storage has moved ") || !strings.Contains(run.asked, "it waits for you.\nstop sharing") ||
+		strings.Contains(run.said, "has no keeper now") {
+		t.Fatalf("exit %d, ran %v, asked %q, said %q", run.code, run.ran, run.asked, run.said)
+	}
+	run = runTestKeeping(t, &testKeepingUrDaemonTarget{kept: newTestKept("build")}, []string{"no"}, "indexer", "rm", "--store")
+	if run.code != urExitOk || len(run.ran) != 0 {
+		t.Fatalf("after a no: exit %d, ran %v", run.code, run.ran)
+	}
+	run = runTestKeeping(t, &testKeepingUrDaemonTarget{}, []string{"yes"}, "indexer", "rm", "--store")
+	if run.code != urExitOk || strings.Contains(run.asked+run.said, "enclave") {
+		t.Fatalf("a device that keeps none: exit %d, asked %q, said %q", run.code, run.asked, run.said)
+	}
+}
+
 // Whether the instance's unit is installed, which holds up an enclave's keeper while a command's daemon runs in place
 // of the unit's (EnclaveSettings.UnitInstalled).
 func TestDaemonUnitInstalled(t *testing.T) {
@@ -287,6 +316,24 @@ func TestDaemonUnitInstalled(t *testing.T) {
 		cli.unitEnv = func() (*unitEnv, error) { return &moved, nil }
 		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || !installed {
 			t.Fatalf("%s with XDG_CONFIG_HOME moved: %t, %v", env.goos, installed, err)
+		}
+		// and an uninstall run from there takes it away, its socket unit with it, or it would read as installed for good
+		if err := installDaemonUnit(t.Context(), env, runner.run, "work", executable, 21234); err != nil {
+			t.Fatal(err)
+		}
+		if err := uninstallDaemonUnit(t.Context(), &moved, runner.run, "work", executable); err != nil {
+			t.Fatal(err)
+		}
+		if plan, err = unitPlanFor(env, "work", executable, 21234); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{plan.path, plan.socketPath} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s stayed after an uninstall with XDG_CONFIG_HOME moved: %v", path, err)
+			}
+		}
+		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || installed {
+			t.Errorf("%s uninstalled with XDG_CONFIG_HOME moved: %t, %v", env.goos, installed, err)
 		}
 	}
 }

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An import's repository without its room, for the tests outside the package.
+
 import (
 	"context"
 	"slices"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A dialer's own policy check on a Community network (socket_own_policy.go).
+
 import (
 	"context"
 	"errors"

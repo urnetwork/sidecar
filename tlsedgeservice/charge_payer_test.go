@@ -696,6 +696,50 @@ func TestTlsChargeSpentListeningNetworkLeavesAVisitorPaidConnection(t *testing.T
 	}
 }
 
+// A network that ran out and bought more serves its next visitor at once, though a connection a visitor pays for
+// still holds the lease that ran out: that one may stay open for hours, and until it ended every new connection
+// was refused. The new one spends from a lease of its own, and neither ends the other.
+func TestTlsChargeToppedUpNetworkOpensBesideAVisitorPaidConnection(t *testing.T) {
+	world := newTestChargeWorld(t, nil)
+	helloLength := len(testEdgeHello(world.name("blog"), []string{"h2", "http/1.1"}, 0))
+	world.host.Quota.SetBalance(connect.Id(world.networkId), int64(2*helloLength+100))
+	paid := world.open(t, "blog", "192.0.2.10")
+	unpaid := world.open(t, "blog", "192.0.2.20")
+	world.mustBind(t, paid, world.claims("blog", "192.0.2.10/32", sidecar.TlsChargeVisitorPaysAsk))
+	// this spends the listening network out
+	unpaid.stream.listenerWrite(t, bytes.Repeat([]byte{1}, 200))
+	if code := unpaid.stream.awaitReset(t); code != protocol.StreamResetCode_RST_QUOTA {
+		t.Fatalf("the listening network's own connection was reset with %v", code)
+	}
+	testAwaitCount(t, world.service.ConnectionEndCountForTest(), 1)
+	world.roundTrip(t, paid, 10)
+
+	leaseCount := world.quota.leaseCount.Load()
+	world.host.Quota.SetBalance(connect.Id(world.networkId), 1<<20)
+	next := world.open(t, "blog", "192.0.2.30")
+	world.roundTrip(t, next, 300)
+	if got := world.quota.leaseCount.Load(); got != leaseCount+1 {
+		t.Fatalf("%d leases asked for after the purchase", got-leaseCount)
+	}
+	// the network's connections share the new lease as they did the old one
+	another := world.open(t, "shop", "192.0.2.40")
+	world.roundTrip(t, another, 20)
+	if got := world.quota.leaseCount.Load(); got != leaseCount+1 {
+		t.Fatalf("%d leases asked for by two connections after the purchase", got-leaseCount)
+	}
+	world.roundTrip(t, paid, 40)
+	testNotReset(t, paid.stream)
+	testNotReset(t, next.stream)
+	// the spent lease's last holder leaves the new lease standing
+	world.closeClean(t, paid, 2)
+	world.roundTrip(t, next, 5)
+	world.closeClean(t, next, 3)
+	world.closeClean(t, another, 4)
+	if _, visitorBytes := world.usedBytes(t); visitorBytes != 50 {
+		t.Fatalf("the visitor's network paid %d", visitorBytes)
+	}
+}
+
 // The visitor's network running out ends every binding it pays for: under ask both fall back.
 func TestTlsChargeSpentVisitorEndsEveryBindingItPays(t *testing.T) {
 	options := defaultTestChargeOptions()

@@ -177,6 +177,60 @@ func (self *Sidecar) mayAnswerOverrun() bool {
 	return untagged && signer != nil && !configRowReadOnly(state.SidecarRow(identity.SidecarId)) && signer.approvalCapable && (configAdminSignerRole(signer.role) || signer.role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN)
 }
 
+// Whether the signed policy this device stands on stops the provider's direct calls.
+func (self *Sidecar) directStopped(provider string) bool {
+	state, err := self.configState()
+	if err != nil || state == nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl != nil && slices.Contains(acl.Rows().GetComputeRows().GetDirectStopped(), provider)
+}
+
+// Whether the network's settings stop the provider's direct calls: the policy this device stands on, or the newest
+// config head, which holds a stop whose base never landed and puts it in force with whichever base comes next. An error
+// where the policy holds none and this device can't read the head.
+func (self *Sidecar) directStopSaved(ctx context.Context, provider string) (bool, error) {
+	if self.directStopped(provider) {
+		return true, nil
+	}
+	_, _, tip, err := self.aclSaveContext(ctx, true)
+	if err != nil {
+		return false, err
+	}
+	source, err := tip.Head.ReadFile(ConfigHeadPolicyPath)
+	if err == nil && source == nil {
+		source, err = tip.Head.ReadFile(ConfigHeadComputePath)
+	}
+	if err != nil || source == nil {
+		return false, err
+	}
+	policy, err := ParseAclPolicy(source)
+	if err != nil {
+		return false, err
+	}
+	return policy.Compute != nil && slices.Contains(policy.Compute.DirectStopped, provider), nil
+}
+
+// Takes a stop the broker has no answer of back out of the network's settings, for a person who keeps the provider: out
+// of the policy in force, or out of the head alone where its base never landed. Done once neither holds it, though the
+// base of this edit is still to land. A device that can't read the head goes by the policy it stands on.
+func (self *Sidecar) liftDirectStop(ctx context.Context, decision ComputeProviderDecision) error {
+	stopped, err := self.directStopSaved(ctx, decision.Provider)
+	if err != nil {
+		self.log.Warningf("[compute]whether the newest settings stop %s is not known: %s", decision.Provider, err)
+	}
+	if !stopped {
+		return nil
+	}
+	if err := self.setDirectStopped(ctx, decision); err != nil {
+		if stopped, readErr := self.directStopSaved(ctx, decision.Provider); readErr != nil || stopped {
+			return err
+		}
+	}
+	return nil
+}
+
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
 func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProviderDecision) error {
@@ -374,6 +428,11 @@ func (self *ComputeClient) AnswerOverrun(ctx context.Context, decision ComputePr
 		case "keep":
 			if !p.Open {
 				return ErrComputeProviderChoice
+			}
+			// A stop whose answer the broker never took leaves its question open and its edit in the policy, which
+			// would go on refusing the provider the person now keeps, with no stop on record for a resume to lift.
+			if err := device.liftDirectStop(ctx, decision); err != nil {
+				return err
 			}
 		case "stop", "resume":
 			if (decision.Answer == "resume") != (p.State == "stopped") {

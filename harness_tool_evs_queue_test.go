@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A Harness's evs write while the store's holder is away.
+
 import (
 	"context"
 	"errors"

@@ -14,7 +14,8 @@
 //	          statement's own bound and JournalResolveMargin passed, dead, and the change is planned again under a new
 //	          push id. A proven uncommitted attempt, as one whose push never reached the holder, can resume the exact
 //	          same request at the original store. An ambiguous attempt waits for verified history, so a lost answer
-//	          does not send the statement again.
+//	          does not send the statement again. One whose base a verified EvsReseed took (§11.13) is dead at once: evs
+//	          takes no statement whose base its history does not hold
 //	file      planned, sealed and sent as an online write is (WritePaths), on the generation then current, each attempt
 //	          kept SENT before its statement's first POST; held to its base: its IfVersion or IfBaseVersion, or for a
 //	          change based on a queued one the version that one landed at, 0 where it removed the path (D-MCP-36's
@@ -509,6 +510,11 @@ func (self *evsQueue) judgeAttempt(ctx context.Context, repo *EvsRepo, attempt *
 	if len(attempt.BaseChain) != 32 {
 		return evsQueueOutcomePending, 0, fmt.Errorf("%w: an attempt's base chain", ErrEvsQueueInvalid)
 	}
+	if lost, err := self.lostBase(repo.repoId, attempt, head.Version); err != nil {
+		return evsQueueOutcomePending, 0, err
+	} else if lost {
+		return evsQueueOutcomeDead, 0, nil
+	}
 	from, chain := attempt.BaseVersion, [32]byte(attempt.BaseChain)
 	if head.Version < from || head.Version == from && head.Chain != chain {
 		return evsQueueOutcomePending, 0, fmt.Errorf("%w: the head does not include the attempt's base", ErrEvsChainBroken)
@@ -556,6 +562,20 @@ func (self *evsQueue) judgeAttempt(ctx context.Context, repo *EvsRepo, attempt *
 		return evsQueueOutcomeDead, 0, nil
 	}
 	return evsQueueOutcomePending, 0, nil
+}
+
+// Whether a site loss took the attempt's base: a verified EvsReseed, taken since the attempt was made, lowered the ref
+// below it. headVersion is the ref's head now, which alone tells it where the loss was stored without its new head.
+func (self *evsQueue) lostBase(repoId Id, attempt *evsQueueAttempt, headVersion uint64) (bool, error) {
+	pin, pinned, err := self.client.pins.Pin(repoId, attempt.RefId)
+	if err != nil || !pinned || pin.Loss == nil || pin.Loss.At.UnixMilli() < attempt.TimeMs {
+		return false, err
+	}
+	stands := pin.Loss.ToVersion
+	if stands == 0 {
+		stands = headVersion
+	}
+	return stands < attempt.BaseVersion, nil
 }
 
 // Whether evs may still take the request's statement at now, by this device's clock: evs judges its time within the post

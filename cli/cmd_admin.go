@@ -19,12 +19,13 @@
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
 //	                                            proposal its cosigns complete. Held before the server is asked for
 //	                                            anything where a shared inbox would lose its keys with the member's
-//	                                            devices, or this device can't tell, unless --lose-inboxes says to
-//	                                            lose it
+//	                                            devices, or a repo what they moved into it, or this device can't tell,
+//	                                            unless --lose-inboxes says to lose it
 //	ur admin members role <member_id> <role>    the role change's plan from the verified log, confirmed on /dev/tty,
 //	                                            then the statement the daemon signs, or proposes for the other admins'
 //	                                            ur approve; api is asked for nothing (cmd_admin_member_role.go). Held as a
-//	                                            removal is where the admin inbox would lose its keys with the role
+//	                                            removal is where the admin inbox would lose its keys with the role, or
+//	                                            a repo what was moved into it
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
@@ -441,16 +442,17 @@ type urMemberRevokePlanReply struct {
 	DeviceIds     []sidecar.Id `json:"device_ids"`
 	AgentIds      []sidecar.Id `json:"agent_ids"`
 	ReposRotating []sidecar.Id `json:"repos_rotating"`
-	// The shared inboxes whose keys may go with the devices, none in most removals.
+	// The shared inboxes whose keys may go with the devices, and the repos that may lose what those moved into them, none
+	// in most removals.
 	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
 }
 
-// One shared inbox a removal may lose the keys of (sidecar.InboxKeys).
+// One shared inbox a removal may lose the keys of, or a repo what was moved into it (sidecar.InboxKeys).
 type urMemberRevokeInbox struct {
 	RepoId sidecar.Id `json:"repo_id"`
-	// group or admin
+	// group or admin, or moved for a repo
 	Inbox string `json:"inbox"`
-	// waiting, nobody or others
+	// waiting, nobody or others, and of a moved repo unread
 	Keys   string `json:"keys"`
 	Notice string `json:"notice"`
 	// The removal is held for it.
@@ -466,6 +468,13 @@ func urMemberRevokeInboxesOf(inboxes []*sidecar.InboxKeys) []*urMemberRevokeInbo
 		})
 	}
 	return replies
+}
+
+// Whether a repo that would lose what was moved into it is among what holds the act.
+func urHeldForMoved(inboxes []*urMemberRevokeInbox) bool {
+	return slices.ContainsFunc(inboxes, func(inbox *urMemberRevokeInbox) bool {
+		return inbox.Holds && inbox.Inbox == sidecar.DeviceRevokeKindMoved
+	})
 }
 
 // What admin.members.act answers.
@@ -564,8 +573,8 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// A removal nothing was done for: the plan's lines name the inboxes and what to do first.
-var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
+// A removal nothing was done for: the plan's lines name the inboxes and repos and what to do first.
+var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices, or a repo what they moved into it; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
 
 // A removal nothing was done for: this computer's device could not say what goes with the member.
 var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox would lose its keys for good with the member's devices; run this again later, or remove the member all the same with --lose-inboxes")
@@ -655,6 +664,9 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		}
 		params.LoseInboxes = true
 		question = "remove the member and lose what these inboxes hold?"
+		if urHeldForMoved(plan.Inboxes) {
+			question = "remove the member and lose what the lines above name?"
+		}
 	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
@@ -970,7 +982,30 @@ func runUrAdminIdpRemove(ctx context.Context, cli *urCli, options docopt.Opts) e
 			fmt.Sprintf("people who lose the team at their deadline unless they sign in through the next IdP: %d", result.UnlinkedMemberCount))
 		people("over", result.LapsedMemberCount, fmt.Sprintf("people past their deadline, who stay out: %d", result.LapsedMemberCount))
 		if result.MoreMembers {
-			cli.printf("more people than are named here: once it is removed ur admin events names each whose access no longer ends by itself\n")
+			freed, held := 0, 0
+			for _, member := range result.Members {
+				if member.Access == "open" {
+					freed += 1
+				} else {
+					held += 1
+				}
+			}
+			rest := func(where string) {
+				cli.printf("more people than are named here: %s\n", where)
+			}
+			if dryRun {
+				rest("ur admin members reads everybody page by page, each with the day their sign-in there holds to, until it is removed")
+			} else {
+				if freed < result.FreedMemberCount {
+					// their deadline is gone with the IdP, so the members' list says nothing of it; ur admin events reads
+					// the oldest page alone, which a log that names this many has left behind
+					rest("the team's admin events name each whose access no longer ends by itself, and the console reads them to the newest")
+				}
+				if held < result.UnlinkedMemberCount+result.LapsedMemberCount {
+					// they keep theirs, and no event names them
+					rest("ur admin members reads everybody page by page, with the deadline of each who still has one or is past it")
+				}
+			}
 		}
 	}
 	if len(result.Providers) == 0 {

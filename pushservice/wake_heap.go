@@ -6,6 +6,7 @@ package pushservice
 
 import (
 	"container/heap"
+	"time"
 )
 
 // One entry a sender holds.
@@ -14,8 +15,14 @@ type wakeHeldEntry struct {
 	streamKey string
 	entryId   string
 	entry     *WakeEntry
-	// when it is next due, in unix milliseconds: due_millis, or a window's end it was put off to
+	// when it is next due, in unix milliseconds: due_millis, a window's end it was put off to, or its retry
 	dueMs int64
+	// Its wake's submissions, the wait before the last retry, and what the vendor of platform last answered: nil before
+	// the first. Its window is taken and its wake counted then, so a retry asks for neither again.
+	submitCount int
+	backoff     time.Duration
+	platform    string
+	answer      *WakeVendorResult
 	// its index in the heap's slice, -1 once out of it
 	index int
 }

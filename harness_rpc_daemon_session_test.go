@@ -2,6 +2,8 @@
 
 package sidecar
 
+// One open session over Pi's RPC at the daemon (harness_rpc_daemon_session.go).
+
 import (
 	"context"
 	"encoding/json"

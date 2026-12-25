@@ -23,6 +23,11 @@
 // committer.email to <client_id>@ur.invalid (owner decision 81). A mount serves git-mode refs; evs refuses a push to a
 // file-mode ref with REF_MODE, which the receive path reports as ng.
 //
+// core.fsync has git sync the objects and refs it writes there before it answers, as the journal and the queue sync what
+// they say of a push. Left to itself git syncs neither a small push's objects nor any ref, so a power failure left a push
+// that was accepted offline waiting for the holder with its commits nowhere on this device. A git below 2.36 leaves both
+// to the system still. A start sets it in a mount an older build made.
+//
 // Desktop legs only: mobile, wasm and the sdk run head mode, whose Mount refuses (evs_local_none.go). Safe for
 // concurrent use.
 
@@ -38,6 +43,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -105,6 +111,8 @@ type EvsLocalRepo struct {
 	httpSecret []byte
 	// how long, in nanoseconds, the next fetch into the mount may go without a word, once one ended at that
 	fetchSilence atomic.Int64
+	// whether a git command may have left a pack half written that nothing removed yet
+	partialPacks atomic.Bool
 
 	leftLock sync.Mutex
 	// the branches of a store left that are being fetched into this mount, nil for none (evs_local_leave.go)
@@ -159,18 +167,22 @@ func (self *EvsLocalRepo) writePack(write func() error) error {
 		return write()
 	}()
 	if err != nil {
+		self.partialPacks.Store(true)
+	}
+	if self.partialPacks.Load() {
 		self.removePartialPacks()
 	}
 	return err
 }
 
 // Removes every pack a git command left half written in the bare repository. While another writes one nothing goes, and
-// what stays is taken after the next failure, or by git's gc.
+// the last that writes takes what stays as it ends: the fetch of a store left may write for days.
 func (self *EvsLocalRepo) removePartialPacks() {
 	if !self.locks.packLock.TryLock() {
 		return
 	}
 	defer self.locks.packLock.Unlock()
+	self.partialPacks.Store(false)
 	// tmp_ as each command names what it writes, .tmp- as git gc names a pack until it takes its place. Listed, not
 	// matched: a pattern would take the brackets of a folder's name for its own
 	dir := filepath.Join(self.BareDir, "objects", "pack")
@@ -261,6 +273,29 @@ func NewEvsMounts(client *EvsClient, state string, git *EvsGitRunner) (*EvsMount
 // The network's plaintext git tree.
 func (self *EvsMounts) GitTree() string {
 	return self.gitTree
+}
+
+// Has git sync what it writes into the mount (the file header's core.fsync).
+func (self *EvsLocalRepo) hardenGit(ctx context.Context) error {
+	method := "fsync"
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		// one flush for all of a push's objects, which git holds to be as safe on the filesystems of these two alone
+		method = "batch"
+	}
+	for _, setting := range [][]string{{"core.fsync", "objects,reference"}, {"core.fsyncMethod", method}} {
+		// a write takes git's lock of the settings, which another call for the same mount may hold
+		held, err := self.git.Run(ctx, self.BareDir, "config", "--get", setting[0])
+		if err != nil && !evsGitRefused(err) {
+			return err
+		}
+		if strings.TrimSpace(string(held)) == setting[1] {
+			continue
+		}
+		if _, err := self.git.Run(ctx, self.BareDir, "config", setting[0], setting[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Reopens every mount the store records.
@@ -429,9 +464,18 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 			return nil, err
 		}
 	}
-	for _, setting := range [][]string{
+	if err := mount.hardenGit(ctx); err != nil {
+		return nil, err
+	}
+	procReceiveRefs := [][]string{
 		{"config", "--replace-all", "receive.procReceiveRefs", "refs/heads"},
 		{"config", "--add", "receive.procReceiveRefs", "refs/tags"},
+	}
+	// left alone where they stand: a tag pushed between the two would be git's own to take, and never reach evs
+	if set, err := self.git.Run(ctx, mount.BareDir, "config", "--get-all", "receive.procReceiveRefs"); err == nil && string(set) == "refs/heads\nrefs/tags\n" {
+		procReceiveRefs = nil
+	}
+	for _, setting := range append(procReceiveRefs, [][]string{
 		{"config", "receive.advertiseAtomic", "false"},
 		{"config", "core.hooksPath", mount.HooksDir},
 		{"config", "core.sharedRepository", evsLocalSharedRepository},
@@ -444,7 +488,7 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 		{"config", "core.logAllRefUpdates", "false"},
 		// evs's main is the repo's default branch, which a clone checks out
 		{"symbolic-ref", "HEAD", evsGitBranchPrefix + string(EvsMainRefName)},
-	} {
+	}...) {
 		if _, err := self.git.Run(ctx, mount.BareDir, setting...); err != nil {
 			return nil, err
 		}

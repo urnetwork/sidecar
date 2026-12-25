@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A person's call while the store's clients are made.
+
 import (
 	"context"
 	"errors"

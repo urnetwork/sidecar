@@ -160,6 +160,8 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		charge := "A prorated invoice may be charged immediately."
 		if line := review.RenewalLine(); line != "" {
 			charge = line + "; nothing is charged today."
+		} else if line := review.EndingLine(); line != "" {
+			charge += " " + line + "."
 		}
 		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? %s", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd), charge)
 		confirmed, err := confirmOnTty(cli, prompt)

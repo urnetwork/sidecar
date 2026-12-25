@@ -205,9 +205,14 @@ type evsQueueRecord struct {
 	// (evs_imported_aside.go)
 	Kept   *evsQueueAside `json:"kept,omitempty"`
 	MadeMs int64          `json:"made_ms"`
-	// made for a store that left this device, whose path the person has changed on this device's own island since: it goes
-	// there no more (evs_queue_leave.go)
+	// made for a store that left this device, and stays with it: the person has changed its path on this device's own island
+	// since, or the island takes no such change or git push (evs_queue_leave.go)
 	Passed bool `json:"passed,omitempty"`
+	// the push last built for it on this device's own island, kept before it is sent, so a stop or a lost answer leaves
+	// the island's history to say whether it landed
+	IslandPushId *Id `json:"island_push_id,omitempty"`
+	// ended committed on this device's own island: the store it was made for never had it (rebaseWithLock)
+	OnIsland bool `json:"on_island,omitempty"`
 	// written before its content and cleared after it (the file header's record row)
 	Filling bool `json:"filling,omitempty"`
 	// a join's writes, named before their content is kept and cleared as they are applied, and the contents the join
@@ -229,6 +234,8 @@ type evsQueueRecord struct {
 	// conflict and refused: the code
 	Code    string `json:"code,omitempty"`
 	EndedMs int64  `json:"ended_ms,omitempty"`
+	// refused while its caller still waited for it, who had the refusal as its answer
+	Told bool `json:"told,omitempty"`
 }
 
 // An ordered RECORD batch. The queue id is also on the writer's plan. A definite refusal spends a statement,
@@ -380,6 +387,26 @@ type evsQueueLeftWait struct {
 	why  string
 }
 
+// A file or deposit that ended refused with nobody waiting for its answer: what the storage status tells of it.
+type evsQueueRefusal struct {
+	endedMs int64
+	seq     uint64
+	repoId  Id
+	refName string
+	// its repo's name here, "" for none known, its paths that no later change saved, none for a deposit, and the code
+	repo  string
+	paths []string
+	code  string
+}
+
+// The path the storage status names, "" for a deposit.
+func (self *evsQueueRefusal) path() string {
+	if len(self.paths) == 0 {
+		return ""
+	}
+	return self.paths[0]
+}
+
 // One client's queue.
 type evsQueue struct {
 	client *EvsClient
@@ -423,6 +450,8 @@ type evsQueue struct {
 	// ended changes kept, by state
 	conflicts int
 	refused   int
+	// the files and deposits that ended refused with nobody waiting for them, oldest first, for the status source
+	refusals atomic.Pointer[[]evsQueueRefusal]
 
 	// the change a delivery round picked (pick), which no join rewrites until the round lets it go, and closed as it
 	// does (release)
@@ -677,6 +706,7 @@ func (self *evsQueue) loadWithLock() error {
 	}
 	now := self.client.clock.Now()
 	conflicts, refused := 0, 0
+	refusals, committed := []evsQueueRefusal{}, []*evsQueueRecord{}
 	for _, entry := range ended {
 		record, err := self.readRecord(store, entry.Name)
 		if err != nil {
@@ -695,8 +725,23 @@ func (self *evsQueue) loadWithLock() error {
 			conflicts += 1
 		case EvsQueueRefused:
 			refused += 1
+			if refusal := evsQueueRefusalOf(record); refusal != nil {
+				refusals = append(refusals, *refusal)
+			}
+		case EvsQueueCommitted:
+			if record.Kind == EvsQueueKindFile {
+				committed = append(committed, record)
+			}
 		}
 	}
+	if 0 < len(refusals) {
+		for _, record := range committed {
+			refusals = evsQueueRefusalsPast(refusals, record)
+		}
+	}
+	slices.SortFunc(refusals, func(a evsQueueRefusal, b evsQueueRefusal) int {
+		return cmp.Or(cmp.Compare(a.endedMs, b.endedMs), cmp.Compare(a.seq, b.seq))
+	})
 	// a path index naming a change that no longer waits: the kill fell between its end and the index's write
 	if self.key == nil {
 		// no change was ever queued nor noted
@@ -752,6 +797,7 @@ func (self *evsQueue) loadWithLock() error {
 	self.lastSeq = lastSeq
 	self.holderId, self.holder = holderId, holder
 	self.conflicts, self.refused = conflicts, refused
+	self.refusals.Store(&refusals)
 	self.pendingBySource = pendingBySource
 	self.waitingBySource.Store(&waitingBySource)
 	self.recordSeqs = recordSeqs
@@ -1637,6 +1683,18 @@ func (self *evsQueue) waitElsewhere(genesis [sha256.Size]byte) int {
 	return count
 }
 
+// How many of the changes waiting wait for no holder the network has now: a version or change an import set aside
+// (evs_imported_aside.go), and one for a store that left this device before it came to this one. It takes no lock.
+func (self *evsQueue) leftCount() int {
+	left := int(self.keptCount.Load())
+	if view, err := self.client.verifier.config(); err == nil {
+		if config, ok := view.(*ConfigState); ok {
+			left += self.waitElsewhere(config.genesisChain)
+		}
+	}
+	return min(int(self.waitingCount.Load()), left)
+}
+
 // Ends a waiting change as outcome says: its outcome kept, its record no longer waiting, its paths' index moved, the
 // version each committed write landed at noted, and its content out of the cache.
 func (self *evsQueue) end(record *evsQueueRecord) error {
@@ -1654,6 +1712,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		record.Deposit = nil
 		record.Record = nil
 		record.EndedMs = self.client.clock.Now().UnixMilli()
+		record.Told = foreground && record.State == EvsQueueRefused
 		if err := self.writeRecord(store, record); err != nil {
 			self.loaded = false
 			return err
@@ -1682,6 +1741,12 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 			self.conflicts += 1
 		case EvsQueueRefused:
 			self.refused += 1
+			self.addRefusalWithLock(record)
+		case EvsQueueCommitted:
+			if before := self.refusals.Load(); before != nil && 0 < len(*before) {
+				standing := evsQueueRefusalsPast(*before, record)
+				self.refusals.Store(&standing)
+			}
 		}
 		return nil
 	}()
@@ -1693,8 +1758,84 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 	return nil
 }
 
+// What the storage status tells of an ended change, nil for one it tells nothing of: a caller had the refusal, a git update
+// stays on its local ref, and a ledger's writer makes its batch again.
+func evsQueueRefusalOf(record *evsQueueRecord) *evsQueueRefusal {
+	if record.State != EvsQueueRefused || record.Told || (record.Kind != EvsQueueKindFile && record.Kind != EvsQueueKindDeposit) {
+		return nil
+	}
+	refusal := &evsQueueRefusal{endedMs: record.EndedMs, seq: record.Seq, repoId: record.RepoId, refName: string(evsQueueRefName(record.RefName)),
+		repo: record.RepoName, code: record.Code}
+	for _, write := range record.Writes {
+		refusal.paths = append(refusal.paths, write.Path)
+	}
+	return refusal
+}
+
+// The refusals that still stand once record ended, in a slice of their own where any falls: the person who made the
+// change again, and had it saved, is not told for a week more that it was not. A repo deleted under the change is made
+// again under another id, so its name says it too.
+func evsQueueRefusalsPast(refusals []evsQueueRefusal, record *evsQueueRecord) []evsQueueRefusal {
+	if record.State != EvsQueueCommitted || record.Kind != EvsQueueKindFile || record.Kept != nil || (record.PushId == nil && !record.OnIsland) {
+		return refusals
+	}
+	refName := string(evsQueueRefName(record.RefName))
+	standing := []evsQueueRefusal{}
+	for _, refusal := range refusals {
+		sameRepo := refusal.repoId == record.RepoId || (refusal.repo != "" && refusal.repo == record.RepoName)
+		if len(refusal.paths) != 0 && refusal.seq < record.Seq && sameRepo && refusal.refName == refName {
+			unsaved := []string{}
+			for _, path := range refusal.paths {
+				if !slices.ContainsFunc(record.Writes, func(write *evsQueueWrite) bool { return write.Path == path }) {
+					unsaved = append(unsaved, path)
+				}
+			}
+			if len(unsaved) == 0 {
+				continue
+			}
+			refusal.paths = unsaved
+		}
+		standing = append(standing, refusal)
+	}
+	return standing
+}
+
+// Adds what the status tells of record. A reader of the list before sees nothing of what is appended behind its end.
+func (self *evsQueue) addRefusalWithLock(record *evsQueueRecord) {
+	refusal := evsQueueRefusalOf(record)
+	if refusal == nil {
+		return
+	}
+	refusals := []evsQueueRefusal{}
+	if before := self.refusals.Load(); before != nil {
+		refusals = *before
+	}
+	refusals = append(refusals, *refusal)
+	self.refusals.Store(&refusals)
+}
+
+// How many refusals the status tells of at now, those of the last QueueOutcomeKeep, and the newest. It takes no lock.
+func (self *evsQueue) refusalsAt(now time.Time) (int, evsQueueRefusal) {
+	refusals := self.refusals.Load()
+	if refusals == nil {
+		return 0, evsQueueRefusal{}
+	}
+	first := slices.IndexFunc(*refusals, func(refusal evsQueueRefusal) bool {
+		return now.Sub(time.UnixMilli(refusal.endedMs)) <= self.client.settings.QueueOutcomeKeep
+	})
+	if first < 0 {
+		return 0, evsQueueRefusal{}
+	}
+	return len(*refusals) - first, (*refusals)[len(*refusals)-1]
+}
+
 // Finishes a durable outcome. The waiting record is removed last so restart can repeat unfinished cleanup.
 func (self *evsQueue) finishWithLock(store SidecarStore, record *evsQueueRecord) error {
+	if record.OnIsland {
+		if err := self.rebaseWithLock(store, record); err != nil {
+			return err
+		}
+	}
 	for i, write := range record.Writes {
 		name := self.pathName(record.Source, record.RepoId, record.RefName, write.Path)
 		note, err := self.pathNote(store, name)
@@ -1715,6 +1856,55 @@ func (self *evsQueue) finishWithLock(store SidecarStore, record *evsQueueRecord)
 		}
 	}
 	return self.removeWaitingWithLock(store, record)
+}
+
+// Has each change that waits behind record be held to what record was held to: record went onto this device's own island,
+// so the store both were made for never had it, and would find no version of it to hold the later one to, should it take
+// this device back.
+func (self *evsQueue) rebaseWithLock(store SidecarStore, record *evsQueueRecord) error {
+	behind := false
+	for _, write := range record.Writes {
+		note, err := self.pathNote(store, self.pathName(record.Source, record.RepoId, record.RefName, write.Path))
+		if err != nil {
+			return err
+		}
+		behind = behind || note.QueueId != nil && *note.QueueId != record.QueueId
+	}
+	if !behind {
+		return nil
+	}
+	entries, err := store.List(evsQueueWaitingPrefix)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name <= evsQueueWaitingName(record.Seq) {
+			continue
+		}
+		later, err := self.readRecord(store, entry.Name)
+		if err != nil {
+			return err
+		}
+		rebased := false
+		for _, write := range later.Writes {
+			if write.After == nil || *write.After != record.QueueId {
+				continue
+			}
+			index := slices.IndexFunc(record.Writes, func(earlier *evsQueueWrite) bool { return earlier.Path == write.Path })
+			if index < 0 {
+				continue
+			}
+			earlier := record.Writes[index]
+			write.IfVersion, write.IfBaseVersion, write.After = earlier.IfVersion, earlier.IfBaseVersion, earlier.After
+			rebased = true
+		}
+		if rebased {
+			if err := self.writeRecord(store, later); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // An ended change by its queue_id, nil where none is kept.
@@ -1828,7 +2018,7 @@ func (self *EvsClient) QueueEntry(queueId Id) (*EvsQueueEntry, bool, error) {
 }
 
 // The quiet sync status (§11.11's status row): the changes waiting, this queue's and the local tier's git updates, and
-// the holder they wait for.
+// the holder they wait for, those that wait for no holder left out (leftCount).
 func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 	queue := self.writeQueue()
 	status := &EvsQueueStatus{}
@@ -1838,7 +2028,6 @@ func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 		if err := queue.loadWithLock(); err != nil {
 			return err
 		}
-		status.Count = int(queue.waitingCount.Load() - queue.keptCount.Load())
 		status.Conflicts, status.Refused = queue.conflicts, queue.refused
 		if queue.holderId != nil {
 			holderId := *queue.holderId
@@ -1849,6 +2038,7 @@ func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	status.Count = int(queue.waitingCount.Load()) - queue.leftCount()
 	if holderId, ok := self.cacheHolder(); ok {
 		status.Count += self.queuedGitUpdates()
 		if status.HolderId == nil || *status.HolderId != holderId {
@@ -1904,8 +2094,10 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 			return
 		}
 	}
+	refused, newest := queue.refusalsAt(self.clock.Now())
+	state.Refused, state.RefusedRepo, state.RefusedPath, state.RefusedCode = refused, newest.repo, newest.path(), newest.code
 	waiting := int(queue.waitingCount.Load())
-	if state.Mode == string(StorageModeIsland) {
+	if state.Mode == string(StorageModeIsland) || state.takesLeft {
 		// an island queues nothing of its own: what waits is for a store that left this device (evs_queue_leave.go)
 		going := min(int(queue.goingCount.Load()), waiting)
 		state.Queued += going
@@ -1915,15 +2107,7 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 		}
 		return
 	}
-	// a version or change an import set aside waits for no holder (evs_imported_aside.go), and one for a store that left
-	// this device before it came to this one for none that the network has now
-	left := int(queue.keptCount.Load())
-	if view, err := self.verifier.config(); err == nil {
-		if config, ok := view.(*ConfigState); ok {
-			left += queue.waitElsewhere(config.genesisChain)
-		}
-	}
-	left = min(waiting, left)
+	left := min(waiting, queue.leftCount())
 	state.Queued += waiting - left
 	state.Left += left
 }

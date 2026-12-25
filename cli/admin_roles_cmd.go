@@ -14,8 +14,12 @@
 // the team's rules (§8.4) and <ports> as they write them, tcp:22,tcp:443, any without. A range is a prefix of the block,
 // or a size alone, /24 to /20; without one a role takes a free /24. --manages names the built-in role whose management
 // rights its people are given, none for none, and each person holds them once ur admin members role signs that role for
-// them. set changes a role, its range only so that every device in it stays in it; rm takes it away, its devices keeping
-// the addresses they hold.
+// them. set changes a role, its range only so that every device in it stays in it; rm takes it away.
+//
+// A device's address moves with its first role: into the new one's range, or out of every range with none, by a statement
+// the device signs itself once it is on. That waits until every device of the team runs a version that can read a move:
+// until then a device keeps its address, and the list says so and which devices to update. The first save after that
+// turns moves on for the team, for good, and says so before its question.
 //
 // Each shows what changes, the save of the team's rules under it as ur acl push shows its own, with the member each new
 // email names, and who keeps management rights the role no longer gives, which only ur admin members role takes back. Then
@@ -83,7 +87,13 @@ func urAdminRolesMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return sidecar.TeamRolesAnswerOf(views), nil
+				moves, err := call.Sidecar.TeamAddressMoves()
+				if err != nil {
+					return nil, err
+				}
+				answer := sidecar.TeamRolesAnswerOf(views)
+				answer.AddressMoves = moves.Answer()
+				return answer, nil
 			},
 		},
 		{
@@ -153,8 +163,32 @@ func urAdminRoleReachLine(reach *sidecar.AclTeamRoleReach) string {
 	return line
 }
 
-// Prints a role: its range and use, its people, its access and its devices.
-func (self *urCli) printAdminRole(role *sidecar.TeamRoleAnswer) {
+// What the roles' list and a change's plan say of addresses that do not move with their devices' roles yet, "" where
+// they do and from a daemon from before moves. planned is a change, whose save turns moves on where every device is ready.
+func urAdminRoleMovesLine(moves *sidecar.TeamAddressMovesAnswer, planned bool) string {
+	switch {
+	case moves == nil || moves.State == sidecar.TeamAddressMovesOn:
+		return ""
+	case moves.State == sidecar.TeamAddressMovesReady && planned:
+		return "from this save on, a device's address moves with its first role; that is not turned off again"
+	case moves.State == sidecar.TeamAddressMovesReady:
+		return "a device keeps the address it has until the next change of a role, which lets addresses move with roles"
+	case len(moves.Devices) == 0:
+		return "a device keeps the address it has: whether every device of the team can take a move yet is not known here"
+	}
+	ids := make([]string, 0, len(moves.Devices))
+	for _, sidecarId := range moves.Devices {
+		ids = append(ids, sidecarId.String())
+	}
+	if moves.DevicesMore {
+		ids = append(ids, "and more")
+	}
+	return "a device keeps the address it has until these are updated: " + strings.Join(ids, ", ")
+}
+
+// Prints a role: its range and use, its people, its access and its devices, with moves saying whether one outside the
+// range is on its way into it.
+func (self *urCli) printAdminRole(role *sidecar.TeamRoleAnswer, moves *sidecar.TeamAddressMovesAnswer) {
 	self.printf("%s %s, %d of %d addresses in use; group:%s, tag:%s\n", role.Name, role.Range, role.HeldCount, role.HostCount, role.Group, role.Tag)
 	if role.ManagementRole != "" {
 		self.printf("  manages as %s\n", role.ManagementRole)
@@ -179,6 +213,10 @@ func (self *urCli) printAdminRole(role *sidecar.TeamRoleAnswer) {
 		switch {
 		case device.Address == "":
 			self.printf("  device %s, no address yet\n", device.SidecarId)
+		case !device.InRange && moves != nil && moves.State == sidecar.TeamAddressMovesOn && role.HeldCount < role.HostCount:
+			self.printf("  device %s %s, from before the role: it moves once it is on\n", device.SidecarId, device.Address)
+		case !device.InRange && moves != nil && moves.State == sidecar.TeamAddressMovesOn:
+			self.printf("  device %s %s, from before the role: it moves once the range has room\n", device.SidecarId, device.Address)
 		case !device.InRange:
 			self.printf("  device %s %s, from before the role\n", device.SidecarId, device.Address)
 		default:
@@ -218,7 +256,10 @@ func runUrAdminRoles(ctx context.Context, cli *urCli, options docopt.Opts) error
 			cli.printf("no role of the team's own: ur admin roles add makes one, beside the seven built in\n")
 		}
 		for _, role := range reply.Roles {
-			cli.printAdminRole(role)
+			cli.printAdminRole(role, reply.AddressMoves)
+		}
+		if line := urAdminRoleMovesLine(reply.AddressMoves, false); line != "" && len(reply.Roles) != 0 {
+			cli.printf("%s\n", line)
 		}
 		return nil
 	}
@@ -260,10 +301,21 @@ func runUrAdminRoles(ctx context.Context, cli *urCli, options docopt.Opts) error
 	question := ""
 	switch {
 	case params.Remove && plan.Previous != nil:
-		cli.printAdminRole(plan.Previous)
-		question = fmt.Sprintf("take the role %s away? Its people and servers lose what it reaches at once, and its devices keep their addresses", params.Name)
+		cli.printAdminRole(plan.Previous, plan.AddressMoves)
+		addresses := "its devices keep their addresses"
+		if plan.AddressMoves != nil && plan.AddressMoves.State != sidecar.TeamAddressMovesWaiting {
+			addresses = "its devices keep their addresses, but for one with another role of the team's own, which moves to that one's range"
+		}
+		if plan.AddressMoves != nil && plan.AddressMoves.State == sidecar.TeamAddressMovesReady {
+			// taking a role away turns moves on for the whole team too, while another role is left
+			cli.printf("%s\n", urAdminRoleMovesLine(plan.AddressMoves, true))
+		}
+		question = fmt.Sprintf("take the role %s away? Its people and servers lose what it reaches at once, and %s", params.Name, addresses)
 	case !params.Remove && plan.Role != nil:
-		cli.printAdminRole(plan.Role)
+		cli.printAdminRole(plan.Role, plan.AddressMoves)
+		if line := urAdminRoleMovesLine(plan.AddressMoves, true); line != "" {
+			cli.printf("%s\n", line)
+		}
 		question = fmt.Sprintf("sign and save the role %s as the network's?", params.Name)
 	default:
 		return errors.New("the daemon returned no complete preview of the role")

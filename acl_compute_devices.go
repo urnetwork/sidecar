@@ -14,7 +14,8 @@ import (
 )
 
 // Why a device that was admitted in a member's name, by an Admin, has none of the member's agents, terminals or own
-// devices: the member has not consented to it (DESIGN §8.5). The person reads it at that device, with what to do.
+// devices, nor their vault and the model settings in it: the member has not consented to it (DESIGN §8.5). The person
+// reads it at that device, with what to do.
 var ErrDeviceUnconsented = errors.New("the person this device was admitted for has not confirmed it as theirs: they approve it under Approvals on a device they already use, or there with ur approve")
 
 // Whether the own-device default covers this exact device-to-device

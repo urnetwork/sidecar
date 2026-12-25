@@ -315,6 +315,43 @@ func TestDirectoryDecideInAnAppEndsTheNotice(t *testing.T) {
 	}
 }
 
+// An approval whose grant goes again by itself is a decision made: this device asks its person about the request no more,
+// though nobody else reads it as decided yet. One whose grant the log refused is asked about again.
+func TestDirectoryDecideAsksNoMoreWhileItsGrantGoesAgain(t *testing.T) {
+	for _, row := range []struct {
+		fileErr error
+		asks    bool
+	}{
+		{fmt.Errorf("%w: the answer was lost", sidecar.ErrSidecarActPending), false},
+		{fmt.Errorf("%w: the statement fails at the tip", sidecar.ErrSidecarActRefused), true},
+	} {
+		env := newTestDecideEnv(t)
+		filed := env.mustFile(env.requester, env.ask())
+		statements := env.statements[env.approver.writer.sidecarId]
+		statements.fileErr, statements.fileErrors = row.fileErr, 1000
+		if decided, err := env.decide(env.approver, filed.RequestId, true); !errors.Is(err, row.fileErr) || decided == nil || decided.Step != sidecar.DirectoryDecideStepStatement {
+			t.Fatalf("%v: an approval answered %+v, %v", row.fileErr, decided, err)
+		}
+		if view := env.request(env.approver, filed.RequestId); view.State != sidecar.DirectoryRequestPending || view.Decidable != row.asks {
+			t.Errorf("%v: the request reads %s, decidable %t", row.fileErr, view.State, view.Decidable)
+		}
+		if waiting := env.requests(env.approver, &sidecar.DirectoryRequestFilter{Decidable: true}); (len(waiting) == 1) != row.asks {
+			t.Errorf("%v: %d requests wait for this device's person", row.fileErr, len(waiting))
+		}
+		// the filing answers again
+		statements.fileErrors = 0
+		for range 2 {
+			env.upkeep(env.approver)
+		}
+		if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved {
+			t.Errorf("%v: the request reads %s once the grant landed", row.fileErr, view.State)
+		}
+		if statements.signCount != 1 {
+			t.Errorf("%v: %d grants signed", row.fileErr, statements.signCount)
+		}
+	}
+}
+
 // A kill after the RepoGrant is signed and journaled, before it is filed and before the entry: the resume files the
 // same bytes, signs nothing again, appends the entry and rewrites the notice. A kill after the entry, before the
 // rewrite: the resume rewrites alone.

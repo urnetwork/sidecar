@@ -14,16 +14,23 @@ import (
 func TestUrStatusStorageLine(t *testing.T) {
 	indexerId := sidecar.NewId()
 	for want, state := range map[string]*sidecar.DaemonStorageState{
-		"storage:    hosted":                                       {Mode: "hosted"},
-		"storage:    island on this device (desk)":                 {Mode: "island", Holder: "desk", HolderThis: true},
-		"storage:    network on indexer, full, 12 changes waiting": {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true, Full: true, Queued: 12},
-		"storage:    network on indexer":                           {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true},
-		"storage:    network on indexer, offline":                  {Mode: "network", Holder: "indexer", HolderId: &indexerId},
+		"storage:    hosted":                                         {Mode: "hosted"},
+		"storage:    island on this device (desk)":                   {Mode: "island", Holder: "desk", HolderThis: true},
+		"storage:    network on indexer, full, 12 changes waiting":   {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true, Full: true, Queued: 12},
+		"storage:    network on indexer":                             {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true},
+		"storage:    network on indexer, offline":                    {Mode: "network", Holder: "indexer", HolderId: &indexerId},
+		"storage:    network on " + indexerId.String() + ", offline": {Mode: "network", HolderId: &indexerId},
+		// nobody known to be away: a device that waits for its approval, and one that read no holder yet
+		"storage:    island on a device not known yet":  {Mode: "island"},
+		"storage:    network on a device not known yet": {Mode: "network"},
 		"storage:    island on this device\n            notes: its branches are coming over from the storage that left this device, and its other changes wait for them": {
 			Mode: "island", HolderThis: true, MovingRepo: "notes", MovingWait: sidecar.StorageMovingNow,
 		},
 		"storage:    island on this device\n            notes waits, with all its changes: git fetched its branches for a long time and then said nothing new. That is tried again, with more time": {
 			Mode: "island", HolderThis: true, MovingRepo: "notes", MovingWait: sidecar.StorageMovingSlow,
+		},
+		"storage:    network on nas\n            report.md in notes was not saved (REPO_DELETED), and this device does not try again: make the change again where it is still needed": {
+			Mode: "network", Holder: "nas", HolderReachable: true, Refused: 1, RefusedRepo: "notes", RefusedPath: "report.md", RefusedCode: "REPO_DELETED",
 		},
 	} {
 		if got := urStatusStorageLine(state); got != want {

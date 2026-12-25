@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Tool calls of a provider that names no ids.
+
 import (
 	"encoding/json"
 	"net/http"

@@ -21,6 +21,8 @@ func newStorageCacheActsTestDevice(t *testing.T, sidecar *Sidecar, store Sidecar
 	return test
 }
 
+// The storage screen's acts reach this device's cache: a repo the verified state names is kept offline, and the
+// person's cap evicts at once what was unused longest.
 func TestStorageCacheActsReachTheCache(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	sidecar := newTestStorageSidecar(t, instance, NewId())

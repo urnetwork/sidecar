@@ -8,7 +8,10 @@
 //	         ref with a tip this import did not put there, a ref that keeps files, an owned ref of another sidecar, or a
 //	         ref under ur/<this sidecar>/import/; a source tip that does not descend from an owned target's own, without
 //	         force
-//	fetch    git fetch --no-tags <dir> <ref>:refs/ur/import/<id> into the bare repository, with no fsck
+//	fetch    git fetch --no-tags <dir> <ref>:refs/ur/import/<id> into the bare repository, with no fsck; a <ref> that names
+//	         no commit is refused here, and so is a history one of whose trees no path can name
+//	         (evs_local_import_trees.go), before anything of it is sent. An import that ends before its record is
+//	         written takes the ref with it; one a stop left there goes as the next import begins
 //	record   local/<repo>/import/<id>, EvsImportRecord {dir, ref, source tip, target, cuts, force, helpers},
 //	         rewritten whole and durable before a helper's first push; a rerun of the command resumes it
 //	run      the target brought to the source tip by cut pushes along the tip's first-parent line past what evs's
@@ -25,8 +28,9 @@
 //	         the commit, as past either bound
 //	clean    once the target is at the source tip, every helper deleted by a DELETE push, the most deeply nested
 //	         first, a helper evs shows deleted already skipped; then refs/ur/import/<id> and the record go
-//	resume   a helper is found by its (merge, parent) pair, never its number: one done returns at once, one open
-//	         goes on from its own tip, one whose ref was deleted while open is abandoned and its pair numbered again.
+//	resume   an import is found by its target and its source, the ref it began with or another name of the same commit.
+//	         A helper is found by its (merge, parent) pair, never its number: one done returns at once, one open goes on
+//	         from its own tip, one whose ref was deleted while open is abandoned and its pair numbered again.
 //	         A target somebody pushed to since is never forced, an owned one neither: past the source tip the import
 //	         is done, short of it refused. Force is for the tip the target had as the import began
 //	abandon  `--abandon` runs clean, drops refs/ur/import/<id> and the record, and leaves the target at its cut
@@ -42,7 +46,7 @@
 // bounding every cut and step meanwhile; and the hard bound on a step needing more than 16 sources, which the
 // publish's carried set meets by carrying past the sixteenth rather than refusing.
 //
-// Desktop legs only. One import of a mount runs at a time; not safe for concurrent use beyond that.
+// Desktop legs only. One import of a mount runs at a time, a second refused while it does.
 
 package sidecar
 
@@ -62,9 +66,9 @@ import (
 )
 
 var (
-	// An import refused before anything is fetched or sent: a sha256 repository, a caller that is no repo admin, a
-	// target it may not write, a source that does not descend from the target without force, or git-lfs objects on a
-	// network that has no store for them.
+	// An import refused before anything is sent: a sha256 repository, a caller that is no repo admin, a target it may not
+	// write, a source that names no commit, holds a tree no path can name or does not descend from the target without
+	// force, git-lfs objects on a network that has no store for them, or another import of the repo that runs.
 	ErrEvsImportRefused = errors.New("evs: import refused")
 	// A first-parent step no helper can bring within a push's bounds (DESIGN-DETAILS 8.2.6's hard bounds): stopped
 	// before any evs write for the step, naming the commit and the bound. What the import brought stays.
@@ -193,6 +197,19 @@ func (self *EvsMounts) gitSync() EvsGitSync {
 	return self.sync
 }
 
+// The ref of refId as sync applied it. A mount follows main, the refs it holds a record of and what changes while it runs, so
+// a ref that it holds nothing of, which another device may have made while this one was off, is replayed first.
+func evsGitRefNow(ctx context.Context, sync EvsGitSync, refId Id) (*EvsGitRefState, error) {
+	state, err := sync.Ref(ctx, refId)
+	if err != nil || state.Version != 0 || state.Files {
+		return state, err
+	}
+	if err := sync.Replay(ctx, refId); err != nil {
+		return nil, err
+	}
+	return sync.Ref(ctx, refId)
+}
+
 // EvsRepo.Import on a desktop leg: see the file header.
 func (self *EvsMounts) importRepo(ctx context.Context, repo *EvsRepo, args *EvsImportArgs) (*EvsImportResult, error) {
 	mount, ok := self.Get(repo.repoId)
@@ -242,14 +259,13 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if !filepath.IsAbs(args.Dir) {
 		return nil, fmt.Errorf("%w: a repository by a relative path", ErrEvsImportRefused)
 	}
-	records, err := self.records()
-	if err != nil {
-		return nil, err
+	if !self.mount.locks.importLock.TryLock() {
+		return nil, fmt.Errorf("%w: another import of this repo is running on this device", ErrEvsImportRefused)
 	}
-	for _, record := range records {
-		if record.Dir == args.Dir && record.SourceRef == sourceRef && string(record.Target) == string(target) {
-			self.record = record
-		}
+	defer self.mount.locks.importLock.Unlock()
+	var err error
+	if self.record, err = self.unfinished(ctx, args.Dir, sourceRef, target); err != nil {
+		return nil, err
 	}
 	if args.Abandon {
 		if self.record == nil {
@@ -346,6 +362,39 @@ func (self *evsImporter) checkAdmin() error {
 	return nil
 }
 
+// The import of sourceRef of the repository at dir into target that a stop cut off, nil for none. One that began with
+// another name of the commit sourceRef names is the same: a left device's branch goes by its ref, or by its last push's
+// commit where a power failure took the ref back (evs_local_leave.go).
+func (self *evsImporter) unfinished(ctx context.Context, dir string, sourceRef string, target []byte) (*EvsImportRecord, error) {
+	records, err := self.records()
+	if err != nil {
+		return nil, err
+	}
+	records = slices.DeleteFunc(records, func(record *EvsImportRecord) bool {
+		return record.Dir != dir || string(record.Target) != string(target)
+	})
+	for _, record := range records {
+		if record.SourceRef == sourceRef {
+			return record, nil
+		}
+	}
+	if len(records) == 0 {
+		return nil, nil
+	}
+	sourceTip := sourceRef
+	if out, err := self.mount.git.Run(ctx, dir, "rev-parse", "--verify", "--quiet", sourceRef+"^{commit}"); err == nil {
+		sourceTip = strings.TrimSpace(string(out))
+	} else if !evsGitRefused(err) {
+		return nil, err
+	}
+	for _, record := range records {
+		if record.SourceTip == sourceTip {
+			return record, nil
+		}
+	}
+	return nil, nil
+}
+
 // A new import's refusals, its fetch and its record.
 func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceRef string, target []byte) error {
 	format, err := self.mount.git.Run(ctx, args.Dir, "rev-parse", "--show-object-format")
@@ -372,7 +421,7 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	if err != nil {
 		return err
 	}
-	state, err := self.sync.Ref(ctx, targetId)
+	state, err := evsGitRefNow(ctx, self.sync, targetId)
 	if err != nil {
 		return err
 	}
@@ -382,12 +431,25 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	if !owned && state.Tip != nil {
 		return fmt.Errorf("%w: a shared ref with a tip this import did not put there", ErrEvsImportRefused)
 	}
+	if err := self.dropUnrecorded(ctx); err != nil {
+		return err
+	}
 	importId := NewEvsImportId()
 	sourceTipRef := evsLocalImportRefPrefix + importId.String()
+	recorded := false
+	defer func() {
+		if !recorded {
+			// no record names it, so nothing else would let go of what it keeps of the source on this disk
+			self.mount.Git(context.WithoutCancel(ctx), "update-ref", "-d", sourceTipRef)
+		}
+	}()
 	if err := self.mount.fetchPack(ctx, args.Dir, "+"+sourceRef+":"+sourceTipRef); err != nil {
 		return err
 	}
 	out, err := self.mount.Git(ctx, "rev-parse", "--verify", sourceTipRef+"^{commit}")
+	if evsGitRefused(err) {
+		return fmt.Errorf("%w: a source ref that names no commit", ErrEvsImportRefused)
+	}
 	if err != nil {
 		return err
 	}
@@ -401,9 +463,11 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 			return err
 		}
 		if !descends {
-			self.mount.Git(ctx, "update-ref", "-d", sourceTipRef)
 			return fmt.Errorf("%w: a source tip that does not descend from the target's, without force", ErrEvsImportRefused)
 		}
+	}
+	if err := self.checkTrees(ctx, sourceTip); err != nil {
+		return err
 	}
 	self.record = &EvsImportRecord{
 		ImportId: importId.String(), Dir: args.Dir, SourceRef: sourceRef, SourceTip: hex.EncodeToString(sourceTip[:]),
@@ -416,7 +480,36 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	for _, cut := range args.Cuts {
 		self.record.Cuts = append(self.record.Cuts, hex.EncodeToString(cut[:]))
 	}
-	return self.write()
+	if err := self.write(); err != nil {
+		return err
+	}
+	recorded = true
+	return nil
+}
+
+// Drops the source ref of each import that a stop ended between its fetch and its record.
+func (self *evsImporter) dropUnrecorded(ctx context.Context) error {
+	records, err := self.records()
+	if err != nil {
+		return err
+	}
+	named := map[string]bool{}
+	for _, record := range records {
+		named[evsLocalImportRefPrefix+record.ImportId] = true
+	}
+	out, err := self.mount.Git(ctx, "for-each-ref", "--format=%(refname)", evsLocalImportRefPrefix)
+	if err != nil {
+		return err
+	}
+	for _, gitRef := range strings.Fields(string(out)) {
+		if named[gitRef] {
+			continue
+		}
+		if _, err := self.mount.Git(ctx, "update-ref", "-d", gitRef); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Brings the ref of name to tip by cut pushes (the file header's run), nesting helpers at depth, under the helper
@@ -760,7 +853,7 @@ func (self *evsImporter) publish(ctx context.Context, name []byte, refId Id, new
 	}
 	if new != nil && state.Files {
 		// since the import began
-		return errEvsImportIntoFiles
+		return fmt.Errorf("%w; what came stays, and --abandon ends the import", errEvsImportIntoFiles)
 	}
 	if new != nil && state.Tip != nil {
 		if follows, err := self.follows(ctx, name, *state.Tip, *new); err != nil {

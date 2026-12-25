@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The words of a template's findings and pull requests (program_template_body.go).
+
 import (
 	"strings"
 	"testing"
@@ -11,6 +13,8 @@ import (
 func TestProgramTemplateFindingFile(t *testing.T) {
 	for _, row := range []struct{ reader, finding, want string }{
 		{reader: "paths", finding: "api/user.go", want: "api/user.go"},
+		{reader: "format-diff", finding: "app/main.py", want: "app/main.py"},
+		{reader: "diff", finding: "api/user.go\n-\tparse(old)\n+\tparse(new)", want: "api/user.go"},
 		{reader: "golangci", finding: `{"FromLinter":"errcheck","Text":"unchecked","Pos":{"Filename":"api/user.go","Line":4}}`, want: "api/user.go"},
 		{reader: "deadcode", finding: `{"File":"api/old.go","Line":3,"Package":"example/api","Text":"unreachable func: old"}`, want: "api/old.go"},
 		{reader: "json-lines", finding: `{"code":"SA4006","location":{"file":"api/user.go","line":42},"message":"never used"}`, want: "api/user.go"},

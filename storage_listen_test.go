@@ -264,3 +264,57 @@ func TestStorageListenHandleTakesOnlyTheSidecarsRoutes(t *testing.T) {
 		t.Errorf("mounted %v", service.mounted)
 	}
 }
+
+// An island's registration that the service ended is made anew at the island's next listing, and one that stands has
+// its open streams judged again by the store's newest state, as the network store's are (§9.9's store socket): a device
+// that asked for the listing again was told it was listed while nobody could find it.
+func TestStorageComponentListsItsIslandAnewOnceItsRegistrationEnded(t *testing.T) {
+	fixture := newTestListenFixture(t)
+	service := newTestStorageListenService()
+	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeIsland, testStoreGenesis, 1024, testStorageHeaderTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	instance, _, _ := enrolledInstance(t)
+	networkId := testNetworkId
+	component := &storageComponent{
+		sidecar:         newTestStorageSidecar(t, instance, NewId()),
+		networkId:       &networkId,
+		service:         &StorageService{},
+		pairingListener: listener,
+	}
+
+	dialerEnd, err := fixture.open(listener.SocketListener(), fixture.request(testStorageTicket(t, fixture, listener.SocketListener())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := StoreOpenHeader(protocol.StoreOpenKind_STORE_OPEN_HTTP)
+	if _, err := dialerEnd.Write(header[:]); err != nil {
+		t.Fatal(err)
+	}
+	testSocketAwait(t, service.served, "a served stream")
+	if err := component.syncPairingListen(t.Context(), networkId, true); err != nil || component.pairingListener != listener || listener.StreamCount() != 1 {
+		t.Fatalf("a registration that stands: %v, %d streams", err, listener.StreamCount())
+	}
+	service.setRefuse(ErrStoragePeerRefused)
+	if err := component.syncPairingListen(t.Context(), networkId, true); err != nil {
+		t.Fatal(err)
+	}
+	var readBuffer [1]byte
+	_, readErr := dialerEnd.Read(readBuffer[:])
+	var resetErr *socketStreamResetError
+	if !errors.As(readErr, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED {
+		t.Fatalf("the stream of a device the island refuses since: %v", readErr)
+	}
+
+	// the registration ends without the component's word, as a verdict of the service ends one
+	listener.SocketListener().Close()
+	testSocketAwait(t, listener.served, "the ended registration's last accept")
+	if err := component.syncPairingListen(t.Context(), networkId, true); err == nil {
+		t.Error("an island nobody can find was called listed")
+	}
+	if component.pairingListener != nil {
+		t.Error("the ended registration is kept as the island's")
+	}
+}

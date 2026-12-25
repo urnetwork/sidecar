@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A writer's copy of its lead's clone, for the tests outside the package.
+
 import "testing"
 
 // The copy a writer starts from, its lead's clone made by lead in a workspace of its own, and the writer's branch.

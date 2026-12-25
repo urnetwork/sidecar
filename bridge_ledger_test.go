@@ -1101,7 +1101,7 @@ func TestAnExpiredTombstoneLeavesRoomForAnAlias(t *testing.T) {
 		ledger := newBridgeLedger(&BridgeLedgerReader{}, math.MaxUint64, c.timeMs, false, 0)
 		ledger.holdAddress(&BridgeLedgerAddress{
 			SidecarId: testConfigId("spilled"), HostBits: 0x8001, ClaimedAt: 3,
-			folded: &bridgeRelease{n: 5, timeMs: releasedMs, timeMsKnown: true},
+			released: &bridgeRelease{n: 5, timeMs: releasedMs, timeMsKnown: true},
 		})
 		alias := &BridgeLogStatement{N: 9, TimeMs: c.timeMs}
 		err := ledger.holdAlias(&bridge.BridgeAliasBody{
