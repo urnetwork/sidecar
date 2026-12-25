@@ -169,6 +169,12 @@ func (self *testDnsBlock) setZoneVersion(version uint64) {
 	self.zone.Version = version
 }
 
+func (self *testDnsBlock) setTellsNone(tellsNone bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.tellsNone = tellsNone
+}
+
 func (self *testDnsBlock) counts() (int, int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -386,6 +392,9 @@ func TestDnsRecordEffectEndsWithWhatItLeft(t *testing.T) {
 		{name: "a text with escaped bytes", action: action(SidecarActionDnsSet, "TXT", `"a\"b" c\;`), version: 9, standing: []string{`"a\034b" "c;"`}},
 		{name: "another text", action: action(SidecarActionDnsSet, "TXT", `"berth eight"`), version: 9, standing: []string{`"berth nine"`}, ended: true},
 		{name: "a host name with no final dot", action: action(SidecarActionDnsSet, "MX", "10 Mail.example"), version: 9, standing: []string{"10 mail.example."}},
+		{name: "numbers with zeros before them", action: action(SidecarActionDnsSet, "SRV", "010 05 0443 box.example."), version: 9, standing: []string{"10 5 443 box.example."}},
+		{name: "another number", action: action(SidecarActionDnsSet, "MX", "10 mail.example."), version: 9, standing: []string{"20 mail.example."}, ended: true},
+		{name: "a host name of digits", action: action(SidecarActionDnsSet, "MX", "10 07"), version: 9, standing: []string{"10 7."}, ended: true},
 		{name: "a delete that stands", action: action(SidecarActionDnsDelete, "A", ""), version: 9},
 		{name: "a delete whose name was set again", action: action(SidecarActionDnsDelete, "A", ""), version: 9, standing: []string{"192.0.2.44"}, ended: true},
 	}
@@ -404,6 +413,49 @@ func TestDnsRecordEffectEndsWithWhatItLeft(t *testing.T) {
 	silent := newTestDnsClient(t, newTestDnsBlock(testDnsClientZone(NewId(), 9)), nil, NewId())
 	if silent.RecordEffect(cases[1].action, nil).Ended(t.Context(), written, time.Time{}) {
 		t.Error("another network's zone ended the write")
+	}
+}
+
+// The gate asks twice within one call whether a use has ended. What the first read of the zone showed stands though the
+// second gets no answer, for older writes too, and says nothing of a write since.
+func TestDnsRecordEffectStaysEndedThoughTheZoneFallsSilent(t *testing.T) {
+	networkId := NewId()
+	block := newTestDnsBlock(testDnsClientZone(networkId, 9))
+	client := newTestDnsClient(t, block, nil, networkId)
+	effect := client.RecordEffect(testDnsClientAction(t, "shop.lbl0000001.root.example.", "192.0.2.44").Bytes, nil)
+	ended := func(version uint64) bool {
+		return effect.Ended(t.Context(), mustJson(&DnsRecordsAnswer{Version: version}), time.Time{})
+	}
+	if !ended(4) {
+		t.Fatal("a record that was deleted stands")
+	}
+	block.setTellsNone(true)
+	for _, version := range []uint64{4, 2, 8} {
+		if !ended(version) {
+			t.Errorf("the write at version %d stands once the zone does not answer", version)
+		}
+	}
+	for _, version := range []uint64{9, 12} {
+		if ended(version) {
+			t.Errorf("a zone that does not answer ended the write at version %d", version)
+		}
+	}
+	silent := client.RecordEffect(testDnsClientAction(t, "shop.lbl0000001.root.example.", "192.0.2.44").Bytes, nil)
+	if silent.Ended(t.Context(), mustJson(&DnsRecordsAnswer{Version: 4}), time.Time{}) {
+		t.Error("a zone that never answered ended a write")
+	}
+}
+
+// A value a zone reads only a part of, as a DKIM key with no quotes, is told apart from one it reads whole.
+func TestCheckDnsRecordValue(t *testing.T) {
+	for value, cut := range map[string]bool{
+		"192.0.2.44": false, "10 mail.example.": false, "v=spf1 -all": false, `"v=DKIM1; k=rsa; p=AAAA"`: false, `"one (two)" "three;"`: false,
+		`semi\;colon`: false, `"a quote \"; inside"`: false, `ends\`: false,
+		"v=DKIM1; k=rsa; p=AAAA": true, `"v=DMARC1" ; p=reject`: true, "(192.0.2.44)": true, "one )": true, `"closed\\";`: true,
+	} {
+		if err := CheckDnsRecordValue(value); errors.Is(err, ErrDnsRecordValueCut) != cut || (err != nil) != cut {
+			t.Errorf("%s: %v", value, err)
+		}
 	}
 }
 

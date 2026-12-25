@@ -228,7 +228,8 @@ func (self *CalendarLinkStore) member(change bool) (*deviceSealSelf, Id, error) 
 }
 
 // The member's links, sorted by label, then newest saved first: see the file header. A repo that holds no link.json is
-// passed over, as is a link.json that does not hold to the format or the settings, which no calendar tool may use.
+// passed over, as is a link.json that does not hold to the format or the settings, which no calendar tool may use. A
+// repo that another of the member's devices is still making is read again for a time (listSettledRepos).
 func (self *CalendarLinkStore) List(ctx context.Context) ([]*CalendarLinkEntry, error) {
 	_, memberId, err := self.member(false)
 	if err != nil {
@@ -237,8 +238,16 @@ func (self *CalendarLinkStore) List(ctx context.Context) ([]*CalendarLinkEntry, 
 	return self.list(ctx, memberId)
 }
 
-// The links of memberId's secret repos.
+// The links of memberId's secret repos, read again while one of the repos is still settling: neither a save, for which
+// the person typed a password, nor a tool's look at the calendars ends because of it.
 func (self *CalendarLinkStore) list(ctx context.Context, memberId Id) ([]*CalendarLinkEntry, error) {
+	return listSettledRepos(ctx, self.clock, self.settings.LinkListRepoWait, self.settings.LinkListRepoWaitCount, func() ([]*CalendarLinkEntry, error) {
+		return self.listOnce(ctx, memberId)
+	})
+}
+
+// One reading of list's.
+func (self *CalendarLinkStore) listOnce(ctx context.Context, memberId Id) ([]*CalendarLinkEntry, error) {
 	repoIds, err := self.repos.secretRepos(memberId)
 	if err != nil {
 		return nil, err

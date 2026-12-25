@@ -157,6 +157,8 @@ type SidecarEgress struct {
 	sessions map[*SidecarEgressSession]bool
 	// the exit the last session that chose one left by, which Fresh avoids; nil before one
 	lastExit *Id
+	// the exit that opened where none beside it did, by the country asked for, while that is news
+	onlyExits map[string]sidecarEgressOnlyExit
 }
 
 // An egress over args.
@@ -329,11 +331,38 @@ func (self *SidecarEgress) lastChosenExit() *Id {
 	return &clientId
 }
 
-// Notes the exit a choosing session left by.
-func (self *SidecarEgress) chose(clientId Id) {
+// Notes the exit a choosing session left by, which ends what was known of the country's only one where it is another.
+func (self *SidecarEgress) chose(country string, clientId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.lastExit = &clientId
+	if only, ok := self.onlyExits[country]; ok && only.clientId != clientId {
+		delete(self.onlyExits, country)
+	}
+}
+
+// An exit no other opened beside, and until when a session takes it at once.
+type sidecarEgressOnlyExit struct {
+	clientId Id
+	until    time.Time
+}
+
+// Notes that a session avoiding clientId found no other exit, for EgressOnlyExitKeepTimeout.
+func (self *SidecarEgress) foundOnly(country string, clientId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.onlyExits == nil {
+		self.onlyExits = map[string]sidecarEgressOnlyExit{}
+	}
+	self.onlyExits[country] = sidecarEgressOnlyExit{clientId: clientId, until: self.clock.Now().Add(self.settings.EgressOnlyExitKeepTimeout)}
+}
+
+// Whether avoiding these exits was just seen to leave none to open.
+func (self *SidecarEgress) onlyExit(country string, avoid []Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	only, ok := self.onlyExits[country]
+	return ok && slices.Contains(avoid, only.clientId) && self.clock.Now().Before(only.until)
 }
 
 // The network's checks, then the window for mode.
@@ -384,6 +413,10 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 			avoid = append(avoid, *last)
 		}
 	}
+	if len(exclude) == 0 && self.onlyExit(args.Country, avoid) {
+		// another one would be waited for in vain, as the last session's was
+		avoid = nil
+	}
 	openAuto := func(exclude []Id) (*sidecarEgressWindow, error) {
 		linkArgs := &SidecarEgressLinkArgs{Exclude: exclude, Country: args.Country}
 		if args.ClientId != nil {
@@ -399,6 +432,9 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 	if err != nil && 0 < len(avoid) && ctx.Err() == nil && self.ctx.Err() == nil {
 		// no other exit opened: the avoided one is left by after all
 		window, err = openAuto(exclude)
+		if err == nil && len(exclude) == 0 && slices.Contains(avoid, window.clientId) {
+			self.foundOnly(args.Country, window.clientId)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -408,7 +444,7 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the selected exit did not open")
 	}
 	if args.ClientId == nil {
-		self.chose(window.clientId)
+		self.chose(args.Country, window.clientId)
 	}
 	session.window = window
 	return session, nil

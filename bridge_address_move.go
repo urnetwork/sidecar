@@ -15,7 +15,8 @@
 //	          from. Two at once name one address to replace, so the first in log order moves it and the other is void
 //	when      once the network turned address_moves on, which a Team's admin does with a change of its roles once every
 //	          device of the team can read a move (Sidecar.SaveTeamRole); until then the host keeps its address
-//	how often a host moves on its own again only AddressMoveInterval after its last move, by the log's time
+//	how often a host moves on its own again only AddressMoveInterval after its last move, by the log's time, and files
+//	          again only AddressMoveRetryInterval after a move of its own that is void, so no void one fills the log
 //
 // What a move takes along: the host's private name and every name of its ports, read from the ledger at each compile;
 // its exposed ports (BridgeLedger.MapMatch) and shared targets (bridgeCompiler.shareTarget); aliases, which name the
@@ -68,15 +69,20 @@ func (self *bridgeFileView) replaced(sidecarId Id) (uint32, error) {
 }
 
 // An address sidecarId moved from less than 30 days ago that lies where its first role has one now: the lowest, false
-// for none. Free to it alone, in its ledger.
+// for none. Free to it alone, in its ledger. One of the upper /17 counts only while the lower /17 is full, as a claim of
+// it does: a move there is void otherwise (BridgeLedger.applyAddress).
 func (self *bridgeFileView) ownTombstone(sidecarId Id) (uint32, bool) {
 	policy, ok := self.policy.(*teamBridgeAddressPolicy)
 	if !ok {
 		return 0, false
 	}
 	role := policy.firstRole(sidecarId)
+	end := bridgeUpperHostBits
+	if self.ledger.LowerTakenCount() == bridgeLowerHostCount {
+		end *= 2
+	}
 	for _, tombstone := range self.ledger.Tombstones() {
-		if tombstone.SidecarId == sidecarId && policy.holds(role, tombstone.HostBits) {
+		if tombstone.SidecarId == sidecarId && tombstone.HostBits < end && policy.holds(role, tombstone.HostBits) {
 			return self.block.GetIpv4Prefix().GetAddress() | tombstone.HostBits, true
 		}
 	}
@@ -131,6 +137,24 @@ func (self *BridgeFiler) MoveAddress(ctx context.Context) (*BridgeFiling, error)
 	return self.fileAddress(ctx, &BridgeFileOrigin{Act: SidecarActUnconfirmed}, view.self, netip.Addr{})
 }
 
+// Notes that a move this host filed is void, or may be: another claim came first, or its answer was lost.
+func (self *BridgeFiler) noteMissedMove() {
+	self.moveLock.Lock()
+	defer self.moveLock.Unlock()
+	self.moveMissedAt = self.clock.Now()
+}
+
+// How long until this host may file a move again after one that missed, not positive for now. A clock that went back
+// waits no longer than the interval.
+func (self *BridgeFiler) missedMoveWait() time.Duration {
+	self.moveLock.Lock()
+	defer self.moveLock.Unlock()
+	if self.moveMissedAt.IsZero() {
+		return 0
+	}
+	return min(self.moveMissedAt.Add(self.settings.AddressMoveRetryInterval).Sub(self.clock.Now()), self.settings.AddressMoveRetryInterval)
+}
+
 // What FollowAddress follows: the log's position moving. ConfigClient is one.
 type bridgeAddressFollowConfig interface {
 	WaitPast(ctx context.Context, n uint64) (*ConfigState, error)
@@ -181,9 +205,15 @@ func (self *BridgeFiler) keepAddress(ctx context.Context) time.Duration {
 				return min(wait, self.settings.AddressMoveInterval)
 			}
 		}
+		if wait := self.missedMoveWait(); 0 < wait {
+			return wait
+		}
 		var filing *BridgeFiling
 		if filing, err = self.MoveAddress(ctx); err == nil && filing != nil {
 			self.log.Infof("[bridge]this device's address moved with its role")
+		}
+		if errors.Is(err, ErrBridgeAddressTaken) || errors.Is(err, ErrBridgeFileUncertain) {
+			self.noteMissedMove()
 		}
 	}
 	switch {

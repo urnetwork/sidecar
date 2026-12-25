@@ -258,6 +258,39 @@ func TestSearchPolicyCapsAndTheDirectory(t *testing.T) {
 	}
 }
 
+// §18.4's caps row: the cap moves with a phone's free space while the app runs. One that falls below what the device
+// keeps of all ends the fetch of all, and evicts all at the next window's end, buckets kept.
+func TestSearchPolicyCapMovesWithTheHost(t *testing.T) {
+	world := newTestSyncWorld(t, true)
+	world.push(t, evsTestId("writer"), "doc", 2)
+	testWriteAll(t, world, 2)
+	world.round(t)
+	allCap := int64(256 * 1024 * 1024)
+	policy, err := NewSearchPolicy(&SearchPolicyArgs{
+		Settings: testPhoneSearchSettings(), Clock: world.cache.clock, AllCacheByteCount: func() int64 { return allCap },
+		Conditions: func() SearchConditions {
+			return SearchConditions{Reported: true, Unmetered: true, Charging: true, Foreground: true}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed, err := policy.EvictUnused(world.cache.cache); err != nil || freed != 0 || !policy.KeepsAll(world.repoId, allCap) {
+		t.Fatalf("within the cap it evicted %d: %v", freed, err)
+	}
+	allCap = 1
+	if policy.KeepsAll(world.repoId, 2) || policy.MayRollUp(true, 2) {
+		t.Fatal("a cap that fell keeps all")
+	}
+	freed, err := policy.EvictUnused(world.cache.cache)
+	if err != nil || freed == 0 {
+		t.Fatalf("past the cap it evicted %d: %v", freed, err)
+	}
+	if world.cache.holds(t, world.repoId, world.refId, true) || !world.cache.holds(t, world.repoId, world.refId, false) {
+		t.Fatal("not exactly all went")
+	}
+}
+
 // FS-77's policy clause on the sync engine: a cellular, unplugged phone's round brings the latest set and fetches nothing
 // of all; on Wi-Fi while charging in the foreground the same ref's round fetches all.
 func TestSearchPolicyCellularFetchesNothingOfAll(t *testing.T) {
