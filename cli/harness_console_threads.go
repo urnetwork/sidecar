@@ -15,23 +15,25 @@ import (
 
 const urHarnessThreadsPill = "Left open"
 
-// What the console says is left open: the review, nil while it can't be read, and the folders of sessions kept here.
+// What the console says is left open: the review, nil while it can't be read, and what is left beside it.
 type urHarnessLeftOpen struct {
 	review *sidecar.ThreadReview
-	kept   urKeptCount
+	here   urLeftHere
 }
 
 // A snapshot received by the terminal's event loop. An unavailable daemon is not a verified zero.
 func urHarnessThreadBadge(left urHarnessLeftOpen, narrow bool) string {
-	text, unsaved := urHarnessReviewBadge(left.review, narrow), left.kept.label()
+	text, unsaved := urHarnessReviewBadge(left.review, narrow), left.here.kept.label()
 	switch {
 	case text == "" && unsaved != "":
 		return unsaved
-	case text == "" && left.kept.none():
+	case text == "" && left.here.none():
 		return "Nothing left behind"
+	case text == "" && 0 < left.here.held.count:
+		return urHarnessThreadsPill
 	case text == "":
 		return "No open threads"
-	case unsaved != "" && (left.review != nil || left.kept.read):
+	case unsaved != "" && (left.review != nil || left.here.kept.read):
 		return text + " · " + unsaved
 	}
 	return text
@@ -81,13 +83,13 @@ func (self *urHarnessView) threadRead(ctx context.Context, after string) (*sidec
 	return review, nil
 }
 
-// The folders of sessions kept here, for the review beside them.
-func (self *urHarnessView) threadKept(ctx context.Context) urKeptCount {
-	return urKeptCounts(ctx, self.cli, []string{self.network})[0]
+// What is left here beside the review.
+func (self *urHarnessView) threadLeft(ctx context.Context) urLeftHere {
+	return urLeftHereOf(ctx, self.cli, self.network)
 }
 
 // A separate control socket lets a waiting review coexist with keyboard input and the run's events. The daemon ends each
-// wait within its own bound, so what is kept here is read again that often.
+// wait within its own bound, so what is left beside the review is read again that often.
 func (self *urHarnessView) threadFeed(ctx context.Context) <-chan urHarnessLeftOpen {
 	if !self.person || self.json || self.cli == nil {
 		return nil
@@ -97,14 +99,14 @@ func (self *urHarnessView) threadFeed(ctx context.Context) <-chan urHarnessLeftO
 		defer close(out)
 		cursor := ""
 		first := true
-		var kept urKeptCount
+		var here urLeftHere
 		for ctx.Err() == nil {
 			review, err := self.threadRead(ctx, cursor)
-			before := kept
-			kept = self.threadKept(ctx)
-			if first || kept != before || err != nil && cursor != "" || err == nil && cursor != review.Cursor {
+			before := here
+			here = self.threadLeft(ctx)
+			if first || here != before || err != nil && cursor != "" || err == nil && cursor != review.Cursor {
 				select {
-				case out <- urHarnessLeftOpen{review: review, kept: kept}:
+				case out <- urHarnessLeftOpen{review: review, here: here}:
 				case <-ctx.Done():
 					return
 				}
@@ -250,14 +252,14 @@ func urHarnessThreadAge(row *sidecar.ThreadReviewRow) string {
 // Reload from the daemon before opening the rows. Never reuse a snapshot from another network.
 func (self *urHarnessLiveScreen) threadOpen(ctx context.Context) error {
 	review, err := self.view.threadRead(ctx, "")
-	left := urHarnessLeftOpen{review: review, kept: self.view.threadKept(ctx)}
+	left := urHarnessLeftOpen{review: review, here: self.view.threadLeft(ctx)}
 	self.threadSnapshot(left)
 	if err != nil {
 		self.input.prompt()
 		return err
 	}
 	self.threadBegin(urHarnessThreadsPill + " · " + urHarnessThreadBadge(left, false))
-	self.threadDetail(left.kept.line())
+	self.threadDetail(left.here.lines()...)
 	for _, group := range review.Groups {
 		self.threadLine(fmt.Sprintf("%s (%d)", group.Name, len(group.Rows)), urHarnessThreadChoice{})
 		for _, row := range group.Rows {

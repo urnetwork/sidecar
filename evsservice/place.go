@@ -395,12 +395,13 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 	}
 }
 
-// Whether an arrival may take what stands of the repo as its own: nil, or BUSY with the wait. A removal of the copy that
-// moved away reads repo/ before each delete, so once repo/ is arriving it sends none, but one it sent before may land
-// until evsRemovalDeleteWait after its read (shred.go). So until evsShredSettleWait after the arrival's start, the call
-// that turned the tombstone arriving, which returned says, answers 429, and the driver, which rides out a 429, copies
-// nothing before that; and so does a later call that still finds an object older than the arrival. A repo that is new
-// here holds none and waits for nothing.
+// Whether an arrival may take what stands of the repo as its own: nil, or BUSY with the wait. While a removal takes the
+// history apart the repo does not turn arriving at all (decideArriveAgain), so what stands here is all of it, its keys
+// gone or not, or nothing. A removal of the copy that moved away reads repo/ before each delete, so once repo/ is
+// arriving it sends none, but one it sent before may land until evsRemovalDeleteWait after its read (shred.go). So
+// until evsShredSettleWait after the arrival's start, the call that turned the tombstone arriving, which returned says,
+// answers 429, and the driver, which rides out a 429, copies nothing before that; and so does a later call that still
+// finds an object older than the arrival. A repo that is new here holds none and waits for nothing.
 func (self *EvsEngine) awaitRemovedCopy(request *EvsRequest, cluster sidecar.BlobCluster, object *protocol.EvsRepoObject, returned bool) error {
 	arrivedAt := time.UnixMilli(object.GetStateMs())
 	wait := arrivedAt.Add(evsShredSettleWait).Sub(request.Now())
