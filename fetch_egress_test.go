@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -49,6 +50,9 @@ var testEgressDohAddr = netip.MustParseAddr("192.0.2.53")
 type testEgressDoh struct {
 	server *httptest.Server
 	pool   *x509.CertPool
+
+	// called with each name asked, before its answer; nil for none
+	hold func(name string)
 
 	stateLock sync.Mutex
 	answers   map[string][]netip.Addr
@@ -139,6 +143,9 @@ func (self *testEgressDoh) serve(writer http.ResponseWriter, request *http.Reque
 		addrs, known := self.answers[name]
 		return slices.Clone(addrs), known
 	}()
+	if self.hold != nil {
+		self.hold(name)
+	}
 	responseHeader := dnsmessage.Header{ID: header.ID, Response: true, RecursionDesired: header.RecursionDesired, RecursionAvailable: true}
 	if !known {
 		responseHeader.RCode = dnsmessage.RCodeNameError
@@ -179,6 +186,8 @@ type testEgressWorld struct {
 	logged *sidecartest.PrivacyCapture
 	// Where to route approved non-DoH dials, when not using the fake web.
 	publicDial func(ctx context.Context, network, address string) (net.Conn, error)
+	// An exit's dial of the DoH server, when not to its listener.
+	dohDial func(ctx context.Context) (net.Conn, error)
 
 	stateLock sync.Mutex
 	// every dial an exit made, as exit id and address
@@ -244,6 +253,9 @@ func (self *testEgressWorld) route(exitId sidecar.Id) func(ctx context.Context, 
 			self.dials = append(self.dials, exitId.String()+" "+address)
 		}()
 		if address == net.JoinHostPort(testEgressDohAddr.String(), "443") {
+			if self.dohDial != nil {
+				return self.dohDial(ctx)
+			}
 			var dialer net.Dialer
 			return dialer.DialContext(ctx, "tcp", self.doh.server.Listener.Addr().String())
 		}
@@ -896,6 +908,71 @@ func TestEgressExitUnansweredIsExitUnknown(t *testing.T) {
 	}
 	if links := waiting.openedLinks(); len(links) != 1 || !links[0].isClosed() {
 		t.Errorf("the waiting exit's link was left open")
+	}
+}
+
+// A lookup that gets no address says whether the exit was silent: one that carries nothing, or has no way out itself, is,
+// and one whose resolver took the question and waits for the name's own servers is not.
+func TestEgressLookupTellsASilentExitFromASlowName(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		silent bool
+		plant  func(world *testEgressWorld, asked func(), end chan struct{})
+	}{
+		{name: "an exit that carries nothing", silent: true, plant: func(world *testEgressWorld, asked func(), end chan struct{}) {
+			world.dohDial = func(ctx context.Context) (net.Conn, error) {
+				asked()
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}},
+		{name: "an exit with no way out", silent: true, plant: func(world *testEgressWorld, asked func(), end chan struct{}) {
+			world.dohDial = func(ctx context.Context) (net.Conn, error) {
+				asked()
+				return nil, syscall.EHOSTUNREACH
+			}
+		}},
+		{name: "a name whose servers are slow", plant: func(world *testEgressWorld, asked func(), end chan struct{}) {
+			world.doh.hold = func(name string) {
+				asked()
+				<-end
+			}
+		}},
+	} {
+		world := newTestEgressWorld(t)
+		asked, end := make(chan struct{}), make(chan struct{})
+		// the DoH server's close waits for its held answers, so they are let go before it however the test ends
+		release := sync.OnceFunc(func() { close(end) })
+		t.Cleanup(release)
+		c.plant(world, sync.OnceFunc(func() { close(asked) }), end)
+		session, err := world.egress(nil, nil).Session(context.Background(), &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressAuto})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		answers := make(chan error, 1)
+		go func() {
+			_, err := session.Resolve(context.Background(), "page.example")
+			answers <- err
+		}()
+		select {
+		case <-asked:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s: the lookup never left", c.name)
+		}
+		world.clock.Advance(sidecar.DefaultFetchSettings().EgressResolveTimeout)
+		select {
+		case err = <-answers:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s: the lookup did not end at its bound", c.name)
+		}
+		if code := sidecar.SidecarEgressCodeOf(err); code != sidecar.SidecarEgressCodeTimeout && code != sidecar.SidecarEgressCodeUnreachable {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if silent := errors.Is(err, sidecar.ErrSidecarEgressExitSilent); silent != c.silent {
+			t.Errorf("%s: silent %t, want %t: %v", c.name, silent, c.silent, err)
+		}
+		release()
+		session.Close()
 	}
 }
 
