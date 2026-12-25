@@ -122,6 +122,8 @@ type urStatusReply struct {
 	// Ending this daemon now loses an enclave that was made in the person's own cloud and waits for their yes
 	// (sidecar's Daemon.EndingLosesEnclave).
 	EndingLosesEnclave bool `json:"ending_loses_enclave,omitempty"`
+	// The URnetwork app runs this daemon in its own process, so the app's update is the daemon's.
+	InApp bool `json:"in_app,omitempty"`
 }
 
 // The networks that wait for the pass set before their keys were lost.
@@ -284,6 +286,8 @@ type urKeyStoreTarget interface {
 // The daemon's instance and its Sidecars, one per network (CORE-M6-01), and the unenrolled one a further network's
 // enrollment takes, which joins the daemon's registry once it has a network. Safe for concurrent use.
 type urDaemonNetwork struct {
+	// the URnetwork app runs this daemon in its own process
+	inApp        bool
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
@@ -787,6 +791,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 						return reply, nil
 					}
 				}
+				if network, ok := target.(*urDaemonNetwork); ok {
+					reply.InApp = network.inApp
+				}
 				status, noSidecar := target.status()
 				reply.State = string(status.State)
 				reply.Reason = string(status.Reason)
@@ -1271,7 +1278,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network := &urDaemonNetwork{inApp: cli.inApp != nil, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
