@@ -49,6 +49,8 @@ type SearchAgentsRequest struct {
 	Admit func(repoId Id, path string) bool
 	// Also exclude mail by document kind when a served row lacks a recognizable mail path.
 	ExcludeMail bool
+	// Whether a hit's exact version may reach the caller (SearchToolEnv.Visible); nil admits every hit.
+	Visible func(ctx context.Context, hit *SearchHitRef) bool
 	// The team directory's folded view (§16.11's tools row; DirectoryClient.SearchAgentsFold): reads each run
 	// announcement hit at its item's current state and expiry, which a renewal moves and no index entry follows, and
 	// answers the hits that stand. Nil leaves every hit as its row reads.
@@ -99,6 +101,7 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	if err != nil {
 		return nil, err
 	}
+	stream.setAdmission(newSearchAdmission(request.ExcludeMail, request.Admit, request.Visible))
 	// its pages end with the call; the cursor stays, so its hits' ids open until it idles out
 	defer self.cursors.finish(session, cursor)
 	// the open's own wait for a sync comes out of the call's
@@ -113,6 +116,7 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	if request.Admit != nil {
 		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool { return !request.Admit(hit.Repo, hit.Path) })
 	}
+	hits = searchVisibleHits(ctx, hits, request.Visible)
 	if request.Fold != nil {
 		hits = request.Fold(hits)
 	}
@@ -194,6 +198,15 @@ func searchCollect(ctx context.Context, stream *searchEngineStream, clock Clock,
 
 // A hit is mail by its kind or its exact message path. Neither a missing kind nor a misleading path can opt it in.
 func searchHitIsMail(hit SearchHit) bool {
-	_, _, message := ParseMailMessagePath(hit.Path)
-	return hit.DocKind == int(IndexDocMail) || message
+	return searchDocumentIsMail(hit.DocKind, hit.Path)
+}
+
+// The hits whose exact version visible lets the caller see, nil letting every one.
+func searchVisibleHits(ctx context.Context, hits []SearchHit, visible func(ctx context.Context, hit *SearchHitRef) bool) []SearchHit {
+	if visible == nil {
+		return hits
+	}
+	return slices.DeleteFunc(hits, func(hit SearchHit) bool {
+		return !visible(ctx, &SearchHitRef{RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind})
+	})
 }

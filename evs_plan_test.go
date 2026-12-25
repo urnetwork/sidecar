@@ -78,7 +78,7 @@ type evsTestRefusal struct {
 	reply  *protocol.EvsRefusalReply
 }
 
-// The stand-in evs: the world's reads, and the segment, part, lease and push routes, which check what they take as
+// The stand-in evs: the world's reads, and the segment, part, lease, push and erase routes, which check what they take as
 // evs's codecs do and commit it into the world, path by path by the plaintext names the test registers.
 type evsTestPushServer struct {
 	t     *testing.T
@@ -179,7 +179,8 @@ func (self *evsTestPushServer) ServeHTTP(writer http.ResponseWriter, request *ht
 		self.serveMapPart(writer, request)
 	case request.Method == http.MethodPost && strings.Contains(path, "/push/"):
 		self.servePart(writer, request)
-	case request.Method == http.MethodPost && strings.HasSuffix(path, "/push"):
+	case request.Method == http.MethodPost && (strings.HasSuffix(path, "/push") || strings.HasSuffix(path, "/slots/delete")):
+		// an ERASE is a push of the repo's erasure ref with a route of its own
 		self.servePush(writer, request)
 	default:
 		self.world.ServeHTTP(writer, request)
@@ -228,6 +229,17 @@ func (self *evsTestPushServer) servePart(writer http.ResponseWriter, request *ht
 	body, _ := io.ReadAll(request.Body)
 	part := &protocol.EvsPartRequest{}
 	if err != nil || proto.Unmarshal(body, part) != nil {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	receiptItems := [][]byte{}
+	for _, receipt := range part.GetReceipts() {
+		item, _ := proto.MarshalOptions{Deterministic: true}.Marshal(receipt)
+		receiptItems = append(receiptItems, item)
+	}
+	record := &EvsBatchRecord{Body: EvsPartRecordBody(part.GetStatement(), part.GetPart(), receiptItems, 0)}
+	if !EvsBatchRecordFits(record, &EvsBatchRecordTail{Staged: part.GetStaged()}) {
+		self.t.Errorf("part %d's record of %d body bytes, which no batch holds", k, len(record.Body))
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -306,7 +318,7 @@ func (self *evsTestPushServer) servePush(writer http.ResponseWriter, request *ht
 		onPush(statement)
 	}
 	if statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
-		version, refusal := self.commitPathEpoch(statement, pushRequest.GetPayload())
+		version, refusal := self.commitPathEpoch(statement, pushRequest)
 		if refusal != nil {
 			refusal.reply.PushId = pushId.Bytes()
 			evsTestRefuse(writer, refusal)
@@ -1123,12 +1135,25 @@ func (self *evsTestPushServer) serveMapPart(writer http.ResponseWriter, request 
 // A PATH_EPOCH as 5e checks it and step 7 commits it: a newer epoch, a free source slot, every part present under the
 // map's hash in order, its source at or below the head with its chain and of the current epoch (the between fence),
 // and its tail moving every path a version after the source created; then the cut-over.
-func (self *evsTestPushServer) commitPathEpoch(statement *EvsStatement, payload []byte) (uint64, *evsTestRefusal) {
+func (self *evsTestPushServer) commitPathEpoch(statement *EvsStatement, request *protocol.EvsPushRequest) (uint64, *evsTestRefusal) {
 	refuse := func(status int, code protocol.EvsRefusalCode, paths ...*protocol.EvsTokenPath) (uint64, *evsTestRefusal) {
 		return 0, &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: code, Paths: paths}}
 	}
 	push := statement.Push
-	checked, err := EvsCheckPayload(statement, payload)
+	var checked *EvsCheckedPayload
+	var err error
+	pushParts := [][]byte{}
+	if 0 < len(request.GetPartPlaces()) {
+		self.stateLock.Lock()
+		held := self.parts[evsUrlId(Id(push.GetPushId()))]
+		for _, place := range request.GetPartPlaces() {
+			pushParts = append(pushParts, held[place.GetSeq()])
+		}
+		self.stateLock.Unlock()
+		checked, _, err = EvsCheckSeal(statement, pushParts, request.GetSlotBodies())
+	} else {
+		checked, err = EvsCheckPayload(statement, request.GetPayload())
+	}
 	if err != nil {
 		self.t.Errorf("a PATH_EPOCH whose payload does not check: %v", err)
 		return refuse(http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
@@ -1207,7 +1232,7 @@ func (self *evsTestPushServer) commitPathEpoch(statement *EvsStatement, payload 
 	chain := EvsChainNext(baseChain, Id(push.GetPushId()), statement.Sha256)
 	world.commits = append(world.commits, &evsTestCommit{
 		statement: statement.Bytes, parsed: statement, chain: chain,
-		built: &EvsBuiltPush{Statement: statement, Payload: payload},
+		built: &EvsBuiltPush{Statement: statement, Payload: request.GetPayload(), Parts: pushParts},
 	})
 	world.sourceEpochs = append([]uint64{current}, world.sourceEpochs...)
 	world.currentEpoch = push.GetPathEpoch()

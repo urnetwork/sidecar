@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The roster of a member's enclaves while the holder of their vault is away.
+
 import (
 	"context"
 	"errors"
@@ -15,6 +17,7 @@ type testAwayEnclaveVault struct {
 	err error
 }
 
+// The holder's absence, or the device's own copy, which says that it is one.
 func (self testAwayEnclaveVault) List(context.Context, *EvsReadArgs) (*EvsListing, error) {
 	if self.err != nil {
 		return nil, self.err

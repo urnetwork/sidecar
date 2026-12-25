@@ -4,9 +4,12 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
@@ -65,18 +68,24 @@ func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence
 }
 
 // Hosts running's team directory on its evs client until ctx ends, and logs why where it cannot: the bridge and every
-// other surface of the network run on without one.
+// other surface of the network run on without one, also where the host panics over what members wrote in it.
 func followUrDirectory(ctx context.Context, running *sidecar.Sidecar, config *sidecar.ConfigClient, grants *sidecar.AclGrantFiler,
 	rules func(ctx context.Context) ([]*sidecar.BridgeLedgerRule, error), log sidecar.Logger) {
 	if urDaemonEvsClient == nil {
 		return
 	}
-	evs, err := urDaemonEvsClient(running)
-	if err == nil {
+	var err error
+	connect.HandleError(func() {
+		var evs *sidecar.EvsClient
+		if evs, err = urDaemonEvsClient(running); err != nil {
+			return
+		}
 		err = running.FollowDirectory(ctx, &sidecar.DirectoryHostArgs{
 			Config: config, Evs: evs, Grants: grants, Worker: sidecar.DirectoryWorkerHostDaemon, Rules: rules, Sync: true,
 		})
-	}
+	}, func(panicked error) {
+		err = fmt.Errorf("the host panicked: %w", panicked)
+	})
 	if err != nil && ctx.Err() == nil && log != nil {
 		log.Warningf("[ur]a network hosts no team directory: %s", err)
 	}
@@ -185,7 +194,9 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	}
 	// a share accepted here answers its partner's hosts for as long as its signer does, so this device renews it
 	if renewer, err := filer.ShareSignerRenewer(nil); err == nil {
-		go renewUrBridgeShareSigners(wire.host.ctx, renewer, follower)
+		go connect.HandleError(func() {
+			renewUrBridgeShareSigners(wire.host.ctx, renewer, follower)
+		})
 	} else if wire.args.Log != nil {
 		wire.args.Log.Warningf("[bridge]%s no share signer is renewed here: %v", wire.args.NetworkId, err)
 	}

@@ -23,6 +23,7 @@ type testAwayProjection struct {
 	back atomic.Bool
 }
 
+// The error until the store is back.
 func (self *testAwayProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	if !self.back.Load() {
 		return nil, self.err

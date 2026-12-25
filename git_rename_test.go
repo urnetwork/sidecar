@@ -9,7 +9,7 @@ package sidecar_test
 
 import (
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"strings"
@@ -129,7 +129,8 @@ func TestRenameParityPastTheLimit(t *testing.T) {
 // stock git's in every form.
 func TestRenameParityRandom(t *testing.T) {
 	repository, dir := gitDiffRepository(t)
-	random := rand.New(rand.NewSource(1767398400))
+	// one seed, so a draw that fails is drawn again
+	random := rand.New(rand.NewPCG(1767398400, 0))
 	vocabulary := []string{}
 	for i := 0; i < 40; i += 1 {
 		vocabulary = append(vocabulary, fmt.Sprintf("a line of text number %d for the rename corpus\n", i))
@@ -137,15 +138,15 @@ func TestRenameParityRandom(t *testing.T) {
 	text := func(count int) string {
 		lines := strings.Builder{}
 		for ; 0 < count; count -= 1 {
-			lines.WriteString(vocabulary[random.Intn(len(vocabulary))])
+			lines.WriteString(vocabulary[random.IntN(len(vocabulary))])
 		}
 		return lines.String()
 	}
 	edit := func(content string, percent int) string {
 		lines := strings.SplitAfter(content, "\n")
 		for i := range lines {
-			if lines[i] != "" && random.Intn(100) < percent {
-				lines[i] = vocabulary[random.Intn(len(vocabulary))]
+			if lines[i] != "" && random.IntN(100) < percent {
+				lines[i] = vocabulary[random.IntN(len(vocabulary))]
 			}
 		}
 		return strings.Join(lines, "")
@@ -153,23 +154,23 @@ func TestRenameParityRandom(t *testing.T) {
 	directories := []string{"", "src/", "docs/", "src/deep/"}
 	for round := 0; round < 12; round += 1 {
 		before, after := map[string]gitDiffCorpusFile{}, map[string]gitDiffCorpusFile{}
-		for i := random.Intn(12) + 4; 0 < i; i -= 1 {
-			name := fmt.Sprintf("%sfile%d.txt", directories[random.Intn(len(directories))], random.Intn(30))
-			content := text(4 + random.Intn(30))
+		for i := random.IntN(12) + 4; 0 < i; i -= 1 {
+			name := fmt.Sprintf("%sfile%d.txt", directories[random.IntN(len(directories))], random.IntN(30))
+			content := text(4 + random.IntN(30))
 			before[name] = gitDiffCorpusFile{content: content}
-			switch pick := random.Intn(10); {
+			switch pick := random.IntN(10); {
 			case pick < 3:
 				after[name] = gitDiffCorpusFile{content: content}
 			case pick < 8:
-				moved := fmt.Sprintf("%smoved%d.txt", directories[random.Intn(len(directories))], random.Intn(30))
-				if random.Intn(3) == 0 {
-					moved = directories[random.Intn(len(directories))] + gitRenameBaseName(name)
+				moved := fmt.Sprintf("%smoved%d.txt", directories[random.IntN(len(directories))], random.IntN(30))
+				if random.IntN(3) == 0 {
+					moved = directories[random.IntN(len(directories))] + gitRenameBaseName(name)
 				}
-				after[moved] = gitDiffCorpusFile{content: edit(content, random.Intn(90))}
+				after[moved] = gitDiffCorpusFile{content: edit(content, random.IntN(90))}
 			}
 		}
-		for i := random.Intn(4); 0 < i; i -= 1 {
-			after[fmt.Sprintf("new/unrelated%d.txt", i)] = gitDiffCorpusFile{content: text(5 + random.Intn(20))}
+		for i := random.IntN(4); 0 < i; i -= 1 {
+			after[fmt.Sprintf("new/unrelated%d.txt", i)] = gitDiffCorpusFile{content: text(5 + random.IntN(20))}
 		}
 		a := gitDiffCommit(t, repository, before, nil)
 		b := gitDiffCommit(t, repository, after, &a)

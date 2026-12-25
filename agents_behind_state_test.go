@@ -49,10 +49,12 @@ type testAgentsBehindAuthority struct {
 	reached bool
 }
 
+// Two judgments are of one state while both are from before, or both from after, the log was reached.
 func (self *testAgentsBehindAuthority) judgedState() any {
 	return self.reached
 }
 
+// No member for the device whose admission the log has not reached.
 func (self *testAgentsBehindAuthority) MemberOf(sidecarId Id) (Id, bool) {
 	if !self.reached && sidecarId == self.behind.deviceId {
 		return Id{}, false
@@ -60,18 +62,22 @@ func (self *testAgentsBehindAuthority) MemberOf(sidecarId Id) (Id, bool) {
 	return self.testAgentsAuthority.MemberOf(sidecarId)
 }
 
+// No consent of the device whose admission the log has not reached.
 func (self *testAgentsBehindAuthority) UntaggedConsented(sidecarId Id, memberId Id) bool {
 	return (self.reached || sidecarId != self.behind.deviceId) && self.testAgentsAuthority.UntaggedConsented(sidecarId, memberId)
 }
 
+// The repo is nobody's agent repo before the log holds its creation.
 func (self *testAgentsBehindAuthority) MemberAgentRepo(memberId Id, repoId Id) bool {
 	return (self.reached || repoId != self.behind.repoId) && self.testAgentsAuthority.MemberAgentRepo(memberId, repoId)
 }
 
+// The repo is nobody's agent repo before the log holds its creation, whatever its label.
 func (self *testAgentsBehindAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id, labelMac []byte) bool {
 	return (self.reached || repoId != self.behind.repoId) && self.testAgentsAuthority.MemberAgentRepoLabeled(memberId, repoId, labelMac)
 }
 
+// The device may deposit nothing before the log holds its admission.
 func (self *testAgentsBehindAuthority) DepositAllowed(repoId Id, depositorId Id, now time.Time) bool {
 	return (self.reached || depositorId != self.behind.deviceId) && self.testAgentsAuthority.DepositAllowed(repoId, depositorId, now)
 }
@@ -82,6 +88,7 @@ type testAgentsBehindRepo struct {
 	behind *testAgentsBehind
 }
 
+// A read of the device's own deposits brings the log up to it.
 func (self *testAgentsBehindRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64,
 	visit func(deposit *EvsDeposit, body io.Reader) error) error {
 	if depositorId == self.behind.deviceId {
@@ -90,6 +97,7 @@ func (self *testAgentsBehindRepo) ReadDeposits(ctx context.Context, depositorId 
 	return self.testAgentsRepoAs.ReadDeposits(ctx, depositorId, afterVersion, visit)
 }
 
+// A history with a version the device signed brings the log up to it.
 func (self *testAgentsBehindRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	history, err := self.testAgentsRepoAs.History(ctx, args)
 	if err == nil && slices.ContainsFunc(history.Versions, func(version *EvsHistoryVersion) bool { return version.SignerSidecarId == self.behind.deviceId }) {
@@ -98,6 +106,7 @@ func (self *testAgentsBehindRepo) History(ctx context.Context, args *EvsReadArgs
 	return history, err
 }
 
+// Refuses the withheld version.
 func (self *testAgentsBehindRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	if self.behind.withheld != 0 && args.Version == self.behind.withheld {
 		return nil, errTestAgentsWithheld

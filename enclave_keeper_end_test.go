@@ -22,10 +22,12 @@ type testEnclaveKeepingAuthority struct {
 	net *testEnclaveNet
 }
 
+// The net's state now.
 func (self *testEnclaveKeepingAuthority) configVerifiedState() *ConfigState {
 	return self.net.log.State()
 }
 
+// The indexers the log names, those retired and not read back among them.
 func (self *testEnclaveKeepingAuthority) IndexerDesignations(sidecarId Id) []SidecarIndexerDesignation {
 	designations := []SidecarIndexerDesignation{}
 	for _, indexer := range self.net.log.State().Indexers() {
@@ -42,6 +44,7 @@ type testEnclaveKeepingVault struct {
 	moved int
 }
 
+// Refuses as many writes as another write is to land before, then takes them.
 func (self *testEnclaveKeepingVault) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
 	if 0 < self.moved {
 		self.moved--
@@ -60,6 +63,7 @@ type testEnclaveKeeping struct {
 	files map[string]*EnclaveSettingsFile
 }
 
+// An enclave admitted, its settings in a vault, on a device whose authority and vault the test turns.
 func newTestEnclaveKeeping(t *testing.T) *testEnclaveKeeping {
 	t.Helper()
 	test := &testEnclaveKeeping{testEnclaveAdmitWorld: newTestEnclaveAdmitWorld(t, false, 0), files: map[string]*EnclaveSettingsFile{}}

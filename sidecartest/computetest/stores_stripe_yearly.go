@@ -77,9 +77,10 @@ func (self *FakeStripe) AddYearlySubscription(customer string, product string, u
 	defer self.stateLock.Unlock()
 	subscription := self.subscriptionWithLock(subscriptionId)
 	subscription.interval = fakeStripeIntervalYear
-	subscription.created = start.Unix()
+	subscription.created, subscription.anchor = start.Unix(), start
 	subscription.periodStart, subscription.periodEnd = start, fakeStripePeriodEnd(fakeStripeIntervalYear, start)
 	invoice := self.newInvoiceWithLock(subscription, unitAmount, fakeStripeBillingReasonCreate, subscription.periodStart, subscription.periodEnd)
+	invoice.paidAt = start
 	if failure := self.payInvoiceWithLock(invoice, self.paymentMethodWithLock(subscription.paymentMethod)); failure != nil {
 		return "", "", fmt.Errorf("%w: %s", ErrFakeStoreState, failure["code"])
 	}

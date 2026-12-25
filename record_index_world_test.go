@@ -8,6 +8,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -28,6 +29,7 @@ type recordIndexAuth struct {
 	testRecordEvsPinnedAuth
 }
 
+// The same rights at every pin.
 func (self recordIndexAuth) At(pin *bridge.AuthPin) (sidecar.RecordAuthView, error) {
 	return self, nil
 }
@@ -50,6 +52,7 @@ type recordIndexWorld struct {
 	host   *sidecar.RecordIndexTestHost
 }
 
+// That authority over a record with one log, its index on a store of its own.
 func newRecordIndexWorld(t *testing.T) *recordIndexWorld {
 	t.Helper()
 	world := newRecordEvsWorld(t)
@@ -268,5 +271,88 @@ func TestRecordIndexHeedsARedactionItsOwnReadBrings(t *testing.T) {
 	}
 	if version, held := world.index(card); version != 0 || len(held) != 0 {
 		t.Fatalf("over the redaction the index covers %d and holds %q", version, held)
+	}
+}
+
+// A log's index side whose eraser enters nothing again: a phone past what it may fetch, or one that stopped there.
+type recordIndexUnentered struct {
+	sidecar.RecordEraseIndex
+	cardCount int
+}
+
+func (self *recordIndexUnentered) Reenter(ctx context.Context, args *sidecar.IndexReenterArgs) (*sidecar.IndexReenterResult, error) {
+	self.cardCount += len(args.Cards)
+	return &sidecar.IndexReenterResult{SkippedCount: len(args.Cards)}, nil
+}
+
+// An erasure of one prompt lists the run's card and both its turns, and its eraser enters none again. The run moves no
+// more, yet its device enters the card and the other turn AgainAge after the CUT, never the erased one, and once
+// (15.2.9's again row).
+func TestRecordIndexEntersAgainWhatAnEraserLeftOut(t *testing.T) {
+	world := newRecordIndexWorld(t)
+	runId, erasedId, keptId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	card, erasedTurn := sidecar.RecordIndexTestNames(runId, erasedId)
+	_, keptTurn := sidecar.RecordIndexTestNames(runId, keptId)
+	testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook, RunId: &runId, Body: &protocol.ContextBody{Stage: 1, Harness: "claude", Title: "the harbour plan"}})
+	erased := testRecordAppend(t, world.record, recordIndexWorldSay(t, &runId, erasedId, "the gate code is violet"))
+	world.file(recordIndexWorldSay(t, &runId, keptId, "the ferry leaves at noon"))
+	world.step()
+	if _, held := world.index(card, erasedTurn, keptTurn); len(held) != 3 {
+		t.Fatalf("before the erasure the index holds %q", held)
+	}
+
+	open, err := sidecar.NewRecordEvsEraseIndex(&sidecar.RecordEvsEraseIndexArgs{Client: world.client, Auth: func() sidecar.RecordAuthView {
+		return recordIndexAuth{testRecordEvsPinnedAuth{RecordAuthView: world.view, world: world.world}}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := &recordIndexUnentered{}
+	world.record.SetEraseIndex(func(ctx context.Context, logId sidecar.Id) (sidecar.RecordEraseIndex, error) {
+		index, err := open(ctx, logId)
+		if err != nil || index == nil {
+			return nil, err
+		}
+		left.RecordEraseIndex = index
+		return left, nil
+	})
+	if _, err := world.record.Eraser().Erase(world.world.ctx, &sidecar.RecordEraseArgs{
+		LogId: world.logId, EntryIds: []sidecar.Id{erased.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if left.cardCount != 3 {
+		t.Fatalf("the eraser was to enter %d documents again", left.cardCount)
+	}
+	cutAt := world.world.clock.Now()
+	if err := world.record.Flush(world.world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	againAge := sidecar.DefaultRecordIndexSettings().AgainAge
+	for world.world.clock.Now().Before(cutAt.Add(againAge)) {
+		world.step()
+		if _, held := world.index(card, erasedTurn, keptTurn); len(held) != 0 {
+			t.Fatalf("%s after the CUT the index holds %q", world.world.clock.Now().Sub(cutAt), held)
+		}
+		world.world.clock.Advance(againAge / 2)
+	}
+	if next := world.step(); !next.IsZero() {
+		t.Fatalf("after the look the index is due again at %s", next)
+	}
+	if _, held := world.index(card, erasedTurn, keptTurn); !slices.Equal(held, []string{string(card), string(keptTurn)}) {
+		t.Fatalf("the index holds %q", held)
+	}
+
+	// the next process looks once and finds both standing
+	world.open()
+	world.host.Begin()
+	world.world.clock.Advance(againAge)
+	world.step()
+	world.world.clock.Advance(againAge)
+	if next := world.step(); !next.IsZero() {
+		t.Fatalf("a later process still looks, at %s", next)
+	}
+	if _, held := world.index(card, erasedTurn, keptTurn); len(held) != 2 {
+		t.Fatalf("after a restart the index holds %q", held)
 	}
 }

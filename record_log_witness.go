@@ -155,7 +155,10 @@ func (self *recordLogWitnessHttp) AddCheckpoint(ctx context.Context, witnessUrl 
 // Step 6 for one filed batch: every witness governing names, all at once, within WitnessTimeout in all. Answers the
 // cosignature lines got, each verified, and their witnesses' names, and updates state's witness rows, which the
 // caller writes. A witness past WitnessMissCount misses in a row, or holding what this log does not extend, alarms.
-func (self *RecordLog) witnessNote(ctx context.Context, view *recordLogView, state *recordLogStateDocument, governing *recordLogSettings, number uint64) ([]byte, []string) {
+//
+// A ctx that ends before each answered is an error with nothing counted: a device that stops says nothing of a witness, and
+// the batch stays journaled, so that its next try asks them all for the same note again.
+func (self *RecordLog) witnessNote(ctx context.Context, view *recordLogView, state *recordLogStateDocument, governing *recordLogSettings, number uint64) ([]byte, []string, error) {
 	writer := self.record.writer
 	stepCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -185,6 +188,9 @@ func (self *RecordLog) witnessNote(ctx context.Context, view *recordLogView, sta
 		})
 	}
 	asked.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	for i, witness := range governing.witnesses {
 		row, line, refusal, holdsOther := answers[i].row, answers[i].line, answers[i].refusal, answers[i].holdsOther
 		if line != nil {
@@ -206,7 +212,7 @@ func (self *RecordLog) witnessNote(ctx context.Context, view *recordLogView, sta
 		sidecarId := writer.sidecarId
 		writer.raise(SidecarRecordAlarmLogCheck, view.logId, &sidecarId)
 	}
-	return lines, names
+	return lines, names, nil
 }
 
 // One witness for one note: its cosignature line, verified, or why there is none, and whether it holds something this
