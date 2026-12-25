@@ -121,7 +121,7 @@ func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTarget
 		}
 		memberId, _ = configRowMember(row)
 	case ConfigSignerRecovery:
-		if !self.recoveryKeyCurrent(signer) {
+		if !self.recoveryKeySigns(signer) {
 			return Id{}, false
 		}
 		memberId = signer.MemberId

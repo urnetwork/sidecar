@@ -14,8 +14,11 @@
 //	          (ProposalRow.contested_at). So a thief who got in with the code can't keep its owner out: that person asks
 //	          an admin, who signs, and the two take the thief's device out. The same goes for a compromise that no Owner
 //	          signed, of the device on which the code was made less than 14 days before
-//	          (RecoveryBindingRow.contested_at): the code may be the thief's own. It ends 28 days after the code was
-//	          made, however many reports came, so no admin keeps an Owner out for good by it
+//	          (RecoveryBindingRow.contested_at): the code may be the thief's own. A recovery whose 72 h begin 28 days or
+//	          more after the code was made goes in alone again, however many reports came, so no admin keeps an Owner out
+//	          for good by it. One that began earlier takes its signatures to its end (owner decision 1392): what its
+//	          person was told when it began stays true, and they can begin another. A contest that waits off the log
+//	          counts for nothing, since its device could then stop every reader (ConfigLog.HoldVeto)
 //	voids     a changed set of admins leaves it open while they are an Owner before and after. A rebind of the code, which
 //	          takes the person's own device, and their removal or their leaving the role, which takes an Owner's signature,
 //	          close it
@@ -28,6 +31,8 @@
 //	          for the device it names, one that isn't in the network yet, whose id nobody else admits meanwhile, and for a
 //	          suspension of an Owner as a person. A device that the code let in suspends neither its person nor their
 //	          next device by the same way in, alone
+//	suspended while an Owner is suspended as a person their code signs nothing that counts, as their devices don't
+//	          (recoveryKeySigns), so whoever stole it gets nothing in by it
 //
 // Everything here holds from the team_roles feature on, since older readers judge a recovery by the old rules. In a
 // network without it an Owner's recovery takes its k signatures as before; there whoever keeps the log takes, and a device
@@ -45,7 +50,8 @@ import (
 )
 
 // How new an Owner's code is when a compromise that no Owner signed makes its recoveries take their signatures, and how
-// old it is once that ends. By the entry times of the binding and of what is judged.
+// old it is once that ends. By the entry times of the binding, and of the report or of the start of a recovery's 72 h:
+// the log's keeper sets them, so no signer picks one.
 const (
 	configFreshCodeMs     = int64(14 * 24 * 60 * 60 * 1000)
 	configContestedCodeMs = int64(28 * 24 * 60 * 60 * 1000)
@@ -83,22 +89,23 @@ func (self *ConfigState) isOwner(memberId Id) bool {
 	return self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER
 }
 
-// Whether the proposal's recovery key alone lets its device in at timeMs, once the window ran: an Owner's own recovery,
-// under their code in effect, the last one signed of those of theirs that wait, and contested by none.
+// Whether the proposal's recovery key alone lets its device in, once the window ran: an Owner's own recovery, under their
+// code in effect, contested by none, and the last one signed of those of theirs that wait at timeMs. How old the code is
+// counts at the window's start, never at timeMs, so one that began short of it doesn't come to go in alone later.
 func (self *ConfigState) recoversAlone(proposal *configProposal, timeMs int64) bool {
 	memberId, owners := self.ownerRecovery(proposal)
 	if !owners || !self.recordedFeatureOn(AuthFeatureTeamRoles) {
 		return false
 	}
 	if !slices.ContainsFunc(proposal.statement.signers, func(signer ConfigSigner) bool {
-		return signer.Kind == ConfigSignerRecovery && signer.MemberId == memberId && self.recoveryKeyCurrent(signer)
+		return signer.Kind == ConfigSignerRecovery && signer.MemberId == memberId && self.recoveryKeySigns(signer)
 	}) {
 		return false
 	}
 	if proposal.row.GetContestedAt() != 0 {
 		return false
 	}
-	if binding := self.CurrentBinding(memberId); binding.GetContestedAt() != 0 && timeMs < binding.GetTimeMs()+configContestedCodeMs {
+	if self.codeContested(memberId, proposal.row.GetWindowTimeMs()) {
 		return false
 	}
 	for proposalId, other := range self.proposals {
@@ -110,6 +117,22 @@ func (self *ConfigState) recoversAlone(proposal *configProposal, timeMs int64) b
 		}
 	}
 	return true
+}
+
+// Whether a report contested the member's code in effect, for a recovery whose window begins at windowTimeMs.
+func (self *ConfigState) codeContested(memberId Id, windowTimeMs int64) bool {
+	binding := self.CurrentBinding(memberId)
+	return binding.GetContestedAt() != 0 && windowTimeMs < binding.GetTimeMs()+configContestedCodeMs
+}
+
+// Whether the code in effect of a member who holds rights is enough for a new device of theirs, once the window ran, for a
+// recovery that begins at this state: an Owner's, as recoversAlone says, and anybody's where one signature is enough.
+func (self *ConfigState) codeAlone(memberId Id) bool {
+	if self.isOwner(memberId) && self.recordedFeatureOn(AuthFeatureTeamRoles) {
+		return !self.codeContested(memberId, self.timeMs)
+	}
+	needed, _ := self.Threshold()
+	return needed == 1
 }
 
 // Whether a waiting recovery holds the signatures it takes where it doesn't go in alone: k that count, and for an
@@ -279,8 +302,13 @@ func configVoidOwnerRecoveries(next *configStateBuilder, memberId Id, n uint64) 
 type SidecarRecoveryRule struct {
 	// Who may stop it, one of the values above.
 	StopBy string
-	// Whether it needs no signature beside the recovery key's.
+	// Whether it needs no signature beside the recovery key's. The activation asks the same (recoversAlone). A contest
+	// takes it away for good; a newer recovery by the same code does while that one waits. One that never had it doesn't
+	// get it: the age of the code counts when the window begins.
 	Alone bool
+	// Whether it still lacks signatures: as it stands it doesn't go in when its window ends. An admin's or another
+	// Owner's signature ends that, and a contest or a newer recovery by the same code begins it.
+	NeedsSignature bool
 	// When its window began, unix milliseconds.
 	WindowTimeMs int64
 }
@@ -295,12 +323,14 @@ func (self *ConfigState) RecoveryRule(proposalId []byte) SidecarRecoveryRule {
 
 // RecoveryRule of a held proposal.
 func (self *ConfigState) recoveryRule(proposal *configProposal) SidecarRecoveryRule {
-	if proposal == nil || !proposal.windowed() {
+	if proposal == nil || proposal.statement == nil || !proposal.windowed() {
 		return SidecarRecoveryRule{}
 	}
 	rule := SidecarRecoveryRule{StopBy: SidecarStopByAdmin, WindowTimeMs: proposal.row.GetWindowTimeMs()}
 	if _, owners := self.ownerRecovery(proposal); owners {
 		rule.StopBy, rule.Alone = SidecarStopByOwner, self.recoversAlone(proposal, self.timeMs)
 	}
+	targets, _ := configStatementTargets(self, proposal.statement)
+	rule.NeedsSignature = !rule.Alone && !self.recoverySigned(proposal, proposal.statement.signers, targets, self.timeMs)
 	return rule
 }
