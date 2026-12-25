@@ -668,7 +668,7 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileNoState, err)
 		}
-		exposed, err := AllocateBridgeUpperBlock(plan, route.GetPrefixes()[0].GetLength())
+		exposed, err := AllocateBridgeUpperBlockAt(plan, route.GetPrefixes()[0].GetLength(), self.clock.Now())
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 		}
