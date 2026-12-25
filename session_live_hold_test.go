@@ -252,6 +252,10 @@ func (self *testLiveHoldAuth) Reads(logId, who Id) bool {
 	return logId == self.ledger && who == self.writerId || self.testRecordVaultAuth.Reads(logId, who)
 }
 
+func (self *testLiveHoldAuth) Writes(logId, who Id) bool {
+	return logId == self.ledger && who == self.writerId || self.testRecordVaultAuth.Writes(logId, who)
+}
+
 func (self *testLiveHoldAuth) Admins(logId, who Id) bool {
 	return logId == self.ledger && who == self.writerId
 }
