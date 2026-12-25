@@ -2,13 +2,17 @@ package cli
 
 // ur infer (cmd_infer.go; INFER-M11-08): the answer streamed as terminal text, a call the daemon did not record said
 // so, and a model labeled none whose disclosure waits: its whole text on /dev/tty, the person's answer taken through
-// CTRUST's acknowledgment and the prompt asked again, or disclosure_required without a terminal; on stand-ins of the
-// daemon's methods.
+// CTRUST's acknowledgment and the prompt asked again, or disclosure_required without a terminal; a file's text sent after
+// the prompt, refused before it is sent where it can't be, and kept out of every error; on stand-ins of the daemon's
+// methods.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -166,5 +170,149 @@ func TestUrInferWithoutDisclosureTexts(t *testing.T) {
 	var refusal *urInferError
 	if !errors.As(&urInferError{refusal: testUrInferDisclosureRequired().Error}, &refusal) {
 		t.Error("the refusal is no urInferError")
+	}
+}
+
+// A standard input that a command must leave alone.
+type testUrUnreadInput struct {
+	t *testing.T
+}
+
+func (self *testUrUnreadInput) Read(data []byte) (int, error) {
+	self.t.Error("ur read its standard input")
+	return 0, io.EOF
+}
+
+// The text of --file, or of standard input for "-", follows the prompt after an empty line; standard input is read for
+// "-" alone.
+func TestUrInferTakesAFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "complaints.txt")
+	if err := os.WriteFile(path, []byte("The lamp broke.\nAgain.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		name   string
+		args   []string
+		stdin  io.Reader
+		prompt string
+	}{
+		{name: "a file", args: []string{"--file=" + path, "Sort these"}, stdin: &testUrUnreadInput{t: t}, prompt: "Sort these\n\nThe lamp broke.\nAgain.\n"},
+		{name: "standard input", args: []string{"--file=-", "Sort these"}, stdin: strings.NewReader("No answer.\n"), prompt: "Sort these\n\nNo answer.\n"},
+		{name: "neither", args: []string{"Sort these"}, stdin: &testUrUnreadInput{t: t}, prompt: "Sort these"},
+	} {
+		stand := &testUrModelsStand{
+			replies:       map[string][]any{sidecar.DaemonMethodInferRun: {&sidecar.DaemonInferRunReply{RunId: sidecar.NewId(), Model: "local-gemma-4-e4b-off", Recorded: true}}},
+			notifications: map[string][][]any{sidecar.DaemonMethodInferRun: {testUrInferText("sorted")}},
+		}
+		cli, output, _ := testUrModelsCli(t, stand)
+		cli.stdin = fixture.stdin
+		if code := cli.main(context.Background(), append([]string{"ur", "infer", "--model=local-gemma-4-e4b"}, fixture.args...)); code != urExitOk || output.stdout.String() != "sorted\n" {
+			t.Fatalf("%s: %d %q %s", fixture.name, code, output.stdout, output.stderr)
+		}
+		_, _, params := stand.recorded()
+		run := &sidecar.DaemonInferRunParams{}
+		if err := json.Unmarshal(params[0], run); err != nil || run.Prompt != fixture.prompt {
+			t.Errorf("%s: infer.run had %s, %v", fixture.name, params[0], err)
+		}
+	}
+}
+
+// A file that isn't there, holds no text, isn't UTF-8 or doesn't fit one request is refused before anything is sent, and
+// the longest that fits is sent whole.
+func TestUrInferRefusesAFileBeforeSending(t *testing.T) {
+	requestByteCount := int(sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount)
+	empty, err := json.Marshal(&sidecar.DaemonInferRunParams{Model: "local-gemma-4-e4b", Prompt: "Sort these\n\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longest := requestByteCount - urInferEnvelopeByteCount - len(empty)
+	directory := t.TempDir()
+	for _, fixture := range []struct {
+		name  string
+		text  string
+		fails string
+	}{
+		{name: "longest", text: strings.Repeat("x", longest)},
+		{name: "longer", text: strings.Repeat("x", longest+1), fails: errUrInferTextLong.Error()},
+		{name: "longer than a request", text: strings.Repeat("x", requestByteCount+1), fails: errUrInferTextLong.Error()},
+		// each takes two bytes in the request
+		{name: "longer once encoded", text: strings.Repeat("\"", longest/2+1), fails: errUrInferTextLong.Error()},
+		{name: "blank", text: " \n\t\n", fails: errUrInferNoText.Error()},
+		{name: "not UTF-8", text: "lamp \xff\xfe", fails: errUrTextNotUtf8.Error()},
+	} {
+		path := filepath.Join(directory, "text")
+		if err := os.WriteFile(path, []byte(fixture.text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodInferRun: {&sidecar.DaemonInferRunReply{RunId: sidecar.NewId(), Recorded: true}}}}
+		cli, output, _ := testUrModelsCli(t, stand)
+		code := cli.main(context.Background(), []string{"ur", "infer", "--model=local-gemma-4-e4b", "--file=" + path, "Sort these"})
+		calls, _, _ := stand.recorded()
+		if fixture.fails == "" {
+			if code != urExitOk || len(calls) != 1 {
+				t.Errorf("%s: %d, %d calls, %s", fixture.name, code, len(calls), output.stderr)
+			}
+		} else if code != urExitFailed || len(calls) != 0 || !strings.Contains(output.stderr.String(), fixture.fails) || strings.Contains(output.stderr.String(), "lamp") {
+			t.Errorf("%s: %d, %d calls, %q", fixture.name, code, len(calls), output.stderr)
+		}
+	}
+	stand := &testUrModelsStand{}
+	cli, output, _ := testUrModelsCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "infer", "--model=local-gemma-4-e4b", "--file=" + filepath.Join(directory, "none"), "Sort these"}); code != urExitFailed {
+		t.Errorf("no file: %d %q", code, output.stderr)
+	}
+	if code := cli.main(context.Background(), []string{"ur", "infer", "--model=local-gemma-4-e4b", "--file=", "Sort these"}); code != urExitFailed {
+		t.Errorf("no name: %d %q", code, output.stderr)
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		t.Errorf("%d calls without a file", len(calls))
+	}
+}
+
+// What an engine or a provider wrote may quote a file's text, so with --file ur prints the code and words of its own; a
+// refusal by the router, which had no text yet, prints as it does without --file. The part of an answer that came before a
+// failure stays on stdout, and ur exits 1.
+func TestUrInferKeepsAFilesTextOutOfItsErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "complaints.txt")
+	if err := os.WriteFile(path, []byte("The lamp broke."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		code    sidecar.InferErrorCode
+		message string
+		// what stderr says with the file
+		says string
+	}{
+		{code: sidecar.InferErrorEngineFailed, message: "bad token near: The lamp broke.", says: "engine_failed: the model gave no whole answer"},
+		{code: sidecar.InferErrorContextLength, message: "too long: The lamp broke.", says: "context_length: the text is too long for this model"},
+		{code: sidecar.InferErrorRequestRefused, message: "refused: The lamp broke.", says: "request_refused: the model gave no whole answer"},
+		{code: sidecar.InferErrorModelRefused, message: "no local model here", says: "model_refused: no local model here"},
+	} {
+		for _, args := range [][]string{{"--file=" + path, "Sort these"}, {"Sort these"}} {
+			stand := &testUrModelsStand{
+				replies: map[string][]any{sidecar.DaemonMethodInferRun: {&sidecar.DaemonInferRunReply{RunId: sidecar.NewId(), Model: "local-gemma-4-e4b-off",
+					Error: &sidecar.InferError{Code: fixture.code, Model: "local-gemma-4-e4b-off", Message: fixture.message}}}},
+				notifications: map[string][][]any{sidecar.DaemonMethodInferRun: {testUrInferText("half")}},
+			}
+			cli, output, _ := testUrModelsCli(t, stand)
+			code := cli.main(context.Background(), append([]string{"ur", "infer", "--model=local-gemma-4-e4b"}, args...))
+			says := fixture.says
+			if len(args) == 1 {
+				says = string(fixture.code) + ": " + fixture.message
+			}
+			if code != urExitFailed || output.stdout.String() != "half\n" || !strings.Contains(output.stderr.String(), says) ||
+				len(args) == 2 && strings.Contains(output.stderr.String(), "lamp") {
+				t.Errorf("%s %v: %d %q %q", fixture.code, args, code, output.stdout, output.stderr)
+			}
+		}
+	}
+}
+
+// ur infer --help says what becomes of the file's text.
+func TestUrInferHelpNamesTheFile(t *testing.T) {
+	cli, stdout, _ := newTestUrCli("")
+	if code := cli.main(context.Background(), []string{"ur", "infer", "--help"}); code != urExitOk ||
+		!strings.Contains(stdout.String(), "[--file=<path>]") || !strings.Contains(stdout.String(), "the prompt, then the file's text, as one message") {
+		t.Errorf("the help: %d %q", code, stdout)
 	}
 }

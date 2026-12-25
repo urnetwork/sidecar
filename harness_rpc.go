@@ -89,6 +89,7 @@ const (
 	HarnessRpcLaunchAgent     = "ur_launch_agent"
 	HarnessRpcManageSubscribe = "ur_subscribe"
 	HarnessRpcContinue        = "ur_continue"
+	HarnessRpcTune            = "ur_tune"
 )
 
 // A response line's type, and the command Pi's response names for a line that did not parse.
@@ -96,6 +97,9 @@ const (
 	harnessRpcResponseType = "response"
 	harnessRpcParseCommand = "parse"
 )
+
+// How the refusal of a command begins that the receiver has never heard of, as one from before the command says it.
+const harnessRpcUnknownCommand = "Unknown command: "
 
 // The commands each mode takes, beside the hello; in manage, Pi's that name their agent.
 var (
@@ -108,7 +112,7 @@ var (
 		HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp, HarnessRpcAbort, HarnessRpcGetState, HarnessRpcGetMessages,
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
-		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue)
+		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue, HarnessRpcTune)
 )
 
 var (
@@ -226,8 +230,8 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 	if command.Type == "" {
 		return nil, nil, fmt.Errorf("%w: no type", ErrHarnessRpcMalformed)
 	}
-	if command.Type == HarnessRpcLaunchAgent || command.Type == HarnessRpcContinue {
-		// A launch or continuation cannot inherit Pi's last-value rule for repeated fields.
+	if command.Type == HarnessRpcLaunchAgent || command.Type == HarnessRpcContinue || command.Type == HarnessRpcTune {
+		// A launch, a continuation or what a tuning is asked cannot inherit Pi's last-value rule for repeated fields.
 		if _, err := CanonicalJson(line); err != nil {
 			return nil, nil, ErrHarnessRpcMalformed
 		}
@@ -803,14 +807,14 @@ func harnessRpcCommandFault(mode HarnessRpcMode, command *HarnessRpcCommand) str
 			if slices.Contains(harnessRpcManageCommands, command.Type) {
 				return command.Type + " is not a session command"
 			}
-			return "Unknown command: " + command.Type
+			return harnessRpcUnknownCommand + command.Type
 		}
 	case HarnessRpcModeManage:
 		if !slices.Contains(harnessRpcManageCommands, command.Type) {
 			if slices.Contains(harnessRpcSessionCommands, command.Type) {
 				return command.Type + " stays in the session mode"
 			}
-			return "Unknown command: " + command.Type
+			return harnessRpcUnknownCommand + command.Type
 		}
 		if (slices.Contains(harnessRpcManageAgentCommands, command.Type) || command.Type == HarnessRpcUiResponse) &&
 			command.Agent() == "" {

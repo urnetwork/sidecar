@@ -265,7 +265,7 @@ func (self *checkRun) acceptPart(part *Part) (*acceptedPart, error) {
 			part.ServerRecordCount != 0 || part.ReplyCount != 0 || part.HeaderRecordCount != 0 || len(part.Carry) != 0 || part.Last {
 			return nil, errors.New("the key part opens EHLO alone and covers and names nothing else")
 		}
-		if _, err := parseKeyCommitment(part.KeyCommitment); err != nil {
+		if err := parseCommitment(part.KeyCommitment); err != nil {
 			return nil, err
 		}
 	} else if len(part.KeyCommitment) != 0 {
@@ -425,7 +425,7 @@ func (self *checkRun) acceptPart(part *Part) (*acceptedPart, error) {
 
 	// the carry: on a part that opens a header or body record, and no other
 	if accepted.opensScan {
-		if _, err := parseCommitment(part.Carry); err != nil {
+		if err := parseCommitment(part.Carry); err != nil {
 			return nil, err
 		}
 	} else if len(part.Carry) != 0 {
@@ -524,7 +524,7 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 			if 1 < ordinal {
 				if witness.CarryInState != headerState(self.header, self.lastRecordStart(), ordinal == 2, bulk) {
 					fail("Z5", errors.New("the part starts its scan from another state than the record before left"))
-				} else if err := checkCarry(accepted.carryIn, witness.CarryInState, witness.CarryInBlind); err != nil {
+				} else if err := checkCarry(accepted.carryIn, commitDomainHeader, witness.CarryInState, witness.CarryInBlind); err != nil {
 					fail("Z5", err)
 				}
 			}
@@ -542,7 +542,7 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 				}
 			}
 			if !hasFailed(failures, "Z5") {
-				if err := checkCarry(accepted.carryOut, headerState(header, start, ordinal == 1, bulk), witness.CarryOutBlind); err != nil {
+				if err := checkCarry(accepted.carryOut, commitDomainHeader, headerState(header, start, ordinal == 1, bulk), witness.CarryOutBlind); err != nil {
 					fail("Z5", err)
 				}
 			}
@@ -554,7 +554,7 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 			bodyOpened = true
 			if witness.CarryInState != bodyState(self.body) {
 				fail("Z6", errors.New("the body record starts its scan from another state than the record before left"))
-			} else if err := checkCarry(accepted.carryIn, witness.CarryInState, witness.CarryInBlind); err != nil {
+			} else if err := checkCarry(accepted.carryIn, commitDomainBody, witness.CarryInState, witness.CarryInBlind); err != nil {
 				fail("Z6", err)
 			}
 			body := append(bytes.Clone(self.body), content...)
@@ -566,7 +566,7 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 				}
 			}
 			if !hasFailed(failures, "Z6") {
-				if err := checkCarry(accepted.carryOut, bodyState(body), witness.CarryOutBlind); err != nil {
+				if err := checkCarry(accepted.carryOut, commitDomainBody, bodyState(body), witness.CarryOutBlind); err != nil {
 					fail("Z6", err)
 				}
 			}
@@ -583,8 +583,8 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 	}
 	if part.Mode == modeData && part.Last && !bodyOpened {
 		// an empty body: the end mark at the start state, which the part leaves as it was
-		if witness.CarryInState != scanPosLf || checkCarry(accepted.carryIn, witness.CarryInState, witness.CarryInBlind) != nil ||
-			checkCarry(accepted.carryOut, witness.CarryInState, witness.CarryOutBlind) != nil {
+		if witness.CarryInState != scanPosLf || checkCarry(accepted.carryIn, commitDomainBody, witness.CarryInState, witness.CarryInBlind) != nil ||
+			checkCarry(accepted.carryOut, commitDomainBody, witness.CarryInState, witness.CarryOutBlind) != nil {
 			fail("Z6", errors.New("an empty body's end mark does not start a line"))
 		}
 	}

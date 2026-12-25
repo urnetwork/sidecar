@@ -1,7 +1,12 @@
 // ur infer (DESIGN-COMPUTE §6.4, §15.1; R-INFER-1, R-INFER-6, D-INFER-7; INFER-M11-08): one prompt to a model through
 // the daemon's router, its answer streamed as terminal text, over the daemon's infer.run (the root's infer_daemon.go):
 //
-//	ur infer --model=<name> [--reasoning=<effort>] [--network=<net>] <prompt>
+//	ur infer --model=<name> [--reasoning=<effort>] [--file=<path>] [--network=<net>] <prompt>
+//
+// --file's text, or stdin's for "-", follows the prompt after an empty line, so a private text never stands in ur's
+// arguments, where other programs of the computer can read it. One that is empty, not UTF-8 or past a daemon request
+// is refused before anything is sent. Stdin is read for "-" alone. What ur says of a failure then holds nothing the
+// engine or a provider wrote, which may quote the text: an agent that keeps a text from its own provider reads it.
 //
 // The call runs in a run the daemon opens for the command and is recorded there as a model_call through InferModelCall,
 // so R-INFER-6 holds outside the Harness too; a daemon that cannot keep the record runs nothing. Before a first call to
@@ -10,7 +15,7 @@
 // CTRUST's acknowledgment (urHarnessDisclosureEntry, which ur harness's dialog uses too), and the prompt asked again;
 // without a terminal, or in a build CTRUST's texts are not in yet, the command answers disclosure_required with its fix.
 // Every delta passes HarnessSanitize before it reaches the terminal, and a refusal prints its code and the router's own
-// words, never a provider's.
+// words, never a provider's. A call that fails after part of its answer leaves that part on stdout and exits 1.
 
 package cli
 
@@ -27,26 +32,54 @@ import (
 )
 
 // ur infer's form.
-const urInferUsage = "  ur infer --model=<name> [--reasoning=<effort>] [--network=<net>] <prompt>"
+const urInferUsage = "  ur infer --model=<name> [--reasoning=<effort>] [--file=<path>] [--network=<net>] <prompt>"
+
+// ur infer --help's examples.
+const urInferExamples = "  ur infer --model=<name> \"Say hello\"                       one prompt\n" +
+	"  ur infer --model=<name> --file=notes.txt \"Sum this up\"  the prompt, then the file's text, as one message\n" +
+	"  ur infer --model=<name> --file=- \"Sum this up\"          the same with what standard input holds"
+
+// The bytes of a daemon request that are not the call's params: its method, its id and its other fields, with room.
+const urInferEnvelopeByteCount = 1024
+
+var (
+	errUrInferNoText   = errors.New("the file has no text: nothing was sent")
+	errUrInferTextLong = errors.New("the text is too long for one call: nothing was sent")
+)
 
 // What the person types to acknowledge a disclosure, as ur harness's dialog takes it.
 const urInferAcknowledgeAnswer = "i understand"
 
 func init() {
 	registerUrCommand(&urCommand{
-		name:    "infer",
-		usage:   urInferUsage,
-		summary: "one prompt to a model, its answer as terminal text, recorded as a model_call",
-		run:     runUrInfer,
+		name:     "infer",
+		usage:    urInferUsage,
+		examples: urInferExamples,
+		summary:  "one prompt to a model, its answer as terminal text, recorded as a model_call",
+		run:      runUrInfer,
 	})
 }
 
 // The router's refusal or the call's failure, as ur prints it: the code and the router's words.
 type urInferError struct {
 	refusal *sidecar.InferError
+	// The call carried a file's text, which the message of an engine or a provider may quote: only the router's own
+	// refusals print theirs.
+	withFile bool
 }
 
 func (self *urInferError) Error() string {
+	if self.withFile {
+		switch self.refusal.Code {
+		case sidecar.InferErrorModelRefused, sidecar.InferErrorDisclosureRequired, sidecar.InferErrorInsufficientQuota,
+			sidecar.InferErrorPaused, sidecar.InferErrorEgressUnavailable, sidecar.InferErrorServiceModel, sidecar.InferErrorTeeUnverified:
+			// refused by this computer's own checks or by URnetwork, before a model had the text
+		case sidecar.InferErrorContextLength:
+			return string(self.refusal.Code) + ": the text is too long for this model"
+		default:
+			return string(self.refusal.Code) + ": the model gave no whole answer"
+		}
+	}
 	return string(self.refusal.Code) + ": " + sidecar.HarnessSanitizeLine(self.refusal.Message)
 }
 
@@ -60,6 +93,12 @@ func runUrInfer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if params.Model == "" || strings.TrimSpace(params.Prompt) == "" {
 		return errors.New("ur infer takes a model and a prompt")
 	}
+	path, withFile := urOptionString(options, "--file"), options["--file"] != nil
+	if withFile {
+		if err := urInferAddFile(cli, params, path); err != nil {
+			return err
+		}
+	}
 	reply, err := urInferOnce(ctx, cli, params)
 	if err != nil {
 		return err
@@ -70,7 +109,7 @@ func runUrInfer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if !acknowledged {
-			return &urInferError{refusal: reply.Error}
+			return &urInferError{refusal: reply.Error, withFile: withFile}
 		}
 		if reply, err = urInferOnce(ctx, cli, params); err != nil {
 			return err
@@ -80,7 +119,31 @@ func runUrInfer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		fmt.Fprintf(cli.stderr, "ur: the call ran but its model_call was not recorded: %s\n", sidecar.HarnessSanitizeLine(reply.RecordError))
 	}
 	if reply.Error != nil {
-		return &urInferError{refusal: reply.Error}
+		return &urInferError{refusal: reply.Error, withFile: withFile}
+	}
+	return nil
+}
+
+// Puts path's text, "-" naming stdin, after params' prompt.
+func urInferAddFile(cli *urCli, params *sidecar.DaemonInferRunParams, path string) error {
+	if path == "" {
+		return errors.New("--file names no file")
+	}
+	maxByteCount := sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount - urInferEnvelopeByteCount
+	text, err := readUrTextInput(cli, path, maxByteCount, errUrInferTextLong)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(text) == "" {
+		return errUrInferNoText
+	}
+	params.Prompt += "\n\n" + text
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	if maxByteCount < int64(len(encoded)) {
+		return errUrInferTextLong
 	}
 	return nil
 }

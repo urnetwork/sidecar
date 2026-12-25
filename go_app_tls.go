@@ -77,7 +77,7 @@ func (self *goAppRun) noteGrant(ctx context.Context, permission *GoAppPermission
 			self.grants = grants
 		}
 	}()
-	if stands, err := self.network.noteGrant(self.sha256, permission.Key, grantId); err != nil {
+	if stands, err := self.network.noteGrant(self.sha256, permission, grantId); err != nil {
 		self.log.note("the app couldn't note the grant of " + permission.Name + ": it ends by itself")
 	} else if !stands {
 		if err := self.network.endGrant(context.WithoutCancel(ctx), grantId); err != nil {

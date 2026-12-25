@@ -29,6 +29,7 @@ Each is an `evs.proto` enum, so the numbers live in one place. Fields the design
 | Repo kind, `repo/`'s kind | `acl.proto`'s `RepoKind`, general 1 to secret 9 | #6 |
 | Repo state (`EvsRepoState`) | 1 keying, 2 active, 3 deleted, 4 shredding, 5 shredded; a migration's 6 arriving, 7 moving, 8 moved | #6; storage-plan-wire-numbers (owner decision 816) |
 | Store mode (`EvsStoreMode`), a moved repo's destination | 1 hosted, 2 network, 3 island | storage-plan-wire-numbers |
+| Moved repo's frees (`EvsMovedFrees`) | 1 begun, 2 done; none until they delete its history | §11.12's Migration |
 | Payload section (`EvsPayloadSection`) | 1 to 14, below | #7 |
 | New-object kind (`EvsNewObjectKind`) | 1 segment, 2 staged segment (format 2), 3 slot | #7 |
 | Read path state (`EvsReadPathState`) | 1 collected, 2 drop_pending, 3 dropped, all format 2's | #8, protos-services-read-states |

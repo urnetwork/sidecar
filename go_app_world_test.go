@@ -442,12 +442,12 @@ func (self *goAppTestNetwork) recorded(t *testing.T) []string {
 	return calls
 }
 
-func (self *goAppTestNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) (bool, error) {
+func (self *goAppTestNetwork) noteGrant(sha256 string, permission *GoAppPermission, grantId []byte) (bool, error) {
 	stands := false
 	_, err := changeGoAppFile(context.Background(), self.world.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
-		permission := grants.permission(permissionKey)
-		if stands = permission != nil; stands {
-			permission.GrantId = grantId
+		held := grants.permission(permission.Key)
+		if stands = held != nil && held.AtMillis == permission.AtMillis; stands {
+			held.GrantId = grantId
 		}
 		return stands, nil
 	})

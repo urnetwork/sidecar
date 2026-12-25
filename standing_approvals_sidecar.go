@@ -1,0 +1,96 @@
+//go:build !ios_extension && !sidecar_http
+
+// The list of what a person approved that lasts, over this Sidecar's own record, components and grants
+// (standing_approvals_list.go). A component that this device doesn't run or can't open leaves its kinds unread, and the
+// reading names them.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+)
+
+// This Sidecar's list. An error where it has no identity or no record yet.
+func (self *Sidecar) StandingApprovals() (*StandingApprovals, error) {
+	identity := self.Identity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	approver, err := self.ApprovalApprover()
+	if err != nil {
+		return nil, err
+	}
+	approvals := &StandingApprovals{
+		settings: DefaultStandingApprovalsSettings(),
+		clock:    self.settings.ClockOrReal(),
+		facts: func(ctx context.Context) ([]*standingApprovalFact, error) {
+			record, err := self.Record()
+			if err != nil {
+				return nil, err
+			}
+			return record.Approvals().standingFacts(ctx)
+		},
+		cancel: func(ctx context.Context, approvalId Id) error {
+			return self.cancelStandingApproval(ctx, approver, approvalId)
+		},
+		standing: func() error {
+			_, _, _, err := approver.standing()
+			return err
+		},
+		names: self.deviceNames,
+	}
+	add := func(source *standingApprovalSource) { approvals.sources = append(approvals.sources, source) }
+	if shares, err := self.ProgramShares(); err != nil {
+		add(standingApprovalUnread([]StandingApprovalKind{StandingApprovalProgramShare}, err))
+	} else {
+		add(standingShares(shares))
+	}
+	if schedules, err := self.ProgramSchedules(); err != nil {
+		add(standingApprovalUnread([]StandingApprovalKind{StandingApprovalProgramSchedule}, err))
+	} else {
+		add(standingSchedules(schedules))
+	}
+	if setup, err := self.GitHostSetup(); err != nil {
+		add(standingApprovalUnread([]StandingApprovalKind{StandingApprovalRepository}, err))
+	} else {
+		add(standingRepositories(setup))
+	}
+	add(&standingApprovalSource{kinds: []StandingApprovalKind{StandingApprovalTemplate}, read: approvals.templates})
+	// nil on a device that finishes nothing itself, which may still end what another one does
+	harness, _ := self.Harness()
+	add(standingFinishes(identity.SidecarId, harness))
+	engine := func() (*AclEngine, error) {
+		if follower := self.ConfigFollower(); follower != nil {
+			if engine, _ := follower.StandingPolicy(); engine != nil {
+				return engine, nil
+			}
+		}
+		return nil, ErrStandingApprovalUnread
+	}
+	add(approvals.grants(identity.SidecarId, engine, func(ctx context.Context, grantId []byte, check SidecarPresenceCheck) error {
+		engine, err := engine()
+		if err != nil {
+			return err
+		}
+		return NewAclGrantFiler(self, engine).Revoke(ctx, grantId, SidecarActConfirmed, check)
+	}))
+	return approvals, nil
+}
+
+// Files the cancel of an approval beside its request, and has this device's own ledger take it at once where the request
+// was this device's: from then on no use of it is spent here, before the next poll of the log too.
+func (self *Sidecar) cancelStandingApproval(ctx context.Context, approver *ApprovalApprover, approvalId Id) error {
+	if err := approver.Cancel(ctx, approvalId, SidecarActConfirmed); err != nil {
+		return err
+	}
+	gate, err := self.ApprovalGate()
+	if err != nil {
+		// nothing is spent here
+		return nil
+	}
+	if err := gate.inbox.pollCancel(ctx, approvalId, self.settings.ClockOrReal().Now()); err != nil && !errors.Is(err, ErrApprovalUnknown) {
+		self.log.Warningf("[approval]the cancel of approval %s waits for the next poll: %s", approvalId, err)
+	}
+	return nil
+}

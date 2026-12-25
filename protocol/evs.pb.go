@@ -1041,6 +1041,57 @@ func (EvsStoreMode) EnumDescriptor() ([]byte, []int) {
 	return file_protocol_evs_proto_rawDescGZIP(), []int{16}
 }
 
+// How far the frees of a moved repo have come (11.12's Migration): none until they delete the repo's history, whose
+// deletes no arrival may interrupt.
+type EvsMovedFrees int32
+
+const (
+	EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED EvsMovedFrees = 0
+	EvsMovedFrees_EVS_MOVED_FREES_BEGUN       EvsMovedFrees = 1 // the repo takes no arrival
+	EvsMovedFrees_EVS_MOVED_FREES_DONE        EvsMovedFrees = 2 // nothing of the repo is left but its tombstone
+)
+
+// Enum value maps for EvsMovedFrees.
+var (
+	EvsMovedFrees_name = map[int32]string{
+		0: "EVS_MOVED_FREES_UNSPECIFIED",
+		1: "EVS_MOVED_FREES_BEGUN",
+		2: "EVS_MOVED_FREES_DONE",
+	}
+	EvsMovedFrees_value = map[string]int32{
+		"EVS_MOVED_FREES_UNSPECIFIED": 0,
+		"EVS_MOVED_FREES_BEGUN":       1,
+		"EVS_MOVED_FREES_DONE":        2,
+	}
+)
+
+func (x EvsMovedFrees) Enum() *EvsMovedFrees {
+	p := new(EvsMovedFrees)
+	*p = x
+	return p
+}
+
+func (x EvsMovedFrees) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (EvsMovedFrees) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_evs_proto_enumTypes[17].Descriptor()
+}
+
+func (EvsMovedFrees) Type() protoreflect.EnumType {
+	return &file_protocol_evs_proto_enumTypes[17]
+}
+
+func (x EvsMovedFrees) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use EvsMovedFrees.Descriptor instead.
+func (EvsMovedFrees) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_evs_proto_rawDescGZIP(), []int{17}
+}
+
 // 11.8's fixed code table: EvsRefusal's code, and EvsRefusalReply's. Each code has one status, which EVS-FORMAT.md
 // gives, and every answer of evs's but a 200 carries one (owner decision 411). Below 64, what the head's refusal
 // records may hold; from 64, final refusals, which are never recorded; from 128, answers that refuse nothing. Format
@@ -1226,11 +1277,11 @@ func (x EvsRefusalCode) String() string {
 }
 
 func (EvsRefusalCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_evs_proto_enumTypes[17].Descriptor()
+	return file_protocol_evs_proto_enumTypes[18].Descriptor()
 }
 
 func (EvsRefusalCode) Type() protoreflect.EnumType {
-	return &file_protocol_evs_proto_enumTypes[17]
+	return &file_protocol_evs_proto_enumTypes[18]
 }
 
 func (x EvsRefusalCode) Number() protoreflect.EnumNumber {
@@ -1239,7 +1290,7 @@ func (x EvsRefusalCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvsRefusalCode.Descriptor instead.
 func (EvsRefusalCode) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{17}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{18}
 }
 
 // EvsRefusalReply.outcome: whether an attempt may yet have committed, which only a 503 leaves open.
@@ -1273,11 +1324,11 @@ func (x EvsPushOutcome) String() string {
 }
 
 func (EvsPushOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_evs_proto_enumTypes[18].Descriptor()
+	return file_protocol_evs_proto_enumTypes[19].Descriptor()
 }
 
 func (EvsPushOutcome) Type() protoreflect.EnumType {
-	return &file_protocol_evs_proto_enumTypes[18]
+	return &file_protocol_evs_proto_enumTypes[19]
 }
 
 func (x EvsPushOutcome) Number() protoreflect.EnumNumber {
@@ -1286,7 +1337,7 @@ func (x EvsPushOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvsPushOutcome.Descriptor instead.
 func (EvsPushOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{18}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{19}
 }
 
 // EvsReadPathReply.state (11.9's reply row). All three are format 2's, which format 1 refuses as needing it.
@@ -1326,11 +1377,11 @@ func (x EvsReadPathState) String() string {
 }
 
 func (EvsReadPathState) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_evs_proto_enumTypes[19].Descriptor()
+	return file_protocol_evs_proto_enumTypes[20].Descriptor()
 }
 
 func (EvsReadPathState) Type() protoreflect.EnumType {
-	return &file_protocol_evs_proto_enumTypes[19]
+	return &file_protocol_evs_proto_enumTypes[20]
 }
 
 func (x EvsReadPathState) Number() protoreflect.EnumNumber {
@@ -1339,7 +1390,7 @@ func (x EvsReadPathState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvsReadPathState.Descriptor instead.
 func (EvsReadPathState) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{19}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{20}
 }
 
 // EvsReadObject.kind: what a read's frame carries beside the head, statements and paths.
@@ -1388,11 +1439,11 @@ func (x EvsReadObjectKind) String() string {
 }
 
 func (EvsReadObjectKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_evs_proto_enumTypes[20].Descriptor()
+	return file_protocol_evs_proto_enumTypes[21].Descriptor()
 }
 
 func (EvsReadObjectKind) Type() protoreflect.EnumType {
-	return &file_protocol_evs_proto_enumTypes[20]
+	return &file_protocol_evs_proto_enumTypes[21]
 }
 
 func (x EvsReadObjectKind) Number() protoreflect.EnumNumber {
@@ -1401,7 +1452,7 @@ func (x EvsReadObjectKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvsReadObjectKind.Descriptor instead.
 func (EvsReadObjectKind) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{20}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{21}
 }
 
 // EvsDropStatus.state (11.13's who row). A held drop reads done (owner decision 184), so no value says held.
@@ -1450,11 +1501,11 @@ func (x EvsDropState) String() string {
 }
 
 func (EvsDropState) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_evs_proto_enumTypes[21].Descriptor()
+	return file_protocol_evs_proto_enumTypes[22].Descriptor()
 }
 
 func (EvsDropState) Type() protoreflect.EnumType {
-	return &file_protocol_evs_proto_enumTypes[21]
+	return &file_protocol_evs_proto_enumTypes[22]
 }
 
 func (x EvsDropState) Number() protoreflect.EnumNumber {
@@ -1463,7 +1514,7 @@ func (x EvsDropState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvsDropState.Descriptor instead.
 func (EvsDropState) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{21}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{22}
 }
 
 // EvsDropStatus.phase while a drop executes (11.13's resolve, mark, verify and delete rows).
@@ -1509,11 +1560,11 @@ func (x EvsDropPhase) String() string {
 }
 
 func (EvsDropPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_evs_proto_enumTypes[22].Descriptor()
+	return file_protocol_evs_proto_enumTypes[23].Descriptor()
 }
 
 func (EvsDropPhase) Type() protoreflect.EnumType {
-	return &file_protocol_evs_proto_enumTypes[22]
+	return &file_protocol_evs_proto_enumTypes[23]
 }
 
 func (x EvsDropPhase) Number() protoreflect.EnumNumber {
@@ -1522,7 +1573,7 @@ func (x EvsDropPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvsDropPhase.Descriptor instead.
 func (EvsDropPhase) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{22}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{23}
 }
 
 // EvsDropStatus.reason for a refused drop (11.13's start, resolve and verify rows), and for one that waits.
@@ -1565,11 +1616,11 @@ func (x EvsDropRefusal) String() string {
 }
 
 func (EvsDropRefusal) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_evs_proto_enumTypes[23].Descriptor()
+	return file_protocol_evs_proto_enumTypes[24].Descriptor()
 }
 
 func (EvsDropRefusal) Type() protoreflect.EnumType {
-	return &file_protocol_evs_proto_enumTypes[23]
+	return &file_protocol_evs_proto_enumTypes[24]
 }
 
 func (x EvsDropRefusal) Number() protoreflect.EnumNumber {
@@ -1578,7 +1629,7 @@ func (x EvsDropRefusal) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvsDropRefusal.Descriptor instead.
 func (EvsDropRefusal) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{23}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{24}
 }
 
 // EvsDropPreviewReply.state: a dry run's progress (11.13's preview row).
@@ -1621,11 +1672,11 @@ func (x EvsDropPreviewState) String() string {
 }
 
 func (EvsDropPreviewState) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_evs_proto_enumTypes[24].Descriptor()
+	return file_protocol_evs_proto_enumTypes[25].Descriptor()
 }
 
 func (EvsDropPreviewState) Type() protoreflect.EnumType {
-	return &file_protocol_evs_proto_enumTypes[24]
+	return &file_protocol_evs_proto_enumTypes[25]
 }
 
 func (x EvsDropPreviewState) Number() protoreflect.EnumNumber {
@@ -1634,7 +1685,7 @@ func (x EvsDropPreviewState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EvsDropPreviewState.Descriptor instead.
 func (EvsDropPreviewState) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_evs_proto_rawDescGZIP(), []int{24}
+	return file_protocol_evs_proto_rawDescGZIP(), []int{25}
 }
 
 type EvsPush struct {
@@ -4185,14 +4236,15 @@ type EvsRepoObject struct {
 	// changed; a repo/ without one reads as held, so nothing is deleted
 	MigrationId []byte `protobuf:"bytes,11,opt,name=migration_id,json=migrationId,proto3" json:"migration_id,omitempty"` // arriving, moving and moved: the migration's identity, 16 random bytes, which a
 	// move back up turns arriving again by If-Match (QD-1559)
-	MovedTo                    EvsStoreMode `protobuf:"varint,12,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"`                       // moved: the destination's mode, which every route's 409 MOVED names
-	MigrationSourceGenesis     []byte       `protobuf:"bytes,13,opt,name=migration_source_genesis,json=migrationSourceGenesis,proto3" json:"migration_source_genesis,omitempty"`             // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
-	MigrationWitnessUpdate     []byte       `protobuf:"bytes,14,opt,name=migration_witness_update,json=migrationWitnessUpdate,proto3" json:"migration_witness_update,omitempty"`             // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
-	MovedGkmFloor              uint64       `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                                       // the last carried generation; a hidden whole arrival expects the source's floor
-	MigrationWitnessRevision   uint64       `protobuf:"varint,16,opt,name=migration_witness_revision,json=migrationWitnessRevision,proto3" json:"migration_witness_revision,omitempty"`      // changes on each whole arrival registration; zero outside whole arrival
-	MigrationGroupForms        []byte       `protobuf:"bytes,17,opt,name=migration_group_forms,json=migrationGroupForms,proto3" json:"migration_group_forms,omitempty"`                      // whole arrival only: present once frozen source form count and digest are bound
-	MigrationActivationReceipt []byte       `protobuf:"bytes,18,opt,name=migration_activation_receipt,json=migrationActivationReceipt,proto3" json:"migration_activation_receipt,omitempty"` // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests
-	MigrationSourceCut         []byte       `protobuf:"bytes,19,opt,name=migration_source_cut,json=migrationSourceCut,proto3" json:"migration_source_cut,omitempty"`                         // moving or moved in a cross-log migration: this source cut's random identity
+	MovedTo                    EvsStoreMode  `protobuf:"varint,12,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"`                       // moved: the destination's mode, which every route's 409 MOVED names
+	MigrationSourceGenesis     []byte        `protobuf:"bytes,13,opt,name=migration_source_genesis,json=migrationSourceGenesis,proto3" json:"migration_source_genesis,omitempty"`             // SHA-256 of the source's Signed Genesis, only in the two cross-log arrival states
+	MigrationWitnessUpdate     []byte        `protobuf:"bytes,14,opt,name=migration_witness_update,json=migrationWitnessUpdate,proto3" json:"migration_witness_update,omitempty"`             // ref id and witness SHA-256; a cross-log replacement also names its prior ETag
+	MovedGkmFloor              uint64        `protobuf:"varint,15,opt,name=moved_gkm_floor,json=movedGkmFloor,proto3" json:"moved_gkm_floor,omitempty"`                                       // the last carried generation; a hidden whole arrival expects the source's floor
+	MigrationWitnessRevision   uint64        `protobuf:"varint,16,opt,name=migration_witness_revision,json=migrationWitnessRevision,proto3" json:"migration_witness_revision,omitempty"`      // changes on each whole arrival registration; zero outside whole arrival
+	MigrationGroupForms        []byte        `protobuf:"bytes,17,opt,name=migration_group_forms,json=migrationGroupForms,proto3" json:"migration_group_forms,omitempty"`                      // whole arrival only: present once frozen source form count and digest are bound
+	MigrationActivationReceipt []byte        `protobuf:"bytes,18,opt,name=migration_activation_receipt,json=migrationActivationReceipt,proto3" json:"migration_activation_receipt,omitempty"` // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests
+	MigrationSourceCut         []byte        `protobuf:"bytes,19,opt,name=migration_source_cut,json=migrationSourceCut,proto3" json:"migration_source_cut,omitempty"`                         // moving or moved in a cross-log migration: this source cut's random identity
+	MovedFrees                 EvsMovedFrees `protobuf:"varint,20,opt,name=moved_frees,json=movedFrees,proto3,enum=urnetwork.sidecar.EvsMovedFrees" json:"moved_frees,omitempty"`             // moved: how far its frees have come
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
@@ -4358,6 +4410,13 @@ func (x *EvsRepoObject) GetMigrationSourceCut() []byte {
 		return x.MigrationSourceCut
 	}
 	return nil
+}
+
+func (x *EvsRepoObject) GetMovedFrees() EvsMovedFrees {
+	if x != nil {
+		return x.MovedFrees
+	}
+	return EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED
 }
 
 type EvsRepoPlacement struct {
@@ -9015,7 +9074,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x06ref_id\x18\x01 \x01(\fR\x05refId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x14\n" +
 	"\x05chain\x18\x03 \x01(\fR\x05chain\x12\x17\n" +
-	"\apush_id\x18\x04 \x01(\fR\x06pushId\"\xd0\x06\n" +
+	"\apush_id\x18\x04 \x01(\fR\x06pushId\"\x93\a\n" +
 	"\rEvsRepoObject\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.urnetwork.sidecar.RepoKindR\x04kind\x12&\n" +
@@ -9039,7 +9098,9 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x1amigration_witness_revision\x18\x10 \x01(\x04R\x18migrationWitnessRevision\x122\n" +
 	"\x15migration_group_forms\x18\x11 \x01(\fR\x13migrationGroupForms\x12@\n" +
 	"\x1cmigration_activation_receipt\x18\x12 \x01(\fR\x1amigrationActivationReceipt\x120\n" +
-	"\x14migration_source_cut\x18\x13 \x01(\fR\x12migrationSourceCut\"_\n" +
+	"\x14migration_source_cut\x18\x13 \x01(\fR\x12migrationSourceCut\x12A\n" +
+	"\vmoved_frees\x18\x14 \x01(\x0e2 .urnetwork.sidecar.EvsMovedFreesR\n" +
+	"movedFrees\"_\n" +
 	"\x10EvsRepoPlacement\x12\x1d\n" +
 	"\n" +
 	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12,\n" +
@@ -9563,7 +9624,11 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x1aEVS_STORE_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10EVS_STORE_HOSTED\x10\x01\x12\x15\n" +
 	"\x11EVS_STORE_NETWORK\x10\x02\x12\x14\n" +
-	"\x10EVS_STORE_ISLAND\x10\x03*\xee\v\n" +
+	"\x10EVS_STORE_ISLAND\x10\x03*e\n" +
+	"\rEvsMovedFrees\x12\x1f\n" +
+	"\x1bEVS_MOVED_FREES_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15EVS_MOVED_FREES_BEGUN\x10\x01\x12\x18\n" +
+	"\x14EVS_MOVED_FREES_DONE\x10\x02*\xee\v\n" +
 	"\x0eEvsRefusalCode\x12 \n" +
 	"\x1cEVS_REFUSAL_CODE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11EVS_REFUSAL_SCOPE\x10\x01\x12\x1a\n" +
@@ -9673,7 +9738,7 @@ func file_protocol_evs_proto_rawDescGZIP() []byte {
 	return file_protocol_evs_proto_rawDescData
 }
 
-var file_protocol_evs_proto_enumTypes = make([]protoimpl.EnumInfo, 25)
+var file_protocol_evs_proto_enumTypes = make([]protoimpl.EnumInfo, 26)
 var file_protocol_evs_proto_msgTypes = make([]protoimpl.MessageInfo, 87)
 var file_protocol_evs_proto_goTypes = []any{
 	(EvsPushFlag)(0),                 // 0: urnetwork.sidecar.EvsPushFlag
@@ -9693,214 +9758,216 @@ var file_protocol_evs_proto_goTypes = []any{
 	(EvsNewObjectKind)(0),            // 14: urnetwork.sidecar.EvsNewObjectKind
 	(EvsRepoState)(0),                // 15: urnetwork.sidecar.EvsRepoState
 	(EvsStoreMode)(0),                // 16: urnetwork.sidecar.EvsStoreMode
-	(EvsRefusalCode)(0),              // 17: urnetwork.sidecar.EvsRefusalCode
-	(EvsPushOutcome)(0),              // 18: urnetwork.sidecar.EvsPushOutcome
-	(EvsReadPathState)(0),            // 19: urnetwork.sidecar.EvsReadPathState
-	(EvsReadObjectKind)(0),           // 20: urnetwork.sidecar.EvsReadObjectKind
-	(EvsDropState)(0),                // 21: urnetwork.sidecar.EvsDropState
-	(EvsDropPhase)(0),                // 22: urnetwork.sidecar.EvsDropPhase
-	(EvsDropRefusal)(0),              // 23: urnetwork.sidecar.EvsDropRefusal
-	(EvsDropPreviewState)(0),         // 24: urnetwork.sidecar.EvsDropPreviewState
-	(*EvsPush)(nil),                  // 25: urnetwork.sidecar.EvsPush
-	(*EvsTokenPath)(nil),             // 26: urnetwork.sidecar.EvsTokenPath
-	(*EvsChange)(nil),                // 27: urnetwork.sidecar.EvsChange
-	(*EvsPushPart)(nil),              // 28: urnetwork.sidecar.EvsPushPart
-	(*EvsEntryVersion)(nil),          // 29: urnetwork.sidecar.EvsEntryVersion
-	(*EvsNameTable)(nil),             // 30: urnetwork.sidecar.EvsNameTable
-	(*EvsName)(nil),                  // 31: urnetwork.sidecar.EvsName
-	(*EvsLocator)(nil),               // 32: urnetwork.sidecar.EvsLocator
-	(*EvsPathMap)(nil),               // 33: urnetwork.sidecar.EvsPathMap
-	(*EvsPathMove)(nil),              // 34: urnetwork.sidecar.EvsPathMove
-	(*EvsSourcePath)(nil),            // 35: urnetwork.sidecar.EvsSourcePath
-	(*EvsImport)(nil),                // 36: urnetwork.sidecar.EvsImport
-	(*EvsReseed)(nil),                // 37: urnetwork.sidecar.EvsReseed
-	(*EvsMoved)(nil),                 // 38: urnetwork.sidecar.EvsMoved
-	(*EvsDropHistory)(nil),           // 39: urnetwork.sidecar.EvsDropHistory
-	(*EvsDropPath)(nil),              // 40: urnetwork.sidecar.EvsDropPath
-	(*EvsUploadReceipt)(nil),         // 41: urnetwork.sidecar.EvsUploadReceipt
-	(*EvsPlace)(nil),                 // 42: urnetwork.sidecar.EvsPlace
-	(*EvsPidxEntry)(nil),             // 43: urnetwork.sidecar.EvsPidxEntry
-	(*EvsPidxRecord)(nil),            // 44: urnetwork.sidecar.EvsPidxRecord
-	(*EvsPidxLogPage)(nil),           // 45: urnetwork.sidecar.EvsPidxLogPage
-	(*EvsHead)(nil),                  // 46: urnetwork.sidecar.EvsHead
-	(*EvsOverlay)(nil),               // 47: urnetwork.sidecar.EvsOverlay
-	(*EvsSealLease)(nil),             // 48: urnetwork.sidecar.EvsSealLease
-	(*EvsPathEpoch)(nil),             // 49: urnetwork.sidecar.EvsPathEpoch
-	(*EvsEpochSource)(nil),           // 50: urnetwork.sidecar.EvsEpochSource
-	(*EvsCollect)(nil),               // 51: urnetwork.sidecar.EvsCollect
-	(*EvsHeadChanged)(nil),           // 52: urnetwork.sidecar.EvsHeadChanged
-	(*EvsRepoObject)(nil),            // 53: urnetwork.sidecar.EvsRepoObject
-	(*EvsRepoPlacement)(nil),         // 54: urnetwork.sidecar.EvsRepoPlacement
-	(*EvsSlotObject)(nil),            // 55: urnetwork.sidecar.EvsSlotObject
-	(*EvsSlotKey)(nil),               // 56: urnetwork.sidecar.EvsSlotKey
-	(*EvsIndexEntry)(nil),            // 57: urnetwork.sidecar.EvsIndexEntry
-	(*EvsIndexVersion)(nil),          // 58: urnetwork.sidecar.EvsIndexVersion
-	(*EvsRemovalMarker)(nil),         // 59: urnetwork.sidecar.EvsRemovalMarker
-	(*EvsDropMark)(nil),              // 60: urnetwork.sidecar.EvsDropMark
-	(*EvsLogPage)(nil),               // 61: urnetwork.sidecar.EvsLogPage
-	(*EvsSealedFields)(nil),          // 62: urnetwork.sidecar.EvsSealedFields
-	(*EvsSealedMetadata)(nil),        // 63: urnetwork.sidecar.EvsSealedMetadata
-	(*EvsGitUpdate)(nil),             // 64: urnetwork.sidecar.EvsGitUpdate
-	(*EvsSealedBlob)(nil),            // 65: urnetwork.sidecar.EvsSealedBlob
-	(*EvsHistoryLocator)(nil),        // 66: urnetwork.sidecar.EvsHistoryLocator
-	(*EvsProvenance)(nil),            // 67: urnetwork.sidecar.EvsProvenance
-	(*EvsSealedCommit)(nil),          // 68: urnetwork.sidecar.EvsSealedCommit
-	(*EvsSealedTree)(nil),            // 69: urnetwork.sidecar.EvsSealedTree
-	(*EvsSealedChange)(nil),          // 70: urnetwork.sidecar.EvsSealedChange
-	(*EvsPushRequest)(nil),           // 71: urnetwork.sidecar.EvsPushRequest
-	(*EvsPartRequest)(nil),           // 72: urnetwork.sidecar.EvsPartRequest
-	(*EvsReseedRequest)(nil),         // 73: urnetwork.sidecar.EvsReseedRequest
-	(*EvsMigrateRequest)(nil),        // 74: urnetwork.sidecar.EvsMigrateRequest
-	(*EvsObjectsReply)(nil),          // 75: urnetwork.sidecar.EvsObjectsReply
-	(*EvsListedObject)(nil),          // 76: urnetwork.sidecar.EvsListedObject
-	(*EvsMoveRequest)(nil),           // 77: urnetwork.sidecar.EvsMoveRequest
-	(*EvsStoreObjectsReply)(nil),     // 78: urnetwork.sidecar.EvsStoreObjectsReply
-	(*EvsLeaseRequest)(nil),          // 79: urnetwork.sidecar.EvsLeaseRequest
-	(*EvsPathMapRequest)(nil),        // 80: urnetwork.sidecar.EvsPathMapRequest
-	(*EvsPathEpochBlockRequest)(nil), // 81: urnetwork.sidecar.EvsPathEpochBlockRequest
-	(*EvsSubscriptionRequest)(nil),   // 82: urnetwork.sidecar.EvsSubscriptionRequest
-	(*EvsSubscription)(nil),          // 83: urnetwork.sidecar.EvsSubscription
-	(*EvsSubscriptionsReply)(nil),    // 84: urnetwork.sidecar.EvsSubscriptionsReply
-	(*EvsPushReply)(nil),             // 85: urnetwork.sidecar.EvsPushReply
-	(*EvsRefusalReply)(nil),          // 86: urnetwork.sidecar.EvsRefusalReply
-	(*EvsQuotaRefusal)(nil),          // 87: urnetwork.sidecar.EvsQuotaRefusal
-	(*EvsDepositHead)(nil),           // 88: urnetwork.sidecar.EvsDepositHead
-	(*EvsReadRequest)(nil),           // 89: urnetwork.sidecar.EvsReadRequest
-	(*EvsReadPath)(nil),              // 90: urnetwork.sidecar.EvsReadPath
-	(*EvsReadRange)(nil),             // 91: urnetwork.sidecar.EvsReadRange
-	(*EvsReadMap)(nil),               // 92: urnetwork.sidecar.EvsReadMap
-	(*EvsReadPush)(nil),              // 93: urnetwork.sidecar.EvsReadPush
-	(*EvsReadRef)(nil),               // 94: urnetwork.sidecar.EvsReadRef
-	(*EvsReadFrame)(nil),             // 95: urnetwork.sidecar.EvsReadFrame
-	(*EvsHeadSummary)(nil),           // 96: urnetwork.sidecar.EvsHeadSummary
-	(*EvsReadStatement)(nil),         // 97: urnetwork.sidecar.EvsReadStatement
-	(*EvsReadPathReply)(nil),         // 98: urnetwork.sidecar.EvsReadPathReply
-	(*EvsDeltaProof)(nil),            // 99: urnetwork.sidecar.EvsDeltaProof
-	(*EvsMerkleProof)(nil),           // 100: urnetwork.sidecar.EvsMerkleProof
-	(*EvsAbsenceProof)(nil),          // 101: urnetwork.sidecar.EvsAbsenceProof
-	(*EvsReadObject)(nil),            // 102: urnetwork.sidecar.EvsReadObject
-	(*EvsRefsReply)(nil),             // 103: urnetwork.sidecar.EvsRefsReply
-	(*EvsLogReply)(nil),              // 104: urnetwork.sidecar.EvsLogReply
-	(*EvsPurgeList)(nil),             // 105: urnetwork.sidecar.EvsPurgeList
-	(*EvsPurgeCandidate)(nil),        // 106: urnetwork.sidecar.EvsPurgeCandidate
-	(*EvsDropStatus)(nil),            // 107: urnetwork.sidecar.EvsDropStatus
-	(*EvsDropsReply)(nil),            // 108: urnetwork.sidecar.EvsDropsReply
-	(*EvsDropPreviewRequest)(nil),    // 109: urnetwork.sidecar.EvsDropPreviewRequest
-	(*EvsDropPreviewReply)(nil),      // 110: urnetwork.sidecar.EvsDropPreviewReply
-	(*EvsDropPreviewPath)(nil),       // 111: urnetwork.sidecar.EvsDropPreviewPath
-	(*bridge.AuthPin)(nil),           // 112: urnetwork.sidecar.AuthPin
-	(RepoKind)(0),                    // 113: urnetwork.sidecar.RepoKind
-	(*GroupHead)(nil),                // 114: urnetwork.sidecar.GroupHead
+	(EvsMovedFrees)(0),               // 17: urnetwork.sidecar.EvsMovedFrees
+	(EvsRefusalCode)(0),              // 18: urnetwork.sidecar.EvsRefusalCode
+	(EvsPushOutcome)(0),              // 19: urnetwork.sidecar.EvsPushOutcome
+	(EvsReadPathState)(0),            // 20: urnetwork.sidecar.EvsReadPathState
+	(EvsReadObjectKind)(0),           // 21: urnetwork.sidecar.EvsReadObjectKind
+	(EvsDropState)(0),                // 22: urnetwork.sidecar.EvsDropState
+	(EvsDropPhase)(0),                // 23: urnetwork.sidecar.EvsDropPhase
+	(EvsDropRefusal)(0),              // 24: urnetwork.sidecar.EvsDropRefusal
+	(EvsDropPreviewState)(0),         // 25: urnetwork.sidecar.EvsDropPreviewState
+	(*EvsPush)(nil),                  // 26: urnetwork.sidecar.EvsPush
+	(*EvsTokenPath)(nil),             // 27: urnetwork.sidecar.EvsTokenPath
+	(*EvsChange)(nil),                // 28: urnetwork.sidecar.EvsChange
+	(*EvsPushPart)(nil),              // 29: urnetwork.sidecar.EvsPushPart
+	(*EvsEntryVersion)(nil),          // 30: urnetwork.sidecar.EvsEntryVersion
+	(*EvsNameTable)(nil),             // 31: urnetwork.sidecar.EvsNameTable
+	(*EvsName)(nil),                  // 32: urnetwork.sidecar.EvsName
+	(*EvsLocator)(nil),               // 33: urnetwork.sidecar.EvsLocator
+	(*EvsPathMap)(nil),               // 34: urnetwork.sidecar.EvsPathMap
+	(*EvsPathMove)(nil),              // 35: urnetwork.sidecar.EvsPathMove
+	(*EvsSourcePath)(nil),            // 36: urnetwork.sidecar.EvsSourcePath
+	(*EvsImport)(nil),                // 37: urnetwork.sidecar.EvsImport
+	(*EvsReseed)(nil),                // 38: urnetwork.sidecar.EvsReseed
+	(*EvsMoved)(nil),                 // 39: urnetwork.sidecar.EvsMoved
+	(*EvsDropHistory)(nil),           // 40: urnetwork.sidecar.EvsDropHistory
+	(*EvsDropPath)(nil),              // 41: urnetwork.sidecar.EvsDropPath
+	(*EvsUploadReceipt)(nil),         // 42: urnetwork.sidecar.EvsUploadReceipt
+	(*EvsPlace)(nil),                 // 43: urnetwork.sidecar.EvsPlace
+	(*EvsPidxEntry)(nil),             // 44: urnetwork.sidecar.EvsPidxEntry
+	(*EvsPidxRecord)(nil),            // 45: urnetwork.sidecar.EvsPidxRecord
+	(*EvsPidxLogPage)(nil),           // 46: urnetwork.sidecar.EvsPidxLogPage
+	(*EvsHead)(nil),                  // 47: urnetwork.sidecar.EvsHead
+	(*EvsOverlay)(nil),               // 48: urnetwork.sidecar.EvsOverlay
+	(*EvsSealLease)(nil),             // 49: urnetwork.sidecar.EvsSealLease
+	(*EvsPathEpoch)(nil),             // 50: urnetwork.sidecar.EvsPathEpoch
+	(*EvsEpochSource)(nil),           // 51: urnetwork.sidecar.EvsEpochSource
+	(*EvsCollect)(nil),               // 52: urnetwork.sidecar.EvsCollect
+	(*EvsHeadChanged)(nil),           // 53: urnetwork.sidecar.EvsHeadChanged
+	(*EvsRepoObject)(nil),            // 54: urnetwork.sidecar.EvsRepoObject
+	(*EvsRepoPlacement)(nil),         // 55: urnetwork.sidecar.EvsRepoPlacement
+	(*EvsSlotObject)(nil),            // 56: urnetwork.sidecar.EvsSlotObject
+	(*EvsSlotKey)(nil),               // 57: urnetwork.sidecar.EvsSlotKey
+	(*EvsIndexEntry)(nil),            // 58: urnetwork.sidecar.EvsIndexEntry
+	(*EvsIndexVersion)(nil),          // 59: urnetwork.sidecar.EvsIndexVersion
+	(*EvsRemovalMarker)(nil),         // 60: urnetwork.sidecar.EvsRemovalMarker
+	(*EvsDropMark)(nil),              // 61: urnetwork.sidecar.EvsDropMark
+	(*EvsLogPage)(nil),               // 62: urnetwork.sidecar.EvsLogPage
+	(*EvsSealedFields)(nil),          // 63: urnetwork.sidecar.EvsSealedFields
+	(*EvsSealedMetadata)(nil),        // 64: urnetwork.sidecar.EvsSealedMetadata
+	(*EvsGitUpdate)(nil),             // 65: urnetwork.sidecar.EvsGitUpdate
+	(*EvsSealedBlob)(nil),            // 66: urnetwork.sidecar.EvsSealedBlob
+	(*EvsHistoryLocator)(nil),        // 67: urnetwork.sidecar.EvsHistoryLocator
+	(*EvsProvenance)(nil),            // 68: urnetwork.sidecar.EvsProvenance
+	(*EvsSealedCommit)(nil),          // 69: urnetwork.sidecar.EvsSealedCommit
+	(*EvsSealedTree)(nil),            // 70: urnetwork.sidecar.EvsSealedTree
+	(*EvsSealedChange)(nil),          // 71: urnetwork.sidecar.EvsSealedChange
+	(*EvsPushRequest)(nil),           // 72: urnetwork.sidecar.EvsPushRequest
+	(*EvsPartRequest)(nil),           // 73: urnetwork.sidecar.EvsPartRequest
+	(*EvsReseedRequest)(nil),         // 74: urnetwork.sidecar.EvsReseedRequest
+	(*EvsMigrateRequest)(nil),        // 75: urnetwork.sidecar.EvsMigrateRequest
+	(*EvsObjectsReply)(nil),          // 76: urnetwork.sidecar.EvsObjectsReply
+	(*EvsListedObject)(nil),          // 77: urnetwork.sidecar.EvsListedObject
+	(*EvsMoveRequest)(nil),           // 78: urnetwork.sidecar.EvsMoveRequest
+	(*EvsStoreObjectsReply)(nil),     // 79: urnetwork.sidecar.EvsStoreObjectsReply
+	(*EvsLeaseRequest)(nil),          // 80: urnetwork.sidecar.EvsLeaseRequest
+	(*EvsPathMapRequest)(nil),        // 81: urnetwork.sidecar.EvsPathMapRequest
+	(*EvsPathEpochBlockRequest)(nil), // 82: urnetwork.sidecar.EvsPathEpochBlockRequest
+	(*EvsSubscriptionRequest)(nil),   // 83: urnetwork.sidecar.EvsSubscriptionRequest
+	(*EvsSubscription)(nil),          // 84: urnetwork.sidecar.EvsSubscription
+	(*EvsSubscriptionsReply)(nil),    // 85: urnetwork.sidecar.EvsSubscriptionsReply
+	(*EvsPushReply)(nil),             // 86: urnetwork.sidecar.EvsPushReply
+	(*EvsRefusalReply)(nil),          // 87: urnetwork.sidecar.EvsRefusalReply
+	(*EvsQuotaRefusal)(nil),          // 88: urnetwork.sidecar.EvsQuotaRefusal
+	(*EvsDepositHead)(nil),           // 89: urnetwork.sidecar.EvsDepositHead
+	(*EvsReadRequest)(nil),           // 90: urnetwork.sidecar.EvsReadRequest
+	(*EvsReadPath)(nil),              // 91: urnetwork.sidecar.EvsReadPath
+	(*EvsReadRange)(nil),             // 92: urnetwork.sidecar.EvsReadRange
+	(*EvsReadMap)(nil),               // 93: urnetwork.sidecar.EvsReadMap
+	(*EvsReadPush)(nil),              // 94: urnetwork.sidecar.EvsReadPush
+	(*EvsReadRef)(nil),               // 95: urnetwork.sidecar.EvsReadRef
+	(*EvsReadFrame)(nil),             // 96: urnetwork.sidecar.EvsReadFrame
+	(*EvsHeadSummary)(nil),           // 97: urnetwork.sidecar.EvsHeadSummary
+	(*EvsReadStatement)(nil),         // 98: urnetwork.sidecar.EvsReadStatement
+	(*EvsReadPathReply)(nil),         // 99: urnetwork.sidecar.EvsReadPathReply
+	(*EvsDeltaProof)(nil),            // 100: urnetwork.sidecar.EvsDeltaProof
+	(*EvsMerkleProof)(nil),           // 101: urnetwork.sidecar.EvsMerkleProof
+	(*EvsAbsenceProof)(nil),          // 102: urnetwork.sidecar.EvsAbsenceProof
+	(*EvsReadObject)(nil),            // 103: urnetwork.sidecar.EvsReadObject
+	(*EvsRefsReply)(nil),             // 104: urnetwork.sidecar.EvsRefsReply
+	(*EvsLogReply)(nil),              // 105: urnetwork.sidecar.EvsLogReply
+	(*EvsPurgeList)(nil),             // 106: urnetwork.sidecar.EvsPurgeList
+	(*EvsPurgeCandidate)(nil),        // 107: urnetwork.sidecar.EvsPurgeCandidate
+	(*EvsDropStatus)(nil),            // 108: urnetwork.sidecar.EvsDropStatus
+	(*EvsDropsReply)(nil),            // 109: urnetwork.sidecar.EvsDropsReply
+	(*EvsDropPreviewRequest)(nil),    // 110: urnetwork.sidecar.EvsDropPreviewRequest
+	(*EvsDropPreviewReply)(nil),      // 111: urnetwork.sidecar.EvsDropPreviewReply
+	(*EvsDropPreviewPath)(nil),       // 112: urnetwork.sidecar.EvsDropPreviewPath
+	(*bridge.AuthPin)(nil),           // 113: urnetwork.sidecar.AuthPin
+	(RepoKind)(0),                    // 114: urnetwork.sidecar.RepoKind
+	(*GroupHead)(nil),                // 115: urnetwork.sidecar.GroupHead
 }
 var file_protocol_evs_proto_depIdxs = []int32{
-	27,  // 0: urnetwork.sidecar.EvsPush.changes:type_name -> urnetwork.sidecar.EvsChange
-	112, // 1: urnetwork.sidecar.EvsPush.auth:type_name -> urnetwork.sidecar.AuthPin
-	26,  // 2: urnetwork.sidecar.EvsPush.changed_prefixes:type_name -> urnetwork.sidecar.EvsTokenPath
-	27,  // 3: urnetwork.sidecar.EvsPushPart.changes:type_name -> urnetwork.sidecar.EvsChange
-	32,  // 4: urnetwork.sidecar.EvsEntryVersion.chain:type_name -> urnetwork.sidecar.EvsLocator
-	30,  // 5: urnetwork.sidecar.EvsEntryVersion.names:type_name -> urnetwork.sidecar.EvsNameTable
-	31,  // 6: urnetwork.sidecar.EvsNameTable.names:type_name -> urnetwork.sidecar.EvsName
-	34,  // 7: urnetwork.sidecar.EvsPathMap.moves:type_name -> urnetwork.sidecar.EvsPathMove
-	35,  // 8: urnetwork.sidecar.EvsPathMove.sources:type_name -> urnetwork.sidecar.EvsSourcePath
-	112, // 9: urnetwork.sidecar.EvsMoved.auth:type_name -> urnetwork.sidecar.AuthPin
-	40,  // 10: urnetwork.sidecar.EvsDropHistory.paths:type_name -> urnetwork.sidecar.EvsDropPath
-	35,  // 11: urnetwork.sidecar.EvsDropPath.lineage:type_name -> urnetwork.sidecar.EvsSourcePath
+	28,  // 0: urnetwork.sidecar.EvsPush.changes:type_name -> urnetwork.sidecar.EvsChange
+	113, // 1: urnetwork.sidecar.EvsPush.auth:type_name -> urnetwork.sidecar.AuthPin
+	27,  // 2: urnetwork.sidecar.EvsPush.changed_prefixes:type_name -> urnetwork.sidecar.EvsTokenPath
+	28,  // 3: urnetwork.sidecar.EvsPushPart.changes:type_name -> urnetwork.sidecar.EvsChange
+	33,  // 4: urnetwork.sidecar.EvsEntryVersion.chain:type_name -> urnetwork.sidecar.EvsLocator
+	31,  // 5: urnetwork.sidecar.EvsEntryVersion.names:type_name -> urnetwork.sidecar.EvsNameTable
+	32,  // 6: urnetwork.sidecar.EvsNameTable.names:type_name -> urnetwork.sidecar.EvsName
+	35,  // 7: urnetwork.sidecar.EvsPathMap.moves:type_name -> urnetwork.sidecar.EvsPathMove
+	36,  // 8: urnetwork.sidecar.EvsPathMove.sources:type_name -> urnetwork.sidecar.EvsSourcePath
+	113, // 9: urnetwork.sidecar.EvsMoved.auth:type_name -> urnetwork.sidecar.AuthPin
+	41,  // 10: urnetwork.sidecar.EvsDropHistory.paths:type_name -> urnetwork.sidecar.EvsDropPath
+	36,  // 11: urnetwork.sidecar.EvsDropPath.lineage:type_name -> urnetwork.sidecar.EvsSourcePath
 	11,  // 12: urnetwork.sidecar.EvsPidxEntry.container_kind:type_name -> urnetwork.sidecar.EvsContainerKind
-	44,  // 13: urnetwork.sidecar.EvsPidxEntry.records:type_name -> urnetwork.sidecar.EvsPidxRecord
-	45,  // 14: urnetwork.sidecar.EvsPidxEntry.log_pages:type_name -> urnetwork.sidecar.EvsPidxLogPage
+	45,  // 13: urnetwork.sidecar.EvsPidxEntry.records:type_name -> urnetwork.sidecar.EvsPidxRecord
+	46,  // 14: urnetwork.sidecar.EvsPidxEntry.log_pages:type_name -> urnetwork.sidecar.EvsPidxLogPage
 	12,  // 15: urnetwork.sidecar.EvsPidxRecord.type:type_name -> urnetwork.sidecar.EvsBatchRecordType
-	42,  // 16: urnetwork.sidecar.EvsPidxRecord.place:type_name -> urnetwork.sidecar.EvsPlace
-	47,  // 17: urnetwork.sidecar.EvsHead.base:type_name -> urnetwork.sidecar.EvsOverlay
-	112, // 18: urnetwork.sidecar.EvsHead.auth:type_name -> urnetwork.sidecar.AuthPin
-	49,  // 19: urnetwork.sidecar.EvsHead.path_epoch:type_name -> urnetwork.sidecar.EvsPathEpoch
-	48,  // 20: urnetwork.sidecar.EvsHead.lease:type_name -> urnetwork.sidecar.EvsSealLease
-	51,  // 21: urnetwork.sidecar.EvsHead.collect:type_name -> urnetwork.sidecar.EvsCollect
-	50,  // 22: urnetwork.sidecar.EvsPathEpoch.sources:type_name -> urnetwork.sidecar.EvsEpochSource
-	113, // 23: urnetwork.sidecar.EvsRepoObject.kind:type_name -> urnetwork.sidecar.RepoKind
+	43,  // 16: urnetwork.sidecar.EvsPidxRecord.place:type_name -> urnetwork.sidecar.EvsPlace
+	48,  // 17: urnetwork.sidecar.EvsHead.base:type_name -> urnetwork.sidecar.EvsOverlay
+	113, // 18: urnetwork.sidecar.EvsHead.auth:type_name -> urnetwork.sidecar.AuthPin
+	50,  // 19: urnetwork.sidecar.EvsHead.path_epoch:type_name -> urnetwork.sidecar.EvsPathEpoch
+	49,  // 20: urnetwork.sidecar.EvsHead.lease:type_name -> urnetwork.sidecar.EvsSealLease
+	52,  // 21: urnetwork.sidecar.EvsHead.collect:type_name -> urnetwork.sidecar.EvsCollect
+	51,  // 22: urnetwork.sidecar.EvsPathEpoch.sources:type_name -> urnetwork.sidecar.EvsEpochSource
+	114, // 23: urnetwork.sidecar.EvsRepoObject.kind:type_name -> urnetwork.sidecar.RepoKind
 	15,  // 24: urnetwork.sidecar.EvsRepoObject.state:type_name -> urnetwork.sidecar.EvsRepoState
 	16,  // 25: urnetwork.sidecar.EvsRepoObject.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
-	56,  // 26: urnetwork.sidecar.EvsSlotObject.keys:type_name -> urnetwork.sidecar.EvsSlotKey
-	58,  // 27: urnetwork.sidecar.EvsIndexEntry.versions:type_name -> urnetwork.sidecar.EvsIndexVersion
-	30,  // 28: urnetwork.sidecar.EvsIndexEntry.names:type_name -> urnetwork.sidecar.EvsNameTable
-	59,  // 29: urnetwork.sidecar.EvsIndexEntry.marker:type_name -> urnetwork.sidecar.EvsRemovalMarker
-	60,  // 30: urnetwork.sidecar.EvsIndexEntry.drop_mark:type_name -> urnetwork.sidecar.EvsDropMark
-	10,  // 31: urnetwork.sidecar.EvsSealedFields.oid_kind:type_name -> urnetwork.sidecar.EvsOidKind
-	114, // 32: urnetwork.sidecar.EvsSealedMetadata.group:type_name -> urnetwork.sidecar.GroupHead
-	67,  // 33: urnetwork.sidecar.EvsSealedMetadata.provenance:type_name -> urnetwork.sidecar.EvsProvenance
-	68,  // 34: urnetwork.sidecar.EvsSealedMetadata.commits:type_name -> urnetwork.sidecar.EvsSealedCommit
-	64,  // 35: urnetwork.sidecar.EvsSealedMetadata.git:type_name -> urnetwork.sidecar.EvsGitUpdate
-	47,  // 36: urnetwork.sidecar.EvsSealedMetadata.base:type_name -> urnetwork.sidecar.EvsOverlay
-	6,   // 37: urnetwork.sidecar.EvsGitUpdate.shape:type_name -> urnetwork.sidecar.EvsGitShape
-	47,  // 38: urnetwork.sidecar.EvsGitUpdate.sources:type_name -> urnetwork.sidecar.EvsOverlay
-	65,  // 39: urnetwork.sidecar.EvsGitUpdate.blobs:type_name -> urnetwork.sidecar.EvsSealedBlob
-	66,  // 40: urnetwork.sidecar.EvsSealedBlob.records:type_name -> urnetwork.sidecar.EvsHistoryLocator
-	70,  // 41: urnetwork.sidecar.EvsSealedCommit.changes:type_name -> urnetwork.sidecar.EvsSealedChange
-	69,  // 42: urnetwork.sidecar.EvsSealedCommit.trees:type_name -> urnetwork.sidecar.EvsSealedTree
-	41,  // 43: urnetwork.sidecar.EvsPushRequest.receipts:type_name -> urnetwork.sidecar.EvsUploadReceipt
-	42,  // 44: urnetwork.sidecar.EvsPushRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
-	41,  // 45: urnetwork.sidecar.EvsPartRequest.receipts:type_name -> urnetwork.sidecar.EvsUploadReceipt
-	42,  // 46: urnetwork.sidecar.EvsReseedRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
-	42,  // 47: urnetwork.sidecar.EvsMigrateRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
-	76,  // 48: urnetwork.sidecar.EvsObjectsReply.objects:type_name -> urnetwork.sidecar.EvsListedObject
-	15,  // 49: urnetwork.sidecar.EvsMoveRequest.to:type_name -> urnetwork.sidecar.EvsRepoState
-	16,  // 50: urnetwork.sidecar.EvsMoveRequest.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
-	76,  // 51: urnetwork.sidecar.EvsStoreObjectsReply.objects:type_name -> urnetwork.sidecar.EvsListedObject
-	26,  // 52: urnetwork.sidecar.EvsSubscriptionRequest.prefixes:type_name -> urnetwork.sidecar.EvsTokenPath
-	26,  // 53: urnetwork.sidecar.EvsSubscription.prefix:type_name -> urnetwork.sidecar.EvsTokenPath
-	83,  // 54: urnetwork.sidecar.EvsSubscriptionsReply.subscriptions:type_name -> urnetwork.sidecar.EvsSubscription
-	42,  // 55: urnetwork.sidecar.EvsPushReply.place:type_name -> urnetwork.sidecar.EvsPlace
-	88,  // 56: urnetwork.sidecar.EvsPushReply.deposit_head:type_name -> urnetwork.sidecar.EvsDepositHead
-	17,  // 57: urnetwork.sidecar.EvsRefusalReply.code:type_name -> urnetwork.sidecar.EvsRefusalCode
-	26,  // 58: urnetwork.sidecar.EvsRefusalReply.paths:type_name -> urnetwork.sidecar.EvsTokenPath
-	18,  // 59: urnetwork.sidecar.EvsRefusalReply.outcome:type_name -> urnetwork.sidecar.EvsPushOutcome
-	87,  // 60: urnetwork.sidecar.EvsRefusalReply.quota:type_name -> urnetwork.sidecar.EvsQuotaRefusal
-	88,  // 61: urnetwork.sidecar.EvsRefusalReply.deposit_head:type_name -> urnetwork.sidecar.EvsDepositHead
-	16,  // 62: urnetwork.sidecar.EvsRefusalReply.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
-	90,  // 63: urnetwork.sidecar.EvsReadRequest.paths:type_name -> urnetwork.sidecar.EvsReadPath
-	91,  // 64: urnetwork.sidecar.EvsReadRequest.ranges:type_name -> urnetwork.sidecar.EvsReadRange
-	92,  // 65: urnetwork.sidecar.EvsReadRequest.maps:type_name -> urnetwork.sidecar.EvsReadMap
-	93,  // 66: urnetwork.sidecar.EvsReadRequest.pushes:type_name -> urnetwork.sidecar.EvsReadPush
-	94,  // 67: urnetwork.sidecar.EvsReadRequest.refs:type_name -> urnetwork.sidecar.EvsReadRef
-	35,  // 68: urnetwork.sidecar.EvsReadPath.token_paths:type_name -> urnetwork.sidecar.EvsSourcePath
-	96,  // 69: urnetwork.sidecar.EvsReadFrame.head:type_name -> urnetwork.sidecar.EvsHeadSummary
-	97,  // 70: urnetwork.sidecar.EvsReadFrame.statement:type_name -> urnetwork.sidecar.EvsReadStatement
-	98,  // 71: urnetwork.sidecar.EvsReadFrame.path:type_name -> urnetwork.sidecar.EvsReadPathReply
-	102, // 72: urnetwork.sidecar.EvsReadFrame.object:type_name -> urnetwork.sidecar.EvsReadObject
-	86,  // 73: urnetwork.sidecar.EvsReadFrame.error:type_name -> urnetwork.sidecar.EvsRefusalReply
-	4,   // 74: urnetwork.sidecar.EvsHeadSummary.ref_kind:type_name -> urnetwork.sidecar.EvsRefKind
-	5,   // 75: urnetwork.sidecar.EvsHeadSummary.ref_mode:type_name -> urnetwork.sidecar.EvsRefMode
-	47,  // 76: urnetwork.sidecar.EvsHeadSummary.base:type_name -> urnetwork.sidecar.EvsOverlay
-	112, // 77: urnetwork.sidecar.EvsHeadSummary.auth:type_name -> urnetwork.sidecar.AuthPin
-	49,  // 78: urnetwork.sidecar.EvsHeadSummary.path_epoch:type_name -> urnetwork.sidecar.EvsPathEpoch
-	58,  // 79: urnetwork.sidecar.EvsReadPathReply.version:type_name -> urnetwork.sidecar.EvsIndexVersion
-	100, // 80: urnetwork.sidecar.EvsReadPathReply.proof:type_name -> urnetwork.sidecar.EvsMerkleProof
-	101, // 81: urnetwork.sidecar.EvsReadPathReply.absences:type_name -> urnetwork.sidecar.EvsAbsenceProof
-	59,  // 82: urnetwork.sidecar.EvsReadPathReply.removal:type_name -> urnetwork.sidecar.EvsRemovalMarker
-	47,  // 83: urnetwork.sidecar.EvsReadPathReply.base:type_name -> urnetwork.sidecar.EvsOverlay
-	30,  // 84: urnetwork.sidecar.EvsReadPathReply.names:type_name -> urnetwork.sidecar.EvsNameTable
-	58,  // 85: urnetwork.sidecar.EvsReadPathReply.deltas:type_name -> urnetwork.sidecar.EvsIndexVersion
-	19,  // 86: urnetwork.sidecar.EvsReadPathReply.state:type_name -> urnetwork.sidecar.EvsReadPathState
-	99,  // 87: urnetwork.sidecar.EvsReadPathReply.delta_proofs:type_name -> urnetwork.sidecar.EvsDeltaProof
-	100, // 88: urnetwork.sidecar.EvsDeltaProof.proof:type_name -> urnetwork.sidecar.EvsMerkleProof
-	100, // 89: urnetwork.sidecar.EvsAbsenceProof.below:type_name -> urnetwork.sidecar.EvsMerkleProof
-	100, // 90: urnetwork.sidecar.EvsAbsenceProof.above:type_name -> urnetwork.sidecar.EvsMerkleProof
-	100, // 91: urnetwork.sidecar.EvsAbsenceProof.present:type_name -> urnetwork.sidecar.EvsMerkleProof
-	20,  // 92: urnetwork.sidecar.EvsReadObject.kind:type_name -> urnetwork.sidecar.EvsReadObjectKind
-	96,  // 93: urnetwork.sidecar.EvsRefsReply.refs:type_name -> urnetwork.sidecar.EvsHeadSummary
-	97,  // 94: urnetwork.sidecar.EvsLogReply.statements:type_name -> urnetwork.sidecar.EvsReadStatement
-	106, // 95: urnetwork.sidecar.EvsPurgeList.candidates:type_name -> urnetwork.sidecar.EvsPurgeCandidate
-	21,  // 96: urnetwork.sidecar.EvsDropStatus.state:type_name -> urnetwork.sidecar.EvsDropState
-	22,  // 97: urnetwork.sidecar.EvsDropStatus.phase:type_name -> urnetwork.sidecar.EvsDropPhase
-	23,  // 98: urnetwork.sidecar.EvsDropStatus.reason:type_name -> urnetwork.sidecar.EvsDropRefusal
-	107, // 99: urnetwork.sidecar.EvsDropsReply.drops:type_name -> urnetwork.sidecar.EvsDropStatus
-	40,  // 100: urnetwork.sidecar.EvsDropPreviewRequest.paths:type_name -> urnetwork.sidecar.EvsDropPath
-	24,  // 101: urnetwork.sidecar.EvsDropPreviewReply.state:type_name -> urnetwork.sidecar.EvsDropPreviewState
-	111, // 102: urnetwork.sidecar.EvsDropPreviewReply.paths:type_name -> urnetwork.sidecar.EvsDropPreviewPath
-	103, // [103:103] is the sub-list for method output_type
-	103, // [103:103] is the sub-list for method input_type
-	103, // [103:103] is the sub-list for extension type_name
-	103, // [103:103] is the sub-list for extension extendee
-	0,   // [0:103] is the sub-list for field type_name
+	17,  // 26: urnetwork.sidecar.EvsRepoObject.moved_frees:type_name -> urnetwork.sidecar.EvsMovedFrees
+	57,  // 27: urnetwork.sidecar.EvsSlotObject.keys:type_name -> urnetwork.sidecar.EvsSlotKey
+	59,  // 28: urnetwork.sidecar.EvsIndexEntry.versions:type_name -> urnetwork.sidecar.EvsIndexVersion
+	31,  // 29: urnetwork.sidecar.EvsIndexEntry.names:type_name -> urnetwork.sidecar.EvsNameTable
+	60,  // 30: urnetwork.sidecar.EvsIndexEntry.marker:type_name -> urnetwork.sidecar.EvsRemovalMarker
+	61,  // 31: urnetwork.sidecar.EvsIndexEntry.drop_mark:type_name -> urnetwork.sidecar.EvsDropMark
+	10,  // 32: urnetwork.sidecar.EvsSealedFields.oid_kind:type_name -> urnetwork.sidecar.EvsOidKind
+	115, // 33: urnetwork.sidecar.EvsSealedMetadata.group:type_name -> urnetwork.sidecar.GroupHead
+	68,  // 34: urnetwork.sidecar.EvsSealedMetadata.provenance:type_name -> urnetwork.sidecar.EvsProvenance
+	69,  // 35: urnetwork.sidecar.EvsSealedMetadata.commits:type_name -> urnetwork.sidecar.EvsSealedCommit
+	65,  // 36: urnetwork.sidecar.EvsSealedMetadata.git:type_name -> urnetwork.sidecar.EvsGitUpdate
+	48,  // 37: urnetwork.sidecar.EvsSealedMetadata.base:type_name -> urnetwork.sidecar.EvsOverlay
+	6,   // 38: urnetwork.sidecar.EvsGitUpdate.shape:type_name -> urnetwork.sidecar.EvsGitShape
+	48,  // 39: urnetwork.sidecar.EvsGitUpdate.sources:type_name -> urnetwork.sidecar.EvsOverlay
+	66,  // 40: urnetwork.sidecar.EvsGitUpdate.blobs:type_name -> urnetwork.sidecar.EvsSealedBlob
+	67,  // 41: urnetwork.sidecar.EvsSealedBlob.records:type_name -> urnetwork.sidecar.EvsHistoryLocator
+	71,  // 42: urnetwork.sidecar.EvsSealedCommit.changes:type_name -> urnetwork.sidecar.EvsSealedChange
+	70,  // 43: urnetwork.sidecar.EvsSealedCommit.trees:type_name -> urnetwork.sidecar.EvsSealedTree
+	42,  // 44: urnetwork.sidecar.EvsPushRequest.receipts:type_name -> urnetwork.sidecar.EvsUploadReceipt
+	43,  // 45: urnetwork.sidecar.EvsPushRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
+	42,  // 46: urnetwork.sidecar.EvsPartRequest.receipts:type_name -> urnetwork.sidecar.EvsUploadReceipt
+	43,  // 47: urnetwork.sidecar.EvsReseedRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
+	43,  // 48: urnetwork.sidecar.EvsMigrateRequest.part_places:type_name -> urnetwork.sidecar.EvsPlace
+	77,  // 49: urnetwork.sidecar.EvsObjectsReply.objects:type_name -> urnetwork.sidecar.EvsListedObject
+	15,  // 50: urnetwork.sidecar.EvsMoveRequest.to:type_name -> urnetwork.sidecar.EvsRepoState
+	16,  // 51: urnetwork.sidecar.EvsMoveRequest.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
+	77,  // 52: urnetwork.sidecar.EvsStoreObjectsReply.objects:type_name -> urnetwork.sidecar.EvsListedObject
+	27,  // 53: urnetwork.sidecar.EvsSubscriptionRequest.prefixes:type_name -> urnetwork.sidecar.EvsTokenPath
+	27,  // 54: urnetwork.sidecar.EvsSubscription.prefix:type_name -> urnetwork.sidecar.EvsTokenPath
+	84,  // 55: urnetwork.sidecar.EvsSubscriptionsReply.subscriptions:type_name -> urnetwork.sidecar.EvsSubscription
+	43,  // 56: urnetwork.sidecar.EvsPushReply.place:type_name -> urnetwork.sidecar.EvsPlace
+	89,  // 57: urnetwork.sidecar.EvsPushReply.deposit_head:type_name -> urnetwork.sidecar.EvsDepositHead
+	18,  // 58: urnetwork.sidecar.EvsRefusalReply.code:type_name -> urnetwork.sidecar.EvsRefusalCode
+	27,  // 59: urnetwork.sidecar.EvsRefusalReply.paths:type_name -> urnetwork.sidecar.EvsTokenPath
+	19,  // 60: urnetwork.sidecar.EvsRefusalReply.outcome:type_name -> urnetwork.sidecar.EvsPushOutcome
+	88,  // 61: urnetwork.sidecar.EvsRefusalReply.quota:type_name -> urnetwork.sidecar.EvsQuotaRefusal
+	89,  // 62: urnetwork.sidecar.EvsRefusalReply.deposit_head:type_name -> urnetwork.sidecar.EvsDepositHead
+	16,  // 63: urnetwork.sidecar.EvsRefusalReply.moved_to:type_name -> urnetwork.sidecar.EvsStoreMode
+	91,  // 64: urnetwork.sidecar.EvsReadRequest.paths:type_name -> urnetwork.sidecar.EvsReadPath
+	92,  // 65: urnetwork.sidecar.EvsReadRequest.ranges:type_name -> urnetwork.sidecar.EvsReadRange
+	93,  // 66: urnetwork.sidecar.EvsReadRequest.maps:type_name -> urnetwork.sidecar.EvsReadMap
+	94,  // 67: urnetwork.sidecar.EvsReadRequest.pushes:type_name -> urnetwork.sidecar.EvsReadPush
+	95,  // 68: urnetwork.sidecar.EvsReadRequest.refs:type_name -> urnetwork.sidecar.EvsReadRef
+	36,  // 69: urnetwork.sidecar.EvsReadPath.token_paths:type_name -> urnetwork.sidecar.EvsSourcePath
+	97,  // 70: urnetwork.sidecar.EvsReadFrame.head:type_name -> urnetwork.sidecar.EvsHeadSummary
+	98,  // 71: urnetwork.sidecar.EvsReadFrame.statement:type_name -> urnetwork.sidecar.EvsReadStatement
+	99,  // 72: urnetwork.sidecar.EvsReadFrame.path:type_name -> urnetwork.sidecar.EvsReadPathReply
+	103, // 73: urnetwork.sidecar.EvsReadFrame.object:type_name -> urnetwork.sidecar.EvsReadObject
+	87,  // 74: urnetwork.sidecar.EvsReadFrame.error:type_name -> urnetwork.sidecar.EvsRefusalReply
+	4,   // 75: urnetwork.sidecar.EvsHeadSummary.ref_kind:type_name -> urnetwork.sidecar.EvsRefKind
+	5,   // 76: urnetwork.sidecar.EvsHeadSummary.ref_mode:type_name -> urnetwork.sidecar.EvsRefMode
+	48,  // 77: urnetwork.sidecar.EvsHeadSummary.base:type_name -> urnetwork.sidecar.EvsOverlay
+	113, // 78: urnetwork.sidecar.EvsHeadSummary.auth:type_name -> urnetwork.sidecar.AuthPin
+	50,  // 79: urnetwork.sidecar.EvsHeadSummary.path_epoch:type_name -> urnetwork.sidecar.EvsPathEpoch
+	59,  // 80: urnetwork.sidecar.EvsReadPathReply.version:type_name -> urnetwork.sidecar.EvsIndexVersion
+	101, // 81: urnetwork.sidecar.EvsReadPathReply.proof:type_name -> urnetwork.sidecar.EvsMerkleProof
+	102, // 82: urnetwork.sidecar.EvsReadPathReply.absences:type_name -> urnetwork.sidecar.EvsAbsenceProof
+	60,  // 83: urnetwork.sidecar.EvsReadPathReply.removal:type_name -> urnetwork.sidecar.EvsRemovalMarker
+	48,  // 84: urnetwork.sidecar.EvsReadPathReply.base:type_name -> urnetwork.sidecar.EvsOverlay
+	31,  // 85: urnetwork.sidecar.EvsReadPathReply.names:type_name -> urnetwork.sidecar.EvsNameTable
+	59,  // 86: urnetwork.sidecar.EvsReadPathReply.deltas:type_name -> urnetwork.sidecar.EvsIndexVersion
+	20,  // 87: urnetwork.sidecar.EvsReadPathReply.state:type_name -> urnetwork.sidecar.EvsReadPathState
+	100, // 88: urnetwork.sidecar.EvsReadPathReply.delta_proofs:type_name -> urnetwork.sidecar.EvsDeltaProof
+	101, // 89: urnetwork.sidecar.EvsDeltaProof.proof:type_name -> urnetwork.sidecar.EvsMerkleProof
+	101, // 90: urnetwork.sidecar.EvsAbsenceProof.below:type_name -> urnetwork.sidecar.EvsMerkleProof
+	101, // 91: urnetwork.sidecar.EvsAbsenceProof.above:type_name -> urnetwork.sidecar.EvsMerkleProof
+	101, // 92: urnetwork.sidecar.EvsAbsenceProof.present:type_name -> urnetwork.sidecar.EvsMerkleProof
+	21,  // 93: urnetwork.sidecar.EvsReadObject.kind:type_name -> urnetwork.sidecar.EvsReadObjectKind
+	97,  // 94: urnetwork.sidecar.EvsRefsReply.refs:type_name -> urnetwork.sidecar.EvsHeadSummary
+	98,  // 95: urnetwork.sidecar.EvsLogReply.statements:type_name -> urnetwork.sidecar.EvsReadStatement
+	107, // 96: urnetwork.sidecar.EvsPurgeList.candidates:type_name -> urnetwork.sidecar.EvsPurgeCandidate
+	22,  // 97: urnetwork.sidecar.EvsDropStatus.state:type_name -> urnetwork.sidecar.EvsDropState
+	23,  // 98: urnetwork.sidecar.EvsDropStatus.phase:type_name -> urnetwork.sidecar.EvsDropPhase
+	24,  // 99: urnetwork.sidecar.EvsDropStatus.reason:type_name -> urnetwork.sidecar.EvsDropRefusal
+	108, // 100: urnetwork.sidecar.EvsDropsReply.drops:type_name -> urnetwork.sidecar.EvsDropStatus
+	41,  // 101: urnetwork.sidecar.EvsDropPreviewRequest.paths:type_name -> urnetwork.sidecar.EvsDropPath
+	25,  // 102: urnetwork.sidecar.EvsDropPreviewReply.state:type_name -> urnetwork.sidecar.EvsDropPreviewState
+	112, // 103: urnetwork.sidecar.EvsDropPreviewReply.paths:type_name -> urnetwork.sidecar.EvsDropPreviewPath
+	104, // [104:104] is the sub-list for method output_type
+	104, // [104:104] is the sub-list for method input_type
+	104, // [104:104] is the sub-list for extension type_name
+	104, // [104:104] is the sub-list for extension extendee
+	0,   // [0:104] is the sub-list for field type_name
 }
 
 func init() { file_protocol_evs_proto_init() }
@@ -9915,7 +9982,7 @@ func file_protocol_evs_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_evs_proto_rawDesc), len(file_protocol_evs_proto_rawDesc)),
-			NumEnums:      25,
+			NumEnums:      26,
 			NumMessages:   87,
 			NumExtensions: 0,
 			NumServices:   0,

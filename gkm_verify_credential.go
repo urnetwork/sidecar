@@ -87,6 +87,8 @@ const (
 	GkmRefusalTime GkmRefusalReason = "time"
 	// A delivery to a recipient outside the holders it is judged against, or by a signer that may not deliver.
 	GkmRefusalDelivery GkmRefusalReason = "delivery"
+	// This device's records of the repo are of another log than its state (gkm_log.go).
+	GkmRefusalLog GkmRefusalReason = "other_log"
 )
 
 // What a member check answers of one commit, rotation or delivery. The zero value passes.

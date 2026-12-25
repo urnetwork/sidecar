@@ -587,6 +587,9 @@ func (self *gkmGroupManager) commitInFlow(ctx context.Context, state GkmAuthView
 // The generation a commit carries and its header, under R1 and R2: the newest generation this device holds, opened
 // and not poisoned, with this state at or past the previous epoch's pin and that generation's.
 func (self *gkmGroupManager) commitHeader(state GkmAuthView, previousHeader *protocol.GkmCommitHeader) (*gkmHeldGeneration, []byte, error) {
+	if err := self.checkRecordsLog(state); err != nil {
+		return nil, nil, err
+	}
 	top, err := self.client.newestHeldGeneration(self.repoId)
 	if err != nil {
 		return nil, nil, err

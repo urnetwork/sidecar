@@ -37,6 +37,9 @@ func threadDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			case ThreadDaemonApply:
 				return nil, harness.ApplyThread(ctx, p.Choice, p.Digest, SidecarActConfirmed)
 			case ThreadDaemonPolicies:
+				if err := harness.SettleThreadFinishes(ctx); err != nil {
+					return nil, err
+				}
 				return harness.ThreadFinishPolicies()
 			case ThreadDaemonRevoke:
 				if p.Policy == nil {

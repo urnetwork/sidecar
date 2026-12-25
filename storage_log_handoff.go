@@ -18,13 +18,24 @@
 //	         person started runs on the old holder (ConfigLogRouteSettings.HandoffTo): else 409 handoff_not_started
 //	go on    the new holder drops the arriving mark and appends at tip + 1
 //
+//	back     a store whose log went away takes it back the same way, into the entries it still has. Until the holder of
+//	         then has stopped, it goes on naming that one
+//	anew     an arriving log, or one that went away and comes back, whose entries end before the first one the source
+//	         still keeps is dropped and written whole: no holder's appends stand in it alone
+//
 // So at most one holder appends at any time. A cut before the stop leaves the old holder as it was, and the arriving
 // log is read on by the next run. A cut after the stop, or a lost answer, leaves the old holder answering the same ask
 // the same way, and the next run goes on from it. While neither appends, a device's statement waits.
+//
+// What this file does not do: a device that only reads learns of the new holder from the designation in the log, which
+// has to stand there before the handover, since the old holder answers reads up to the tip it stopped at and nothing
+// past it. And a new holder whose old one is lost between the stop and its answer waits for it, answering each append
+// 503 unavailable.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -39,7 +50,7 @@ import (
 var (
 	// The log was written here and its former holder still sequences it.
 	ErrConfigLogArriving = errors.New("the log is arriving and its former holder has not stopped")
-	// The holder answered another log than this device's own verified one.
+	// The holder's log, or the one this store sequences, is another than this device's own verified one.
 	ErrConfigHandoffLog = errors.New("the holder's log is not the one this device verified")
 )
 
@@ -189,7 +200,8 @@ func (self *ConfigLogRoutes) PostConfigHandoff(ctx context.Context, caller Confi
 	})
 }
 
-// Drops the arriving mark once the former holder stopped at tip, which must be this store's own tip.
+// Drops the arriving mark once the former holder stopped at tip, which must be this store's own tip, and with it the
+// record of where the log went before it came back.
 func (self *ConfigSequencer) finishArrival(ctx context.Context, id Id, tip *bridge.AuthPin) (*ConfigState, error) {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -200,8 +212,8 @@ func (self *ConfigSequencer) finishArrival(ctx context.Context, id Id, tip *brid
 		return nil, err
 	}
 	checkpoint := network.checkpoint
-	if checkpoint.Moved != nil || checkpoint.restoring() {
-		return nil, checkpoint.refusal()
+	if checkpoint.restoring() {
+		return nil, configSequencerRestoreRequired()
 	}
 	if err := self.catchUp(ctx, network); err != nil {
 		return nil, err
@@ -209,7 +221,7 @@ func (self *ConfigSequencer) finishArrival(ctx context.Context, id Id, tip *brid
 	if network.log == nil || checkpoint.Arriving == nil || !equalConfigAdoptionPin(checkpoint.Arriving, tip) || !equalConfigAdoptionPin(network.log.Pin(), tip) {
 		return nil, ErrConfigAdoptDisagrees
 	}
-	checkpoint.Arriving = nil
+	checkpoint.Arriving, checkpoint.Moved = nil, nil
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return nil, err
 	}
@@ -241,7 +253,7 @@ const configLogTakeOverAttemptCount = 8
 
 // Takes the network's log over from args.Source, as the file header says, and answers the state it goes on from. Any
 // error leaves the former holder sequencing, or stopped for this device, and the next call goes on. A store that
-// sequences its log already answers its state and asks nobody.
+// sequences its log already answers its state and asks nobody, where that log is the one args names.
 func (self *ConfigSequencer) TakeOverLog(ctx context.Context, id Id, args *ConfigLogTakeOverArgs) (*ConfigState, error) {
 	if self.settings.Control == nil {
 		return nil, errors.New("a log's arrival requires durable control")
@@ -257,11 +269,11 @@ func (self *ConfigSequencer) TakeOverLog(ctx context.Context, id Id, args *Confi
 	if err != nil {
 		return nil, err
 	}
-	if checkpoint.Arriving == nil {
+	if checkpoint.Arriving == nil && checkpoint.Moved == nil {
 		if err := checkpoint.refusal(); err != nil {
 			return nil, err
 		}
-		if state, err := self.State(ctx, id); err != nil || state != nil {
+		if state, err := self.ownLog(ctx, id, args); err != nil || state != nil {
 			return state, err
 		}
 	}
@@ -281,6 +293,23 @@ func (self *ConfigSequencer) TakeOverLog(ctx context.Context, id Id, args *Confi
 		return self.finishArrival(ctx, id, run.Tip())
 	}
 	return nil, fmt.Errorf("%w: at each of %d reads", ErrConfigTipMoved, attemptCount)
+}
+
+// The state of the log this store sequences, nil with none: refused where it is on another Genesis than args', or
+// args' pin does not lie on it, since another holder then has the log that this device verified.
+func (self *ConfigSequencer) ownLog(ctx context.Context, id Id, args *ConfigLogTakeOverArgs) (*ConfigState, error) {
+	var state *ConfigState
+	err := self.WithNetwork(ctx, id, func(log *ConfigLog) error {
+		if log == nil {
+			return nil
+		}
+		if digest := sha256.Sum256(log.signedGenesis); !bytes.Equal(digest[:], args.GenesisSha256) || !log.State().OnChain(args.Floor) {
+			return ErrConfigHandoffLog
+		}
+		state = log.State()
+		return nil
+	})
+	return state, err
 }
 
 // The source's whole log, verified as a handoff's and held to this device's own Genesis and pin.

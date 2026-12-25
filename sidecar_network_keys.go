@@ -14,6 +14,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -44,11 +45,25 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		SealAllowed:            self.groupSealAllowed(),
 		ReportFork:             self.reportHeadFork,
 		AuthFork:               self.configFork,
+		EnrolledLog:            self.enrolledLog,
+		IdentityPublicKey:      identity.IdentityPublicKey,
 		Settings:               self.settings.Gkm,
 		Clock:                  self.clock,
 		Log:                    self.log,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
+}
+
+// A_0 of the log this sidecar enrolled in, whatever store it joined since; nil where none is recorded.
+func (self *Sidecar) enrolledLog() ([]byte, error) {
+	anchor, err := self.Anchor()
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return anchor.GenesisSha256, nil
 }
 
 // The fork the network's verified log stopped at, nil while it follows and for a hold, which is no fork.

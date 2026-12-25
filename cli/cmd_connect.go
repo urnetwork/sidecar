@@ -13,10 +13,13 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // ur connect's forms: the enrollment's first, then §15.1's.
@@ -76,6 +79,9 @@ func enrollThroughDaemon(ctx context.Context, cli *urCli, params *urEnrollParams
 	}
 	reply := &urEnrollReply{}
 	if err := cli.callDaemon(ctx, urMethodEnroll, params, true, reply, spawnArgs...); err != nil {
+		if rpcErr := (*sidecar.DaemonRpcError)(nil); errors.As(err, &rpcErr) && rpcErr.Message == errUrNotInPreview.Error() {
+			return nil, errUrNotInPreview
+		}
 		return nil, err
 	}
 	switch {

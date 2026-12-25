@@ -98,7 +98,7 @@ func TestSmtpDomainOutcomeRefusesUnsetAndUnknownValues(t *testing.T) {
 	for _, mailOutcome := range []*protocol.MailOutcome{
 		nil,
 		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_KIND_UNSPECIFIED},
-		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_CANCELLED + 1},
+		{Outcome: protocol.MailOutcomeKind(SmtpOutcomeUnconfirmed + 1)},
 		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_SENT, Mode: protocol.MailSendMode(3)},
 		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_SENT, TlsLevel: 5},
 		{Outcome: protocol.MailOutcomeKind_MAIL_OUTCOME_SENT, UpdateTimeMs: 1 << 63},

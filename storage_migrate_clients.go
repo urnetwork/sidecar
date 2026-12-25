@@ -285,6 +285,8 @@ func (self *Sidecar) storageMigrationGroupClient(
 	groupArgs.ReaderPrivateKey = reader.ReaderPrivateKey
 	// and a generation the device made has no wrap for it
 	groupArgs.HeldKey = heldKey
+	// a scope's records are of its own store's log alone
+	groupArgs.EnrolledLog = nil
 	groupArgs.Sign = driver.sign
 	groupArgs.Secrets = self.instance.secrets(identity.NetworkId, gkmMigrationSecretsNamespace(hex.EncodeToString(scope[:])))
 	groupArgs.RecoveryKeyAt = storageMigrationRecoveryKey(groupArgs.Secrets, configRepoId, genesis)

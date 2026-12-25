@@ -191,6 +191,9 @@ func runUrProgramLs(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		}
 		for _, row := range section.rows {
 			cli.printf("  %s\n", urProgramRowText(row))
+			if note := urProgramScheduleNote(row); note != "" {
+				cli.printf("    %s\n", note)
+			}
 		}
 	}
 	if part == "" {
@@ -260,9 +263,9 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 		if off := urProgramScheduleOffText(row.Schedule); off != "" {
 			parts = append(parts, "schedule: "+off)
 		} else if row.Schedule.Paused {
-			parts = append(parts, "paused: "+row.Schedule.WaitsOn)
+			parts = append(parts, "paused")
 		} else if !row.Schedule.NextRun.IsZero() {
-			parts = append(parts, "next "+row.Schedule.NextRun.UTC().Format("2006-01-02 15:04Z"))
+			parts = append(parts, urProgramNextRun(row.Schedule.NextRun))
 		}
 	}
 	if row.Favorite {
@@ -501,6 +504,9 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return errors.New("program.show answered no program")
 	}
 	cli.printf("%s\n", urProgramRowText(page.Program))
+	if note := urProgramScheduleNote(page.Program); note != "" {
+		cli.printf("%s\n", note)
+	}
 	if status := page.Status; status != nil {
 		line := urProgramStatusText(status)
 		if activity := sidecar.HarnessSanitizeLine(status.Activity); activity != "" {

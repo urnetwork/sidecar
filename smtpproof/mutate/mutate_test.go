@@ -97,6 +97,10 @@ func And(builder Builder, a Wire, b Wire) Wire {
 
 const testVoleSource = `package vole
 
+func challenge(chall1 []byte, constraints int) []byte {
+	return newTranscript(labelChall2).field(chall1[:]).uint32Field(uint32(constraints)).sum()
+}
+
 func verify(proof []byte, statement []byte) error {
 	sum := hash("urnetwork vole 1 chall1", statement, proof, 1)
 	accumulate(sum)
@@ -154,7 +158,7 @@ func TestInstrumentFindsTheF2Kinds(t *testing.T) {
 	want := map[string]int{
 		"F2 gadgets wire": 1, "F2 gadgets assertion": 1, "F2 gadgets term": 2, "F2 gadgets constant": 1,
 		"part circuits assertion":       1,
-		"proof system transcript field": 2, "proof system call": 1, "proof system refusal": 1, "proof system bound": 1,
+		"proof system transcript field": 4, "proof system call": 1, "proof system refusal": 1, "proof system bound": 1,
 	}
 	if !maps.Equal(kinds, want) {
 		t.Errorf("mutations by group and kind %v, want %v", kinds, want)

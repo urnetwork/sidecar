@@ -520,7 +520,7 @@ func (self *GkmGroupClient) CatchUpGen(ctx context.Context, through *protocol.Ge
 		return HeadCheckCatchUpUnserved, err
 	}
 	if err := manager.refreshGenerationsInFlow(ctx, state); err != nil {
-		if errors.Is(err, ErrGkmAuthOffChain) {
+		if errors.Is(err, ErrGkmAuthOffChain) && !errors.Is(err, errGkmOtherLog) {
 			return HeadCheckCatchUpForked, nil
 		}
 		return HeadCheckCatchUpUnserved, err

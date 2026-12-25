@@ -244,7 +244,7 @@ func DefaultSkillSettings() *SkillSettings {
 		"sidecar-publish":     400,
 		"sidecar-mail":        500,
 		"sidecar-search":      500,
-		SkillModelsName:       400,
+		SkillModelsName:       500,
 		"sidecar-calendar":    400,
 		SkillProgramsName:     400,
 		"sidecar-connections": 400,

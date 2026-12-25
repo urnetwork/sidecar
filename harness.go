@@ -283,6 +283,9 @@ type HarnessArgs struct {
 	// constructs after the Harness. Nil while the release's support switch is off, which leaves the support tools,
 	// their skill and support_update out (§28.21; harness_support.go).
 	Support func() (*SupportClient, error)
+	// What answers the person's other devices for this device's tuning, read at use; nil, or answering nil, for a Harness
+	// whose host runs none (harness_tune.go).
+	Tune func() HarnessTuneHandler
 	// The network the in-process DESIGN tools act on (harness_tool_design.go): on a Sidecar its own, read at each
 	// call. Nil leaves evs_*, search, record_query and record_append out.
 	Network harnessDesignNetwork
@@ -528,6 +531,7 @@ type Harness struct {
 	stamper         *harnessEventStamper
 	subscribers     *harnessSubscribers
 	support         func() (*SupportClient, error)
+	tune            func() HarnessTuneHandler
 	network         harnessDesignNetwork
 	// Member preference for unattended runs, read again at every start and resume.
 	reviewSettings func(context.Context) (*harnessReviewSettings, error)
@@ -632,6 +636,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		workspaceCap:    workspaceCap,
 		observer:        args.Observer,
 		support:         args.Support,
+		tune:            args.Tune,
 		network:         args.Network,
 		openRuns:        args.OpenRuns,
 		left:            args.Left,

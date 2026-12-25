@@ -422,6 +422,15 @@ rows:
     targets:
       - {name: FuzzMailSubmission, package: "."}
 
+  - id: mail-files
+    spec: "DESIGN §15.4 and §15.9: FuzzMailFile, a file's name and type as a stranger wrote them, always a name that can be saved under and a type that a draft takes; FuzzMailSentHtml and FuzzMailSentPicture, a sent copy's HTML and its pictures, total and bounded on any bytes"
+    owner: MAIL-M7-02
+    milestone: M7
+    targets:
+      - {name: FuzzMailFile, package: "."}
+      - {name: FuzzMailSentHtml, package: "."}
+      - {name: FuzzMailSentPicture, package: "."}
+
   - id: mta-sts
     spec: "SMTP-M9-06's Tests line: the MTA-STS policy and TXT grammars"
     owner: SMTP-M9-06

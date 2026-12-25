@@ -149,6 +149,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "ssh-host",
 			why: "git's ssh front's per-network ssh-ed25519 host key: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
+		"git_host_person_key.go ed25519": {
+			row: "ssh-host",
+			why: "the person's own ssh-ed25519 key for a git host outside URnetwork, which signs in there and nowhere else: for which §2.6's SSH row (a member's sshsig key) is no row",
+		},
 		"harness_remote_list.go ed25519": {
 			row: "ssh-host",
 			why: "a device's registered ssh-ed25519 key's size, which marks the devices the remote Harness list offers (§12.5): a device's SSH key, for which §2.6's SSH row (a member's sshsig key) is no row",

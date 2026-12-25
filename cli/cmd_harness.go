@@ -705,7 +705,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		if err != nil {
 			return urHarnessContinue, err
 		}
-		for _, text := range urThreadsLines(review, self.threadKept(ctx)) {
+		for _, text := range urThreadsLines(review, self.threadLeft(ctx)) {
 			self.notice(text)
 		}
 		return urHarnessContinue, nil

@@ -133,6 +133,9 @@ func RunConfigLogAdoptSuite(t testing.TB, source, destination sidecar.BlobCluste
 	if err := configLogAdoptContinuationDescent(t.Context(), source, factory); err != nil {
 		t.Error(err)
 	}
+	if err := configLogAdoptLongDescent(t.Context(), source, destination, factory); err != nil {
+		t.Error(err)
+	}
 	if err := configLogAdoptKeepsOrphan(t.Context(), source, destination, factory); err != nil {
 		t.Error(err)
 	}
@@ -458,6 +461,126 @@ func configLogAdoptContinuationDescent(ctx context.Context, cluster sidecar.Blob
 		}
 		if _, err := log.VerifyContinuation([][]byte{forked}, [][]byte{rows}, fork.pushes(0, 2)); !errors.Is(err, sidecar.ErrConfigRule) {
 			return fmt.Errorf("a complete walk on another config head passed: %v", err)
+		}
+		return nil
+	})
+}
+
+// A config repo of more versions than one base may add is handed over by the versions of each base in turn: all of them
+// where the log still has base 1, and else those after its first base, or all of them. A renewal's holder may send all of
+// them or those the receiving log lacks. A walk with a version left out, or past another head than a base's, is refused.
+// A lost store takes its log back from a device's upload of the whole of them.
+func configLogAdoptLongDescent(ctx context.Context, cluster, destination sidecar.BlobCluster, factory ConfigLogAdoptFactory) error {
+	world := NewConfigLogSuiteWorld(ctx, cluster)
+	env := world.env
+	core := factory(world.Clock(), cluster, nil, nil)
+	sequencer := ConfigSequencerAdmission{Core: core}
+	if err := world.Start(sequencer); err != nil {
+		return err
+	}
+	const most = sidecar.ConfigPushesMaxCount
+	versions := []uint64{1, 2500, 5000, 5000 + most}
+	postBase := func(from uint64, to uint64) error {
+		rows, err := world.FoldRows()
+		if err != nil {
+			return err
+		}
+		pin, err := sequencer.AppendBase(ctx, world.NetworkId(), env.base(env.owner, env.tip, rows, env.tip.GetVersion(), to), rows, nil, world.ConfigPushes(from, to))
+		if err == nil {
+			world.SetTip(pin)
+		}
+		return err
+	}
+	for i := 1; i < len(versions); i += 1 {
+		if err := postBase(versions[i-1], versions[i]); err != nil {
+			return fmt.Errorf("the base at config version %d: %w", versions[i], err)
+		}
+	}
+	read, err := core.Read(ctx, world.NetworkId(), 0)
+	if err != nil {
+		return err
+	}
+	if len(read.Entries) != len(versions) {
+		return fmt.Errorf("%d entries for %d bases", len(read.Entries), len(versions))
+	}
+	newest := versions[len(versions)-1]
+	verify := func(entries [][]byte, from uint64) error {
+		run, err := sidecar.VerifyConfigHandoff(read.SignedGenesis, entries, read.Rows, world.ConfigPushes(from, newest))
+		if err == nil && !proto.Equal(run.Tip(), read.Tip) {
+			return errors.New("the run ends at another tip")
+		}
+		return err
+	}
+	for kept, want := range []uint64{0, versions[1], versions[2], versions[3]} {
+		after, err := sidecar.ConfigHandoffPushesAfter(world.NetworkId(), read.Entries[kept:])
+		if err != nil || after != want {
+			return fmt.Errorf("without its first %d bases the pushes start after %d, want %d: %v", kept, after, want, err)
+		}
+		if err := verify(read.Entries[kept:], after); err != nil {
+			return fmt.Errorf("a handoff without the log's first %d bases: %w", kept, err)
+		}
+		if err := verify(read.Entries[kept:], 0); err != nil {
+			return fmt.Errorf("a handoff without the log's first %d bases, with every push: %w", kept, err)
+		}
+		for _, wrong := range []uint64{after + 1, 1} {
+			if wrong < newest {
+				if err := verify(read.Entries[kept:], wrong); !errors.Is(err, sidecar.ErrConfigRule) {
+					return fmt.Errorf("a handoff without the log's first %d bases, its pushes from after %d: %v", kept, wrong, err)
+				}
+			}
+		}
+	}
+	pushes := world.ConfigPushes(0, newest)
+	pushes[3000] = pushes[3001]
+	for _, kept := range []int{0, 2} {
+		if _, err := sidecar.VerifyConfigHandoff(read.SignedGenesis, read.Entries[kept:], read.Rows, pushes); !errors.Is(err, sidecar.ErrConfigRule) {
+			return fmt.Errorf("a push out of its place, without the log's first %d bases: %v", kept, err)
+		}
+	}
+
+	// a lost store, whose new one has no base to go on from
+	restore := func(entries [][]byte, configPushes [][]byte) error {
+		run, err := sidecar.AdoptConfigUploads(read.Tip, []sidecar.ConfigAdoptUpload{{
+			SidecarId: world.OwnerSidecarId(), Upload: &sidecar.ConfigReseedUpload{
+				SignedGenesis: read.SignedGenesis, Entries: entries, Rows: read.Rows, ConfigPushes: configPushes,
+			},
+		}})
+		if err != nil {
+			return err
+		}
+		return factory(world.Clock(), destination, &ConfigLogMemoryControl{}, nil).Restore(ctx, world.NetworkId(), run)
+	}
+	for _, wrong := range [][][]byte{pushes, world.ConfigPushes(versions[2], newest)} {
+		if err := restore(read.Entries[2:], wrong); err == nil {
+			return fmt.Errorf("a lost store took its log back on %d pushes that prove no descent", len(wrong))
+		}
+	}
+	if err := restore(read.Entries[2:], world.ConfigPushes(0, newest)); err != nil {
+		return fmt.Errorf("a lost store did not take its log back: %w", err)
+	}
+
+	// the renewal: a log past 4,096 versions takes the holder's next bases
+	rows, err := world.FoldRows()
+	if err != nil {
+		return err
+	}
+	header := env.base(env.owner, env.tip, rows, env.tip.GetVersion(), newest+2)
+	next, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.AuthEntry{
+		NetworkId: world.NetworkId().Bytes(), N: env.tip.GetVersion() + 1, PrevChain: env.tip.GetChain(),
+		TimeMs: env.clock.Now().UnixMilli(), Kind: bridge.AuthEntryKindBase, Body: header,
+	})
+	if err != nil {
+		return err
+	}
+	return core.WithNetwork(ctx, world.NetworkId(), func(log *sidecar.ConfigLog) error {
+		for _, from := range []uint64{0, newest} {
+			run, err := log.VerifyContinuation([][]byte{next}, [][]byte{rows}, world.ConfigPushes(from, newest+2))
+			if err != nil || run.Tip().GetVersion() != env.tip.GetVersion()+1 {
+				return fmt.Errorf("a renewal with the pushes after %d: %v", from, err)
+			}
+		}
+		if _, err := log.VerifyContinuation([][]byte{next}, [][]byte{rows}, world.ConfigPushes(newest+1, newest+2)); !errors.Is(err, sidecar.ErrConfigRule) {
+			return fmt.Errorf("a renewal with a push left out: %v", err)
 		}
 		return nil
 	})

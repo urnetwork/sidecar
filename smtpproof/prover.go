@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"slices"
 	"sync"
@@ -23,47 +22,25 @@ import (
 // Before proving anything it checks its own witness against the reference relation. A send that
 // cannot satisfy the relation stops here, with no effect at the MX.
 
-// Turns a satisfied statement into a proof. The real one refuses a part with no circuit behind it.
+// Turns a satisfied statement into a proof.
 type partProver interface {
 	provePart(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error)
 }
 
 // How a Prover behaves. Start from DefaultProverSettings.
 type ProverSettings struct {
-	// The proofs' catalog and limits, which the verifier's must equal (DESIGN-DETAILS 3.2.8).
+	// The proofs' limits, which the verifier's must equal (DESIGN-DETAILS 3.2.8).
 	Proof *ProofSettings
-	// The TLS suites the client offers, in its order, less those whose family has no ready keys (DESIGN-DETAILS
-	// 3.2.6, 3.2.7): TLS 1.3's AES-128-GCM first, since an octet under it costs 67 witness bits of keystream
-	// against ChaCha20-Poly1305's 157 and an MX that follows the client's preference then takes the shorter
-	// proof, then ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites.
+	// The TLS suites the client offers, in its order (DESIGN-DETAILS 3.2.6): TLS 1.3's AES-128-GCM first, since an
+	// octet under it costs 67 witness bits of keystream against ChaCha20-Poly1305's 157 and an MX that follows the
+	// client's preference then takes the shorter proof, then ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites.
 	SuiteOrder []uint16
-	// The memory proving may take (DESIGN-DETAILS 3.2.8), kept by charging: loaded shapes times
-	// ShapeMemoryByteCount plus proofs in flight times PartMemoryByteCount stay at or under it. 2,496 MiB:
-	// two loaded shapes, the one proving and the next, and one proof, which an 8 GB host can give (QD-1115).
-	// A budget that cannot hold one shape and one proof refuses every part, and the host only queues.
-	MemoryMaxByteCount int64
-	// What a loaded shape is charged, its compiled circuit and its proving key's dump: 768 MiB, above the
-	// 617 to 737 MiB measured for a unit's.
-	ShapeMemoryByteCount int64
-	// What a proof in flight is charged over its loaded shape, with a collection after each: 960 MiB, the
-	// largest BenchmarkPartMemory measured, a ChaCha20 body unit's 935 MiB, rounded up (QD-1115), where an
-	// AES-128-GCM unit's took up to 666 MiB. BenchmarkPartMemory holds it to the peak it finds.
-	PartMemoryByteCount int64
-	// Proofs at once in one send, each PartMemoryByteCount more: 1. Non-positive is 1.
+	// Proofs at once in one send: 1. Non-positive is 1.
 	ProveConcurrency int
-	// A loaded shape no proof has used for this long is unloaded, and when the last goes the heap is
-	// returned to the system: 2 min, longer than the gap between a send's parts. Non-positive unloads a
-	// shape once no proof holds it.
-	ShapeIdleTimeout time.Duration
-	// Commands one envelope group holds at most, below what fits the env shape: 0 for what fits. A job's
+	// Commands one envelope group holds at most, below what a part may open: 0 for what it may. A job's
 	// own EnvelopeGroupMaxCount, the sender's retry after EnvelopeRetry, bounds it too.
 	EnvelopeGroupMaxCount int
-	// What each reply to the first envelope group is taken to fill, a record of its own, when the group is
-	// sized: 40 octets. Later groups take the mean reply of the records that held the group before's
-	// replies, a public value, plus ReplyMarginByteCount, 8 octets (DESIGN-DETAILS 3.2.4).
-	ReplyEstimateByteCount int
-	ReplyMarginByteCount   int
-	// The body octets one DATA body record holds under the new proof, and so the part that opens it: 8 KiB,
+	// The body octets one DATA body record holds, and so the part that opens it: 8 KiB,
 	// at most 1.6 M witness bits. Larger parts save little, since what every part costs again is then a tenth or
 	// less, and a slow device must prove one inside DataPartTime.
 	DataRecordByteCount int
@@ -74,7 +51,7 @@ type ProverSettings struct {
 	// 1215, a DATA body of at most about 100 KB). Measure caps DataProofBytes at it. 0 or less is no DATA.
 	DataProofMaxByteCount int
 	// How long one DATA part may take to prove: §14.5's 2 minutes, inside the MX's 5-minute timeout. A
-	// host whose unit takes longer sends nothing in DATA mode.
+	// host whose measured part takes longer sends nothing in DATA mode.
 	DataPartTime time.Duration
 	// How long a DATA connection proves for: §14.4's 2 h. With the measured rate it gives
 	// smtp_data_proof_bytes.
@@ -85,11 +62,11 @@ type ProverSettings struct {
 	// Sends in DATA mode even where the MX offers CHUNKING, as D-SMTP-16's interop runs do.
 	ForceData bool
 
-	// A test's cut of DATA's body below what the body shape holds, so that a short body takes several
-	// parts. 0, the only value outside tests, cuts each body record at the shape's capacity.
+	// A test's cut of DATA's body below DataRecordByteCount, so that a short body takes several parts. 0, the
+	// only value outside tests, is no cut.
 	testDataRecordByteCount int
-	// The same for the header block's records under the new proof, whose planner puts any header block in one
-	// record. 0 outside tests.
+	// The same for the header block's records, whose planner puts any header block in one record. 0 outside
+	// tests.
 	testHeaderRecordByteCount int
 	// A malicious sender's means on this otherwise honest prover, for FS-31's adversarial rows. Nil, the
 	// only value outside tests.
@@ -103,7 +80,7 @@ type ProverSettings struct {
 // hold, as a sender holding its own keys can, so what refuses each one is the edge's checks alone, before
 // the MX reads any record the part opens. Only tests make one.
 type proverAdversary struct {
-	// Proves and submits a part the relation refuses, or one no shape holds, where an honest prover stops.
+	// Proves and submits a part the relation refuses, or one past the edge's limit, where an honest prover stops.
 	skipSelfCheck bool
 	// The mode taken, partModeBdat or partModeData, whatever the EHLO reply offers; partModeNone for the
 	// honest choice.
@@ -118,39 +95,30 @@ type proverAdversary struct {
 
 func DefaultProverSettings() *ProverSettings {
 	return &ProverSettings{
-		Proof:                  DefaultProofSettings(),
-		SuiteOrder:             defaultTlsSuiteOrder(),
-		MemoryMaxByteCount:     2496 * 1024 * 1024,
-		ShapeMemoryByteCount:   768 * 1024 * 1024,
-		PartMemoryByteCount:    960 * 1024 * 1024,
-		ProveConcurrency:       1,
-		ShapeIdleTimeout:       2 * time.Minute,
-		ReplyEstimateByteCount: 40,
-		ReplyMarginByteCount:   8,
-		DataRecordByteCount:    8 * 1024,
-		DataPartTime:           2 * time.Minute,
-		DataConnectionTime:     2 * time.Hour,
-		MaxServerBytes:         256 * 1024,
-		DataProofMaxByteCount:  100 * 1024,
+		Proof:                 DefaultProofSettings(),
+		SuiteOrder:            defaultTlsSuiteOrder(),
+		ProveConcurrency:      1,
+		DataRecordByteCount:   8 * 1024,
+		DataPartTime:          2 * time.Minute,
+		DataConnectionTime:    2 * time.Hour,
+		MaxServerBytes:        256 * 1024,
+		DataProofMaxByteCount: 100 * 1024,
 	}
 }
 
 // Implements sidecar.SmtpProver. Safe for concurrent use: all state is per send, except the last
-// Measure's limits under stateLock and the key sets' readiness, which keys guards.
+// Measure's limits under stateLock.
 type Prover struct {
 	settings *ProverSettings
-	// What Measure proves with. With keys, the newest pinned set with a ready family; a test may give one
-	// of its own and no keys, and then a job naming no key set proves under it.
+	// What proves each part: VOLE-in-the-head's, or a test's.
 	backend partProver
-	// The release's pinned key sets on this host (DESIGN-DETAILS 3.2.7), or nil for a test's backend.
-	keys *proverKeys
 	// The suites offered, or nil for the client's default. Tests pin one to cover each.
 	tlsSuites []uint16
 	// Measure's clock, or nil for the wall clock. Tests give a fake one.
 	clock func() time.Time
 
 	stateLock sync.Mutex
-	measured  *proverMeasured
+	measured  *sidecar.SmtpProverMeasure
 }
 
 // A server record as the prover keeps it: its public form, and its plaintext for the witness.
@@ -170,14 +138,10 @@ type proverRun struct {
 	result   *tlsHandshakeResult
 	preamble *sessionPreamble
 	session  *sessionStatement
-	// rho, drawn once for the connection, and C, the commitment to both directions' keys under it that
-	// part 1 publishes and every later part opens (DESIGN-DETAILS 3.2.2).
-	keyBlind      *big.Int
+	// C, the commitment to both directions' keys that part 1 publishes and every later part opens, and its
+	// blind, drawn once for the connection (DESIGN-DETAILS 3.2.2).
 	keyCommitment []byte
-	// Whether this send commits by hash (PROOF-V2.md section 8), as the new proof's backend does, and the
-	// blind of C then.
-	hashCommitments bool
-	keyHashBlind    []byte
+	keyHashBlind  []byte
 
 	serverIn chan *proverServerEvent
 	records  []*proverServerRecord
@@ -273,75 +237,34 @@ func newProverSessionStatement(result *tlsHandshakeResult, preamble *sessionPrea
 	return session, nil
 }
 
-// KeySet of sidecar.SmtpProver: the newest pinned set with a family ready on this host, or none, and
-// then the host only queues (D-SMTP-18).
+// KeySet of sidecar.SmtpProver: the version of the one proof this release makes, which its preambles name
+// (PROOF-V2.md section 2). There are no keys behind it.
 func (self *Prover) KeySet() []byte {
-	if self.keys == nil {
-		if backendHashCommitments(self.backend) {
-			// the new proof has no key set: its preamble names the proof version (PROOF-V2.md section 2)
-			version := PartProofVersion()
-			return version[:]
-		}
-		return nil
-	}
-	if keySet := self.keys.current(); keySet != nil {
-		return keySet.Id()
-	}
-	return nil
+	version := PartProofVersion()
+	return version[:]
 }
 
-// PrepareKeys of sidecar.SmtpProver: the host's check of its pinned key sets, one shape at most a call
-// (DESIGN-DETAILS 3.2.7). It fetches transcripts, so a host calls it only once mail is enabled on it
-// (§2.8 smtp-7). With no pin there is nothing to check. The readiness is returned with any error.
+// PrepareKeys of sidecar.SmtpProver: nothing is fetched or checked, and every suite offered is ready.
 func (self *Prover) PrepareKeys(ctx context.Context) (*sidecar.SmtpProverReadiness, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if self.keys == nil {
-		readiness := &sidecar.SmtpProverReadiness{Done: true}
-		if backendHashCommitments(self.backend) {
-			// the new proof has nothing to fetch or check, and one circuit for each suite
-			readiness.KeySets = []*sidecar.SmtpProverKeySet{{Id: self.KeySet(), ReadySuites: slices.Clone(self.settings.SuiteOrder)}}
-		}
-		return readiness, nil
-	}
-	return self.keys.prepare(ctx)
-}
-
-// What a job proves under: the backend, the catalog and the suites of the key set it names, which must be
-// a pinned set with a ready family, the suites SuiteOrder's that it can prove. A Prover with no keys proves
-// a job naming none under its own backend, offering SuiteOrder.
-func (self *Prover) jobKeys(keySet []byte) (partProver, *ProofSettings, []uint16, error) {
-	if self.keys == nil {
-		if len(keySet) != 0 && !bytes.Equal(keySet, self.KeySet()) {
-			return nil, nil, nil, sidecar.ErrSmtpProofKeySet
-		}
-		suites := self.settings.SuiteOrder
-		if self.tlsSuites != nil {
-			suites = self.tlsSuites
-		}
-		return self.backend, self.settings.Proof, suites, nil
-	}
-	set, suites, ok := self.keys.forJob(keySet)
-	if !ok {
-		return nil, nil, nil, sidecar.ErrSmtpProofKeySet
-	}
-	if self.tlsSuites != nil {
-		suites = slices.DeleteFunc(slices.Clone(suites), func(suite uint16) bool { return !slices.Contains(self.tlsSuites, suite) })
-		if len(suites) == 0 {
-			return nil, nil, nil, sidecar.ErrSmtpProofKeySet
-		}
-	}
-	return set.backend, set.proof, suites, nil
+	return &sidecar.SmtpProverReadiness{
+		KeySets: []*sidecar.SmtpProverKeySet{{Id: self.KeySet(), ReadySuites: slices.Clone(self.settings.SuiteOrder)}},
+		Done:    true,
+	}, nil
 }
 
 // SendSmtp of sidecar.SmtpProver.
 func (self *Prover) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.SmtpProofJob, channel sidecar.SmtpProofChannel) (*sidecar.SmtpProofResult, error) {
-	// a set this prover cannot prove under is refused before any octet goes out, and the client offers
-	// only the suites of the families ready in the set it names (DESIGN-DETAILS 3.2.7)
-	backend, proof, suites, err := self.jobKeys(job.KeySet)
-	if err != nil {
-		return nil, err
+	// a proof this prover does not make is refused before any octet goes out
+	if len(job.KeySet) != 0 && !bytes.Equal(job.KeySet, self.KeySet()) {
+		return nil, sidecar.ErrSmtpProofKeySet
+	}
+	proof := self.settings.Proof
+	suites := self.settings.SuiteOrder
+	if self.tlsSuites != nil {
+		suites = self.tlsSuites
 	}
 	if job.Preamble == nil || uint32(len(job.RecipientLocals)) != job.Preamble.RecipientCount || len(job.RecipientLocals) == 0 {
 		return nil, errors.New("smtpproof: job's recipients do not match its preamble")
@@ -371,28 +294,16 @@ func (self *Prover) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.Sm
 	if sendSettings == nil {
 		return nil, sidecar.ErrSmtpProverUnmeasured
 	}
-	if self.keys != nil {
-		// An older key set offered after KEYS can have families the current host did not measure.
-		suites = slices.DeleteFunc(slices.Clone(suites), func(suite uint16) bool {
-			return !slices.Contains(sendSettings.SuiteOrder, suite)
-		})
-		if len(suites) == 0 {
-			return nil, sidecar.ErrSmtpProverUnmeasured
-		}
-	}
 	settings.suites = suites
-	sendSettings.Proof = proof
 	run := &proverRun{
 		settings: sendSettings,
-		backend:  backend,
+		backend:  self.backend,
 		job:      job,
 		channel:  channel,
 		client:   newTlsClient(conn, settings),
 		preamble: newSessionPreamble(job.Preamble, proof),
 		serverIn: make(chan *proverServerEvent),
 		nextPart: 1,
-
-		hashCommitments: backendHashCommitments(backend),
 	}
 	result, err := run.run(ctx)
 	if result == nil && run.offered {
@@ -417,22 +328,11 @@ func (self *proverRun) run(ctx context.Context) (*sidecar.SmtpProofResult, error
 		return nil, err
 	}
 	self.session.sendId = self.job.SendId
-	if self.hashCommitments {
-		if self.keyHashBlind, err = newHashBlind("smtp_key_blind"); err != nil {
-			return nil, err
-		}
-		if self.keyCommitment, err = commitKeysHash(result.clientKey, result.clientIv, result.serverKey, result.serverIv, self.keyHashBlind); err != nil {
-			return nil, err
-		}
-	} else {
-		if self.keyBlind, err = newCommitBlind("smtp_key_blind"); err != nil {
-			return nil, err
-		}
-		commitment, err := commitKeys(result.clientKey, result.clientIv, result.serverKey, result.serverIv, self.keyBlind)
-		if err != nil {
-			return nil, err
-		}
-		self.keyCommitment = encodeCommitment(commitment)
+	if self.keyHashBlind, err = newHashBlind("smtp_key_blind"); err != nil {
+		return nil, err
+	}
+	if self.keyCommitment, err = commitKeysHash(result.clientKey, result.clientIv, result.serverKey, result.serverIv, self.keyHashBlind); err != nil {
+		return nil, err
 	}
 	if result.version == tlsVersion13 {
 		if err := self.channel.DiscloseShts(ctx, result.shts); err != nil {
@@ -518,7 +418,7 @@ func (self *proverRun) run(ctx context.Context) (*sidecar.SmtpProofResult, error
 			return nil, err
 		}
 		count = stuffedByteCount
-		// a host whose unit cannot prove within its time has no DATA cap, and sends no DATA
+		// a host whose measured part cannot prove within its time has no DATA cap, and sends no DATA
 		if uint64(max(self.settings.DataProofBytes, 0)) < count {
 			return &sidecar.SmtpProofResult{Mode: mode, TooLarge: true, DataProofByteCount: uint64(max(self.settings.DataProofBytes, 0))}, nil
 		}
@@ -713,15 +613,12 @@ type proverPart struct {
 	// The scan's carries, on a part that opens a header or body record (DESIGN-DETAILS 3.2.4): the state
 	// the gate's carry opens to and its blind, and the state the part leaves and the blind of its own.
 	// wireCarry is false on an empty body's last part, which carries none.
-	carryIn       []byte
-	carryInState  scanState
-	carryInBlind  *big.Int
-	carryOut      []byte
-	carryOutBlind *big.Int
-	wireCarry     bool
-	// The carries' blinds under hash commitments.
+	carryIn           []byte
+	carryInState      scanState
 	carryInHashBlind  []byte
+	carryOut          []byte
 	carryOutHashBlind []byte
+	wireCarry         bool
 	// The records written once the part's answer is OK: what it opens, but QUIT, which waits for the
 	// message's reply, with BDAT's unopened body after the last header record and DATA's end mark.
 	writes []*tlsSealedRecord
@@ -733,43 +630,27 @@ type proverPart struct {
 // commitment the part publishes.
 type proverCarry struct {
 	state      scanState
-	blind      *big.Int
 	hashBlind  []byte
 	commitment []byte
 }
 
-// A carry of the state under a fresh blind: a hash commitment in domain under the new proof, else a
-// Pedersen one.
+// A carry of the state under a fresh blind, a hash commitment in domain.
 func (self *proverRun) newCarry(domain byte, state scanState) (*proverCarry, error) {
-	if self.hashCommitments {
-		blind, err := newHashBlind("smtp_carry_blind")
-		if err != nil {
-			return nil, err
-		}
-		commitment, err := commitCarryHash(domain, uint32(state), blind)
-		if err != nil {
-			return nil, err
-		}
-		return &proverCarry{state: state, hashBlind: blind, commitment: commitment}, nil
-	}
-	blind, err := newCommitBlind("smtp_carry_blind")
+	blind, err := newHashBlind("smtp_carry_blind")
 	if err != nil {
 		return nil, err
 	}
-	commitment, err := commitCarry(uint32(state), blind)
+	commitment, err := commitCarryHash(domain, uint32(state), blind)
 	if err != nil {
 		return nil, err
 	}
-	return &proverCarry{state: state, blind: blind, commitment: encodeCommitment(commitment)}, nil
+	return &proverCarry{state: state, hashBlind: blind, commitment: commitment}, nil
 }
 
 // Where a scan starts: the start state under the zero blind, which the gate supplies as the constant
 // carry (DESIGN-DETAILS 3.2.4).
 func (self *proverRun) startCarry(domain byte) *proverCarry {
-	if self.hashCommitments {
-		return &proverCarry{state: scanStart, hashBlind: make([]byte, hashBlindBytes), commitment: scanStartCarryHash(domain)}
-	}
-	return &proverCarry{state: scanStart, blind: new(big.Int), commitment: scanStartCarry()}
+	return &proverCarry{state: scanStart, hashBlind: make([]byte, hashBlindBytes), commitment: scanStartCarryHash(domain)}
 }
 
 // The header block's records by headerSizes, each with the carry of the state it leaves.
@@ -814,23 +695,6 @@ func (self *proverRun) proveLateRecords(ctx context.Context) error {
 		return errors.New("smtpproof: the MX sent a record no part can cover")
 	}
 	return nil
-}
-
-// The body octets one DATA body record holds, within the record bound: DataRecordByteCount under the new
-// proof, else the family's body shape's, less 1.3's type octet.
-func (self *proverRun) bodyRecordBytes() int {
-	if self.hashCommitments {
-		return partBodyRecordBytes(self.settings)
-	}
-	shape := self.settings.Proof.shape(ShapeKindBody, suiteFamily(self.result.suite), 0)
-	if shape == nil {
-		return 0
-	}
-	recordBytes := min(shape.recordContentBytes(shape.BodyBlocks, self.result.version), self.settings.Proof.RecordContentMaxByteCount)
-	if 0 < self.settings.testDataRecordByteCount {
-		recordBytes = min(recordBytes, self.settings.testDataRecordByteCount)
-	}
-	return recordBytes
 }
 
 // Waits for the message's reply, then sends the proven QUIT.
@@ -1039,11 +903,8 @@ func (self *proverRun) witnessOf(spec *proverPart, statement *partStatement) *pa
 		clientIv:          self.result.clientIv,
 		serverKey:         self.result.serverKey,
 		serverIv:          self.result.serverIv,
-		keyBlind:          self.keyBlind,
 		keyHashBlind:      self.keyHashBlind,
 		carryInState:      spec.carryInState,
-		carryInBlind:      spec.carryInBlind,
-		carryOutBlind:     spec.carryOutBlind,
 		carryInHashBlind:  spec.carryInHashBlind,
 		carryOutHashBlind: spec.carryOutHashBlind,
 		clientPlaintexts:  spec.plaintexts,
@@ -1059,8 +920,8 @@ func (self *proverRun) witnessOf(spec *proverPart, statement *partStatement) *pa
 	return witness
 }
 
-// Checks a part against the relation and proves it. A part no catalog shape holds is refused at the edge
-// before it verifies, so it is never sent.
+// Checks a part against the relation and proves it. A part past the edge's limit is refused there before it
+// verifies, so it is never sent.
 func (self *proverRun) proveStatement(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error) {
 	if adversary := self.settings.testAdversary; adversary == nil || !adversary.skipSelfCheck {
 		if failures := relationCheckPart(statement, witness); 0 < len(failures) {

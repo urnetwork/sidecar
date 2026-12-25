@@ -46,6 +46,12 @@ func CheckConfigPushes(configRepoId Id, previous *bridge.ProjectionHeader, heade
 	return checkConfigPushesWalk(configRepoId, previous, header, configPushes)
 }
 
+// Whether configPushes, every Signed EvsPush of the config repo from its first, lead to the head header names, however
+// many there are: the whole history at once, which no one base brought. The caller bounds what it reads.
+func CheckWholeConfigPushes(configRepoId Id, header *bridge.ProjectionHeader, configPushes [][]byte) error {
+	return checkConfigPushesWalk(configRepoId, nil, header, configPushes)
+}
+
 // The walk of any length. A device that takes a whole log over reads the pushes itself, a page at a time, and a config
 // repo saved more than ConfigPushesMaxCount times still has one descent.
 func checkConfigPushesWalk(configRepoId Id, previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader, configPushes [][]byte) error {

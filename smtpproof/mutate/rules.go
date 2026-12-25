@@ -21,9 +21,9 @@ type rule struct {
 	text    string
 	// Tests over the plain relation, the prover's own check and the circuits' reference.
 	relation []string
-	// Tests over a compiled circuit on gnark's solver.
+	// Tests over a circuit: the F2 part circuits, or a compiled one on gnark's solver while Groth16 stays.
 	circuit []string
-	// Tests that make a real Groth16 proof, or verify one.
+	// Tests that make a real proof, or verify one.
 	proof []string
 	// Tests through the edge's gate.
 	edge []string
@@ -255,6 +255,7 @@ const (
 	aboutStatement = "the statement and the edge"
 	aboutCircuit   = "the circuits against the relation"
 	aboutNumbers   = "sizes, digests and vectors of these circuits"
+	aboutNewProof  = "the new proof: its circuits, its prover and its check"
 	aboutGroth16   = "Groth16: keys, transcripts, loading and timing"
 )
 
@@ -269,7 +270,7 @@ var testFiles = map[string]string{
 	"relation_test.go": aboutStatement, "session_test.go": aboutStatement, "settings_test.go": aboutStatement,
 	"testhook_enabled_test.go": aboutStatement, "testhook_test.go": aboutStatement, "tls_client_test.go": aboutStatement,
 	"tls_fuzz_test.go": aboutStatement, "tls_vectors_test.go": aboutStatement, "honest_mail_test.go": aboutStatement,
-	// the harness alone is Groth16's; what it is asked holds for any proof system
+	// what the attacks ask holds for any proof system; the harness holds Groth16's and the new proof's bindings
 	"forged_proof_test.go": aboutStatement, "real_proof_export_test.go": aboutGroth16, "throwaway_keys_test.go": aboutGroth16,
 	"measure_shape_test.go": aboutGroth16, "fs31_rows_test.go": aboutStatement,
 
@@ -280,6 +281,10 @@ var testFiles = map[string]string{
 	"circuit_sizes_test.go": aboutNumbers, "spec_test.go": aboutNumbers,
 
 	"part_backend_test.go": aboutGroth16, "prover_load_test.go": aboutGroth16, "prover_measure_test.go": aboutGroth16,
+	"part_check_test.go": aboutNewProof, "part_circuit_test.go": aboutNewProof, "part_vole_test.go": aboutNewProof,
+	"prover_f2_send_test.go": aboutNewProof, "prover_f2_test.go": aboutNewProof, "measure_vole_test.go": aboutNewProof,
+	"part_reference_test.go": aboutNumbers, "main_test.go": aboutStatement, "send_world_test.go": aboutStatement,
+
 	"setup_cache_test.go": aboutGroth16, "setup_fetch_test.go": aboutGroth16, "setup_test.go": aboutGroth16,
 }
 
@@ -462,7 +467,7 @@ func (self *measurement) rulesReport() (string, error) {
 	fmt.Fprintf(&out, "\nOf %d rules, %d have a test over the relation, %d over a circuit, %d with a real proof and %d through the edge.\n",
 		len(rules), counts["relation"], counts["circuit"], counts["real proof"], counts["edge"])
 	out.WriteString("\n# Every test by what it is about\n")
-	for _, about := range []string{aboutStatement, aboutCircuit, aboutNumbers, aboutGroth16} {
+	for _, about := range []string{aboutStatement, aboutCircuit, aboutNewProof, aboutNumbers, aboutGroth16} {
 		names := []string{}
 		for name, file := range tests {
 			if aboutTest(name, file) == about {

@@ -44,6 +44,8 @@ type Service struct {
 
 	// a Sidecar's Support conversation, which a test stands in for
 	support func(target *sidecar.Sidecar) (support, error)
+	// whether settings still fit a model as a Sidecar's list has it, which a test stands in for
+	fits func(target *sidecar.Sidecar, ctx context.Context, model string, row *sidecar.HarnessTunedRow) error
 
 	stateLock sync.Mutex
 	tuners    map[*sidecar.Sidecar]*Tuner
@@ -57,7 +59,7 @@ type support interface {
 
 // A tuning over args.
 func NewService(args *ServiceArgs) *Service {
-	return &Service{args: args, support: func(target *sidecar.Sidecar) (support, error) { return target.Support() }, tuners: map[*sidecar.Sidecar]*Tuner{}}
+	return &Service{args: args, support: func(target *sidecar.Sidecar) (support, error) { return target.Support() }, fits: (*sidecar.Sidecar).HarnessTunedFits, tuners: map[*sidecar.Sidecar]*Tuner{}}
 }
 
 // Whether a tuning runs, so a daemon that ends by itself when it has nothing to do stays. False for a nil Service.
@@ -87,6 +89,7 @@ func (self *Service) Close() {
 // Stops what runs on target, keeping what it paid for, and lets go of it: whoever hosts target calls this before they
 // close it, while its store still takes a write.
 func (self *Service) Release(target *sidecar.Sidecar) {
+	target.SetHarnessTune(nil)
 	self.stateLock.Lock()
 	tuner := self.tuners[target]
 	delete(self.tuners, target)
@@ -170,6 +173,10 @@ func (self *Service) answer(ctx context.Context, target *sidecar.Sidecar, method
 		return tuner.Start(ctx, params.Model, *params.Limit)
 	case MethodStatus:
 		return self.status(ctx, tuner, params, done)
+	case MethodUse:
+		if params.Row != nil {
+			return nil, target.SetHarnessTunedElsewhere(ctx, params.Model, params.Row, &sidecar.MemberHarnessConfigUpdateArgs{Origin: sidecar.SidecarActConfirmed})
+		}
 	case MethodBack:
 		return nil, target.SetHarnessTuned(ctx, params.Model, nil, &sidecar.MemberHarnessConfigUpdateArgs{Origin: sidecar.SidecarActConfirmed})
 	}

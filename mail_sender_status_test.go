@@ -123,7 +123,7 @@ func TestMailSenderStatusNamesTheGateNotPassed(t *testing.T) {
 	}()
 	setTestMailNetworkEnabled(client, false)
 	client.passSmtp(run, sender.binding)
-	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || status.Problem != "mail is off" {
+	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || status.NoProver || status.Problem != "mail is off" {
 		t.Fatalf("with mail off, a sender %t and the status %+v", run.smtp != nil, status)
 	}
 	if built, releases := resolvers.snapshot(); len(built) != 1 || releases[0] != 1 {
@@ -132,7 +132,7 @@ func TestMailSenderStatusNamesTheGateNotPassed(t *testing.T) {
 	setTestMailNetworkEnabled(client, true)
 	client.sidecar.settings.Connect.SmtpProver = nil
 	client.passSmtp(run, sender.binding)
-	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running ||
+	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || !status.NoProver ||
 		status.Problem != "this device is no prover host: its internet mail waits in the member's outbox for one" {
 		t.Fatalf("with no prover, a sender %t and the status %+v", run.smtp != nil, status)
 	}

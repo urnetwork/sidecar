@@ -140,6 +140,10 @@ func ParseEvsRepoObject(repoId Id, objectBytes []byte) (*protocol.EvsRepoObject,
 			(state != protocol.EvsRepoState_EVS_REPO_MOVING && state != protocol.EvsRepoState_EVS_REPO_MOVED)) {
 		return nil, fmt.Errorf("%w: a protected source cut outside moving or moved", ErrEvsRepoInvalid)
 	}
+	if frees := object.GetMovedFrees(); frees != protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED &&
+		(state != protocol.EvsRepoState_EVS_REPO_MOVED || frees < 0 || protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE < frees) {
+		return nil, fmt.Errorf("%w: frees %d in state %s", ErrEvsRepoInvalid, frees, state)
+	}
 	if receipt := object.GetMigrationActivationReceipt(); len(receipt) != 0 &&
 		(len(receipt) != EvsMergeActivationReceiptByteCount || state != protocol.EvsRepoState_EVS_REPO_ACTIVE || Id(receipt[:len(Id{})]) == (Id{})) {
 		return nil, fmt.Errorf("%w: an activation receipt outside an active repo", ErrEvsRepoInvalid)
@@ -277,6 +281,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			!bytes.Equal(prior.GetMigrationSourceCut(), next.GetMigrationSourceCut()) {
 			return refuse("a write in %s changing its deletion or migration", to)
 		}
+		if prior.GetMovedFrees() != next.GetMovedFrees() && next.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED {
+			return refuse("a moved repo whose frees began and then did not")
+		}
 		heldUpdate, nextUpdate := prior.GetMigrationWitnessUpdate(), next.GetMigrationWitnessUpdate()
 		if len(heldUpdate) != 0 && len(nextUpdate) != 0 && !bytes.Equal(heldUpdate, nextUpdate) {
 			return refuse("an unsettled witness update")
@@ -355,6 +362,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 	case from == protocol.EvsRepoState_EVS_REPO_MOVED && to == protocol.EvsRepoState_EVS_REPO_ARRIVING:
 		if bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
 			return refuse("a move back up under the migration that moved it")
+		}
+		if prior.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN {
+			return refuse("a move back up while the frees delete the repo's history")
 		}
 	default:
 		return refuse("%s to %s", from, to)

@@ -19,7 +19,9 @@
 //	                  company would see and why a refused one is refused (§30.8; Sidecar.ModelEgresses), a read
 //	infer.run         one prompt through the router in a run the daemon opens for it, its events streamed as
 //	                  infer.event notifications, its call recorded as a model_call through InferModelCall (R-INFER-6),
-//	                  so ur infer's calls are recorded outside the Harness too
+//	                  so ur infer's calls are recorded outside the Harness too; it runs as long as the model takes,
+//	                  past the request's bound, and ends when its caller's session does; an agent's program reaches a
+//	                  model on this device alone, since the run carries none of its own run's marks (§25.10)
 //
 // A refusal the router answers, disclosure_required naming its disclosure among them, is infer.run's reply rather than
 // an rpc error, so ur infer can take the person's acknowledgment and ask again. ur native-host relays none of these.
@@ -125,8 +127,9 @@ type DaemonInferRunParams struct {
 	Reasoning string `json:"reasoning,omitempty"`
 }
 
-// infer.run's reply: the run it opened, the canonical name the call ran under, its usage, and its error, the router's
-// refusal or the call's failure; and whether its model_call was recorded, or why not.
+// infer.run's reply: the run it opened, none for an agent's call that was refused before one; the canonical name the call
+// ran under, its usage, and its error, the router's refusal or the call's failure; and whether its model_call was
+// recorded, or why not.
 type DaemonInferRunReply struct {
 	RunId       Id          `json:"run_id"`
 	Model       string      `json:"model,omitempty"`
@@ -185,13 +188,14 @@ func daemonModelsPull(ctx context.Context, pulls *InferPulls, call *DaemonCall, 
 	})
 }
 
-// Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon
-// cannot name the caller, the closed reading.
+// Whether the call's process has a harness process among its ancestors, of the runs of any network the daemon hosts, so an
+// agent is none the less one where its call names another of the person's networks; true where the daemon cannot name the
+// caller, the closed reading. The call's own network is asked by itself too, for a call that no daemon dispatched.
 func daemonInferUnderHarness(ctx context.Context, call *DaemonCall) bool {
 	if call.Hello == nil || call.Hello.PeerPid <= 0 || call.Sidecar == nil {
 		return true
 	}
-	return call.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid))
+	return call.UnderHarness(ctx) || call.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid))
 }
 
 // What infer.run acts through: a Sidecar's router, its run store and its record's writer, and its clock; a test's in
@@ -201,6 +205,8 @@ type daemonInferRunHost struct {
 	openRun func(ctx context.Context, run *RunFile) error
 	writer  func() (RecordWriter, error)
 	clock   Clock
+	// Whether an agent's program makes the call, true where nobody can say; nil for a person's.
+	underHarness func(ctx context.Context) bool
 }
 
 // infer.run's host on sidecar.
@@ -225,7 +231,9 @@ func daemonInferRunHostOf(sidecar *Sidecar) *daemonInferRunHost {
 	}
 }
 
-// infer.run on host: a run opened, the prompt run, each event handed to notify, the call recorded.
+// infer.run on host: a run opened, the prompt run, each event handed to notify, the call recorded. That run carries none
+// of the marks of an agent's own (§25.10), so an agent reaches a model on this device alone, and is refused any other
+// before a run opens. A name of this device's never resolves to a remote model (inferRouter.baseForModel).
 func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *DaemonInferRunParams, notify func(method string, params any) error) (*DaemonInferRunReply, error) {
 	if params.Model == "" || params.Prompt == "" {
 		return nil, fmt.Errorf("%w: a model and a prompt", errDaemonInferParams)
@@ -239,12 +247,9 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 	if err != nil {
 		return nil, fmt.Errorf("no record to keep the call in: %w", err)
 	}
-	runId := NewId()
-	if err := host.openRun(ctx, &RunFile{RunId: runId, Harness: daemonInferRunHarness}); err != nil {
-		return nil, fmt.Errorf("no run to record the call in: %w", err)
-	}
 	clock := clockOrReal(host.clock)
-	reply := &DaemonInferRunReply{RunId: runId}
+	runId := NewId()
+	reply := &DaemonInferRunReply{}
 	request := &InferRequest{
 		Model:     params.Model,
 		Reasoning: params.Reasoning,
@@ -253,12 +258,33 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 	}
 	// what the call ran as, for its record: the catalog resolves it as the router does
 	var resolved *InferCall
-	if catalog, err := inferCatalogForModel(ctx, router, params.Model); err == nil {
-		if resolution, err := catalog.Resolve(params.Model, params.Reasoning); err == nil {
+	catalog, unresolved := inferCatalogForModel(ctx, router, params.Model)
+	if unresolved == nil {
+		if resolution, err := catalog.Resolve(params.Model, params.Reasoning); err != nil {
+			unresolved = err
+			if native, ok := router.(*inferRouter); ok {
+				unresolved = native.refusal(catalog, params.Model, err)
+			}
+		} else {
 			resolved = &InferCall{Request: request, Entry: resolution.Entry, Effort: resolution.Effort, Name: resolution.Name}
 			reply.Model = resolution.Name
 		}
 	}
+	if host.underHarness != nil && host.underHarness(ctx) {
+		switch {
+		case resolved == nil:
+			reply.Error = inferErrorOf(unresolved)
+			return reply, nil
+		case resolved.Entry.Kind != InferCatalogKindLocal:
+			reply.Error = &InferError{Code: InferErrorModelRefused, Model: resolved.Name,
+				Message: "an agent can use only a model on this device this way: ur models --local lists them"}
+			return reply, nil
+		}
+	}
+	if err := host.openRun(ctx, &RunFile{RunId: runId, Harness: daemonInferRunHarness}); err != nil {
+		return nil, fmt.Errorf("no run to record the call in: %w", err)
+	}
+	reply.RunId = runId
 	startedAt := clock.Now()
 	var events <-chan *InferEvent
 	if native, ok := router.(*inferRouter); ok {
@@ -508,7 +534,13 @@ func DaemonInferMethods(args *DaemonInferArgs) []*DaemonMethod {
 				if err := open(call, params); err != nil {
 					return nil, err
 				}
-				return daemonInferRun(ctx, daemonInferRunHostOf(call.Sidecar), params, call.Notify)
+				// this waits for a model, not for a person: a local one may take minutes to load and to answer, so the
+				// request's bound stands still, and the call ends when its caller's session does
+				ctx, end := call.PersonWait(ctx)
+				defer end()
+				host := daemonInferRunHostOf(call.Sidecar)
+				host.underHarness = func(ctx context.Context) bool { return daemonInferUnderHarness(ctx, call) }
+				return daemonInferRun(ctx, host, params, call.Notify)
 			},
 		},
 	}

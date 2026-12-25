@@ -8,8 +8,8 @@ import (
 	"github.com/urnetwork/sidecar/zk/vole"
 )
 
-// The prover's side of the new proof (PROOF-V2.md 12.3c): each part proven by VOLE-in-the-head over its F2
-// circuit, and a bound on a part's witness bits that the planner reads in place of the old shapes.
+// The prover's side of the proof (PROOF-V2.md 12.3c): each part proven by VOLE-in-the-head over its F2
+// circuit, and a bound on a part's witness bits that the planner reads.
 
 // Proves each part through vole over its statement's canonical bytes.
 type f2PartProver struct {
@@ -95,17 +95,13 @@ func partBitBound(statement *partStatement) int {
 	return bound
 }
 
-func (self *f2PartProver) hashCommitments() bool {
-	return true
-}
-
-// A Prover of the new proof: every part through vole, no key set to load or check. Its KeySet is the
-// proof version (PROOF-V2.md section 2). voleSettings nil is vole's defaults.
+// A Prover: every part through vole, no key set to load or check. Its KeySet is the proof version
+// (PROOF-V2.md section 2). voleSettings nil is vole's defaults.
 func NewProverF2(settings *ProverSettings, voleSettings *vole.ProveSettings) *Prover {
 	return &Prover{settings: settings, backend: newF2PartProver(voleSettings)}
 }
 
-// The sizes a send's parts are cut to under the new proof. A circuit is as long as what it opens, so nothing
+// The sizes a send's parts are cut to. A circuit is as long as what it opens, so nothing
 // has to fill a shape: what every part costs again, its key opening and its carries, is about 0.1 M witness
 // bits, and fewer, larger parts cost less. All three are functions of lengths and counts the edge sees
 // (DESIGN-DETAILS 3.3, K3).
@@ -113,9 +109,6 @@ func NewProverF2(settings *ProverSettings, voleSettings *vole.ProveSettings) *Pr
 // The header block's records: one, since a block is at most a record's content. Only a test cuts it.
 func (self *proverRun) headerSizes(length int) ([]int, error) {
 	proof := self.settings.Proof
-	if !self.hashCommitments {
-		return proof.headerSplit(length, suiteFamily(self.result.suite), self.result.version)
-	}
 	recordBytes := proof.RecordContentMaxByteCount
 	if 0 < self.settings.testHeaderRecordByteCount {
 		recordBytes = min(recordBytes, self.settings.testHeaderRecordByteCount)
@@ -144,15 +137,10 @@ func partEnvelopeGroupSize(proof *ProofSettings, commandCount int, groupMax int)
 	return size
 }
 
-// Whether a part can be proven and verified: under the new proof, its bound within the edge's witness bit
-// limit; under the old, a catalog shape that holds it.
+// Whether a part can be proven and verified: its bound within the edge's witness bit limit.
 func (self *proverRun) partFits(statement *partStatement) error {
-	if self.hashCommitments {
-		if bound := partBitBound(statement); partWitnessBitMaxCount < bound {
-			return fmt.Errorf("a part of up to %d witness bits, past the edge's %d", bound, partWitnessBitMaxCount)
-		}
-		return nil
+	if bound := partBitBound(statement); partWitnessBitMaxCount < bound {
+		return fmt.Errorf("a part of up to %d witness bits, past the edge's %d", bound, partWitnessBitMaxCount)
 	}
-	_, err := partShapeFor(self.settings.Proof, statement)
-	return err
+	return nil
 }

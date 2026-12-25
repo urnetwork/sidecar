@@ -55,10 +55,9 @@ func defaultTlsClientSettings() *tlsClientSettings {
 	}
 }
 
-// E1's suites in the order a client offers them (DESIGN-DETAILS 3.2.6), ProverSettings.SuiteOrder's
-// default: TLS 1.3's AES-128-GCM first, whose octet costs 67 witness bits of keystream over F2 against
-// ChaCha20-Poly1305's 157, then ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites. Groth16's circuits
-// cost the other way round, 729 constraints against 341, and offered ChaCha20 first. A fresh slice each call.
+// E1's suites in the order a client offers them (DESIGN-DETAILS 3.2.6), ProverSettings.SuiteOrder's default: TLS 1.3's
+// AES-128-GCM first, whose octet costs 67 witness bits of keystream over F2 against ChaCha20-Poly1305's 157, then
+// ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites. A fresh slice each call.
 func defaultTlsSuiteOrder() []uint16 {
 	return []uint16{
 		tlsSuiteAes128GcmSha256,
