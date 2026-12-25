@@ -1051,7 +1051,8 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     origin's private file system, in the bucket that holds the network's keys (§18.8's Islands; D-SDK-36), and an indexer enclave holding the network store on its persistent
                     volume, outside the incarnation's dm-crypt key, reattached at each restart
                     (DESIGN-COMPUTE.md §11.10)
-  lock, log/ (size-bounded glog)
+  lock, log/ (size-bounded: ur.log and three older files, 4 MiB each, 0600; what the daemon says to stderr, with the
+             time, since nobody reads the stderr of one that ur, launchd or Windows started; opaque ids alone, I-13)
 socket   $XDG_RUNTIME_DIR/ur/<i>.sock; macOS DARWIN_USER_TEMP_DIR (104-byte sun_path), plus, for a
          sandboxed desktop app, a short-named socket in its app-group container, a group the ur
          bundle also claims (§4.10): ~/Library/Group Containers/6BGU69Q742.group.network.ur/
