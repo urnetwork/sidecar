@@ -177,6 +177,43 @@ func TestOutboxLeavesARunsMessageToItsSession(t *testing.T) {
 	}
 }
 
+// The text of a command to an agent on another device is sent over the link the person gave it on or not at all: where evs
+// does not answer the command is refused, and the outbox neither keeps the text nor lands one a dead host left.
+func TestOutboxSendsNoCommandLater(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	subject := harnessManagementSubject(HarnessRpcPrompt, env.fix.AgentId, NewId(), []byte("session"))
+	args := &AgentSendArgs{Person: true, To: "fix", Subject: subject, Body: "run it", management: true}
+	env.away(1)
+	if _, err := env.phone.Send(world.ctx, args); !errors.Is(err, errTestAgentsAway) || errors.Is(err, ErrAgentMessageWaits) {
+		t.Fatalf("a command evs did not answer: %v", err)
+	}
+	if waiting, err := env.phone.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d messages wait after a refused command: %v", len(waiting), err)
+	}
+	sent, err := env.laptop.Send(world.ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := *sent.Message
+	if left.Id, err = NewAgentMessageId(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeAgentMessage(&left, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.phone.outboxPut(sent.RepoId, &left, data, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if landed, err := env.phone.FlushOutbox(world.ctx); err != nil || len(landed) != 0 || env.fileCount(sent.RepoId, left.Thread) != 1 {
+		t.Fatalf("the flush landed %d messages: %v", len(landed), err)
+	}
+	if waiting, err := env.phone.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d messages wait after the flush: %v", len(waiting), err)
+	}
+}
+
 // A device's store that drops nothing while keeps holds.
 type testAgentsKeepingStore struct {
 	SidecarStore

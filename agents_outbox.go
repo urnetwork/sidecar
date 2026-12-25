@@ -14,7 +14,9 @@
 // runOutbox lands what waits, on the Sidecar's lifetime: at its start, for what a host that died left, and after each send
 // that could not land its message, which its caller is told of as ErrAgentMessageWaits, so it writes no second one. A
 // run's message is its session's alone, since a run's thread takes each seq once (landWaiting): the flush drops one that
-// waited past its offer's expiry, when no session sends it any more, and leaves the others.
+// waited past its offer's expiry, when no session sends it any more, and leaves the others. The text of a command to an
+// agent on another device (harness_remote_thread.go) goes with the link the person gave it over: where it does not land
+// the command is refused, and the text is dropped rather than land once the person was told so.
 //
 // On the compute legs. Safe for concurrent use: each call reads and writes the store anew.
 
@@ -201,8 +203,12 @@ func (self *AgentsClient) wakeOutbox() {
 }
 
 // What the sender of a message kept in the outbox is told where landing it ended with err: that the message waits, unless
-// its id was given up, or it is a run's, which its session sends again.
+// its id was given up, or it is a run's, which its session sends again, or a command's text, which is dropped.
 func (self *AgentsClient) outboxLeft(message *AgentMessage, err error) error {
+	if err != nil && agentManagementSubject(message.Subject) {
+		self.outboxRemove(message.Id)
+		return err
+	}
 	if err == nil || message.Kind == AgentMessageKindRun || errors.Is(err, ErrAgentMessageIdTaken) || errors.Is(err, ErrEvsInboxMessagesOnly) {
 		return err
 	}
@@ -338,6 +344,11 @@ func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, err
 			if self.settings.Attached.OfferExpiry <= self.clock.Now().Sub(entry.composed) {
 				self.outboxRemove(entry.message.Id)
 			}
+			continue
+		}
+		if agentManagementSubject(entry.message.Subject) {
+			// a host that died left it, and its link with it
+			self.outboxRemove(entry.message.Id)
 			continue
 		}
 		if self.isOutboxUndropped(entry.message.Id) {
