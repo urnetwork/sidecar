@@ -55,6 +55,8 @@ const (
 	TeamAccessRoleBuiltIn = "built_in"
 	TeamAccessRoleGroup   = "group"
 	TeamAccessRoleTag     = "tag"
+	// one of the network's own (acl_policy_roles.go)
+	TeamAccessRoleOwn = "own"
 )
 
 // Which list of the document a rule is in.
@@ -94,6 +96,16 @@ func teamAccessRoleName(role bridge.MemberRole) string {
 	return ""
 }
 
+// The built-in role of a name TeamAccess gives, MEMBER_ROLE_UNSPECIFIED for any other text, which no change takes.
+func TeamAccessRoleOf(name string) bridge.MemberRole {
+	for _, builtIn := range teamAccessBuiltInRoles {
+		if builtIn.name == name {
+			return builtIn.role
+		}
+	}
+	return bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED
+}
+
 // One read, all of one state.
 type TeamAccess struct {
 	// The state's position in the log and its newest entry's time, ms since the epoch: what the answer is as of.
@@ -113,19 +125,54 @@ type TeamAccess struct {
 	Admins           int `json:"admins"`
 	// Where the switch for people's own Bot sessions stands (acl_attach_switch.go).
 	OwnSessions string `json:"own_sessions"`
+	// Whether the network's own roles are turned on (the team_roles feature), and what each lets its people manage, by
+	// role id, those without rights left out (config_rights.go).
+	OwnRolesOn bool                    `json:"own_roles_on"`
+	OwnRoles   []*AclOwnRole           `json:"own_roles,omitempty"`
+	RoleRights []*TeamAccessRoleRights `json:"role_rights"`
+	// The rights this device's person may sign for, an Admin's billing among the ones they can't alone; empty for one who
+	// is no Owner or Admin. And those nobody is left to complete a change of.
+	MayGiveRights     []string `json:"may_give_rights"`
+	RightsNotSignable []string `json:"rights_not_signable,omitempty"`
+	// Whether the network has exactly one Owner. If they lose their devices and have no recovery key, nobody can name
+	// another (config_owner.go), so a page advises a second.
+	OneOwner bool `json:"one_owner,omitempty"`
+	// The document's tests, and its other blocks that no page draws, by key (acl_policy_edit_read.go).
+	Tests []*TeamAccessTest `json:"tests,omitempty"`
+	Kept  []string          `json:"kept,omitempty"`
+	Saved *TeamAccessSaved  `json:"saved,omitempty"`
+}
+
+// What one of the network's own roles lets its people manage.
+type TeamAccessRoleRights struct {
+	RoleId    Id       `json:"role_id"`
+	Rights    []string `json:"rights"`
+	MemberIds []Id     `json:"member_ids"`
+	// The entry that gave them.
+	At uint64 `json:"at"`
 }
 
 // One role.
 type TeamAccessRole struct {
-	// What a question names it by, the policy's own selector but for a built-in one: built_in:owner, group:design,
-	// tag:db.
+	// What a question names it by, the policy's own selector but for a built-in one and an own one: built_in:owner,
+	// group:design, tag:db, role:<its id>.
 	Key  string `json:"key"`
 	Kind string `json:"kind"`
 	// A built-in role's name in §7.5's table, or the group's or tag's own.
 	Name string `json:"name"`
 	// Whether a directory keeps the group: SCIM's group:<name>@<domain> (§7.6).
-	Directory bool                `json:"directory,omitempty"`
-	People    []*TeamAccessPerson `json:"people"`
+	Directory bool `json:"directory,omitempty"`
+	// An own role's id, and the keys of its group and its tag, empty for none: People are its group's, DeviceIds theirs
+	// and its tag's, Reach both's.
+	RoleId *Id    `json:"role_id,omitempty"`
+	Group  string `json:"group,omitempty"`
+	Tag    string `json:"tag,omitempty"`
+	// The directory's group that an own role is compared with, empty for none.
+	DirectoryGroup string `json:"directory_group,omitempty"`
+	// The part of the block that its devices take their addresses from, <c>.<d>/<n> after the block's first two numbers,
+	// empty for none. An own role's or a built-in one's.
+	Range  string              `json:"range,omitempty"`
+	People []*TeamAccessPerson `json:"people"`
 	// Its people's standing devices, or the standing devices that carry the tag, in id order.
 	DeviceIds []Id `json:"device_ids"`
 	// The selectors a tag's tagOwners entry names, which may apply it.
@@ -148,6 +195,12 @@ type TeamAccessPerson struct {
 	Member bool `json:"member"`
 	// Whether the rows in force hold them in the role: false for one a group lists who joined after the newest base.
 	InForce bool `json:"in_force"`
+	// Every address the policy names this member by, where it is more than one.
+	Addresses []string `json:"addresses,omitempty"`
+	// What they may manage, their built-in role's rights and those the network's own roles give them, and the latter
+	// alone (config_rights.go).
+	Rights      []string `json:"rights,omitempty"`
+	GivenRights []string `json:"given_rights,omitempty"`
 }
 
 // One rule of the document.
@@ -172,6 +225,11 @@ type TeamAccessRule struct {
 	Approver    []string `json:"approver,omitempty"`
 	Approvers   int      `json:"approvers,omitempty"`
 	MaxExpiryMs int64    `json:"max_expiry_ms,omitempty"`
+	// Its exact source, by which an edit names it, the comment beside it, and its keys that no page draws; empty where
+	// the network holds no document.
+	Text    string   `json:"text,omitempty"`
+	Comment string   `json:"comment,omitempty"`
+	Kept    []string `json:"kept,omitempty"`
 }
 
 // One admitted device that is not revoked and whose member, where it names one, is still a member.
@@ -188,6 +246,14 @@ type TeamAccessDevice struct {
 	// Its address in the block, empty for none or one this device cannot read.
 	Address string `json:"address,omitempty"`
 	State   string `json:"state,omitempty"`
+	// The key of the role whose range its address is drawn from, empty for none, and whether the address lies outside it,
+	// as one drawn before the range was set does. It says nothing about who has the device.
+	RangeRole    string `json:"range_role,omitempty"`
+	OutsideRange bool   `json:"outside_range,omitempty"`
+	// Whose device let it in, nil for one a recovery key or an auth key did; and whether its person agreed to it: a device
+	// that others let in under somebody's name isn't theirs until one of their own confirms it.
+	LetInBy *Id  `json:"let_in_by,omitempty"`
+	Agreed  bool `json:"agreed,omitempty"`
 }
 
 // The network's IPv4 block (§17.4).
@@ -254,6 +320,7 @@ func NewTeamAccessView(source *TeamAccessSource) (*TeamAccessView, error) {
 	if err := self.probe(); err != nil {
 		return nil, err
 	}
+	self.openOwnRoles()
 	return self, nil
 }
 
@@ -363,7 +430,12 @@ func (self *TeamAccessView) openBuiltInRoles(memberDevices map[Id][]Id) {
 		role := &TeamAccessRole{Key: TeamAccessRoleBuiltIn + ":" + builtIn.name, Kind: TeamAccessRoleBuiltIn, Name: builtIn.name}
 		for _, memberId := range state.MemberIds() {
 			if state.Member(memberId).GetRole() == builtIn.role {
-				role.People = append(role.People, &TeamAccessPerson{MemberId: &memberId, Email: emails[memberId], Member: true, InForce: true})
+				person := &TeamAccessPerson{MemberId: &memberId, Email: emails[memberId], Member: true, InForce: true,
+					Rights: state.Rights(memberId).Names(), GivenRights: state.GivenRights(memberId).Names()}
+				if addresses := self.memberAddresses(memberId); 1 < len(addresses) {
+					person.Addresses = addresses
+				}
+				role.People = append(role.People, person)
 			}
 		}
 		self.addRole(role, memberDevices)
@@ -439,6 +511,48 @@ func (self *TeamAccessView) openTags(tagDevices map[Id][]Id) {
 	}
 }
 
+// The network's own roles after the built-in ones, in the document's order, each its group's and its tag's together, and
+// the ranges. A question about one asks for its group's holder, or for its tag's where it has no group.
+func (self *TeamAccessView) openOwnRoles() {
+	byKey := map[string]*TeamAccessRole{}
+	for _, role := range self.roles {
+		byKey[role.Key] = role
+	}
+	own := []*TeamAccessRole{}
+	for _, entry := range self.compiler.policy.Roles {
+		if entry.BuiltIn != "" {
+			if role := byKey[TeamAccessRoleBuiltIn+":"+entry.BuiltIn]; role != nil {
+				role.Range = entry.Range
+			}
+			continue
+		}
+		roleId := entry.Id
+		role := &TeamAccessRole{Key: teamAccessOwnRoleKey(roleId), Kind: TeamAccessRoleOwn, Name: entry.Name, RoleId: &roleId, Group: entry.Group, Tag: entry.Tag,
+			DirectoryGroup: entry.Directory, Range: entry.Range, People: []*TeamAccessPerson{}, DeviceIds: []Id{}, Reach: []int{}}
+		for _, key := range []string{entry.Group, entry.Tag} {
+			part := byKey[key]
+			if part == nil {
+				continue
+			}
+			role.People = append(role.People, part.People...)
+			role.DeviceIds = append(role.DeviceIds, part.DeviceIds...)
+			role.Reach = append(role.Reach, part.Reach...)
+			if _, found := self.holders[role.Key]; !found {
+				self.holders[role.Key] = self.holders[key]
+			}
+		}
+		slices.SortFunc(role.DeviceIds, Id.Cmp)
+		slices.Sort(role.Reach)
+		role.DeviceIds, role.Reach = slices.Compact(role.DeviceIds), slices.Compact(role.Reach)
+		own = append(own, role)
+	}
+	self.roles = slices.Insert(self.roles, len(teamAccessBuiltInRoles), own...)
+}
+
+func teamAccessOwnRoleKey(roleId Id) string {
+	return "role:" + roleId.String()
+}
+
 // A tag role's key by its atom, empty for a tag the head's table does not hold.
 func (self *TeamAccessView) tagKey(tagBytes []byte) string {
 	for name, tagId := range self.compiler.tagIds {
@@ -512,9 +626,10 @@ func (self *TeamAccessView) Access() *TeamAccess {
 	plan := self.addressPlan()
 	access := &TeamAccess{
 		N: state.Pin().GetVersion(), TimeMs: state.TimeMs(), ConfigVersion: state.Base().GetConfigVersion(),
-		HasDocument: self.acl.HasDocument(), Roles: self.roles, Rules: self.rules, Devices: self.devices(plan), Proposals: self.proposals(),
+		HasDocument: self.acl.HasDocument(), Saved: teamAccessSaved(state), Roles: self.roles, Rules: self.rules, Devices: self.devices(plan), Proposals: self.proposals(),
 	}
 	access.SignaturesNeeded, access.Admins = state.Threshold()
+	self.rights(access)
 	document := self.compiler.policy
 	if !access.HasDocument {
 		document = nil
@@ -526,6 +641,44 @@ func (self *TeamAccessView) Access() *TeamAccess {
 			HostCount: bridgeLowerHostCount, Taken: plan.ledger.LowerTakenCount()}
 	}
 	return access
+}
+
+// The rights the network's own roles give, and who may give them.
+func (self *TeamAccessView) rights(access *TeamAccess) {
+	state := self.source.State
+	access.OwnRolesOn = state.AuthFeatureOn(AuthFeatureTeamRoles)
+	access.RoleRights, access.MayGiveRights = []*TeamAccessRoleRights{}, []string{}
+	for _, role := range self.compiler.policy.Roles {
+		if role.BuiltIn == "" {
+			access.OwnRoles = append(access.OwnRoles, role)
+		}
+	}
+	for _, row := range state.RoleRights() {
+		if row.GetRights() == 0 {
+			continue
+		}
+		role := &TeamAccessRoleRights{RoleId: configIdOrZero(row.GetRoleId()), Rights: MemberRights(row.GetRights()).Names(), At: row.GetAt()}
+		for _, memberBytes := range row.GetMemberIds() {
+			role.MemberIds = append(role.MemberIds, configIdOrZero(memberBytes))
+		}
+		access.RoleRights = append(access.RoleRights, role)
+	}
+	owners := 0
+	for _, member := range state.members {
+		if member.GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER {
+			owners += 1
+		}
+	}
+	access.OneOwner = owners == 1
+	timeMs := max(state.TimeMs(), self.nowMs)
+	memberId, untagged := configRowMember(state.SidecarRow(self.source.SidecarId))
+	if role := state.Member(memberId).GetRole(); untagged && configAdminSignerRole(role) {
+		// an Admin may begin a change of billing, which an Owner completes
+		access.MayGiveRights = MemberRightsKnown.Names()
+	}
+	if !state.ownerLeft(nil, timeMs) {
+		access.RightsNotSignable = MemberRightBilling.Names()
+	}
 }
 
 // The block with its addresses, nil where the head holds none or this device cannot open the ledger.
@@ -571,6 +724,7 @@ func (self *TeamAccessView) devices(plan *BridgeAddressPlan) []*TeamAccessDevice
 				continue
 			}
 			device.MemberId = &memberId
+			device.LetInBy, device.Agreed = configIdOrNil(row.GetSponsor()), self.acl.ConsentedFor(sidecarId, memberId)
 		}
 		for _, tagBytes := range row.GetTagIds() {
 			if key := self.tagKey(tagBytes); key != "" {
@@ -592,6 +746,12 @@ func (self *TeamAccessView) devices(plan *BridgeAddressPlan) []*TeamAccessDevice
 		if plan != nil {
 			if address, found := plan.Address(sidecarId); found {
 				device.Address = bridgeAddressOf(address).String()
+				if role := aclRoleOfDevice(state, self.compiler.local.Roles, sidecarId); role != nil {
+					device.RangeRole, device.OutsideRange = TeamAccessRoleBuiltIn+":"+role.BuiltIn, !role.hosts.has(address&0xffff)
+					if role.BuiltIn == "" {
+						device.RangeRole = teamAccessOwnRoleKey(role.Id)
+					}
+				}
 			}
 		}
 		devices = append(devices, device)
@@ -635,5 +795,13 @@ func (self *Sidecar) TeamAccess() (*TeamAccess, error) {
 	if err != nil {
 		return nil, err
 	}
-	return view.Access(), nil
+	access := view.Access()
+	document, err := view.source.Head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := access.openSource(document); err != nil {
+		return nil, err
+	}
+	return access, nil
 }

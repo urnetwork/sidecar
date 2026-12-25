@@ -200,6 +200,14 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	// 1: the run's taint, now
 	tainted := action.readerTarget || action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
 
+	// A rule of the person's spends the approval they gave as they turned it on, and never asks for another.
+	if covers := approvalPersonRule(action); covers != nil {
+		if isTemplate {
+			return ErrApprovalRefused
+		}
+		return self.authorizePersonRule(ctx, action, decision, tainted, covers)
+	}
+
 	// Validate the live opt-in even when a standing grant may make a decision unnecessary.
 	completion := mailCompletionOf(ctx)
 	if completion != nil {

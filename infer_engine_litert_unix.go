@@ -1,4 +1,4 @@
-//go:build ur_engine && !windows && !ios_extension && !sidecar_http
+//go:build (ur_engine || darwin || (android && (arm64 || amd64))) && !windows && !ios_extension && !sidecar_http
 
 // Opening LiteRT-LM's libraries on macOS and Linux (DESIGN-COMPUTE §6.5): dlopen through purego, read only, by the path
 // the helper checked against its pin.

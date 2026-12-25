@@ -16,6 +16,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The wire form, under the given sidecar ID unless the act names its own.
 func (self *ApprovalEarlierAct) proto(sidecarId Id) *protocol.ApprovalEarlierAct {
 	if self.SidecarId != (Id{}) {
 		sidecarId = self.SidecarId
@@ -68,6 +69,7 @@ type ApprovalEarlierActView struct {
 	Same     bool   `json:"same,omitempty"`
 }
 
+// The JSON form, with the evidence as a short lower case word.
 func (self *ApprovalEarlierAct) view() *ApprovalEarlierActView {
 	view := &ApprovalEarlierActView{SidecarId: self.SidecarId, Same: self.Same,
 		Evidence: strings.ToLower(strings.TrimPrefix(self.Evidence.String(), "APPROVAL_EARLIER_EVIDENCE_"))}

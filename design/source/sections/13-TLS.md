@@ -254,7 +254,7 @@ enum TlsChargeBindStatus {
 }
 ```
 
-**Go apps (DESIGN-COMPUTE.md §58.5; not built yet, 2026-12-24).** The connections of an app's in-process listener may be handed to a Go app, whose own `http.Serve` reads them. The publish grant, the sign-in check and the end of TLS stay the sidecar's, as for any listener here.
+**Go apps (DESIGN-COMPUTE.md §58.5; being built, 2026-12-25).** Each run of a Go app has a sidecar of its own, and the connections of that sidecar's in-process listener go to the Go app, whose own `http.Serve` reads them. The publish grant, the sign-in check and the end of TLS stay the sidecar's, as for any listener here. The name's key and certificate stay with the device that hosts the Go app, whose sidecar signs each handshake for it, since a new certificate at each start would soon meet the certificate authority's weekly limit (13.8).
 
 ### 13.8 Certificates
 

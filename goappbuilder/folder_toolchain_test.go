@@ -87,6 +87,12 @@ func TestCompilerInThisProcessBuildsTheNativeOnesFile(t *testing.T) {
 	}
 }
 
+type silentPipe struct{}
+
+func (self silentPipe) Attach(send func(frames []byte)) {}
+func (self silentPipe) Open(area string, stream uint32) {}
+func (self silentPipe) Write(frames []byte)             {}
+
 // What an app on a computer does with a Go app: its builder makes the file with the compiler inside this process, and its
 // engine runs it, waits and a panic too (WASM-2, WASM-10). It needs no native compiler, so it runs on every desktop.
 func TestADesktopAppBuildsAndRunsGoApps(t *testing.T) {
@@ -138,9 +144,8 @@ func TestADesktopAppBuildsAndRunsGoApps(t *testing.T) {
 					stdout.Write(content)
 				}
 			},
-			Call: func(module string, name string, request []byte, answer func(code int32, response []byte)) {
-				answer(0, nil)
-			},
+			// these programs ask nothing of the app
+			Areas: sidecar.GoAppAreas(), Pipe: silentPipe{},
 		})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)

@@ -182,6 +182,7 @@ func (self *StorageLogTicks) scheduleAt(name string, args []byte, runAt time.Tim
 	}
 }
 
+// What makes a log task the same one: an activation by its args, every other task by the log.
 func storageLogOnceKey(name string, args []byte) string {
 	if name == StorageLogActivationTaskName {
 		return hex.EncodeToString(args)

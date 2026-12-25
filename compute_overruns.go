@@ -146,7 +146,8 @@ func (self *Sidecar) overrunReader(ctx context.Context, identity *SidecarIdentit
 	return true
 }
 
-// All decisions are made on devices with a verified untagged policy writer.
+// All decisions are made on devices with a verified untagged policy writer, by the built-in role or by an own role's
+// policy right.
 func (self *Sidecar) mayAnswerOverrun() bool {
 	identity := self.Identity()
 	state, err := self.configState()
@@ -154,7 +155,9 @@ func (self *Sidecar) mayAnswerOverrun() bool {
 		return false
 	}
 	_, signer, untagged := (&computeNetworkDisclosureConfig{state: state}).device(identity.SidecarId)
-	return untagged && signer != nil && !configRowReadOnly(state.SidecarRow(identity.SidecarId)) && signer.approvalCapable && (configAdminSignerRole(signer.role) || signer.role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN)
+	row := state.SidecarRow(identity.SidecarId)
+	memberId, _ := configRowMember(row)
+	return untagged && signer != nil && !configRowReadOnly(row) && signer.approvalCapable && state.Rights(memberId).Has(MemberRightPolicy)
 }
 
 // The signed edit can only change one provider on the direct path. Compare

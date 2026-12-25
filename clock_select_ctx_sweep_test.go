@@ -69,7 +69,7 @@
 //	  runSendWatch, mail_component_receive.go's zone wait, record_approval_state.go Run, push_poll.go run and
 //	  runCoreSync (an answer it keeps is read by no one: currentCore answers nil once the generation has ended),
 //	  harness_retry.go waitUntil, infer_compute_client.go wait, infer_download.go's waits,
-//	  model/compute_model_mirror.go readChunk, host_edge_clients.go refreshAuth, sidecar_generation_http.go's two,
+//	  host_edge_clients.go refreshAuth, sidecar_generation_http.go's two,
 //	  certsservice's caaWait and solver wait, dnsservice/feed.go parkUntil, evsservice's budget_client.go runWeights,
 //	  quota_gate.go, hdd_admission.go, budget_loop.go and hdd_loop.go Run (a lease's take fails on it, and what a
 //	  failed take forgets is the holding the end's release gives up), collect_markers.go Collect, marker.go

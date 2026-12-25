@@ -40,6 +40,7 @@ func (self *MailClient) cancelSend(ctx context.Context, sendId Id) (*SmtpSendRes
 func (self *MailClient) stopComponentReceiver() {
 }
 
+// This build asks no receiver, so there is no wait.
 func (self *MailClient) unansweredAskTimeout() time.Duration {
 	return 0
 }

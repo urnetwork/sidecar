@@ -292,7 +292,7 @@ INDEX = [
 (29, "Q-MAIL-3", "Burners live under ur.network with a label each. Superseded by @@OD:32@@."),
 (30, "Q-SMTP-2", "The send quota counts outbound connections per day, with per-connection byte and duration caps and a recipient cross-check."),
 (31, "X6; Q-MAIL-1", "Inbound routing by SNI with DANE. Its per-network IPv6 and Team dedicated IPv4 are superseded by @@OD:34@@."),
-(32, "Q-MAIL-3, Q-MAIL-10", "Burners are `<name>@<word-number>.<net>.ur.network` under a wildcard MX to `mx.<net>.ur.network`; a network's burners are linkable through its label. Supersedes @@OD:29@@."),
+(32, "Q-MAIL-3, Q-MAIL-10", "Burners are `<name>@<word-number>.<net>.ur.network` under a wildcard MX to `mx.<net>.ur.network`; a network's burners are linkable through its label. Supersedes @@OD:29@@. Burning a label also publishes a null MX there (amended 2026-12-24, @@OD:1301@@)."),
 (33, "X6; Q-MAIL-9", "Refuse non-STARTTLS senders with 530 and publish the deviation; Team networks may run a direct MX. Stands beside @@OD:34@@."),
 (34, "addresses (Q-MAIL-1, Q-TLS-1, Q-SMTP-6)", "No dedicated IPv4 or IPv6: inbound mail routes by SNI and DANE only and the M7 SNI census gates the burner launch; tlsedge shares the lb addresses through an `ssl_preread` split on TCP 443; mxedge and smtpedge use the shared lb addresses, which @@OD:124@@ settles for smtpedge."),
 (35, "X7; Q-SMTP-1", "No outbound mail until the ZK preamble proofs are sound, fast and interop-tested; burner email launches receive-only. Its external audit is dropped by @@OD:99@@, and @@OD:125@@ adds DATA coverage to the gate."),

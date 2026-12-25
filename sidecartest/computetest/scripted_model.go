@@ -292,7 +292,7 @@ func NewScriptedModel(args *ScriptedModelArgs) (*ScriptedModel, error) {
 // engine and pin its version alone. Identifiers of the format.
 var (
 	scriptedDesktopPlatforms = []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}
-	scriptedPhonePlatforms   = []string{"ios/arm64", "android/arm64"}
+	scriptedPhonePlatforms   = []string{"ios/arm64", "android/arm64", "android/amd64"}
 )
 
 // A synthetic SHA-256 for label, in lowercase hex.

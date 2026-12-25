@@ -1,15 +1,15 @@
 //go:build !ios_extension && !sidecar_http
 
-// The calls of a Go app (DESIGN-COMPUTE.md §58.5, §58.6; CO-196, CO-197): a program the person built, a .wasm file that
-// reaches the sidecar through one import for each call, ur.<area> <name>. This file holds the one table of them, what a
-// request and an answer look like, and the errors. A call without a row can't be imported, so what a Go app can do at
-// all is what is read here.
+// The calls of a Go app (DESIGN-COMPUTE.md §58.5, §58.6; CO-196, CO-197, CO-200): a program the person built, a .wasm
+// file that is joined to this app by a pipe in memory and by nothing else (go_app_pipe.go). This file holds the one
+// table of what it can ask for, how a request is read, and the errors. A call without a row is refused as newer_app, so
+// what a Go app can do at all is what is read here.
 //
-//	request   the length of a JSON head in four little-endian bytes, the head {"call":id,"args":{...}}, then bytes
-//	answer    0 with the same form, its head the call's result; else one of the codes below, its head
-//	          {"message":"...","devices":[...]}
-//	waiting   an approval, a question to the person and a device that is away never reach the file: its call stays open
-//	          until there is an answer, or until the file gives it up (ur.app cancel)
+//	request   a head {"call":"read","args":{...}} on a stream of its own, then bytes to the end (ur/wire's messages.go)
+//	answer    a head {"code":0,"result":{...}}, then bytes; or a code below with the app's own words
+//	waiting   an approval, a question to the person and a device that is away never reach the file: its stream stays
+//	          open until there is an answer, or until the file closes it, which gives the call up
+//	going on  a listener, a connection and a watch keep the stream that asked for them, and end with it
 //	unknown   an argument that this app doesn't know is refused as newer_app, never passed over
 //
 // Never a row: keys, secrets and one-time codes; approving, answering, confirming; members, devices, policy and
@@ -21,44 +21,37 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
+
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
-// What the bridge speaks. A row that is added needs no other version: a file that imports a call this app doesn't have
-// isn't started. It rises when a call that exists changes its meaning.
-const GoAppBridgeVersion = 1
-
-// Why a call failed, as the file's ur package reads it (ur/ur.go holds the same numbers). Below zero is the engine's.
-type GoAppCode int32
+// Why a call failed, as the file's ur package reads it: wire.Code's numbers.
+type GoAppCode = wire.Code
 
 const (
 	// the person said no, or a rule does
-	GoAppCodeRefused GoAppCode = iota + 1
-	GoAppCodeNotFound
+	GoAppCodeRefused  = wire.CodeRefused
+	GoAppCodeNotFound = wire.CodeNotFound
 	// somebody wrote since the version that was read
-	GoAppCodeConflict
-	GoAppCodeOverLimit
+	GoAppCodeConflict  = wire.CodeConflict
+	GoAppCodeOverLimit = wire.CodeTooMuch
 	// the device that holds the network's storage is away, and this one kept nothing of what is asked
-	GoAppCodeOffline
+	GoAppCodeOffline = wire.CodeOffline
 	// this place can't be reached from outside; the error names the devices that can
-	GoAppCodeCannotListen
-	GoAppCodeInvalid
-	GoAppCodeClosed
-	GoAppCodeFailed
+	GoAppCodeCannotListen = wire.CodeCannotListen
+	GoAppCodeInvalid      = wire.CodeInvalid
+	GoAppCodeClosed       = wire.CodeClosed
+	GoAppCodeFailed       = wire.CodeFailed
 	// it may have been done
-	GoAppCodeUncertain
+	GoAppCodeUncertain = wire.CodeUncertain
 	// this app is older than what the file asks
-	GoAppCodeNewerApp
+	GoAppCodeNewerApp = wire.CodeNewerApp
 )
-
-var goAppCodeNames = map[GoAppCode]string{
-	GoAppCodeRefused: "refused", GoAppCodeNotFound: "not_found", GoAppCodeConflict: "conflict", GoAppCodeOverLimit: "over_limit",
-	GoAppCodeOffline: "offline", GoAppCodeCannotListen: "cannot_listen", GoAppCodeInvalid: "invalid", GoAppCodeClosed: "closed",
-	GoAppCodeFailed: "failed", GoAppCodeUncertain: "uncertain", GoAppCodeNewerApp: "newer_app",
-}
 
 // A call's error as the file gets it. Message is the core's own words: it names no path, key or host of the network.
 type GoAppError struct {
@@ -71,27 +64,28 @@ type GoAppError struct {
 	cause error
 }
 
+// The code's name and the words.
 func (self *GoAppError) Error() string {
-	return goAppCodeNames[self.Code] + ": " + self.Message
+	return self.Code.String() + ": " + self.Message
 }
 
+// What went wrong underneath, for this side alone.
 func (self *GoAppError) Unwrap() error {
 	return self.cause
 }
 
+// An error for the file, with what caused it kept on this side.
 func newGoAppError(code GoAppCode, message string, cause error) *GoAppError {
 	return &GoAppError{Code: code, Message: message, cause: cause}
 }
 
-// How far a call reaches: it reads, it writes what is the person's own, it acts outward, or it goes on with a stream
-// that a call before it opened.
+// How far a call reaches: it reads, it writes what is the person's own, or it acts outward.
 type goAppCallTier int
 
 const (
 	goAppTierRead goAppCallTier = iota + 1
 	goAppTierWrite
 	goAppTierOutward
-	goAppTierStream
 )
 
 // What a call needs from the person before it runs. The handler asks for the exact thing (goAppRun.need), and the
@@ -106,46 +100,43 @@ const (
 	goAppNeedName goAppCallNeed = "name"
 	// each recipient, or the approval of the one mail
 	goAppNeedRecipient goAppCallNeed = "recipient"
-	// a stream that this run opened
-	goAppNeedStream goAppCallNeed = "stream"
 )
 
-// The areas, each an import module "ur.<area>".
+// The areas, each an import module "ur.<area>" with the one function open(stream).
 const (
-	goAppAreaApp  = "app"
-	goAppAreaTls  = "tls"
-	goAppAreaEvs  = "evs"
-	goAppAreaMail = "mail"
+	goAppAreaDevice = "device"
+	goAppAreaTls    = "tls"
+	goAppAreaEvs    = "evs"
+	goAppAreaMail   = "mail"
 )
 
 const goAppModulePrefix = "ur."
 
-// One call of the bridge.
+// One call of the bridge. One of handle and serve is set.
 type goAppCallRow struct {
-	area   string
-	name   string
-	tier   goAppCallTier
-	need   goAppCallNeed
-	handle func(ctx context.Context, run *goAppRun, request *goAppRequest) (head any, content []byte, err error)
+	area string
+	name string
+	tier goAppCallTier
+	need goAppCallNeed
+	// answers once
+	handle func(ctx context.Context, run *goAppRun, request *goAppRequest) (result any, content []byte, err error)
+	// Answers by request.answer and keeps the stream until it returns. An error before that is the answer, and one after
+	// it what the stream is closed with.
+	serve func(ctx context.Context, run *goAppRun, request *goAppRequest) error
 }
 
-// The bridge, whole. ur/bridge_wasip1.go has an import for each row and no other, which a test holds it to.
+// The bridge, whole. ur/wire's messages.go names each call that is here and no other, which a test holds it to.
 var goAppCallRows = []*goAppCallRow{
-	{area: goAppAreaApp, name: "info", tier: goAppTierRead, need: goAppNeedNothing, handle: goAppInfoCall},
-	{area: goAppAreaApp, name: "cancel", tier: goAppTierRead, need: goAppNeedNothing, handle: goAppCancelCall},
-	{area: goAppAreaTls, name: "listen", tier: goAppTierOutward, need: goAppNeedName, handle: goAppTlsListenCall},
-	{area: goAppAreaTls, name: "accept", tier: goAppTierStream, need: goAppNeedStream, handle: goAppTlsAcceptCall},
-	{area: goAppAreaTls, name: "read", tier: goAppTierStream, need: goAppNeedStream, handle: goAppTlsReadCall},
-	{area: goAppAreaTls, name: "write", tier: goAppTierStream, need: goAppNeedStream, handle: goAppTlsWriteCall},
-	{area: goAppAreaTls, name: "close", tier: goAppTierStream, need: goAppNeedStream, handle: goAppTlsCloseCall},
-	{area: goAppAreaEvs, name: "read", tier: goAppTierRead, need: goAppNeedFolder, handle: goAppEvsReadCall},
-	{area: goAppAreaEvs, name: "list", tier: goAppTierRead, need: goAppNeedFolder, handle: goAppEvsListCall},
-	{area: goAppAreaEvs, name: "write", tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
-	{area: goAppAreaEvs, name: "remove", tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
-	{area: goAppAreaMail, name: "send", tier: goAppTierOutward, need: goAppNeedRecipient, handle: goAppMailSendCall},
+	{area: goAppAreaDevice, name: wire.CallInfo, tier: goAppTierRead, need: goAppNeedNothing, handle: goAppInfoCall},
+	{area: goAppAreaTls, name: wire.CallListen, tier: goAppTierOutward, need: goAppNeedName, serve: goAppTlsListenCall},
+	{area: goAppAreaEvs, name: wire.CallRead, tier: goAppTierRead, need: goAppNeedFolder, handle: goAppEvsReadCall},
+	{area: goAppAreaEvs, name: wire.CallList, tier: goAppTierRead, need: goAppNeedFolder, handle: goAppEvsListCall},
+	{area: goAppAreaEvs, name: wire.CallWrite, tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
+	{area: goAppAreaEvs, name: wire.CallRemove, tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
+	{area: goAppAreaMail, name: wire.CallSend, tier: goAppTierOutward, need: goAppNeedRecipient, handle: goAppMailSendCall},
 }
 
-// The row of a call as an engine names it, by its import module and function; nil for none.
+// The row of a call by its area's import module and its name; nil for none.
 func goAppCallRowOf(module string, name string) *goAppCallRow {
 	for _, row := range goAppCallRows {
 		if goAppModulePrefix+row.area == module && row.name == name {
@@ -155,23 +146,25 @@ func goAppCallRowOf(module string, name string) *goAppCallRow {
 	return nil
 }
 
-// Every import module this app offers, with its functions: what an engine holds a file's import list to before it runs.
-func GoAppModules() map[string][]string {
-	modules := map[string][]string{}
+// Every area this app offers, by its import module: what an engine holds a file's import list to before it runs.
+func GoAppAreas() []string {
+	areas := []string{}
 	for _, row := range goAppCallRows {
-		module := goAppModulePrefix + row.area
-		modules[module] = append(modules[module], row.name)
+		if module := goAppModulePrefix + row.area; !slices.Contains(areas, module) {
+			areas = append(areas, module)
+		}
 	}
-	return modules
+	return areas
 }
 
 // A call as its handler gets it.
 type goAppRequest struct {
-	row *goAppCallRow
-	// the file's own id for it, which app.cancel names
-	id      uint32
-	args    json.RawMessage
-	content []byte
+	row    *goAppCallRow
+	args   json.RawMessage
+	stream *wire.Stream
+	pipe   *wire.Pipe
+	// the answer is written
+	answered bool
 }
 
 // The call's name as the record and a page show it, "evs.read".
@@ -181,10 +174,14 @@ func (self *goAppRequest) name() string {
 
 // Reads the arguments into into, refusing one that this app doesn't know.
 func (self *goAppRequest) read(into any) error {
-	decoder := json.NewDecoder(bytes.NewReader(self.args))
+	args := self.args
+	if len(args) == 0 {
+		args = json.RawMessage("{}")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(into); err != nil {
-		if fields := map[string]json.RawMessage{}; json.Unmarshal(self.args, &fields) != nil {
+		if fields := map[string]json.RawMessage{}; json.Unmarshal(args, &fields) != nil {
 			return newGoAppError(GoAppCodeInvalid, "the call's arguments don't read", err)
 		}
 		return newGoAppError(GoAppCodeNewerApp, "this app is older than what the Go app asks for", err)
@@ -192,76 +189,66 @@ func (self *goAppRequest) read(into any) error {
 	return nil
 }
 
-var errGoAppMessage = errors.New("a message of the bridge that doesn't read")
-
-// A message's head and bytes, which share its memory.
-func decodeGoAppMessage(message []byte) (head []byte, content []byte, err error) {
-	if len(message) < 4 {
-		return nil, nil, errGoAppMessage
-	}
-	byteCount := uint64(binary.LittleEndian.Uint32(message))
-	if uint64(len(message)-4) < byteCount {
-		return nil, nil, errGoAppMessage
-	}
-	return message[4 : 4+byteCount], message[4+byteCount:], nil
-}
-
-func encodeGoAppMessage(head any, content []byte) ([]byte, error) {
-	headBytes, err := json.Marshal(head)
+// The request's content, at most byteCount of it.
+func (self *goAppRequest) content(byteCount int) ([]byte, error) {
+	// a file that writes much waits less for each part to be read
+	self.stream.AddRoom(goAppContentRoomByteCount)
+	content, err := io.ReadAll(io.LimitReader(self.stream, int64(byteCount)+1))
 	if err != nil {
-		return nil, err
+		return nil, newGoAppError(GoAppCodeClosed, "the call was given up", err)
 	}
-	message := make([]byte, 0, 4+len(headBytes)+len(content))
-	message = binary.LittleEndian.AppendUint32(message, uint32(len(headBytes)))
-	message = append(message, headBytes...)
-	return append(message, content...), nil
+	if byteCount < len(content) {
+		return nil, newGoAppError(GoAppCodeOverLimit, "the file is larger than a Go app writes at once", nil)
+	}
+	return content, nil
 }
 
-// The request of a call as an engine hands it over.
-func newGoAppRequest(module string, name string, message []byte) (*goAppRequest, error) {
-	row := goAppCallRowOf(module, name)
+// How much of a request's content the file may send before any of it was read, beside what each stream begins with.
+const goAppContentRoomByteCount = 1024 * 1024
+
+// Writes the answer's head and content.
+func (self *goAppRequest) answer(result any, content []byte) error {
+	if result == nil {
+		result = struct{}{}
+	}
+	resultBytes, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	self.answered = true
+	return wire.WriteMessage(self.stream, &wire.AnswerHead{Result: resultBytes}, content)
+}
+
+// Reads the call that a stream of module's begins with.
+func readGoAppRequest(module string, stream *wire.Stream) (*goAppRequest, error) {
+	headBytes, err := wire.ReadHeadBytes(stream)
+	if err != nil {
+		return nil, newGoAppError(GoAppCodeInvalid, "the call doesn't read", err)
+	}
+	head := &wire.RequestHead{}
+	decoder := json.NewDecoder(bytes.NewReader(headBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(head); err != nil {
+		if fields := map[string]json.RawMessage{}; json.Unmarshal(headBytes, &fields) == nil {
+			return nil, newGoAppError(GoAppCodeNewerApp, "this app is older than what the Go app asks for", err)
+		}
+		return nil, newGoAppError(GoAppCodeInvalid, "the call doesn't read", err)
+	}
+	row := goAppCallRowOf(module, head.Call)
 	if row == nil {
-		return nil, newGoAppError(GoAppCodeNewerApp, fmt.Sprintf("this app has no %s %s", module, name), nil)
+		return nil, newGoAppError(GoAppCodeNewerApp, fmt.Sprintf("this app has no %q in %s", head.Call, module), nil)
 	}
-	headBytes, content, err := decodeGoAppMessage(message)
-	if err != nil {
-		return nil, newGoAppError(GoAppCodeInvalid, "the call doesn't read", err)
-	}
-	head := &struct {
-		Call uint32          `json:"call"`
-		Args json.RawMessage `json:"args"`
-	}{}
-	if err := json.Unmarshal(headBytes, head); err != nil {
-		return nil, newGoAppError(GoAppCodeInvalid, "the call doesn't read", err)
-	}
-	return &goAppRequest{row: row, id: head.Call, args: head.Args, content: content}, nil
+	return &goAppRequest{row: row, args: head.Args, stream: stream}, nil
 }
 
-// What a handler's end is to the file: the code, and the message with it.
-func goAppAnswerOf(head any, content []byte, err error) (int32, []byte) {
-	if err == nil {
-		if head == nil {
-			head = struct{}{}
-		}
-		message, encodeErr := encodeGoAppMessage(head, content)
-		if encodeErr == nil {
-			return 0, message
-		}
-		err = encodeErr
-	}
+// What a handler's error is to the file.
+func goAppErrorOf(err error) *GoAppError {
 	failed := &GoAppError{}
-	if !errors.As(err, &failed) {
-		failed = newGoAppError(GoAppCodeFailed, "the app couldn't do this", err)
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			failed = newGoAppError(GoAppCodeClosed, "the call was given up", err)
-		}
+	switch {
+	case errors.As(err, &failed):
+		return failed
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return newGoAppError(GoAppCodeClosed, "the call was given up", err)
 	}
-	message, encodeErr := encodeGoAppMessage(&struct {
-		Message string   `json:"message"`
-		Devices []string `json:"devices,omitempty"`
-	}{Message: failed.Message, Devices: failed.Devices}, nil)
-	if encodeErr != nil {
-		message = nil
-	}
-	return int32(failed.Code), message
+	return newGoAppError(GoAppCodeFailed, "the app couldn't do this", err)
 }

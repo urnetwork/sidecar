@@ -44,6 +44,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"unicode/utf8"
@@ -208,6 +209,8 @@ type Ingest struct {
 	runs      map[restorePointKey]*ingestRun
 	// events seen while a network was Locked, by session, each a missed_event once its run binds
 	lockedEvents map[restoreLockedKey]int
+	// each run's gaps its file has yet to take, by code (countGap)
+	runHeldGaps map[restorePointKey]map[string]int
 }
 
 // Ingest over the server, installed on it: its hook capture and MCP-M3-20's holds.
@@ -262,11 +265,13 @@ func NewIngest(args *IngestArgs) *Ingest {
 		cardSources:  ingestCardSources(),
 		runs:         map[restorePointKey]*ingestRun{},
 		lockedEvents: map[restoreLockedKey]int{},
+		runHeldGaps:  map[restorePointKey]map[string]int{},
 	}
 	server.stateLock.Lock()
 	server.threadSource = self.threadSource
 	server.stateLock.Unlock()
 	server.SetHookCapture(self.captureHook)
+	server.SetHookOvertaken(self.noteOvertaken)
 	if self.restore != nil {
 		server.SetHookHolds(self.restore.HookHolds())
 		// run_restore reads the same points (MCP-M3-22)
@@ -438,16 +443,74 @@ func (self *Ingest) saveRunWithLock(run *ingestRun) {
 // Counts a gap on the run's file, where it occurred, and, for a gap that can hide a change, tells the restore point its
 // next interval is foreign.
 func (self *Ingest) gap(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, code string) {
-	runs, err := network.Runs()
-	if err != nil {
-		return
-	}
-	if err := runs.AddGap(ctx, runId, code); err != nil && !errors.Is(err, sidecar.ErrRunUnknown) {
-		self.log.Warningf("[ingest]a gap was not counted: %s", err)
-	}
+	self.countGap(ctx, network, networkId, runId, code)
 	if self.restore != nil && ingestGapHidesChange(code) {
 		self.restore.NoteGap(networkId, runId)
 	}
+}
+
+// Counts a gap on the run's file, whether or not the hook that met it still waits. One the file does not take, its
+// network Locked or its disk full, is held: the run's next event counts it, and a Coverage before that names it. A
+// process that ends holding one leaves the run open, so its next start counts downtime.
+func (self *Ingest) countGap(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, code string) {
+	err := func() error {
+		runs, err := network.Runs()
+		if err != nil {
+			return err
+		}
+		return runs.AddGap(context.WithoutCancel(ctx), runId, code)
+	}()
+	if err == nil || errors.Is(err, sidecar.ErrRunUnknown) {
+		return
+	}
+	self.log.Warningf("[ingest]a gap is held, its run's file not written: %s", err)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key := restorePointKey{networkId: networkId, runId: runId}
+	if self.runHeldGaps[key] == nil {
+		self.runHeldGaps[key] = map[string]int{}
+	}
+	self.runHeldGaps[key][code] += 1
+}
+
+// Counts the run's held gaps on its file, answering those it still does not take. The run's lock is held.
+func (self *Ingest) takeHeldGapsWithLock(ctx context.Context, run *ingestRun) map[string]int {
+	key := restorePointKey{networkId: run.networkId, runId: run.runId}
+	held := func() map[string]int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		held := self.runHeldGaps[key]
+		delete(self.runHeldGaps, key)
+		return held
+	}()
+	if len(held) == 0 {
+		return nil
+	}
+	runs, err := run.network.Runs()
+	if err == nil {
+		err = runs.AddGaps(context.WithoutCancel(ctx), run.runId, held)
+	}
+	if err == nil || errors.Is(err, sidecar.ErrRunUnknown) {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.runHeldGaps[key] == nil {
+		self.runHeldGaps[key] = map[string]int{}
+	}
+	for code, count := range held {
+		self.runHeldGaps[key][code] += count
+	}
+	return maps.Clone(self.runHeldGaps[key])
+}
+
+// Counts a tool of the run that may have begun with captures before it still to come, until done closes: their scans
+// may find what it changed, so what they find is foreign. The next tool's own scan is not.
+func (self *Ingest) noteOvertaken(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, done <-chan struct{}) {
+	if self.restore != nil {
+		self.restore.NoteOvertaken(networkId, runId, done)
+	}
+	self.countGap(ctx, network, networkId, runId, sidecar.RecordCoverageGapHookFailure)
 }
 
 // Whether a coverage gap can hide a change from §16.7's attribution, which then reads the interval foreign: a missed
@@ -566,6 +629,7 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	run, err := self.runFor(ctx, captured.Network, captured.NetworkId, captured.RunId)
 	if err != nil {
 		self.log.Warningf("[ingest]a run's state could not be read: %s", err)
+		self.gap(ctx, captured.Network, captured.NetworkId, captured.RunId, sidecar.RecordCoverageGapMissedEvent)
 		return nil
 	}
 	// once the lock below is released
@@ -575,6 +639,7 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	run.isFollowing = captured.IsFollowing
 	defer func() { run.isFollowing = false }()
 	defer self.saveRunWithLock(run)
+	self.takeHeldGapsWithLock(ctx, run)
 	self.takeLockedGapsWithLock(ctx, run)
 	self.takeSpoolDropsWithLock(ctx, run)
 	now := self.clock.Now()

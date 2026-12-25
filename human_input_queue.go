@@ -33,6 +33,7 @@ type HumanInputWaitingParams struct {
 	After   uint64 `json:"after,omitempty"`
 }
 
+// The requests that wait, with the version of the queue they were read at.
 type HumanInputWaiting struct {
 	// Never 0, so that After can name it.
 	Version uint64 `json:"version"`
@@ -82,6 +83,7 @@ type humanInputQueueHost interface {
 	humanInputQueue() *HumanInputQueue
 }
 
+// The queue itself, for a type that embeds it or stands for it.
 func (self *HumanInputQueue) humanInputQueue() *HumanInputQueue {
 	return self
 }

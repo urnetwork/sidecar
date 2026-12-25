@@ -8,6 +8,7 @@ package sidecar
 
 import "context"
 
+// The daemon methods for standing approvals, which refuse calls from under a harness.
 func standingApprovalDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	method := func(name string, confirm bool, act func(ctx context.Context, call *DaemonCall, approvals *StandingApprovals, params *DaemonStandingApprovalsParams, reply *DaemonStandingApprovalsReply) error) *DaemonMethod {
 		return &DaemonMethod{Name: name, Network: true, Confirm: confirm, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {

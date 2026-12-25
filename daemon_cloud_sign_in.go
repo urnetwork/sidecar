@@ -42,6 +42,7 @@ type DaemonCloudSignInParams struct {
 	ExpectedMemberId *Id `json:"expected_member_id,omitempty"`
 }
 
+// The address of the sign in page to open.
 type DaemonCloudSignInPage struct {
 	Url string `json:"url"`
 }
@@ -63,12 +64,14 @@ type daemonCloudPicks struct {
 	picks     map[Id]*daemonCloudPick
 }
 
+// A cloud sign in under way, waiting to be ended.
 type daemonCloudPick struct {
 	session <-chan struct{}
 	// closed once cloud.sign_in_end took it
 	taken chan struct{}
 }
 
+// Starts with no sign in under way.
 func newDaemonCloudPicks() *daemonCloudPicks {
 	return &daemonCloudPicks{attempts: newDaemonConnectionAttempts(), picks: map[Id]*daemonCloudPick{}}
 }

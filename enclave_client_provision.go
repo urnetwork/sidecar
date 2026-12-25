@@ -180,6 +180,7 @@ type EnclaveProviderParams struct {
 	Network string `json:"network,omitempty"`
 }
 
+// Who provides an enclave, as far as this device can answer.
 type EnclaveProviderAnswer struct {
 	// nobody provides an enclave yet
 	None bool `json:"none"`

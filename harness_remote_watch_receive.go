@@ -222,7 +222,11 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 					}
 				}
 				send := harnessRemoteEvent(&event, self.options.Level == "status")
-				if send == nil || sshJoinedRun(self.codec.link) != (Id{}) && send.UiRequest() != nil {
+				if send == nil {
+					continue
+				}
+				isDialog, isDialogEnd := send.Type == HarnessEventUiRequest, send.Type == HarnessEventUiResponse
+				if (isDialog || isDialogEnd) && sshJoinedRun(self.codec.link) != (Id{}) || isDialogEnd && !self.codec.takesDialogEnds() {
 					continue
 				}
 				if !self.allowed(ctx) || self.codec.WriteEvent(send) != nil {

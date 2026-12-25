@@ -3,7 +3,7 @@
 package sidecar
 
 // Pulling a local model (infer_pull.go; INFER-M11-06, CO-49): through INFER-M11-11's chunked download against local
-// test servers for the api and the hub (infer_download_test.go's world), resumed at the first chunk missing; the
+// test servers for the api and the publisher (infer_download_test.go's world), resumed at the first chunk missing; the
 // engine's files whole from a local release server, a file off its pin deleted and refused; progress by the engine's
 // bytes, then the model's chunks; a model the device cannot run never pulled; a removal leaving nothing; and a local
 // call over the pulled model sending no request anywhere (IC-5).
@@ -341,7 +341,7 @@ func TestPullRemoveDeletesEveryState(t *testing.T) {
 	}
 }
 
-// A local call over a pulled model reaches the app's engine and sends no request to the api, the hub or anything
+// A local call over a pulled model reaches the app's engine and sends no request to the api or anything
 // else (IC-5): the servers see nothing while it runs.
 func TestLocalInferenceMakesNoServerRequest(t *testing.T) {
 	world := newTestInferDownloadWorld(t, 2*4096, 4096)

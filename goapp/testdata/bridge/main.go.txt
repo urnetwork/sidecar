@@ -1,5 +1,5 @@
 // Every kind of wait on the bridge, by the ur package that the library carries: calls one after another and at once,
-// one that is given up, and a server whose connections come over it. host.mjs answers. The file isn't named .go since a
+// one that is given up, a folder that is followed, and a server whose connections come over it. host.mjs answers. The file isn't named .go since a
 // release would rewrite the path of ur, which Go apps import by this one.
 package main
 
@@ -23,7 +23,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(info.Name, info.Device, info.CanListen, info.BridgeVersion)
+	fmt.Println(info.Name, info.Device, info.CanListen)
 
 	_, version, err := ur.ReadFile("notes/a.txt")
 	fmt.Println("no file:", version == "", errors.Is(err, fs.ErrNotExist))
@@ -54,6 +54,15 @@ func main() {
 	waitGroup.Wait()
 	entries, err := ur.ReadDir("many")
 	fmt.Println("at once:", readCount.Load(), len(entries), err)
+
+	watcher, err := ur.Watch("notes", ur.Since("7"))
+	if err != nil {
+		panic(err)
+	}
+	for event := range watcher.Events {
+		fmt.Println("changed:", event.Path, event.Op, event.Version)
+	}
+	fmt.Println("taken back:", errors.Is(watcher.Err(), ur.ErrRefused))
 
 	listener, err := ur.ListenTls("tls/443/notes")
 	if err != nil {

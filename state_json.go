@@ -135,6 +135,7 @@ func (self *sidecarStateDocument) leftStoresIndex(networkId Id) int {
 	})
 }
 
+// Forgets the stores that were left for the network.
 func (self *sidecarStateDocument) dropLeftStores(networkId Id) {
 	self.LeftStores = slices.DeleteFunc(self.LeftStores, func(left sidecarLeftStores) bool {
 		return left.NetworkId == networkId

@@ -7,6 +7,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -48,6 +49,11 @@ func (self *testManyWorld) start(disk *sidecar.DiskForTest) {
 
 // One tool call of run: its result's node, its state and its tool_call as one append.
 func (self *testManyWorld) toolCall(run *sidecar.SessionRun, call int) (*sidecar.SessionJournaled, error) {
+	return self.toolCallWith(self.t.Context(), run, call)
+}
+
+// toolCall under ctx.
+func (self *testManyWorld) toolCallWith(ctx context.Context, run *sidecar.SessionRun, call int) (*sidecar.SessionJournaled, error) {
 	key, parentKey := fmt.Sprintf("call %d", call), ""
 	if 0 < call {
 		parentKey = fmt.Sprintf("call %d", call-1)
@@ -56,7 +62,7 @@ func (self *testManyWorld) toolCall(run *sidecar.SessionRun, call int) (*sidecar
 	if parentKey == "" {
 		node.Item = bytes.Replace(node.Item, []byte(`"parentId":""`), []byte(`"parentId":null`), 1)
 	}
-	journaled, err := self.journal.JournalWith(self.t.Context(), run, func() *sidecar.RecordDraft {
+	journaled, err := self.journal.JournalWith(ctx, run, func() *sidecar.RecordDraft {
 		return &sidecar.RecordDraft{
 			Kind: sidecar.RecordKindToolCall, Source: sidecar.RecordSourceObserved, RunId: &run.RunId, AgentId: run.AgentId,
 			Body: &protocol.ToolCallBody{ToolName: "read", ToolUseId: key},
@@ -493,13 +499,13 @@ func TestRecordManyEndOnADiskThatFailsEverySync(t *testing.T) {
 		}
 		return errs
 	}
-	world.disk.FailSyncs(true)
+	world.disk.FailSyncs(1)
 	for i, err := range callAll() {
 		if !errors.Is(err, sidecar.ErrSidecarStoreFailed) || errors.Is(err, sidecar.ErrSidecarStoreBatchStale) {
 			t.Errorf("agent %d on a disk that syncs nothing: %v", i, err)
 		}
 	}
-	world.disk.FailSyncs(false)
+	world.disk.FailSyncs(0)
 	for i, err := range callAll() {
 		if err != nil {
 			t.Errorf("agent %d once the disk syncs: %v", i, err)
@@ -507,4 +513,96 @@ func TestRecordManyEndOnADiskThatFailsEverySync(t *testing.T) {
 	}
 	world.start(world.disk.Cut(sidecar.DiskCutsForTest[0]))
 	world.check("after the failures", runs, told)
+}
+
+// A context that counts how often it is asked whether it ended: a journal call of one node asks before each round, and
+// again at the node.
+type roundCountContext struct {
+	context.Context
+	askedCount atomic.Int64
+}
+
+func (self *roundCountContext) Err() error {
+	self.askedCount.Add(1)
+	return self.Context.Err()
+}
+
+func (self *roundCountContext) rounds() int {
+	return int(self.askedCount.Load()+1) / 2
+}
+
+// Two hundred agents record at once on a disk that fails one sync in ten, whose syncs take no time or some: each call
+// takes, asked again where its own syncs failed twice, and every entry told is there once. Logs how many rounds a call
+// needed with no limit in its way, which LogAppendRounds is set by.
+func TestRecordManyAgentsWhileSyncsFail(t *testing.T) {
+	const agentCount, callCount, faultInterval = 200, 5, 10
+	for _, yieldCount := range []int{0, 1000} {
+		world := newTestManyWorld(t)
+		limit := world.disk.AppendRounds()
+		world.disk.SetAppendRounds(math.MaxInt32)
+		world.disk.CheckpointPast(math.MaxInt64)
+		// the process's first append marks the directory as one with a log, once
+		if _, err := world.toolCall(testSessionRun(), 0); err != nil {
+			t.Fatal(err)
+		}
+		runs := []*sidecar.SessionRun{}
+		for range agentCount {
+			runs = append(runs, testSessionRun())
+		}
+		world.disk.OnAppendSync(func() {
+			for range yieldCount {
+				runtime.Gosched()
+			}
+		}, nil)
+		world.disk.FailSyncs(faultInterval)
+		resultLock := sync.Mutex{}
+		told := map[sidecar.Id][]*sidecar.SessionJournaled{}
+		roundCounts := map[int]int{}
+		failedCount := 0
+		var agents sync.WaitGroup
+		for _, run := range runs {
+			agents.Go(func() {
+				for call := 0; call < callCount; {
+					ctx := &roundCountContext{Context: t.Context()}
+					journaled, err := world.toolCallWith(ctx, run, call)
+					func() {
+						resultLock.Lock()
+						defer resultLock.Unlock()
+						roundCounts[ctx.rounds()] += 1
+						if err != nil {
+							failedCount += 1
+							return
+						}
+						told[run.RunId] = append(told[run.RunId], journaled)
+					}()
+					if err == nil {
+						call += 1
+					} else if !errors.Is(err, sidecar.ErrSidecarStoreFailed) {
+						t.Errorf("a call on a disk that fails some syncs: %v", err)
+						return
+					}
+				}
+			})
+		}
+		agents.Wait()
+		world.disk.FailSyncs(0)
+		world.disk.OnAppendSync(nil, nil)
+		most, pastLimitCount := 0, 0
+		for rounds, count := range roundCounts {
+			most = max(most, rounds)
+			if limit < rounds {
+				pastLimitCount += count
+			}
+		}
+		t.Logf("a sync of %d yields: at most %d rounds a call, %d calls past the limit of %d, %d failed; calls by rounds %v",
+			yieldCount, most, pastLimitCount, limit, failedCount, roundCounts)
+
+		world.start(world.disk.Cut(sidecar.DiskCutsForTest[0]))
+		world.check(fmt.Sprintf("after syncs of %d yields failed", yieldCount), runs, told)
+		for i, run := range runs {
+			if len(told[run.RunId]) != callCount {
+				t.Errorf("run %d: %d tool calls recorded", i, len(told[run.RunId]))
+			}
+		}
+	}
 }

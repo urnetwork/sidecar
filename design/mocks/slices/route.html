@@ -1,0 +1,176 @@
+<style>
+/* Account > Bridge (BR1) with part D of DESIGN-THIRD-PASS.md entry 5: every device's row says what is on it, and New
+   enclave under the list makes another on the last one's terms. A finger goes through the network: laptop's
+   harnesses, home-server's public name, the enclave build-box (each a device's page, BR2), then New enclave, once:
+   build-box-2 is there at once, Starting, then Running with its address.
+   Open, the slice above covers this plate's first 108px from x 144 rightwards (the .ui's own px), so every screen's
+   bar ends its 8px of air there. This plate is the lowest and the smallest to the eye, so the kit's rows are drawn
+   closer and their words a size larger. What is on a device is lit, where the app's supporting line is one grey.
+   Motion is CSS only, has no ids, and animates only opacity and transform; nothing is measured and nothing moves
+   another thing. One round is 21.8 s. The page stands as it ends: six rows, the button under the sixth. Until the
+   tap the card's lower edge is held one row up and the sixth row is clear.
+   It plays only while the deck's --d is 1, and from the start each time, as slices/tee.html does it: a paused
+   animation turns --d into --ui-route-on (none below 1, block at 1), the display of .ui-route-loop, so what is under
+   it starts new when it comes back. Where that is not supported the loop is always there, and the delay that grows
+   with 1 - --d holds the round at its start until the slice opens.
+   The bar's empty right slot carries an animation that changes nothing (.ui-route-keep). On a page where nothing
+   else moves, Firefox starts the loop's animations and shows none of them until some other style is worked out;
+   this one, changing on every frame while the slice is open, is that other style.
+   Without motion (prefers-reduced-motion, or the mock's ?rm=1) every animation is off: the list stands finished,
+   build-box-2 running, with no touch mark. */
+.ui-route.ui { padding-top: 98px; }
+.ui-route .bar { position: relative; height: 46px; }
+.ui-route .row { box-sizing: border-box; min-height: 0; height: 47px; padding: 0; }
+.ui-route .row .t { font-size: 16px; line-height: 19.5px; }
+.ui-route .row .s { font-size: 14px; line-height: 17.5px; white-space: nowrap; }
+.ui-route .row .s b { font-weight: 400; color: #f8f8f8; }
+.ui-route .row .e { font-size: 13.5px; }
+.ui-route .row .e svg.i { width: 18px; height: 18px; margin-right: -4px; }
+.ui-route .ui-route-devs { position: relative; background: none; }
+.ui-route .ui-route-devs::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 221px; border-radius: 12px 12px 0 0; background: #1c1c1c; }
+.ui-route .ui-route-skirt { position: absolute; left: 0; right: 0; bottom: 0; height: 63px; border-radius: 0 0 12px 12px; background: #1c1c1c; }
+.ui-route .ui-route-devs .row { position: relative; }
+.ui-route .ui-route-hl { position: absolute; left: -12px; right: -12px; top: 0; bottom: 0; background: rgba(248, 248, 248, 0.09); opacity: 0; }
+.ui-route .ui-route-h3 { border-radius: 0 0 12px 12px; }
+.ui-route .ui-route-swap { position: relative; }
+.ui-route .e .ui-route-swap, .ui-route .e .ui-route-was, .ui-route .e .ui-route-now { display: flex; align-items: center; gap: 6px; }
+.ui-route .ui-route-was { position: absolute; left: 0; top: 0; bottom: 0; white-space: nowrap; opacity: 0; }
+.ui-route .e .ui-route-was { left: auto; right: 0; }
+.ui-route .ui-route-make { margin-top: 10px; }
+.ui-route .ui-route-make .btn { position: relative; height: 40px; font-size: 16px; overflow: hidden; }
+.ui-route .ui-route-make .ui-route-hl { left: 0; right: 0; background: rgba(16, 16, 16, 0.2); }
+.ui-route .ui-route-terms { margin-top: 5px; text-align: center; font-size: 13.5px; line-height: 17px; color: #c4c4c4; white-space: nowrap; }
+.ui-route .ui-route-page { position: absolute; left: 0; right: 0; top: 0; bottom: 0; padding: 98px 12px 0; background: #101010; box-shadow: -14px 0 28px rgba(0, 0, 0, 0.55); opacity: 0; }
+.ui-route .ui-route-page .bar .ui-route-hl { left: 0; right: auto; top: 7px; bottom: auto; width: 40px; height: 40px; border-radius: 50%; }
+.ui-route .ui-route-page .row { height: 62px; }
+.ui-route .ui-route-page .row .t { font-size: 18px; line-height: 22px; }
+.ui-route .ui-route-page .row .s { font-size: 15px; line-height: 19px; }
+.ui-route .ui-route-page .row .e { font-size: 14.5px; }
+.ui-route .ui-route-page .dot { width: 9px; height: 9px; }
+.ui-route .ui-route-page .sec { font-size: 14.5px; margin-top: 14px; }
+.ui-route .ui-route-page .kv { font-size: 16px; }
+.ui-route .ui-route-facts { padding-top: 7px; padding-bottom: 7px; }
+.ui-route .ui-route-page .ui-route-pub { display: block; height: auto; padding: 13px 0 14px; }
+.ui-route .ui-route-name { font-size: 18px; line-height: 23px; white-space: nowrap; }
+.ui-route .ui-route-to { display: flex; justify-content: space-between; align-items: baseline; font-size: 18px; line-height: 23px; color: #989898; margin-top: 3px; }
+.ui-route .ui-route-to .go { font-size: 17px; }
+.ui-route .ui-route-hint { font-size: 15px; line-height: 20px; color: #989898; margin-top: 10px; }
+.ui-route .ui-route-hint b { display: block; font-weight: 400; color: #f8f8f8; }
+.ui-route .ui-route-state { display: flex; align-items: center; gap: 9px; padding: 13px 0 11px; }
+.ui-route .ui-route-page .ui-route-state .dot { width: 12px; height: 12px; }
+.ui-route .ui-route-state .title { font-size: 23px; }
+.ui-route .ui-route-state .go { margin-left: auto; font-size: 17px; }
+.ui-route .ui-route-kvs { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 7px 0; }
+.ui-route .ui-route-touch { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 3; }
+.ui-route .ui-route-touch i, .ui-route .ui-route-touch b { position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; box-sizing: border-box; border-radius: 50%; opacity: 0; }
+.ui-route .ui-route-touch i { background: rgba(248, 248, 248, 0.32); border: 1.5px solid rgba(248, 248, 248, 0.7); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); }
+.ui-route .ui-route-touch b { border: 2px solid rgba(248, 248, 248, 0.6); }
+
+@keyframes ui-route-list{0%{opacity:0}1.6055%,97.9358%{opacity:1}99.7706%,100%{opacity:0}}
+@keyframes ui-route-p1{0%,12.9312%{opacity:0;transform:translateX(100%)}12.9358%{opacity:1;transform:translateX(100%);animation-timing-function:cubic-bezier(.2,.7,.25,1)}14.4037%{opacity:1;transform:translateX(0)}26.8807%{opacity:1;transform:translateX(0);animation-timing-function:cubic-bezier(.5,0,.8,.4)}28.0734%{opacity:1;transform:translateX(100%)}28.078%,100%{opacity:0;transform:translateX(100%)}}
+@keyframes ui-route-p2{0%,33.2064%{opacity:0;transform:translateX(100%)}33.211%{opacity:1;transform:translateX(100%);animation-timing-function:cubic-bezier(.2,.7,.25,1)}34.6789%{opacity:1;transform:translateX(0)}47.156%{opacity:1;transform:translateX(0);animation-timing-function:cubic-bezier(.5,0,.8,.4)}48.3486%{opacity:1;transform:translateX(100%)}48.3532%,100%{opacity:0;transform:translateX(100%)}}
+@keyframes ui-route-p3{0%,53.4817%{opacity:0;transform:translateX(100%)}53.4862%{opacity:1;transform:translateX(100%);animation-timing-function:cubic-bezier(.2,.7,.25,1)}54.9541%{opacity:1;transform:translateX(0)}67.4312%{opacity:1;transform:translateX(0);animation-timing-function:cubic-bezier(.5,0,.8,.4)}68.6239%{opacity:1;transform:translateX(100%)}68.6284%,100%{opacity:0;transform:translateX(100%)}}
+@keyframes ui-route-h1{0%,12.1101%{opacity:0}12.3853%,13.1193%{opacity:1}14.5872%,100%{opacity:0}}
+@keyframes ui-route-b1{0%,26.055%{opacity:0}26.3303%,27.0642%{opacity:1}28.5321%,100%{opacity:0}}
+@keyframes ui-route-h2{0%,32.3853%{opacity:0}32.6606%,33.3945%{opacity:1}34.8624%,100%{opacity:0}}
+@keyframes ui-route-b2{0%,46.3303%{opacity:0}46.6055%,47.3394%{opacity:1}48.8073%,100%{opacity:0}}
+@keyframes ui-route-h3{0%,52.6606%{opacity:0}52.9358%,53.6697%{opacity:1}55.1376%,100%{opacity:0}}
+@keyframes ui-route-b3{0%,66.6055%{opacity:0}66.8807%,67.6147%{opacity:1}69.0826%,100%{opacity:0}}
+@keyframes ui-route-h4{0%,73.6239%{opacity:0}73.8991%,74.633%{opacity:1}76.1009%,100%{opacity:0}}
+@keyframes ui-route-push{0%,73.5321%{transform:scale(1)}73.8991%{transform:scale(0.975)}74.4495%{transform:scale(0.975);animation-timing-function:cubic-bezier(.2,.7,.25,1)}75.8257%,100%{transform:scale(1)}}
+@keyframes ui-route-grow{0%{transform:translateY(-47px)}74.4495%{transform:translateY(-47px);animation-timing-function:cubic-bezier(.2,.7,.25,1)}76.0092%,100%{transform:translateY(0)}}
+@keyframes ui-route-new{0%{opacity:0;transform:translateY(-10px)}74.7248%{opacity:0;transform:translateY(-10px);animation-timing-function:cubic-bezier(.2,.7,.25,1)}76.2844%,100%{opacity:1;transform:translateY(0)}}
+@keyframes ui-route-was{0%,83.1651%{opacity:1}84.1743%,100%{opacity:0}}
+@keyframes ui-route-now{0%,83.6239%{opacity:0}84.8165%,100%{opacity:1}}
+@keyframes ui-route-pop{0%{transform:scale(0.4)}83.6239%{transform:scale(0.4);animation-timing-function:cubic-bezier(.2,.7,.25,1)}84.7248%{transform:scale(1.45)}86.0092%,100%{transform:scale(1)}}
+@keyframes ui-route-go{0%{transform:translate(276px,294.5px)}9.5413%{transform:translate(276px,294.5px);animation-timing-function:cubic-bezier(.3,.1,.3,1)}11.8349%,14.6789%{transform:translate(250px,272.5px)}23.4862%{transform:translate(50px,149px);animation-timing-function:cubic-bezier(.3,.1,.3,1)}25.7798%,28.6239%{transform:translate(28px,125px)}29.8165%{transform:translate(262px,390.5px);animation-timing-function:cubic-bezier(.3,.1,.3,1)}32.1101%,34.9541%{transform:translate(238px,366.5px)}43.7615%{transform:translate(50px,149px);animation-timing-function:cubic-bezier(.3,.1,.3,1)}46.055%,48.8991%{transform:translate(28px,125px)}50.0917%{transform:translate(248px,439.5px);animation-timing-function:cubic-bezier(.3,.1,.3,1)}52.3853%,55.2294%{transform:translate(226px,413.5px)}64.0367%{transform:translate(50px,149px);animation-timing-function:cubic-bezier(.3,.1,.3,1)}66.3303%,69.1743%{transform:translate(28px,125px)}71.055%{transform:translate(300px,535px);animation-timing-function:cubic-bezier(.3,.1,.3,1)}73.3486%,100%{transform:translate(272px,515px)}}
+@keyframes ui-route-disc{0%,9.633%{opacity:0;transform:scale(1)}10.4587%,11.9266%{opacity:1;transform:scale(1)}12.3853%,12.7523%{opacity:1;transform:scale(0.78)}13.3028%,13.4862%{opacity:1;transform:scale(1)}14.4037%,23.578%{opacity:0;transform:scale(1)}24.4037%,25.8716%{opacity:1;transform:scale(1)}26.3303%,26.6972%{opacity:1;transform:scale(0.78)}27.2477%,27.4312%{opacity:1;transform:scale(1)}28.3486%,29.9083%{opacity:0;transform:scale(1)}30.7339%,32.2018%{opacity:1;transform:scale(1)}32.6606%,33.0275%{opacity:1;transform:scale(0.78)}33.578%,33.7615%{opacity:1;transform:scale(1)}34.6789%,43.8532%{opacity:0;transform:scale(1)}44.6789%,46.1468%{opacity:1;transform:scale(1)}46.6055%,46.9725%{opacity:1;transform:scale(0.78)}47.5229%,47.7064%{opacity:1;transform:scale(1)}48.6239%,50.1835%{opacity:0;transform:scale(1)}51.0092%,52.4771%{opacity:1;transform:scale(1)}52.9358%,53.3028%{opacity:1;transform:scale(0.78)}53.8532%,54.0367%{opacity:1;transform:scale(1)}54.9541%,64.1284%{opacity:0;transform:scale(1)}64.9541%,66.422%{opacity:1;transform:scale(1)}66.8807%,67.2477%{opacity:1;transform:scale(0.78)}67.7982%,67.9817%{opacity:1;transform:scale(1)}68.8991%,71.1468%{opacity:0;transform:scale(1)}71.9725%,73.4404%{opacity:1;transform:scale(1)}73.8991%,74.2661%{opacity:1;transform:scale(0.78)}74.8165%,75%{opacity:1;transform:scale(1)}75.9174%,100%{opacity:0;transform:scale(1)}}
+@keyframes ui-route-ring{0%,12.2936%{opacity:0;transform:scale(0.7)}12.4771%{opacity:0.75;transform:scale(0.8);animation-timing-function:cubic-bezier(.2,.7,.25,1)}14.6789%{opacity:0;transform:scale(1.9)}26.2385%{opacity:0;transform:scale(0.7)}26.422%{opacity:0.75;transform:scale(0.8);animation-timing-function:cubic-bezier(.2,.7,.25,1)}28.6239%{opacity:0;transform:scale(1.9)}32.5688%{opacity:0;transform:scale(0.7)}32.7523%{opacity:0.75;transform:scale(0.8);animation-timing-function:cubic-bezier(.2,.7,.25,1)}34.9541%{opacity:0;transform:scale(1.9)}46.5138%{opacity:0;transform:scale(0.7)}46.6972%{opacity:0.75;transform:scale(0.8);animation-timing-function:cubic-bezier(.2,.7,.25,1)}48.8991%{opacity:0;transform:scale(1.9)}52.844%{opacity:0;transform:scale(0.7)}53.0275%{opacity:0.75;transform:scale(0.8);animation-timing-function:cubic-bezier(.2,.7,.25,1)}55.2294%{opacity:0;transform:scale(1.9)}66.789%{opacity:0;transform:scale(0.7)}66.9725%{opacity:0.75;transform:scale(0.8);animation-timing-function:cubic-bezier(.2,.7,.25,1)}69.1743%{opacity:0;transform:scale(1.9)}73.8073%{opacity:0;transform:scale(0.7)}73.9908%{opacity:0.75;transform:scale(0.8);animation-timing-function:cubic-bezier(.2,.7,.25,1)}76.1927%,100%{opacity:0;transform:scale(1.9)}}
+@keyframes ui-route-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes ui-route-gate { 0%, 99.9% { --ui-route-on: none; } 100% { --ui-route-on: block; } }
+@keyframes ui-route-keep { to { opacity: 1; } }
+@supports (transition-behavior: allow-discrete) {
+  .ui-route .ui-route-gate { --ui-route-on: none; animation: ui-route-gate 1s linear both paused; animation-delay: calc(var(--d, 1) * -1s); }
+  .ui-route .ui-route-keep { animation: ui-route-keep 4s linear infinite; animation-delay: calc((1 - var(--d, 1)) * 1000000s); }
+}
+.ui-route .ui-route-loop { display: var(--ui-route-on, block); }
+.ui-route .ui-route-loop * { animation: 21.8s linear infinite backwards; animation-delay: calc((1 - var(--d, 1)) * 1000000s); }
+.ui-route .ui-route-loop .ui-route-list { animation-name: ui-route-list; } .ui-route .ui-route-loop .ui-route-p1 { animation-name: ui-route-p1; } .ui-route .ui-route-loop .ui-route-p2 { animation-name: ui-route-p2; } .ui-route .ui-route-loop .ui-route-p3 { animation-name: ui-route-p3; } .ui-route .ui-route-loop .ui-route-h1 { animation-name: ui-route-h1; } .ui-route .ui-route-loop .ui-route-h2 { animation-name: ui-route-h2; } .ui-route .ui-route-loop .ui-route-h3 { animation-name: ui-route-h3; } .ui-route .ui-route-loop .ui-route-h4 { animation-name: ui-route-h4; } .ui-route .ui-route-loop .ui-route-b1 { animation-name: ui-route-b1; } .ui-route .ui-route-loop .ui-route-b2 { animation-name: ui-route-b2; } .ui-route .ui-route-loop .ui-route-b3 { animation-name: ui-route-b3; } .ui-route .ui-route-loop .ui-route-new { animation-name: ui-route-new; } .ui-route .ui-route-loop .ui-route-was { animation-name: ui-route-was; } .ui-route .ui-route-loop .ui-route-now { animation-name: ui-route-now; }
+.ui-route .ui-route-loop .ui-route-skirt { animation-name: ui-route-grow; } .ui-route .ui-route-loop .ui-route-make .btn { animation-name: ui-route-push; } .ui-route .ui-route-loop .ui-route-now .dot { animation-name: ui-route-pop; }
+.ui-route .ui-route-loop .ui-route-touch { animation-name: ui-route-go; } .ui-route .ui-route-loop .ui-route-touch i { animation-name: ui-route-disc; } .ui-route .ui-route-loop .ui-route-touch b { animation-name: ui-route-ring; }
+.ui-route .ui-route-loop .dot.blue { animation-name: ui-route-pulse; animation-duration: 1.7s; animation-timing-function: ease-in-out; }
+.ui-route:is(:root:has(.teardown.rm) *) * { --ui-route-on: block; animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .ui-route * { --ui-route-on: block; animation: none !important; } }
+</style>
+<div class="ui ui-route">
+  <div class="ui-route-gate">
+    <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>Bridge</b><span class="ui-route-keep"></span></div>
+    <div class="ui-route-loop">
+      <div class="ui-route-list">
+        <div class="card">
+          <div class="row"><div class="m"><div class="t">Endpoints</div><div class="s">bitprecipice · <b>100.72.0.0/16</b></div></div><div class="e">6<svg class="i"><use href="#i-chev"/></svg></div></div>
+        </div>
+        <div class="card ui-route-devs">
+          <i class="ui-route-skirt"></i>
+          <div class="row"><div class="m"><div class="t">This device</div><div class="s">100.72.0.2</div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row"><i class="ui-route-hl ui-route-h1"></i><div class="m"><div class="t">laptop</div><div class="s">100.72.0.3 · <b>Codex, Claude Code</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row"><div class="m"><div class="t">desktop</div><div class="s">100.72.0.4 · <b>myapp.bitprecipice.ur.network</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row"><i class="ui-route-hl ui-route-h2"></i><div class="m"><div class="t">home-server</div><div class="s">100.72.0.5 · <b>myapi.bitprecipice.ur.network</b></div></div><div class="e"><svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row"><i class="ui-route-hl ui-route-h3"></i><div class="m"><div class="t">build-box</div><div class="s">100.72.0.6 · <b>Enclave</b></div></div><div class="e"><span class="dot"></span>Running<svg class="i"><use href="#i-chev"/></svg></div></div>
+          <div class="row ui-route-new"><div class="m"><div class="t">build-box-2</div><div class="s ui-route-swap"><span class="ui-route-was"><b>Enclave</b></span><span class="ui-route-now">100.72.0.7 · <b>Enclave</b></span></div></div><div class="e"><span class="ui-route-swap"><span class="ui-route-was"><span class="dot blue"></span>Starting</span><span class="ui-route-now"><span class="dot"></span>Running</span></span><svg class="i"><use href="#i-chev"/></svg></div></div>
+        </div>
+        <div class="ui-route-make">
+          <div class="btn"><i class="ui-route-hl ui-route-h4"></i>New enclave</div>
+          <div class="ui-route-terms">cpu-4 · Hippius <i class="pill">Privacy light</i> <span data-price="hippius:cpu-4:hour">$0.09</span>/h</div>
+        </div>
+      </div>
+      <div class="ui-route-page ui-route-p1">
+        <div class="bar"><i class="ui-route-hl ui-route-b1"></i><svg class="i"><use href="#i-back"/></svg><b>laptop</b><span></span></div>
+        <div class="card ui-route-facts">
+          <div class="kv"><span>Device</span><span>Your other device</span></div>
+          <div class="kv"><span>Address</span><span>100.72.0.3</span></div>
+        </div>
+        <div class="sec">Harnesses</div>
+        <div class="card">
+          <div class="row"><div class="m"><div class="t">Codex</div><div class="s">Add a rate limit to sign-in</div></div><div class="e"><span class="dot blue"></span>Working</div></div>
+          <div class="row"><div class="m"><div class="t">Claude Code</div><div class="s">Review release notes</div></div><div class="e"><span class="dot amber"></span>Waiting</div></div>
+        </div>
+      </div>
+      <div class="ui-route-page ui-route-p2">
+        <div class="bar"><i class="ui-route-hl ui-route-b2"></i><svg class="i"><use href="#i-back"/></svg><b>home-server</b><span></span></div>
+        <div class="card ui-route-facts">
+          <div class="kv"><span>Device</span><span>Your other device</span></div>
+          <div class="kv"><span>Address</span><span>100.72.0.5</span></div>
+        </div>
+        <div class="sec">Public names</div>
+        <div class="card">
+          <div class="row ui-route-pub">
+            <div class="ui-route-name">https://myapi.bitprecipice.ur.network</div>
+            <div class="ui-route-to"><span>→ :8080</span><span class="go">Open</span></div>
+            <div class="ui-route-hint">Anyone on the internet<b>The key stays on home-server</b></div>
+          </div>
+        </div>
+      </div>
+      <div class="ui-route-page ui-route-p3">
+        <div class="bar"><i class="ui-route-hl ui-route-b3"></i><svg class="i"><use href="#i-back"/></svg><b>build-box</b><span></span></div>
+        <div class="card ui-route-facts">
+          <div class="kv"><span>Device</span><span>Tagged device</span></div>
+          <div class="kv"><span>Address</span><span>100.72.0.6</span></div>
+        </div>
+        <div class="sec">Enclave</div>
+        <div class="card">
+          <div class="ui-route-state"><span class="dot"></span><span class="title">Running</span><span class="go">Stop</span></div>
+          <div class="ui-route-kvs">
+            <div class="kv"><span>Machine</span><span>cpu-4 · <span data-price="hippius:cpu-4:hour">$0.09</span>/h</span></div>
+            <div class="kv"><span>Seller</span><span>Hippius <i class="pill">Privacy light</i></span></div>
+          </div>
+        </div>
+        <div class="sec">Harnesses</div>
+        <div class="card">
+          <div class="row"><div class="m"><div class="t">Harness</div><div class="s">2 agents</div></div><div class="e"><span class="dot blue"></span>Working</div></div>
+        </div>
+      </div>
+      <div class="ui-route-touch"><i></i><b></b></div>
+    </div>
+  </div>
+</div>

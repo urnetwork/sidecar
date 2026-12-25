@@ -253,11 +253,11 @@ func (self *Sidecar) AwaitIdentity(ctx context.Context) (*SidecarIdentity, error
 }
 
 // The stores on this host holding a readable network credential (D-TRUST-3).
-func (self *Sidecar) hostCredentialStores() []SidecarHostCredentialStore {
+func (self *Sidecar) hostCredentialStores(mayAsk bool) []SidecarHostCredentialStore {
 	if self.hostStores == nil {
 		return nil
 	}
-	return self.hostStores()
+	return self.hostStores(mayAsk)
 }
 
 // An enrolled sidecar's alarm while a store on this host holds a readable network credential: one credential_store
@@ -267,7 +267,7 @@ func (self *Sidecar) alarmHostCredentialStores() {
 	if self.currentIdentity() == nil {
 		return
 	}
-	if stores := self.hostCredentialStores(); 0 < len(stores) {
+	if stores := self.hostCredentialStores(false); 0 < len(stores) {
 		self.log.Warningf("[sidecar]a URnetwork app or extension on this host holds a network credential")
 		self.emitEvent(SidecarEvent{Kind: SidecarEventCredentialStore})
 	}
@@ -508,6 +508,7 @@ func (self *Sidecar) isResuming() bool {
 	return self.resumes
 }
 
+// Waits until the sidecar's state satisfies done, the context ends or the sidecar closes.
 func (self *Sidecar) awaitState(ctx context.Context, done func(state SidecarState) bool) error {
 	for {
 		state, changed := self.state.Get()
@@ -532,12 +533,14 @@ func (self *Sidecar) AwaitUse(ctx context.Context) {
 	})
 }
 
+// Whether the sidecar stands locked for being idle.
 func (self *Sidecar) isIdleLocked() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.idleLockedWithLock()
 }
 
+// The same, for a caller that holds the state lock.
 func (self *Sidecar) idleLockedWithLock() bool {
 	return self.idleLocked && self.lifecycle.state == SidecarStateLocked && !self.instance.personLocked.Load()
 }

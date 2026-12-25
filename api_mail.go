@@ -7,12 +7,17 @@
 // route's shape is refused whole (ErrSidecarApiReply), never taken in part: a strict domain that is not a name of
 // two or more lowercase LDH labels among them, since a sender would put it in MAIL FROM.
 //
+// Mail that an Owner or Admin turned off for the whole network stays off for every device (owner decision 1257): the
+// enable is refused with ErrMailTurnedOff and the status says since when. Turning it on again is a person's act that no
+// device's token can make, POST /mail/enable-again, as turning it off is (cli/admin_mail_cmd.go, and the sdk's).
+//
 // On every leg but the extension's, which holds no mail.
 
 package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"time"
@@ -24,6 +29,12 @@ const (
 	sidecarMailStatusRoute = "GET /mail/status"
 )
 
+// The code of POST /mail/enable's refusal while an Owner's or Admin's off stands.
+const sidecarApiCodeMailTurnedOff = "mail_turned_off"
+
+// An Owner or Admin turned mail off for the whole network, so no device turns it on again: only an Owner or Admin does.
+var ErrMailTurnedOff = errors.New("mail: an Owner or Admin turned mail off for this network, and only an Owner or Admin turns it on again")
+
 // What POST /mail/enable answers.
 type MailEnabled struct {
 	// When the network's mail was enabled: the first enable's time, which a repeated enable answers again.
@@ -34,6 +45,9 @@ type MailEnabled struct {
 type MailNetworkStatus struct {
 	// The network has mail enabled.
 	Enabled bool
+	// When an Owner or Admin turned mail off for the whole network, zero while it is on and where nobody did. Until an
+	// Owner or Admin turns it on again, MailEnable is refused (ErrMailTurnedOff).
+	TurnedOffTime time.Time
 	// The network is at or past its storage limit, so its receivers defer mail (§20.7).
 	StorageFull bool
 	// The network is spent (§20.6).
@@ -54,7 +68,8 @@ type MailNetworkStatus struct {
 }
 
 // POST /mail/enable: enables mail for the token's network. It takes no body, and enabling an enabled network
-// answers the time of its first enable. Never the packet path.
+// answers the time of its first enable. ErrMailTurnedOff, over the *SidecarApiError, while an Owner's or Admin's off
+// stands. Never the packet path.
 func (self *SidecarApi) MailEnable(ctx context.Context) (*MailEnabled, error) {
 	answer := struct {
 		EnabledTime *int64 `json:"enabled_time"`
@@ -66,6 +81,10 @@ func (self *SidecarApi) MailEnable(ctx context.Context) (*MailEnabled, error) {
 		url:       self.settings.ApiUrl + "/mail/enable",
 		bearer:    true,
 	}, nil, &answer)
+	var refusal *SidecarApiError
+	if errors.As(err, &refusal) && refusal.Code == sidecarApiCodeMailTurnedOff {
+		return nil, fmt.Errorf("%w: %w", ErrMailTurnedOff, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -75,8 +94,8 @@ func (self *SidecarApi) MailEnable(ctx context.Context) (*MailEnabled, error) {
 	return &MailEnabled{EnabledTime: time.UnixMilli(*answer.EnabledTime).UTC()}, nil
 }
 
-// GET /mail/status: the token's network's mail status. An answer lacking any of its five fields, or naming a strict
-// domain that is no domain name, is not the route's. Never the packet path.
+// GET /mail/status: the token's network's mail status. An answer lacking any of its five fields, naming a strict
+// domain that is no domain name, or saying that mail is on and turned off, is not the route's. Never the packet path.
 func (self *SidecarApi) MailStatus(ctx context.Context) (*MailNetworkStatus, error) {
 	answer := struct {
 		Enabled                  *bool        `json:"enabled"`
@@ -87,6 +106,7 @@ func (self *SidecarApi) MailStatus(ctx context.Context) (*MailNetworkStatus, err
 		VerifiedDomains          []string     `json:"verified_domains"`
 		MaySendFromCustomDomains bool         `json:"may_send_from_custom_domains"`
 		DirectMxAddresses        []netip.Addr `json:"direct_mx_addresses"`
+		TurnedOffTime            int64        `json:"turned_off_time"`
 	}{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     sidecarMailStatusRoute,
@@ -98,7 +118,8 @@ func (self *SidecarApi) MailStatus(ctx context.Context) (*MailNetworkStatus, err
 	if err != nil {
 		return nil, err
 	}
-	if answer.Enabled == nil || answer.StorageFull == nil || answer.Spent == nil || answer.DirectMx == nil || answer.StrictDomains == nil {
+	if answer.Enabled == nil || answer.StorageFull == nil || answer.Spent == nil || answer.DirectMx == nil || answer.StrictDomains == nil ||
+		answer.TurnedOffTime < 0 || *answer.Enabled && answer.TurnedOffTime != 0 {
 		return nil, fmt.Errorf("sidecar api %s: %w", sidecarMailStatusRoute, ErrSidecarApiReply)
 	}
 	strictDomains := make([]string, 0, len(*answer.StrictDomains))
@@ -118,11 +139,15 @@ func (self *SidecarApi) MailStatus(ctx context.Context) (*MailNetworkStatus, err
 			return nil, fmt.Errorf("sidecar api %s: %w", sidecarMailStatusRoute, ErrSidecarApiReply)
 		}
 	}
-	return &MailNetworkStatus{
+	status := &MailNetworkStatus{
 		Enabled: *answer.Enabled, StorageFull: *answer.StorageFull, Spent: *answer.Spent, DirectMx: *answer.DirectMx,
 		StrictDomains: strictDomains, VerifiedDomains: answer.VerifiedDomains, DirectMxAddresses: answer.DirectMxAddresses,
 		MaySendFromCustomDomains: answer.MaySendFromCustomDomains,
-	}, nil
+	}
+	if answer.TurnedOffTime != 0 {
+		status.TurnedOffTime = time.UnixMilli(answer.TurnedOffTime).UTC()
+	}
+	return status, nil
 }
 
 // Whether domain can be a strict custom domain as GET /mail/status names one: two or more lowercase LDH labels, with

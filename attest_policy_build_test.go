@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The policy pipeline (ATTEST-M12-02): a policy built from the one before it and a change set, held to the pipeline's
-// rules and taken by the devices' own verifier once the test compute-policy key signs it; each refusal the plan names
+// rules and taken by the devices' own verifier once the tests' release keys sign it; each refusal the plan names
 // in its own test; the canonical bytes; a sitting's batches, plain and a revocation's; the staging policy under its
 // own namespace; the horizon; the signer's checks; and the support line, kept verbatim and read from the store. Off
 // the js test leg, as the store's tests are, since the store's case reads a Sidecar fixture.

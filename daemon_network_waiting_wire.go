@@ -81,6 +81,7 @@ func (self *DaemonDeviceAdmission) Admission() *SidecarStartOverAdmission {
 	}
 }
 
+// The wire form of what a device waits on, with times in milliseconds.
 func newDaemonNetworkWaitingReply(waiting SidecarWaiting) *DaemonNetworkWaitingReply {
 	reply := &DaemonNetworkWaitingReply{
 		State: string(waiting.State), Admission: newDaemonDeviceAdmission(waiting.Admission), Activator: string(waiting.Activator),

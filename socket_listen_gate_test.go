@@ -59,6 +59,8 @@ type testListenGateWorld struct {
 	stateLock sync.Mutex
 	// each action the generation took to the gate, in order
 	asked []*SidecarAction
+	// what a mail receiver's listens registered in this run (receiverListen)
+	registered []*SocketListener
 }
 
 func newTestListenGateWorld(t *testing.T) *testListenGateWorld {

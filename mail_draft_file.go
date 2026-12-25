@@ -54,10 +54,12 @@ type MailDraftFile struct {
 	Sha256    []byte `json:"sha256"`
 }
 
+// Whether two files have the same ID, name, type, size and hash.
 func (self *MailDraftFile) equal(other *MailDraftFile) bool {
 	return self.Id == other.Id && self.Name == other.Name && self.Type == other.Type && self.ByteCount == other.ByteCount && bytes.Equal(self.Sha256, other.Sha256)
 }
 
+// Whether two lists hold equal files in the same order.
 func mailDraftFilesEqual(a []*MailDraftFile, b []*MailDraftFile) bool {
 	return slices.EqualFunc(a, b, (*MailDraftFile).equal)
 }
@@ -65,6 +67,7 @@ func mailDraftFilesEqual(a []*MailDraftFile, b []*MailDraftFile) bool {
 // What a file is sent as where nothing says more.
 const mailDraftFileUnknownType = "application/octet-stream"
 
+// The store name of a draft's file.
 func mailDraftFileName(draftId Id, fileId Id) string {
 	return mailDraftFilePrefix + draftId.String() + "/" + fileId.String()
 }
@@ -259,6 +262,7 @@ func (self *MailDraftSettings) filesValid(draftId Id, files []*MailDraftFile) bo
 	return byteCount <= self.FilesMaxByteCount
 }
 
+// Whether the type is a plain media type, with no parameters, that a file can be sent as.
 func mailDraftFileTypeValid(mediaType string) bool {
 	parsed, parameters, err := mime.ParseMediaType(mediaType)
 	return err == nil && len(parameters) == 0 && parsed == mediaType && strings.Contains(mediaType, "/") && !strings.HasPrefix(mediaType, "multipart/") &&
@@ -282,6 +286,7 @@ func mailSendFilesByteCount(files []*MailDraftFile) uint64 {
 	return byteCount.count
 }
 
+// A writer that only counts what it is given.
 type mailSendCounter struct {
 	count uint64
 }
@@ -305,6 +310,7 @@ func mailSendMultipartHeader(boundary string) string {
 	return "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n--" + boundary + "\r\n"
 }
 
+// Writes the boundary and headers that go before a file's content.
 func mailSendWriteFileHeader(out io.Writer, boundary string, file *MailDraftFile) error {
 	_, err := io.WriteString(out, "--"+boundary+"\r\nContent-Type: "+file.Type+"\r\nContent-Disposition: "+
 		mime.FormatMediaType("attachment", map[string]string{"filename": file.Name})+"\r\nContent-Transfer-Encoding: base64\r\n\r\n")

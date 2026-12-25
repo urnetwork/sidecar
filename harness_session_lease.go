@@ -101,6 +101,7 @@ type sessionClaimStart struct {
 	resumes bool
 }
 
+// Takes the claim on a run's session and returns the lease on it, once the claim settings are sound.
 func (self *harnessSessionClaims) acquireLease(ctx context.Context, runId Id, vault *sessionClaimVault, how sessionClaimStart) (*harnessSessionLease, error) {
 	settings := self.settings
 	term := settings.SessionClaimDuration

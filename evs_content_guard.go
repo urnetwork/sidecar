@@ -57,6 +57,7 @@ type evsContentGuard interface {
 	runsProvenance(ctx context.Context) (tainted bool, limitedUse bool)
 }
 
+// The context key for the guard on content.
 type evsContentGuardKey struct{}
 
 // ctx of a call that guard judges.

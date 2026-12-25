@@ -28,6 +28,7 @@ type DaemonNetworkStartParams struct {
 	ClientJwt string `json:"client_jwt,omitempty"`
 }
 
+// Marks params that carry a secret.
 func (self *DaemonNetworkStartParams) daemonSecret() {}
 
 // network.start's reply: no token.

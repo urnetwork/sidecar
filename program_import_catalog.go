@@ -62,6 +62,7 @@ func (self *ProgramSettings) FeaturedCards(ctx context.Context, category string)
 	return self.featuredCards(ctx, skills)
 }
 
+// The cards for featured skills, with what an enclave offer adds when there is a provider.
 func (self *ProgramSettings) featuredCards(ctx context.Context, skills []ProgramFeaturedSkill) ([]ProgramImportCard, error) {
 	rows := make([]ProgramImportCard, 0, len(skills))
 	if len(skills) == 0 {

@@ -147,6 +147,31 @@ func TestUrStartsALogOnItsOwnClientOrInItsOwnStore(t *testing.T) {
 	}
 }
 
+// In an app's own daemon a paired device's log waits for its person, who may restore an export first. One that ur signed
+// in starts its log there as anywhere.
+func TestAPairedDeviceInAnAppsDaemonWaitsForItsPerson(t *testing.T) {
+	paired := newNetworkStartWorld(t)
+	follower := paired.follower(paired.sidecar)
+	follower.args.BootstrapFirstOwner, follower.args.PairedWaits = true, true
+	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted, StorageModeNetwork} {
+		if follower.bootstraps(mode) {
+			t.Fatalf("it starts a log unasked in %q", mode)
+		}
+	}
+	if err := paired.instance.secrets(paired.api.networkId, sidecarCoreSecretsNamespace).Put(sidecarNetworkStartName, []byte{sidecarNetworkStartIsland}); err != nil {
+		t.Fatal(err)
+	}
+	if !follower.bootstraps(StorageModeIsland) {
+		t.Fatal("it starts none once its person asked")
+	}
+	own := newPairTestWorld(t)
+	follower = paired.follower(own.sidecar)
+	follower.args.BootstrapFirstOwner, follower.args.PairedWaits = true, true
+	if !follower.bootstraps(StorageModeIsland) || !follower.bootstraps(StorageModeHosted) {
+		t.Fatal("ur login's device starts its network's log")
+	}
+}
+
 // `ur`'s device that signs in for an export starts no log, after a restart either, until its person restores none.
 func TestUrStartsNoLogWhileItWaitsForAnExport(t *testing.T) {
 	ctx := t.Context()

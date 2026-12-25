@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +71,67 @@ func TestAclWriterPlansOnlyLiveNamedMembers(t *testing.T) {
 	if err != nil || replanned.Digest == plan.Digest || !slices.Contains(replanned.Preview.Resolutions[0].SidecarIds, device.sidecarId) {
 		t.Fatalf("a changed device list did not require a fresh confirmation: %v", err)
 	}
+}
+
+// An edit in place keeps whom the head in force means by an address, whatever a proposal says of it, and asks for the
+// addresses that are new to it alone. It takes no address whose member the signed state doesn't hold.
+func TestAclWriterKeepsThePeopleOfThePolicyInForce(t *testing.T) {
+	net := newTestConfigNet(t)
+	writer := newTestAclWriterDevice(t)
+	other, _ := net.consentedMember("another member")
+	rule := func(emails ...string) []byte {
+		source := []string{}
+		for _, email := range emails {
+			source = append(source, `{"src":["user:`+email+`"],"dst":["autogroup:self"],"allow":["dial"]}`)
+		}
+		return []byte(`{"grants":[` + strings.Join(source, ",") + `]}`)
+	}
+	first, err := writer.aclWriterPlan(t.Context(), rule("person@example.test"), &AclWriterSubjects{Members: map[string]Id{"person@example.test": net.ownerMemberId}},
+		net.log.State(), testConfigHead(t, net))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := func(members map[string]Id, emails ...string) (*AclSavePlan, error) {
+		return writer.aclWriterPlan(t.Context(), rule(emails...), &AclWriterSubjects{Members: members, Held: true}, net.log.State(), first.Head)
+	}
+	for name, members := range map[string]map[string]Id{"no proposal": nil, "another proposal": {"person@example.test": other}} {
+		if plan, err := held(members, "person@example.test"); err != nil || len(plan.Preview.Resolutions) != 0 {
+			t.Errorf("%s: %+v, %v", name, plan, err)
+		}
+	}
+	var required *AclMemberLookupRequired
+	if _, err := held(nil, "person@example.test", "new@example.test"); !errors.As(err, &required) || !slices.Equal(required.Emails, []string{"new@example.test"}) {
+		t.Errorf("a new address: %v", err)
+	}
+	plan, err := held(map[string]Id{"new@example.test": other}, "person@example.test", "new@example.test")
+	if err != nil || len(plan.Preview.Resolutions) != 1 || plan.Preview.Resolutions[0].Text != "new@example.test" || plan.Preview.Resolutions[0].Id != other {
+		t.Errorf("a new address with its member: %+v, %v", plan, err)
+	}
+
+	// a head whose person left
+	gone, err := first.Head.WithFile(ConfigHeadResolvePath, testAclResolveOf(t, map[string]Id{"person@example.test": testConfigId("no member")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.aclWriterPlan(t.Context(), rule("person@example.test"), &AclWriterSubjects{Held: true}, net.log.State(), gone); !errors.As(err, &required) {
+		t.Errorf("an address whose member left: %v", err)
+	}
+	if _, err := writer.aclWriterPlan(t.Context(), rule("person@example.test"), &AclWriterSubjects{Held: true, Members: map[string]Id{}}, net.log.State(), gone); !errors.Is(err, ErrAclPolicyInvalid) {
+		t.Errorf("an address whose member left, and nobody else for it: %v", err)
+	}
+}
+
+func testAclResolveOf(t *testing.T, members map[string]Id) []byte {
+	t.Helper()
+	resolve := &protocol.ConfigResolution{}
+	for email, memberId := range members {
+		resolve.Members = append(resolve.Members, &protocol.ConfigMemberResolution{Email: email, MemberId: memberId.Bytes()})
+	}
+	encoded, err := aclSaveEncode(resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
 }
 
 // The confirmation covers the signed owner of each referenced scope even when a later

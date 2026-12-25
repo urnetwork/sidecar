@@ -58,6 +58,7 @@ func (self *Sidecar) LostKeys() (*SidecarLostKeys, bool) {
 	return self.instance.lostKeys(*networkId)
 }
 
+// What is known of a network whose keys are lost here, and false when they aren't.
 func (self *SidecarInstance) lostKeys(networkId Id) (*SidecarLostKeys, bool) {
 	passNetworkIds := self.PassOpensLostNetworks()
 	self.operationLock.Lock()

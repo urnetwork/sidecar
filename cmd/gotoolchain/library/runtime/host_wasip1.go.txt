@@ -6,7 +6,7 @@
 //	_initialize   sets the runtime up and runs the package initializers
 //	ur_start      lets main.main run
 //	ur_wake       the time that idle named has come
-//	ur_done       the ur package's: the answer to a call is there
+//	ur_data       the ur package's: bytes wait on the pipe that joins the file to its app
 //
 // Each runs goroutines until all wait, tells the host with idle when the next timer is due, and returns. When main
 // returns, the program exits through proc_exit as any other does. A program built without c-shared never pauses, and

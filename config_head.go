@@ -44,8 +44,9 @@
 // previous base's head held, byte for byte, its signer not judged again: §7.9's Writes judges a record at its parent
 // head, and D-TEAM-26 has what a since-revoked device signed stand until an Owner or Admin files another (QD-1207). A
 // record a head removes and a later head puts back is new again and judged again, so none returns under a signer who
-// no longer stands. A reader that starts at a base cannot tell a carried record from a new one and judges no record's
-// signer there, so warm, new and cold readers hold the same records at every base. The state keeps each record's
+// no longer stands. A reader that starts at a base cannot tell a carried record from a new one, so it asks whether the
+// signer could sign the record at any base so far (config_records_replay.go). Warm, new and cold readers hold the same
+// records at every base of an honest log. The state keeps each record's
 // Signed bytes' hash beside it (ConfigState), as ConfigClient's verified heads do.
 //
 // A head knows every path it may hold, and refuses one it does not, so a writer and a reader of one version agree on
@@ -823,7 +824,20 @@ func (self *ConfigHead) Names() (*protocol.ConfigNameTable, error) {
 // asks (§7.9). A head is judged at the state its base lands on, and a record once, at the base whose head first holds
 // it: CheckConfigBase judges no record the previous base's head held byte for byte (QD-1207).
 func configHeadRecordSignedByAdmin(state *ConfigState, signed *bridge.Signed, signedType bridge.SignedType) error {
-	return configHeadRecordSignedByRole(state, signed, signedType, configAdminSignerRole)
+	return configHeadRecordSignedBy(state, signed, signedType, configAdminSigns)
+}
+
+// Whether a member may sign one kind of a head's records at state.
+type configRecordSigns func(state *ConfigState, memberId Id) bool
+
+// ServiceSettings' and BridgeBlock's signers: an Owner or an Admin.
+func configAdminSigns(state *ConfigState, memberId Id) bool {
+	return configAdminSignerRole(state.Member(memberId).GetRole())
+}
+
+// VersioningRules' signers: an Owner, an Admin, a Network admin, or one whom an own role gives policy.
+func configPolicySigns(state *ConfigState, memberId Id) bool {
+	return state.Rights(memberId).Has(MemberRightPolicy)
 }
 
 // Whether a member of role signs a head's ServiceSettings or BridgeBlock (§7.9's records table, §17.8): an Owner or an
@@ -832,13 +846,14 @@ func configAdminSignerRole(role bridge.MemberRole) bool {
 	return role == bridge.MemberRole_MEMBER_ROLE_OWNER || role == bridge.MemberRole_MEMBER_ROLE_ADMIN
 }
 
-// Whether a member of role signs a head's VersioningRules (§7.9's records table): an Owner, an Admin or a Network admin.
+// Whether a built-in role signs a head's VersioningRules (§7.9's records table): an Owner, an Admin or a Network admin.
+// What asks about a person takes configPolicySigns.
 func configVersioningRulesSignerRole(role bridge.MemberRole) bool {
-	return configAdminSignerRole(role) || role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN
+	return bridge.BuiltInRights(role).Has(MemberRightPolicy)
 }
 
-// configHeadRecordSignedByAdmin with the roles a record's signer row allows: VersioningRules' adds a Network admin.
-func configHeadRecordSignedByRole(state *ConfigState, signed *bridge.Signed, signedType bridge.SignedType, allow func(role bridge.MemberRole) bool) error {
+// configHeadRecordSignedByAdmin with whom a record's signer row allows (configRecordSigns).
+func configHeadRecordSignedBy(state *ConfigState, signed *bridge.Signed, signedType bridge.SignedType, allow configRecordSigns) error {
 	signerId, err := configBaseSigner(signed)
 	if err != nil {
 		return err
@@ -861,7 +876,7 @@ func configHeadRecordSignedByRole(state *ConfigState, signed *bridge.Signed, sig
 	if !untagged {
 		return fmt.Errorf("its signer %s is a tagged sidecar", signerId)
 	}
-	if !allow(state.Member(memberId).GetRole()) {
+	if !allow(state, memberId) {
 		return fmt.Errorf("its signer %s's member holds no role that signs it", signerId)
 	}
 	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, state.IdentityKey(signerId))
@@ -897,20 +912,16 @@ func (aclPolicyRoleError) Is(target error) bool {
 // heads, and every role whose devices write none.
 var ErrAclPolicyRole error = aclPolicyRoleError{}
 
-// Whether a member of role changes the access policy (§7.5's roles table): an Owner, an Admin or a Network admin. An IT
-// admin's row holds admissions, untagged keys and reading, and its devices write config heads for the log's folds alone.
-func aclPolicyRole(role bridge.MemberRole) bool {
-	return configAdminSignerRole(role) || role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN
-}
-
 // Whether the sidecar may save the network's access policy at state, or a record that stands for one of its blocks: one
-// whose member's role changes it, else ErrAclPolicyRole for a standing device of a member, and a config writer
-// (CheckConfigHeadWriter), else ErrConfigWriterNotWriter. This device's own refusal, before it plans or signs: a reader
-// judges a base's signer by IsConfigWriter alone, so a base an IT admin's device signed stands.
+// whose member holds policy (§7.5's roles table: an Owner, an Admin or a Network admin; or by an own role,
+// config_rights.go), else ErrAclPolicyRole for a standing device of a member, and a config writer
+// (CheckConfigHeadWriter), else ErrConfigWriterNotWriter. An IT admin's row holds admissions, untagged keys and reading,
+// and its devices write config heads for the log's folds alone. This device's own refusal, before it plans or signs. A
+// reader refuses such a base too, once the team_roles feature is on (config_base_changes.go).
 func CheckAclPolicyWriter(state *ConfigState, sidecarId Id) error {
 	// before base 1 the genesis owner's device alone writes heads (IsConfigWriter)
 	if row, standing := state.standingSidecar(sidecarId, state.TimeMs()); standing && state.Base() != nil {
-		if memberId, untagged := configRowMember(row); untagged && !aclPolicyRole(state.Member(memberId).GetRole()) {
+		if memberId, untagged := configRowMember(row); untagged && !state.Rights(memberId).Has(MemberRightPolicy) {
 			return ErrAclPolicyRole
 		}
 	}
@@ -1042,7 +1053,7 @@ func checkConfigBase(head *ConfigHead, check configHeadVerification, rows *Confi
 	if versioningSigned != nil {
 		facts.versioningRulesRecordSha256 = head.recordSha256(ConfigHeadVersioningRulesPath)
 		if !configHeadRecordCarried(check.Previous.headVersioningRulesRecordSha256, facts.versioningRulesRecordSha256) {
-			err := configHeadRecordSignedByRole(check.Previous, versioningSigned, bridge.SignedType_SIGNED_VERSIONING_RULES, configVersioningRulesSignerRole)
+			err := configHeadRecordSignedBy(check.Previous, versioningSigned, bridge.SignedType_SIGNED_VERSIONING_RULES, configPolicySigns)
 			if err != nil {
 				return nil, fmt.Errorf("%w: versioning_rules: %w", ErrConfigHeadMismatch, err)
 			}
@@ -1081,11 +1092,11 @@ func checkConfigBase(head *ConfigHead, check configHeadVerification, rows *Confi
 // check.Folded; the chain recomputed from the genesis through the records before check.FoldedFrom reaches the first
 // held entry's prev_chain, and passes through check.Floor when the reader held a pin there (DESIGN-DETAILS 5.5); its
 // ServiceSettings keeps its bounds; and the base's rows hold its ServiceSettings' Team scopes exactly (QD-1163). No
-// compile is checked: the reader holds no rows at folded_through but the base's. Nor is a record's signer: this reader
-// cannot tell a record the head carries from one it first holds, so it takes both records as every reader before it
-// took them, each beside its Signed bytes' hash, and the next base keeps whichever its head carries (QD-1207). A
-// refused BridgeBlock forks no reader, so its readers may hold another, and this one holds the head's only as one a
-// head first holds, judged at check.AnchorState, none without (QD-1205).
+// compile is checked: the reader holds no rows at folded_through but the base's. Which base's head first held a record
+// this reader cannot tell, so check.records asks for its signer at each and refuses one that none takes, and a check
+// without them takes it as given. Either way its Signed bytes' hash stays beside it, and the next base keeps whichever
+// its head carries (QD-1207). A refused BridgeBlock forks no reader, so its readers may hold another, and this one holds
+// the head's only as one a head first holds, judged at check.AnchorState, none without (QD-1205).
 func checkConfigAnchor(head *ConfigHead, check *ConfigHeadCheck) (*ConfigHeadFacts, error) {
 	return checkConfigAnchorRecords(head, configHeadVerification{ConfigHeadCheck: check})
 }
@@ -1117,6 +1128,11 @@ func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*
 		}
 		if rowsErr == nil {
 			recovery = newConfigRecoveryWalk(rows.GetMembers())
+		}
+	}
+	if check.records != nil {
+		if err := check.records.holdHead(head); err != nil {
+			return nil, err
 		}
 	}
 	// the head's records walked a fold at a time, each fold let go before the next (owner decision 815)
@@ -1224,6 +1240,10 @@ func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*
 		if facts.bridgeBlockRecordSha256, err = configBridgeBlockRecordHeld(head, check.AnchorState, nil); err != nil {
 			return nil, err
 		}
+	}
+	// a start compiles nothing, so it asks alone for what holds a compile
+	if err := aclHeadUnknownWord(head); err != nil {
+		return nil, err
 	}
 	return facts, nil
 }

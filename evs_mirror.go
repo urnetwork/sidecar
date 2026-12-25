@@ -434,6 +434,7 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	return result, nil
 }
 
+// The names as a set.
 func evsMirrorSet(names []string) map[string]bool {
 	set := map[string]bool{}
 	for _, name := range names {

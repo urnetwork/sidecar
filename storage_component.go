@@ -151,6 +151,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	return component
 }
 
+// Lets the sidecar tell its storage component that the app opened.
 func init() {
 	sidecarStorageAppOpen = func(sidecar *Sidecar) {
 		if storage := sidecar.storageComponent(); storage != nil {
@@ -204,11 +205,15 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	}
 }
 
-// At Lock: closes the grace's source, then drains, fsyncs and closes the held store.
+// At Lock: ends a restore, closes the grace's source, then drains, fsyncs and closes the held store.
 func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
 	self.stateLock.Unlock()
+	if self.restoreRun != nil {
+		// one that went on would finish for a device that may be gone
+		self.restoreRun.locked(self.sidecar.enrolledNetworkId() == nil)
+	}
 	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeStore()

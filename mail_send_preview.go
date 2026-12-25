@@ -99,6 +99,7 @@ func mailSendPreviewOfSubmitted(parsed *MailParsed, fromAddress string) *mailSen
 	return parts
 }
 
+// What a preview calls the message replied to: its subject, else its message ID.
 func mailSendPreviewReplyOf(subject string, messageId string) string {
 	if subject = mailCleanLine(subject, mailIndexSubjectMaxByteCount); subject != "" {
 		return mailSendPreviewCut(subject, mailSendPreviewReplyMaxByteCount)
@@ -153,6 +154,7 @@ func (self *mailSendPreviewParts) preview(maxByteCount int) string {
 	return mailSendPreviewCut(strings.Join(append(lines, "", self.text), "\n"), maxByteCount)
 }
 
+// Cuts text to a byte limit on a rune boundary, ending with the cut mark where it fits.
 func mailSendPreviewCut(text string, maxByteCount int) string {
 	if len(text) <= maxByteCount {
 		return text

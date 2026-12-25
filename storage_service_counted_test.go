@@ -83,3 +83,53 @@ func TestStorageServiceCountedHeaderMatchesBody(t *testing.T) {
 	publish(-1)
 	check(admitted, 0, false)
 }
+
+// An iPhone or iPad tells another device neither the size nor the free space of its disk, and reads both itself.
+func TestStorageServiceStatusKeepsAPhonesDiskFromPeers(t *testing.T) {
+	backend := &StorageBackend{byteCount: 73, isCounted: true}
+	space := &StorageDiskSpace{ByteCount: 8192, FreeByteCount: 512}
+	settings := DefaultSidecarStorageSettings()
+	settings.ReserveByteCount = 1024
+	limits := DefaultStorageCapSettings()
+	limits.ReserveByteCount = settings.ReserveByteCount
+	storageCap, err := NewStorageCap(&StorageCapArgs{Store: &storageStatusRecountStore{StorageBackend: backend, disk: space}, Settings: limits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &StorageService{backend: backend, cap: storageCap, settings: settings}
+	read := func(peer *StoragePeer) *protocol.EvsStoreStatus {
+		t.Helper()
+		reply := httptest.NewRecorder()
+		service.serveStatus(reply, httptest.NewRequestWithContext(WithStoragePeer(t.Context(), peer), http.MethodGet, StorageStatusRoute, nil))
+		status := &protocol.EvsStoreStatus{}
+		if err := proto.Unmarshal(reply.Body.Bytes(), status); reply.Code != http.StatusOK || err != nil {
+			t.Fatalf("the status: %d, %v", reply.Code, err)
+		}
+		return status
+	}
+	own, admitted := &StoragePeer{InProcess: true}, &StoragePeer{Class: StoragePeerAdmitted}
+	for _, stays := range []bool{false, true} {
+		storageCap.diskStaysHere = stays
+		if status := read(own); status.GetDiskByteCount() != 8192 || status.GetDiskFreeByteCount() != 512 {
+			t.Errorf("kept %t, the device's own read: %v", stays, status)
+		}
+		status, refusal := read(admitted), storageCap.CapRefusal()
+		if status.GetStoreByteCount() != 73 || status.GetReserveByteCount() != 1024 || refusal == nil {
+			t.Fatalf("kept %t: %v, %+v", stays, status, refusal)
+		}
+		if !stays {
+			if status.GetDiskByteCount() != 8192 || status.GetDiskFreeByteCount() != 512 ||
+				*refusal != (QuotaRefusal{LimitKey: QuotaLimitKeyStoreDisk, Limit: 1024, Used: 8192 - 512}) {
+				t.Errorf("another device's: %v, %+v", status, refusal)
+			}
+			continue
+		}
+		if status.GetDiskByteCount() != 0 || status.GetDiskFreeByteCount() != 0 {
+			t.Errorf("a peer reads the phone's disk: %v", status)
+		}
+		// a peer's push is refused all the same, by the store's own bytes
+		if *refusal != (QuotaRefusal{LimitKey: QuotaLimitKeyStoreCap, Limit: 73, Used: 73}) {
+			t.Errorf("a refused push names the phone's disk: %+v", refusal)
+		}
+	}
+}

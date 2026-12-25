@@ -222,10 +222,10 @@ budgets:
     module: sidecar
     package: check
     name: TestSizeGateSidecarHttp
-    settings: "make size's sidecar_http js leg, unstripped"
+    settings: "make size's sidecar_http js leg, stripped and packed by sdk's js/cmd/packwasm"
     limits: {bytes: 41943040}
     reviewed: ""
-    note: "§18.10's miss rule allows 74,965,628 B while a Gn-in records the slip; check/'s settings hold both"
+    note: "§18.10's miss rule allows 74,965,628 B, and the slip past the goal is recorded (decision 1309); check/'s settings hold both"
   - id: ios-sidecar-role-memory
     spec: "§18.4's iOS row: the sidecar role in 32 MiB"
     kind: memory

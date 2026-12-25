@@ -1,0 +1,4 @@
+[
+  {"byte_count":2481831936,"index_sha256":"a2e8cbe501109cdaf1c8b4d75474b597c59a8f188644e0a0150ff1fbdc25590d","name":"gemma-4-E2B-it.litertlm","sha256":"3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415"},
+  {"byte_count":3486040064,"index_sha256":"e204cf823eeafb45e197bb39a2ae102e3c65c5cb9b80bd7a621d63ded7f5fb3b","name":"gemma-4-E4B-it.litertlm","sha256":"5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d"}
+]

@@ -127,6 +127,8 @@ type MailParsed struct {
 	// The addresses its Reply-To fields name, in their order. A field that holds none that parses stands whole, on one
 	// line.
 	ReplyTo []string
+	// The values of its To, Cc and Bcc fields, in their order, as sent (mail_file_names.go).
+	recipientFields []string
 	// The first text part's text, decoded and cleaned, line breaks kept, at most DecodedMaxByteCount bytes.
 	Text string
 	// Whether it has text that Text doesn't show as it is: HTML, of which Text has the words alone, or another part, as
@@ -301,9 +303,12 @@ func (self *mailParseWalk) message() {
 			if _, ok := values[key]; !ok {
 				values[key] = fields.Value()
 			}
-			if key == "reply-to" {
+			switch key {
+			case "reply-to":
 				// a mail program may go by any of several
 				self.parsed.ReplyTo = append(self.parsed.ReplyTo, mailReplyTo(fields.Value())...)
+			case "to", "cc", "bcc":
+				self.parsed.recipientFields = append(self.parsed.recipientFields, fields.Value())
 			}
 		}
 		if err == nil {

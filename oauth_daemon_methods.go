@@ -368,6 +368,7 @@ type daemonConnectionAttempts struct {
 	replaced map[*Sidecar]chan struct{}
 }
 
+// Starts with no connection attempt.
 func newDaemonConnectionAttempts() *daemonConnectionAttempts {
 	return &daemonConnectionAttempts{replaced: map[*Sidecar]chan struct{}{}}
 }

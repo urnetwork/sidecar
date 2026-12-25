@@ -11,6 +11,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/urnetwork/sidecar"
@@ -81,11 +82,19 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 			}
 		}
 	}
+	held := self.takeHeldGapsWithLock(ctx, run)
 	gaps := []string{}
-	if runs, err := run.network.Runs(); err == nil {
-		if file, err := runs.Get(run.runId); err == nil {
+	runs, err := run.network.Runs()
+	if err == nil {
+		var file *sidecar.RunFile
+		if file, err = runs.Get(run.runId); err == nil {
 			gaps = slices.Clone(file.Gaps)
 		}
+	}
+	if errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+		// the file's gaps cannot be read, and an entry without them would read complete: idling tries again
+		self.armIdleWithLock(run)
+		return
 	}
 	for i, gap := range gaps {
 		if _, _, ok := sidecar.RecordCoverageGapParse(gap); !ok {
@@ -94,6 +103,8 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 		}
 	}
 	gaps = slices.DeleteFunc(gaps, func(gap string) bool { return gap == "" })
+	// those the file does not take, which the entry names all the same
+	gaps = sidecar.RecordCoverageGapsAdd(gaps, held)
 	sources := slices.Clone(state.Sources)
 	if gateway, ok := run.network.(ingestGatewayNetwork); ok && gateway.SessionGatewayRecorded(run.runId) &&
 		!slices.Contains(sources, sidecar.RecordCoverageSourceGateway) {

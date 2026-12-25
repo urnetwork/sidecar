@@ -95,8 +95,10 @@ type ComputePlanRequest struct {
 type ComputeTiers struct {
 	// Only the paired control session supplies its resolved network to
 	// bind a later confirmation. The public price feed has no network.
-	NetworkId   *Id                   `json:"network_id,omitempty"`
-	SalesOpen   bool                  `json:"sales_open"`
+	NetworkId *Id  `json:"network_id,omitempty"`
+	SalesOpen bool `json:"sales_open"`
+	// Why no plan is sold to this network where others can buy one: ComputeRefusalOwnStorage. Empty for none.
+	NotForSale  string                `json:"not_for_sale,omitempty"`
 	Plans       []*ComputePlan        `json:"plans"`
 	PriceList   json.RawMessage       `json:"price_list"`
 	NetworkPlan string                `json:"network_plan"`

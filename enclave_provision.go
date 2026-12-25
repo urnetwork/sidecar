@@ -233,7 +233,8 @@ func (self *EnclaveProvisioner) prepare(ctx context.Context, review EnclaveLaunc
 			return nil, ErrEnclaveSettingsConflict
 		}
 		file = &EnclaveSettingsFile{Version: enclaveSettingsVersion, EnclaveId: review.EnclaveId, Name: review.Name, Shape: review.Shape,
-			Role: review.Role, Provider: review.Provider, Egress: review.Egress}
+			Role: review.Role, Provider: review.Provider, Egress: review.Egress,
+			Accepted: enclaveAcceptedTerms(ctx, review, self.device.clock.Now().UnixMilli())}
 	} else {
 		if file == nil || len(file.Incarnations) == 0 || file.Name != review.Name || file.Provider != review.Provider || file.Role != review.Role || file.Egress != review.Egress || file.Shape != review.Shape || file.Label != "" {
 			return nil, ErrEnclaveSettingsConflict

@@ -480,7 +480,7 @@ func TestSignedVectorsAreByteEqual(t *testing.T) {
 			vectors.Trees = append(vectors.Trees, tree)
 		}
 
-		for _, profile := range testPresenceProfiles(t) {
+		for _, profile := range testP256PresenceProfiles(t) {
 			for _, size := range []int{1, 5} {
 				statements := testActStatements(size)
 				statementDigests := testActDigests(statements)

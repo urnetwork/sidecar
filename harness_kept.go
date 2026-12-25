@@ -147,10 +147,12 @@ type HarnessKeptSettings struct {
 	DiskLowByteCount int64
 }
 
+// The settings used when none are given.
 func DefaultHarnessKeptSettings() *HarnessKeptSettings {
 	return &HarnessKeptSettings{RetryFirst: time.Minute, RetryMax: time.Hour, ActTimeout: 5 * time.Minute, DiskLowByteCount: 1024 * 1024 * 1024}
 }
 
+// The given settings, or the defaults when nil.
 func harnessKeptSettingsOr(settings *HarnessKeptSettings) *HarnessKeptSettings {
 	if settings == nil {
 		return DefaultHarnessKeptSettings()

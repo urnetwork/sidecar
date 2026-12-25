@@ -169,6 +169,7 @@ type memberSetting struct {
 	isText bool
 }
 
+// The setting's path joined with dots.
 func (self *memberSetting) name() string {
 	return strings.Join(self.path, ".")
 }
@@ -195,6 +196,7 @@ var memberSettings = func() []*memberSetting {
 	return settings
 }()
 
+// The setting of that name, or nil.
 func memberSettingOf(name string) *memberSetting {
 	for _, setting := range memberSettings {
 		if setting.name() == name {
@@ -682,6 +684,7 @@ func (self *Sidecar) MemberSettingsReview(ctx context.Context) (*MemberSettingsR
 	return read.review(), nil
 }
 
+// A copy of what a read passed over, left unconfirmed or didn't use.
 func (self *MemberHarnessConfigRead) review() *MemberSettingsReview {
 	return &MemberSettingsReview{PassedOver: slices.Clone(self.PassedOverDevices), Unconfirmed: slices.Clone(self.Unconfirmed), NotUsed: slices.Clone(self.NotUsed)}
 }
@@ -705,6 +708,7 @@ func (self *Sidecar) ConfirmMemberSettings(ctx context.Context, args *MemberHarn
 	return read.review(), nil
 }
 
+// Turns the person's answers into edits of the config, refusing unknown names and bad values.
 func memberSettingsAnswerChange(answers []MemberSettingAnswer) (MemberHarnessConfigChange, error) {
 	edits := []*MemberHarnessConfigEdit{}
 	for _, answer := range answers {
@@ -749,6 +753,7 @@ func (self *MemberHarnessConfigRead) unconfirmed(name string) *MemberHarnessConf
 	return nil
 }
 
+// The stricter of two approvals settings: only asking tightens what is held.
 func stricterApprovals(a json.RawMessage, b json.RawMessage) (json.RawMessage, bool, error) {
 	if b == nil {
 		return a, true, nil

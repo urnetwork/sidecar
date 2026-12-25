@@ -886,6 +886,7 @@ func (self *SidecarInstance) addBusyCheck(busy func() bool) (remove func()) {
 	return func() { self.busyChecks.Remove(checkId) }
 }
 
+// Whether any registered check says that the instance is busy.
 func (self *SidecarInstance) busy() bool {
 	return slices.ContainsFunc(self.busyChecks.Get(), func(busy func() bool) bool { return busy() })
 }

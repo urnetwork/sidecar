@@ -20,6 +20,7 @@ var errOldStorageUnsettled = errors.New("it isn't known yet whether this device 
 // without the storage component, whose stores are under the instance's directory.
 var sidecarStoreIsAt func(sidecar *Sidecar, networkId Id, placeId Id) (bool, error)
 
+// Whether there is a store at the place, asking the storage component where the build has one.
 func (self *Sidecar) storeIsAt(networkId Id, placeId Id) (bool, error) {
 	if sidecarStoreIsAt != nil {
 		return sidecarStoreIsAt(self, networkId, placeId)

@@ -30,6 +30,7 @@ type harnessLinkTurns struct {
 	waiting []*harnessLinkTurn
 }
 
+// Takes the turn or queues for it, a stop going ahead of other agents' calls that aren't stops.
 func (self *harnessLinkTurns) enter(turn *harnessLinkTurn) {
 	self.lock.Lock()
 	defer self.lock.Unlock()

@@ -21,8 +21,9 @@
 //   - second selector: a rotation's call publishes another and retires the first in one write that adds no copy but
 //     the new selector's own (QD-1190), and key expiry's run once the first's keep has passed takes it out with its
 //     own copy while the label's copies stay;
-//   - burn: Burn retires the label's last selector through the laptop's SmtpDkimKeys and changes no DNS (the zone's
-//     serial as before), while the receiver answers 550 5.1.1 for the label at once (§15.9's burn row);
+//   - burn: Burn retires the label's last selector through the laptop's SmtpDkimKeys, which changes no DNS (the zone's
+//     serial as before), while the receiver answers 550 5.1.1 for the label at once (§15.9's burn row). This world binds
+//     no POST /mail/burned, so what follows is the selectors' alone: the null MX is the receive-only half's to show;
 //   - last selector: key expiry's run once that keep has passed takes the last selector out, its write deleting the
 //     copies, so nothing stands at or under the label and the wildcard answers it alone again;
 //   - never: the burner's address reaches no store a server holds in the clear, nor does its label, but in DNS's rows
@@ -248,7 +249,7 @@ func s10ReplyingRun(t testing.TB, settings *S10ReplyingSettings) func(ctx contex
 			return fmt.Errorf("the first selector's expiry: %w", err)
 		}
 
-		// burn: the last selector retired, no DNS change, and the label refused at RCPT at once
+		// burn: the last selector retired with no DNS change of its own, and the label refused at RCPT at once
 		if err := world.Owner.Burn(ctx, created.Address); err != nil {
 			return fmt.Errorf("burn: %w", err)
 		}

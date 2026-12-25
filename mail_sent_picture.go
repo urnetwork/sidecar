@@ -109,6 +109,7 @@ func mailSentImageOf(ctx context.Context, data []byte, settings *MailSentPicture
 	return copied, nil
 }
 
+// Decodes a picture within the settings' limits and makes the copy that is shown.
 func mailSentImageCopy(ctx context.Context, data []byte, settings *MailSentPictureSettings) (*MailSentImage, error) {
 	reader := func() io.Reader { return &mailSentImageReader{ctx: ctx, reader: bytes.NewReader(data)} }
 	var config image.Config
@@ -206,6 +207,7 @@ func mailSentImageSize(width int, height int, settings *MailSentPictureSettings)
 	return max(1, int(float64(width)*scale)), max(1, int(float64(height)*scale))
 }
 
+// Whether the image says it has no transparent pixel.
 func mailSentImageOpaque(source image.Image) bool {
 	known, ok := source.(interface{ Opaque() bool })
 	return ok && known.Opaque()

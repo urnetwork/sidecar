@@ -394,6 +394,8 @@ type recoverTestHeads struct {
 	forged    *ConfigHead
 	ladderKey *EvsRepoKey
 	reads     []uint64
+	// How many of the next reads the store doesn't answer.
+	unanswered int
 	// Runs once when recovery first reads a head.
 	beforeFirstRead func()
 }
@@ -403,6 +405,10 @@ func (self *recoverTestHeads) ReadRecoveryHead(ctx context.Context, key *EvsRepo
 	if self.beforeFirstRead != nil {
 		self.beforeFirstRead()
 		self.beforeFirstRead = nil
+	}
+	if 0 < self.unanswered {
+		self.unanswered -= 1
+		return nil, nil, fmt.Errorf("%w: the store has not read version %d yet", ErrConfigHeadUnavailable, configVersion)
 	}
 	if !bytes.Equal(configHeadSha256, testConfigHeadSha256(configVersion)) {
 		return nil, nil, fmt.Errorf("%w: the ref's chain at %d is another", ErrConfigHeadMismatch, configVersion)

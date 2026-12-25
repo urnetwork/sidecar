@@ -13,6 +13,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 // A version of a file: what a read gives, and what the next write is made on. The zero Version is a file that isn't
@@ -44,75 +46,60 @@ func OpenRepoFolder(repoId string, name string) *Folder {
 // Reads a file: its bytes and its version. One that isn't there answers fs.ErrNotExist and the zero Version, on which
 // WriteFile creates it.
 func (self *Folder) ReadFile(ctx context.Context, name string) ([]byte, Version, error) {
-	head := &struct {
-		Version Version `json:"version"`
-	}{}
-	content, err := callHost(ctx, "evs.read", importedEvsRead, name, self.request(name, ""), nil, head)
+	result := &wire.EvsVersionResult{}
+	content, err := callHost(ctx, wire.AreaEvs, openEvs, wire.CallRead, name, self.request(name, ""), nil, result)
 	if err != nil {
 		return nil, "", err
 	}
-	return content, head.Version, nil
+	return content, Version(result.Version), nil
 }
 
 // Writes a file on the version that was read, and answers the new one. ErrConflict where the file has another version by
 // now; it is never merged and never tried again by itself.
 func (self *Folder) WriteFile(ctx context.Context, name string, content []byte, version Version) (Version, error) {
-	head := &struct {
-		Version Version `json:"version"`
-	}{}
-	if _, err := callHost(ctx, "evs.write", importedEvsWrite, name, self.request(name, version), content, head); err != nil {
+	result := &wire.EvsVersionResult{}
+	if _, err := callHost(ctx, wire.AreaEvs, openEvs, wire.CallWrite, name, self.request(name, version), content, result); err != nil {
 		return "", err
 	}
-	return head.Version, nil
+	return Version(result.Version), nil
 }
 
 // Removes a file on the version that was read.
 func (self *Folder) Remove(ctx context.Context, name string, version Version) error {
-	_, err := callHost(ctx, "evs.remove", importedEvsRemove, name, self.request(name, version), nil, nil)
+	_, err := callHost(ctx, wire.AreaEvs, openEvs, wire.CallRemove, name, self.request(name, version), nil, nil)
 	return err
 }
 
 // The files and folders in a folder below this one, "" for this one, by name.
 func (self *Folder) ReadDir(ctx context.Context, name string) ([]fs.DirEntry, error) {
-	head := &struct {
-		Entries []*evsEntry `json:"entries"`
-	}{}
-	if _, err := callHost(ctx, "evs.list", importedEvsList, name, self.request(name, ""), nil, head); err != nil {
+	result := &wire.EvsListResult{}
+	if _, err := callHost(ctx, wire.AreaEvs, openEvs, wire.CallList, name, self.request(name, ""), nil, result); err != nil {
 		return nil, err
 	}
-	entries := make([]fs.DirEntry, len(head.Entries))
-	for i, entry := range head.Entries {
-		entries[i] = entry
+	entries := make([]fs.DirEntry, len(result.Entries))
+	for i, entry := range result.Entries {
+		entries[i] = &evsEntry{entry: entry}
 	}
 	return entries, nil
 }
 
-type evsRequest struct {
-	Repo string `json:"repo,omitempty"`
-	// the folder that is asked for, empty for the first one of the path
-	Folder  string  `json:"folder,omitempty"`
-	Path    string  `json:"path"`
-	Version Version `json:"version,omitempty"`
-}
-
-func (self *Folder) request(name string, version Version) *evsRequest {
-	return &evsRequest{Repo: self.repo, Folder: self.path, Path: name, Version: version}
+func (self *Folder) request(name string, version Version) *wire.EvsRequest {
+	return &wire.EvsRequest{Repo: self.repo, Folder: self.path, Path: name, Version: string(version)}
 }
 
 // One name in a folder. EVS lists names and kinds alone, so Info has no size.
 type evsEntry struct {
-	EntryName string `json:"name"`
-	Folder    bool   `json:"folder,omitempty"`
+	entry *wire.EvsEntry
 }
 
-func (self *evsEntry) Name() string       { return self.EntryName }
-func (self *evsEntry) IsDir() bool        { return self.Folder }
+func (self *evsEntry) Name() string       { return self.entry.Name }
+func (self *evsEntry) IsDir() bool        { return self.entry.IsFolder }
 func (self *evsEntry) Size() int64        { return 0 }
 func (self *evsEntry) ModTime() time.Time { return time.Time{} }
 func (self *evsEntry) Sys() any           { return nil }
 
 func (self *evsEntry) Mode() fs.FileMode {
-	if self.Folder {
+	if self.entry.IsFolder {
 		return fs.ModeDir | 0o700
 	}
 	return 0o600
