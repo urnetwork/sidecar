@@ -141,26 +141,16 @@ func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
 	if err := self.pauseLaterWork(ctx); err != nil {
 		return self.slotEnd(ctx, err)
 	}
+	return self.deadlineEnd(ctx)
+}
+
+// The end of a run whose time is up, nil where it has some left or its known first-pass work gets the grace.
+func (self *harnessAgent) deadlineEnd(ctx context.Context) *harnessRunEnd {
 	now := self.harness.clock.Now()
-	reading := self.deadlineSnapshot(now)
-	if reading.Revision == 0 {
+	if self.deadlineSnapshot(now).Revision == 0 {
 		return nil
 	}
-	if reading.Phase == "stop" && !reading.Stopped {
-		grace := self.deadlineGrace(reading)
-		state := &self.deadline
-		state.lock.Lock()
-		if state.current.Revision == reading.Revision {
-			reading.Stopped = !now.Before(grace)
-			if reading.Stopped {
-				reading.StoppedAt = now
-			} else {
-				reading.GraceEnd = grace
-			}
-			self.setDeadlineWithLock(reading, now)
-		}
-		state.lock.Unlock()
-	}
+	self.stopAtDeadline(now, true)
 	if err := self.journalDeadlines(ctx); err != nil {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}
@@ -171,6 +161,52 @@ func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
 		return &harnessRunEnd{stopReason: HarnessStopEnded}
 	}
 	return nil
+}
+
+// Records the stop of a run whose time is up, or grants the one grace where the run can go on in it. The later list and
+// the run's card go by the recorded stop, so a run that came to any other end past its deadline takes it too.
+func (self *harnessAgent) stopAtDeadline(now time.Time, goesOn bool) {
+	reading := self.deadlineSnapshot(now)
+	if reading.Revision == 0 || reading.Phase != "stop" || reading.Stopped {
+		return
+	}
+	var grace time.Time
+	if goesOn {
+		grace = self.deadlineGrace(reading)
+	}
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	if state.current.Revision != reading.Revision {
+		return
+	}
+	reading.Stopped = !now.Before(grace)
+	if reading.Stopped {
+		reading.StoppedAt = now
+	} else {
+		reading.GraceEnd = grace
+	}
+	self.setDeadlineWithLock(reading, now)
+}
+
+// The end of a run one of whose waits was cut short: the person's stop where they gave one, else its own deadline's
+// (§35.9). A provider at capacity as the time runs out is no stop of the person's. Nil where the run has time after all,
+// its deadline moved as the wait ended.
+func (self *harnessAgent) cutEnd(ctx context.Context) *harnessRunEnd {
+	if ctx.Err() != nil {
+		return self.aborted()
+	}
+	return self.deadlineEnd(ctx)
+}
+
+// Whether a run that came to end delivers what works where its time is up: not one that goes on later, waits for its
+// plan's go, or was refused what it would deliver.
+func (self *harnessRunEnd) deliversPartial() bool {
+	switch self.stopReason {
+	case HarnessStopBackgrounded, HarnessStopPlanPending, HarnessStopCheckFailed, HarnessStopDisclosureRequired:
+		return false
+	}
+	return true
 }
 
 // Only the loop writes the reminder cursor. A weak model receives no

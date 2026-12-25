@@ -13984,7 +13984,9 @@ parked    at the deadline withdraw a parked call of later work and list it as le
           approves it later within its ordinary bounds, that extends only that call and its result arrives
           as a follow-up. This narrows Q-PAR-8, under which parked calls outlive their run (§34.6).
 waits     every other wait of later work ends at the deadline, and every wait of pass-1 work at the grace's
-          end, whatever its row in Appendix K gives
+          end, whatever its row in Appendix K gives; a run whose own wait ends so, for a provider, a place to
+          work or an answer about a failed model, ends at its deadline and delivers what works, never as if
+          the person had stopped it, and one that fails after its deadline still delivers and lists what's left
 ```
 
 ### 35.10 Estimates
