@@ -131,7 +131,7 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	}
 	if body.GetImported() != nil {
 		reseed := migrateReseedRequest(body)
-		if !merge || len(body.GetMoved()) != 0 || proto.Size(reseed) != 0 {
+		if !merge && !whole || len(body.GetMoved()) != 0 || proto.Size(reseed) != 0 {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 			return
 		}

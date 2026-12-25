@@ -249,7 +249,8 @@ type MemberCosign struct {
 }
 
 // Signs this device's AuthorityCosign of an open change to the Team's people. Refused through MCP, a hook or an
-// unconfirmed call (D-CORE-13); a covered cosign with no presence check is ErrSidecarActPresence, nothing signed.
+// unconfirmed call (D-CORE-13); a covered cosign with no presence check is ErrSidecarActPresence, and one on a device
+// that can't read the log to its end ErrMemberRoleBehind, nothing signed.
 func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosignArgs) (*MemberCosign, error) {
 	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
@@ -280,6 +281,10 @@ func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosig
 	}
 	cosign := &MemberCosign{Proposal: proposal}
 	act.recheck = func() error {
+		// what it does now is told by the log's end, which this device may not have read yet
+		if _, err := self.newestMemberState(ctx); err != nil {
+			return err
+		}
 		newest, err := self.MemberProposal(args.ProposalId)
 		if err != nil {
 			return err

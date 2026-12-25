@@ -50,6 +50,10 @@ type testSocketPolicy struct {
 	// by subject id, who may dial; and when set, when every listen grant ends
 	dial      map[Id]bool
 	listenEnd time.Time
+	// when set, when every inbound grant ends, and for how long after it a check still takes one, as the engine's
+	// clock skew has it
+	inboundEnd  time.Time
+	inboundSkew time.Duration
 	// the names in the clear MayListen was asked of, in order, and how often MayPublish was asked
 	listenAsked  []string
 	publishAsked int
@@ -99,7 +103,13 @@ func (self *testSocketPolicy) AllowInbound(inbound *AclInbound, now time.Time) A
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.inbounds = append(self.inbounds, inbound)
-	return self.decision(self.inbound[inbound.Source.Id])
+	allowed := self.inbound[inbound.Source.Id]
+	if self.inboundEnd.IsZero() {
+		return self.decision(allowed)
+	}
+	decision := self.decision(allowed && now.Before(self.inboundEnd.Add(self.inboundSkew)))
+	decision.Rule = &protocol.AclRule{Expires: self.inboundEnd.UnixMilli()}
+	return decision
 }
 
 func (self *testSocketPolicy) MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision {

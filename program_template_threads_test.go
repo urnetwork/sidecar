@@ -487,3 +487,65 @@ func TestTemplateThreadsSayWhatBecameOfAKeptBranch(t *testing.T) {
 		}
 	}
 }
+
+// A thread whose file's name holds a value the person hides isn't filed, and the ones after it are.
+func TestTemplateThreadsGoOnPastOneThatIsHidden(t *testing.T) {
+	list := newTestRedactionList(t, nil, 65)
+	if _, err := list.Redact([]byte("orchard")); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := newThreadTestStore(newTemplateTestDelivery(t).clock)
+	store.history = func() (*RedactionList, error) { return list, nil }
+	world := newTemplateTestHistory()
+	hidden := templateTestQuestion("\tvalue := parse()")
+	hidden.Place, hidden.Text = "orchard/user.go:7", "Suppress SA4006 at orchard/user.go:7?"
+	world.run(t, &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Words: "w", Left: 2,
+		Notes: []ProgramTemplateRunNote{hidden, templateTestQuestion("\tother := parse()")}})
+	threads := world.threads(t, store)
+	if len(threads) != 1 || threads["Suppress SA4006 at api/user.go:42?"] == nil {
+		t.Fatalf("beside a hidden one stand %+v", threads)
+	}
+}
+
+// Each run writes a thread once. What another build of the person's made of the same run stands until the next one, though
+// this build words it otherwise: each would answer the other's version at every look. A place an older build hid is still
+// put right, and a finish the person began isn't undone by a second look.
+func TestTemplateThreadIsWrittenOnceFromEachRun(t *testing.T) {
+	store, _ := newThreadTestStore(newTemplateTestDelivery(t).clock)
+	world := newTemplateTestHistory()
+	head := strings.Repeat("ab", 20)
+	kept := &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Words: "w", Notes: []ProgramTemplateRunNote{templateTestQuestion("value := parse()")},
+		Delivery: &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryKept, Reason: ProgramTemplateDeliveryUnanswered, Repository: "acme/api",
+			Branch: "ur/guardrails/20261214", Head: head, Unpushed: []string{head}, Title: "Guardrails: 2 fixes"}}
+	world.run(t, kept)
+	const branch, question = "Guardrails: 2 fixes", "Suppress SA4006 at api/user.go:42?"
+	next := world.threads(t, store)[branch].Thread.Next
+	change := func(title string, change func(thread *Thread)) {
+		t.Helper()
+		held := world.threads(t, store)[title]
+		thread := held.Thread.Clone()
+		change(thread)
+		if _, err := store.Put(t.Context(), &ThreadPutArgs{Thread: thread, Replaces: held, Source: RecordSourceObserved}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// an older build kept the place with a marker in it, by which no yes finds the finding
+	change(question, func(thread *Thread) { thread.Where.Message = "SA4006 [REDACTED:pii-name]:42" })
+	if held := world.threads(t, store)[question].Thread; held.askedFinding() == nil {
+		t.Errorf("a hidden place stays %q", held.Where.Message)
+	}
+	for name, by := range map[string]func(thread *Thread){
+		"another build's words": func(thread *Thread) { thread.Next = "Another build says this otherwise" },
+		"a finish that began":   func(thread *Thread) { thread.State = ThreadStateFinishing },
+	} {
+		change(branch, by)
+		want := world.threads(t, store)[branch].Thread
+		if want.Next == next && want.State == ThreadStateOpen {
+			t.Errorf("%s: a second look at the same run writes the thread again", name)
+		}
+		world.run(t, kept)
+		if held := world.threads(t, store)[branch].Thread; held.Next != next || held.State != ThreadStateOpen {
+			t.Errorf("%s: after the next run it is %+v", name, held)
+		}
+	}
+}

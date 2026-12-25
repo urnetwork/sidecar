@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 )
@@ -77,6 +78,65 @@ func TestCoreOfAPageIsReadWhereItsSocketIsRefused(t *testing.T) {
 				t.Errorf("by requests %t: %d reads of core, want %d", byRequests, transport.requestCount(), want)
 			}
 		}()
+	}
+}
+
+// Each accepted core answer hands its secure floor to the leg, and Status asks for an update while the newest one is past
+// this release. A read that failed asserts nothing, so the floor stands through it, and an answer with none drops it
+// (§6.4).
+func TestCoreSyncAppliesTheSecureFloorItReads(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	clock := newTokenTestClock()
+	settings := validSidecarSettings()
+	identity := &SidecarIdentity{NetworkId: NewId(), SidecarId: NewId(), ClientId: NewId(), Generation: 1}
+	body := NewMonitorValue("")
+	transport := &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+		return syntheticResponse(request, http.StatusOK, body.Value(), nil), nil
+	}}
+	api, err := newSidecarApi(settings, transport, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q,"exp":%d}`, identity.NetworkId, identity.ClientId,
+		clock.Now().Add(3*settings.ProtocolSettings.SyncRefetchInterval).Unix())))
+	generation := &sidecarGeneration{
+		ctx: ctx, networkId: identity.NetworkId, identity: identity, generation: identity.Generation,
+		sidecar: &Sidecar{sidecarApi: api, settings: settings, clock: clock, log: NewNoopLogger()},
+		core:    sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{online: true})},
+	}
+	generation.sidecar.generation = generation
+	// appended on the reader's goroutine before it arms its next wait, which each step below waits for
+	floors := []uint32{}
+	generation.applySecureFloor = func(floor uint32) bool {
+		floors = append(floors, floor)
+		return 1 < floor
+	}
+	defer func() {
+		cancel()
+		if generation.core.done != nil {
+			<-generation.core.done
+		}
+	}()
+	for i, step := range []struct {
+		body   string
+		floors []uint32
+		due    bool
+	}{
+		{body: `{"version":"8","gates":[],"min_secure_version":3,"revoked":false}`, floors: []uint32{3}, due: true},
+		{body: `{"version":"8"}`, floors: []uint32{3}, due: true},
+		{body: `{"version":"8","gates":[],"min_secure_version":0,"revoked":false}`, floors: []uint32{3, 0}},
+	} {
+		body.Set(step.body)
+		if i == 0 {
+			generation.startCoreSyncWithLock()
+		} else {
+			generation.refreshCore()
+		}
+		// each read arms its own bound and the next read
+		clock.awaitArmed(t, 2*(i+1))
+		if !slices.Equal(floors, step.floors) || generation.sidecar.secureUpdateDue() != step.due {
+			t.Errorf("after %s: the leg took %v, an update due %t, want %v and %t", step.body, floors, !step.due, step.floors, step.due)
+		}
 	}
 }
 

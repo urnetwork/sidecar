@@ -1047,6 +1047,63 @@ func TestEvsDeleteAndRestoreAskedAgainFileNothingTwice(t *testing.T) {
 	}
 }
 
+// A delete or restore that files nothing, since this device's state shows its statement filed before, though another
+// device restored the repo since or deleted it again: evs misses the statement, the log is followed once, and it goes
+// out under a statement of its own. Where the follow brings nothing new evs is what trails, and nothing is filed.
+func TestEvsDeleteAndRestoreFollowAnotherDevicesStatement(t *testing.T) {
+	deletion := func(name string, restoredAt uint64) *protocol.AclRepoDeletionRow {
+		return &protocol.AclRepoDeletionRow{DeletionId: evsTestId(name).Bytes(), DeletedAt: 3, RestoredAt: restoredAt}
+	}
+	remove := func(ctx context.Context, repo *EvsRepo) error { return repo.Delete(ctx, false) }
+	restore := func(ctx context.Context, repo *EvsRepo) error { return repo.Restore(ctx) }
+	for _, one := range []struct {
+		name     string
+		held     *protocol.AclRepoDeletionRow
+		followed *protocol.AclRepoDeletionRow
+		ask      func(ctx context.Context, repo *EvsRepo) error
+		filed    []bridge.SignedType
+	}{
+		{name: "a delete after another device's restore", held: deletion("first", 0), followed: deletion("first", 4), ask: remove,
+			filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}},
+		{name: "a restore after another device's delete", held: deletion("first", 4), followed: deletion("second", 0), ask: restore,
+			filed: []bridge.SignedType{bridge.SignedType_SIGNED_REPO_RESTORE}},
+		{name: "a delete evs has not heard of", held: deletion("first", 0), followed: deletion("first", 0), ask: remove},
+		{name: "a restore evs has not heard of", held: deletion("first", 4), followed: deletion("first", 4), ask: restore},
+	} {
+		var test *evsTestClient
+		test = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if len(test.poster.filed) != 0 {
+				writer.WriteHeader(http.StatusOK)
+				return
+			}
+			body, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING})
+			writer.WriteHeader(http.StatusConflict)
+			writer.Write(body)
+		}), newEvsTestStore(t))
+		view := &evsTestRepoView{row: &protocol.AclRepo{Deletion: one.held}}
+		test.client.args.Config = func() GkmAuthView { return view }
+		follows := 0
+		test.client.args.ConfigFollow = func(ctx context.Context) error {
+			follows += 1
+			view = &evsTestRepoView{row: &protocol.AclRepo{Deletion: one.followed}}
+			return nil
+		}
+		err := one.ask(t.Context(), test.client.Repo(evsTestId("repo")))
+		if missing := IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING); missing != (len(one.filed) == 0) || err != nil && !missing {
+			t.Errorf("%s: %v", one.name, err)
+		}
+		if !slices.Equal(test.poster.filed, one.filed) || follows != 1 {
+			t.Errorf("%s: filed %v after %d follows", one.name, test.poster.filed, follows)
+			continue
+		}
+		for _, body := range test.poster.bodies {
+			if restored, ok := body.(*protocol.RepoRestore); ok && !bytes.Equal(restored.GetDeletionId(), one.followed.GetDeletionId()) {
+				t.Errorf("%s: a RepoRestore of deletion %x", one.name, restored.GetDeletionId())
+			}
+		}
+	}
+}
+
 // The verified state's one repo row, for a client that reads who administers it.
 type evsTestRepoView struct {
 	GkmAuthView
