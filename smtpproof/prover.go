@@ -33,9 +33,9 @@ type ProverSettings struct {
 	// The proofs' catalog and limits, which the verifier's must equal (DESIGN-DETAILS 3.2.8).
 	Proof *ProofSettings
 	// The TLS suites the client offers, in its order, less those whose family has no ready keys (DESIGN-DETAILS
-	// 3.2.6, 3.2.7): ChaCha20-Poly1305 first, since an octet under it costs 341 constraints of keystream
-	// against AES-128-GCM's 729 and an MX that follows the client's preference then halves a header's cost,
-	// then TLS 1.3's AES-128-GCM and TLS 1.2's two AES-128-GCM suites.
+	// 3.2.6, 3.2.7): TLS 1.3's AES-128-GCM first, since an octet under it costs 67 witness bits of keystream
+	// against ChaCha20-Poly1305's 157 and an MX that follows the client's preference then takes the shorter
+	// proof, then ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites.
 	SuiteOrder []uint16
 	// The memory proving may take (DESIGN-DETAILS 3.2.8), kept by charging: loaded shapes times
 	// ShapeMemoryByteCount plus proofs in flight times PartMemoryByteCount stay at or under it. 2,496 MiB:
