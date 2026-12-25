@@ -117,6 +117,34 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true})
 	log.until(t, HarnessEventAgentSettled)
 
+	// a device that can run no local model says so and asks again, without that choice, and the others still work
+	router = newHarnessScriptedRouter(t)
+	world = newHarnessTestWorld(t, router, nil, nil)
+	agent = world.agent(t, nil)
+	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+	log = harnessCollect(t, agent)
+	router.script(&harnessScriptedCall{refuse: balance}, harnessTextCall("done after all"))
+	agent.Prompt(context.Background(), "go", nil)
+	request = asked(world, agent, log)
+	if !slices.Contains(request.Options, HarnessFailureLocal) || strings.Contains(request.Message, harnessFailureNoLocal) {
+		t.Fatalf("the first question: %+v", request)
+	}
+	local := HarnessFailureLocal
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &local}); err != nil {
+		t.Fatal(err)
+	}
+	request = asked(world, agent, log)
+	if slices.Contains(request.Options, HarnessFailureLocal) || !slices.Contains(request.Options, HarnessFailureRetry) ||
+		request.Message != balance.Message+" "+harnessFailureNoLocal {
+		t.Fatalf("the question after a local model that is not there: %+v", request)
+	}
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &retry}); err != nil {
+		t.Fatal(err)
+	}
+	if events := log.until(t, HarnessEventAgentSettled); harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+		t.Fatalf("a retry after no local model: %q", harnessStopReason(events[len(events)-1]))
+	}
+
 	// raise the budget files kind 21 and calls again once approved
 	router = newHarnessScriptedRouter(t)
 	approvals := newHarnessTestApprovals()

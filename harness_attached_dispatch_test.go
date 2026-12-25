@@ -238,8 +238,8 @@ func TestAttachedCrossedMessages(t *testing.T) {
 	if card := d.card(t); card.State != "finished" || card.Result != words || card.Steer != "" {
 		t.Fatalf("a run whose end crossed a steer reads %+v", card)
 	}
-	if _, err := d.sender.current(ctx, d.sent.Message.Thread.String()); err != nil {
-		t.Fatal(err)
+	if card, err := d.local.task(ctx, d.sent.Message.Thread.String()); err != nil || card.Result != words {
+		t.Fatalf("the session's device reads %+v, %v", card, err)
 	}
 
 	// a stop crosses the device's word, and the device still ends the run
