@@ -376,7 +376,7 @@ func (self *GoApps) keepBuilt(ctx context.Context, record *goAppRecord, source *
 	file := &GoAppFile{Sha256: goAppSha256(built.File), ByteCount: int64(len(built.File)), GoVersion: built.GoVersion, BuiltAtMillis: self.parts.clock.Now().UnixMilli(),
 		Path: filePath, InVault: inVault, Version: goAppEvsWritten(result), Source: files, Areas: []string{}}
 	for _, module := range built.Modules {
-		if area, ok := strings.CutPrefix(module, goAppModulePrefix); ok && area != "rt" && !slices.Contains(file.Areas, area) {
+		if area, ok := strings.CutPrefix(module, goAppModulePrefix); ok && area != "rt" && area != "pipe" && !slices.Contains(file.Areas, area) {
 			file.Areas = append(file.Areas, area)
 		}
 	}
@@ -622,7 +622,8 @@ func (self *GoApps) sourceText(ctx context.Context, repo goAppEvsRepo, record *g
 }
 
 // Runs the Go app's last file here, as the review with this digest showed it, keeping the permissions of these keys
-// that the file before had. The person's own yes: nothing is allowed by it but what they keep.
+// that the file before had. The person's own yes: nothing is allowed by it but what they keep. In a browser an address kept
+// for another file takes their presence key, as one that is allowed anew does.
 func (self *GoApps) Run(ctx context.Context, key string, digest string, permissionKeys []string) error {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return err
@@ -650,7 +651,11 @@ func (self *GoApps) Run(ctx context.Context, key string, digest string, permissi
 		kept = append(kept, held)
 	}
 	if !review.Seen || 0 < len(kept) {
+		confirm := self.confirmPublish(key, record.File.Sha256, kept)
 		if _, err := self.changeGrants(ctx, key, record.File.Sha256, func(grants *GoAppGrants) error {
+			if err := confirm(ctx); err != nil {
+				return err
+			}
 			grants.Seen = true
 			for _, permission := range kept {
 				grants.put(permission)

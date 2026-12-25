@@ -64,10 +64,10 @@ func TestStandingApprovalsTemplateOfAnotherAdmin(t *testing.T) {
 		t.Fatalf("another admin took it back: %v, cancelled %v", err, cancelled)
 	}
 
-	// while the network's policy can't be read, nobody knows whether a cancel ended it
+	// while the network's policy can't be read, nobody knows whether its yes counts
 	fact.unjudged = true
 	if reading, err := approvals.Read(t.Context()); err != nil || !slices.Equal(reading.Unread, []StandingApprovalKind{StandingApprovalTemplate}) || len(reading.Ended) != 0 {
-		t.Fatalf("the list with a cancel that can't be judged: %+v, %v", reading, err)
+		t.Fatalf("the list with a yes that can't be judged: %+v, %v", reading, err)
 	}
 	if _, err := approvals.TakeBack(t.Context(), listed.Id, SidecarActConfirmed, nil); !errors.Is(err, ErrStandingApprovalUnread) {
 		t.Fatalf("taken back unread: %v", err)

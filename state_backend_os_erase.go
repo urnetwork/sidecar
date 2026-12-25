@@ -61,6 +61,7 @@ func (self *osStoreBackend) networkStoreNames(networkId Id, inUse []Id) ([]strin
 	return networkStoreNamesOf(names, networkId, inUse), nil
 }
 
+// Removes a network's directory under each named tree, and from the store tree each of its stores.
 func (self *osStoreBackend) removeNetworkDirectories(networkId Id, treeNames []string) error {
 	if networkId == (Id{}) {
 		return ErrSidecarStoreName

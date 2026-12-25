@@ -283,10 +283,12 @@ type SidecarEnrollLeftError struct {
 	Cause       error
 }
 
+// Gives the cause, and which device to remove by hand.
 func (self *SidecarEnrollLeftError) Error() string {
 	return fmt.Sprintf("%s. The new device could not be removed again either: remove %s in the devices of network %s", self.Cause, self.ClientId, self.NetworkId)
 }
 
+// The cause of giving up the enrollment.
 func (self *SidecarEnrollLeftError) Unwrap() error {
 	return self.Cause
 }

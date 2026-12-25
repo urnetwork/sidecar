@@ -82,6 +82,7 @@ type DaemonRecoveryBindReply struct {
 	RefusalCode string `json:"refusal_code,omitempty"`
 }
 
+// The wire form of a recovery key rotation and where each device stands in it.
 func newDaemonRecoveryBindReply(rotation *RecoveryRotation) *DaemonRecoveryBindReply {
 	reply := &DaemonRecoveryBindReply{
 		KeySha256:         rotation.KeySha256,
@@ -127,6 +128,7 @@ type DaemonRecoverParams struct {
 	Words []byte `json:"words"`
 }
 
+// Marks params that carry a secret.
 func (self *DaemonRecoverParams) daemonSecret() {}
 
 // One repo of the recovery's pass, as the reply lists it.

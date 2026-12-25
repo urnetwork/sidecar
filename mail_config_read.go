@@ -9,8 +9,10 @@
 //	          signer that may change the record (a consented device of the member who owns its mailbox, a group
 //	          repo's admin) and only when it keeps the kind, the mailbox, the creator and the effect key; a burned
 //	          label never changes again. An owner's removal ends an address and burns a label for good; another
-//	          signer's removal is passed over and the record stands as it was. A versionless version counts for
-//	          nothing. Every version passed over raises one alarm. A writer whose versions can't count is never read:
+//	          signer's removal is passed over and the record stands as it was. The network's own admin@ is its
+//	          Owners' and Admins' to give, whoever made it (§15.8): an Owner's removal at its path ends the record,
+//	          an Admin's where its maker is neither Owner nor Admin now, and whoever may end it that way may also
+//	          make it anew where somebody took its file. A versionless version counts for nothing. Every version passed over raises one alarm. A writer whose versions can't count is never read:
 //	          its name on them is enough, and past ReplayVersionMaxCount of them one alarm stands for a whole run
 //	          (mail_config_versions.go)
 //	lives     History walks every life of the path, below each creation into the removal that ended the life
@@ -152,6 +154,8 @@ func (self *mailConfigEvsStore) Follow(ctx context.Context, changed func()) (fun
 // What a table key and its family say of a path: the address or label it names, and the alias policy grants.
 type mailConfigName struct {
 	burner bool
+	// admin@ in the network's own zone, never a scope's, which its member holds
+	networkAdmin bool
 	// the address or the label
 	key   string
 	alias string
@@ -190,7 +194,8 @@ func mailConfigAddressName(zone MailZone, address string) (*mailConfigName, bool
 	if err != nil {
 		return nil, false
 	}
-	return &mailConfigName{key: address, alias: recipient.LocalPart, path: path}, true
+	networkAdmin := recipient.Kind == MailAddressKindAdmin && zone.Scope == ""
+	return &mailConfigName{networkAdmin: networkAdmin, key: address, alias: recipient.LocalPart, path: path}, true
 }
 
 // The name of a burner/ record: label must be a word-number label. False for anything else.
@@ -345,6 +350,9 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 	mayChange := func(signerSidecarId Id, record *mailConfigRecord) bool {
 		return self.authority != nil && self.authority.MayChangeRecord(signerSidecarId, record.mailboxRepoId)
 	}
+	mayEnd := func(signerSidecarId Id, record *mailConfigRecord) bool {
+		return self.mayEndAdmin(name, signerSidecarId, record.creatorSidecarId)
+	}
 	read := func(version *mailConfigVersion) (*mailConfigRecord, []byte, error) {
 		content, err := self.store.ReadVersion(ctx, name.path, version.Version, max(self.settings.RecordMaxByteCount, 1))
 		if errors.Is(err, ErrMailStoreTooLarge) {
@@ -399,7 +407,7 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 			newest := slices.Collect(maps.Values(run.signerVersions))
 			slices.SortFunc(newest, func(a *mailConfigVersion, b *mailConfigVersion) int { return cmp.Compare(a.Version, b.Version) })
 			for _, written := range newest {
-				if record == nil || mayChange(written.SignerSidecarId, record) {
+				if record == nil || mayChange(written.SignerSidecarId, record) || mayEnd(written.SignerSidecarId, record) {
 					return nil, fmt.Errorf("%w: a writer that may change the record", ErrMailConfigReplayBound)
 				}
 				alarm(written, MailConfigAlarmSigner)
@@ -420,7 +428,11 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 			honored := lifeHonored
 			lifeHonored = false
 			switch {
-			case !honored || record == nil:
+			case record == nil:
+			case mayEnd(version.SignerSidecarId, record):
+				// whatever stood at the path when it was removed, one no reader honors too
+				record = nil
+			case !honored:
 			case !mayChange(version.SignerSidecarId, record):
 				alarm(version, MailConfigAlarmSigner)
 			case record.burner != nil:
@@ -453,7 +465,8 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 				alarm(version, MailConfigAlarmSigner)
 				continue
 			}
-		} else if version != newestLife && record != nil && (record.removedForever || !mayChange(version.SignerSidecarId, record)) {
+		} else if version != newestLife && record != nil &&
+			(record.removedForever || !mayChange(version.SignerSidecarId, record) && !mayEnd(version.SignerSidecarId, record)) {
 			// whatever it holds, it replaces no record
 			alarm(version, MailConfigAlarmRecreated)
 			continue
@@ -475,6 +488,10 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 					alarm(version, MailConfigAlarmCreator)
 					continue
 				}
+			}
+			if record != nil && mayEnd(version.SignerSidecarId, record) {
+				// somebody took the file: its creation again is the removal and the new address in one
+				record = nil
 			}
 			if record != nil {
 				// a life over a record the lives before it left standing, or one this reader holds from a life evs

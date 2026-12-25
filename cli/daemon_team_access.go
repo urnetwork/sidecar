@@ -17,5 +17,6 @@ func urTeamAccessMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok || network.devicesDaemon() == nil {
 		return nil
 	}
-	return sidecar.DaemonTeamAccessMethods(network.devicesDaemon().Sidecars)
+	return append(sidecar.DaemonTeamAccessMethods(network.devicesDaemon().Sidecars),
+		sidecar.DaemonTeamRulesMethods(network.devicesDaemon().Sidecars)...)
 }

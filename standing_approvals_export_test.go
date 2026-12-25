@@ -19,6 +19,8 @@ type StandingApprovalStoresForTest struct {
 	Names  map[Id]string
 	// the network's policy, which this device's own list reads from its verified state
 	States func() (ApprovalStates, error)
+	// reads the log in the place of the device's own record, nil for that one; needs States
+	Reader *SidecarRecord
 }
 
 // StandingApprovalsForTest is host's own list, over its own record, approver and gate, with stores in the place of the
@@ -50,6 +52,9 @@ func StandingApprovalsForTest(t *testing.T, host *Sidecar, stores *StandingAppro
 		record, err := host.Record()
 		if err != nil {
 			t.Fatal(err)
+		}
+		if stores.Reader != nil {
+			record = stores.Reader
 		}
 		approvals.facts = func(ctx context.Context) ([]*standingApprovalFact, error) {
 			states, err := stores.States()

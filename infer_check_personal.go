@@ -32,6 +32,7 @@ func inferCheckReadingOnce(ctx context.Context) context.Context {
 	return context.WithValue(ctx, inferPersonalReadsKey{}, newInferPersonalReads())
 }
 
+// Starts with nothing read.
 func newInferPersonalReads() *inferPersonalReads {
 	return &inferPersonalReads{keys: map[string]*ProviderKeyEntry{}, keyErrs: map[string]error{}}
 }
