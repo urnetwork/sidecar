@@ -266,6 +266,24 @@ func TestHarnessSubagentSaysWhyItFailed(t *testing.T) {
 	}
 }
 
+// A run cut short by what its asker can act on, here a disclosure that nobody at the device acknowledged, says which as a
+// failed one does: its stop reason names neither the disclosure nor its version.
+func TestHarnessSubagentSaysWhatCutItShort(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Acks: newHarnessTestAcks()})
+	world.router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorDisclosureRequired, Reason: InferDisclosureReasonUnacknowledged,
+		Model: harnessTestModel, DisclosureId: "inference:none", DisclosureVersion: 2, Message: "acknowledge first"}})
+	subagent, err := world.harness.StartSubagent(t.Context(), &HarnessSubagentStart{Asker: &RunAsker{Agent: "builder", Depth: 1},
+		Model: harnessTestModel, Task: "read the notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := testSubagentUntil(t, subagent, HarnessSubagentDone)
+	if done.StopReason != HarnessStopDisclosureRequired || !strings.Contains(done.Failure, "disclosure inference:none version 2") {
+		t.Fatalf("a run that a disclosure cut short: %+v", done)
+	}
+	testSubagentClosed(t, world, subagent)
+}
+
 // A run is at work while a job of its runs with no turn: it ends with what it makes of the job's result.
 func TestHarnessSubagentWaitsForItsJob(t *testing.T) {
 	finish := make(chan struct{})

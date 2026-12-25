@@ -22,10 +22,10 @@
 //	         judges it by its own log and answers what it still holds, and takes a write until the repo's cut. A repo that
 //	         answers MOVED there is asked of the hosted store again, whose processes each keep for some seconds an answer that
 //	         it is not there or is arriving: a repo of the log is said to be still moving until they say otherwise, and so is
-//	         one that they serve while one of them still calls it arriving. While the holder is away such a call says so
-//	         (EVS_HOLDER_OFFLINE), and not that the repo does not exist. The hosted store's word comes first in every call,
-//	         that of a repo the holder answered for last too: a holder that came back from an older copy of its store still
-//	         takes writes to a repo that left it
+//	         one that they serve while one of them still calls it arriving, right after the move's end too. While the
+//	         holder is away such a call says so (EVS_HOLDER_OFFLINE), and not that the repo does not exist. The hosted
+//	         store's word comes first in every call, that of a repo the holder answered for last too: a holder that came
+//	         back from an older copy of its store still takes writes to a repo that left it
 //	deletes  the DELETE of a repo itself (§11.12) goes out once the log took its deletion, and goes the same way, though the
 //	         log names no such repo any more: a hosted store that never had it says nothing of what the holder still holds
 //	keys     a key group's call goes where its repo is, which the hosted evs says before each one until it serves the repo:
@@ -102,8 +102,10 @@ type storageFollow struct {
 	// the repos the old holder answered for last, which the hosted store is asked for ahead of each call, and those whose
 	// keys the hosted store was last said not to hold
 	behind map[string]bool
-	// the repos the hosted store was seen to hold
+	// the repos the hosted store was seen to hold, and those it was seen to hold by the end of a move that is over, of which
+	// one of its processes may still keep an earlier answer
 	landed map[Id]bool
+	came   map[Id]bool
 	// the repos whose keys the hosted store refused while this device follows no move, and that its evs serves or refuses:
 	// what it says of their keys is of no move
 	stands map[Id]bool
@@ -799,7 +801,7 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 			return false, false, err
 		}
 	}
-	if arriving && sidecar.storageFollow().hasLanded(store, repoId) {
+	if arriving && sidecar.storageFollow().hasCome(store, repoId) {
 		// see askHostedLanded
 		if storageFollowedRestore(request) {
 			return false, false, nil
@@ -1067,13 +1069,17 @@ func storageFollowedRepoStands(repo *protocol.AclRepo) bool {
 	return repo != nil && (repo.GetDeletion() == nil || repo.GetDeletion().GetRestoredAt() != 0)
 }
 
-// Starts anew where store is another than the one followed before. Under stateLock.
+// Starts anew where store is another than the one followed before. Another name makes it no other store: the config head
+// that names its holder may be read only later, and a person may name the holder anew. Under stateLock.
 func (self *storageFollow) followWithLock(store StorageStoreRef) {
-	if self.store.Equal(store) {
+	named := store
+	named.Name = self.store.Name
+	if self.store.Equal(named) {
+		self.store.Name = cmp.Or(store.Name, self.store.Name)
 		return
 	}
 	self.store = store.clone()
-	self.behind, self.landed = map[string]bool{}, map[Id]bool{}
+	self.behind, self.landed, self.came = map[string]bool{}, map[Id]bool{}, nil
 	self.held, self.done, self.retry, self.silentSince = nil, nil, 0, time.Time{}
 	if store.HolderId != nil {
 		self.holderId = *store.HolderId
@@ -1086,7 +1092,7 @@ func (self *storageFollow) followWithLock(store StorageStoreRef) {
 func (self *storageFollow) beginAgain() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.behind, self.landed = map[string]bool{}, map[Id]bool{}
+	self.behind, self.landed, self.came = map[string]bool{}, map[Id]bool{}, nil
 	self.retry, self.silentSince = 0, time.Time{}
 	self.changeWithLock()
 }
@@ -1125,6 +1131,15 @@ func (self *storageFollow) hasLanded(store StorageStoreRef, repoId Id) bool {
 	defer self.stateLock.Unlock()
 	self.followWithLock(store)
 	return self.landed[repoId]
+}
+
+// Whether the hosted store was seen to hold the repo in this move, or by the end of the last one where that is over: its word
+// that the repo is arriving is an earlier one.
+func (self *storageFollow) hasCome(store StorageStoreRef, repoId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.followWithLock(store)
+	return self.landed[repoId] || self.came[repoId]
 }
 
 // The store that the repos seen at the hosted store came from.
@@ -1314,6 +1329,10 @@ func (self *Sidecar) leaveStoreFollowed(store StorageStoreRef, done *SidecarMigr
 	follow.stateLock.Lock()
 	follow.followWithLock(store)
 	follow.held, follow.done = nil, done
+	follow.came = nil
+	if over {
+		follow.came = follow.landed
+	}
 	follow.behind, follow.landed = map[string]bool{}, map[Id]bool{}
 	follow.changeWithLock()
 	follow.stateLock.Unlock()

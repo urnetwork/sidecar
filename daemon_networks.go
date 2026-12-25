@@ -55,6 +55,7 @@ func (self *Daemon) AddSidecar(networkId Id, sidecar *Sidecar) error {
 		return err
 	}
 	self.networkIdSidecars[networkId] = sidecar
+	self.showHostedBeside(sidecar)
 	return nil
 }
 
@@ -69,6 +70,9 @@ func (self *Daemon) RemoveSidecar(networkId Id) *Sidecar {
 		keeper.Close()
 	}
 	self.stateLock.Unlock()
+	if sidecar != nil {
+		sidecar.hostedBeside.Store(nil)
+	}
 	if keeper != nil {
 		keeper.detach()
 	}

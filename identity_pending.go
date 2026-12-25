@@ -372,13 +372,18 @@ var resumeBundleStoreJoin func(self *Sidecar)
 // device than its signer had seen (storage_acts.go). Nil on a leg that names no holder.
 var storeDesignationNamedSince func(self *Sidecar, ctx context.Context, pending *sidecarPendingStatement) (bool, error)
 
+// What the team directory does once another post of a statement kept alone was answered, landed or refused: a grant that a
+// directory decision signed has the decision go on (directory_host.go). It must not wait for what its caller holds. Nil on
+// a leg that decides no directory request.
+var directoryGrantAnswered func(self *Sidecar, signed []byte)
+
 // The statement is posted by the device's store join, not here.
 var errSidecarPendingAwaitsStore = errors.New("the auth key's admission waits for this device's store")
 
 // Posts one pending statement in its act's order: a stale revocation is re-checked first, and dropped unposted, with a
 // nil entry and no error, when its Worker holds a leaf again; one whose re-check cannot run stays pending. So is the end
-// of a store designation once the same device is named again. A change of the AdminSet that was kept is dropped as
-// refused when the admins changed since it was signed (config_member_role.go). Else as postPendingStatement.
+// of a store designation once the same device is named again. A change of the AdminSet that was kept, or a cosign of one,
+// is dropped as refused when the admins changed since it was signed (config_member_role.go). Else as postPendingStatement.
 func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPendingStatement) (*bridge.AuthPin, error) {
 	if bundleAdmissionAwaitsStore != nil && bundleAdmissionAwaitsStore(self, pending) && self.statementTime().UnixMilli() < pending.notAfterMs {
 		return nil, errSidecarPendingAwaitsStore
@@ -569,6 +574,16 @@ func (self *sidecarPendingStatement) adminSet() *protocol.AdminSet {
 		return nil
 	}
 	return adminSet
+}
+
+// The cosign a pending statement is; nil for any other statement and for bytes that do not parse.
+func (self *sidecarPendingStatement) cosign() *protocol.AuthorityCosign {
+	signed, cosign := &bridge.Signed{}, &protocol.AuthorityCosign{}
+	if proto.Unmarshal(self.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_AUTHORITY_COSIGN ||
+		proto.Unmarshal(signed.GetBody(), cosign) != nil {
+		return nil
+	}
+	return cosign
 }
 
 // Whether a pending statement names a store indexer; false for bytes that do not parse.
@@ -793,6 +808,9 @@ func (self *Sidecar) postPendingStatements(ctx context.Context, pendings []*side
 			}
 			if err == nil {
 				_, err = self.postPendingInOrder(ctx, pending)
+				if pending.act == nil && directoryGrantAnswered != nil && (err == nil || errors.Is(err, ErrSidecarActRefused)) {
+					directoryGrantAnswered(self, pending.signed)
+				}
 			}
 			if err != nil && !errors.Is(err, ErrSidecarActRefused) {
 				if firstErr == nil {

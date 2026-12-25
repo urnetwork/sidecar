@@ -345,6 +345,69 @@ func TestMailRecordsRepostRetiresAgain(t *testing.T) {
 	}
 }
 
+// A device that burned seventy burners within the week retires all of them again after a restore, each once, though one
+// call takes 32 selectors: what the lost selector's own call has no room for goes before it, and where that fails
+// nothing is published, since the selector once served no later post would name them.
+func TestMailRecordsRepostRetiresMoreThanOneCallTakes(t *testing.T) {
+	_, secrets := newSmtpDkimTestSecrets(t)
+	publisher := &smtpDkimBoundedTestPublisher{}
+	clock := newSmtpDkimTestClock()
+	keys := newSmtpDkimTestKeys(secrets, publisher, clock)
+	network, err := keys.Current(t.Context(), testDkimNetworkDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.Release()
+	const burnedCount = 70
+	burned := map[string]bool{}
+	for range burnedCount {
+		selector, err := newSmtpDkimSelector()
+		if err != nil {
+			t.Fatal(err)
+		}
+		burned[selector] = true
+		if err := keys.putWithPublishLock(&smtpDkimRecord{
+			Version: smtpDkimRecordVersion, Selector: selector, Domain: testDkimBurnerDomain, State: smtpDkimStateRetired,
+			PublicKey: network.PublicKey, RetireTimeMs: clock.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the restored server has the burned ones published again and the network's own lost
+	keys.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: "root.example", authority: func(context.Context, string, uint16) ([]string, error) {
+		return nil, nil
+	}})
+	clock.advance(DefaultSmtpSenderSettings().DkimServeHoldTimeout)
+	posted := len(publisher.calls)
+	publisher.err = errors.New("synthetic transport failure")
+	if _, err := keys.Current(t.Context(), testDkimNetworkDomain); err == nil {
+		t.Fatal("signed under a selector no name server has")
+	}
+	for _, call := range publisher.calls[posted:] {
+		if 0 < len(call.Publish) {
+			t.Error("published with burned selectors still to retire")
+		}
+	}
+	posted, publisher.err = len(publisher.calls), nil
+	if _, err := keys.Current(t.Context(), testDkimNetworkDomain); !errors.Is(err, ErrSmtpDkimSelectorUnserved) {
+		t.Fatalf("the post after the restore: %v", err)
+	}
+	retired := map[string]int{}
+	for _, call := range publisher.calls[posted:] {
+		for _, retire := range call.Retire {
+			retired[retire.Selector] += 1
+		}
+	}
+	for selector := range burned {
+		if retired[selector] != 1 {
+			t.Fatalf("%d of %d retired again, one of them %d times", len(retired), burnedCount, retired[selector])
+		}
+	}
+	if last := publisher.lastCall(); len(retired) != burnedCount || len(last.Publish) != 1 || last.Publish[0].Selector != network.Selector {
+		t.Errorf("%d selectors retired, the last call: %+v", len(retired), last)
+	}
+}
+
 // A records hint and a lost sequence both trigger a new inspection.
 func TestMailRecordsWake(t *testing.T) {
 	hint, err := proto.Marshal(&protocol.MailHint{Kind: protocol.MailHintKind_MAIL_HINT_RECORDS})

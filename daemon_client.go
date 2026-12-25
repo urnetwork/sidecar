@@ -78,6 +78,15 @@ type daemonRpcRequest struct {
 	UrUnwaited bool `json:"ur_unwaited,omitempty"`
 }
 
+// The notification of a control call whose request came to wait with an end of its own, or goes on after one
+// (daemon_request_bound.go): the daemon's bound of the call stands still meanwhile, and so may its caller's.
+const DaemonNotifyRequestWaits = "request.waits"
+
+// DaemonNotifyRequestWaits' params.
+type DaemonRequestWaits struct {
+	Waiting bool `json:"waiting"`
+}
+
 // A JSON-RPC 2.0 response line.
 type daemonRpcResponse struct {
 	JsonRpc string          `json:"jsonrpc"`
@@ -188,13 +197,15 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 // Calls method with params, JSON-encoded, and decodes the result into result when it is not nil. confirmed says the
 // person confirmed this call on /dev/tty or in an app's UI (D-CORE-13), which only a control session carries. A
 // refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed. A ctx
-// of WithoutHolderWait tells the daemon that nobody waits for the answer.
+// of WithoutHolderWait tells the daemon that nobody waits for the answer. One of WithRequestTimeout stands still while
+// the daemon says that the call waits.
 func (self *DaemonClient) Call(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	return self.CallNotified(ctx, method, params, confirmed, result, nil)
 }
 
 // Call, with each notification the daemon sends on the session before the answer handed to notified in order: a
-// method and its params as sent (DaemonCall.Notify). Nil notified drops them.
+// method and its params as sent (DaemonCall.Notify). Nil notified drops them. That the call waits is no notification of
+// the method's: ctx takes it (DaemonNotifyRequestWaits).
 func (self *DaemonClient) CallNotified(ctx context.Context, method string, params any, confirmed bool, result any, notified func(method string, params json.RawMessage)) error {
 	self.nextId += 1
 	id := json.RawMessage(strconv.FormatInt(self.nextId, 10))
@@ -217,6 +228,17 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 	if _, err := self.conn.Write(append(encoded, '\n')); err != nil {
 		return err
 	}
+	var resume func()
+	waits := func(waiting bool) {
+		switch {
+		case waiting && resume == nil:
+			resume = pauseRequest(ctx)
+		case !waiting && resume != nil:
+			resume()
+			resume = nil
+		}
+	}
+	defer waits(false)
 	var response *daemonRpcResponse
 	for {
 		line, err := readDaemonLine(self.reader, self.settings.AnswerByteCount)
@@ -235,6 +257,14 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 			notification := &daemonRpcRequest{}
 			if err := json.Unmarshal(line, notification); err != nil || notification.Method == "" {
 				return errors.New("daemon rpc: not this call's answer")
+			}
+			if notification.Method == DaemonNotifyRequestWaits {
+				standing := &DaemonRequestWaits{}
+				if err := json.Unmarshal(notification.Params, standing); err != nil {
+					return errors.New("daemon rpc: not this call's answer")
+				}
+				waits(standing.Waiting)
+				continue
 			}
 			if notified != nil {
 				notified(notification.Method, notification.Params)

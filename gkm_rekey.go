@@ -9,9 +9,9 @@
 //
 //	generation  the one EvsRepo's writes seal to when the job begins, from GkmClient.EnsureWritable, which rotates
 //	            first when a shrink is not covered; the job is done when every file it walked has a chain whose every
-//	            record is of that generation or a newer one. A stopped job asked for again after the repo rotated begins
-//	            its scope anew at the newer generation, since the files it had brought to the older one are open to
-//	            whoever a removal since took the repo from
+//	            record is of that generation or a newer one. A job whose repo rotated meanwhile begins its scope anew at
+//	            the newer generation, whether it was stopped and is asked for again or comes to its end, since the files
+//	            it had brought to the older one are open to whoever a removal since took the repo from
 //	walk        each ref named, each path named on it, depth first with a directory's children in name order; a file
 //	            whose chain is already wholly of the generation is left as it stands, so a second run writes nothing
 //	pushes      a push carries at most PushEntryWriteCount entry writes, 1,024, and at most PushByteCount of content,
@@ -633,8 +633,37 @@ func (self *gkmRekeyRun) closeBatch() {
 	self.listedPaths = nil
 }
 
-// Walks every ref from the record's position, and marks the record done.
+// Walks the record's scope, and marks the record done once writes still seal to its generation. Where the repo rotated
+// as the job ran, the files brought to the older generation are walked again with the rest of the scope, those written
+// since being current.
 func (self *gkmRekeyRun) walk(ctx context.Context) error {
+	for {
+		if err := self.walkRefs(ctx); err != nil {
+			return err
+		}
+		repoKey, err := self.rekey.args.Evs.args.Gkm.EnsureWritable(ctx, self.repoId)
+		if err != nil {
+			return err
+		}
+		done := false
+		err = self.update(func(record *gkmRekeyRecord) {
+			if done = repoKey.Generation() <= record.Generation; done {
+				record.Done = true
+				return
+			}
+			*record = gkmRekeyRecord{
+				Version: gkmRekeyRecordVersion, Generation: repoKey.Generation(), RefNames: record.RefNames, Paths: record.Paths,
+				StartedAtMs: record.StartedAtMs,
+			}
+		})
+		if err != nil || done {
+			return err
+		}
+	}
+}
+
+// Walks every ref from the record's position to the last.
+func (self *gkmRekeyRun) walkRefs(ctx context.Context) error {
 	for {
 		refIndex, refNames := func() (int, [][]byte) {
 			self.recordLock.Lock()
@@ -642,7 +671,7 @@ func (self *gkmRekeyRun) walk(ctx context.Context) error {
 			return self.record.RefIndex, self.record.RefNames
 		}()
 		if len(refNames) <= refIndex {
-			break
+			return nil
 		}
 		skipReason, err := self.walkRef(ctx, refNames[refIndex])
 		if err != nil {
@@ -660,7 +689,6 @@ func (self *gkmRekeyRun) walk(ctx context.Context) error {
 			return err
 		}
 	}
-	return self.update(func(record *gkmRekeyRecord) { record.Done = true })
 }
 
 // Walks one ref's named paths past the record's position. A ref this sidecar cannot write is not walked, and the

@@ -52,27 +52,25 @@ func (self *RunStore) SetHarnessVersion(ctx context.Context, runId Id, version s
 	return self.update(ctx, runId, func(run *RunFile) { run.HarnessVersion = version })
 }
 
-// Taints, fsynced, every run of the network whose harness process is an ancestor of pid: what a control-mode read of
-// untrusted data runs before it answers (§16.6's taint row, "by a ur command whose process ancestry binds it to the
-// run"), failing that read when a taint fails. A pid with no readable ancestry names no run and taints none.
+// Taints, fsynced, every run of the network, and of those hosted beside it (daemon_hosted_beside.go), whose harness
+// process is an ancestor of pid: what a control-mode read of untrusted data runs before it answers (§16.6's taint row,
+// "by a ur command whose process ancestry binds it to the run"), failing that read when a taint fails. A pid with no
+// readable ancestry names no run and taints none.
 func (self *Sidecar) TaintAncestorRuns(ctx context.Context, pid int) error {
-	runs, err := self.Runs()
-	if err != nil {
-		return err
-	}
-	return taintAncestorRunsOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid)
+	return self.onHostedRuns(func(runs *RunStore) error {
+		return taintAncestorRunsOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid)
+	})
 }
 
-// Gives every run of the network whose harness process is an ancestor of pid the mark, fsynced (RunStore.Mark): what a
-// control-mode read of a limited_use service's data runs before it answers, as TaintAncestorRuns taints (DESIGN-COMPUTE
-// §25.10), failing that read when a mark fails. A pid with no readable ancestry names no run and marks none.
+// Gives every run of the network, and of those hosted beside it, whose harness process is an ancestor of pid the mark,
+// fsynced (RunStore.Mark): what a control-mode read of a limited_use service's data runs before it answers, as
+// TaintAncestorRuns taints (DESIGN-COMPUTE §25.10), failing that read when a mark fails. A pid with no readable ancestry
+// names no run and marks none.
 func (self *Sidecar) MarkAncestorRuns(ctx context.Context, pid int, mark string) error {
-	runs, err := self.Runs()
-	if err != nil {
-		return err
-	}
-	return ancestorRunsOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid, func(runId Id) error {
-		return runs.Mark(ctx, runId, mark)
+	return self.onHostedRuns(func(runs *RunStore) error {
+		return ancestorRunsOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid, func(runId Id) error {
+			return runs.Mark(ctx, runId, mark)
+		})
 	})
 }
 
