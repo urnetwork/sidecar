@@ -31,13 +31,18 @@ type testClaimLink struct {
 	http.RoundTripper
 	stateLock sync.Mutex
 	fault     func(request *http.Request) (*http.Response, error)
-	count     int
+	// each request's method and the end of its route: "POST push"
+	asked []string
 }
 
 func (self *testClaimLink) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.stateLock.Lock()
 	fault := self.fault
-	self.count += 1
+	names := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
+	if 1 < len(names) && names[len(names)-2] == "segments" {
+		names = names[:len(names)-1]
+	}
+	self.asked = append(self.asked, request.Method+" "+names[len(names)-1])
 	self.stateLock.Unlock()
 	if fault != nil {
 		if response, err := fault(request); response != nil || err != nil {
@@ -57,7 +62,14 @@ func (self *testClaimLink) set(fault func(request *http.Request) (*http.Response
 func (self *testClaimLink) requests() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.count
+	return len(self.asked)
+}
+
+// The requests after the first count ones.
+func (self *testClaimLink) askedAfter(count int) []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.asked[count:])
 }
 
 var errTestNoRoute = &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
