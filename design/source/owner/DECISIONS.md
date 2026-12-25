@@ -7891,7 +7891,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: The owner signs up to 35 daily tickets at one sitting on the release Mac, where 14 were planned. A daily job on that Mac publishes one a day.
     - It replaces the 14 days of DESIGN-COMPUTE.md §5.4 and the separate host for unreleased tickets of CO-42.
     - What the owner was told: the Mac has to be on at least every other day. If the tickets run out, or the Mac is off for more than two days, remote models and cloud computers stop for everybody. Somebody who holds back the removal of a provider could keep it in use for up to 35 days.
-    - Built but for the 35 days, which are being built with 1217's part; until they join, the code holds 14 (2026-12-24). No ticket is signed yet.
+    - Built, with the 35 days (2026-12-25). Most of its tests haven't run, and no ticket is signed yet.
 
 1217. **May the builder sign too?**
     - Statement: asked when the signatures that the build makes itself should move into factury/release, the owner said (2026-12-24): “the builder can also sign. the builder can sign the model provider list too. i should have said me or the builder”.
@@ -7899,7 +7899,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - The builder may sign the compute policy and its daily tickets too, so they needn't wait for the owner. The owner's monthly sitting stays possible (1216).
     - It changes 1200 and 1216. The reading is the lead's, and the owner was told it.
     - How the builder does it: one ticket each night, for 72 hours, and none ahead; and the policy again, unchanged, when 30 days or less are left. A change to the policy needs the owner. DESIGN-COMPUTE.md §5.4 has the whole of it.
-    - The builder's signing of the policy is being built (2026-12-24).
+    - The limit: a device can't tell whether the builder renewed the policy unchanged or changed it. Whoever controls the builder while its chip's key works can sign a changed one. The key for the storage alone signs nothing.
+    - The builder's signing of the policy is written. Most of its tests haven't run, and its keys don't exist (2026-12-25).
 
 1218. **Do the App Store's Mac app, the Flatpak and the AppImage work alone?**
     - Statement: told that these three can't run `ur` because their sandbox forbids it, and that alone they have no Burner, Bot or Storage, the owner chose “Build the service in now” (2026-12-24).
