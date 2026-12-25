@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // What an installation remembers of the folders its agents worked in (harness_workspace_folder.go; DESIGN-COMPUTE §7.5;
 // owner decision 1177). The folders stand outside its state, among those of other installations, so each names whose it
 // is by hashes only this installation can make again: of the installation itself, of a network, and of the device it was

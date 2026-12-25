@@ -72,13 +72,15 @@ func newDeviceAdmissionAt(state *ConfigState, memberId Id, withoutId Id) *Sideca
 			others[signerId] = true
 		}
 	}
-	coded := state.CurrentBinding(memberId) != nil
+	// the code of somebody suspended, who holds rights, signs nothing
+	coded := state.CurrentBinding(memberId) != nil &&
+		(!protected || state.recoveryKeySigns(ConfigSigner{Kind: ConfigSignerRecovery, MemberId: memberId, RecoveryKeySha256: member.GetRecoveryKeySha256()}))
 	switch {
 	case !coded:
 	case protected:
-		// the key counts as its member after the window, so it is enough alone only where one signature is
+		// the key counts as its member after the window, so it is enough where one signature is, and for an Owner
 		answer.CodeWait = DefaultConfigRecoverySettings().Window
-		answer.Code = needed == 1
+		answer.Code = state.codeAlone(memberId)
 	default:
 		answer.Code = state.SelfAdmit()
 	}
