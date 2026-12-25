@@ -61,6 +61,17 @@ func (self *testVoleProofSystem) provePart(ctx context.Context, statement *partS
 	return proof.Bytes(), nil
 }
 
+// A proof of statement from a witness that may not satisfy it, by a prover that doesn't look; set in the hooked build.
+var testVoleLyingProof func(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error)
+
+// lyingProof of testLyingProofSystem.
+func (self *testVoleProofSystem) lyingProof(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error) {
+	if testVoleLyingProof == nil {
+		return nil, nil
+	}
+	return testVoleLyingProof(ctx, statement, witness)
+}
+
 // hashCommitments: a vole part takes the hash commitments of PROOF-V2.md section 8, so the prover makes those
 // for a send through it, not the old circuits' Pedersen ones.
 func (self *testVoleProofSystem) hashCommitments() bool {
@@ -93,6 +104,7 @@ const (
 	testVolePartParams      = 1
 	testVolePartWitnessBits = 4
 	testVolePartConstraints = 8
+	testVolePartIv          = 16
 	testVolePartFixed       = 6832
 )
 

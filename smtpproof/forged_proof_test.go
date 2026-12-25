@@ -396,6 +396,7 @@ func (self *testHonestStarts) start(t *testing.T, kind string) (*smtpproof.Expor
 	if self.starts[kind] == nil {
 		self.starts[kind] = smtpproof.ExportRealProofCapture(t, kind, self.c.leg, self.c.data)
 		self.proven[kind] = smtpproof.ExportProveHonest(t, self.c.name+" "+kind, self.starts[kind])
+		self.proven[kind].Other = smtpproof.ExportProveHonest(t, self.c.name+" "+kind+", another connection", smtpproof.ExportRealProofCapture(t, kind, self.c.leg, self.c.data))
 	}
 	return smtpproof.ExportCloneCapture(self.starts[kind]), self.proven[kind]
 }
@@ -405,7 +406,7 @@ func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
 	t.Parallel()
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
-		refused, tried := map[string]int{}, 0
+		refused, tried, lies := map[string]int{}, 0, 0
 		for i, forged := range testForgedMessages() {
 			if forged.applies != nil && !forged.applies(c) || !testProofRowRuns(t, i) {
 				continue
@@ -440,9 +441,10 @@ func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
 			}
 			refused[by] += 1
 			tried += forgery.Proofs
-			t.Logf("%s: refused by the %s at part %d; %d other proofs tried", name, by, forgery.Part, forgery.Proofs)
+			lies += forgery.Lies
+			t.Logf("%s: refused by the %s at part %d; %d other proofs and %d of its own tried", name, by, forgery.Part, forgery.Proofs, forgery.Lies)
 		}
-		t.Logf("%s: %d forged messages refused by their proofs, %d for want of a circuit that holds them, %d by the gate; %d proofs made for something else tried", c.name, refused[forgedRefusedByProof], refused[forgedRefusedByShape], refused[forgedRefusedByGate], tried)
+		t.Logf("%s: %d forged messages refused by their proofs, %d for want of a circuit that holds them, %d by the gate; %d proofs made for something else tried, and %d made of the forged values by a prover that doesn't look", c.name, refused[forgedRefusedByProof], refused[forgedRefusedByShape], refused[forgedRefusedByGate], tried, lies)
 	}
 }
 
@@ -455,7 +457,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 	derived := smtpproof.ExportRealProofsDeriveKeys(t)
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
-		public, private, gate, left := 0, 0, 0, 0
+		public, private, gate, left, lies := 0, 0, 0, 0, 0
 		for i, m := range testMutations() {
 			if m.applies != nil && !m.applies(c) || !testProofRowRuns(t, i) {
 				continue
@@ -474,6 +476,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 			m.mutate(t, c, capture)
 			name := fmt.Sprintf("%s, %s: %s", m.check, c.name, m.name)
 			forgery := honest.Forge(t, name, capture)
+			lies += forgery.Lies
 			switch {
 			case forgery.Accepted:
 				t.Errorf("%s: ACCEPTED", name)
@@ -490,7 +493,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 				public += 1
 			}
 		}
-		t.Logf("%s: %d forged statements without a proof, %d true statements the forged private values could not prove, %d refused by the gate, %d left to the production shapes", c.name, public, private, gate, left)
+		t.Logf("%s: %d forged statements without a proof, %d true statements the forged private values could not prove, %d refused by the gate, %d left to the production shapes; %d proofs of forged values by a prover that doesn't look, each refused", c.name, public, private, gate, left, lies)
 	}
 }
 
