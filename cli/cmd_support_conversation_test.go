@@ -599,6 +599,15 @@ func TestUrSupportListShowsThePausedSender(t *testing.T) {
 	if strings.Count(out.String(), "scan_unavailable") != 1 {
 		t.Fatal("the list does not say why a message that cannot be scanned waits")
 	}
+	if !strings.Contains(out.String(), "so it waits here and is tried again by itself") || strings.Contains(out.String(), "no longer tried") {
+		t.Fatalf("a message that waits to be scanned: %s", out.String())
+	}
+	// given up while it could still not be scanned
+	cli, out, _ = newTestUrCli("")
+	renderUrSupportList(cli, &urSupportListReply{Items: []*sidecar.SupportItemStub{{Status: "not_sent", Hold: sidecar.SupportHoldUnscanned}}})
+	if strings.Contains(out.String(), "tried again") || !strings.Contains(out.String(), "so it is no longer tried and remains on this device") {
+		t.Fatalf("a message given up unscanned: %s", out.String())
+	}
 	if strings.Count(out.String(), "secret_in_message") != 1 {
 		t.Fatal("the list does not say why a message with a hidden value was not sent")
 	}

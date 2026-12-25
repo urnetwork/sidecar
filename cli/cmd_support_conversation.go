@@ -226,7 +226,12 @@ func renderUrSupportList(cli *urCli, reply *urSupportListReply) {
 		case sidecar.SupportHoldSecret:
 			cli.printf("  secret_in_message — this message holds something you hid after it was written. It was not sent and remains on this device.\n")
 		case sidecar.SupportHoldUnscanned:
-			cli.printf("  scan_unavailable — this device cannot check the message for what you hide, so it was not sent and remains on this device.\n")
+			// an earlier try may have reached support with its answer lost, so a message that still waits is not called unsent
+			next := "so it waits here and is tried again by itself"
+			if item.Status == "not_sent" {
+				next = "so it is no longer tried and remains on this device"
+			}
+			cli.printf("  scan_unavailable — this device cannot check the message for what you hide, %s.\n", next)
 		case sidecar.SupportHoldNewDraft:
 			cli.printf("  Review the current support disclosure and send a new draft with a new approval where required.\n")
 		}
