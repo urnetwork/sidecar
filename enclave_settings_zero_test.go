@@ -11,7 +11,8 @@ package sidecar
 // back without a limit of age at a zero history age, and proves its approval at every step at a zero proof age. A zero
 // .agentx working set spills every payload (QD-641), DESIGN-COMPUTE §29.10 allows a zero catch-up window, and §11.13
 // allows zero GPU enclaves per tier. An agent asks once for a repo whose group is not formed yet at a zero wait count
-// (skill_settings.go). Settings from before the skill limits leave both at zero, and the support scope may try a held
+// (skill_settings.go), as a list of a person's calendar links or connections does for a secret repo that another of
+// their devices is making (calendar_settings.go, oauth_settings.go). Settings from before the skill limits leave both at zero, and the support scope may try a held
 // lock again at once (support_settings.go).
 var testComputeZeroSettingNames = []string{
 	"settings.Harness.Deadline.IdleWait",
@@ -38,5 +39,7 @@ var testComputeZeroSettingNames = []string{
 	"settings.Skill.AgentsRepoWaitCount",
 	"settings.Skill.DescriptionCharCount",
 	"settings.Skill.TextBodyByteCount",
+	"settings.Calendar.LinkListRepoWaitCount",
+	"settings.Oauth.ListRepoWaitCount",
 	"settings.Support.ScopeRetryInterval",
 }

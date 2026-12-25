@@ -133,10 +133,15 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					RewriteBodyCount:           8,
 					RewriteTakeoverTimeout:     10 * time.Minute,
 					RewriteScanOverlapTimeout:  1 * time.Hour,
-					ListEntryCount:             65536,
-					ListByteCount:              32 * 1024 * 1024,
-					SeenAgainCount:             16,
-					KindServiceHosts:           DefaultScrubSettings().KindServiceHosts,
+					// what a Team's record says of redacted values
+					TeamFlagEntryCount:   256,
+					TeamFlagByteCount:    48 * 1024,
+					TeamFlagLifeTimeout:  30 * 24 * time.Hour,
+					TeamFlagRenewTimeout: 14 * 24 * time.Hour,
+					ListEntryCount:       65536,
+					ListByteCount:        32 * 1024 * 1024,
+					SeenAgainCount:       16,
+					KindServiceHosts:     DefaultScrubSettings().KindServiceHosts,
 					// an attached harness's own files (§37.13): a search inside the daemon's 30 s request bound
 					Stores: &ScrubStoreSettings{
 						DecideTimeout:    5 * time.Second,
