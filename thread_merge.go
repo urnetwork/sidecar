@@ -10,9 +10,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -84,6 +86,36 @@ func (self *threadMergeView) Open(name string) (io.ReadCloser, error) {
 		return nil, fs.ErrNotExist
 	}
 	return self.threadGitFileSystem.Open(name)
+}
+
+// An overlay file as its directory lists it.
+type threadMergeEntry struct {
+	fs.DirEntry
+}
+
+// The file's name within its directory.
+func (self *threadMergeEntry) Name() string { return path.Base(self.DirEntry.Name()) }
+
+// A directory's temporary objects beside the backing repository's, by name. A merge with no backing repository, as of
+// two branches read from a vault, lists its own alone.
+func (self *threadMergeView) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := []fs.DirEntry{}, error(fs.ErrNotExist)
+	if self.threadGitFileSystem != nil {
+		entries, err = self.threadGitFileSystem.ReadDir(name)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	for held, file := range self.files {
+		if path.Dir(held) == name {
+			entries = append(entries, &threadMergeEntry{DirEntry: fs.FileInfoToDirEntry(file)})
+		}
+	}
+	if len(entries) == 0 {
+		return nil, err
+	}
+	slices.SortFunc(entries, func(a fs.DirEntry, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return entries, nil
 }
 
 // Only exclusive loose-object temporaries can be created.
