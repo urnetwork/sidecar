@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -15,11 +16,13 @@ import (
 )
 
 // A merge files the repo's creation in the destination's log before the destination places anything (§7.9's merge
-// row). A log that refuses it stops that repo as a refused clash with its source untouched, and a retry moves it.
+// row). A log that refuses it stops that repo as a refused clash with its source untouched, and a retry moves it. This
+// device's own clients hear of the repo once, as the destination begins to serve it (HOME-7).
 func TestStorageMergeCreatesTheRepoBeforeItsPlaceAndWaitsOnARefusal(t *testing.T) {
 	world := newMigrateWorld(t)
 	refused := true
 	created := 0
+	movedRepoIds := []sidecar.Id{}
 	world.keys = &migrateWorldKeys{
 		world: world, sourceGenesis: sha256.Sum256([]byte("source Genesis")),
 		holder: sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: world.writer.signer.SidecarId.Bytes()},
@@ -35,6 +38,12 @@ func TestStorageMergeCreatesTheRepoBeforeItsPlaceAndWaitsOnARefusal(t *testing.T
 				return fmt.Errorf("%w: the destination's log", sidecar.ErrConfigRefused)
 			}
 			return nil
+		},
+		moved: func(ctx context.Context, repoId sidecar.Id) {
+			if state := world.repoState(world.destination); state != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+				t.Errorf("this device's clients heard of a repo that is %s at the destination", state)
+			}
+			movedRepoIds = append(movedRepoIds, repoId)
 		},
 	}
 	engine := world.engine(nil)
@@ -53,6 +62,9 @@ func TestStorageMergeCreatesTheRepoBeforeItsPlaceAndWaitsOnARefusal(t *testing.T
 	if _, err := world.destination.cluster.Head(world.ctx, evsservice.RepoKey(world.repoId)); !errors.Is(err, sidecar.ErrBlobNotFound) {
 		t.Fatalf("the destination holds a repo its log refused: %v", err)
 	}
+	if len(movedRepoIds) != 0 {
+		t.Fatalf("this device's clients heard of a repo that did not move: %v", movedRepoIds)
+	}
 	refused = false
 	migration, err = engine.Resolve(world.ctx, world.migrationId, world.repoId, sidecar.SidecarMigrationRetry, sidecar.SidecarActConfirmed)
 	if err != nil {
@@ -62,4 +74,7 @@ func TestStorageMergeCreatesTheRepoBeforeItsPlaceAndWaitsOnARefusal(t *testing.T
 		t.Fatalf("the creation was filed %d times", created)
 	}
 	world.checkMoved(migration, migrateWorldPaths())
+	if !slices.Equal(movedRepoIds, []sidecar.Id{world.repoId}) {
+		t.Fatalf("this device's clients heard of the moved repos %v", movedRepoIds)
+	}
 }

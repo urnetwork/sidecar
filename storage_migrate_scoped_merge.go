@@ -33,6 +33,27 @@ type StorageMigrationMergeAuthority struct {
 	) error
 }
 
+// Has this device's own clients, where destination is the store they use, take the group that a merge gave the repo there
+// (§10.5's merge row): the person's next write to the repo can come before this device's next sync. A client that cannot
+// take it now takes it at that sync, or as gkm refuses the old group.
+func (self *Sidecar) takeMovedRepo(ctx context.Context, destination StorageStoreRef, repoId Id) {
+	inUse, initialized := self.storageJoinInUse()
+	client := self.EvsClient()
+	if !initialized || client == nil || storageMigrateHolder(inUse) != storageMigrateHolder(destination) ||
+		storageMigrationEndpointMode(inUse.Mode) != storageMigrationEndpointMode(destination.Mode) {
+		return
+	}
+	keys, ok := client.args.Gkm.(interface {
+		AdoptReform(ctx context.Context, repoId Id) (bool, error)
+	})
+	if !ok {
+		return
+	}
+	if _, err := keys.AdoptReform(ctx, repoId); err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[storage]this device takes the keys of a moved repo later: %v", err)
+	}
+}
+
 // Opens the verified clients needed by the engine's cross-log merge.
 // A delivery-only resume opens the destination and uses the already recorded decisions.
 func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMergeAuthority) StorageMigrationMergeAccessFunction {
@@ -78,6 +99,7 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 				return repos, nil
 			},
 			Rename: self.storageMigrationRename(destinationGenesis), SourceLabel: self.storageMigrationSourceLabel(ctx, source, nil),
+			Moved: func(ctx context.Context, repoId Id) { self.takeMovedRepo(ctx, destination, repoId) },
 		}
 		groups := &StorageMigrateGkmCarryArgs{
 			Destination: target.Gkm, SourceGenesis: sourceGenesis, DestinationGenesis: destinationGenesis,

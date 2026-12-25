@@ -23,7 +23,9 @@
 //	          that statement (I-EVS-3); a remote Community attempt names its verified holder and Genesis, and
 //	          sending waits for pending revocations. The same push id with other content is PUSH_ID_REUSED, as evs
 //	          would answer it. A record is kept JournalKeep, past what evs remembers of a push id, then dropped at the
-//	          next journal write of its repo
+//	          next journal write of its repo. One made at this device's own store or the hosted one, which that store
+//	          refused as moving or this device could not reach or left before it was sent, is dropped at once: nothing
+//	          took it, and the store's next holder gets the push built anew under the same push id (record_queue.go)
 //	pin       each push declares its evs client's newest verified pin, which must be at or above the caller's, or the
 //	          build is refused with ErrEvsStreamPinBehind and nothing is sent: see RecordStreamPush.AuthPin
 //	deposits  a deposit seals once under the caller's push id and deposit id, as EvsRepo.Deposit seals each attempt
@@ -365,6 +367,8 @@ type recordEvsJournal struct {
 	TimeMs    int64    `json:"time_ms"`
 	// The verified holder and Genesis that received this attempt, for a remote Community store.
 	Source *evsCacheStoreRef `json:"source,omitempty"`
+	// Process-local: whether evs may have taken a post of it, true of every one read back, which an earlier call may have sent.
+	mayHaveLanded bool
 }
 
 // Keeps network calls on one endpoint and returns the durable source for a remote Community mutation.
@@ -433,7 +437,24 @@ func (self *RecordEvsStreams) readJournal(repoId Id, pushId Id) (*recordEvsJourn
 	if err := json.Unmarshal(content, journal); err != nil || journal.Version != recordEvsJournalVersion || journal.PushId != pushId {
 		return nil, fmt.Errorf("%w: a record evs journal of push %s", ErrSidecarStoreFailed, pushId)
 	}
+	journal.mayHaveLanded = true
 	return journal, nil
+}
+
+// Drops journal where err shows that no store took it: see the file header's journal row. One that stays is no harm, its
+// push then waiting until the verified history shows whether it landed.
+func (self *RecordEvsStreams) dropUntaken(repoId Id, journal *recordEvsJournal, err error) {
+	unsent := errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, ErrEvsHolderOffline)
+	if journal.mayHaveLanded || journal.Source != nil || !unsent && !evsQueueStoreCutover(err) {
+		return
+	}
+	entries, listErr := self.store.List(recordEvsJournalPrefix(repoId, &journal.PushId))
+	for _, entry := range entries {
+		listErr = errors.Join(listErr, self.store.Remove(entry.Name))
+	}
+	if listErr != nil {
+		self.client.log.Warningf("[record]a push that no store took stays journaled for log %s: %v", repoId, listErr)
+	}
 }
 
 // Journals journal durably, then drops the repo's records past JournalKeep.
@@ -609,6 +630,7 @@ func (self *RecordEvsStreams) post(ctx context.Context, repoId Id, route string,
 		if err == nil {
 			return reply, nil
 		}
+		journal.mayHaveLanded = journal.mayHaveLanded || evsPushMayHaveCommitted(err)
 		if ctx.Err() != nil || errors.Is(err, ErrEvsUnauthorized) || errors.Is(err, ErrEvsReplyInvalid) ||
 			errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) ||
 			settings.PushRetryCount <= attempt {
@@ -737,6 +759,7 @@ func (self *RecordEvsStreams) append(ctx context.Context, key recordStreamKey, p
 	}
 	reply, err := self.post(ctx, repoId, recordEvsPushRoute, recordEvsPushPathRest, evsScopeWrite, journal)
 	if err != nil {
+		self.dropUntaken(repoId, journal, err)
 		return nil, recordEvsRefusal(err)
 	}
 	self.client.epochs.noteCommitted(repoId, journal.RefId, reply.GetVersion())
@@ -1985,6 +2008,7 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 	}
 	reply, err := self.post(ctx, repoId, recordEvsPushRoute, recordEvsPushPathRest, evsScopeDeposit, journal)
 	if err != nil {
+		self.dropUntaken(repoId, journal, err)
 		if evsError, ok := EvsErrorOf(err); dispatch == nil && ok && evsError.DepositHead != nil {
 			// the ref's head, which the caller's rebuilt deposit seals on
 			if keepErr := repo.takeDepositHeadAt(source, refId, evsError.DepositHead); keepErr != nil {

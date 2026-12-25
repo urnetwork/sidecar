@@ -535,6 +535,9 @@ type StorageMigrationMergeAccess struct {
 	CreateRepo func(ctx context.Context, migrationId Id, repoId Id) error
 	// Refiles the repo's admissible source grants under the destination's log, idempotently under migrationId.
 	RefileGrants func(ctx context.Context, migrationId Id, repoId Id) error
+	// Told of each repo once the destination serves it, before the merge says that it moved: this device's own clients of the
+	// destination take the repo's group there. Nil where it has none.
+	Moved func(ctx context.Context, repoId Id)
 	// Brings this device's own keys of a repo the destination has to the destination's client, which a merge into that
 	// repo reads and writes by. Nil where the client holds them already.
 	TargetKeys func(ctx context.Context, repoId Id) error
@@ -2124,6 +2127,9 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 		// Activation is idempotent. An interruption here can resume from the verified record.
 		if err := self.activate(ctx, repo); err != nil {
 			return SidecarMigrationStepFreed, err
+		}
+		if self.mergeAccess != nil && self.mergeAccess.Moved != nil {
+			self.mergeAccess.Moved(ctx, repo.RepoId)
 		}
 		if err := self.barrier(ctx, StorageMigrateBarrierActivate, repo.RepoId); err != nil {
 			return SidecarMigrationStepFreed, err

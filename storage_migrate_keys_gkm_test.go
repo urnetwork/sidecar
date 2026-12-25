@@ -243,6 +243,61 @@ func TestStorageMigrateKeysFollowASourceThatTurnsItsKey(t *testing.T) {
 	}
 }
 
+// A store's log that began at from: a pin below it is of another store's log, as those of a moved repo's own generations.
+type migrateKeysLaterLog struct {
+	sidecar.GkmAuthView
+	from uint64
+}
+
+func (self *migrateKeysLaterLog) OnChain(pin *bridge.AuthPin) bool {
+	return self.from <= pin.GetVersion() && self.GkmAuthView.OnChain(pin)
+}
+
+func (self *migrateKeysLaterLog) At(pin *bridge.AuthPin) (sidecar.GkmAuthView, error) {
+	if pin.GetVersion() < self.from {
+		return nil, sidecar.ErrGkmAuthOffChain
+	}
+	return self.GkmAuthView.At(pin)
+}
+
+// A device that still pins the source's group writes to the moved repo, and its ask for that group's generations fails
+// rather than being refused, as where the way to the store fails for a moment. What its keychain holds covers nothing at the
+// destination, so the write follows the repo's form there and does not end at the old generation's pin (HOME-7).
+func TestTheFirstWriteAfterAMergeFollowsTheFormPastAFailedAsk(t *testing.T) {
+	carry := newStorageMigrateKeysCarry(t)
+	source := carry.source
+	carry.destination.devices = append(carry.destination.devices, source.a)
+	carry.destination.grant(true, source.a)
+	sourceVersion := source.state().Pin().GetVersion()
+	view := carry.destinationView()
+	for view.Pin().GetVersion() <= sourceVersion {
+		view = carry.destinationView()
+	}
+	from := view.Pin().GetVersion()
+	if err := carry.keys.Form(source.ctx, carry.migrationId, source.repoId); err != nil {
+		t.Fatal(err)
+	}
+	member, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+		SidecarId: carry.reformer.id, Api: carry.destStore.api(carry.reformer.label, carry.reformer.id), Sign: carry.reformer.signer.Sign,
+		Secrets: carry.reformer.secrets, Clock: source.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member.AuthAdvanced(&migrateKeysLaterLog{GkmAuthView: carry.destinationView(), from: from})
+	if groupId, _, _, err := member.TestPins(source.repoId); err != nil || groupId != source.groupId {
+		t.Fatalf("before the write the device pins %s, %v", groupId, err)
+	}
+	carry.destStore.refuseOnce("Generations", http.StatusServiceUnavailable)
+	if _, err := member.EnsureWritable(source.ctx, source.repoId); errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+		t.Fatalf("the write ended at the source's generation: %v", err)
+	}
+	forms := carry.destinationForms(t)
+	if groupId, _, _, err := member.TestPins(source.repoId); err != nil || !bytes.Equal(groupId.Bytes(), forms[len(forms)-1].GetGroupId()) {
+		t.Fatalf("after the write the device pins %s, %v", groupId, err)
+	}
+}
+
 // A source holder the destination lets go of after the form, whose first rotation there then has to be a REMOVE: the next
 // round says so in a new form over the same ladder, where the cut-over's check would have refused the move for good.
 func TestStorageMigrateKeysFollowAHolderTheDestinationLost(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The RECORD depositor and a FILE client use the same durable EVS queue. Their component stores stay separate.
@@ -580,6 +581,88 @@ func TestRecordQueueDepositsOnTheNextHoldersHead(t *testing.T) {
 	}
 	writer.requireCommitted(t, plan.Order.QueueId)
 	writer.requireCommitted(t, later)
+}
+
+// The verified log of the device's store, which holds its Genesis and the pins of its own chain alone.
+type recordQueueTestLog struct {
+	*evsTestConfig
+	genesis [32]byte
+	chain   []byte
+}
+
+func (self *recordQueueTestLog) OnChain(pin *bridge.AuthPin) bool {
+	if pin.GetVersion() == 0 {
+		return bytes.Equal(pin.GetChain(), self.genesis[:])
+	}
+	return bytes.Equal(pin.GetChain(), self.chain)
+}
+
+// A deposit planned while this device held the store itself has no place in the queue. The store that then moved whole to
+// another device gets it there all the same: one never sent, or refused as the store moved, built anew, and one whose
+// answer was lost as it was sent. A store with another Genesis, or a log its pin is not on, gets none (HOME-4).
+func TestRecordQueueDeliversWhatWasPlannedAtTheOwnStore(t *testing.T) {
+	for _, at := range []string{"never sent", "refused as moving", "its answer lost"} {
+		writer := newEvsQueueTestWriter(t)
+		client := writer.test.client
+		client.settings.PushRetryCount = 0
+		log := &recordQueueTestLog{evsTestConfig: writer.world.config, genesis: [32]byte{1}, chain: writer.world.config.Pin().GetChain()}
+		client.args.Config = func() GkmAuthView { return log }
+		seen := captureQueuedRecordPosts(t, writer)
+		own := &evsQueueTestHolder{next: writer.holder.next, holderId: client.args.Identity().SidecarId}
+		if err := client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: own, PeerAuthenticated: true}); err != nil {
+			t.Fatal(err)
+		}
+		record := queuedRecordDepositor(t, writer, testRecordStore(t))
+		note := queueRecordNote(t, record, "stated before the move")
+		sent := 0
+		switch at {
+		case "never sent":
+			plan, err := record.writer.buildPlan(t.Context(), record.writer.auth(), note.LogId, true)
+			if err != nil || plan == nil {
+				t.Fatalf("%s: %v, %v", at, plan, err)
+			}
+			if err := record.writer.installPlan(plan); err != nil {
+				t.Fatal(err)
+			}
+		case "refused as moving":
+			seen.refuse = func(*protocol.EvsPush) protocol.EvsRefusalCode { return protocol.EvsRefusalCode_EVS_REFUSAL_MOVING }
+			if err := record.Flush(t.Context()); err == nil {
+				t.Fatalf("%s: the moving store took the deposit", at)
+			}
+			seen.refuse, sent = nil, 1
+		case "its answer lost":
+			own.dropAfterApplying(1)
+			if err := record.Flush(t.Context()); err == nil {
+				t.Fatalf("%s: the deposit was answered", at)
+			}
+			sent = 1
+		}
+		plan := record.writer.currentPlan(note.LogId)
+		if plan == nil || plan.Order != nil || len(seen.requests) != sent {
+			t.Fatalf("%s: plan %+v, %d posts", at, plan, len(seen.requests))
+		}
+		// the device goes over to a store of another log, then to one it has not followed the plan's pin on
+		writer.holder.genesis = [32]byte{2}
+		writer.hold(t)
+		if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(seen.requests) != sent {
+			t.Fatalf("%s: another Genesis got the plan: %v, %d posts", at, err, len(seen.requests))
+		}
+		writer.holder.genesis, log.chain = [32]byte{1}, evsTestBytes("another chain", 32)
+		writer.hold(t)
+		if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(seen.requests) != sent {
+			t.Fatalf("%s: a plan off the log was sent: %v, %d posts", at, err, len(seen.requests))
+		}
+		log.chain = writer.world.config.Pin().GetChain()
+		if err := record.Flush(t.Context()); err != nil || len(seen.requests) != sent+1 {
+			t.Fatalf("%s: at the next holder: %v, %d posts", at, err, len(seen.requests))
+		}
+		if !bytes.Equal(seen.pushes[sent].GetPushId(), plan.PushId[:]) || record.writer.currentPlan(note.LogId) != nil || client.QueueCount() != 0 {
+			t.Fatalf("%s: the next holder's answer did not settle the plan", at)
+		}
+		if at == "its answer lost" && !bytes.Equal(seen.requests[0], seen.requests[1]) {
+			t.Fatal("a deposit that may stand was made a second one")
+		}
+	}
 }
 
 // A store brought back from an older copy stands before the head this device kept of its own deposits, so a deposit goes

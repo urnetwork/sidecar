@@ -427,6 +427,9 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           A device that has not followed the move yet still pins the source's group, for which the destination's
           gkm answers 403: a read or a write that meets that refusal reads the repo's newest form and follows
           it at once by 10.8's members row, as its next sync would, and with none to follow the refusal stands
+          (HOME-7). A write whose newest generation is pinned off the destination's log does so too where the ask
+          itself fails, since such a generation is nothing to write on, and the device that moved the repo
+          follows it by its own clients as the destination begins to serve it
 recovery  RecoveryWraps live in the store: a store lost with no export loses them, so a code opens nothing of
           it, and a member who loses every device of a network with no store indexer loses every repo only
           those devices' islands held (§2.18); an export carries them (§11.13.1), and so does a phone's
