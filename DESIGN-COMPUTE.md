@@ -13753,6 +13753,10 @@ sources   in order: the person's words, which the intent note extracts into dead
           minutes", in the person's time zone (§33.8); the program's or its schedule's deadline (35.12); the
           agent spec's default (HarnessAgentSpec's Deadline); the agent's own proposal (below); and where none
           of these gives one, the person's default in Settings › Agents, 1 hour unless they set another
+words     the Harness reads the person's words itself, and only those that say when the work is due: never a
+          time in code or in a quotation, nor one the work is about ("sessions expire in 5 minutes"); with a day
+          or a zone it holds to that day and zone, a time without am or pm being the sooner of the two; a date
+          or a zone it can't place sets none, and the agent proposes one instead, marked as its own
 counts    the time used counts from the person's request, the Harness's own waits included, since preparing
           and pacing alone can make a deadline's answers late (Late but Valuable)
 proposal  with no deadline from the person or the program, the agent proposes one in its intent note before
