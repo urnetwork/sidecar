@@ -520,12 +520,17 @@ func (self *EvsJournalRef) linked(record *evsQueueRecord) *EvsJournalUpdate {
 	return update
 }
 
+// Beside a push's pin, the ref that a bundle is made by where its own are gone.
+const evsLocalBundledRefSuffix = "-bundled"
+
 // One branch's or kept push's place in a bundle.
 type evsBundledRef struct {
 	refName []byte
 	// the ref git bundles it by, and its tip
 	name string
 	tip  EvsGitOid
+	// it was made for the bundle, and goes with it
+	made bool
 	// why it is not in the bundle, nil where it is
 	unread error
 }
@@ -544,6 +549,19 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 		return nil, err
 	}
 	defer release()
+	made := []string{}
+	defer func() {
+		if 0 < len(made) {
+			_ = mount.updateRefs(context.WithoutCancel(ctx), made)
+		}
+	}()
+	find := func(record *evsQueueRecord, names ...string) (*evsBundledRef, error) {
+		ref, err := mount.bundledRef(ctx, record, names)
+		if ref != nil && ref.made && !slices.Contains(made, "delete "+ref.name) {
+			made = append(made, "delete "+ref.name)
+		}
+		return ref, err
+	}
 	judge := func(ref *evsBundledRef) error {
 		damaged, err := mount.damagedWithLock(ctx, ref.name, ref.tip)
 		if ctx.Err() != nil {
@@ -565,7 +583,7 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			// what an import took, at the ref that keeps it (evs_local_imported.go)
 			names = []string{evsLocalKeptRef(record.Kept.MigrationId, record.Git.RefId)}
 		}
-		ref, err := mount.bundledRef(ctx, record, names)
+		ref, err := find(record, names...)
 		if err != nil {
 			return nil, err
 		}
@@ -594,7 +612,7 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			continue
 		}
 		// what broke may have come with a later push
-		own, err := mount.bundledRef(ctx, records[i], []string{evsGitQueuePin(records[i].QueueId)})
+		own, err := find(records[i], evsGitQueuePin(records[i].QueueId))
 		if err != nil {
 			return nil, err
 		}
@@ -614,10 +632,13 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			args = append(args, ref.name)
 		}
 	}
-	bundle := &storageLeftBundle{Unread: make([]error, len(records))}
+	bundle := &storageLeftBundle{Unread: make([]error, len(records)), Refs: make([]string, len(records))}
 	for i, ref := range ofRecord {
-		if ref != nil {
-			bundle.Unread[i] = ref.unread
+		if ref == nil {
+			continue
+		}
+		if bundle.Unread[i] = ref.unread; ref.unread == nil {
+			bundle.Refs[i] = ref.name
 		}
 	}
 	if len(args) == 4 {
@@ -644,7 +665,8 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 }
 
 // What git bundles the push of record by: the first of the refs names that stands at the push or past it. The branch does
-// mostly, and the push's pin where a later push took it off the branch.
+// mostly, and the push's pin where a later push took it off the branch. A power failure can have taken both back and left
+// the commit, which a ref made for the bundle holds then: git writes over no ref that it finds emptied.
 func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord, names []string) (*evsBundledRef, error) {
 	pushed, err := evsOidOfText(record.Git.New)
 	if err != nil {
@@ -669,7 +691,19 @@ func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord
 			return &evsBundledRef{refName: record.RefName, name: name, tip: *tip}, nil
 		}
 	}
-	return &evsBundledRef{refName: record.RefName, unread: errors.New("no branch of this device's mount holds its commits")}, nil
+	// a history that does not read is judged with its tip
+	held, err := self.wentOnFrom(ctx, *pushed, *pushed)
+	if err != nil && !evsGitRefused(err) {
+		return nil, err
+	}
+	if !held {
+		return &evsBundledRef{refName: record.RefName, unread: errors.New("no branch of this device's mount holds its commits")}, nil
+	}
+	name := evsGitQueuePin(record.QueueId) + evsLocalBundledRefSuffix
+	if err := self.updateRefs(ctx, []string{"update " + name + " " + pushed.String()}); err != nil {
+		return &evsBundledRef{refName: record.RefName, unread: err}, nil
+	}
+	return &evsBundledRef{refName: record.RefName, name: name, tip: *pushed, made: true}, nil
 }
 
 // The files of ref's tip that a bundle has the pointers of alone, each with where its content is.

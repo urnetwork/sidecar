@@ -15601,7 +15601,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
           with why, and the command says how many there are. A bundle has the pointer alone of a git-lfs file, so the
-          index names each such file too, with where its content is. A merge of
+          index names each such file too, with where its content is, and for each push the ref of the bundle it lies at,
+          for a clone brings none that a later push took off its branch. A merge of
           other content into the store left that had not ended goes into the new island, and is asked about again
 ```
 
