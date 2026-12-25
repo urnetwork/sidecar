@@ -153,7 +153,8 @@ func TestCallersRunsWhileAnotherNetworksKeysAreLost(t *testing.T) {
 	if err := asked.TaintAncestorRuns(ctx, 40); !errors.Is(err, ErrSidecarKeystoreLost) {
 		t.Errorf("an agent's reading: %v", err)
 	}
-	if beside, err := asked.RunsBeside(ctx, []ProcessIdentity{{Pid: 60, StartMillis: 600}}); !errors.Is(err, ErrSidecarKeystoreLost) {
+	var named *NetworkKeysLostError
+	if beside, err := asked.RunsBeside(ctx, []ProcessIdentity{{Pid: 60, StartMillis: 600}}); !errors.Is(err, ErrSidecarKeystoreLost) || !errors.As(err, &named) || named.NetworkId != *lost.sidecar.knownNetworkId() {
 		t.Errorf("a session's runs beside: %+v, %v", beside, err)
 	}
 }

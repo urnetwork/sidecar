@@ -7,7 +7,7 @@ import (
 	"context"
 	"net"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // Listens on a name of the network, as "tcp/5000/notes". The network's devices reach it with Dial, and its rules say who

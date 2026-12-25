@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // A version of a file: what a read gives, and what the next write is made on. The zero Version is a file that isn't

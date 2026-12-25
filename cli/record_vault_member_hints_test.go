@@ -3,9 +3,10 @@
 package cli
 
 import (
+	"context"
+
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/pushservice"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -13,7 +14,8 @@ import (
 // asks for it, and its holder hears of that by a hint alone; so does a device whose log or vault moved. With none each
 // would find out at its hourly resync, or never.
 type testMemberHints struct {
-	writer *pushservice.HintWriter
+	// tells one client that a topic moved, as the services do
+	tell func(ctx context.Context, clientId connect.Id, hint *sidecar.ClientHint) error
 	// the services' hints handed on, and the log's position told
 	hintCount int
 	version   uint64
@@ -42,7 +44,10 @@ func (self *testMemberVaultWorld) carryHints() {
 		if err != nil {
 			self.t.Fatal(err)
 		}
-		self.hints = &testMemberHints{writer: writer, nameResidents: map[string]*testMemberResident{}}
+		self.hints = &testMemberHints{nameResidents: map[string]*testMemberResident{}, tell: func(ctx context.Context, clientId connect.Id, hint *sidecar.ClientHint) error {
+			_, err := writer.HintClient(ctx, clientId, hint)
+			return err
+		}}
 	}
 	hints := self.hints
 	for name, served := range hints.nameResidents {
@@ -52,7 +57,7 @@ func (self *testMemberVaultWorld) carryHints() {
 		}
 	}
 	tell := func(clientId connect.Id, hint *sidecar.ClientHint) {
-		if _, err := hints.writer.HintClient(self.ctx, clientId, hint); err != nil && self.ctx.Err() == nil {
+		if err := hints.tell(self.ctx, clientId, hint); err != nil && self.ctx.Err() == nil {
 			self.t.Fatalf("a hint on %s: %v", hint.Topic, err)
 		}
 	}
