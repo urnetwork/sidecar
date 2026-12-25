@@ -5484,8 +5484,12 @@ waits     a proposal in the log is not its act. From its post on, the device tha
           holder, signed as no answer to an approval, whose post was to go again and was then refused
           or lapsed is told by the same event and item, unless another signature did it meanwhile. A
           statement whose time ended before its post was answered may be in the log all the same: its
-          item says that this device has yet to read it, until it read the log to its end. The newest
-          32 that ended stay listed, those that took effect going first
+          item says that this device has yet to read it, until it read the log to its end, and that it is
+          closed where the log took more entries since than its state remembers (§7.9's replay row).
+          What it answered is asked again once. A naming of the storage holder takes effect with the end
+          of the holder before, which its act signs beside it: where either did not land, its person is
+          told that the storage stays. The newest 32 that ended stay listed, those that took effect
+          going first
 effects   from the revocation's position n', at k > 1 its completing cosign's (§7.10; §10.7's KF4):
           the target leaves every repo's key holders, so a write needs a generation covering n'
           (412; receivers 451); api removes its client, and evs and gkm refuse its tokens through
@@ -16186,6 +16190,9 @@ give up   any device that may name a store indexer names one: the removal ends a
           device whose store ends in the same moment. One whose first statement landed before gives the removal up,
           though the keeper is the store indexer until its second lands. A naming the log refuses takes that second
           statement along, which alone would leave the network no store
+          Of several designations the earliest is the store indexer, and a naming is the newest, so its act ends every
+          other one that stands, the store indexer's last, and where it names the store indexer again ahead of the
+          naming: one left behind by an act that landed by half would take the store in place of the device named
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:

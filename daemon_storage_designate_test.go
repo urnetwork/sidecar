@@ -511,6 +511,44 @@ func TestStoreDesignationIsTheLastTheLogHears(t *testing.T) {
 	}
 }
 
+// A device named earlier stands behind the holder, whose end never landed. Whichever device the person names next holds
+// the storage once the act landed, the holder itself too, and none but it or the holder before at any point on the way.
+func TestStoreDesignationEndsEveryOtherDevicesStore(t *testing.T) {
+	for _, named := range []string{"a third device", "the holder again", "the one behind it", "the holder for a service"} {
+		world := newStoreDesignationWorld(t)
+		third := world.net.device("third holder", world.net.ownerMemberId)
+		world.net.admitDevice(world.net.owner, third, 0)
+		world.take(world.net.storeIndexerSet(world.next))
+		subject, designation := third, &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}
+		switch named {
+		case "the holder again":
+			subject = world.holder
+		case "the one behind it":
+			subject = world.next
+		case "the holder for a service":
+			subject, designation.Store, designation.Services = world.holder, false, []protocol.IndexerService{protocol.IndexerService_INDEXER_SERVICE_MAIL}
+		}
+		designation.SidecarId = subject.sidecarId
+		if err := world.sidecar.DesignateIndexerSidecar(t.Context(), designation, SidecarActConfirmed, nil); err != nil {
+			t.Fatalf("%s: %v", named, err)
+		}
+		for i, post := range world.deltaApi.postsSoFar() {
+			signed, set := &bridge.Signed{}, &protocol.IndexerSet{}
+			if err := errors.Join(proto.Unmarshal(post, signed), proto.Unmarshal(signed.GetBody(), set)); err != nil {
+				t.Fatal(err)
+			}
+			world.take(set)
+			if holder, ok := world.net.log.State().StoreIndexer(); !ok || holder.SidecarId != world.holder.sidecarId && holder.SidecarId != subject.sidecarId {
+				t.Errorf("%s: after statement %d the storage is with %v, %t", named, i, holder.SidecarId, ok)
+			}
+		}
+		stores := slices.DeleteFunc(world.net.log.State().Indexers(), func(indexer ConfigIndexer) bool { return !indexer.Store })
+		if len(stores) != 1 || stores[0].SidecarId != subject.sidecarId {
+			t.Errorf("%s: %d devices are named, the first %v", named, len(stores), stores)
+		}
+	}
+}
+
 // Naming the next store indexer ends the standing one's store in the same confirmed act, after the new one is named:
 // a holder that ran services keeps them, sealed anew, and one that ran none is retired.
 func TestStoreDesignationEndsTheOldHoldersStore(t *testing.T) {

@@ -4155,6 +4155,9 @@ give up   any device that may name a store indexer names one: the removal ends a
           device whose store ends in the same moment. One whose first statement landed before gives the removal up,
           though the keeper is the store indexer until its second lands. A naming the log refuses takes that second
           statement along, which alone would leave the network no store
+          Of several designations the earliest is the store indexer, and a naming is the newest, so its act ends every
+          other one that stands, the store indexer's last, and where it names the store indexer again ahead of the
+          naming: one left behind by an act that landed by half would take the store in place of the device named
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
