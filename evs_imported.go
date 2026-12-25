@@ -13,12 +13,14 @@
 //	         not settled, the EvsMoved served with a head naming its migration, or a head below its pin
 //	unanswered an ask that is refused, cut, held open or answered with junk explains nothing, whoever makes it fail: the
 //	         head is judged as with no import, so one below its pin is the fork it was, alarmed, and the refusal says
-//	         what became of the ask. An ask ends within ImportAskTimeout, and with half of what its caller has left; the
-//	         next is made ImportAskAgainInterval later. What an ask learned of a store the client has left since is not
-//	         kept, for the store in use to be asked. A statement signed at a pin above this device's log may be a true
-//	         one, and an ask that ended with its caller, a person who went on or an app that closed, says nothing of the
-//	         store, so each withholds the read with no alarm, but no longer than AuthPinWaitTimeout: the statement from
-//	         when it was first seen, and such asks once they stood open for as long in all, however far apart they were
+//	         what became of the ask. So does a reply that names no import, neither one nor none, as an evs from before
+//	         imports answers: that is no word that the merge has none, and settles nothing. An ask ends within
+//	         ImportAskTimeout, and with half of what its caller has left; the next is made ImportAskAgainInterval later.
+//	         What an ask learned of a store the client has left since is not kept, for the store in use to be asked. A
+//	         statement signed at a pin above this device's log may be a true one, and an ask that ended with its caller,
+//	         a person who went on or an app that closed, says nothing of the store, so each withholds the read with no
+//	         alarm, but no longer than AuthPinWaitTimeout: the statement from when it was first seen, and such asks once
+//	         they stood open for as long in all, however far apart they were
 //	verify   the statement's signer a repo admin at its signed pin, or now once the device no longer retains that pin,
 //	         as an EvsMoved is judged; its signature; its migration the EvsMoved's; its refs the ones signed; and no pin
 //	         of the repo at a moved head's version with another chain, which is another history and lowers nothing
@@ -30,8 +32,9 @@
 //	once     the device then holds the migration settled (imports/<repo_id> beside the pins), whether it lowered a pin or
 //	         none, and so does one that held no pin of the repo when it first met the merge: the same statement lowers
 //	         no pin ever again, so what evs serves later below a pin is a rollback as it always was
-//	carried  a whole move of the store takes the statement along as it was signed, with the log it is judged by, for the
-//	         device that has not read the repo since (carryEvsImported)
+//	carried  a whole move of the store takes the statement along as it was signed, with the log it is judged by and
+//	         before it activates the repo, for the device that has not read the repo since: the EvsMoved carried with the
+//	         refs still name the import to it (carryEvsImported)
 //	erased   the ERASEs this device holds that the export predates are sent to the store in use again, whether or not a
 //	         pin fell (evs_erase_kept.go)
 //	aside    before any pin falls, what this device still holds of the versions lost is kept aside for the person
@@ -88,6 +91,9 @@ var evsImportedSettled func(client *EvsClient, repoId Id, taken *EvsImportTaken)
 type evsImportSettlingKey struct{}
 
 var errEvsImportSettling = errors.New("evs: a read of the store in use while a repo's import is settled")
+
+// A reply to an ask for a repo's import that names neither one nor none.
+var errEvsImportUntold = errors.New("evs: the reply does not say whether the repo came by an import")
 
 // What this run knows of a repo's due ERASEs, under the pins' stateLock.
 type evsDueErasures struct {
@@ -325,23 +331,42 @@ func (self *EvsRepo) fileImported(ctx context.Context, migrationId Id, imported 
 }
 
 // The carried row: files at destination, as it was signed, the import that source keeps of the repo, which arrives there by
-// the whole move migrationId with its log. refId is any of the repo's refs. One that the destination refuses, or that does
-// not parse, stays behind and the move goes on: the repo itself is whole.
-func carryEvsImported(ctx context.Context, source *EvsClient, destination *EvsRepo, refId Id, migrationId Id) error {
-	imported, err := source.readImported(ctx, destination.repoId, refId)
-	if err == nil && imported != nil {
-		err = destination.fileImported(ctx, migrationId, imported)
-	}
-	if errors.Is(err, ErrEvsReplyInvalid) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID) ||
-		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) {
-		source.log.Warningf("[evs]the import of repo %s does not go along with its move, and a device that read past its export will refuse the repo: %v",
-			destination.repoId, err)
+// the whole move migrationId with its log. One that does not parse, or that the destination refuses as invalid, as a store
+// from before imports does, stays behind and the move goes on: the repo itself is whole. Any other failure stops the move
+// at this step, to be tried again, since nobody files one once the repo is active.
+func carryEvsImported(ctx context.Context, source *EvsClient, destination *EvsRepo, migrationId Id) error {
+	repoId := destination.repoId
+	stays := func(err error) error {
+		source.log.Warningf("[evs]the import of repo %s does not go along with its move, and a device that read past its export will refuse the repo: %v", repoId, err)
 		return nil
 	}
-	return err
+	// any ref of the repo will do, one with no head included: the statement is the whole repo's
+	imported, err := source.readImported(ctx, repoId, EvsErasureRefId(repoId))
+	switch {
+	case errors.Is(err, errEvsImportUntold), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED):
+		// a source from before imports took none, and one that freed the repo did so after a run that filed it
+		return nil
+	case errors.Is(err, ErrEvsReplyInvalid):
+		return stays(err)
+	case err != nil:
+		return fmt.Errorf("read the import repo %s came by: %w", repoId, err)
+	case imported == nil:
+		return nil
+	}
+	err = destination.fileImported(ctx, migrationId, imported)
+	switch {
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND):
+		// the repo arrived already: a run whose own record was lost activated it, after this
+		return nil
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID):
+		return stays(err)
+	case err != nil:
+		return fmt.Errorf("carry the import repo %s came by: %w", repoId, err)
+	}
+	return nil
 }
 
-// What evs keeps of the repo's import, nil where it keeps none.
+// What evs keeps of the repo's import, nil where it says it keeps none, errEvsImportUntold where it says neither.
 func (self *EvsClient) readImported(ctx context.Context, repoId Id, refId Id) (*protocol.EvsImported, error) {
 	_, objects, err := self.sendReadResumed(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
@@ -355,8 +380,12 @@ func (self *EvsClient) readImported(ctx context.Context, repoId Id, refId Id) (*
 		return nil, err
 	}
 	defer objects.close()
-	blob := objects.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, id: hex.EncodeToString(repoId.Bytes())}]
+	id := hex.EncodeToString(repoId.Bytes())
+	blob := objects.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, id: id}]
 	if blob == nil {
+		if !objects.missing[id] {
+			return nil, errEvsImportUntold
+		}
 		return nil, nil
 	}
 	if self.settings.ImportedMaxByteCount < blob.Size() {
