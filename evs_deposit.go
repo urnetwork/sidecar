@@ -22,7 +22,8 @@
 //	push      on the depositor's own deposit ref (EvsDepositRefId), file mode, path epoch 1 for life, at the drop key's
 //	          generation pin, uploads and push under the token's deposit scope. Its base is the newest EvsDepositHead
 //	          this device keeps of the ref, from each 200 and each BASE_STALE, or version 0 and C_0 for a first deposit,
-//	          which a restart with no state reaches through BASE_STALE. A depositor learns nothing else of the head
+//	          which a restart with no state, or a store that could not keep a 200's, reaches through BASE_STALE. A
+//	          depositor learns nothing else of the head
 //
 //	queue     on Community, a deposit made away from the store's holder (EVS_HOLDER_OFFLINE), or while a change waits
 //	          in the write queue, is queued (evs_queue.go; §11.11's queue row, a deposit among them): its body kept in
@@ -124,7 +125,8 @@ func (self *EvsRepo) depositHeadAt(source *evsCacheStoreRef, refId Id) (*protoco
 	return head, nil
 }
 
-// Keeps head as refId's newest, unless the one kept is newer; durably, before the deposit it answers is shown.
+// Keeps head as refId's newest, unless the one kept is newer; durably, before the deposit it answers is shown, which
+// is shown whether or not it could be kept.
 func (self *EvsRepo) keepDepositHead(refId Id, head *protocol.EvsDepositHead) error {
 	return self.keepDepositHeadAt(nil, refId, head)
 }
@@ -338,7 +340,9 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 		switch {
 		case err == nil:
 			if err := self.keepDepositHeadAt(source, refId, reply.GetDepositHead()); err != nil {
-				return nil, err
+				// the deposit stands whatever this device keeps of it: told that it failed, a sender would send it again,
+				// once more at each try of a full disk. The next deposit reaches the ref's head through BASE_STALE
+				self.client.log.Warningf("[evs]a deposit's head on repo %s is not kept: %v", self.repoId, err)
 			}
 			return &EvsDepositResult{EntryId: entryId, Version: reply.GetVersion()}, nil
 		case rebuild < self.client.settings.PushRebuildCount && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE):

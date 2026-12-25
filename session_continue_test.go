@@ -326,6 +326,25 @@ func testSessionContinueRoot(t *testing.T, view *sidecar.SessionRunView) *protoc
 	return nil
 }
 
+// The stage-2 context entry of runId that names the run and the entry it continues, nil for none.
+func testSessionContinueContext(t *testing.T, reader *sidecar.SidecarRecord, vaultId sidecar.Id, runId sidecar.Id, continuesRunId sidecar.Id, continuesEntryId sidecar.Id) *protocol.ContextBody {
+	t.Helper()
+	contexts, _ := reader.Reader().EntriesOfKinds(vaultId, 0, sidecar.RecordKindContext)
+	for _, entry := range contexts {
+		if !bytes.Equal(entry.Header.Header.GetRunId(), runId.Bytes()) || entry.Body == nil {
+			continue
+		}
+		body := &protocol.ContextBody{}
+		if err := proto.Unmarshal(entry.Body, body); err != nil {
+			t.Fatal(err)
+		}
+		if body.GetStage() == 2 && bytes.Equal(body.GetContinuesRunId(), continuesRunId.Bytes()) && bytes.Equal(body.GetContinuesEntryId(), continuesEntryId.Bytes()) {
+			return body
+		}
+	}
+	return nil
+}
+
 // A run journaled on one desktop continues on a second from the vault alone: the new run's request carries the old
 // run's prompt and answer, then its own; in the vault its first node hangs from the old run's tip by a parent link,
 // its stage-2 context entry names the old run and the tip's session_entry, and on a third device its call rebuilds to
@@ -385,20 +404,7 @@ func TestSessionContinueOnSecondDevice(t *testing.T) {
 			t.Fatal("a node of the new run copies the old run's answer")
 		}
 	}
-	contexts, _ := reader.Reader().EntriesOfKinds(world.world.vaultId, 0, sidecar.RecordKindContext)
-	named := false
-	for _, entry := range contexts {
-		if !bytes.Equal(entry.Header.Header.GetRunId(), continued.NewRunId.Bytes()) || entry.Body == nil {
-			continue
-		}
-		body := &protocol.ContextBody{}
-		if err := proto.Unmarshal(entry.Body, body); err != nil {
-			t.Fatal(err)
-		}
-		if body.GetStage() == 2 && bytes.Equal(body.GetContinuesRunId(), source.run.RunId.Bytes()) && bytes.Equal(body.GetContinuesEntryId(), plan.EntryId.Bytes()) {
-			named = true
-		}
-	}
+	named := testSessionContinueContext(t, reader, world.world.vaultId, continued.NewRunId, source.run.RunId, plan.EntryId) != nil
 	if !named || tipNode.Entry == nil || plan.EntryId != tipNode.Entry.EntryId {
 		t.Fatalf("no stage-2 context entry names the continued run and its tip's entry (%v)", named)
 	}
@@ -476,6 +482,43 @@ func TestSessionContinueOnPhoneHostSmallerModelRecordsModelChange(t *testing.T) 
 	}
 	if !found {
 		t.Fatal("no model_change names the smaller model and the one it replaced")
+	}
+}
+
+// A run taken up on a model whose name is longer than a context entry's 64 bytes: the new run's context entry names the
+// model by its start and still says which run it continues, which an erasure of that run reads there.
+func TestSessionContinueOnALongModelNameNamesTheRun(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	source, _ := testSessionContinueSource(t, world, "Draft the invite.", "Here is a draft.")
+	entry := testSessionContinueEntry("glm-5.2-with-a-context-window-for-the-text-of-a-whole-library", 128*1024)
+	model := entry.Name(sidecar.InferEffortHigh)
+	catalog, err := sidecar.NewInferCatalog([]*sidecar.InferCatalogEntry{testSessionContinueEntry("glm-5.2", 128*1024), entry}, sidecar.DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop := newTestSessionHostWithRouter(t, world.world, false, testSessionSkill{}, nil, &testSessionRouter{catalog: catalog})
+	continued, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId, Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if continued.Plan.Model != model {
+		t.Fatalf("the plan: %+v", continued.Plan)
+	}
+	agent, _ := desktop.harness.Agent(continued.AgentId)
+	desktop.prompt(agent, "Shorter, please.")
+	if err := desktop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reader := world.world.device(true).open()
+	if _, err := reader.SessionReader().Open(t.Context(), world.world.vaultId, continued.NewRunId); err != nil {
+		t.Fatal(err)
+	}
+	body := testSessionContinueContext(t, reader, world.world.vaultId, continued.NewRunId, source.run.RunId, continued.Plan.EntryId)
+	if body == nil {
+		t.Fatal("no stage-2 context entry names the continued run")
+	}
+	if held := body.GetModel(); held != model[:sidecar.DefaultRecordBodySettings().ModelByteCount] {
+		t.Fatalf("the new run's context names %q", held)
 	}
 }
 

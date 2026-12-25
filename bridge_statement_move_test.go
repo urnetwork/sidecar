@@ -272,6 +272,7 @@ type testBridgeMoveModel struct {
 	left map[uint32]testBridgeMoveLeft
 }
 
+// An address given up: whose it was, and when.
 type testBridgeMoveLeft struct {
 	sidecarId Id
 	timeMs    int64

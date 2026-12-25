@@ -3,8 +3,8 @@
 //	role     the change's plan from the verified log on the terminal: the role as it is and as it will be, whether it
 //	         changes the admin set, and how many admins sign. On a yes the daemon signs the AdminSet or MemberAdmit
 //	         under its presence prompt, or proposes it where k of n sign. It asks api for nothing: api mirrors the role
-//	         from the log and signs none itself. A role that would lose the admin inbox's keys, or what was moved into a
-//	         repo, is held, unless --lose-inboxes says to lose them
+//	         from the log and signs none itself. A role that would lose the admin inbox's or the Team record's keys, or
+//	         what was moved into a repo, is held, unless --lose-inboxes says to lose them
 //	approve  ur approve <proposal_id>, for a proposal that is no device's revocation (cmd_approve.go): what it does to
 //	         whose role at the newest state, who signed and until when, then this device's cosign of exactly that
 
@@ -275,7 +275,7 @@ func urMemberAdminsLine(adminCount int, adminThreshold int) string {
 }
 
 // A role change nothing was done for: the plan's line says what to do first.
-var errUrMemberRoleInboxHeld = errors.New("nothing changed: the admin inbox would lose its keys with the role, or a repo what was moved into it, as a line above says; do what it says and run this again, or change the role all the same with --lose-inboxes")
+var errUrMemberRoleInboxHeld = errors.New("nothing changed: the admin inbox or the Team's record would lose its keys with the role, or a repo what was moved into it, as a line above says; do what it says and run this again, or change the role all the same with --lose-inboxes")
 
 // The role change's plan, as the terminal shows it before the person answers.
 func urMemberRolePlanLines(plan *urMemberRolePlanReply) []string {
@@ -320,7 +320,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 		}
 		params.LoseInboxes = true
 		question = "change the role and lose what the admin inbox holds?"
-		if urHeldForMoved(plan.Inboxes) {
+		if urHeldForMore(plan.Inboxes) {
 			question = "change the role and lose what the lines above name?"
 		}
 	}

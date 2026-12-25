@@ -19,6 +19,7 @@ type testTemplateChange struct {
 	bin  string
 }
 
+// That repository, or a skip where a program it runs is not installed.
 func newTestTemplateChange(t *testing.T, base, change map[string]string) *testTemplateChange {
 	t.Helper()
 	self := &testTemplateChange{t: t, root: filepath.Join(t.TempDir(), "acme web"), bin: t.TempDir()}
@@ -45,6 +46,7 @@ func newTestTemplateChange(t *testing.T, base, change map[string]string) *testTe
 	return self
 }
 
+// Runs git in the repository as one author, with no setting of this computer's.
 func (self *testTemplateChange) git(args ...string) {
 	self.t.Helper()
 	command := exec.Command("git", append([]string{"-c", "user.name=Cleo", "-c", "user.email=cleo@acme.example", "-c", "commit.gpgsign=false"}, args...)...)

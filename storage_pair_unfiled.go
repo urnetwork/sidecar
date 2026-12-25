@@ -343,8 +343,9 @@ func (self *islandPairingEngine) tryTellUnfiled(peerId Id) bool {
 // The peer's word that its island never recorded the pairing: refused here from now on, and its person is told. While
 // this side's own admission, or a new pairing with the peer, is under way it asks the peer to say it again, and so while
 // this island's own unpairing is on its way there, which ends both sides. A word that could not be kept is kept at the
-// next.
-func (self *islandPairingEngine) serveUnfiled(peer *islandPairingPeer) *IslandPairingAnswer {
+// next, and so one whose sender no longer waits for the answer: it may have ended the word for a new pairing, which its
+// person confirmed while the word waited for the journal here (beginUnfiledPost).
+func (self *islandPairingEngine) serveUnfiled(ctx context.Context, peer *islandPairingPeer) *IslandPairingAnswer {
 	again := &IslandPairingAnswer{Refusal: IslandPairingRefusalFailed}
 	taken := &IslandPairingAnswer{State: IslandPairingAnswerUnpaired}
 	if !self.configRead() {
@@ -358,6 +359,9 @@ func (self *islandPairingEngine) serveUnfiled(peer *islandPairingPeer) *IslandPa
 			self.changed()
 		}
 	}()
+	if ctx.Err() != nil {
+		return again
+	}
 	admission := self.admission(peer.sidecarId)
 	matches := admission.matchesKey(peer.identityPublicKey)
 	self.stateLock.Lock()

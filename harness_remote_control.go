@@ -49,6 +49,8 @@ type HarnessRemoteReply struct {
 	Picker *InferPicker `json:"picker,omitempty"`
 	// Where the person's request to manage another member's device stands.
 	Request *HarnessManagementRequest `json:"request,omitempty"`
+	// Before this reply's events, the host dropped some that the view was never shown.
+	Gap bool `json:"gap,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -109,7 +111,10 @@ type harnessRemoteControlView struct {
 	overflow  bool
 	// the last seq kept for the surface, by agent
 	agentSeqs map[string]uint64
-	dialogs   map[string]*harnessRemoteDialog
+	// The host dropped events the view was never shown, after the first gapAfter of those kept for the surface.
+	gap      bool
+	gapAfter int
+	dialogs  map[string]*harnessRemoteDialog
 	// What the watched agents ask the person, by question id, until the host says how each one ended.
 	questions map[Id]*HarnessQuestionRequest
 	// Held while the view's own session is dialed again, and never with lock.
@@ -258,18 +263,32 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 	self.keepWithLock(harnessRemoteShown(list, event))
 }
 
+// Has the surface told, once it read what was kept for it before, that
+// what the agents did while the link was down is not all to be had.
+func (self *harnessRemoteControlView) missed() {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.gap, self.gapAfter = true, len(self.events)
+}
+
 // Drain only the current view's bounded queue. A lost response closes
 // the control connection and cannot trigger replay of a command.
-func (self *harnessRemoteControlView) read() ([]json.RawMessage, error) {
+func (self *harnessRemoteControlView) read() (events []json.RawMessage, gap bool, err error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if self.closed || self.overflow {
-		return nil, ErrHarnessRpcClosed
+		return nil, false, ErrHarnessRpcClosed
 	}
 	settings := self.control.settings
-	events := []json.RawMessage{}
+	count := settings.DaemonViewReplyEventCount
+	if self.gap && self.gapAfter == 0 {
+		gap, self.gap = true, false
+	} else if self.gap {
+		count = min(count, self.gapAfter)
+	}
+	events = []json.RawMessage{}
 	size := 0
-	for len(self.events) > 0 && len(events) < settings.DaemonViewReplyEventCount {
+	for len(self.events) > 0 && len(events) < count {
 		data := self.events[0]
 		if size+len(data) > settings.DaemonViewReplyByteCount {
 			break
@@ -280,14 +299,17 @@ func (self *harnessRemoteControlView) read() ([]json.RawMessage, error) {
 		self.events = self.events[1:]
 	}
 	self.byteCount -= int64(size)
-	return events, nil
+	if self.gap {
+		self.gapAfter -= len(events)
+	}
+	return events, gap, nil
 }
 
 // The surface learns only that an attach was refused, and this device's log why. The log has the session's id and not
 // the host's name, which is what its person calls an enclave (I-13).
 func (self *HarnessRemoteControl) notAttached(session Id, why string, err error) {
 	if self.core.log != nil {
-		self.core.log.Infof("[harness]session %s was not attached, %s: %v", session, why, err)
+		self.core.log.Infof("[harness]session %s was not attached, %s: %v", session, why, sshEnclaveLogged(err))
 	}
 }
 
@@ -360,6 +382,9 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 		}
 	}
 	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}, questions: map[Id]*HarnessQuestionRequest{}}
+	if link != nil {
+		link.missed = view.missed
+	}
 	if harness != p.Harness {
 		view.enclave = harness
 	}
@@ -733,7 +758,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		if !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused
 		}
-		reply.Events, err = self.read()
+		reply.Events, reply.Gap, err = self.read()
 	case "respond_ui":
 		var args struct {
 			Id        string  `json:"id"`

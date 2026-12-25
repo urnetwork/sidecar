@@ -2,6 +2,9 @@
 
 package sidecar
 
+// The queue of a device its store left beside what the person writes on the island meanwhile: theirs is the newer,
+// and no change of the queue goes over it or is lost by it.
+
 import (
 	"context"
 	"errors"
@@ -225,6 +228,86 @@ func TestEvsQueueDeliversWhatFollowedAChangeTheIslandTook(t *testing.T) {
 	}
 }
 
+// The device with a file the store holds, that a person made a directory of while the store was away. The store left, the
+// island took the removal, and a stop kept the later file from it. Answers the later change and the file's version.
+func newEvsQueueTestIslandOfATrip(t *testing.T) (*evsQueueTestIsland, Id, uint64) {
+	t.Helper()
+	device := newEvsQueueTestIsland(t)
+	device.holder.comeBack()
+	base := device.commit(t, "trip", []byte("a file")).PathVersion
+	device.holder.goAway()
+	device.count += 1
+	device.queue(t, "trip", nil, device.count, func(args *EvsWriteArgs) { args.IfBaseVersion = &base })
+	plan := device.waits(t, "trip/plan.txt", []byte("the plan"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.take(t, "left.apply", 2)
+	device.start(t)
+	return device, plan, base
+}
+
+// A store that takes the device back never had the removal that went onto the island, and takes no file below one: the file
+// goes first, then what the person wrote below it lands, wherever a stop cuts the two apart.
+func TestEvsQueueMakesADirectoryOfAFileTheStoreLeftStillHolds(t *testing.T) {
+	for _, stop := range []string{"", "clear.sent", "clear.pushed"} {
+		device, plan, _ := newEvsQueueTestIslandOfATrip(t)
+		// the world's repo stands in for the store left's
+		device.requireRead(t, "trip", []byte("a file"))
+		device.hold(t)
+		device.holder.comeBack()
+		if stop != "" {
+			device.test.client.writeQueue().killAt = func(point string) error {
+				if point == stop {
+					return errEvsQueueKilled
+				}
+				return nil
+			}
+			if err := device.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueKilled) {
+				t.Fatalf("a round to be stopped at %s ended %v", stop, err)
+			}
+			device.restart(t)
+		}
+		device.deliverAll(t, 4, false)
+		device.requireCommitted(t, plan)
+		device.requireRead(t, "trip/plan.txt", []byte("the plan"))
+	}
+}
+
+// What another device wrote into the file since the person took it away is newer than the removal: it stays, and what the
+// person wrote below it ends as a conflict, which keeps its text.
+func TestEvsQueueRemovesNoNewerFileInTheStoreLeft(t *testing.T) {
+	device, plan, base := newEvsQueueTestIslandOfATrip(t)
+	if newer := device.commit(t, "trip", []byte("another device's")).PathVersion; newer <= base {
+		t.Fatalf("version %d follows %d", newer, base)
+	}
+	device.hold(t)
+	device.holder.comeBack()
+	device.deliverAll(t, 4, false)
+	if entry := device.entry(t, plan); entry.State != EvsQueueConflict {
+		t.Errorf("the change below a file another device changed ended %s %s", entry.State, entry.Code)
+	}
+	device.requireRead(t, "trip", []byte("another device's"))
+}
+
+// A file the person made in a directory's place needs the directory gone there too, with what she took out of it.
+func TestEvsQueueMakesAFileOfADirectoryTheStoreLeftStillHolds(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	device.waits(t, "trip/plan.txt", nil)
+	device.waits(t, "trip", nil)
+	trip := device.waits(t, "trip", []byte("a file"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.take(t, "left.apply", 3)
+	device.start(t)
+	// the world's repo stands in for the store left's
+	device.commit(t, "trip/plan.txt", []byte("the plan"))
+	device.hold(t)
+	device.holder.comeBack()
+	device.deliverAll(t, 4, false)
+	device.requireCommitted(t, trip)
+	device.requireRead(t, "trip", []byte("a file"))
+}
+
 // A removal made after a change that stays, stays with it, of the file or of the directory it is in: should the store left
 // take the device back, it would get the older text with nothing to remove it again, and a file the person deleted would
 // come back. A removal that follows no such change has nothing left to do.
@@ -370,12 +453,44 @@ func TestEvsQueueKeepsAChangeTheIslandsStoreRefusesEachTime(t *testing.T) {
 		t.Fatalf("%d changes are left over, %v", len(records), err)
 	}
 	record := records[0]
-	if record.Failures != 0 {
-		t.Errorf("the store left would count %d failures of the island's", record.Failures)
+	if record.Failures != 0 || record.IslandFailures != 0 {
+		t.Errorf("the store left would count %d failures of the island's, and the next island %d", record.Failures, record.IslandFailures)
 	}
 	if err := device.test.client.writeQueue().checkContent(record.RepoId, record.QueueId, record.Writes[0].Content); err != nil {
 		t.Errorf("what the change that stays holds does not read: %v", err)
 	}
+}
+
+// The store left failed a change as often as a change is tried, with a push of it unanswered, so it waits still. The
+// island's store refuses it once, as a race with what the person writes does: that is the first of its own tries, and the
+// next brings the change.
+func TestEvsQueueCountsTheIslandsRefusalsApart(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	change := device.waits(t, "trip/plan.txt", []byte("the plan"))
+	record := device.waitingRecord(t, change)
+	record.Failures = device.test.client.settings.QueueFailureCount
+	if err := device.test.client.writeQueue().keep(record); err != nil {
+		t.Fatal(err)
+	}
+	device.leave(t, device.left)
+	device.start(t)
+	func() {
+		device.server.stateLock.Lock()
+		defer device.server.stateLock.Unlock()
+		device.server.pushRefusals = append(device.server.pushRefusals, &evsTestRefusal{
+			status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_DIRECTORY_FULL},
+		})
+	}()
+	taken, err := device.test.client.writeQueue().takeLeft(t.Context(), device.own, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
+		repo.IslandRepoId = device.world.repoId
+		return nil
+	})
+	if taken || !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_DIRECTORY_FULL) {
+		t.Fatalf("one refusal leaves the queue taken %t, %v", taken, err)
+	}
+	device.take(t, "", 0)
+	device.requireStays(t)
+	device.requireRead(t, "trip/plan.txt", []byte("the plan"))
 }
 
 // A full store refuses nothing for good: a change waits for room on the island past any count of tries, and none stays.

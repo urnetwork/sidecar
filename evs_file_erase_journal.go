@@ -30,7 +30,8 @@
 //	         still lists it unfinished, this device keeps a record of it too, so it ends though that device is gone
 //	unlisted a record goes only once the search index's erasure set lists nothing of an erasure that no ERASE of its own
 //	         ends, since a later erasure, a drop or a purge took its content: only an ERASE that says it complete lets a
-//	         later CUT drop it (IndexEraser.Unlist). On a device without the right it stays listed
+//	         later CUT drop it (IndexEraser.Unlist). While the repo is locked the record waits, held. On a device without
+//	         the right it stays listed
 //	stalled  so it does where a person lists the repo's erasures here, this device may erase there, and evs shows one
 //	         with no ERASE for ErasureStallAfter: nobody need erase the file at the path since, which its own words would
 //	         have them do, and nobody can where a later erasure of the path is complete (fileEraseTakeUp). It is
@@ -54,6 +55,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The store's directory of records.
@@ -486,20 +489,35 @@ func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEra
 		if err := self.fileEraseUnlist(ctx, record.target(), record.erasureId()); err != nil {
 			return err
 		}
+	} else if repo, err := self.repoRow(); record.route == EvsFileEraseKeys && err == nil &&
+		repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED {
+		// a lock ends, and nobody else takes the erasure off the search index's set
+		return nil
 	}
 	self.fileEraseForget(record)
 	return nil
 }
 
 // Whether err, which kept a held record from being judged, says that this device may not read the path: its newest
-// verified state no longer holds the repo, or evs or the token exchange refused it for good. A state not loaded yet, and
-// no answer, say nothing.
+// verified state no longer holds the repo, evs or the token exchange refused it for good, or the repo was deleted. A state
+// not loaded yet, and no answer, say nothing, nor does what stands only for now: a repo on its way to another store or not
+// placed in this one yet, or an answer that is none of evs's.
 func (self *EvsRepo) fileEraseReadRefused(err error) bool {
 	if state, stateErr := self.client.verifier.config(); stateErr == nil && state.Repo(self.repoId) == nil {
 		return true
 	}
-	refused, _ := evsLeaseRefusalOf(err)
-	return refused
+	if refused, _ := evsLeaseRefusalOf(err); !refused || errors.Is(err, ErrEvsReplyInvalid) {
+		return false
+	}
+	evsError, ok := EvsErrorOf(err)
+	if !ok || errors.Is(err, ErrEvsUnauthorized) {
+		return true
+	}
+	switch evsError.Code {
+	case protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING:
+		return true
+	}
+	return false
 }
 
 // Takes away the record of an erasure whose content is gone, and says so.

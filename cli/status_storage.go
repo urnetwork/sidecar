@@ -33,20 +33,36 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 			// so git and the tools answer from what this device holds, which may be old (§11.11's offline row)
 			line += ", offline"
 		}
+		if text := urStorageNotOpenText(state); text != "" {
+			line += ", not open: " + text
+		}
 		if state.Full {
 			line += ", full"
 		}
-		if 0 < state.Queued {
-			line += ", " + urStorageWaitingText(state.Queued)
-		}
-		if text := urStorageMovingText(state); text != "" {
-			line += "\n            " + text
-		}
+	}
+	if 0 < state.Queued {
+		// on hosted storage too: what this device still has to send is on it alone
+		line += ", " + urStorageWaitingText(state.Queued)
+	}
+	if text := urStorageMovingText(state); state.Mode != "hosted" && text != "" {
+		line += "\n            " + text
 	}
 	if text := urStorageRefusedText(state); text != "" {
 		line += "\n            " + text
 	}
 	return line
+}
+
+// Why the storage this device holds is not open, and what ends that; "" while it is open.
+func urStorageNotOpenText(state *sidecar.DaemonStorageState) string {
+	switch state.NotOpen {
+	case "":
+		return ""
+	case sidecar.StorageNotOpenDiskFull:
+		return "this device's disk is full. Make room, and it opens by itself"
+	default:
+		return "opening it failed, which is tried again (ur support logs says why)"
+	}
 }
 
 // The repo whose branches come over from the storage that left this device, and why it still waits; "" for none.

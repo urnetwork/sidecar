@@ -70,7 +70,8 @@ func harnessJobLines(text string, from, lines *int) string {
 	return text
 }
 
-// Return a range from the running output or the retained final result.
+// Return a range from the running output or the retained final result. A result is answered once the job's own message is
+// queued, as job_wait's is.
 func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessJobReadArgs{}
 	if harnessDesignArgs(args, in) != nil || in.Id == "" || in.From != nil && *in.From < 1 || in.Lines != nil && *in.Lines < 1 {
@@ -80,15 +81,18 @@ func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	if err != nil {
 		return nil, err
 	}
+	if view.Status == "done" || view.Status == "stopped" {
+		// it also marks the result as given
+		ended := &harnessJobWaitArgs{Ids: []string{in.Id}, Mode: "all"}
+		if _, err := caller.jobs.wait(ctx, caller, call.ToolCallId(), ended, tool.harness.settings.AgentWaitTimeout); err != nil {
+			return nil, err
+		}
+	}
 	if in.From != nil || in.Lines != nil {
 		view.SoFar = harnessJobLines(caller.run.checkedText(view.SoFar), in.From, in.Lines)
 		view.Result = harnessJobLines(caller.run.checkedText(view.Result), in.From, in.Lines)
 	}
-	result, err := harnessJobResult(view, untrusted)
-	if err == nil && (view.Status == "done" || view.Status == "stopped") {
-		caller.jobs.consume(view.Job)
-	}
-	return result, err
+	return harnessJobResult(view, untrusted)
 }
 
 // Preserve the least trusted contributing output.

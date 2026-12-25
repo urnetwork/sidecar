@@ -78,7 +78,7 @@ type evsTestRefusal struct {
 	reply  *protocol.EvsRefusalReply
 }
 
-// The stand-in evs: the world's reads, and the segment, part, lease and push routes, which check what they take as
+// The stand-in evs: the world's reads, and the segment, part, lease, push and erase routes, which check what they take as
 // evs's codecs do and commit it into the world, path by path by the plaintext names the test registers.
 type evsTestPushServer struct {
 	t     *testing.T
@@ -179,7 +179,8 @@ func (self *evsTestPushServer) ServeHTTP(writer http.ResponseWriter, request *ht
 		self.serveMapPart(writer, request)
 	case request.Method == http.MethodPost && strings.Contains(path, "/push/"):
 		self.servePart(writer, request)
-	case request.Method == http.MethodPost && strings.HasSuffix(path, "/push"):
+	case request.Method == http.MethodPost && (strings.HasSuffix(path, "/push") || strings.HasSuffix(path, "/slots/delete")):
+		// an ERASE is a push of the repo's erasure ref with a route of its own
 		self.servePush(writer, request)
 	default:
 		self.world.ServeHTTP(writer, request)

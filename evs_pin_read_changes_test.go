@@ -30,6 +30,7 @@ type evsPinCommitWriter struct {
 	directory string
 }
 
+// A writer that counts its commit under the name's first directory.
 func (self *evsPinCommitStore) Create(name string) (SidecarStoreWriter, error) {
 	writer, err := self.SidecarStore.Create(name)
 	if err != nil {
@@ -39,6 +40,7 @@ func (self *evsPinCommitStore) Create(name string) (SidecarStoreWriter, error) {
 	return &evsPinCommitWriter{SidecarStoreWriter: writer, store: self, directory: directory}, nil
 }
 
+// Commits, counts it, and loses the answer while the store has any to lose.
 func (self *evsPinCommitWriter) Commit() error {
 	if err := self.SidecarStoreWriter.Commit(); err != nil {
 		return err
@@ -61,6 +63,7 @@ type evsPinReadWorld struct {
 	at     time.Time
 }
 
+// That pin store, empty, one repo and ref to read.
 func newEvsPinReadWorld(t *testing.T, settings *EvsSettings) *evsPinReadWorld {
 	t.Helper()
 	store := &evsPinCommitStore{SidecarStore: newEvsTestStore(t), directoryCommits: map[string]int{}}
@@ -70,6 +73,7 @@ func newEvsPinReadWorld(t *testing.T, settings *EvsSettings) *evsPinReadWorld {
 	}
 }
 
+// Raises path's read record, a second after the one before.
 func (self *evsPinReadWorld) raise(path string, entryVersion uint64) error {
 	self.at = self.at.Add(time.Second)
 	return self.pins.RaiseReadRecords(self.repoId, []*EvsReadRecord{{

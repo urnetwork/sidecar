@@ -40,6 +40,10 @@ func (self *urDaemonNetwork) fileNewTeamRecord(ctx context.Context) (sidecar.Id,
 	if err != nil {
 		return sidecar.Id{}, err
 	}
+	// before the log is read nobody knows whether a team record stands, and a person who stopped the wait files none
+	if err := awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout); err != nil {
+		return sidecar.Id{}, err
+	}
 	client, err := self.evsClient()
 	if err != nil {
 		return sidecar.Id{}, err
@@ -54,6 +58,8 @@ func (self *urDaemonNetwork) fileNewTeamRecord(ctx context.Context) (sidecar.Id,
 // admin.record.new's answer.
 type urAdminRecordReply struct {
 	RepoId sidecar.Id `json:"repo_id"`
+	// RepoId was filed and is not ready yet: what the daemon says of that, empty for one that is.
+	Unfinished string `json:"unfinished,omitempty"`
 }
 
 func urAdminRecordMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
@@ -64,11 +70,16 @@ func urAdminRecordMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{{
 		Name:    urMethodAdminRecordNew,
 		Confirm: true,
+		// it waits for the log and for the person's presence, and a record once filed is placed though its caller left
+		Finishes: true,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			repoId, err := records.fileNewTeamRecord(ctx)
 			if errors.Is(err, sidecar.ErrTeamRecordStands) {
 				// said here, since a command reads the daemon's error as text alone
 				return nil, fmt.Errorf("%w; ur evs delete declines it", err)
+			}
+			if errors.Is(err, sidecar.ErrTeamRecordUnfinished) {
+				return &urAdminRecordReply{RepoId: repoId, Unfinished: err.Error()}, nil
 			}
 			if err != nil {
 				return nil, err
@@ -89,9 +100,12 @@ func runUrAdminRecord(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return nil
 	}
 	reply := &urAdminRecordReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminRecordNew, nil, true, reply); err != nil {
+	if err := cli.awaitDaemon(ctx, urMethodAdminRecordNew, nil, true, reply); err != nil {
 		return err
 	}
 	cli.printf("the team record is %s\n", reply.RepoId)
+	if reply.Unfinished != "" {
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(reply.Unfinished))
+	}
 	return nil
 }

@@ -761,7 +761,7 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 	case subprotocolQueueFull:
 		self.stats.queueFullCount.Add(1)
 		if sourceId == connect.ControlId {
-			self.notePushDropped()
+			self.notePushDropped(protocol.MessageType(envelope.Type))
 		}
 		refuse(protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED)
 	case subprotocolEnqueueClosed:

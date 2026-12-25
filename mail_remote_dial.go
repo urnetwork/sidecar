@@ -314,7 +314,7 @@ func mailRemoteReplyOf(response *http.Response, settings *MailRemoteSettings, cl
 			// the store's own word on a peer it refuses every route, or no route's at all
 			return nil, ErrMailRemoteRefused
 		}
-		return nil, mailRemoteCodeError(refusal.Code)
+		return nil, refusal.asError()
 	}
 	payload, body, err := readMailRemoteFrame(response.Body, settings.ReplyJsonMaxByteCount, settings.ReplyBodyMaxByteCount)
 	if err != nil {

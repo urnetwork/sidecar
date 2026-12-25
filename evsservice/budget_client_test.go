@@ -124,7 +124,7 @@ func (self *budgetFixture) setPools(share *WriteBudgetShare) {
 	self.account.stateLock.Lock()
 	defer self.account.stateLock.Unlock()
 	self.account.epoch += 1
-	self.account.p1Left = share.P1ByteCount
+	self.account.p1Left, self.account.p1Kept = share.P1ByteCount, 0
 	self.account.uncoveredLeft = share.UncoveredByteCount
 	self.account.unfundedLeft = share.UnfundedByteCount - share.UncoveredByteCount
 	self.account.fundedLeft = share.FundedByteCount
@@ -310,8 +310,7 @@ func TestWriteBudgetAdmitsAWriteAboveAWholeShare(t *testing.T) {
 		t.Helper()
 		fixture.account.stateLock.Lock()
 		defer fixture.account.stateLock.Unlock()
-		fixture.account.p1Left = fixture.account.nextP1ShareWithLock(p1ByteCount)
-		fixture.account.p1.startIntervalWithLock(p1ByteCount)
+		fixture.account.startP1IntervalWithLock(p1ByteCount)
 		fixture.account.dispatchP1WithLock()
 	}
 	left := func(want int64) {
@@ -384,6 +383,75 @@ func TestWriteBudgetAdmitsAWriteAboveAWholeShare(t *testing.T) {
 	left(1500)
 	cancel()
 	large.wait(t)
+}
+
+// A write above a whole share that waits next in fair order holds back no other network's write that the interval's own
+// share covers: that one is admitted at once, so the shed finds no lighter network waiting behind it and it keeps what
+// earlier intervals left it. A write that would leave it nothing of the interval waits, and the shed answers then.
+func TestWriteBudgetServesOthersBesideAWriteAboveAWholeShare(t *testing.T) {
+	fixture := newBudgetFixture(t)
+	interval := func(p1ByteCount int64) {
+		t.Helper()
+		fixture.account.stateLock.Lock()
+		defer fixture.account.stateLock.Unlock()
+		fixture.account.startP1IntervalWithLock(p1ByteCount)
+		fixture.account.dispatchP1WithLock()
+	}
+	large, other := connect.Id{1}, connect.Id{2}
+	fixture.setWeights(map[connect.Id]int64{large: 1, other: 1})
+	admitted := func(byteCount int64, left int64) {
+		t.Helper()
+		pending, waiting := fixture.admitSettled(t.Context(), other, sidecar.WriteCost{ImmediateByteCount: byteCount})
+		if waiting || pending.err != nil {
+			t.Fatalf("another network's write of %d: waiting %t, %v", byteCount, waiting, pending.err)
+		}
+		if got := fixture.left().P1ByteCount; got != left {
+			t.Fatalf("P1 left %d, want %d", got, left)
+		}
+	}
+	wait := func(networkId connect.Id, byteCount int64) *pendingAdmission {
+		t.Helper()
+		pending, waiting := fixture.admitSettled(t.Context(), networkId, sidecar.WriteCost{ImmediateByteCount: byteCount})
+		if !waiting {
+			t.Fatalf("a write of %d did not wait: %v", byteCount, pending.err)
+		}
+		return pending
+	}
+	interval(1000)
+	saved := wait(large, 3000)
+	// 600 of each interval go to the other network, first in fair order while its tag is below 3000
+	for i := range int64(4) {
+		admitted(600, 400*(i+1))
+		interval(1000)
+	}
+	// its fifth is behind the large write, which lacks 400
+	admitted(600, 2000)
+	fixture.clock.Advance(fixture.settings.ShedDelay)
+	if saved.decided() {
+		t.Fatalf("the large write was decided before its price was granted: %v", saved.err)
+	}
+	interval(1000)
+	saved.wait(t)
+	if saved.err != nil {
+		t.Fatal(saved.err)
+	}
+
+	// one that takes the whole interval's share leaves the large write nothing, so it is not served beside it
+	interval(1000)
+	saved = wait(large, 1500)
+	admitted(1000, 0)
+	interval(1000)
+	whole := wait(other, 1000)
+	fixture.clock.Advance(fixture.settings.ShedDelay)
+	saved.wait(t)
+	refusal := &sidecar.WriteRefusal{}
+	if !errors.As(saved.err, &refusal) {
+		t.Fatalf("the heaviest network past the delay: %v", saved.err)
+	}
+	whole.wait(t)
+	if whole.err != nil {
+		t.Fatal(whole.err)
+	}
 }
 
 // Admission pays the deferred part into the credit the report carries, the immediate part is in flight

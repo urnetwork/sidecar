@@ -162,8 +162,8 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 	switch view.State {
 	case protocol.EnclaveState_ENCLAVE_STATE_RUNNING, protocol.EnclaveState_ENCLAVE_STATE_STOPPING,
 		protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED,
-		// a removal cut off after its room was deleted is asked for again
-		protocol.EnclaveState_ENCLAVE_STATE_DELETED:
+		// a removal cut off while the seller deletes its room, or after, is asked for again
+		protocol.EnclaveState_ENCLAVE_STATE_DELETING, protocol.EnclaveState_ENCLAVE_STATE_DELETED:
 		card.CanRemove = authority
 	}
 	card.Indexer = indexer
@@ -294,7 +294,12 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 		if !enclaveHousekeepClaim(ctx, card.Target, false) {
 			return card, ErrEnclaveLaunchPending
 		}
-		return card, self.StartNext(ctx, card.Target, card.MakeBeforeBreak)
+		err := self.StartNext(ctx, card.Target, card.MakeBeforeBreak)
+		if enclaveStartAskedNothing(err) || enclaveStartRefused(err) {
+			// nothing started, so a later pass may ask for it
+			enclaveHousekeepRelease(ctx, card.Target)
+		}
+		return card, err
 	}
 	return card, nil
 }

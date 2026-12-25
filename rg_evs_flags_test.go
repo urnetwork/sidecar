@@ -37,6 +37,7 @@ type testRgFlagRef struct {
 	reads   []string
 }
 
+// That ref with files whose names, sizes and texts tell the flags apart.
 func newTestRgFlagRef() *testRgFlagRef {
 	return &testRgFlagRef{
 		id: NewId(),
@@ -51,6 +52,7 @@ func newTestRgFlagRef() *testRgFlagRef {
 	}
 }
 
+// A file's text, or a link's target.
 func (self *testRgFlagRef) content(name string) (string, bool) {
 	if target, ok := self.links[name]; ok {
 		return target, true
@@ -59,10 +61,12 @@ func (self *testRgFlagRef) content(name string) (string, bool) {
 	return content, ok
 }
 
+// The names of the files and links, sorted.
 func (self *testRgFlagRef) names() []string {
 	return slices.Sorted(slices.Values(slices.Concat(slices.Collect(maps.Keys(self.files)), slices.Collect(maps.Keys(self.links)))))
 }
 
+// The entries right below the path.
 func (self *testRgFlagRef) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	listing := &EvsListing{RefId: self.id, HeadVersion: 4}
 	seen := map[string]bool{}
@@ -88,6 +92,7 @@ func (self *testRgFlagRef) List(ctx context.Context, args *EvsReadArgs) (*EvsLis
 	return listing, nil
 }
 
+// The file's head, the read noted; refused past the bound.
 func (self *testRgFlagRef) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	content, ok := self.content(args.Path)
 	if !ok {
@@ -107,6 +112,7 @@ func (self *testRgFlagRef) ReadHead(ctx context.Context, args *EvsReadArgs, out 
 	return info, nil
 }
 
+// Visits every name, the ignored ones marked.
 func (self *testRgFlagRef) RgFileNames(ctx context.Context, ref []byte, git bool, visit func(string, string, uint64, bool, bool)) (Id, uint64, string, error) {
 	for _, name := range self.names() {
 		kind := "file"
@@ -118,6 +124,7 @@ func (self *testRgFlagRef) RgFileNames(ctx context.Context, ref []byte, git bool
 	return self.id, 4, "", nil
 }
 
+// The sizes and times of names, those that are not there left out.
 func (self *testRgFlagRef) RgFileVersions(ctx context.Context, ref []byte, refId Id, head uint64, names []string) (map[string]*RgFileVersion, error) {
 	versions := map[string]*RgFileVersion{}
 	for _, name := range names {
@@ -129,10 +136,12 @@ func (self *testRgFlagRef) RgFileVersions(ctx context.Context, ref []byte, refId
 	return versions, nil
 }
 
+// The time the test gave the file, 0 for none.
 func (self *testRgFlagRef) RgCreatedTimeMs(ctx context.Context, ref []byte, name string) (int64, error) {
 	return self.created[name], nil
 }
 
+// An access to the one repo, at a fixed time.
 func (self *testRgFlagRef) access() *RgAccess {
 	return &RgAccess{Now: time.Unix(1000, 0), Repos: []*RgRepo{{
 		Reader: self, Remote: EvsRepoRemote{Url: testRgFlagRoot}, Allow: func(ref, name string) bool { return true },
