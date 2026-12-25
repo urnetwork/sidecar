@@ -94,6 +94,44 @@ func (self *ContainerThreadsForTest) files() *threadContainerFiles {
 	}}
 }
 
+// The person's Finish all of the container's repository by merges, on their device, confirmed and approved once as its
+// sheet shows it. Each merge is finish's.
+func (self *ContainerThreadsForTest) FinishAll(t *testing.T, finish func() ThreadFinishRunner) (*ThreadPreview, error) {
+	t.Helper()
+	approvals := 0
+	device := &Harness{clock: RealClock{}}
+	device.threads = &harnessThreads{harness: device, store: self.store, work: threadWorkHost{
+		approve: threadTestGate(&approvals),
+		branch:  func(*threadContainerFiles) ThreadFinishRunner { return finish() },
+		container: func(_ context.Context, holder Id) *threadContainerFiles {
+			if holder != self.enclave {
+				return nil
+			}
+			return self.files()
+		},
+	}}
+	choice := &ThreadChoice{Verb: ThreadFinish, All: true, Repository: "/workspace", Practice: ThreadFinishMerge}
+	sheet, err := device.PreviewThread(t.Context(), choice)
+	if err != nil || sheet.Blocked != "" || sheet.Plan == nil {
+		t.Fatalf("the sheet %+v, %v", sheet, err)
+	}
+	err = device.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed)
+	if approvals != 1 {
+		t.Errorf("the batch asked %d times", approvals)
+	}
+	return sheet, err
+}
+
+// The thread filed as version, as it stands now.
+func (self *ContainerThreadsForTest) Now(t *testing.T, version *ThreadVersion) *Thread {
+	t.Helper()
+	held, err := self.store.Get(t.Context(), version.Thread.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held.Thread
+}
+
 // The person's Finish of version, whose device publishes as client and reaches the origin the container names only
 // where may allows it.
 func (self *ContainerThreadsForTest) Runner(args *GitEvsArgs, client Id, may func(address string) error) ThreadFinishRunner {

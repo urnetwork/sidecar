@@ -84,13 +84,15 @@ func threadFinishRef(name string) bool {
 }
 
 // QD-2162. A linked pair is one exact personal merge sequence on the same
-// registered checkout. An id alone never resolves a predecessor across plans.
+// registered checkout, by the same session, or by the person's own device
+// where the work of both needs none (§36.12), which may be two branches of one
+// run. An id alone never resolves a predecessor across plans.
 func (self ThreadFinishStep) follows(previous ThreadFinishStep) bool {
 	return self.After != "" && self.After == previous.Thread && self.Thread != previous.Thread &&
-		self.Repository == previous.Repository && self.Session != "" && self.Session == previous.Session &&
+		self.Repository == previous.Repository && self.Session == previous.Session &&
 		self.Remote == previous.Remote && self.Destination == previous.Destination && self.Target == previous.Target &&
 		self.Where == previous.Where && self.Base == previous.Base && self.Branch != previous.Branch &&
-		self.Run != previous.Run && self.Version != previous.Version && self.Update &&
+		(self.Session == "" || self.Run != previous.Run) && self.Version != previous.Version && self.Update &&
 		previous.Practice == ThreadFinishMerge && self.Practice == ThreadFinishMerge
 }
 
