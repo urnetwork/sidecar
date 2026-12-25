@@ -152,7 +152,7 @@ func TestTlsComponentFollowsAGeneration(t *testing.T) {
 // suspect the old one, which alone is then to be revoked.
 func TestSidecarRotatesItsTlsKeyForItsPerson(t *testing.T) {
 	for _, suspected := range []bool{false, true} {
-		fixture := newTlsCertFixture(t)
+		fixture := newAttachedTlsCertFixture(t)
 		sidecar := newTestSidecar(t)
 		sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{&TlsComponent{manager: fixture.manager}}}
 		fixture.ensureIssued()
