@@ -501,6 +501,52 @@ func TestEvsMirrorTakesAnotherVersionWhereAnImportTookOneHeldInPart(t *testing.T
 	}
 }
 
+// A mirror raises a ref to the last version it holds whole and pins no head past it, so an import may take versions it
+// holds and lower no pin: the import's head is no fork all the same, whether the mirror's sync or a read met the import
+// first, and on a device that never read the repo.
+func TestEvsMirrorAlarmsNoImportOfWhatItHeldPastItsPin(t *testing.T) {
+	for _, met := range []string{"by a sync", "by a read", "by a device that never read"} {
+		check := newEvsImportedTestCase(t)
+		world := check.world
+		check.export = world.snapshot()
+		check.version, check.chain = world.head()
+		var device *evsTestClient
+		if met == "by a device that never read" {
+			device = evsTestReaderThrough(t, world, check.site, newEvsTestStore(t), world.gkm, evsTestId("device"))
+		} else {
+			device = check.device(t, newEvsTestStore(t))
+		}
+		mirror, sync := check.mirror(t, device)
+		world.push(&evsTestChange{path: "a.txt", content: []byte("a past the export")})
+		version, chain := world.head()
+		world.push(&evsTestChange{path: "c.txt", content: []byte("c past the export"), segment: true, introduced: true})
+		world.missingObjects = true
+		if result := sync(); result.MissingCount == 0 {
+			t.Fatalf("a version whose segment is not served, met %s: %+v", met, result)
+		}
+		check.mirrored(t, mirror, version, chain)
+		if pin, ok, err := device.client.pins.Pin(world.repoId, world.refId); err != nil || (ok && pin.Version != check.version) {
+			t.Fatalf("the pin of a head held in part, met %s: %+v %v", met, pin, err)
+		}
+		world.missingObjects = false
+		check.bringBack(t, check.admin)
+		if met == "by a read" {
+			if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			if result := sync(); !slices.Equal(result.LowerRefIds, []Id{world.refId}) {
+				t.Errorf("a sync past the import, met %s: %+v", met, result)
+			}
+			check.mirrored(t, mirror, version, chain)
+		}
+		if alarms := evsImportedTestAlarms(device); alarms != 0 {
+			t.Errorf("%d alarms of an import met %s", alarms, met)
+		}
+	}
+}
+
 // The ERASEs of the store an import left in use reach a mirror that holds the erasure ref past the export: each removes
 // the slot copies it names, once, while the mirror keeps the ERASEs it held.
 func TestEvsMirrorAppliesTheErasuresOfTheStoreAnImportLeftInUse(t *testing.T) {

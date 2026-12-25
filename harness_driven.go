@@ -612,8 +612,9 @@ func (self *HarnessDriven) command(text string) (*harnessDrivenCommand, string) 
 }
 
 // The pack's commands from what its harness lists: sidecar's own skills are no command of the pack's. A command shows
-// by its short name, or by its whole one where two of the pack's share the short one.
-func harnessDrivenCommands(listed []*harnessDrivenCommand) []*harnessDrivenCommand {
+// by its short name, or by its whole one where two of the pack's share the short one, and with aboutCharCount characters
+// of its line at most.
+func harnessDrivenCommands(listed []*harnessDrivenCommand, aboutCharCount int) []*harnessDrivenCommand {
 	short := func(full string) string { return full[strings.LastIndex(full, ":")+1:] }
 	count := map[string]int{}
 	commands := []*harnessDrivenCommand{}
@@ -631,7 +632,7 @@ func harnessDrivenCommands(listed []*harnessDrivenCommand) []*harnessDrivenComma
 			command.name = name
 		}
 		about, _, _ := strings.Cut(strings.TrimSpace(command.about), "\n")
-		command.about = harnessDrivenCut(harnessDrivenLine(about), harnessDrivenAboutCharCount)
+		command.about = harnessDrivenCut(harnessDrivenLine(about), aboutCharCount)
 	}
 	return commands
 }
@@ -639,8 +640,6 @@ func harnessDrivenCommands(listed []*harnessDrivenCommand) []*harnessDrivenComma
 const (
 	// The name sidecar's own skills start with (§20.9).
 	harnessDrivenOwnSkill = "sidecar"
-	// A command's one line in the composer's list.
-	harnessDrivenAboutCharCount = 200
 	// The line of a command whose pack gives it none that can be shown.
 	harnessDrivenNoAbout = "Its pack doesn't say what it does."
 )

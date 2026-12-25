@@ -112,6 +112,8 @@ type tlsCustomAccountApi struct {
 	held bool
 	// what an operation answers instead, by its name, the row staying as it is
 	refused map[string]error
+	// runs once a creation's row stands, before its answer
+	created func()
 }
 
 // The account's row, or what the test has the list answer.
@@ -154,6 +156,9 @@ func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAcc
 			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 		}
 		self.row = &TlsCustomAccount{Domain: args.Domain, Ca: "letsencrypt", AccountUri: args.AccountUri, KeySeq: 1, KeyThumbprint: args.KeyThumbprint, KeyRepoId: args.KeyRepoId}
+		if self.created != nil {
+			self.created()
+		}
 	case TlsCustomAccountRollBegin:
 		if self.row.NextKeyThumbprint != nil {
 			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalState}}
@@ -619,6 +624,14 @@ func TestTlsCustomLocalKeyFileTellsNoneFromUnread(t *testing.T) {
 	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); err != nil || string(data) != "synthetic copy" {
 		t.Errorf("one: %q, %v", data, err)
 	}
+	for range 2 {
+		if err := store.DeleteLocalKeyFile(tlsCustomAccountTestDomain); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); err != nil || data != nil {
+			t.Errorf("deleted: %q, %v", data, err)
+		}
+	}
 	store.secrets = &testSecretMatchFailingSecrets{SidecarSecrets: secrets, failName: tlsCustomLocalKeyName(tlsCustomAccountTestDomain), err: ErrSidecarStoreLocked}
 	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); !errors.Is(err, ErrSidecarStoreLocked) || data != nil {
 		t.Errorf("locked: %q, %v", data, err)
@@ -749,6 +762,70 @@ func TestTlsCustomKeyFileLeftAtAnotherSequenceStillOrders(t *testing.T) {
 		if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); !errors.Is(err, ErrTlsCustomKeyUnavailable) {
 			t.Errorf("next made %t: a key the row does not name: %v", moved, err)
 		}
+	}
+}
+
+// A desktop whose share of the key's repo ended still has the copy it ordered with, and the key change that is due for it
+// leaves the copy's keys dead: a pass deletes it then. A copy stays while the CA takes its key, whatever the row says, and
+// while the CA does not answer, since it may be all that is left of the account's keys.
+func TestTlsCustomLocalKeyFileGoesOnceItsKeysAreDead(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	account, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, thumbprint := tlsCustomAccountTestKey(t)
+	known := world.ca.accounts[account.AccountUri]
+	world.api.row.KeySeq, world.api.row.KeyThumbprint = 2, thumbprint
+	for _, c := range []struct {
+		name   string
+		taken  []byte
+		outage error
+		copies int
+	}{
+		{name: "the row alone went on", taken: known, copies: 1},
+		{name: "the CA does not answer", taken: thumbprint, outage: errors.New("synthetic outage"), copies: 1},
+		{name: "the CA takes the next key alone", taken: thumbprint, copies: 0},
+	} {
+		// the repo is another member's, and this desktop is not among its holders
+		world.keys.unread = ErrTlsCustomKeyUnavailable
+		world.ca.accounts[account.AccountUri], world.ca.outage = c.taken, c.outage
+		if _, err := world.orderer.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if copies := len(world.keys.locals); copies != c.copies {
+			t.Errorf("%s: %d local copies, not %d", c.name, copies, c.copies)
+		}
+	}
+}
+
+// While a creation waits for its new row's answer, another desktop's pass goes on from the row and puts the account's next
+// key in the file. The creation, which would number the file for the row as it read it before, leaves the one that stands:
+// the next key is nowhere else, and the CA may be asked to require it any moment.
+func TestTlsCustomAccountCreateLeavesANextKeyPutThereMeanwhile(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	der, thumbprint := tlsCustomAccountTestKey(t)
+	nextDer, _ := tlsCustomAccountTestKey(t)
+	uri := "https://ca.example/acct/9"
+	world.ca.accounts[uri] = thumbprint
+	file := &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", AccountUri: uri, KeySeq: 3, Key: der, ShrunkAt: 1}
+	world.put(t, file)
+	world.api.created = func() {
+		changed := *file
+		changed.KeySeq, changed.Next = 1, &TlsCustomKeyFileNext{KeySeq: 2, Key: nextDer}
+		world.put(t, &changed)
+	}
+	account, err := world.create()
+	if err != nil || account.AccountUri != uri {
+		t.Fatalf("%+v, %v", account, err)
+	}
+	standing := world.file(t)
+	if standing.Next == nil || !bytes.Equal(standing.Next.Key, nextDer) {
+		t.Error("the creation wrote over the next key that another desktop put in the file")
+	}
+	if key, _ := standing.KeyFor(account); key == nil {
+		t.Error("the file that stands does not order for the account")
 	}
 }
 
