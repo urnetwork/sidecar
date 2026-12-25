@@ -14,8 +14,9 @@
 // token's answer could keep its keys for as long as api has none for it. What ends such a client without it is the
 // sign-out: api ends every client the device was ever bound to, on hosted by the log's entry and on Community by the
 // signed removal. Where neither reached api, nobody holds a token of it any more, and it goes by the network's list of
-// clients or by the reaper. A generation a confirmed rejection already ended has no client to remove, and no token to
-// post with, so its state is wiped at once, and its devices see it revoked only when another device revokes it as lost.
+// clients or by the reaper. A generation a confirmed rejection already ended has no client of its own to remove, and no
+// token to post with, so its state is wiped once a replaced client's removal has gone, by that one's own token, and its
+// devices see it revoked only when another device revokes it as lost.
 // Nor has a device the log holds removed, by another device or by a sign-out whose answer was lost: api ended its client
 // on that entry and refuses its token, so nothing more is posted, and the refusal ends the removal.
 // Nothing here names a connect type, so it builds on every leg.
@@ -67,8 +68,11 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	default:
 		return err
 	}
-	if record != nil && self.clientLive() {
+	if record != nil {
+		// also where api refused this device's own token: no sign-out ends a replaced client then
 		self.postReplacedRemovesBeforeWipe(ctx)
+	}
+	if record != nil && self.clientLive() {
 		// the sign-out lands before the client goes, and it needs that client's token to post
 		removed, err := self.signOut(ctx, record.identity)
 		if err != nil {

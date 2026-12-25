@@ -292,6 +292,13 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	return testApiAnswer(http.StatusNotFound, map[string]string{"error": "not found"})
 }
 
+// The clients remove-client removed by id, in order.
+func (self *testEnrollApi) removedSoFar() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.removed)
+}
+
 // Leaves each removal that byJwt asks for from now on without an answer, until its request ends.
 func (self *testEnrollApi) hangRemovalsOf(byJwt string) {
 	self.stateLock.Lock()
@@ -1315,6 +1322,43 @@ func TestLogoutGoesOnPastAReplacedClient(t *testing.T) {
 				t.Errorf("%s: removed %v, want %v", c.name, world.api.removed, want)
 			}
 		}()
+	}
+}
+
+// A logout after a confirmed rejection signs nothing, so nothing at api ends a client an enrollment here replaced: its
+// kept removal goes before the wipe takes its token, and an api that never answers it holds the wipe up no longer than
+// its own time.
+func TestLogoutAfterRefusalRemovesAReplacedClient(t *testing.T) {
+	for _, hang := range []bool{false, true} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestRunningGeneration(world.sidecar, 1)
+		identity := world.sidecar.currentIdentity()
+		world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+		awaitTestRunningGeneration(world.sidecar, 0)
+		replacedId := NewId()
+		replaced := &sidecarPendingRemove{id: replacedId.String(), replacedByJwt: testMemberTokenOf(identity.NetworkId, replacedId, nil)}
+		if err := world.sidecar.keepPendingRemove(replaced); err != nil {
+			t.Fatal(err)
+		}
+		want := []Id{replacedId}
+		if hang {
+			world.sidecar.settings.ReplacedRemoveTimeout = testScaled(200 * time.Millisecond)
+			world.api.hangRemovalsOf(replaced.replacedByJwt)
+			want = nil
+		}
+		if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
+			t.Fatalf("hang %t: %v", hang, err)
+		}
+		if removed := world.api.removedSoFar(); !slices.Equal(removed, want) {
+			t.Errorf("hang %t: removed %v, want %v", hang, removed, want)
+		}
+		if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 {
+			t.Errorf("hang %t: the logout left %d network files", hang, len(files))
+		}
 	}
 }
 
