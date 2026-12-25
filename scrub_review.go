@@ -61,7 +61,7 @@ type scrubRuleReview struct {
 	// Whether the rescan met an entry of the view whose body is not here yet, or cannot be read by this release, and which
 	// no device looked through (scrub_rescan.go).
 	waits bool
-	// Evs's time for the newest push the rescan met, and which state of the list's rescanCover it went by.
+	// Evs's time for the newest push of the history the rescan met, and which state of the list's rescanCover it went by.
 	readMillis int64
 	covered    int
 }
@@ -315,9 +315,13 @@ func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(
 	// read as the entry it stands for
 	away, readMillis := []scrubRescanAway{}, int64(0)
 	rows, ready, changed := self.vault.page(reader, vault, list.settings.HistoryPageCount, func(entry *RecordReadEntry) bool {
+		if entry.Header != nil && entry.Kind().privateRedaction() {
+			// a word on this rescan is no history, and would have each device that takes it say one of its own
+			return true
+		}
 		readMillis = max(readMillis, entry.PushTimeMillis)
 		switch {
-		case scrubNeverRead(entry), entry.Header != nil && entry.Kind().privateRedaction():
+		case scrubNeverRead(entry):
 			return true
 		case entry.State.BodyAway():
 			away = append(away, scrubRescanAway{entryId: entry.EntryId, pushMillis: entry.PushTimeMillis})
