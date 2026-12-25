@@ -42,8 +42,9 @@ func (self *Sidecar) folderWatches() (func(string, func(string)) (func(), error)
 }
 
 // Rescans what changed in the workspace after each batch of events, and the whole of it every FolderRescanInterval,
-// which alone finds a change where the host can watch no more folders. Until closeWorkspace. A workspace is made anew
-// for each run, so no event cursor outlives it: store is only what the host's own source reads one from.
+// which alone finds a change where the host can watch no more folders. Until closeWorkspace. A workspace is made for
+// one run, whose names are all read again when it is taken up after a restart, so no event cursor has to outlive this
+// process: store is only what the host's own source reads one from.
 func (self *harnessWorkspace) followFiles(watch func(string, func(string)) (func(), error), native FileFolderEventSource, store SidecarStore) {
 	if self.container != nil || watch == nil && native == nil {
 		return
