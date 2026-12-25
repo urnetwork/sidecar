@@ -126,6 +126,7 @@ type testRecordIndexSchedule struct {
 	meanwhile func()
 }
 
+// What one build answers: whether it is done, whether more is left, and its error.
 type testRecordIndexAnswer struct {
 	done bool
 	more bool

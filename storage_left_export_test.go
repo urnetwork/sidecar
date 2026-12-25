@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The writing out of a left log's journaled record, for the tests outside the package.
+
 import (
 	"context"
 	"os"

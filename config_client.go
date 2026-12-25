@@ -235,9 +235,6 @@ func readConfigHeadForCheck(ctx context.Context, heads ConfigHeadReader, check *
 type ConfigClientSettings struct {
 	// How often the client follows with no hint: hourly (§7.9's follow row), the pass that recovers a lost team hint.
 	FollowInterval time.Duration
-	// How often a client whose arguments say that no hint reaches it now (ConfigClientArgs.Hinted) follows: 15 s, so a
-	// person who waits at it sees soon what another device just wrote. Non-positive leaves it to FollowInterval.
-	UnhintedFollowInterval time.Duration
 	// How long one follow may run before it gives up until the next hint or interval: 60 s, past a page of 1,024
 	// entries and a base's 4 MiB of rows on a slow link.
 	FollowTimeout time.Duration
@@ -272,11 +269,10 @@ type ConfigClientSettings struct {
 	Log Logger
 }
 
-// §7.9's values: hourly, 15 s with no hint to come, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
+// §7.9's values: hourly, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
 		FollowInterval:          time.Hour,
-		UnhintedFollowInterval:  15 * time.Second,
 		FollowTimeout:           60 * time.Second,
 		RetryInterval:           10 * time.Second,
 		RollbackConfirmInterval: 1 * time.Minute,
@@ -324,11 +320,8 @@ type ConfigClientArgs struct {
 	RefusalEnded func(proposalIds [][]byte)
 	// Where this device's own vetoes are kept beside Store's. Nil for nowhere else.
 	OwnVetoes ConfigVetoRecord
-	// Whether a team hint can reach this device now. While it says no the client follows every UnhintedFollowInterval.
-	// Nil for a device that only its hints and FollowInterval call.
-	Hinted   func() bool
-	Clock    Clock
-	Settings *ConfigClientSettings
+	Clock     Clock
+	Settings  *ConfigClientSettings
 	// A foreground-only member parks its recurring follows between items.
 	beforeWork sidecarWorkWait
 	// This device's own sidecar, whose signed removal the refusal of a read may carry (config_removed.go). Zero takes
@@ -872,8 +865,8 @@ func (self *ConfigClient) AddEntryCallback(callback SidecarAuthorityEntryFunctio
 	}
 }
 
-// The follower: a follow at start, then on each wake and every FollowInterval (awaitFollow), backing off after a failure, and, while
-// a joining device waits for its config key, as soon as the keychain takes one.
+// The follower: a follow at start, then on each wake and every FollowInterval (awaitFollow), backing off after a
+// failure, and, while a joining device waits for its config key, as soon as the keychain takes one.
 func (self *ConfigClient) run() {
 	retry := time.Duration(0)
 	for {
@@ -913,31 +906,17 @@ func (self *ConfigClient) run() {
 	}
 }
 
-// Waits until a follow is due: at a wake, once wait has passed, at the config key the last follow waited for, which it
-// answers true for, and, while no hint can reach this device, every UnhintedFollowInterval. It ends with the client too.
+// Waits until a follow is due: at a wake, once wait has passed, and at the config key the last follow waited for, which
+// it answers true for. It ends with the client too.
 func (self *ConfigClient) awaitFollow(wait time.Duration) bool {
-	due := self.clock.After(wait)
-	keyCame := self.takeConfigKeyWait()
-	for {
-		var unhinted <-chan time.Time
-		if self.args.Hinted != nil && 0 < self.settings.UnhintedFollowInterval {
-			unhinted = self.clock.After(self.settings.UnhintedFollowInterval)
-		}
-		select {
-		case <-self.ctx.Done():
-			return false
-		case <-self.wake:
-			return false
-		case <-due:
-			return false
-		case <-keyCame:
-			return true
-		case <-unhinted:
-			if !self.args.Hinted() {
-				return false
-			}
-		}
+	select {
+	case <-self.ctx.Done():
+	case <-self.wake:
+	case <-self.clock.After(wait):
+	case <-self.takeConfigKeyWait():
+		return true
 	}
+	return false
 }
 
 // Whether a joining device's first config key came since the last ask. A notice may wake the follower ahead of the key's

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// One host's scan for threads, for the tests outside the package.
+
 import "context"
 
 // What a scan reads of repository at its host's API, as login, through component's connection labeled label: threads

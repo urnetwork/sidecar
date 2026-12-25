@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Helping work on another host, and its bounds (harness_host_help.go).
+
 import (
 	"context"
 	"os"

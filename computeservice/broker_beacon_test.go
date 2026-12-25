@@ -396,6 +396,75 @@ func TestBrokerBeaconRefusedRoundFetchesNothing(t *testing.T) {
 	}
 }
 
+// A round source and a provider, by instance and by model, whose next read panics where a test says so.
+type testBeaconPanics struct {
+	*testBeaconSource
+	*testBeaconModelProvider
+	round, evidence atomic.Bool
+}
+
+func (self *testBeaconPanics) Latest(ctx context.Context) (*sidecar.AttestBeaconRound, error) {
+	if self.round.Swap(false) {
+		panic("a relay's answer the source did not expect")
+	}
+	return self.testBeaconSource.Latest(ctx)
+}
+
+func (self *testBeaconPanics) Evidence(ctx context.Context, modelId string, instanceId string, nonce []byte) (*ComputeEvidence, error) {
+	if self.evidence.Swap(false) {
+		panic("a provider's answer the adapter did not expect")
+	}
+	return self.testBeaconModelProvider.Evidence(ctx, modelId, instanceId, nonce)
+}
+
+func (self *testBeaconPanics) ModelEvidence(ctx context.Context, modelId string, nonce []byte) (map[string]*ComputeEvidence, error) {
+	if self.evidence.Swap(false) {
+		panic("a provider's answer the adapter did not expect")
+	}
+	return self.testBeaconModelProvider.ModelEvidence(ctx, modelId, nonce)
+}
+
+// A fetch that panics fails as any other: its askers are answered, the failure is held, and past the hold the next
+// fetch serves. The broker, whose other networks the same process serves, goes on.
+func TestBrokerBeaconFetchThatPanicsFailsAlone(t *testing.T) {
+	chain := newTestBeaconChain(t)
+	settings := chain.settings()
+	world := &testBeaconPanics{testBeaconSource: &testBeaconSource{chain: chain}, testBeaconModelProvider: &testBeaconModelProvider{testBeaconProvider: newTestBeaconProvider()}}
+	beacon, err := newComputeBeaconEvidence(&computeBeaconEvidenceArgs{Settings: settings, Source: world, Clock: chain.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance := func() error {
+		_, err := beacon.Evidence(t.Context(), world, "chute-0001", "instance-0")
+		return err
+	}
+	model := func() error {
+		_, err := beacon.ModelEvidence(t.Context(), world, "chute-0001", nil)
+		return err
+	}
+	for _, c := range []struct {
+		name   string
+		panics *atomic.Bool
+		fetch  func() error
+	}{
+		{name: "the window's round", panics: &world.round, fetch: instance},
+		{name: "an instance's evidence", panics: &world.evidence, fetch: instance},
+		{name: "a model's evidence", panics: &world.evidence, fetch: model},
+	} {
+		chain.clock.Advance(settings.BeaconWindow)
+		c.panics.Store(true)
+		for range 2 {
+			if err := c.fetch(); !errors.Is(err, ErrComputeBeaconUnavailable) {
+				t.Fatalf("%s: a fetch that panicked answered %v", c.name, err)
+			}
+		}
+		chain.clock.Advance(settings.BeaconFailureHold)
+		if err := c.fetch(); err != nil {
+			t.Fatalf("%s: the fetch past the hold: %v", c.name, err)
+		}
+	}
+}
+
 // A window holds at most BeaconEntryMaxCount instances, a caller's context bounds its own wait alone, and a document
 // past its bound is refused.
 func TestBrokerBeaconBounds(t *testing.T) {

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An export read back beside a device's island (storage_restore.go).
+
 import (
 	"bytes"
 	"context"

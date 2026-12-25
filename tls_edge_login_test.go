@@ -49,7 +49,9 @@ type tlsEdgeTestIssuer struct {
 	// signs the next token with this key in place of its own
 	signKey *TokenPairPrivateKey
 	// changes the next token's signature after it is signed
-	tamper     func(input []byte, signature []byte) []byte
+	tamper func(input []byte, signature []byte) []byte
+	// runs as the key set's read numbered call, from 1, arrives, and may hold it; false answers it 503
+	onJwks     func(call int) bool
 	tokenCalls int
 	jwksCalls  int
 }
@@ -140,7 +142,12 @@ func (self *tlsEdgeTestIssuer) RoundTrip(request *http.Request) (*http.Response,
 	case tlsEdgeLoginJwksPath:
 		self.stateLock.Lock()
 		self.jwksCalls += 1
+		call := self.jwksCalls
+		onJwks := self.onJwks
 		self.stateLock.Unlock()
+		if onJwks != nil && !onJwks(call) {
+			return tlsEdgeTestAnswer(http.StatusServiceUnavailable, nil), nil
+		}
 		own, err := NewTokenPairJwk(self.kid, self.key.Public())
 		if err != nil {
 			return nil, err
@@ -162,6 +169,13 @@ func (self *tlsEdgeTestIssuer) calls() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.tokenCalls
+}
+
+// How many reads of the key set reached the issuer.
+func (self *tlsEdgeTestIssuer) keySetReads() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.jwksCalls
 }
 
 // Sets what the next token's signing changes.
@@ -431,6 +445,38 @@ func TestTlsEdgeLoginStateIsSingleUse(t *testing.T) {
 	}
 	if issuer.calls() != tokenCalls {
 		t.Errorf("a replay reached the issuer")
+	}
+}
+
+// One read of the issuer's key set that failed refuses the visitor it was for and no other: the next visitor's code is
+// spent as its sign-in ends, so the set is read again at once, and is then kept for every visitor after.
+func TestTlsEdgeLoginReadsTheKeySetAgainAfterAFailedRead(t *testing.T) {
+	memberId := NewId()
+	fixture, issuer := newTlsEdgeLoginFixture(t, memberId, nil)
+	issuer.onJwks = func(call int) bool { return call != 1 }
+	client := fixture.httpClient(tlsAlpnHttp11)
+	for index, want := range []int{http.StatusForbidden, http.StatusFound, http.StatusFound} {
+		query, preCookie := tlsEdgeTestStart(t, client, "/")
+		response := tlsEdgeTestCallback(t, client, issuer.grant(query, memberId, fixture.networkId), query.Get("state"), preCookie)
+		if response.StatusCode != want {
+			t.Errorf("visitor %d: %d, want %d", index+1, response.StatusCode, want)
+		}
+	}
+	if reads := issuer.keySetReads(); reads != 2 {
+		t.Errorf("%d reads of the key set, want 2", reads)
+	}
+
+	// a token under a kid the set lacks reads it again at most once an interval
+	for range 2 {
+		query, preCookie := tlsEdgeTestStart(t, client, "/")
+		issuer.nextToken(func(header map[string]any, claims map[string]any) { header["kid"] = "id-unknown" }, nil)
+		response := tlsEdgeTestCallback(t, client, issuer.grant(query, memberId, fixture.networkId), query.Get("state"), preCookie)
+		if response.StatusCode != http.StatusForbidden {
+			t.Errorf("an unknown kid: %d", response.StatusCode)
+		}
+	}
+	if reads := issuer.keySetReads(); reads != 2 {
+		t.Errorf("%d reads of the key set within an interval of the last, want 2", reads)
 	}
 }
 

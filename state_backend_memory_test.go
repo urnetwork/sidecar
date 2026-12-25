@@ -1,5 +1,7 @@
 package sidecar
 
+// Appends to a log of the in-memory state backend.
+
 import (
 	"bytes"
 	"fmt"

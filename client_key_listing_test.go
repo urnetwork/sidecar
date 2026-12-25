@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A device's key published again where the platform lost it (client_key_listing.go).
+
 import (
 	"bytes"
 	"context"

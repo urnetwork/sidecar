@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Helping work on a host's idle room (harness_deadline_idle.go).
+
 import (
 	"testing"
 )

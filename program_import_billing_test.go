@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The budget an import's calls spend (program_import_billing.go).
+
 import (
 	"errors"
 	"testing"
