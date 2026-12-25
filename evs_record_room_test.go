@@ -139,11 +139,20 @@ func TestEvsOnePartPushLeavesItsStatementRoomInItsRecord(t *testing.T) {
 	}
 }
 
-// Parts filled to their room beside a statement whose covering prefixes take all of their 512 B: each part's record
-// fits its batch, and the room is not given away, a full part's record coming within 16 KiB of 1 MiB.
+// Parts filled to their room beside a statement that names a covering prefix for each change's directory, near the bound a
+// statement has: each part's record fits its batch, and the room is not given away, a full part's record coming within
+// 16 KiB of 1 MiB.
 func TestEvsFullPartsLeaveTheStatementRoomInTheirRecords(t *testing.T) {
 	signer := newEvsTestSigner("writer")
 	plan := evsTestPlan(t, signer, "full parts", 16)
+	pathKey := evsTestPathKey(t, plan.RepoId, 2)
+	for k, change := range plan.Changes {
+		tokenPath, err := EvsPathTokens(pathKey, [][]byte{[]byte(fmt.Sprint("directory ", k)), []byte("f")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		change.TokenPath = tokenPath
+	}
 	plan.SealedMetadata = bytes.Repeat([]byte{0x5a}, 3*1024*1024)
 	built, _ := evsTestBuildAndCheck(t, signer, plan)
 	if len(built.Parts) < 3 || len(built.Statement.Bytes) < 4000 {
