@@ -23,6 +23,9 @@ func TestUrStatusStorageLine(t *testing.T) {
 		// nobody known to be away: a device that waits for its approval, and one that read no holder yet
 		"storage:    island on a device not known yet":  {Mode: "island"},
 		"storage:    network on a device not known yet": {Mode: "network"},
+		"storage:    island on this device (desk), not open: this device's disk is full. Make room, and it opens by itself": {
+			Mode: "island", Holder: "desk", HolderThis: true, NotOpen: sidecar.StorageNotOpenDiskFull,
+		},
 		"storage:    island on this device\n            notes: its branches are coming over from the storage that left this device, and its other changes wait for them": {
 			Mode: "island", HolderThis: true, MovingRepo: "notes", MovingWait: sidecar.StorageMovingNow,
 		},
