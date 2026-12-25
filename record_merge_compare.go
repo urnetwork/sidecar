@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -87,7 +88,7 @@ func RecordVaultMergeWriters(ctx context.Context, args *RecordVaultMergeArgs) ([
 			count(writerId, 0, 1)
 			continue
 		}
-		take(writerId, entry.SignedBytes)
+		take(writerId, run.writerSigned[writerId])
 	}
 	membership, err := run.membership(ctx, source)
 	if err != nil {
@@ -230,6 +231,7 @@ func (self *recordVaultMerge) readSource(ctx context.Context) (*recordMergeSnaps
 	if !source.complete {
 		return nil, nil, fmt.Errorf("record: a vault's merge: the source vault did not read whole")
 	}
+	self.writerSigned = source.writerSigned
 	firstCopy, err := self.firstCopies(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -262,7 +264,8 @@ func (self *recordVaultMerge) unmerged(entry *RecordReadEntry, firstCopy func(en
 	if err := self.entryUnmerged(entry, firstCopy); err != nil {
 		return err
 	}
-	return self.writerUnmerged(recordIdOf(entry.Header.Header.GetWriterSidecarId()), entry.SignedBytes)
+	writerId := recordIdOf(entry.Header.Header.GetWriterSidecarId())
+	return self.writerUnmerged(writerId, self.writerSigned[writerId])
 }
 
 // unmerged's reasons that lie in the entry itself, whoever its writer is.
@@ -351,15 +354,15 @@ func (self *recordVaultMerge) readCompared(ctx context.Context) (*recordMergeCom
 	return compared, nil
 }
 
-// Whether the destination lacks an entry of the source, its body where keyed says that there still is one.
-func (self *recordMergeCompared) missing(ctx context.Context, header *StoredRecordHeader, keyed bool) (bool, error) {
-	leaf := header.LeafHash()
+// Whether the destination lacks the source's entry at a leaf, its body where keyed says that there still is one. The leaf
+// and the id are the reader's: it empties an entry's header once it has them (applyReadEntry).
+func (self *recordMergeCompared) missing(ctx context.Context, leaf [sha256.Size]byte, entryId Id, keyed bool) (bool, error) {
 	held, err := self.held.has(ctx, leaf)
 	if err == nil && !held && !keyed {
 		held, err = self.destination.holds(ctx, leaf)
 	}
 	if err == nil && !held {
-		held, err = self.destination.erased(ctx, recordIdOf(header.Header.GetEntryId()))
+		held, err = self.destination.erased(ctx, entryId)
 	}
 	return !held, err
 }
@@ -398,7 +401,7 @@ func (self *recordVaultMerge) compare(ctx context.Context) (result *RecordVaultM
 		if entry.Header == nil || entry.State == RecordEntryLost || entry.State.KeyGone() {
 			continue
 		}
-		missing, err := compared.missing(ctx, entry.Header, entry.State != RecordEntryDropped)
+		missing, err := compared.missing(ctx, entry.Leaf, entry.EntryId, entry.State != RecordEntryDropped)
 		if err != nil {
 			return nil, err
 		}
@@ -415,7 +418,7 @@ func (self *recordVaultMerge) compare(ctx context.Context) (result *RecordVaultM
 		return nil, err
 	}
 	err = self.carryDeposits(ctx, membership, func(header *StoredRecordHeader, entry *RecordDepositedEntry) error {
-		missing, err := compared.missing(ctx, header, true)
+		missing, err := compared.missing(ctx, header.LeafHash(), recordIdOf(header.Header.GetEntryId()), true)
 		if err != nil {
 			return err
 		}

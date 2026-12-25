@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -258,6 +259,38 @@ func TestAClosedMoveIsOfferedNowhere(t *testing.T) {
 	mover.set(func() { mover.lookErr = errStorageMoveClosed })
 	if look, err := moves.Look(t.Context()); err != nil || look != nil {
 		t.Fatalf("the look %+v, %v", look, err)
+	}
+}
+
+// A person who comes back from the payment is offered the move at once, though this device's last answer is from before it.
+// While it stays closed the page asks our servers once a minute at most.
+func TestAPaidMoveIsOfferedAsThePageOpens(t *testing.T) {
+	moves, mover, served := newTestStorageMoves(t, t.Context())
+	mover.set(func() { mover.look = &StorageTeamLook{} })
+	served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices} })
+	limits := "{\"tier\":\"free\",\"limits\":{},\"storage_hosted\":false}"
+	askedCount := 0
+	moves.sidecar.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
+		askedCount += 1
+		return syntheticResponse(request, http.StatusOK, limits, nil), nil
+	}})
+	if err := moves.sidecar.refreshStorageLimits(t.Context(), moves.sidecar.sidecarApi); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if look, err := moves.Look(t.Context()); err != nil || look != nil {
+			t.Fatalf("before the payment: %+v, %v", look, err)
+		}
+	}
+	if askedCount != 2 {
+		t.Fatalf("the open page asked our servers %d times", askedCount-1)
+	}
+	limits = "{\"tier\":\"pro\",\"limits\":{},\"storage_hosted\":false,\"storage_move_open\":true}"
+	moves.stateLock.Lock()
+	moves.closedAskedAt = moves.closedAskedAt.Add(-storageMoveElsewhereQuietInterval)
+	moves.stateLock.Unlock()
+	if look, err := moves.Look(t.Context()); err != nil || look == nil {
+		t.Fatalf("after the payment: %+v, %v", look, err)
 	}
 }
 
