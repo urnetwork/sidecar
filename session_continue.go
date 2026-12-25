@@ -1014,7 +1014,7 @@ func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id
 		run.model = model
 	}
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{
-		Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.model,
+		Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.contextModel(),
 		ContinuesRunId: continuesRunId.Bytes(), ContinuesEntryId: continuesEntryId.Bytes(),
 	}})
 }

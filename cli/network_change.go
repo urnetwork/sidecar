@@ -24,6 +24,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -199,9 +200,16 @@ func urNetworkPlatform(log sidecar.Logger) urNetworkSystem {
 	return system
 }
 
-// Watches until ctx ends or the system gives no more notices.
+// Watches until ctx ends or the system gives no more notices. A reader that panics over what the system wrote is a system
+// that gives no more: the daemon goes on.
 func (self *urNetworkWatch) run(ctx context.Context) {
-	if err := self.watch(ctx); err != nil && ctx.Err() == nil {
+	var err error
+	connect.HandleError(func() {
+		err = self.watch(ctx)
+	}, func(panicked error) {
+		err = fmt.Errorf("the watch panicked: %w", panicked)
+	})
+	if err != nil && ctx.Err() == nil {
 		self.log.Warningf("[network]no notice of a changed network from this system (%v): after an outage the daemon "+
 			"dials again as its own retries come", err)
 	}
@@ -217,11 +225,15 @@ func (self *urNetworkWatch) watch(ctx context.Context) error {
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
-		ended <- self.system.WatchLocal(watchCtx, func() {
-			select {
-			case noticed <- struct{}{}:
-			default:
-			}
+		connect.HandleError(func() {
+			ended <- self.system.WatchLocal(watchCtx, func() {
+				select {
+				case noticed <- struct{}{}:
+				default:
+				}
+			})
+		}, func(panicked error) {
+			ended <- fmt.Errorf("the watch panicked: %w", panicked)
 		})
 	}()
 	defer func() {

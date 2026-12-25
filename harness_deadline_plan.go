@@ -381,7 +381,9 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	state.lock.Unlock()
 	// the end check's follow-up asks for this filing once the prompt is answered, and a follow-up asks for no plan (§33.6)
 	files := spec.BuiltIn && spec.Name == HarnessToolThreadFile && self.threadCheck.followUpSent
-	if !hasPlan && !files && self.needsFirstPlan() {
+	// the Harness asks for the work summary itself, and it holds only what the agent says of its own work (§20.6)
+	summary := spec.BuiltIn && spec.Name == AgentToolSummary
+	if !hasPlan && !files && !summary && self.needsFirstPlan() {
 		return errHarnessFirstPass
 	}
 	if spec.Name == HarnessToolAgentLaunch && reading.Phase == "wrap-up" {

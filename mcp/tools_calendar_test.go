@@ -202,6 +202,10 @@ func (self *testMcpCalendarAuthority) ApprovalCapable(sidecarId sidecar.Id) bool
 	return false
 }
 
+func (self *testMcpCalendarAuthority) Unconsented(sidecarId sidecar.Id, memberId sidecar.Id) bool {
+	return false
+}
+
 // The root's disclosure check over the fixture's policy, nothing acknowledged: the person's scope on a member device,
 // the network's on a tagged sidecar.
 func newTestMcpCalendarDisclosureCheck(t *testing.T, member bool) *sidecar.ComputeDisclosureCheck {
