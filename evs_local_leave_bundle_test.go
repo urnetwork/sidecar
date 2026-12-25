@@ -107,7 +107,7 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 		t.Errorf("by the index the bundle's refs %v hold %v, want %v", refs, at, pushed)
 	}
 	// a plain clone takes branches alone: each push comes to a git that asks for the ref the index names it by
-	fetched := t.TempDir()
+	fetched = t.TempDir()
 	evsTestGit(t, fetched, "init", "-q")
 	for name, want := range map[string]EvsGitOid{"main": left.tip, "topic": tips[0]} {
 		got := []string{}

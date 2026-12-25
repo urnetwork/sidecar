@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !js && !sidecar_http && !ios_extension
 
 // Denials and cancels in a record log that close nothing, on sidecartest's streams: what approval_status, the request's
 // notice and the device that would file one make of them. External, as record_approval_log_test.go, on its world.
