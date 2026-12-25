@@ -15087,7 +15087,9 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
 
 ```text
 1  make a P-256 key. Write the key file (key_seq 1, account_uri empty, shrunk_at the repo's holders_shrunk_at)
-   to the admin's own secret repo, creating the repo if there is none, and wait for the push to commit
+   to the admin's own secret repo of account key files, creating it if there is none, and wait for the push to
+   commit. No other record's repo takes the file: a connection's or a calendar link's is deleted with it, and
+   the block set's is shared with the devices that receive the admin's mail
 2  acme.NewAccount(key, termsOfServiceAgreed): the command shows the CA's terms and needs the admin's --agree-tos
 3  write the key file again with the account URI; wait for the commit
 4  POST /tls/custom-account {create}. 409 exists: another admin won; deactivate this account (RFC 8555 §7.3.6)
