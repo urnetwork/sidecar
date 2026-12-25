@@ -363,7 +363,7 @@ func testAJoiningDeviceReadsItsBaseAgainSoon(t *testing.T, noticed bool) {
 			defer joiner.stateLock.Unlock()
 			joiner.held = true
 		}()
-		client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+		client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Resync: true})
 	} else {
 		joiner.hold()
 	}
