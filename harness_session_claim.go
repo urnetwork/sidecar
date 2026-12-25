@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
@@ -27,6 +29,9 @@ var (
 	// A store that no other device holds gave no answer in time, as on a device too busy to send the request, or the
 	// vault's other writers overtook the read of it. A lease asks it again, and its term is not extended.
 	errSessionClaimUnanswered = fmt.Errorf("%w: the store gave no answer", ErrSessionClaimUnavailable)
+	// The network's store is read-only until it is paid for, whichever device writes, so no device can take a session
+	// either. A lease outlives it as it does an absent holder, since local models run in every state of the balance.
+	errSessionClaimStoreReadOnly = fmt.Errorf("%w: your storage is read-only until it is paid for", ErrSessionClaimUnavailable)
 )
 
 // The holder's verified device identity. A claimant may show this error to
@@ -235,6 +240,9 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 	}}})
 	if !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
+	}
+	if ctx.Err() == nil && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT) {
+		return 0, errSessionClaimStoreReadOnly
 	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)

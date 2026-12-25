@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -325,8 +326,8 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 	}
 }
 
-// Goes through renewals the absent holder gives no answer to, past the lease's term, and checks that each left the
-// lease as it was. The clock must stand at the lease's last renewal.
+// Goes through renewals the absent holder gives no answer to, or a read-only store refuses, past the lease's term, and
+// checks that each left the lease as it was. The clock must stand at the lease's last renewal.
 func testSessionClaimHolderAway(t *testing.T, ctx context.Context, lease *harnessSessionLease, renewals int) {
 	t.Helper()
 	settings, clock := lease.claims.settings, lease.claims.clock.(*harnessTestClock)
@@ -335,7 +336,7 @@ func testSessionClaimHolderAway(t *testing.T, ctx context.Context, lease *harnes
 		clock.Advance(settings.SessionClaimRenewAfter)
 		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
 		if !lease.live() || !lease.holds() || !lease.verify(ctx) || lease.ctx.Err() != nil {
-			t.Fatal("the absent holder ended the lease")
+			t.Fatal("a renewal that decided nothing ended the lease")
 		}
 	}
 }
@@ -393,6 +394,134 @@ func TestSessionClaimOfflineHolder(t *testing.T) {
 	var held *SessionClaimHeldError
 	if _, err := second.acquire(ctx, runId); !errors.As(err, &held) || held.Holder != writer.world.signer.sidecarId {
 		t.Fatal("another device was not refused", err)
+	}
+}
+
+// Has the store refuse every push of either device with code at status, until the answered func lifts it.
+func testSessionClaimRefusals(writer *evsTestWriter, status int, code protocol.EvsRefusalCode) (lift func()) {
+	set := func(refusals []*evsTestRefusal) {
+		writer.server.stateLock.Lock()
+		defer writer.server.stateLock.Unlock()
+		writer.server.pushRefusals = refusals
+	}
+	// more pushes than any case here makes
+	refusals := make([]*evsTestRefusal, 64)
+	for i := range refusals {
+		refusals[i] = &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: code}}
+	}
+	set(refusals)
+	return func() { set(nil) }
+}
+
+// A store that is read-only until the network pays refuses every device's claim. A run that holds its session goes on past
+// its claim's term, no other device can take the session meanwhile, and the claim is renewed once the store takes writes
+// (PAY-3, QD-2094).
+func TestSessionClaimOutlivesAReadOnlyStore(t *testing.T) {
+	runId := NewId()
+	writer, claims, second := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	version := lease.version
+	lift := testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	if _, err := second.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the session was taken at once", err)
+	}
+	testSessionClaimHolderAway(t, ctx, lease, 6)
+	// a device that saw no renewal for the full term finds the session free, and can't claim it either
+	second.clock.(*harnessTestClock).Advance(second.settings.SessionClaimDuration)
+	if taken, err := second.acquire(ctx, runId); taken != nil || !errors.Is(err, errSessionClaimStoreReadOnly) || !errors.Is(err, ErrSessionClaimUnavailable) {
+		t.Fatalf("another device took the session in a read-only store: %v, %v", taken, err)
+	}
+	lift()
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimRenewAfter)
+	awaitSessionClaimRenewal(t, ctx, lease, version)
+	var held *SessionClaimHeldError
+	if _, err := second.acquire(ctx, runId); !errors.As(err, &held) || held.Holder != writer.world.signer.sidecarId {
+		t.Fatal("another device was not refused", err)
+	}
+}
+
+// Local models run in every state of the balance, so a session no device ever claimed starts in a read-only store, and is
+// claimed once the store takes writes. The claim decides as ever: a second holder of the same session then ends.
+func TestSessionClaimStartsInAReadOnlyStore(t *testing.T) {
+	runId := NewId()
+	writer, claims, second := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lift := testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal("a new run did not start in a read-only store", err)
+	}
+	defer lease.release()
+	other, err := second.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.release()
+	testSessionClaimHolderAway(t, ctx, lease, 4)
+	if holder, err := claims.holder(ctx, runId); err != nil || holder != (Id{}) {
+		t.Fatalf("a claim the store refused names %s: %v", holder, err)
+	}
+	lift()
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimRenewAfter)
+	awaitSessionClaimRenewal(t, ctx, lease, 0)
+	if holder, err := second.holder(ctx, runId); err != nil || holder != writer.world.signer.sidecarId {
+		t.Fatalf("the claim names %s: %v", holder, err)
+	}
+	otherClock := second.clock.(*harnessTestClock)
+	awaitSessionExpiryTimer(t, ctx, otherClock, otherClock.Now().Add(second.settings.SessionClaimRenewAfter))
+	otherClock.Advance(second.settings.SessionClaimRenewAfter)
+	select {
+	case <-other.done:
+	case <-ctx.Done():
+		t.Fatal("a session claimed by another device went on here")
+	}
+	if !lease.verify(ctx) || other.verify(ctx) {
+		t.Fatal("the store's claim did not decide who holds the session")
+	}
+}
+
+// Only the read-only store and a session nobody claimed yet start a run without its claim. A session that was given up
+// needs one, since any device may take it up, and any other refusal admits nothing and ends a held lease at once.
+func TestSessionClaimRefusalsThatStillStop(t *testing.T) {
+	runId, nextRunId := NewId(), NewId()
+	writer, claims, second := testSessionClaimPair(t, runId)
+	writer.server.know(sessionClaimPath(nextRunId))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	given, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	given.release()
+	lift := testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	if lease, err := second.acquire(ctx, runId); lease != nil || !errors.Is(err, errSessionClaimStoreReadOnly) {
+		t.Fatalf("a session given up was taken without a claim: %v, %v", lease, err)
+	}
+	lift()
+
+	held, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.release()
+	defer testSessionClaimRefusals(writer, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)()
+	if lease, err := claims.acquire(ctx, nextRunId); lease != nil || !errors.Is(err, ErrSessionClaimUnavailable) || errors.Is(err, errSessionClaimStoreReadOnly) {
+		t.Fatalf("a refused claim admitted a run: %v, %v", lease, err)
+	}
+	clock := claims.clock.(*harnessTestClock)
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(claims.settings.SessionClaimRenewAfter))
+	clock.Advance(claims.settings.SessionClaimRenewAfter)
+	select {
+	case <-held.done:
+	case <-ctx.Done():
+		t.Fatal("a refused renewal left the lease")
 	}
 }
 
