@@ -159,7 +159,7 @@ func (self *evsRecordLosses) reseedCut(ctx context.Context, state GkmAuthView, r
 	if err != nil {
 		return nil, err
 	}
-	return &RecordStreamLoss{RefId: refId, IncidentId: bytes.Clone(statement.IncidentId), Version: statement.Version, Chain: bytes.Clone(statement.Chain[:])}, nil
+	return &RecordStreamLoss{RefId: refId, IncidentId: bytes.Clone(statement.Reseed.GetIncidentId()), Version: statement.Version, Chain: bytes.Clone(statement.Chain[:])}, nil
 }
 
 // Holds a reseed statement to its ref and to a repo admin's signature, as AcceptReseed does, but to no head: the ref may
