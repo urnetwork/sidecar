@@ -54,6 +54,8 @@ type testSocketPolicy struct {
 	// clock skew has it
 	inboundEnd  time.Time
 	inboundSkew time.Duration
+	// when set, when the admission of every inbound dialer ends
+	dialerEnd time.Time
 	// the names in the clear MayListen was asked of, in order, and how often MayPublish was asked
 	listenAsked  []string
 	publishAsked int
@@ -104,11 +106,17 @@ func (self *testSocketPolicy) AllowInbound(inbound *AclInbound, now time.Time) A
 	defer self.stateLock.Unlock()
 	self.inbounds = append(self.inbounds, inbound)
 	allowed := self.inbound[inbound.Source.Id]
-	if self.inboundEnd.IsZero() {
-		return self.decision(allowed)
+	if !self.dialerEnd.IsZero() && !now.Before(self.dialerEnd) {
+		return aclDeny(AclReasonExpired)
 	}
-	decision := self.decision(allowed && now.Before(self.inboundEnd.Add(self.inboundSkew)))
-	decision.Rule = &protocol.AclRule{Expires: self.inboundEnd.UnixMilli()}
+	decision := self.decision(allowed)
+	if !self.inboundEnd.IsZero() {
+		decision = self.decision(allowed && now.Before(self.inboundEnd.Add(self.inboundSkew)))
+		decision.Rule = &protocol.AclRule{Expires: self.inboundEnd.UnixMilli()}
+	}
+	if decision.Allowed && !self.dialerEnd.IsZero() {
+		decision.SubjectExpires = self.dialerEnd.UnixMilli()
+	}
 	return decision
 }
 
