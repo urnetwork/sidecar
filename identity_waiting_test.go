@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -108,10 +109,10 @@ func TestAMembersFirstDeviceWaitsForAnAdmin(t *testing.T) {
 	member := testConfigId("a new member")
 	net.admitMember(net.owner, member, bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	added := net.device("their first phone", member)
-	if admission := newDeviceAdmissionAt(net.log.State(), member, added.sidecarId); admission.By != SidecarAdmitterAdmin || admission.Code || admission.CodeNeeded {
+	if admission := newDeviceAdmissionAt(net.log.State(), member, added.sidecarId, time.UnixMilli(net.timeMs)); admission.By != SidecarAdmitterAdmin || admission.Code || admission.CodeNeeded {
 		t.Fatalf("a member's first device: %+v", admission)
 	}
-	if admission := newDeviceAdmissionAt(net.log.State(), testConfigId("nobody the log names"), added.sidecarId); admission.By != SidecarAdmitterUnknown {
+	if admission := newDeviceAdmissionAt(net.log.State(), testConfigId("nobody the log names"), added.sidecarId, time.UnixMilli(net.timeMs)); admission.By != SidecarAdmitterUnknown {
 		t.Fatalf("somebody the log doesn't name: %+v", admission)
 	}
 }

@@ -161,7 +161,7 @@ func (self *Sidecar) StartOverAdmission(ctx context.Context, signedInId Id, byJw
 	apiErr := &SidecarApiError{}
 	switch {
 	case err == nil:
-		return startOverAdmissionAt(state, memberId, document.NetworkRecords[index].SidecarId), nil
+		return startOverAdmissionAt(state, memberId, document.NetworkRecords[index].SidecarId, self.statementTime()), nil
 	case errors.Is(err, errStartOverLogNotWhole):
 	case !errors.As(err, &apiErr):
 		return nil, err

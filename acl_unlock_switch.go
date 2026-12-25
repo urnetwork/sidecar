@@ -96,6 +96,27 @@ func (self *AclLocalPolicy) UnlockSwitch() *AclUnlockSwitch {
 	return view
 }
 
+// UnlockSwitch of a parsed document, nil for a network without one, and how many of its requests rules say otherwise.
+func (self *AclPolicy) unlockStands() (AclUnlockState, int) {
+	if self == nil {
+		return AclUnlockOn, 0
+	}
+	state, rules := AclUnlockOff, 0
+	if self.unlockDefault() {
+		state = AclUnlockOn
+	}
+	for i := range self.Requests {
+		if evidence := self.Requests[i].Evidence; evidence != nil &&
+			(!self.EvidenceUnlockOff && slices.Contains(evidence, AclEvidenceUnlock)) != self.unlockDefault() {
+			rules += 1
+		}
+	}
+	if state == AclUnlockOff && rules != 0 {
+		state = AclUnlockSome
+	}
+	return state, rules
+}
+
 // source with the switch turned on or off, every byte beside it as written; source as it was where it already says so.
 func SetAclUnlock(source []byte, on bool) ([]byte, error) {
 	policy, err := ParseAclPolicy(source)

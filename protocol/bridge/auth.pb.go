@@ -1317,7 +1317,7 @@ type ProposalRow struct {
 	WindowEntry   uint64                 `protobuf:"varint,7,opt,name=window_entry,json=windowEntry,proto3" json:"window_entry,omitempty"`       // p: the entry of the newest recovery-key signature; 0 with none
 	WindowTimeMs  int64                  `protobuf:"varint,8,opt,name=window_time_ms,json=windowTimeMs,proto3" json:"window_time_ms,omitempty"`  // T_p: that entry's time_ms
 	Kind          uint32                 `protobuf:"varint,9,opt,name=kind,proto3" json:"kind,omitempty"`                                        // ProposalKind, fixed at the proposal's entry
-	ContestedAt   uint64                 `protobuf:"varint,10,opt,name=contested_at,json=contestedAt,proto3" json:"contested_at,omitempty"`      // the entry of a veto of an Owner's recovery by a device that the same code
+	Alone         bool                   `protobuf:"varint,10,opt,name=alone,proto3" json:"alone,omitempty"`                                     // an Owner's own recovery that goes in by their code alone: set by the entry
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1415,11 +1415,11 @@ func (x *ProposalRow) GetKind() uint32 {
 	return 0
 }
 
-func (x *ProposalRow) GetContestedAt() uint64 {
+func (x *ProposalRow) GetAlone() bool {
 	if x != nil {
-		return x.ContestedAt
+		return x.Alone
 	}
-	return 0
+	return false
 }
 
 type ProposalSigner struct {
@@ -3345,7 +3345,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\fTeamScopeRow\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12\x1b\n" +
 	"\tmember_id\x18\x02 \x01(\fR\bmemberId\x12\x19\n" +
-	"\btag_atom\x18\x03 \x01(\fR\atagAtom\"\xf3\x02\n" +
+	"\btag_atom\x18\x03 \x01(\fR\atagAtom\"\xe6\x02\n" +
 	"\vProposalRow\x12\x1f\n" +
 	"\vproposal_id\x18\x01 \x01(\fR\n" +
 	"proposalId\x12%\n" +
@@ -3358,9 +3358,9 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\asigners\x18\x06 \x03(\v2!.urnetwork.sidecar.ProposalSignerR\asigners\x12!\n" +
 	"\fwindow_entry\x18\a \x01(\x04R\vwindowEntry\x12$\n" +
 	"\x0ewindow_time_ms\x18\b \x01(\x03R\fwindowTimeMs\x12\x12\n" +
-	"\x04kind\x18\t \x01(\rR\x04kind\x12!\n" +
-	"\fcontested_at\x18\n" +
-	" \x01(\x04R\vcontestedAt\"8\n" +
+	"\x04kind\x18\t \x01(\rR\x04kind\x12\x14\n" +
+	"\x05alone\x18\n" +
+	" \x01(\bR\x05alone\"8\n" +
 	"\x0eProposalSigner\x12\x16\n" +
 	"\x06signer\x18\x01 \x01(\fR\x06signer\x12\x0e\n" +
 	"\x02at\x18\x02 \x01(\x04R\x02at\"\x92\x01\n" +

@@ -149,8 +149,8 @@ message ProposalRow {
   uint64 window_entry = 7;               // p: the entry of the newest recovery-key signature; 0 with none
   int64  window_time_ms = 8;             // T_p: that entry's time_ms
   uint32 kind = 9;                       // ProposalKind, fixed at the proposal's entry
-  uint64 contested_at = 10;              // the entry of a veto of an Owner's recovery by a device that the same code
-                                         //   let in: it goes in by its signatures from there, not alone; 0 for none
+  bool   alone = 10;                     // an Owner's own recovery that goes in by their code alone: set by the entry
+                                         //   that begins its window or never, and once taken away it stays away
 }
 
 message ProposalSigner {
