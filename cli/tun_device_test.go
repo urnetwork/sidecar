@@ -1360,7 +1360,8 @@ func TestTunIpAssignsAnotherDevicesAddress(t *testing.T) {
 	}
 	// a device that holds an address where it belongs keeps it, and the person hears so
 	assigner.err = sidecar.ErrBridgeFileRefused
-	if reply, err := call(&urTunIpAssignParams{Device: "laptop", Address: urTunIpAuto}); !errors.Is(err, sidecar.ErrBridgeFileRefused) || reply != nil {
+	reply, err := call(&urTunIpAssignParams{Device: "laptop", Address: urTunIpAuto})
+	if assigned, _ := reply.(*urTunIpAssignReply); !errors.Is(err, sidecar.ErrBridgeFileRefused) || assigned != nil {
 		t.Fatalf("the filer's refusal: %+v %v", reply, err)
 	}
 	// a network whose filer assigns none, which the daemon follows no config for, says so
