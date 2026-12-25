@@ -1,5 +1,7 @@
 package sidecar
 
+// A read whose answer is lost where the browser's fetch reports failures as text alone.
+
 import (
 	"context"
 	"errors"

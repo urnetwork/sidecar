@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The hints a device keeps from the holder it left until its repos have moved.
+
 import (
 	"context"
 	"net/http"

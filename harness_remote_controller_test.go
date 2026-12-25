@@ -222,8 +222,8 @@ func TestRemoteHarnessTellsTheRosterOfAnOpenedLink(t *testing.T) {
 
 // TEE-13. A person's list, by enrollment or by account, is read under one
 // configuration. One that arrives while the hosts are read makes the list be
-// read again, where the screen was told that it was refused. An account of
-// another member is still refused at once.
+// read again, and the screen hears of no refusal. An account of another member
+// is refused at once.
 func TestRemoteHarnessListIsReadAgainUnderALaterConfiguration(t *testing.T) {
 	core, net := testRemoteHarnessController(t)
 	if core.settings == nil {

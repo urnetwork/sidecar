@@ -2,6 +2,9 @@
 
 package sidecar
 
+// The changes that a device the store left still holds queued, on their way onto its own island, and how they are
+// counted.
+
 import (
 	"context"
 	"errors"
