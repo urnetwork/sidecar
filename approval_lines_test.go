@@ -875,8 +875,9 @@ func TestApprovalMeanings(t *testing.T) {
 	said[ApprovalAdmissionMeaning().Id] = true
 	// a recovery's are TestApprovalRecoveryMeanings'
 	for _, stopBy := range []string{SidecarStopByOwner, SidecarStopByAdmin} {
-		for _, alone := range []bool{true, false} {
-			for _, note := range ApprovalRecoveryMeanings(SidecarApprovalRecoveryWindow, stopBy, alone, 1, alone) {
+		for i := range 4 {
+			recovery := &ApprovalRecovery{Kind: SidecarApprovalRecoveryWindow, StopBy: stopBy, Alone: i&1 != 0, Mine: i&1 != 0, DenyAsksSignature: i&2 != 0, ActivatesAfterMs: 1}
+			for _, note := range recovery.Meanings() {
 				said[note.Id] = true
 			}
 		}

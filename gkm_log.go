@@ -55,23 +55,13 @@ func gkmLogRecordName(repoId Id) string {
 
 // The log the repo's records are of, nil where none is named yet.
 func (self *GkmGroupClient) recordsLog(repoId Id) ([]byte, error) {
-	encoded, err := self.getRecord(gkmLogRecordName(repoId))
-	if errors.Is(err, ErrGkmKeyMissing) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(encoded) != 1+sha256.Size || encoded[0] != gkmRecordVersion {
-		return nil, fmt.Errorf("%w: the log of a repo's records", ErrGkmMalformed)
-	}
-	return encoded[1:], nil
+	return self.records.log(repoId)
 }
 
 // Names the log the repo's records are of.
 func (self *GkmGroupClient) putRecordsLog(repoId Id, log []byte) error {
 	defer lockGkmRepoRecords(repoId)()
-	if err := self.records.checkForgotten(repoId); err != nil {
+	if err := self.records.checkForgottenIn(repoId, log); err != nil {
 		return err
 	}
 	return self.args.Secrets.Put(gkmLogRecordName(repoId), append([]byte{gkmRecordVersion}, log...))
@@ -229,10 +219,16 @@ func (self *GkmGroupClient) checkCarrier(repoId Id, form *gkmVerifiedForm) (GkmA
 	if err := form.signedBy(publicKey); err != nil {
 		return nil, err
 	}
-	if own && gkmRowStanding(source.SidecarRow(form.signerId)) {
-		return source, nil
+	return source, self.carrierAllowed(source, repoId, form.signerId)
+}
+
+// Whether the sidecar may take the repo's keys out of the log that source is a state of: as one that may form the repo's
+// group there, or as this device, which stands there. ErrGkmNotWriter or ErrGkmNoRepo for any other.
+func (self *GkmGroupClient) carrierAllowed(source GkmAuthView, repoId Id, carrierId Id) error {
+	if carrierId == self.args.SidecarId && gkmRowStanding(source.SidecarRow(carrierId)) {
+		return nil
 	}
-	return source, GkmFormSignerAllowed(source, repoId, form.signerId)
+	return GkmFormSignerAllowed(source, repoId, carrierId)
 }
 
 // ErrGkmNotWriter unless publicKey verifies the form.

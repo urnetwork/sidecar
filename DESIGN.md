@@ -14449,6 +14449,11 @@ evict     past the cap the least recently used content that is clean, its versio
           mirrors for durability (11.13's Durability), the search index's latest buckets and each repo the person
           keeps offline, per repo on any caching device (DESIGN-UI.md's Keep offline); a queued write's content is
           never evicted, so a queue may pass the cap, as the storage screen shows
+erased    what an ERASE names leaves the cache when its device next connects, and where it stays connected as soon as
+          the device learns of it, within the hour at the latest: the slot copy, the versions read with it, and what
+          of them no other cached version uses, a pin of any kind keeping none of it but a queued write's content,
+          which no holder has yet (11.12's after row); the rest of the repo's cache reads offline again once that is
+          done, and not while the device knows of an ERASE it has not applied
 queue     a push made while the holder is unreachable is accepted locally and kept in the journal, a shared ref's
           update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered in the
           order made once the holder answers, a revocation its device signed going ahead of every other write
@@ -14608,19 +14613,19 @@ deposits  a depositor draws a random object key per deposit, seals the body unde
           consumed entries and their slots, each created by its deposit's statement alone (11.8's 5h and step 6),
           so the delete needs no check of its own (owner decision 399); segments of consumed deposits go after 7 d
 after     readers mask in search, from its CUT or first ERASE, each document an erasure lists (11.14); readers and
-          mirrors, on an ERASE's hint, delete their cached object keys, slot copies and every decrypted copy of
-          the erased entries (decrypted local copies of mail and IMAP caches, record and index caches; §15.7,
-          §16.8, §5.9's index cache, D-CORE-16), and refuse
-          those keys; a re-seed uploads slot copies after the history replay, minus every key an ERASE in the
-          replayed history names (§19.10); stored, served and mirrored records keep no slot body, so the slot
-          object was the one stored copy of each erased key (11.6's payload row; owner decision 400)
-residual  a mirror offline at the erasure keeps its copy until it syncs; if the site is lost and no surviving device
-          holds the ERASE, a stale mirror can re-seed the key; any device holding the ERASE re-applies it; keys a
-          former reader cached are beyond recall (§2.18); a ref's erasure set shows its current readers an erased
-          document's doc_key until a later CUT drops it, and a short dictionary block a CLOSURE left (11.14's shrink
-          row) shows them roughly which key ranges only the erased document held, until the next merge; an erasure
-          no device that may finish it runs stays pending, masked and fenced, its remaining keys live (reconcile,
-          below)
+          mirrors, as they learn of an ERASE, one they missed when they next connect, delete their cached object keys,
+          slot copies (a cache's, 11.11's erased row) and every decrypted copy of the erased entries (decrypted local
+          copies of mail and IMAP caches, record and index caches; §15.7, §16.8, §5.9's index cache, D-CORE-16), and
+          refuse those keys; a re-seed uploads slot copies after the history replay, minus every key an ERASE in the
+          replayed history names (§19.10); stored, served and mirrored records keep no slot body, so the slot object was
+          the one stored copy of each erased key (11.6's payload row; owner decision 400)
+residual  a mirror or cache offline at the erasure keeps its copy until it connects again; if the site is lost and no
+          surviving device holds the ERASE, a stale mirror can re-seed the key; any device holding the ERASE re-applies
+          it; keys a former reader cached are beyond recall (§2.18); a ref's erasure set shows its current readers an
+          erased document's doc_key until a later CUT drops it, and a short dictionary block a CLOSURE left (11.14's
+          shrink row) shows them roughly which key ranges only the erased document held, until the next merge; an
+          erasure no device that may finish it runs stays pending, masked and fenced, its remaining keys live
+          (reconcile, below)
 reconcile an erasure resumes from evs's state, not one device's memory: its CUTs' sets list it until it is complete,
           which it is while its newest ERASE says so: where no ERASE with a key is left to say it, an index rewrite
           finding no file that holds a listed version, a resume finding an orphaned CLOSURE, or mail's erasure

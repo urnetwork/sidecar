@@ -312,6 +312,86 @@ func TestEnclaveRoomStopsThoughItsStartWasCutOff(t *testing.T) {
 	}
 }
 
+// A room that runs though its start was cut off is one like any other once a pass has seen the broker's word: not while
+// the starting device may still save it, whether that counts from its admission or from when the room ran, not for a room
+// that doesn't run, and only once.
+func TestEnclaveCutOffStartIsFinished(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	ctx := t.Context()
+	settings := world.keeper.Store.settings
+	step := func() int {
+		t.Helper()
+		read, err := world.keeper.Store.Read(ctx, world.enclaveId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return read.File.Incarnations[0].Step
+	}
+	read, err := world.keeper.Store.Read(ctx, world.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.File.Incarnations[0].Step = EnclaveStepAdmitted
+	if _, err := world.keeper.Store.Write(ctx, read, read.File); err != nil {
+		t.Fatal(err)
+	}
+	housekeep := func(want int) {
+		t.Helper()
+		if _, err := world.keeper.Housekeep(ctx, world.enclaveId); err != nil {
+			t.Fatal(err)
+		}
+		if step() != want {
+			t.Fatalf("the saved step is %d, want %d", step(), want)
+		}
+	}
+	later := func(by time.Duration) {
+		world.clock.Advance(by)
+		world.facts.LastSeen = world.clock.Now()
+	}
+	// too soon after the admission
+	housekeep(EnclaveStepAdmitted)
+	later(settings.UnreachableAfter)
+	// it doesn't run
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_JOINING
+	housekeep(EnclaveStepAdmitted)
+	// too soon after it began to run
+	world.facts.View.State, world.facts.View.StateMs = protocol.EnclaveState_ENCLAVE_STATE_RUNNING, world.clock.Now().UnixMilli()
+	later(settings.UnreachableAfter - time.Millisecond)
+	housekeep(EnclaveStepAdmitted)
+	later(time.Millisecond)
+	housekeep(EnclaveStepRunning)
+	if finished, err := world.keeper.finishStart(ctx, world.enclaveId); err != nil || finished {
+		t.Fatalf("finished twice: %v, %v", finished, err)
+	}
+	if len(world.effects) != 0 {
+		t.Fatalf("saving it did %v", world.effects)
+	}
+}
+
+// Only a pass of the hosted generation saves it for a daemon: one that lost its host writes nothing.
+func TestEnclaveCutOffStartWaitsForItsHost(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	read, err := world.keeper.Store.Read(t.Context(), world.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.File.Incarnations[0].Step = EnclaveStepAdmitted
+	if _, err := world.keeper.Store.Write(t.Context(), read, read.File); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(world.keeper.Store.settings.UnreachableAfter)
+	world.facts.LastSeen = world.clock.Now()
+	gone := context.WithValue(t.Context(), enclaveHousekeepKey{}, &enclaveHousekeepProof{
+		live: func() bool { return false }, claim: func(EnclaveLifecycleTarget, bool) bool { return true },
+	})
+	if finished, err := world.keeper.finishStart(gone, world.enclaveId); finished || !errors.Is(err, ErrSidecarGateDenied) {
+		t.Fatalf("a pass without its host saved it: %v, %v", finished, err)
+	}
+	if read, err = world.keeper.Store.Read(t.Context(), world.enclaveId); err != nil || read.File.Incarnations[0].Step != EnclaveStepAdmitted {
+		t.Fatalf("the saved step moved: %v", err)
+	}
+}
+
 // The agents' stop path cannot take down a network indexer.
 func TestEnclaveLifecycleNoRunMayStopTheIndexer(t *testing.T) {
 	world := newTestKeeperWorld(t, true, EnclaveProviderCathedral)
