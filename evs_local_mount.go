@@ -456,6 +456,12 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if err := os.MkdirAll(mount.HooksDir, 0o700); err != nil {
 		return nil, err
 	}
+	if _, ok := self.Get(repoId); !ok {
+		// a stop during an earlier Add of it left no mount to start, and maybe git's lock of the settings
+		if err := mount.removeStaleLocks(); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := os.Stat(filepath.Join(mount.BareDir, "HEAD")); os.IsNotExist(err) {
 		// no template: git's sample hooks would lie in <state>, readable by everybody
 		_, err := self.git.Run(ctx, "", "init", "--bare", "--quiet", "--object-format=sha1", "--template=",

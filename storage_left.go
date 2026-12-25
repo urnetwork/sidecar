@@ -213,6 +213,9 @@ type storageLeftIndexLine struct {
 	RepoId Id              `json:"repo_id"`
 	Repo   string          `json:"repo,omitempty"`
 	Name   string          `json:"name,omitempty"`
+	// the ref of the bundle that has a push's commits where the branch Name has not, as after a later push took them off
+	// it: git clones no such ref, and `git fetch <bundle> <ref>` brings it. "" where the branch has them
+	Ref string `json:"ref,omitempty"`
 	// the file of the branch Name that the line is of, "" for the branch itself
 	Path   string `json:"path,omitempty"`
 	MadeMs int64  `json:"made_ms"`

@@ -315,11 +315,14 @@ func (self *EvsGitSyncEngine) settle(ctx context.Context, refId Id) error {
 	return self.queueConflict(ctx, settled)
 }
 
-// Deletes every *.lock under the bare repository's refs/ and its packed-refs.lock (DESIGN-DETAILS 8.2.11): what a git
-// killed mid-update leaves, which would refuse every later update of that ref.
+// Deletes every *.lock under the bare repository's refs/ and its packed-refs.lock, HEAD.lock and config.lock
+// (DESIGN-DETAILS 8.2.11): what a git killed mid-update leaves, which would refuse every later update of that ref, or of
+// the settings. Only while no git child of the mount is alive.
 func (self *EvsLocalRepo) removeStaleLocks() error {
-	if err := os.Remove(filepath.Join(self.BareDir, "packed-refs.lock")); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, name := range []string{"packed-refs.lock", "HEAD.lock", "config.lock"} {
+		if err := os.Remove(filepath.Join(self.BareDir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return filepath.WalkDir(filepath.Join(self.BareDir, "refs"), func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
