@@ -83,16 +83,6 @@ func testPeakHeap() (stop func() uint64) {
 	}
 }
 
-// A message of about size octets of body, prose lines under a plain header block.
-func testSizedMail(size int) *testHonestMail {
-	return &testHonestMail{
-		name: fmt.Sprintf("%d KB", size/1000),
-		message: func(bool) string {
-			return "From: Alice <alice@" + testHonestDomain + ">\nTo: <bob@shopping.example>\nSubject: sized\nMessage-ID: <" + testAssembleRelationId + ">\nDate: Sun, 08 Nov 2026 12:00:00 +0000\n\n" + testProse(size/48)
-		},
-	}
-}
-
 // One measured send.
 type testMeasuredSend struct {
 	leg, mode, size       string

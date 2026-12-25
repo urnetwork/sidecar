@@ -76,8 +76,8 @@ func testCloneWitness(witness *partWitness) *partWitness {
 	return &clone
 }
 
-// A statement and witness a test may change without the capture's changing.
-func testClonePart(statement *partStatement, witness *partWitness) (*partStatement, *partWitness) {
+// A part's statement and witness, which a test may change without the capture's changing.
+func testCloneProven(statement *partStatement, witness *partWitness) (*partStatement, *partWitness) {
 	return testCloneStatement(statement), testCloneWitness(witness)
 }
 

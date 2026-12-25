@@ -55,7 +55,7 @@ type testMutation struct {
 	mutate func(t *testing.T, c *testLegCase, capture *smtpproof.ExportedCapture)
 }
 
-// A part by its index and the kind the gate gives it, as its catalog shape names it.
+// A part by its index and the kind the gate gives it, as the table names it.
 type testRefusedPart struct {
 	index uint32
 	kind  string
@@ -494,7 +494,7 @@ func testMutations() []*testMutation {
 // Runs every break of one check on every leg and mode it applies to.
 func testRunMutations(t *testing.T, check string) {
 	t.Helper()
-	// the checks' tests share only the compiled shapes, which compile once under their lock
+	// the checks' tests share nothing
 	t.Parallel()
 	ran := 0
 	for _, m := range testMutations() {
@@ -535,17 +535,10 @@ func testRunMutation(t *testing.T, m *testMutation, c *testLegCase) {
 	if ours := testCheckerVerdict(capture); !slices.Equal(ours, want) {
 		t.Errorf("%s: the checker names %v", name, ours)
 	}
-	if !smtpproof.ExportCircuitsRun() {
-		return
-	}
-	verdict := smtpproof.ExportCircuitVerdict
-	if m.check == "Z1" {
-		verdict = smtpproof.ExportKeyedCircuitVerdict
-	}
-	part, err := verdict(t, capture)
+	part, err := smtpproof.ExportCircuitVerdict(t, capture)
 	switch {
 	case strings.HasPrefix(m.check, "E") && (part != 0 || err == nil):
-		t.Errorf("%s: with the solver as its verifier the gate refuses part %d (%v), want its own refusal", name, part, err)
+		t.Errorf("%s: with the circuits as its verifier the gate refuses part %d (%v), want its own refusal", name, part, err)
 	case strings.HasPrefix(m.check, "Z") && (part != refused.index || err != nil):
 		t.Errorf("%s: the circuits refuse part %d (%v), want %s", name, part, err, refused)
 	}
@@ -575,10 +568,7 @@ func TestMutatedWitnessHonestTwins(t *testing.T) {
 			if verdict := testCheckerVerdict(honest); len(verdict) != 0 {
 				t.Errorf("%s: the checker refuses an honest send: %v", name, verdict)
 			}
-			if !smtpproof.ExportCircuitsRun() {
-				continue
-			}
-			if part, err := smtpproof.ExportKeyedCircuitVerdict(t, honest); part != 0 || err != nil {
+			if part, err := smtpproof.ExportCircuitVerdict(t, honest); part != 0 || err != nil {
 				t.Errorf("%s: the circuits refuse an honest send at part %d: %v", name, part, err)
 			}
 		}
@@ -602,11 +592,7 @@ func testRefusedAt(m *testMutation, c *testLegCase) string {
 	if m.part == nil {
 		return "gate"
 	}
-	refused := m.part(c)
-	if m.check == "Z1" && refused.index == 1 {
-		return refused.String() + ", on its production shape"
-	}
-	return refused.String()
+	return m.part(c).String()
 }
 
 // The evidence table: one row a break and leg, then DESIGN-DETAILS 3.6's cells and the breaks that fill
@@ -618,12 +604,11 @@ func testMutationTable() string {
 	table.WriteString("Each row is a break of one honest connection that the named check alone refuses. ")
 	table.WriteString("Parts are bound to one key part (DESIGN-DETAILS 3.2): part 1 (key) derives the session's keys from the handshake and commits to them, and every later part opens that commitment, part 2 (env) with MAIL and the RCPTs, part 3 (msg) with the header block's first record, a hdr part with a later header record and in DATA mode a body part with a body record. ")
 	table.WriteString("The gate, whose verifier is `relationCheckPart` over the edge's own statement, and `smtpproof/checker`, which reads SPEC.md and DESIGN-DETAILS 3.2 apart from this module, each name exactly that check; ")
-	table.WriteString("then the circuit refuses the part named, through gnark's solver over the edge's own statement, or `edgeSession` refuses on its own (\"gate\"), with the solver as its verifier as well. ")
-	table.WriteString("The solver takes each part on a test shape sized to it, which holds every check of its kind and the opening of the key commitment but not the key part's derivation; Z1's rows take part 1 on its production shape, which holds that too. ")
-	table.WriteString("Every record keeps its length, so a break's part fits the shape its honest twin's does, and the part named has the kind named in the honest connection. ")
+	table.WriteString("then the circuit refuses the part named, run over the edge's own statement, or `edgeSession` refuses on its own (\"gate\"), with the circuits as its verifier as well. ")
+	table.WriteString("Every record keeps its length, so a break's part is the size of its honest twin's, and the part named has the kind named in the honest connection. ")
 	table.WriteString("The header-record rows of DESIGN-DETAILS 3.6's cells start from a send whose header block takes two records, the first ending inside a field's name; the forged-scan rows also hold that the record scans from the forged state on its own, so that the carry alone refuses. ")
 	table.WriteString("The row of an env part's own reply_count starts from a send whose envelope goes one command a group (DESIGN-DETAILS 3.2.4), each env part after part 2 covering the reply to the command before, where the gate's order bounds a part's reply_count and only the relation fixes it. ")
-	table.WriteString("The test named runs the row on every run of the package; its circuit half runs in the leg without `sidecar_testhooks`.\n\n")
+	table.WriteString("The test named runs the row on every run of the package.\n\n")
 	table.WriteString("| Check | TLS | Mode | Refused at | Mutation | Test |\n")
 	table.WriteString("|---|---|---|---|---|---|\n")
 	for _, check := range testMutationChecks {

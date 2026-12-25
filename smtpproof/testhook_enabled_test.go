@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"math/big"
 	"slices"
 	"sync"
 	"testing"
@@ -17,7 +16,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// See testNeedCircuits.
+// Whether FS-31's rows also run each part's circuit beside the relation (fs31Backend): the plain leg does.
 const testCircuitsRun = false
 
 // Records what the hooks report. Hooks run on the client's goroutine and the server's, so this locks.
@@ -177,19 +176,18 @@ func TestAServerRecordDuringVerificationHoldsTheMessage(t *testing.T) {
 // draw reports its own.
 func TestHooksSeeEveryCommitBlind(t *testing.T) {
 	log := testInstallHookLog(t)
-	first, err := newCommitBlind("smtp_key_blind")
+	first, err := newHashBlind("smtp_key_blind")
 	if err != nil {
 		t.Fatal(err)
 	}
-	hooked := new(big.Int).SetBytes(log.kindSecrets["smtp_key_blind"])
-	if hooked.Cmp(first) != 0 {
-		t.Errorf("hooked %x, drew %x", hooked, first)
+	if !bytes.Equal(log.kindSecrets["smtp_key_blind"], first) {
+		t.Errorf("hooked %x, drew %x", log.kindSecrets["smtp_key_blind"], first)
 	}
-	second, err := newCommitBlind("smtp_carry_blind")
+	second, err := newHashBlind("smtp_carry_blind")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if new(big.Int).SetBytes(log.kindSecrets["smtp_carry_blind"]).Cmp(second) != 0 || second.Cmp(first) == 0 {
+	if !bytes.Equal(log.kindSecrets["smtp_carry_blind"], second) || bytes.Equal(first, second) {
 		t.Error("a second draw was not hooked as its own")
 	}
 }

@@ -406,12 +406,13 @@ func testGateVerdictOn(t *testing.T, fixture *testGateFixture, index uint32, ver
 	return err
 }
 
-// A send whose header block takes two records under every family: the single fields and the fixed
-// signature first, then fields that bring it past what a msg shape's head holds.
+// A send whose header block takes two records, as a sidecar may cut it: the single fields and the fixed signature
+// first, then fields that bring it past the first record.
 func testTwoRecordHeaderGateCapture(t *testing.T, leg *testTlsLeg, data bool) *testGateFixture {
 	t.Helper()
 	settings := DefaultProverSettings()
 	settings.ForceData = data
+	settings.testHeaderRecordByteCount = testSplitHeaderByteCount
 	job := testJob("", "bob")
 	job.Message = []byte(testOrderedHeaderBlock(24) + "one line\r\n")
 	job.Preamble.MessageByteCount = uint64(len(job.Message))
@@ -468,13 +469,14 @@ func TestGateStep3PassesAnExactResendAndRefusesAnyOther(t *testing.T) {
 func TestGateStep4HoldsTheKeyPartToEhloAndCToItAlone(t *testing.T) {
 	fixture := testBdatGateCapture(t, testTlsLegs()[0])
 	for name, mutate := range map[string]func(part *sidecar.SmtpProofPart){
-		"a mode":                 func(part *sidecar.SmtpProofPart) { part.Mode = partModeBdat },
-		"a reply count":          func(part *sidecar.SmtpProofPart) { part.ReplyCount = 1 },
-		"a header record count":  func(part *sidecar.SmtpProofPart) { part.HeaderRecordCount = 1 },
-		"a carry":                func(part *sidecar.SmtpProofPart) { part.Carry = bytes.Clone(part.KeyCommitment) },
-		"last":                   func(part *sidecar.SmtpProofPart) { part.Last = true },
-		"a short commitment":     func(part *sidecar.SmtpProofPart) { part.KeyCommitment = part.KeyCommitment[1:] },
-		"a commitment off curve": func(part *sidecar.SmtpProofPart) { part.KeyCommitment[63] ^= 1 },
+		"a mode":                func(part *sidecar.SmtpProofPart) { part.Mode = partModeBdat },
+		"a reply count":         func(part *sidecar.SmtpProofPart) { part.ReplyCount = 1 },
+		"a header record count": func(part *sidecar.SmtpProofPart) { part.HeaderRecordCount = 1 },
+		"a carry":               func(part *sidecar.SmtpProofPart) { part.Carry = bytes.Clone(part.KeyCommitment) },
+		"last":                  func(part *sidecar.SmtpProofPart) { part.Last = true },
+		"a short commitment":    func(part *sidecar.SmtpProofPart) { part.KeyCommitment = part.KeyCommitment[1:] },
+		"a long commitment":     func(part *sidecar.SmtpProofPart) { part.KeyCommitment = append(part.KeyCommitment, 0) },
+		"no commitment":         func(part *sidecar.SmtpProofPart) { part.KeyCommitment = nil },
 	} {
 		testExpectCheck(t, "the key part with "+name, testGateVerdictOn(t, fixture, 1, &testFixedVerifier{}, mutate), checkE3)
 	}
@@ -574,17 +576,18 @@ func TestGateStep10HoldsLengths(t *testing.T) {
 func TestGateStep11HoldsTheCarry(t *testing.T) {
 	fixture := testBdatGateCapture(t, testTlsLegs()[0])
 	testExpectCheck(t, "no carry on the msg part", testGateVerdictOn(t, fixture, 3, &testFixedVerifier{}, func(part *sidecar.SmtpProofPart) { part.Carry = nil }), checkE3)
-	testExpectCheck(t, "a carry off the curve", testGateVerdictOn(t, fixture, 3, &testFixedVerifier{}, func(part *sidecar.SmtpProofPart) { part.Carry[63] ^= 1 }), checkE3)
+	testExpectCheck(t, "a carry an octet short", testGateVerdictOn(t, fixture, 3, &testFixedVerifier{}, func(part *sidecar.SmtpProofPart) { part.Carry = part.Carry[1:] }), checkE3)
+	testExpectCheck(t, "a carry an octet long", testGateVerdictOn(t, fixture, 3, &testFixedVerifier{}, func(part *sidecar.SmtpProofPart) { part.Carry = append(part.Carry, 0) }), checkE3)
 	testExpectCheck(t, "a carry on an env part", testGateVerdictOn(t, fixture, 2, &testFixedVerifier{}, func(part *sidecar.SmtpProofPart) { part.Carry = bytes.Clone(fixture.parts[2].Carry) }), checkE3)
 }
 
-func TestGateStep12RefusesAPartNoShapeHolds(t *testing.T) {
+func TestGateStep12RefusesWhatIsFalseInPublic(t *testing.T) {
 	fixture := testBdatGateCapture(t, testTlsLegs()[0])
-	// a header record longer than the msg shape's head, named as the block's one record
+	// BDAT's one header record, longer than the whole message the preamble declared: no proof is asked for
 	err := testGateVerdictOn(t, fixture, 3, &testFixedVerifier{}, func(part *sidecar.SmtpProofPart) {
 		part.Records[1] = tlsFrameRecord(tlsRecordApplicationData, tlsVersion12, make([]byte, 2000+tlsInnerTypeBytes+tlsAeadTagBytes))
 	})
-	testExpectCheck(t, "a part no shape holds", err, checkE3)
+	testExpectCheck(t, "a header record past the declared count", err, checkE3)
 }
 
 func TestGateStep13CutsOnAFailedProof(t *testing.T) {

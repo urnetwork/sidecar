@@ -1,11 +1,12 @@
-// What a sender without the rules' truth can do under real Groth16 proofs: the rules SPEC.md states in section
-// 1 and the cases of its section 8, each broken in a whole captured connection as the sender or its MX could
-// break it, sealed again under the connection's own keys. The prover must fail to prove the forged part, and
-// no proof made for something else may pass for it (real_proof_export_test.go). Elsewhere these breaks meet
-// the relation and gnark's solver; here they meet what the edge runs.
+// What a sender without the rules' truth can do under real proofs: the rules SPEC.md states in section 1 and the
+// cases of its section 8, each broken in a whole captured connection as the sender or its MX could break it,
+// sealed again under the connection's own keys. The prover must fail to prove the forged part, a proof by a prover
+// that doesn't look must be refused, and no proof made for something else may pass for it
+// (real_proof_export_test.go). Elsewhere these breaks meet the relation and the circuits; here they meet what the
+// edge runs.
 //
-// An ordinary run proves on small shapes. SMTPPROOF_REAL_PROOFS=<directory> proves on the production shapes,
-// SMTPPROOF_REAL_PROOFS_LEGS naming the legs and modes to run, as "tls13 chacha bdat,tls12 aes data".
+// An ordinary run takes each message once, the legs and modes in turn. SMTPPROOF_REAL_PROOFS_LEGS names those that
+// take every message, as "tls13 chacha bdat,tls12 aes data", and SMTPPROOF_REAL_PROOFS_PART="2/3" a share of them.
 
 package smtpproof_test
 
@@ -25,8 +26,6 @@ import (
 const (
 	// The part's proof: the prover can make none, and none made for something else passes.
 	forgedRefusedByProof = "proof"
-	// No circuit holds a record of that length in that place, so the part is refused before its proof.
-	forgedRefusedByShape = "shape"
 	// The gate, from public values and its own state.
 	forgedRefusedByGate = "gate"
 )
@@ -41,7 +40,7 @@ type testForgedMessage struct {
 	// Whether it starts from a header block in two records, the first cut 5 octets into a field's name.
 	splitName bool
 	refusedBy string
-	// The part refused, where a proof or a shape refuses it.
+	// The part refused, where a proof refuses it.
 	part  func(c *testLegCase) uint32
 	forge func(t *testing.T, c *testLegCase, capture *smtpproof.ExportedCapture)
 }
@@ -350,11 +349,11 @@ func testForgeSplitMessageId(t *testing.T, c *testLegCase, capture *smtpproof.Ex
 	smtpproof.ExportRecarry(t, capture)
 }
 
-// The legs and modes to run: all of them, or those SMTPPROOF_REAL_PROOFS_LEGS names.
+// The legs and modes to run: all of them, or those SMTPPROOF_REAL_PROOFS_LEGS names, separated by commas.
 func testProofLegCases(t *testing.T) []*testLegCase {
 	t.Helper()
 	named := os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS")
-	if named == "" {
+	if named == "" || named == "all" {
 		return testLegCases()
 	}
 	cases := []*testLegCase{}
@@ -369,19 +368,24 @@ func testProofLegCases(t *testing.T) []*testLegCase {
 	return cases
 }
 
-// Whether this run takes a table's row i: every one, or with SMTPPROOF_REAL_PROOFS_PART="2/3" each third from the
-// second on, so that a leg's rows go in runs beside each other.
-func testProofRowRuns(t *testing.T, i int) bool {
+// Whether this run takes a table's row i, which applies says which legs it is for, on leg c. An ordinary run of the
+// new proof takes each row once, its legs in turn over the rows; SMTPPROOF_REAL_PROOFS_LEGS=all, or the legs it names,
+// takes every row on each, in parts beside each other where SMTPPROOF_REAL_PROOFS_PART says so.
+func testProofRowRuns(t *testing.T, i int, c *testLegCase, applies func(c *testLegCase) bool) bool {
 	t.Helper()
-	named := os.Getenv("SMTPPROOF_REAL_PROOFS_PART")
-	if named == "" {
+	if applies != nil && !applies(c) || !smtpproof.ExportProofPartTakes(t, i) {
+		return false
+	}
+	if os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS") != "" {
 		return true
 	}
-	part, parts := 0, 0
-	if _, err := fmt.Sscanf(named, "%d/%d", &part, &parts); err != nil || part < 1 || parts < part {
-		t.Fatalf("SMTPPROOF_REAL_PROOFS_PART %q", named)
+	legs := []string{}
+	for _, each := range testLegCases() {
+		if applies == nil || applies(each) {
+			legs = append(legs, each.name)
+		}
 	}
-	return i%parts == part-1
+	return legs[i%len(legs)] == c.name
 }
 
 // The honest connections a leg's forgeries start from, each with real proofs, proven once.
@@ -394,20 +398,20 @@ type testHonestStarts struct {
 func (self *testHonestStarts) start(t *testing.T, kind string) (*smtpproof.ExportedCapture, *smtpproof.ExportedHonestProofs) {
 	t.Helper()
 	if self.starts[kind] == nil {
-		self.starts[kind] = smtpproof.ExportRealProofCapture(t, kind, self.c.leg, self.c.data)
+		self.starts[kind] = smtpproof.ExportKindCapture(t, kind, self.c.leg, self.c.data)
 		self.proven[kind] = smtpproof.ExportProveHonest(t, self.c.name+" "+kind, self.starts[kind])
+		self.proven[kind].Other = smtpproof.ExportProveHonest(t, self.c.name+" "+kind+", another connection", smtpproof.ExportKindCapture(t, kind, self.c.leg, self.c.data))
 	}
 	return smtpproof.ExportCloneCapture(self.starts[kind]), self.proven[kind]
 }
 
 func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
-	smtpproof.ExportNeedRealProofs(t)
 	t.Parallel()
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
-		refused, tried := map[string]int{}, 0
+		refused, tried, lies := map[string]int{}, 0, 0
 		for i, forged := range testForgedMessages() {
-			if forged.applies != nil && !forged.applies(c) || !testProofRowRuns(t, i) {
+			if !testProofRowRuns(t, i, c, forged.applies) {
 				continue
 			}
 			kind := ""
@@ -423,8 +427,6 @@ func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
 			case forgery.Accepted:
 				t.Errorf("%s: ACCEPTED", name)
 				continue
-			case forgery.Unprovable:
-				by = forgedRefusedByShape
 			case forgery.Part != 0:
 				by = forgedRefusedByProof
 			}
@@ -440,28 +442,22 @@ func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
 			}
 			refused[by] += 1
 			tried += forgery.Proofs
-			t.Logf("%s: refused by the %s at part %d; %d other proofs tried", name, by, forgery.Part, forgery.Proofs)
+			lies += forgery.Lies
+			t.Logf("%s: refused by the %s at part %d; %d other proofs and %d of its own tried", name, by, forgery.Part, forgery.Proofs, forgery.Lies)
 		}
-		t.Logf("%s: %d forged messages refused by their proofs, %d for want of a circuit that holds them, %d by the gate; %d proofs made for something else tried", c.name, refused[forgedRefusedByProof], refused[forgedRefusedByShape], refused[forgedRefusedByGate], tried)
+		t.Logf("%s: %d forged messages refused by their proofs, %d by the gate; %d proofs made for something else tried, and %d made of the forged values by a prover that doesn't look", c.name, refused[forgedRefusedByProof], refused[forgedRefusedByGate], tried, lies)
 	}
 }
 
-// The mutation table's rows (mutate_test.go) under real proofs: what the relation, the checker and the solver
-// refuse there, the prover cannot prove here. Z1's row of the key part needs the derivation, which every key part
-// of the new proof holds, and of Groth16's only the production shape.
+// The mutation table's rows (mutate_test.go) under real proofs: what the relation, the checker and the circuits
+// refuse there, the prover cannot prove here.
 func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
-	smtpproof.ExportNeedRealProofs(t)
 	t.Parallel()
-	derived := smtpproof.ExportRealProofsDeriveKeys(t)
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
-		public, private, gate, left := 0, 0, 0, 0
+		public, private, gate, lies := 0, 0, 0, 0
 		for i, m := range testMutations() {
-			if m.applies != nil && !m.applies(c) || !testProofRowRuns(t, i) {
-				continue
-			}
-			if m.check == "Z1" && m.part(c).index == 1 && !derived {
-				left += 1
+			if !testProofRowRuns(t, i, c, m.applies) {
 				continue
 			}
 			kind := ""
@@ -474,6 +470,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 			m.mutate(t, c, capture)
 			name := fmt.Sprintf("%s, %s: %s", m.check, c.name, m.name)
 			forgery := honest.Forge(t, name, capture)
+			lies += forgery.Lies
 			switch {
 			case forgery.Accepted:
 				t.Errorf("%s: ACCEPTED", name)
@@ -482,7 +479,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 					t.Errorf("%s: part %d's proof was refused, want the gate's own refusal", name, forgery.Part)
 				}
 				gate += 1
-			case forgery.Part != m.part(c).index || forgery.Unprovable:
+			case forgery.Part != m.part(c).index:
 				t.Errorf("%s: refused at part %d (%v), want %s", name, forgery.Part, forgery.Gate, m.part(c))
 			case forgery.PrivateAlone:
 				private += 1
@@ -490,7 +487,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 				public += 1
 			}
 		}
-		t.Logf("%s: %d forged statements without a proof, %d true statements the forged private values could not prove, %d refused by the gate, %d left to the production shapes", c.name, public, private, gate, left)
+		t.Logf("%s: %d forged statements without a proof, %d true statements the forged private values could not prove, %d refused by the gate; %d proofs of forged values by a prover that doesn't look, each refused", c.name, public, private, gate, lies)
 	}
 }
 
@@ -498,7 +495,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 // gives a forged record is what a prover would.
 func TestTheForgersCarriesAreTheProvers(t *testing.T) {
 	for _, c := range testLegCases() {
-		capture := smtpproof.ExportRealProofCapture(t, "split name", c.leg, c.data)
+		capture := smtpproof.ExportKindCapture(t, "split name", c.leg, c.data)
 		again := smtpproof.ExportCloneCapture(capture)
 		smtpproof.ExportRecarry(t, again)
 		carries := 0
@@ -518,7 +515,6 @@ func TestTheForgersCarriesAreTheProvers(t *testing.T) {
 }
 
 func TestEveryPublicInputCountsUnderRealProofs(t *testing.T) {
-	smtpproof.ExportNeedRealProofs(t)
 	t.Parallel()
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}

@@ -212,12 +212,6 @@ type testWitnessBackend struct {
 	proved     []*partWitness
 	// When set, sees and may change each part's witness before it is held.
 	mutate func(statement *partStatement, witness *partWitness)
-	// Whether its sends publish the new proof's hash commitments (PROOF-V2.md section 8), not Pedersen ones.
-	hash bool
-}
-
-func (self *testWitnessBackend) hashCommitments() bool {
-	return self.hash
 }
 
 func newTestWitnessBackend() *testWitnessBackend {
@@ -500,14 +494,7 @@ func testTlsLegs() []*testTlsLeg {
 // Runs a job through the prover, the gate and the MX, to the end.
 func testRunSend(t *testing.T, leg *testTlsLeg, mxSettings *testMxSettings, proverSettings *ProverSettings, job *sidecar.SmtpProofJob) *testSend {
 	t.Helper()
-	return testRunSendCommitting(t, leg, mxSettings, proverSettings, job, false)
-}
-
-// As testRunSend, publishing hash commitments if hash is set.
-func testRunSendCommitting(t *testing.T, leg *testTlsLeg, mxSettings *testMxSettings, proverSettings *ProverSettings, job *sidecar.SmtpProofJob, hash bool) *testSend {
-	t.Helper()
 	backend := newTestWitnessBackend()
-	backend.hash = hash
 	send := testRunSendWith(t, leg, mxSettings, proverSettings, job, backend, backend)
 	send.backend = backend
 	return send
@@ -846,7 +833,7 @@ func TestALateTicketIsCoveredByAPartThatOpensNoRecord(t *testing.T) {
 			preamble: session.preamble,
 			// the connection's C and rho, as the run drew them after the handshake
 			keyCommitment:     statement.keyCommitment,
-			keyBlind:          witness.keyBlind,
+			keyHashBlind:      witness.keyHashBlind,
 			serverIn:          make(chan *proverServerEvent, 2),
 			records:           records,
 			nextPart:          4,

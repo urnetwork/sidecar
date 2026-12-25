@@ -215,6 +215,10 @@ func TestBodyRecordScanCarriesTheDotRuleAcrossABoundary(t *testing.T) {
 	}
 }
 
+// What a header record holds at most where a test wants a block in two: a prover of this release puts any block in one,
+// and the edge takes up to 16.
+const testSplitHeaderByteCount = 1024
+
 // A BDAT send whose header block takes two records: its msg part (BDAT, header record 1) and its hdr
 // part (header record 2, QUIT).
 func testTwoRecordHeaderCapture(t *testing.T, leg *testTlsLeg) *testCapturedParts {
@@ -223,8 +227,7 @@ func testTwoRecordHeaderCapture(t *testing.T, leg *testTlsLeg) *testCapturedPart
 	job.Message = []byte(testOrderedHeaderBlock(24) + "one line\r\n")
 	job.Preamble.MessageByteCount = uint64(len(job.Message))
 	settings := DefaultProverSettings()
-	// an honest prover puts any header block in one record
-	settings.testHeaderRecordByteCount = 1024
+	settings.testHeaderRecordByteCount = testSplitHeaderByteCount
 	capture := testCapture(t, leg, testMxDefaults(), settings, job)
 	if statement, _ := capture.part(t, 3); statement.headerRecordCount != 2 {
 		t.Fatalf("%s: the header block takes %d records", leg.name, statement.headerRecordCount)
