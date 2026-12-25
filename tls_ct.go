@@ -26,6 +26,9 @@
 // which is what catches a removed holder of the account key (17.5). A state this build does not know is no
 // certificate.
 //
+// A certificate a source gives that does not parse has no key to compare, so no row attests it: it alarms as unattested,
+// each such leaf by itself.
+//
 // A precertificate and its certificate, and one certificate seen by both sources, are one: certificates compare by
 // their key and names alone. Two sources disagreeing is no alarm by itself; each certificate either source shows is
 // judged. An alarm names its leaf by SHA-256, §5.4's Evidence[0]: the certificate's where a source shows it, else the
@@ -118,7 +121,8 @@ func (self *tlsCtAuthorityIdentities) PinnedSince(sidecarId Id, at time.Time) bo
 type TlsCtAlarm struct {
 	Reason SidecarCtAlarm `json:"reason"`
 	// The source that showed the certificate first.
-	Source     string    `json:"source"`
+	Source string `json:"source"`
+	// Empty for a certificate that does not parse.
 	SpkiSha256 []byte    `json:"spki_sha256"`
 	DnsNames   []string  `json:"dns_names"`
 	NotBefore  time.Time `json:"not_before"`
@@ -390,6 +394,15 @@ func tlsCtCertificateKey(spkiSha256 []byte, dnsNames []string) string {
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
+// What an alarm's certificate compares by: tlsCtCertificateKey, with the leaf in the key's place for one that does not
+// parse.
+func tlsCtAlarmKey(alarm *TlsCtAlarm) string {
+	if len(alarm.SpkiSha256) == 0 {
+		return tlsCtCertificateKey(alarm.CertSha256, alarm.DnsNames)
+	}
+	return tlsCtCertificateKey(alarm.SpkiSha256, alarm.DnsNames)
+}
+
 // Whether a row in state is a certificate the watch reads a logged one back against (see the file header).
 func tlsCtRowIsCertificate(row *TlsCertRecord) bool {
 	switch row.State {
@@ -510,7 +523,7 @@ func (self *tlsCtWatch) Pass(ctx context.Context) int {
 	candidates := map[string]*TlsCtAlarm{}
 	order := []string{}
 	add := func(candidate *TlsCtAlarm) {
-		key := tlsCtCertificateKey(candidate.SpkiSha256, candidate.DnsNames)
+		key := tlsCtAlarmKey(candidate)
 		held, ok := candidates[key]
 		if !ok {
 			candidates[key] = candidate
@@ -552,12 +565,15 @@ func (self *tlsCtWatch) Pass(ctx context.Context) int {
 			cursors[cursorKey] = next
 			for _, certificate := range certificates {
 				candidate := &TlsCtAlarm{
-					Source:     certificate.Source,
-					SpkiSha256: certificate.SpkiSha256[:],
-					DnsNames:   certificate.DnsNames,
-					NotBefore:  certificate.NotBefore,
-					NotAfter:   certificate.NotAfter,
-					SeenTime:   now,
+					Source:    certificate.Source,
+					DnsNames:  certificate.DnsNames,
+					NotBefore: certificate.NotBefore,
+					NotAfter:  certificate.NotAfter,
+					SeenTime:  now,
+				}
+				// none for a certificate that does not parse
+				if certificate.SpkiSha256 != ([sha256.Size]byte{}) {
+					candidate.SpkiSha256 = certificate.SpkiSha256[:]
 				}
 				// Cert Spotter gives none for an issuance it knows only by its precertificate
 				if certificate.CertSha256 != ([sha256.Size]byte{}) {
@@ -639,7 +655,7 @@ func (self *tlsCtWatch) endPass(now time.Time, degraded bool, alarms []*TlsCtAla
 			self.status.Alarms = alarms
 			for _, alarm := range alarms {
 				// a certificate whose reason changed, or whose leaf is named better, is told again
-				key := tlsCtCertificateKey(alarm.SpkiSha256, alarm.DnsNames) + " " + string(alarm.Reason) + " " + hex.EncodeToString(alarm.CertSha256)
+				key := tlsCtAlarmKey(alarm) + " " + string(alarm.Reason) + " " + hex.EncodeToString(alarm.CertSha256)
 				if !self.raised[key] {
 					self.raised[key] = true
 					raise = append(raise, alarm)

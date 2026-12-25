@@ -515,6 +515,43 @@ func TestTlsCtWatchJudgesWhatASourceShowedBeforeItFailed(t *testing.T) {
 	}
 }
 
+// A logged certificate that does not parse alarms as unattested by its own leaf, whatever the rows hold, since no device
+// can have asked for it, and the watch is not degraded and reads on past it. crt.sh gives two for the zone's names, which
+// are two alarms, each told once. The watch stood at the first one's id, degraded, and told nobody of either.
+func TestTlsCtWatchAlarmsOnACertificateThatDoesNotParse(t *testing.T) {
+	fixture := newTlsCtFixture(t)
+	fixture.setRows(fixture.zoneRows()...)
+	fixture.transport.fail(TlsCtSourceCertSpotter, 0, "[]")
+	leaves := [][]byte{}
+	for _, entry := range []string{"7000002", "7000003"} {
+		certificate, certSha256 := tlsCtTestUnparsed(t, fixture.transport.crtSh.Certificates[entry])
+		fixture.transport.crtSh.Certificates[entry] = certificate
+		leaves = append(leaves, certSha256[:])
+	}
+	// the second pass reads nothing new, and judges the standing alarms from the watch's file
+	for range 2 {
+		if alarms := fixture.pass(); alarms != 2 || fixture.watch.Degraded() {
+			t.Fatalf("%d alarms, degraded %t", alarms, fixture.watch.Degraded())
+		}
+		events := fixture.eventsSoFar()
+		if len(events) != 2 {
+			t.Fatalf("events %+v", events)
+		}
+		for index, leaf := range leaves {
+			if events[index].CtAlarm != SidecarCtAlarmUnattested || !slices.Equal(events[index].Evidence[0], leaf) {
+				t.Errorf("event %d is %+v, want leaf %x", index, events[index], leaf)
+			}
+			if alarm := fixture.watch.Status().Alarms[index]; len(alarm.SpkiSha256) != 0 || !slices.Equal(alarm.CertSha256, leaf) {
+				t.Errorf("alarm %d is %+v, want leaf %x", index, alarm, leaf)
+			}
+		}
+	}
+	state, err := fixture.watch.readState()
+	if err != nil || state.Cursors[TlsCtSourceCrtSh+" "+tlsCtTestZone] != "7000003" {
+		t.Errorf("the state %+v, %v", state, err)
+	}
+}
+
 func TestTlsCtWatchJudgesNothingWithoutRowsNamesOrConfig(t *testing.T) {
 	blind := []struct {
 		name   string
