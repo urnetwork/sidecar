@@ -837,7 +837,8 @@ func TestReseededPartsEvacuateWithTheirSeal(t *testing.T) {
 // payload (QD-836), and one past it is refused 400 before anything is read of the push.
 func TestReseedHoldsEveryCallToItsBodyBound(t *testing.T) {
 	push := newPushFixture(t, func(settings *EvsSettings) {
-		settings.ReseedBodyMaxByteCount = 64 * 1024
+		// an import's statement rides in the body, so its bound lies within it
+		settings.ReseedBodyMaxByteCount, settings.ReseedImportMaxByteCount = 64*1024, 32*1024
 	})
 	fixture := reseedFixtureOf(push)
 	plan := fixture.kept()
