@@ -82,23 +82,23 @@ func newTestContentGuard(runs *testContentRuns, kinds map[Id]protocol.RepoKind) 
 	}
 }
 
-// A guard over a run store that holds the run of a harness which started this process. Its caller is gone after the
+// A guard over a run store that holds the run of a harness that this process stands for. Its caller is gone after the
 // guard's first judgement, as a git session's client is by the session's end: from then on its programs do not read.
 func newTestGoneCallerGuard(t *testing.T, kinds map[Id]protocol.RepoKind) (*daemonContentGuard, *RunStore, Id) {
 	t.Helper()
-	parent, err := SystemProcessTable().Process(os.Getppid())
+	// the top of the callers' ancestry (testSettingsProcesses)
+	own, err := SystemProcessTable().Process(os.Getpid())
 	if err != nil {
 		t.Skipf("this system names no process: %v", err)
 	}
 	network := testNetworkId
-	// the run is the program's above this one, which testDefaultSettings' ancestry leaves out
-	sidecar := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network}
+	sidecar := &Sidecar{settings: testDefaultSettings(), networkId: &network}
 	sidecar.instance, _, _ = newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	runs, err := sidecar.Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: parent.Identity.Pid, ProcessStartMillis: parent.Identity.StartMillis}
+	run := &RunFile{RunId: NewId(), Harness: "claude", ProcessId: own.Identity.Pid, ProcessStartMillis: own.Identity.StartMillis}
 	if err := runs.Create(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func newTestGoneCallerGuard(t *testing.T, kinds map[Id]protocol.RepoKind) (*daem
 			return nil, ErrProcessUnknown
 		}
 		read = true
-		ancestors, err := toldProcessAncestors(ctx, SystemProcessTable(), pid, sidecar.settings.Ingest.AncestorDepthCount)
+		ancestors, err := toldProcessAncestors(ctx, sidecar.settings.Ingest.processTable(), pid, sidecar.settings.Ingest.AncestorDepthCount)
 		return ancestorRunProcesses(ancestors), err
 	}
 	return guard, runs, run.RunId
@@ -806,7 +806,7 @@ func TestContentGuardReadsAnUnknownCallerAsAnAgent(t *testing.T) {
 				t.Errorf("stored %t, a caller with %s: %+v, ran %d times", stored, name, response.Error, ran)
 			}
 		}
-		parent, err := SystemProcessTable().Process(os.Getppid())
+		own, err := SystemProcessTable().Process(os.Getpid())
 		if err != nil {
 			t.Logf("this system names no process: %v", err)
 			continue
@@ -823,18 +823,18 @@ func TestContentGuardReadsAnUnknownCallerAsAnAgent(t *testing.T) {
 		if !stored {
 			continue
 		}
-		// the same process once the one that started it is a run's, as an agent's shell is
+		// the same process once it is a run's
 		runs, err := sidecar.Runs()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := runs.Create(t.Context(), &RunFile{
-			RunId: NewId(), Harness: "claude", ProcessId: parent.Identity.Pid, ProcessStartMillis: parent.Identity.StartMillis,
+			RunId: NewId(), Harness: "claude", ProcessId: own.Identity.Pid, ProcessStartMillis: own.Identity.StartMillis,
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if response := call(daemon, os.Getpid()); response.Error == nil || ran != 1 {
-			t.Errorf("a program that a run's process started was let through, ran %d times", ran)
+			t.Errorf("a run's program was let through, ran %d times", ran)
 		}
 		// a hosted Sidecar that keeps no runs beside it changes nothing
 		if err := daemon.AddSidecar(NewId(), newSidecarBase(nil, cheapKeychainSettings())); err != nil {
