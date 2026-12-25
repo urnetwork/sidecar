@@ -200,8 +200,11 @@ func (self *testTeeAccountHistory) disposition(ctx context.Context, account comp
 	store.stateLock.Lock()
 	defer store.stateLock.Unlock()
 	units, ok := self.reservations[requestId]
-	if self.readFails || !ok || account != store.ledger.ref {
+	if self.readFails || account != store.ledger.ref {
 		return computeTeeReservation{}, errTestTeeUnavailable
+	}
+	if !ok {
+		return computeTeeReservation{}, errComputeUsdcRequestNotReserved
 	}
 	row := computeTeeReservation{requestId: requestId, account: account, reserveUnits: units}
 	switch {

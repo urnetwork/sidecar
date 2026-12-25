@@ -604,14 +604,11 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					for approvals.statuses.Load() < 2 {
+					for approvals.statuses.Load() < 2 || !thread.waits(agent.id) {
 						if ctx.Err() != nil {
-							t.Fatalf("the two calls never waited, %d requests", approval.log.filedCount())
+							t.Fatalf("the two calls never waited, %d requests, shown in the thread: %t", approval.log.filedCount(), thread.waits(agent.id))
 						}
 						time.Sleep(time.Millisecond)
-					}
-					if !thread.waits(agent.id) {
-						t.Fatal("no approval stands in the thread before the stop")
 					}
 					want := 2
 					if same {
@@ -633,8 +630,12 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 						t.Fatal(err)
 					}
 					agent.parkedWorkers.Wait()
-					if thread.waits(agent.id) {
-						t.Fatal("a thread opened after the stop still shows an approval to answer")
+					// a tool's own call may end a moment after its turn
+					for thread.waits(agent.id) {
+						if ctx.Err() != nil {
+							t.Fatal("a thread opened after the stop still shows an approval to answer")
+						}
+						time.Sleep(time.Millisecond)
 					}
 					calls := len(world.router.made())
 					if err := approval.inbox.Poll(ctx); err != nil {

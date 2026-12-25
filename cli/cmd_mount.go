@@ -298,7 +298,7 @@ func (self *urCli) mountAddJj(ctx context.Context, params *urMountAddParams) err
 func (self *urCli) printMountHistory(reply *urMountAddReply) {
 	switch {
 	case reply.Borrows:
-		self.printf("  its pushed history is read from there, so it takes no space twice\n")
+		self.printf("  its pushed history is read from there, so it takes no space twice\n  if you move this folder, run git fetch in it once\n")
 	case reply.KeepsOwn != "":
 		self.printf("  it keeps its own copy of the history: %s\n", sidecar.ApprovalPrintable(reply.KeepsOwn))
 	}

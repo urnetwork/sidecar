@@ -8,19 +8,23 @@
 //	          (config_recovery_veto.go)
 //	newest    of several that wait with one Owner's code, the last signed goes in alone and closes the others: a person
 //	          who starts again on another device gets in with that one, and somebody else with the code is held off for as
-//	          long as its owner signs after them. An older one still goes in by its k signatures
+//	          long as its owner signs after them. An older one goes in by its k signatures, and only with another
+//	          person's among them, also where one signature is enough: the code itself says nothing of who holds it
 //	voids     a changed set of admins leaves it open while they are an Owner before and after. A rebind of the code, which
 //	          takes the person's own device, and their removal or their leaving the role, which takes an Owner's signature,
 //	          close it
+//	beside    nobody else's recovery key signs it. That would start its 72 h again, and a change of that person's code
+//	          would close it. Whoever helps signs with a device, which does neither
 //	cascade   a compromise that no Owner signed voids no Owner's recovery code, whatever its since_n, and parks no device
 //	          that one let in (config_cascade.go)
 //	after     the device it let in is revoked or suspended only with an Owner's signature, as long as that person is an
 //	          Owner: otherwise the admins would end each recovery an hour late instead. That holds from the proposal on
-//	          for the device it names, whose id nobody else admits meanwhile, and for a suspension of an Owner as a person
+//	          for the device it names, one that isn't in the network yet, whose id nobody else admits meanwhile, and for a
+//	          suspension of an Owner as a person
 //
 // Everything here holds from the team_roles feature on, since older readers judge a recovery by the old rules. In a
-// network without it an Owner's recovery takes its k signatures as before; there api takes, and a device signs, none of
-// what this file keeps from the admins (ConfigState.CheckOwnerSigned).
+// network without it an Owner's recovery takes its k signatures as before; there whoever keeps the log takes, and a device
+// signs, none of what this file keeps from the admins (ConfigState.CheckOwnerSigned).
 
 package sidecar
 
@@ -88,6 +92,29 @@ func (self *ConfigState) recoversAlone(proposal *configProposal, timeMs int64) b
 	return true
 }
 
+// Whether a waiting recovery holds the signatures it takes where it doesn't go in alone: k that count, and for an
+// Owner's own another person's among them.
+func (self *ConfigState) recoverySigned(proposal *configProposal, signers []ConfigSigner, targets ConfigTargets, timeMs int64) bool {
+	if !self.authorityAt(signers, targets, timeMs) {
+		return false
+	}
+	memberId, owners := self.ownerRecovery(proposal)
+	return !owners || !self.recordedFeatureOn(AuthFeatureTeamRoles) ||
+		slices.ContainsFunc(self.countedAt(signers, targets, timeMs), func(countedId Id) bool { return countedId != memberId })
+}
+
+// How many signatures a waiting recovery takes at this state, the recovery key's own among them.
+func (self *ConfigState) recoveryNeeds(proposal *configProposal) int {
+	needed, _ := self.Threshold()
+	if _, owners := self.ownerRecovery(proposal); !owners || !self.recordedFeatureOn(AuthFeatureTeamRoles) {
+		return needed
+	}
+	if self.recoversAlone(proposal, self.timeMs) {
+		return 1
+	}
+	return max(needed, 2)
+}
+
 // Whether the signers may veto the proposal as far as an Owner's recovery asks it: one is an Owner's device that its
 // person agreed to. True for every other proposal.
 func (self *ConfigState) ownerVetoes(proposal *configProposal, signers []ConfigSigner, timeMs int64) bool {
@@ -104,8 +131,18 @@ func (self *ConfigState) ownerVetoes(proposal *configProposal, signers []ConfigS
 	return ok
 }
 
-// Whose waiting recovery names the device, where they are an Owner.
+// Whether the signer is a recovery key that would sign beside the Owner's own on their recovery.
+func (self *ConfigState) cosignsOwnerRecovery(proposal *configProposal, signer ConfigSigner) bool {
+	_, owners := self.ownerRecovery(proposal)
+	return owners && signer.Kind == ConfigSignerRecovery
+}
+
+// Whose waiting recovery names the device, where they are an Owner. A device the network already holds is nobody's: a
+// proposal names any id, so it would keep a stolen device from being revoked.
 func (self *ConfigState) ownerRecovering(sidecarId Id, timeMs int64) (Id, bool) {
+	if self.sidecars[sidecarId] != nil {
+		return Id{}, false
+	}
 	for _, proposal := range self.proposals {
 		if !proposal.open(timeMs) {
 			continue
@@ -163,22 +200,32 @@ func configVoidOwnerRecoveries(next *configStateBuilder, memberId Id, n uint64) 
 	})
 }
 
-// What decides a recovery that waits, for the pages that show it: who may stop it, one of the values above, and whether
-// it needs no signature beside the recovery key's. Both zero for a proposal this state doesn't hold or no window holds.
-func (self *ConfigState) RecoveryRule(proposalId []byte) (stopBy string, alone bool) {
+// What decides a recovery that waits, for the pages that show it.
+type SidecarRecoveryRule struct {
+	// Who may stop it, one of the values above.
+	StopBy string
+	// Whether it needs no signature beside the recovery key's.
+	Alone bool
+	// When its window began, unix milliseconds.
+	WindowTimeMs int64
+}
+
+// The rule of a proposal by its id, zero for one that this state doesn't hold or no window holds.
+func (self *ConfigState) RecoveryRule(proposalId []byte) SidecarRecoveryRule {
 	if len(proposalId) != sha256.Size {
-		return "", false
+		return SidecarRecoveryRule{}
 	}
 	return self.recoveryRule(self.proposals[[sha256.Size]byte(proposalId)])
 }
 
 // RecoveryRule of a held proposal.
-func (self *ConfigState) recoveryRule(proposal *configProposal) (stopBy string, alone bool) {
+func (self *ConfigState) recoveryRule(proposal *configProposal) SidecarRecoveryRule {
 	if proposal == nil || !proposal.windowed() {
-		return "", false
+		return SidecarRecoveryRule{}
 	}
+	rule := SidecarRecoveryRule{StopBy: SidecarStopByAdmin, WindowTimeMs: proposal.row.GetWindowTimeMs()}
 	if _, owners := self.ownerRecovery(proposal); owners {
-		return SidecarStopByOwner, self.recoversAlone(proposal, self.timeMs)
+		rule.StopBy, rule.Alone = SidecarStopByOwner, self.recoversAlone(proposal, self.timeMs)
 	}
-	return SidecarStopByAdmin, false
+	return rule
 }

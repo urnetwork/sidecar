@@ -8,6 +8,8 @@
 //	                It is an admission item on every device whose member may still count, read from the state at each
 //	                read, so one filed before this device enrolled is there too
 //	one cosign      a device its member's recovery key proposed while self_admit is off
+//	k and a wait    a device that an AdminSet member's own recovery key proposed: the cosigns that it takes, and the 72 h
+//	                in which it can be stopped (config_recovery.go)
 //	an invite       an invited person's first device: the inviting device alone, which holds the invite's join secret, and
 //	                with it the person (identity_member_invite.go)
 //
@@ -51,6 +53,9 @@ func (self *Sidecar) admissionWorth(authority SidecarAuthority, item *sidecarApp
 		return SidecarAdmissionSigning{Counts: self.consentedFor(authority, *item.MemberId), SignaturesNeeded: 1}
 	}
 	signing := admissions.AdmissionSigning(identity.SidecarId, *item.SidecarId, *item.MemberId)
+	if item.windowTimeMs != 0 {
+		signing.SignaturesNeeded = item.signaturesNeeded
+	}
 	if _, capable := self.approvalCapableAdmission(authority); !capable || *item.SidecarId == identity.SidecarId {
 		signing.Counts = false
 	}
@@ -82,6 +87,8 @@ func admissionProposalItem(proposal *SidecarAdmissionProposal, memberId Id, rais
 		IdentityPublicKey: bytes.Clone(proposal.IdentityPublicKey),
 		Capabilities:      proposal.Capabilities,
 		signatureCount:    len(proposal.CountedMemberIds),
+		signaturesNeeded:  proposal.SignaturesNeeded,
+		windowTimeMs:      proposal.WindowTimeMs,
 		signed:            slices.Contains(proposal.CountedMemberIds, memberId),
 	}
 }
