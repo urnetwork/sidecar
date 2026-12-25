@@ -189,7 +189,7 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 	return self.writeLeftWithLock(store, left)
 }
 
-// Has each repo of left, the note, made anew: one made already is on the island this device had before the store took it
+// Has each repo of left, the note, made anew: one begun already is on the island this device had before the store took it
 // back, and the island it goes to now is another. A repo nothing waits for any more is not made there at all.
 func (self *evsQueue) makeLeftAnewWithLock(store SidecarStore, left *evsQueueLeft) error {
 	waiting, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool { return evsQueueGoesAlong(record, left.GenesisSha256) })
@@ -200,8 +200,8 @@ func (self *evsQueue) makeLeftAnewWithLock(store SidecarStore, left *evsQueueLef
 		return !slices.ContainsFunc(waiting, func(record *evsQueueRecord) bool { return record.RepoId == repo.RepoId })
 	})
 	for _, repo := range left.Repos {
-		if repo.Made {
-			repo.IslandRepoId, repo.Made, repo.GitDone = NewEvsRepoId(), false, false
+		if repo.Begun || repo.Made {
+			repo.IslandRepoId, repo.Begun, repo.Made, repo.GitDone = NewEvsRepoId(), false, false, false
 		}
 	}
 	return nil
@@ -277,6 +277,12 @@ func (self *evsQueue) leftFetched() {
 // Makes repo on the island, the store with genesis, where it is not made yet, and brings its changes over, git's first.
 func (self *evsQueue) takeLeftRepo(ctx context.Context, store SidecarStore, genesis [sha256.Size]byte, left *evsQueueLeft, repo *evsQueueLeftRepo, place func(ctx context.Context, repo *evsQueueLeftRepo) error) error {
 	if !repo.Made {
+		if !repo.Begun {
+			repo.Begun = true
+			if err := self.writeLeft(store, left); err != nil {
+				return err
+			}
+		}
 		if err := place(ctx, repo); err != nil {
 			return err
 		}

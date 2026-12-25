@@ -32,7 +32,9 @@ type evsQueueLeftRepo struct {
 	RepoId       Id     `json:"repo_id"`
 	Name         string `json:"name,omitempty"`
 	IslandRepoId Id     `json:"island_repo_id"`
-	Made         bool   `json:"made,omitempty"`
+	// its making has begun, so an island may hold it, and it is whole there
+	Begun bool `json:"begun,omitempty"`
+	Made  bool `json:"made,omitempty"`
 	// its git pushes came over, or never will
 	GitDone bool `json:"git_done,omitempty"`
 }
