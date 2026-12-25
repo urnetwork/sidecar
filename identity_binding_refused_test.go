@@ -568,12 +568,16 @@ func TestPendingBindingTimesLeftOutAreTheDefaults(t *testing.T) {
 }
 
 // A start whose pending binding api refuses for good, as for a generation that another copy of the device bound, goes on
-// with the client it has in the same pass. It ran none until something else woke the loop, which could take an hour.
+// with the client it has in the same pass. It ran none until something else woke the loop, which could take an hour. The
+// device's clock stands still, so the loop makes that one pass alone: neither the retry interval nor its look at the host's
+// stores, which is due as it starts and may come after the refusal, wakes it again.
 func TestAStartGoesOnWhereApiRefusesItsPendingBindingForGood(t *testing.T) {
 	world := newPairTestWorld(t)
 	first := world.sidecar.currentIdentity()
 	settings := testSidecarSettings(newTestSidecarPlatform())
-	settings.PendingBindingRetryInterval = time.Hour
+	clock := newTestEnvelopeClock()
+	clock.now = time.Now()
+	settings.Clock = clock
 	conflict := testRefusingBinds{RoundTripper: world.api, refusal: &testApiRefusal{status: http.StatusConflict, code: SidecarApiCodeGenerationConflict}}
 	childId := world.startWithPendingPairing(t, settings, conflict)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
