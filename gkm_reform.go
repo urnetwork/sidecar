@@ -1234,7 +1234,7 @@ func (self *gkmGroupManager) adoptReformInFlow(ctx context.Context, state GkmAut
 	// Brent's cycle check needs one checkpoint even across a long chain of re-forms.
 	checkpoint, interval, walked := newestGroupId, uint64(1), uint64(0)
 	for signed != nil && wantGroupId != pins.groupId {
-		form, err := client.parseVouchedForm(ctx, state, self.repoId, signed)
+		form, err := client.parseFormBefore(ctx, state, self.repoId, signed, newest)
 		if err != nil {
 			if errors.Is(err, ErrGkmAuthentication) || errors.Is(err, ErrGkmMalformed) {
 				return refuse(GkmRefusalSigner, 0, Id{}, "a GroupForm that does not verify")

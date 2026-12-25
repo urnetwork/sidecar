@@ -387,11 +387,11 @@ type testMovedKeysAway struct {
 	askCount  int
 }
 
-func (self *testMovedKeysAway) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error) {
+func (self *testMovedKeysAway) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (voucherId Id, owed bool, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.askCount += 1
-	return false, context.DeadlineExceeded
+	return Id{}, false, context.DeadlineExceeded
 }
 
 func (self *testMovedKeysAway) VouchMovedForm(ctx context.Context, repoId Id) error {
