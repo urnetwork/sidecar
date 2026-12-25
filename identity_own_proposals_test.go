@@ -250,6 +250,35 @@ func TestARevocationThatNeverLandedIsTold(t *testing.T) {
 	}
 }
 
+// An alarm's revocation whose answer was lost is asked again as its time ends, and the person answers again. What this
+// device then reads of the first one leaves that newer answer alone.
+func TestAnAlarmAnsweredAgainIsNotAskedOnceMoreAsTheLogIsRead(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	byAdmin := NewId()
+	world.admit(byAdmin, world.memberId, world.n+1)
+	world.apply(func(entry *SidecarAuthorityEntry) {
+		entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, byAdmin, world.memberId, alarmTestSigner(NewId()))}
+	})
+	world.authority.edit(func() { world.authority.signatures[byAdmin] = 2 })
+	alarm := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)[0]
+	again := testAskedAgain(t, world.sidecar, world.deltaApi, world.clock, world.events, alarm, SidecarDecisionRevoke, true)
+	if err := world.sidecar.DecideApproval(t.Context(), again.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.settleOwnProposals(world.authority, nil, true)
+	if items := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm); len(items) != 0 {
+		t.Fatalf("asked a third time while the second answer waits for others: %+v", items)
+	}
+	outcomes := []string{}
+	for _, item := range testPendingOfKind(t, world.sidecar, SidecarApprovalProposal) {
+		outcomes = append(outcomes, item.Proposal.Outcome)
+	}
+	slices.Sort(outcomes)
+	if !slices.Equal(outcomes, []string{SidecarProposalLapsed, SidecarProposalWaiting}) {
+		t.Fatalf("the two revocations stand as %v", outcomes)
+	}
+}
+
 // The verified log names who signed an open proposal, whose signature still counts and how many it takes, and then that
 // it completed. The member an act is about signs none of it.
 func TestAProposalsProgressNamesWhoMaySign(t *testing.T) {

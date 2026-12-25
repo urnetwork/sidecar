@@ -89,6 +89,8 @@ type sidecarOwnProposal struct {
 	Name string `json:"name,omitempty"`
 	// shown to nobody: another item answers for it
 	Silent bool `json:"silent,omitempty"`
+	// the question it answered, if any, was asked again as its statement was dropped (askAgainAfter)
+	Asked bool `json:"asked,omitempty"`
 	// empty while it waits
 	Outcome string `json:"outcome,omitempty"`
 	EndedAt uint64 `json:"ended_at,omitempty"`
@@ -309,11 +311,12 @@ func (self *Sidecar) ownActDropped(pending *sidecarPendingStatement) {
 
 // Records item, a statement whose post got no answer and goes no more, unless what it was to bring holds by another's
 // signature: refused, with its event, where the network refused it. One whose time ended may have landed with the answer
-// lost, so it is told once the log was read (readLapsedProposals).
+// lost, so it is told once the log was read (readLapsedProposals). The question it answered was asked again by now.
 func (self *Sidecar) tellDropped(pending *sidecarPendingStatement, item *sidecarApprovalRecord) {
 	if holds, _ := sidecarStatementHolds(self.authority(), item); holds {
 		return
 	}
+	item.Proposal.Asked = true
 	if self.statementTime().UnixMilli() < pending.notAfterMs {
 		item.Proposal.Outcome = SidecarProposalRefused
 	}
@@ -611,7 +614,8 @@ func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *Sidec
 		if !item.Proposal.Silent {
 			self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: item.SidecarId, ApprovalId: &item.ItemId})
 		}
-		if item.Proposal.Outcome != SidecarProposalEffective {
+		// once for one statement: the person may have answered again since, and that answer stands
+		if item.Proposal.Outcome != SidecarProposalEffective && !item.Proposal.Asked {
 			if _, err := self.askAgain(sidecarSignedAnswerOf(bridge.SignedType(item.Proposal.StatementType), item.Proposal.Statement)); err != nil {
 				self.log.Warningf("[identity]a person was not asked again after their act lapsed: %s", err)
 			}
