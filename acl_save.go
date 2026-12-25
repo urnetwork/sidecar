@@ -447,6 +447,17 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 	if err != nil {
 		return nil, err
 	}
+	if previousSource, err := input.Head.ReadFile(ConfigHeadPolicyPath); err != nil {
+		return nil, err
+	} else if previousSource != nil {
+		previous, err := ParseAclPolicy(previousSource)
+		if err != nil {
+			return nil, err
+		}
+		if len(aclRolesLeftWithRights(input.State, previous, policy)) != 0 {
+			return nil, &AclValidationError{Refusals: []AclValidationRefusal{{Rule: "roles", Reason: "a role that is taken out still gives its people rights: take those first"}}}
+		}
+	}
 
 	previousTags, previousGroups := &protocol.ConfigAtomTable{}, &protocol.ConfigAtomTable{}
 	previousRules, previousResolve := &protocol.ConfigRuleTable{}, &protocol.ConfigResolution{}
