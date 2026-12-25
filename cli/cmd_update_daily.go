@@ -10,6 +10,10 @@
 //	          StaleCheckWithin, an hour; `--daily on` draws within the period
 //	retry     a failed check is tried again after each of CheckRetryDelays, 1 h and 3 h, then at the next period's
 //	          drawn minute
+//	clock     the state keeps its times by the computer's clock, which every daemon and every ur of the person's reads
+//	          alike; a daemon's own schedule runs on from its start by the monotonic clock (§45.7), so it is as far off
+//	          as the computer's clock was then. Each time is put on the schedule once, as the daemon first reads it, so
+//	          two daemons agree on it whatever the clock showed as each started, and a clock set right since moves none
 //	off       `ur update --daily off` keeps "daily": "off" in the person's state; /etc/ur/update.json's
 //	          {"daily": "off"}, an administrator's, stops everyone's checks and wins, and `--daily on` is refused while
 //	          it does, naming it; a file there that cannot be read as on or off is read as off. `ur update` itself still
@@ -215,15 +219,35 @@ type urUpdateDailyStep struct {
 	err     error
 }
 
+// One time of the person's update state as this daemon's schedule has it (the file header's clock row).
+type urUpdateScheduleTime struct {
+	// What the state holds, by the computer's clock, and the same time on the schedule. Both zero for none.
+	kept time.Time
+	at   time.Time
+}
+
+// Takes what the state holds now, put on the schedule where another daemon or a command changed it since: the schedule is
+// at now as the computer's clock shows wall.
+func (self *urUpdateScheduleTime) read(kept time.Time, now time.Time, wall time.Time) {
+	if kept.Equal(self.kept) {
+		return
+	}
+	self.kept, self.at = kept, kept
+	if !kept.IsZero() {
+		self.at = now.Add(kept.Sub(wall))
+	}
+}
+
 // One step of the person's daily check, which each of their daemons runs at the time the last step answered and at
 // each look at the state. Under the lock, taken at once or not at all, it draws the next check's time where none is
 // drawn, or where the last check is old and the drawn time is past or beyond StaleCheckWithin; checks when that time
-// has come; and keeps the schedule. A step whose lock another daemon holds does nothing: that daemon checks for both.
+// has come; and keeps the schedule, in memory alone where the state cannot be written, as on a full disk: a check is not
+// made again at every look for that. A step whose lock another daemon holds does nothing: that daemon checks for both.
 func (self *urUpdater) dailyStep(ctx context.Context) *urUpdateDailyStep {
 	return self.dailyStepAt(ctx, self.host.now())
 }
 
-// Uses the daemon's monotonic schedule clock for due times. Signature and expiry checks use real wall time.
+// Uses the daemon's monotonic schedule clock, at now, for due times. Signature and expiry checks use real wall time.
 func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdateDailyStep {
 	running, err := parseUrUpdateVersion(self.host.version)
 	if err != nil {
@@ -242,11 +266,14 @@ func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdate
 	if off, _ := self.dailyOff(state); off {
 		return &urUpdateDailyStep{}
 	}
-	due := state.NextCheckAt
+	wall := self.host.now()
+	self.checkedAt.read(state.CheckedAt, now, wall)
+	self.nextCheckAt.read(state.NextCheckAt, now, wall)
+	checkedAt, due := self.checkedAt.at, self.nextCheckAt.at
 	// a last check still to come, and a next one past any draw's reach, were kept while the computer's clock ran ahead,
 	// and say nothing once it has been set right: no wrong clock holds the checks off (§45.7's schedule)
-	ahead := now.Before(state.CheckedAt) && now.Add(2*self.settings.CheckPeriod).Before(due)
-	stale := ahead || state.CheckedAt.IsZero() || self.settings.StaleCheckAfter < now.Sub(state.CheckedAt)
+	ahead := now.Before(checkedAt) && now.Add(2*self.settings.CheckPeriod).Before(due)
+	stale := ahead || checkedAt.IsZero() || self.settings.StaleCheckAfter < now.Sub(checkedAt)
 	switch {
 	// A timer normally wakes slightly after its deadline. Redrawing at every late wake could
 	// leave a first check waiting forever.
@@ -256,27 +283,34 @@ func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdate
 		due = self.drawWithin(now, self.settings.CheckPeriod)
 	}
 	if now.Before(due) {
-		if !due.Equal(state.NextCheckAt) {
-			state.NextCheckAt = due
-			if err := self.writeState(state); err != nil {
-				return &urUpdateDailyStep{err: fmt.Errorf("the update state could not be kept: %w", err)}
-			}
+		if !due.Equal(self.nextCheckAt.at) {
+			err = self.keepSchedule(state, checkedAt, due, now, wall)
 		}
-		return &urUpdateDailyStep{next: due}
+		return &urUpdateDailyStep{next: due, err: err}
 	}
 	_, checkErr := self.checkState(ctx, running, state, true)
-	if checkErr == nil {
+	next := self.nextPeriodCheck(now)
+	if checkErr == nil || len(self.settings.CheckRetryDelays) <= state.FailedCount {
 		state.FailedCount = 0
-		state.NextCheckAt = self.nextPeriodCheck(now)
-	} else if state.FailedCount < len(self.settings.CheckRetryDelays) {
-		state.NextCheckAt = now.Add(self.settings.CheckRetryDelays[state.FailedCount])
-		state.FailedCount += 1
 	} else {
-		state.FailedCount = 0
-		state.NextCheckAt = self.nextPeriodCheck(now)
+		next = now.Add(self.settings.CheckRetryDelays[state.FailedCount])
+		state.FailedCount += 1
 	}
-	if err := self.writeState(state); err != nil && checkErr == nil {
-		checkErr = fmt.Errorf("the update state could not be kept: %w", err)
+	if err := self.keepSchedule(state, now, next, now, wall); err != nil && checkErr == nil {
+		checkErr = err
 	}
-	return &urUpdateDailyStep{next: state.NextCheckAt, checked: true, err: checkErr}
+	return &urUpdateDailyStep{next: next, checked: true, err: checkErr}
+}
+
+// Writes state with next as its next check, a time of the schedule that is at now as the computer's clock shows wall, and
+// goes by it and by checkedAt, the last check's, from then on. A state that could not be written holds what it held, which
+// then says nothing new: the schedule goes on in memory, and the next check writes again.
+func (self *urUpdater) keepSchedule(state *urUpdateState, checkedAt time.Time, next time.Time, now time.Time, wall time.Time) error {
+	state.NextCheckAt = wall.Add(next.Sub(now))
+	self.checkedAt.at, self.nextCheckAt.at = checkedAt, next
+	if err := self.writeState(state); err != nil {
+		return fmt.Errorf("the update state could not be kept: %w", err)
+	}
+	self.checkedAt.kept, self.nextCheckAt.kept = state.CheckedAt, state.NextCheckAt
+	return nil
 }

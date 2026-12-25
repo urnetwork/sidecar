@@ -63,6 +63,8 @@ type testCathedralApi struct {
 	// the room ids by idempotency key, so a create retried under one key makes one room
 	createdBy    map[string]string
 	deleteStatus int
+	// answered in place of the account's rooms, where set
+	listAnswer map[string]any
 }
 
 // One request as the API saw it.
@@ -112,6 +114,10 @@ func (self *testCathedralApi) ServeHTTP(writer http.ResponseWriter, request *htt
 		data := []map[string]string{}
 		for id, status := range self.rooms {
 			data = append(data, map[string]string{"id": id, "status": status})
+		}
+		if self.listAnswer != nil {
+			answer(http.StatusOK, self.listAnswer)
+			return
 		}
 		answer(http.StatusOK, map[string]any{"data": data})
 	case strings.HasPrefix(request.URL.Path, "/v1/sandboxes/"):
@@ -435,6 +441,28 @@ func TestCathedralKeepsRoomIdWhenCreateStateIsUnknown(t *testing.T) {
 		if _, err := computeCathedralRoomPath(roomId); !errors.Is(err, ErrCathedralRefused) {
 			t.Errorf("an invalid room id was accepted: %v", err)
 		}
+	}
+}
+
+// A list that goes on past its answer, or that holds no rooms' field, is none: a room missing from it proves nothing.
+func TestCathedralListIsWholeOrRefused(t *testing.T) {
+	provider, api := newTestCathedral(t, nil)
+	for label, listAnswer := range map[string]map[string]any{
+		"no rooms' field":  {"rooms": []any{}},
+		"one page of more": {"data": []any{}, "has_more": true},
+	} {
+		api.stateLock.Lock()
+		api.listAnswer = listAnswer
+		api.stateLock.Unlock()
+		if listed, err := provider.ListVms(context.Background()); !errors.Is(err, ErrCathedralAnswer) {
+			t.Errorf("%s: %+v, %v", label, listed, err)
+		}
+	}
+	api.stateLock.Lock()
+	api.listAnswer = map[string]any{"data": []any{}, "has_more": false}
+	api.stateLock.Unlock()
+	if listed, err := provider.ListVms(context.Background()); err != nil || len(listed) != 0 {
+		t.Errorf("an account with no rooms: %+v, %v", listed, err)
 	}
 }
 

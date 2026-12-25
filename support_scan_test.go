@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -116,7 +117,7 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden}) {
 		t.Fatalf("with no list to ask %q left", texts)
 	}
-	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "sending" {
+	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "sending" || message.Hold != SupportHoldUnscanned {
 		t.Fatalf("with no list to ask the message is %+v", message)
 	}
 
@@ -166,6 +167,178 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 		if left := slices.Contains(posted(), "later I saw "+hidden); left != sent || !sent && (message == nil || message.Hold != SupportHoldSecret) {
 			t.Fatalf("sent again, it left: %t, want %t, and it is %+v", left, sent, message)
 		}
+	}
+}
+
+// Has the person's list hold values and nothing else, as they hide them.
+func (self *testSupportWorld) hide(values ...string) {
+	self.host.scanShared = func(text []byte) ([]RedactMatch, error) {
+		matches := []RedactMatch{}
+		for _, value := range values {
+			if start := bytes.Index(text, []byte(value)); 0 <= start {
+				matches = append(matches, RedactMatch{Rule: "listed", Start: start, End: start + len(value)})
+			}
+		}
+		return matches, nil
+	}
+}
+
+// What the person sends knowing that it holds a value they hide goes with that value alone: once they hide more of it, in
+// its text, a file's name or a file, while it waits, it stays not sent, and their Resend sends it as it is.
+func TestSupportScanAsksAgainOnceMoreOfAConfirmedMessageIsHidden(t *testing.T) {
+	const known, later = "blue-harbor-4417", "grey-pier-9027"
+	for i, args := range []*SupportSendArgs{
+		{Text: "I mean " + known + " and " + later},
+		{Text: "I mean " + known, Files: []*SupportFile{{Name: later + ".txt", Data: []byte("nothing else")}}},
+		{Text: "I mean " + known, Files: []*SupportFile{{Name: "one.txt", Data: []byte("nothing")}, {Name: "two.txt", Data: []byte("it stops at " + later)}}},
+	} {
+		for _, hidesMore := range []bool{false, true} {
+			world := newTestSupportWorld(t)
+			world.hide(known)
+			args.Surface, args.SecretConfirmed = SupportSurfacePerson, false
+			if _, err := world.send(args); SupportRefusalOf(err) != SupportRefusalSecretWarned {
+				t.Fatalf("message %d with a hidden value is answered %v", i, err)
+			}
+			args.SecretConfirmed = true
+			world.service.failNext = 1
+			sent, err := world.send(args)
+			if err != nil || sent.Outcome != SupportOutcomeQueued {
+				t.Fatalf("message %d confirmed is answered %+v, %v", i, sent, err)
+			}
+			world.pass()
+			if hidesMore {
+				world.hide(known, later)
+			}
+			world.clock.advance(world.client.settings.RetryMaxInterval)
+			world.pass()
+			message := testSupportOutboxMessage(world.outbox(), sent.ClientRef)
+			if !hidesMore {
+				if message != nil || len(world.service.snapshot()) != 1 {
+					t.Errorf("message %d, of which nothing more was hidden, is %+v", i, message)
+				}
+				continue
+			}
+			if message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret || len(world.service.snapshot()) != 0 {
+				t.Fatalf("message %d, of which more was hidden, is %+v after %d posts", i, message, len(world.service.snapshot()))
+			}
+			if _, err := world.client.Resend(t.Context(), sent.ClientRef); err != nil {
+				t.Fatal(err)
+			}
+			world.pass()
+			if posts := world.service.snapshot(); len(posts) != 1 || posts[0].body.Text != args.Text || len(world.service.attachments) != len(args.Files) {
+				t.Errorf("message %d sent again came to %d posts and %d files", i, len(posts), len(world.service.attachments))
+			}
+		}
+	}
+}
+
+// What the person hid on another device while this one was offline holds back a message that waited here: the list takes it
+// before the message is scanned, once for all that wait. A message just written asks for nothing.
+func TestSupportScanTakesWhatWasHiddenElsewhere(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	world := newTestSupportWorld(t)
+	world.service.failNext = 2
+	refs := []string{}
+	for _, text := range []string{"the sync stops at " + hidden, "and it stops again"} {
+		sent, err := world.send(testSupportPersonArgs(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, sent.ClientRef)
+	}
+	world.pass()
+	if world.host.takeDecisionsCount != 0 {
+		t.Fatalf("a message just written asked %d times for what was decided elsewhere", world.host.takeDecisionsCount)
+	}
+	world.host.takeDecisions = func() { world.hide(hidden) }
+	world.clock.advance(world.client.settings.RetryMaxInterval)
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret {
+		t.Fatalf("with its value hidden on another device the message is %+v", message)
+	}
+	if posts := world.service.snapshot(); len(posts) != 1 || posts[0].idempotencyKey != refs[1] || world.host.takeDecisionsCount != 1 {
+		t.Fatalf("%d messages left after %d questions", len(posts), world.host.takeDecisionsCount)
+	}
+}
+
+// A message support took, its answer lost, is not shown as not sent once its person hides what it holds: support has its
+// words already. The device asks, and until it knows it neither sends the message again nor says that it did not leave.
+// What a file of it holds has not left yet, and stays until the person sends it.
+func TestSupportScanKnowsAMessageSupportHoldsAlready(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	world := newTestSupportWorld(t)
+	// the results of the tries that failed, as the support log says them
+	results := func() []string {
+		results := []string{}
+		for _, event := range testSupportLogEvents(testSupportLogBundle(t, world.log, nil).Document, "support.post_failed") {
+			results = append(results, fmt.Sprint(event.Fields["post_result"]))
+		}
+		return results
+	}
+	lose := func(args *SupportSendArgs) string {
+		t.Helper()
+		world.host.scanShared = nil
+		world.service.loseAnswerNext = 1
+		sent, err := world.send(args)
+		if err != nil || sent.Outcome != SupportOutcomeQueued {
+			t.Fatalf("a message before its value was hidden: %+v, %v", sent, err)
+		}
+		world.pass()
+		world.hide(hidden)
+		world.clock.advance(world.client.settings.RetryMaxInterval)
+		return sent.ClientRef
+	}
+
+	words := lose(testSupportPersonArgs("the sync stops at " + hidden))
+	world.service.failLookupNext = 1
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), words); message == nil || message.State != "sending" || message.Hold != "" {
+		t.Fatalf("while support cannot say what it holds the message is %+v", message)
+	}
+	world.clock.advance(world.client.settings.RetryMaxInterval)
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), words); message != nil || len(world.service.snapshot()) != 1 {
+		t.Fatalf("a message support holds is %+v after %d posts", message, len(world.service.snapshot()))
+	}
+	if stubs, err := world.client.List(&SupportListArgs{}); err != nil || len(stubs) != 1 || stubs[0].Status != "received" || stubs[0].Messages != 1 {
+		t.Fatalf("the conversation shows %+v, %v", stubs, err)
+	}
+	if failed := results(); !slices.Equal(failed, []string{"server_error", "server_error"}) {
+		t.Fatalf("the support log says of the tries %q", failed)
+	}
+
+	inFile := testSupportPersonArgs("see the log")
+	inFile.Files = []*SupportFile{{Name: "one.txt", Data: []byte("it stops at " + hidden)}}
+	file := lose(inFile)
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), file); message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret ||
+		len(world.service.attachments) != 0 {
+		t.Fatalf("a message whose file holds the value is %+v after %d files", message, len(world.service.attachments))
+	}
+	if failed := results(); !slices.Equal(failed, []string{"server_error", "server_error", "server_error", "client_error"}) {
+		t.Fatalf("the support log says of the tries %q", failed)
+	}
+	if _, err := world.client.Resend(t.Context(), file); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), file); message != nil || len(world.service.attachments) != 1 {
+		t.Fatalf("sent again by its person it is %+v after %d files", message, len(world.service.attachments))
+	}
+}
+
+// A person's enumerated report holds nobody's words, so it goes from a device whose list does not read, which may be what it
+// reports.
+func TestSupportReportGoesWithNoListToAsk(t *testing.T) {
+	world := newTestSupportWorld(t)
+	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
+	world.log.Event(SupportLogCodeSupportTokenFailed, SupportLogFieldPostResult(SupportLogPostResultUnauthorized))
+	if _, err := world.client.Report(t.Context(), &SupportReportArgs{Surface: SupportSurfacePerson, Code: "support.token_failed"}); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if codes := world.postedCodes(); !slices.Equal(codes, []string{"support.token_failed"}) {
+		t.Fatalf("with no list to ask the codes %q left, and the outbox holds %+v", codes, world.outbox())
 	}
 }
 

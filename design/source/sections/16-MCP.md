@@ -2193,7 +2193,9 @@ message DirectoryErasureRequest {           // body of a RecordEntry kind erasur
             denied, naming the denial alone; after a crash, at its restart and at each directory sync, the device
             resumes from each unfinished ledger's highest step with the same signed bytes and push ids, filing,
             appending or rewriting only what is missing, until the notice names its decision or is gone, keeping
-            the row until not_after + 1 d (path rules' repair row)
+            the row until not_after + 1 d (path rules' repair row); a RepoGrant or EvsShare that the log refuses, or
+            whose own not_after passed before it landed, never lands: a refused row ends that decision, its bytes are
+            filed no more, and the person is asked about the request anew, to approve it with another or to deny it
 5 receipt   the requester's devices lease each pending notice's own path, q/<h>/<tgt>/<rid> (§11.10), so each
             rewrite hints them and, from M8, wakes a phone; at decided they read that version and, by its
             DecisionRefs, the one or two decision entries it names, each a head read of its decider's stream at

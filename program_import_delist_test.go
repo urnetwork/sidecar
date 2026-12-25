@@ -192,10 +192,19 @@ func (self *importLinkFixture) PublicArchive(ctx context.Context, repository, co
 	return self.importFixture.PublicArchive(ctx, repository, strings.Repeat("b", 40), limit)
 }
 
-// A link to the pulled repository at a covered commit says why in its review. Another commit, another repository and a
-// device with no policy say nothing.
+// A link to the pulled repository at a covered commit says why in its review, also under a name the repository had
+// before. Another commit, another repository and a device with no policy say nothing.
 func testFeaturedLinkWithdrawal(t *testing.T, gate *ComputePolicyGate) {
 	t.Helper()
+	entry := testFeaturedReview()
+	entry.Pin.Earlier = []string{"obra/fixture-powers"}
+	list, err := programCanonicalJson([]featuredReview{entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := programFeaturedRelease
+	t.Cleanup(func() { programFeaturedRelease = shipped })
+	programFeaturedRelease = list
 	const line = "superpowers was pulled from Featured skills on 2026-12-03: Unsafe script. Remove this version."
 	covered := strings.Repeat("a", 40)
 	for name, link := range map[string]struct {
@@ -206,6 +215,7 @@ func testFeaturedLinkWithdrawal(t *testing.T, gate *ComputePolicyGate) {
 	}{
 		"covered":          {source: "obra/superpowers", commit: covered, gate: gate, shown: true},
 		"spelled another":  {source: "https://github.com/Obra/Superpowers", commit: covered, gate: gate, shown: true},
+		"earlier name":     {source: "obra/Fixture-Powers", commit: covered, gate: gate, shown: true},
 		"other commit":     {source: "obra/superpowers", commit: strings.Repeat("c", 40), gate: gate},
 		"other repository": {source: "fixtures/folding", commit: covered, gate: gate},
 		"no policy":        {source: "obra/superpowers", commit: covered},

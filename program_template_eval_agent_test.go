@@ -272,6 +272,68 @@ func TestProgramTemplateEvalStartsAgain(t *testing.T) {
 	world.harness.sessionClaims = nil
 }
 
+// The harness skill of a member whose other agents write cards faster than this one reads them.
+type templateEvalTestOvertakenSkill struct {
+	*harnessTestSkill
+	left  int
+	asked int
+}
+
+// See harnessTestSkill. A read that was overtaken is answered as the store's client answers it.
+func (self *templateEvalTestOvertakenSkill) Register(ctx context.Context, registration *HarnessAgentRegistration) (string, error) {
+	self.asked += 1
+	if self.asked <= self.left {
+		return "", ErrEvsReadStale
+	}
+	return self.harnessTestSkill.Register(ctx, registration)
+}
+
+// An agent whose start read what the batch's other agents were writing is started again, as often as one whose store is
+// behind. A start refused for any other reason is not made again.
+func TestProgramTemplateEvalStartsAgainWhereOvertaken(t *testing.T) {
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("Nothing to do."))
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	overtaken := func(count int) *templateEvalTestOvertakenSkill {
+		skill := &templateEvalTestOvertakenSkill{harnessTestSkill: world.skill, left: count}
+		world.harness.skill = skill
+		return skill
+	}
+	skill := overtaken(2)
+	attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error")
+	if err != nil || attempt.output != "Nothing to do." || skill.asked != 3 {
+		t.Fatalf("after %d registrations the attempt is %+v: %v", skill.asked, attempt, err)
+	}
+	most := agents.settings.templateEval().RunStartMaxCount
+	skill = overtaken(most + 1)
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); attempt != nil || !errors.Is(err, ErrEvsReadStale) || skill.asked != most {
+		t.Fatalf("a read overtaken every time was made %d times: %+v, %v", skill.asked, attempt, err)
+	}
+}
+
+// An agent stopped before it started says what stopped it, not what its claim met.
+func TestProgramTemplateEvalStoppedStart(t *testing.T) {
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved)
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	working, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	failed := errors.New("another agent of the batch failed")
+	asked := 0
+	world.harness.sessionClaims = &harnessSessionClaims{clock: world.clock, settings: world.harness.settings, open: func() (*sessionClaimVault, error) {
+		asked += 1
+		stop(failed)
+		return nil, ErrSessionClaimUnavailable
+	}}
+	attempt, err := agents.Work(working, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error")
+	world.harness.sessionClaims = nil
+	if attempt != nil || !errors.Is(err, failed) || asked != 1 {
+		t.Fatalf("an agent stopped at claim %d gives %+v: %v", asked, attempt, err)
+	}
+}
+
 // An agent that spent its own cap is graded as it stands. A model that refuses the call ends the evaluation.
 func TestProgramTemplateEvalMeasuredAgentStops(t *testing.T) {
 	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`})

@@ -255,6 +255,8 @@ func (self *AclState) sidecarConsented(sidecar *aclSidecarState) bool {
 	return sidecar.consented()
 }
 
+// See sidecarConsented; for a caller that holds the device's own state alone.
+// sidecarConsented's predicate, read from the device's own row.
 func (self *aclSidecarState) consented() bool {
 	return self.hasConsent && self.valid && !self.paired && !self.tagged && !self.ephemeral && !self.parked &&
 		!self.revoked && !self.memberGone

@@ -331,6 +331,38 @@ func TestProgramTemplateEvalBatchTogether(t *testing.T) {
 	}
 }
 
+// The first agent to fail says what ended its batch, whichever place it has there. One stopped by that in the middle of
+// its session claim answers that the store gave no answer, which is no cause.
+func TestProgramTemplateEvalBatchFirstFailure(t *testing.T) {
+	broke := errors.New("the model is gone")
+	for at := range 3 {
+		var stopped sync.WaitGroup
+		stopped.Add(2)
+		causes := make([]error, 3)
+		err := templateEvalBatch(t.Context(), 0, 3, func(ctx context.Context, step int) error {
+			if step == at {
+				return broke
+			}
+			defer stopped.Done()
+			<-ctx.Done()
+			causes[step] = context.Cause(ctx)
+			return errSessionClaimUnanswered
+		})
+		stopped.Wait()
+		if !errors.Is(err, broke) {
+			t.Errorf("agent %d broke, and its batch ended with %v", at, err)
+		}
+		for step, cause := range causes {
+			if step != at && !errors.Is(cause, broke) {
+				t.Errorf("agent %d broke, and agent %d was stopped for %v", at, step, cause)
+			}
+		}
+	}
+	if err := templateEvalBatch(t.Context(), 0, 3, func(ctx context.Context, step int) error { return ctx.Err() }); err != nil {
+		t.Errorf("a batch that worked ended with %v", err)
+	}
+}
+
 // A task's base commit is read once for all the runs on it, however many ask, and what is held stays within one tree's
 // bound.
 func TestProgramTemplateEvalTreesHeld(t *testing.T) {

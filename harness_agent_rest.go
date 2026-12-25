@@ -101,6 +101,8 @@ func (self *harnessJob) tell() {
 		jobs.stateLock.Lock()
 		defer jobs.stateLock.Unlock()
 		self.told = true
+		// a job_wait answers only now (harnessJobs.wait)
+		jobs.changedWithLock()
 	}()
 	self.agent.workEnded()
 }

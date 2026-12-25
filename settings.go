@@ -412,8 +412,8 @@ type SidecarLocalSettings struct {
 	// that begins acts and never finishes them holds bounded memory and goroutines. Past it a first call is refused,
 	// and zero or less refuses every one.
 	PresenceActCount int
-	// How far this computer's clock may be off api's, beyond what the measure itself leaves open, before `ur status` and
-	// an MCP answer name it (daemon_device_clock.go): 5 min, connect's own threshold.
+	// How far this device's clock may be off api's, beyond what the measure itself leaves open, before an app, `ur
+	// status` and an MCP answer name it (sidecar_clock.go): 5 min, connect's own threshold.
 	ClockSkewThreshold time.Duration
 }
 
