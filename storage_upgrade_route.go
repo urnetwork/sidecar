@@ -647,3 +647,14 @@ func (self *Sidecar) leaveHomeStore(repos *storageHostedRepos) error {
 	repos.clear()
 	return nil
 }
+
+// Whether this device uses the hosted store for everything, as far as it knows for certain: by api's word, by the store
+// in use, and by the log, in which no storage comes from a device any more.
+func (self *Sidecar) usesHostedStoreAlone() bool {
+	current, inUse := self.StorageStoreRefs()
+	if current.Mode != StorageModeHosted || inUse.Mode != StorageModeHosted || !self.storageModeKnown() {
+		return false
+	}
+	state, err := self.verifiedConfigState()
+	return err == nil && len(state.HostedStorageSources()) == 0
+}

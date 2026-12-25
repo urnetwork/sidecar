@@ -14,6 +14,7 @@
 //	takes    for each slot an ERASE that counts in full names: the versions read with that slot's copy, the segments,
 //	         ranges and inline records no other cached version of the repo names, and the copy. All of it is a copy of
 //	         what the holder has, so what another entry kept in the same slot is fetched again when it is next read
+//	left     all of it, once the network's storage has moved from that device to the hosted store as a whole
 //	stays    a queued write's content (EvsCachePinQueued), which no holder has yet; what an ERASE names that nothing
 //	         shows was an admin's (evs_erase_judged.go), which is judged again at each full pass; and a segment this
 //	         device wrote and no cached version names, which nobody opens without its key
@@ -104,6 +105,9 @@ func (self *EvsClient) runCacheErasures(ctx context.Context) {
 // erasure ref as the last pass found it. Answers false where the cache holds no slot copy.
 func (self *EvsClient) passCacheErasures(ctx context.Context, seen map[Id]evsCacheErased, only []Id) (bool, error) {
 	if _, active := self.cacheReadStore(); !active {
+		if self.cacheLeftBehind() {
+			return false, self.mirrorCache().dropUnqueued(ctx)
+		}
 		return false, nil
 	}
 	if only != nil {
@@ -342,6 +346,35 @@ func (self *evsMirrorCache) dropSlots(ctx context.Context, repoId Id, slots map[
 		return entry.kind == evsCacheSlot && entry.repoId == repoId && slots[entry.name]
 	}, func(entry *evsCacheEntry, page int) error {
 		return self.dropObject(ctx, repoId, entry.name)
+	})
+}
+
+// Whether the cache is what is left of a store at home, once the whole of the network's storage is with the hosted store,
+// which nothing is cached of. A store that is only out of reach says nothing of that.
+func (self *EvsClient) cacheLeftBehind() bool {
+	sidecar := func() *Sidecar {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.effectLookupSidecar
+	}()
+	return sidecar != nil && sidecar.usesHostedStoreAlone()
+}
+
+// Takes everything away but what a queued write pins, which exists nowhere else.
+func (self *evsMirrorCache) dropUnqueued(ctx context.Context) error {
+	return self.eachEntry(ctx, func(entry *evsCacheEntry) bool {
+		return entry.pins&EvsCachePinQueued == 0
+	}, func(entry *evsCacheEntry, page int) error {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		entries, err := self.readPage(page)
+		if err != nil {
+			return err
+		}
+		if index := evsCacheFind(entries, entry.repoId, entry.name); index < 0 || entries[index].pins&EvsCachePinQueued != 0 {
+			return nil
+		}
+		return self.removeWithLock(entry.repoId, entry.name, page)
 	})
 }
 

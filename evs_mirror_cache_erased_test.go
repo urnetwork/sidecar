@@ -253,3 +253,23 @@ func TestEvsCacheDropsTheRestAfterACut(t *testing.T) {
 		}
 	}
 }
+
+// What is left of a store at home goes as a whole, but for what a queued write pins.
+func TestEvsCacheLeftBehindGoesButForQueuedWrites(t *testing.T) {
+	test := evsMirrorCacheTestClient(t)
+	repoId, otherId := evsTestId("repo"), evsTestId("another repo")
+	labels, otherLabels := evsCacheErasedTestFill(t, test, repoId), evsCacheErasedTestFill(t, test, otherId)
+	if test.client.cacheLeftBehind() {
+		t.Fatal("a client that knows of no move takes its cache for one that is left behind")
+	}
+	for range 2 {
+		if err := test.client.mirrorCache().dropUnqueued(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for id, names := range map[Id]map[string]string{repoId: labels, otherId: otherLabels} {
+			if left := evsCacheErasedTestNames(t, test.client, id, names); !slices.Equal(left, []string{"queued segment"}) {
+				t.Fatalf("the cache still holds %q", left)
+			}
+		}
+	}
+}
