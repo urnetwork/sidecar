@@ -1193,6 +1193,43 @@ func TestEvsSubscriberTakesNoHoldersLeaseForTheHostedStoresOverARestart(t *testi
 	}
 }
 
+// The store in use answers a lease that the repo moved, and by that answer the client goes over: its refusal is no word of
+// the store in use now, which leases it in the next round, whichever of the two a device holds.
+func TestEvsSubscriptionOutlivesTheMovedAnswerThatSwitchesItsStore(t *testing.T) {
+	for _, fromHeld := range []bool{false, true} {
+		world := newEvsTestWorld(t)
+		left, inUse := newEvsTestLeases(world), newEvsTestLeases(world)
+		test := newEvsSubscribeTest(t, world, left, newEvsTestStore(t))
+		endpoint := evsTestStoreEndpoint(test, left, fromHeld)
+		reads := endpoint.Transport
+		endpoint.Transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if request.URL.Path != "/evs/v1/subscriptions" {
+				return reads.RoundTrip(request)
+			}
+			// the store's observer moves the clients before the call has its answer (activeStoreHandle)
+			if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, inUse, !fromHeld)); err != nil {
+				t.Error(err)
+			}
+			moved, recorder := protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, httptest.NewRecorder()
+			evsTestRefuse(recorder, &evsTestRefusal{status: evsRefusalStatuses[moved], reply: &protocol.EvsRefusalReply{Code: moved}})
+			return recorder.Result(), nil
+		})
+		if err := test.client.SetStoreEndpoint(endpoint); err != nil {
+			t.Fatal(err)
+		}
+		world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+		ctx := context.Background()
+		if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+			t.Fatalf("a subscription as its store moved, the one left held %t: %v", fromHeld, err)
+		}
+		test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+		test.client.subscriber.runDue(ctx)
+		if len(inUse.fields()) == 0 || len(left.fields()) != 0 {
+			t.Fatalf("leases %q at the store in use and %q at the one left, held %t", inUse.fields(), left.fields(), fromHeld)
+		}
+	}
+}
+
 // A store that calls listed once a listing under prefix is read, on the lister's goroutine.
 type evsTestListedStore struct {
 	SidecarStore

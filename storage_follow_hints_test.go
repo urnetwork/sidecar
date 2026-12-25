@@ -140,3 +140,39 @@ func TestStorageFollowHearsWhatOthersWriteBeforeARepoMoved(t *testing.T) {
 		t.Fatalf("%d hints streams after the move", stats.StreamCount)
 	}
 }
+
+// A store moves home while a lease is owed that the hosted store refused for good, whose next try stands an hour away: the
+// holder is asked for it as its hints stream opens.
+func TestEvsOwedLeaseIsAskedOfAHolderAsItsHintsOpen(t *testing.T) {
+	world := newEvsTestWorld(t)
+	held, hosted := newEvsTestLeases(world), newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, hosted, newEvsTestStore(t))
+	endpoint := evsTestStoreEndpoint(test, hosted, false)
+	transport := &evsTestFollowingTransport{RoundTripper: endpoint.Transport, follows: true, refuses: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
+	endpoint.Transport = transport
+	if err := test.client.SetStoreEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	if _, err := test.client.Repo(world.repoId).Subscribe(t.Context(), &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	transport.follows = false
+	test.clock.advance(test.client.settings.SubscribeRetryMaxWait)
+	subscriber.runDue(t.Context())
+
+	if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, held, true)); err != nil {
+		t.Fatal(err)
+	}
+	subscriber.runDue(t.Context())
+	if fields := held.fields(); len(fields) != 0 {
+		t.Fatalf("the refusal was not final: leased %q before the hints opened", fields)
+	}
+	test.client.holderHintsOpened()
+	subscriber.runDue(t.Context())
+	if len(held.fields()) == 0 {
+		t.Fatal("no lease at the holder once its hints opened")
+	}
+}

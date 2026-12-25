@@ -1034,7 +1034,8 @@ func (self *evsSubscriber) leaseAgain() {
 // SubscribeResyncInterval, which that cap does not shorten (§11.10's gap and loss rows: a lease is re-created at the
 // next hourly resync). The exchange's invalid_scope is tried again within ExchangeScopeWaitTimeout of the
 // subscription's first, its last try at the window's end, and is final after it. Answers whether the refusal was
-// final, and the error: nil once the lease answered 200, or where the subscription has moved or ended.
+// final, and the error: nil once the lease answered 200, or where the subscription has moved or ended, or the client went
+// over to another store meanwhile, which is asked in the next round.
 func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 	attempted := func() *evsSubscriptionView {
 		self.stateLock.Lock()
@@ -1088,6 +1089,15 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			}
 			return
 		}
+		if self.client.http.currentEndpoint().baseUrl != endpoint.baseUrl && (err == nil || ctx.Err() == nil) {
+			// the store left gave it, or refused it, as with the moved answer that brought the client over: the one in use now
+			// is asked for its own in the next round
+			obsolete = true
+			if err != nil {
+				state.leaseDueAt, state.leaseFailureCount, state.scopeRefusedAt = time.Time{}, 0, time.Time{}
+			}
+			return
+		}
 		if err != nil {
 			state.leaseFailureCount += 1
 			wait := min(settings.SubscribeRetryMinWait<<min(16, state.leaseFailureCount-1), settings.SubscribeRetryMaxWait)
@@ -1119,11 +1129,6 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 				state.scopeRefusedAt = time.Time{}
 			}
 			state.leaseDueAt = now.Add(wait)
-			return
-		}
-		if self.client.http.currentEndpoint().baseUrl != endpoint.baseUrl {
-			// the store left gave it: the one in use now is asked for its own in the next round
-			obsolete = true
 			return
 		}
 		state.leasedAt, state.leasedHeld = now, endpoint.peerAuthenticated
