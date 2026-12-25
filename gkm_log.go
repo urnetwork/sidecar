@@ -55,23 +55,13 @@ func gkmLogRecordName(repoId Id) string {
 
 // The log the repo's records are of, nil where none is named yet.
 func (self *GkmGroupClient) recordsLog(repoId Id) ([]byte, error) {
-	encoded, err := self.getRecord(gkmLogRecordName(repoId))
-	if errors.Is(err, ErrGkmKeyMissing) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(encoded) != 1+sha256.Size || encoded[0] != gkmRecordVersion {
-		return nil, fmt.Errorf("%w: the log of a repo's records", ErrGkmMalformed)
-	}
-	return encoded[1:], nil
+	return self.records.log(repoId)
 }
 
 // Names the log the repo's records are of.
 func (self *GkmGroupClient) putRecordsLog(repoId Id, log []byte) error {
 	defer lockGkmRepoRecords(repoId)()
-	if err := self.records.checkForgotten(repoId); err != nil {
+	if err := self.records.checkForgottenIn(repoId, log); err != nil {
 		return err
 	}
 	return self.args.Secrets.Put(gkmLogRecordName(repoId), append([]byte{gkmRecordVersion}, log...))

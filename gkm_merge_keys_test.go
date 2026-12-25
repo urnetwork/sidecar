@@ -1,0 +1,295 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// A storage merged into another, on a second device of the person: which carried form may take the keys of the old log
+// along (checkCarrier with Sidecar.GkmSourceAuth), and which of the two logs' keys a shred takes (ForgetRepoIn).
+
+package sidecar
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Saves log in the device's directory as its follower does, with the heads of the bases it stands on verified or not.
+func saveGkmSourceLogTest(t *testing.T, device *storageJoinTestDevice, directory string, log *ConfigLog, networkId Id, fullTail bool, verified bool) SidecarStore {
+	t.Helper()
+	store, err := device.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultConfigClientSettings()
+	settings.RetainFullTail = fullTail
+	client := &ConfigClient{
+		args: &ConfigClientArgs{NetworkId: networkId, Store: store}, settings: settings, cancel: func() {},
+		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
+	}
+	facts := &ConfigHeadFacts{policySha256: make([]byte, sha256.Size), bridgeAdminSha256: make([]byte, sha256.Size)}
+	for _, base := range []*configBase{log.State().base, log.State().previousBase} {
+		if base != nil && verified {
+			client.rememberHead(base.header.GetConfigHeadSha256(), base.header.GetConfigVersion(), base.chain, facts, false)
+		}
+	}
+	client.configLog.Store(log)
+	if err := client.save(nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// A form device signed, which carries the ladder of the log genesis names.
+func newGkmMergeTestForm(t *testing.T, repoId Id, genesis [sha256.Size]byte, device testConfigDevice) *gkmVerifiedForm {
+	t.Helper()
+	groupId := NewId()
+	moved := &GkmMovedLadder{MigrationId: NewId(), SourceGenesis: genesis, Cause: GkmCauseRemove}
+	body, err := proto.Marshal(&protocol.GroupForm{
+		RepoId: repoId.Bytes(), GroupId: groupId.Bytes(), Auth: gkmTestAuth(20), Generation: 1, Moved: moved.Bytes(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := gkmSignedBytes(&bridge.Signed{
+		Body: body, SignerId: device.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_GROUP_FORM),
+		Signature: device.signingKey().Sign(gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, body),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &gkmVerifiedForm{
+		signedBytes: raw, signerId: device.sidecarId, groupId: groupId, generation: 1, auth: gkmTestAuth(20), moved: moved,
+	}
+}
+
+func TestStorageMergeKeysFollowOnlyTheOldLogsWord(t *testing.T) {
+	old := newTestConfigNet(t)
+	carrier := old.device("merge carrier", old.ownerMemberId)
+	removed := old.device("merge removed", old.ownerMemberId)
+	own := old.device("merge own", old.ownerMemberId)
+	for _, device := range []testConfigDevice{carrier, removed, own} {
+		old.admitDevice(old.owner, device, 0)
+	}
+	plain := old.admitMemberDevice("merge plain")
+	repoId := old.createRepo("merged")
+	// the log keeps no entry before the first of these bases, so each device's key is there by its hash alone
+	old.fold(old.owner, old.n, 2)
+	old.fold(old.owner, old.n, 3)
+	before := old.newReader()
+	// signed by a device whose key no entry after the base brings
+	old.mustPost(carrier, bridge.SignedType_SIGNED_SIDECAR_REVOKE, old.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	genesis := bridge.GenesisChain(old.signedGenesis)
+
+	device := newStorageJoinTestDevice(t, old.networkId, own)
+	sidecar := device.sidecar
+	sidecar.ConfigFollower().settings.ConfigClient = &ConfigClientSettings{LogSettings: testConfigLogSettings()}
+	client, err := NewGkmGroupClient(&GkmGroupClientArgs{
+		SidecarId: own.sidecarId, NetworkId: old.networkId, Api: &gkmClientRecordsTestApi{},
+		Sign:              newGkmTestSigner("merge own").sign,
+		IdentityPublicKey: own.publicKey(),
+		Secrets:           device.instance.secrets(old.networkId, gkmUpkeepSecretsNamespace),
+		SourceAuth:        sidecar.GkmSourceAuth(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// who may take the keys along, with the old log's state at pin, 0 for none
+	require := func(step string, pin uint64, allowed ...testConfigDevice) {
+		t.Helper()
+		state := client.args.SourceAuth(genesis[:])
+		if pin == 0 && state != nil || pin != 0 && (state == nil || state.Pin().GetVersion() != pin) {
+			t.Fatalf("%s: the old log's state is %v, wanted it at %d", step, state, pin)
+		}
+		for _, signer := range []testConfigDevice{old.owner, carrier, removed, own, plain} {
+			want := false
+			for _, device := range allowed {
+				want = want || device.sidecarId == signer.sidecarId
+			}
+			source, err := client.checkCarrier(repoId, newGkmMergeTestForm(t, repoId, genesis, signer))
+			if want && (err != nil || (source == nil) != (pin == 0)) || !want && !errors.Is(err, ErrGkmNotWriter) {
+				t.Errorf("%s: a form of %s: %v, wanted it taken: %v", step, signer.sidecarId, err, want)
+			}
+		}
+	}
+
+	require("no folder", 0, own)
+	hosted := saveGkmSourceLogTest(t, device, sidecarAuthlogDirectoryName, old.log, old.networkId, true, true)
+	require("a key nothing here has", 0, own)
+
+	// the log this device follows now, which admits the person's devices too
+	merged := newTestConfigNetOf(t, "merge into")
+	for _, device := range []testConfigDevice{carrier, removed, own} {
+		merged.admitDevice(merged.owner, device, 0)
+	}
+	following := &ConfigClient{cancel: func() {}}
+	following.configLog.Store(merged.log)
+	t.Cleanup(sidecar.setAuthority(following.Authority()))
+	read := func() []byte {
+		t.Helper()
+		reader, err := hosted.Open(configClientFileName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		file, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	file := read()
+	require("the hosted folder", old.n, old.owner, carrier, own)
+	if entries, err := hosted.List(""); err != nil || len(entries) != 1 || !bytes.Equal(read(), file) {
+		t.Errorf("the folder was written: %v, %v", entries, err)
+	}
+
+	// an older copy of the log speaks for nobody the newer one removed
+	joined := fmt.Sprintf("%s-joined-%x", sidecarAuthlogDirectoryName, genesis)
+	saveGkmSourceLogTest(t, device, joined, before, old.networkId, true, true)
+	require("an older copy beside it", old.n, old.owner, carrier, own)
+	saveGkmSourceLogTest(t, device, sidecarAuthlogDirectoryName, old.log, old.networkId, false, true)
+	require("a newer copy with no rows", 0, own)
+	saveGkmSourceLogTest(t, device, sidecarAuthlogDirectoryName, old.log, old.networkId, true, false)
+	require("a newer copy whose config head this device never verified", 0, own)
+	if err := hosted.Remove(configClientFileName); err != nil {
+		t.Fatal(err)
+	}
+	require("the older copy alone", before.State().n, old.owner, carrier, removed, own)
+
+	// another log in the hosted folder is not the one asked for
+	saveGkmSourceLogTest(t, device, sidecarAuthlogDirectoryName, merged.log, old.networkId, true, true)
+	saveGkmSourceLogTest(t, device, joined, old.log, old.networkId, true, true)
+	require("another log's folder beside it", old.n, old.owner, carrier, own)
+	other := sha256.Sum256([]byte("a log this device never followed"))
+	if state := client.args.SourceAuth(other[:]); state != nil {
+		t.Errorf("a log this device never followed gives %v", state)
+	}
+}
+
+func TestStorageMergeForgetsOnlyInItsLog(t *testing.T) {
+	instance, _ := scratchTestOsInstance(t, t.TempDir(), newFakeKeyStore())
+	signer := newGkmTestSigner("merge forgets")
+	keys, generations := gkmTestLadder(t, signer)
+	repoId := keys[0].RepoId()
+	oldLog, newLog := sha256.Sum256([]byte("the old log")), sha256.Sum256([]byte("the new log"))
+	var enrolled []byte
+	newClient := func(namespace string) *GkmGroupClient {
+		t.Helper()
+		client, err := NewGkmGroupClient(&GkmGroupClientArgs{
+			SidecarId: signer.sidecarId, NetworkId: testNetworkId, Api: &gkmClientRecordsTestApi{}, Sign: signer.sign,
+			Secrets:     instance.secrets(testNetworkId, namespace),
+			EnrolledLog: func() ([]byte, error) { return enrolled, nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	// keeps the repo's first generations, as records of log, nil for records that name none
+	keep := func(client *GkmGroupClient, log []byte, count int) error {
+		if log != nil {
+			if err := client.putRecordsLog(repoId, log); err != nil {
+				return err
+			}
+		}
+		for i := range count {
+			if err := client.putHeldGeneration(repoId, &gkmHeldGeneration{generation: generations[i], key: keys[i]}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	mustKeep := func(client *GkmGroupClient, log []byte, count int) {
+		t.Helper()
+		if err := keep(client, log, count); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forget := func(client *GkmGroupClient, log []byte) {
+		t.Helper()
+		if err := client.ForgetRepoIn(t.Context(), repoId, log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireHeld := func(step string, client *GkmGroupClient, want bool) {
+		t.Helper()
+		held, err := client.heldGeneration(repoId, 1)
+		if want && (err != nil || held.key == nil) || !want && !errors.Is(err, ErrGkmKeyMissing) {
+			t.Errorf("%s: the key is held: %v, wanted %v", step, err, want)
+		}
+	}
+
+	// this device's records are of the new log already, and three moves left copies beside them
+	network := newClient(gkmUpkeepSecretsNamespace)
+	copyOfNew, copyOfOld, unnamed := newClient(gkmMigrationSecretsNamespace("0a")), newClient(gkmMigrationSecretsNamespace("0b")), newClient(gkmMigrationSecretsNamespace("0c"))
+	mustKeep(network, newLog[:], 1)
+	mustKeep(copyOfNew, newLog[:], 1)
+	mustKeep(copyOfOld, oldLog[:], 1)
+	mustKeep(unnamed, nil, 1)
+	forget(network, oldLog[:])
+	requireHeld("the new log's after a shred in the old one", network, true)
+	requireHeld("a copy of the new log's", copyOfNew, true)
+	requireHeld("a copy of the old log's", copyOfOld, false)
+	requireHeld("a ladder on its way", unnamed, false)
+	for name, client := range map[string]*GkmGroupClient{"the network's": network, "a copy": copyOfNew} {
+		if err := keep(client, nil, 2); err != nil {
+			t.Errorf("%s: a later key of the new log: %v", name, err)
+		}
+	}
+	if err := keep(copyOfOld, oldLog[:], 1); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("a key of the old log put back after the shred: %v", err)
+	}
+	if err := keep(unnamed, nil, 1); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("a key of no named log put back after the shred: %v", err)
+	}
+	forget(network, newLog[:])
+	requireHeld("the new log's after its own shred", network, false)
+	requireHeld("its copy", copyOfNew, false)
+
+	// a repo shredded in the old log and then given over: the new log's keys come in, and a shred run again spares them
+	network = newClient(gkmMigrationSecretsNamespace("0d"))
+	mustKeep(network, oldLog[:], 1)
+	forget(network, oldLog[:])
+	requireHeld("the old log's after its own shred", network, false)
+	if err := keep(network, oldLog[:], 1); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("the old log's put back after the shred: %v", err)
+	}
+	mustKeep(network, newLog[:], 1)
+	forget(network, oldLog[:])
+	requireHeld("the new log's after the old one's shred ran again", network, true)
+	forget(network, nil)
+	requireHeld("every log's", network, false)
+	if err := keep(network, newLog[:], 1); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("a key put back after a shred of every log: %v", err)
+	}
+
+	// a damaged marker ends no shred, and counts for every log from then on
+	damaged := newClient(gkmMigrationSecretsNamespace("0f"))
+	mustKeep(damaged, oldLog[:], 1)
+	if err := damaged.records.write(gkmForgottenRecordName(repoId), []byte{gkmRecordVersion, 1}); err != nil {
+		t.Fatal(err)
+	}
+	forget(damaged, oldLog[:])
+	requireHeld("the old log's behind a damaged marker", damaged, false)
+	if err := keep(damaged, newLog[:], 1); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("a key put back after a shred with a damaged marker: %v", err)
+	}
+
+	// records from before they named their log are of the one this device enrolled in
+	enrolled = oldLog[:]
+	older := newClient(gkmMigrationSecretsNamespace("0e"))
+	mustKeep(older, nil, 1)
+	forget(older, newLog[:])
+	requireHeld("unnamed records after another log's shred", older, true)
+	forget(older, oldLog[:])
+	requireHeld("unnamed records after their log's shred", older, false)
+	if err := older.ForgetRepoIn(t.Context(), repoId, []byte{1}); !errors.Is(err, ErrGkmMalformed) {
+		t.Errorf("a log's name of one byte: %v", err)
+	}
+}

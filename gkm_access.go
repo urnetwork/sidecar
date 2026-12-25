@@ -34,7 +34,9 @@
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
 //	                pending and sync records, the copies a move's clients keep of them under gkm/migrate/, and its
 //	                group's MLS state. Each device runs it by itself for a repo its state shows deleted with now
-//	                (forgetShredded), once hints are attached
+//	                (forgetShredded), once hints are attached. It takes the records of the log the repo was shredded
+//	                in: a merged storage's repos stand under one id in two logs, and the keys of the other log open
+//	                what that one's store still holds
 //
 // §11.7's checkpoint signal is EvsRepoKey.Cause: a REMOVE generation's first write to each file is a full
 // checkpoint (R-KEYS-3).
@@ -47,8 +49,13 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -389,9 +396,23 @@ func (self *gkmGroupManager) rotationDueInFlow(state GkmAuthView) (GkmCause, boo
 	return pending.RotateCause, pending.Rotate, nil
 }
 
-// §11.12's shred. See the file header. An engine that cannot drop a group's state leaves the shred undone here,
-// with an error, rather than read as done.
+// ForgetRepoIn for a shred in the log this client's newest state is of, every log before its first state.
 func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
+	var log []byte
+	if state, err := self.currentState(); err == nil {
+		log = gkmStateLog(state)
+	}
+	return self.ForgetRepoIn(ctx, repoId, log)
+}
+
+var _ GkmLogForgetter = (*GkmGroupClient)(nil)
+
+// §11.12's shred in the log genesisSha256 names. See the file header. An engine that cannot drop a group's state leaves
+// the shred undone here, with an error, rather than read as done.
+func (self *GkmGroupClient) ForgetRepoIn(ctx context.Context, repoId Id, genesisSha256 []byte) error {
+	if genesisSha256 != nil && len(genesisSha256) != sha256.Size {
+		return fmt.Errorf("%w: a log's A_0 of %d bytes", ErrGkmMalformed, len(genesisSha256))
+	}
 	if !self.holdsState() {
 		return fmt.Errorf("%w: this process does not hold the network's state", ErrGkmUnavailable)
 	}
@@ -400,6 +421,11 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 	defer manager.flowLock.Unlock()
 	manager.keyReadLock.Lock()
 	defer manager.keyReadLock.Unlock()
+	if goes, err := manager.recordsGoWith(genesisSha256); err != nil {
+		return err
+	} else if !goes {
+		return self.records.forgetMoved(repoId, genesisSha256)
+	}
 	pins, err := self.repoPins(repoId)
 	if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
 		return err
@@ -414,10 +440,10 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 		}
 	}
 	// a move's copies first: a shred cut short there still has the pins, and runs again
-	if err := self.records.forgetMoved(repoId); err != nil {
+	if err := self.records.forgetMoved(repoId, genesisSha256); err != nil {
 		return err
 	}
-	if err := self.records.forget(repoId); err != nil {
+	if err := self.records.forget(repoId, genesisSha256); err != nil {
 		return err
 	}
 	self.stateLock.Lock()
@@ -425,6 +451,51 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 	delete(self.repoIdHeads, repoId)
 	delete(self.repoIdWantAskedAt, repoId)
 	return nil
+}
+
+// Whether the repo's records go with its shred in log: all of them with nil for the log. Records that name none
+// (gkm_log.go) are judged as a flow at a state of that log judges them, and where no state tells, by the log this
+// device enrolled in. ErrGkmAuthAhead while its state has yet to reach their pin. The caller holds the group's flow.
+func (self *gkmGroupManager) recordsGoWith(log []byte) (bool, error) {
+	client := self.client
+	if log == nil {
+		return true, nil
+	}
+	named, err := client.recordsLog(self.repoId)
+	if err != nil || named != nil {
+		return bytes.Equal(named, log), err
+	}
+	newest, err := client.newestHeldGeneration(self.repoId)
+	if errors.Is(err, ErrGkmKeyMissing) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	standing := ErrGkmAuthNotRetained
+	if state, err := client.currentState(); err == nil && bytes.Equal(gkmStateLog(state), log) {
+		floor, err := self.recordsFloor(newest)
+		if err != nil {
+			return false, err
+		}
+		standing = gkmPinStanding(state, floor)
+	}
+	if standing == nil || errors.Is(standing, ErrGkmAuthOffChain) {
+		return standing == nil, nil
+	}
+	if client.args.EnrolledLog != nil {
+		enrolled, err := client.args.EnrolledLog()
+		if err != nil {
+			return false, fmt.Errorf("the log this sidecar enrolled in: %w", err)
+		}
+		if len(enrolled) != 0 {
+			return bytes.Equal(enrolled, log), nil
+		}
+	}
+	if errors.Is(standing, ErrGkmAuthAhead) {
+		return false, standing
+	}
+	return true, nil
 }
 
 // Whether nothing brings the repo back (§8.8): deleted with now. A restorable deletion's 7 days end by an entry's time,
@@ -439,19 +510,47 @@ func (self *GkmGroupClient) forgetShredded(ctx context.Context, state GkmAuthVie
 	if !self.holdsState() || self.authForked() {
 		return
 	}
-	repoIds, err := self.heldRepoIds()
+	repoIds, err := self.keptRepoIds()
 	if err != nil {
 		self.logFlowError("shredded repos", err)
 		return
 	}
+	log := gkmStateLog(state)
 	for _, repoId := range repoIds {
 		if ctx.Err() != nil {
 			return
 		}
 		if gkmRepoShredded(state.Repo(repoId)) {
-			self.logFlowError("forget a shredded repo", self.ForgetRepo(ctx, repoId))
+			self.logFlowError("forget a shredded repo", self.ForgetRepoIn(ctx, repoId, log))
 		}
 	}
+}
+
+// heldRepoIds with the repos of which a move's clients alone hold a group (forgetMoved): a copy made for the log this
+// device follows outlives its own records, which went with a shred in the log it came from.
+func (self *GkmGroupClient) keptRepoIds() ([]Id, error) {
+	names, err := self.args.Secrets.List("")
+	if err != nil {
+		return nil, err
+	}
+	kept := map[Id]bool{}
+	for _, name := range names {
+		path, found := strings.CutSuffix(name, "/pins")
+		if scoped, moved := strings.CutPrefix(path, gkmMigrationSecretsPrefix); moved {
+			_, path, _ = strings.Cut(scoped, "/")
+		}
+		if !found {
+			continue
+		}
+		idBytes, err := hex.DecodeString(path)
+		if err != nil {
+			continue
+		}
+		if repoId, err := IdFromBytes(idBytes); err == nil {
+			kept[repoId] = true
+		}
+	}
+	return slices.SortedFunc(maps.Keys(kept), Id.Cmp), nil
 }
 
 // Rotates before a write when the adopted moved form or a legacy local mark requires it. A retry keeps its
