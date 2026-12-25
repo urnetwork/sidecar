@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The daemon's git ssh front, and whose keys it takes (evs_local_ssh_daemon.go).
+
 import (
 	"bytes"
 	"context"

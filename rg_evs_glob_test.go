@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A slash glob of ur rg over an evs ref.
+
 import (
 	"slices"
 	"testing"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What the daemon's IMAP reads ahead, reads again and keeps.
+
 import (
 	"context"
 	"errors"

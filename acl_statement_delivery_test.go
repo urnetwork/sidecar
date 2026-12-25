@@ -1,5 +1,7 @@
 package sidecar
 
+// An approver's device filing an approval in the log for a requester that does not read it (acl_statement_delivery.go).
+
 import (
 	"errors"
 	"testing"

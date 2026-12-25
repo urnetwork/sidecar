@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The charge mismatches the daemon's status names (infer_charge_daemon.go).
+
 import (
 	"context"
 	"encoding/json"

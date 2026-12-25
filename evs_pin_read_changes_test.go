@@ -1,5 +1,7 @@
 package sidecar
 
+// The pins' read records kept beside their whole file (evs_pin_read_changes.go).
+
 import (
 	"errors"
 	"fmt"

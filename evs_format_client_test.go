@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The second format's drops and gate on a bound evs client (evs_format_client.go).
+
 import (
 	"bytes"
 	"errors"

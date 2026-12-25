@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A router with a test around its calls (infer_router_testhooks.go).
+
 import (
 	"context"
 	"errors"

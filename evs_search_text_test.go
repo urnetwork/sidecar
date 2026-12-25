@@ -2,6 +2,8 @@
 
 package sidecar
 
+// How many texts are kept for searches, and which go first (evs_search_text.go).
+
 import (
 	"strings"
 	"testing"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The branches a device that left writes out, though another of the push is broken.
+
 import (
 	"encoding/json"
 	"errors"

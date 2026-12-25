@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a search says of a push its writer left unindexed (search_unindexed.go).
+
 import (
 	"context"
 	"slices"
