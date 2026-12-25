@@ -64,6 +64,12 @@ type storageMigrateKeysCarry struct {
 
 func newStorageMigrateKeysCarry(t *testing.T) *storageMigrateKeysCarry {
 	t.Helper()
+	return newStorageMigrateKeysCarryTo(t, nil)
+}
+
+// The carry to the key service destApi gives its mover, nil for the fake.
+func newStorageMigrateKeysCarryTo(t *testing.T, destApi func(carry *storageMigrateKeysCarry) sidecar.GkmGroupApi) *storageMigrateKeysCarry {
+	t.Helper()
 	source := newGkmFenceWorld(t)
 	mover, reformer := source.flows[source.b], source.flows[source.a]
 	carry := &storageMigrateKeysCarry{source: source, mover: mover, reformer: reformer, migrationId: sidecar.NewId(),
@@ -89,8 +95,12 @@ func newStorageMigrateKeysCarry(t *testing.T) *storageMigrateKeysCarry {
 	destination.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: mover.id.Bytes(), At: 1}}
 	destination.grant(true, source.b)
 	carry.destStore = newGkmFakeStore(t, source.clock)
+	var groupApi sidecar.GkmGroupApi = carry.destStore.api(mover.label, mover.id)
+	if destApi != nil {
+		groupApi = destApi(carry)
+	}
 	destClient, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
-		SidecarId: mover.id, Api: carry.destStore.api(mover.label, mover.id), Sign: mover.signer.Sign,
+		SidecarId: mover.id, Api: groupApi, Sign: mover.signer.Sign,
 		Secrets: newGkmFakeSecrets(), Clock: source.clock,
 	})
 	if err != nil {
