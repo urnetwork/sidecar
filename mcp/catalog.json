@@ -636,6 +636,12 @@
                         "updated": {
                           "type": "string"
                         },
+                        "deadline": {
+                          "type": "string"
+                        },
+                        "first_pass": {
+                          "type": "string"
+                        },
                         "check": {
                           "type": [
                             "null",
@@ -1248,6 +1254,12 @@
                       "type": "string"
                     },
                     "updated": {
+                      "type": "string"
+                    },
+                    "deadline": {
+                      "type": "string"
+                    },
+                    "first_pass": {
                       "type": "string"
                     },
                     "check": {
