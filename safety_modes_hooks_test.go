@@ -91,3 +91,34 @@ func TestSafetyApprovalModeTurnInAnotherNetwork(t *testing.T) {
 		t.Errorf("a choice whose turn came in another network: %v, %d pushes", err, len(server.postedStatements))
 	}
 }
+
+// A person confirms a review of asking while their earlier choice of automatic approval is still being written. The file
+// holds what they reviewed, so out of turn the review would find nothing to write and end well, and automatic approval
+// would land after it. In its turn it finds the earlier choice in the file, and the person looks again.
+func TestSafetyApprovalReviewWaitsForTheChoiceBefore(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, `{"version":1,"approvals":{"mode":"ask"}}`)
+	review := testSafetyApprovalReview(t, world, "ask")
+	waits, ended := make(chan struct{}, 1), make(chan error, 1)
+	SetTestHooks(&TestHooks{Barrier: func(name string, key string) {
+		if name == "approvals.mode.turn" {
+			waits <- struct{}{}
+		}
+	}})
+	defer SetTestHooks(nil)
+	core := world.core
+	core.approvalsModeLock.Lock()
+	go func() {
+		_, err := core.SetSafetyApprovalSettingsIfCurrent(core.ctx, testMemberConfigConfirmed, review, nil)
+		ended <- err
+	}()
+	select {
+	case <-waits:
+	case err := <-ended:
+		t.Fatalf("the review ended before the choice before it: %v", err)
+	}
+	world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"approvals":{"mode":"auto"}}`)})
+	core.approvalsModeLock.Unlock()
+	if err := <-ended; !errors.Is(err, ErrSafetyApprovalSettingsChanged) || len(server.postedStatements) != 0 {
+		t.Errorf("a review of what the choice before it changed: %v, %d pushes", err, len(server.postedStatements))
+	}
+}
