@@ -140,3 +140,26 @@ func TestEvsQueueKeepsAFileWhereThePersonMadeADirectory(t *testing.T) {
 	device.requireRead(t, "draft.txt", []byte("a draft"))
 	device.requireStays(t, stays)
 }
+
+// An older change that the island takes at no try, a file below a path where the person keeps a file since, stays with what
+// it holds. It does not end refused, which would drop the text.
+func TestEvsQueueKeepsAChangeTheIslandTakesAtNoTry(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	stays := device.waits(t, "trip/plan.txt", []byte("the older plan"))
+	device.waits(t, "draft.txt", []byte("a draft"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.commit(t, "trip", []byte("the person's own"))
+	device.take(t, "", 0)
+	device.requireRead(t, "trip", []byte("the person's own"))
+	device.requireRead(t, "draft.txt", []byte("a draft"))
+	device.requireStays(t, stays)
+	records, _, err := device.test.client.writeQueue().leftBehind(device.own, true)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("%d changes are left over, %v", len(records), err)
+	}
+	record := records[0]
+	if err := device.test.client.writeQueue().checkContent(record.RepoId, record.QueueId, record.Writes[0].Content); err != nil {
+		t.Errorf("what the change that stays holds does not read: %v", err)
+	}
+}

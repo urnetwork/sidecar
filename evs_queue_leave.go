@@ -17,6 +17,7 @@
 //	person   what the person writes or deletes on the island while older changes still come is newer than each of them: a
 //	         write is held to the version the queue itself wrote last, none for a path it has not written, and one that
 //	         finds another stays, while a removal has nothing left to do
+//	kind     a change that the island takes at no try stays too, as a file below a path where the person keeps a file
 //	refused  a repo that cannot be made or written yet keeps none of the others back. One the person deletes on the island
 //	         while its changes still come is not made again: what had not come stays
 //	git      before a repo's files: each branch with a push waiting comes whole, with its history, out of the bare
@@ -502,8 +503,9 @@ func (self *EvsRepo) standsAsPushed(ctx context.Context, refId Id, write *evsQue
 	return nil, nil
 }
 
-// Has record stay: the person's own change on the island is newer (the file header's person row).
-func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord) error {
+// Has record stay, for why, which names no path: the person's own change on the island is newer, or the island takes no
+// such change (the file header's person and kind rows).
+func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord, why string) error {
 	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
@@ -516,7 +518,7 @@ func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord) error
 		return nil
 	}()
 	if err == nil {
-		self.client.log.Infof("[evs]a change made for the store that left this device stays with it: its path was changed here since")
+		self.client.log.Infof("[evs]a change made for the store that left this device stays with it: %s", why)
 		self.changed()
 	}
 	return err
@@ -613,7 +615,7 @@ func (self *evsQueue) pushLeft(ctx context.Context, store SidecarStore, genesis 
 	var err error
 	if 0 < len(writes) {
 		if err = push(writes); errors.Is(err, ErrEvsPathMoved) {
-			return self.passLeft(store, record)
+			return self.passLeft(store, record, "its path was changed here since")
 		}
 	}
 	for _, removal := range removals {
@@ -626,8 +628,7 @@ func (self *evsQueue) pushLeft(ctx context.Context, store SidecarStore, genesis 
 		}
 	}
 	if slices.ContainsFunc(evsQueueInvalidErrors, func(invalid error) bool { return errors.Is(err, invalid) }) {
-		record.State, record.Code = EvsQueueRefused, EvsQueueCodeFailed
-		return self.end(record)
+		return self.passLeft(store, record, "its path takes no such change here")
 	}
 	return err
 }
