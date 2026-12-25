@@ -101,6 +101,9 @@ type TaskRun struct {
 	ChargeNanoUsd *uint64
 	Turns         *int
 	Elapsed       *time.Duration
+	// Whether the run opened each skill it could have, by the skill's name (§54.3): the release's area skills and those of
+	// a teacher pack. Nil where nobody read the run's record for it, which counts as nothing known.
+	Skills map[string]sidecar.SkillOpening
 }
 
 // Profile capabilities must match for a task across strengths and rounds.

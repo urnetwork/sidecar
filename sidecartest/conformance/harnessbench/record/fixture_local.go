@@ -44,6 +44,8 @@ type LocalFixtureTask struct {
 	Elapsed      *time.Duration
 	AllowedTools []string
 	Checker      LocalFixtureChecker
+	// The Harness's own events of the run, with the text of each skill it could open. Nil reports no openings.
+	Transcript *sidecar.SkillTranscript
 }
 
 // Materializes an arm's local preflight rows from the authorized reader and the controller's frozen checkers. The
@@ -112,9 +114,16 @@ func ReadLocalFixtureTasks(ctx context.Context, expected LocalFixtureLabels, tas
 		if recordVerdict != harnessbench.RecordClean || (checkerVerdict != harnessbench.CheckerPass && checkerVerdict != harnessbench.CheckerFail) {
 			return nil, fmt.Errorf("%w: task %q checker left a verdict unknown", ErrLocalFixtureEvidence, task.TaskId)
 		}
+		var skills map[string]sidecar.SkillOpening
+		if task.Transcript != nil {
+			skills = map[string]sidecar.SkillOpening{}
+			for name := range task.Transcript.SkillTexts {
+				skills[name] = task.Transcript.Opening(name)
+			}
+		}
 		rows = append(rows, harnessbench.TaskRun{
 			TaskId: task.TaskId, RunId: runId, Profile: harnessbench.ProfileLocal, Checker: checkerVerdict, Record: recordVerdict,
-			AppliedLimit: harnessbench.RunLimit{Duration: task.TimeLimit}, Turns: &turns, Elapsed: &elapsed,
+			AppliedLimit: harnessbench.RunLimit{Duration: task.TimeLimit}, Turns: &turns, Elapsed: &elapsed, Skills: skills,
 		})
 	}
 	return rows, nil

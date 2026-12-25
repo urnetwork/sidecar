@@ -143,6 +143,9 @@ type ProgramTemplateUpdate struct {
 	Version          string `json:"version"`
 	Repository       string `json:"repository"`
 	Proposal         bool   `json:"proposal"`
+	// What the eval suite teaches and the model that writes it, which an update keeps. "" for none.
+	Library    string `json:"library,omitempty"`
+	DraftModel string `json:"draft_model,omitempty"`
 }
 
 // Compare dotted decimal versions without integer overflow. An unrecognized
@@ -184,8 +187,12 @@ func (self *Program) templateUpdate(entryId Id) *ProgramTemplateUpdate {
 	if latest == nil || !templateNewer(latest.Template.Version, selected.Version) {
 		return nil
 	}
-	return &ProgramTemplateUpdate{EntryId: entryId, InstalledVersion: selected.Version, Template: selected.Id, Version: latest.Template.Version, Repository: selected.Selection.Repository,
+	update := &ProgramTemplateUpdate{EntryId: entryId, InstalledVersion: selected.Version, Template: selected.Id, Version: latest.Template.Version, Repository: selected.Selection.Repository,
 		Proposal: !self.Trusted || self.Source != "" || !self.matchesTemplateOrigin()}
+	if selected.Selection.Library != "" {
+		update.Library, update.DraftModel = selected.Selection.Library, selected.Selection.DraftModel
+	}
+	return update
 }
 
 // An older, authenticated install matches its own saved digest, even though
