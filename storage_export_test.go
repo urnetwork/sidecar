@@ -865,8 +865,8 @@ func TestStorageExportIntoAnExportIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := storageExportTestTree(t, root)
-	_, err = store.export(t, filepath.Join(root, first.Directory), 0)
-	if refusal := sidecar.StorageActRefusal(err); refusal == nil || refusal.Code != sidecar.StorageRefusalFolder {
+	refusal := (*sidecar.StorageRefusalError)(nil)
+	if _, err := store.export(t, filepath.Join(root, first.Directory), 0); !errors.As(err, &refusal) || refusal.Code != sidecar.StorageRefusalFolder {
 		t.Fatalf("an export into %s: %v", first.Directory, err)
 	}
 	if after := storageExportTestTree(t, root); !maps.Equal(after, before) {
