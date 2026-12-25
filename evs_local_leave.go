@@ -521,8 +521,8 @@ type evsBundledRef struct {
 }
 
 // Writes what records push into a git bundle at path, which any git clones or fetches from; nil where no mount holds it.
-// git bundles a broken object as it lies, and nobody could clone that, so a branch that does not read whole stays out and
-// the others go in.
+// git bundles a broken object as it lies, and nobody could clone that, so a branch that does not read whole stays out,
+// and the others go in, with each push to it that reads whole itself.
 func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (*storageLeftBundle, error) {
 	mount, ok := self.Get(records[0].RepoId)
 	if !ok {
@@ -534,13 +534,28 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 		return nil, err
 	}
 	defer release()
+	judge := func(ref *evsBundledRef) error {
+		damaged, err := mount.damagedWithLock(ctx, ref.name, ref.tip)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if ref.unread = err; damaged {
+			ref.unread = errors.New("its history does not read whole on this device")
+		}
+		return nil
+	}
 	refs, ofRecord, tips := []*evsBundledRef{}, make([]*evsBundledRef, len(records)), []EvsGitOid{}
 	for i, record := range records {
 		if record.Git.New == "" {
 			// it deleted what it named
 			continue
 		}
-		ref, err := mount.bundledRef(ctx, record)
+		names := []string{EvsGitRefOfName(record.RefName), evsGitQueuePin(record.QueueId)}
+		if record.Kept != nil {
+			// what an import took, at the ref that keeps it (evs_local_imported.go)
+			names = []string{evsLocalKeptRef(record.Kept.MigrationId, record.Git.RefId)}
+		}
+		ref, err := mount.bundledRef(ctx, record, names)
 		if err != nil {
 			return nil, err
 		}
@@ -551,25 +566,42 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 		}
 		ofRecord[i] = ref
 	}
-	args := []string{"bundle", "create", "--progress", path}
 	if 0 < len(refs) {
 		found, err := mount.fsck(ctx, tips...)
 		if err != nil {
 			return nil, err
 		}
-		for _, ref := range refs {
-			if found != 0 {
-				damaged, err := mount.damagedWithLock(ctx, ref.name, ref.tip)
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				if ref.unread = err; damaged {
-					ref.unread = errors.New("its history does not read whole on this device")
+		if found != 0 {
+			for _, ref := range refs {
+				if err := judge(ref); err != nil {
+					return nil, err
 				}
 			}
-			if ref.unread == nil {
-				args = append(args, ref.name)
-			}
+		}
+	}
+	for i, ref := range ofRecord {
+		if ref == nil || ref.unread == nil || ref.name == "" || records[i].Kept != nil {
+			continue
+		}
+		// what broke may have come with a later push
+		own, err := mount.bundledRef(ctx, records[i], []string{evsGitQueuePin(records[i].QueueId)})
+		if err != nil {
+			return nil, err
+		}
+		if own.unread != nil || own.tip == ref.tip {
+			continue
+		}
+		if err := judge(own); err != nil {
+			return nil, err
+		}
+		if own.unread == nil {
+			refs, ofRecord[i] = append(refs, own), own
+		}
+	}
+	args := []string{"bundle", "create", "--progress", path}
+	for _, ref := range refs {
+		if ref.unread == nil {
+			args = append(args, ref.name)
 		}
 	}
 	bundle := &storageLeftBundle{Unread: make([]error, len(records))}
@@ -601,17 +633,12 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 	return bundle, ctx.Err()
 }
 
-// What git bundles the push of record by: its branch where that stands at the push or past it, and otherwise the ref that
-// keeps the push alone, as of one a later push took off the branch.
-func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord) (*evsBundledRef, error) {
+// What git bundles the push of record by: the first of the refs names that stands at the push or past it. The branch does
+// mostly, and the push's pin where a later push took it off the branch.
+func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord, names []string) (*evsBundledRef, error) {
 	pushed, err := evsOidOfText(record.Git.New)
 	if err != nil {
 		return nil, err
-	}
-	names := []string{EvsGitRefOfName(record.RefName), evsGitQueuePin(record.QueueId)}
-	if record.Kept != nil {
-		// what an import took, at the ref that keeps it (evs_local_imported.go)
-		names = []string{evsLocalKeptRef(record.Kept.MigrationId, record.Git.RefId)}
 	}
 	for _, name := range names {
 		tip, err := self.localRef(ctx, name)

@@ -15563,7 +15563,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           still on its way there and on a network's store what waits for that store alone), on another network's store
           too, which takes none of it, `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
-          they are, the branches that read whole as a git bundle, the entries as the record's export writes them: the person's own
+          they are, the branches that read whole as a git bundle, and of one that does not each push that does, the
+          entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
           with why, and the command says how many there are. A bundle has the pointer alone of a git-lfs file, so the
           index names each such file too, with where its content is. A merge of
