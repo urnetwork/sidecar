@@ -348,6 +348,150 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"cli/app_daemon_e2e_test.go time.After": {
+				since: "2026-12-25",
+				why:   "waits for a file that a child process writes, which no barrier of this process can say; its end only takes the next look",
+			},
+			"cli/cmd_mail_address_test.go time.After": {
+				since: "2026-12-25",
+				why:   "answers after half of the time that a call may take, which is the real connection's own",
+			},
+			"cli/cmd_status_standing_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside a daemon at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/daemon_harness_websearch_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside a search over the daemon's real socket, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/in_app_e2e_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "kills a child process at a moment of its work that chance picks, and holds what is on its disk to be whole after every one; the wait's end proves nothing",
+			},
+			"cli/in_app_process_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the guard of a wait on a child process, whose end answers that it came too late, which fails the test that asked",
+			},
+			"cli/in_app_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"cli/logout_island_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/phone_island_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/presence_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in for a person who takes 2 s at the prompt, longer than a call may take, whose time is the real connection's own",
+			},
+			"cli/record_vault_member_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside daemons at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"cli/ur_process_test.go time.After": {
+				since: "2026-12-25",
+				why:   "tries again for a lock that another process holds, which no barrier of this process can say; its end only takes the next look",
+			},
+			"evs_read_slow_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"evs_read_slow_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"git_fs_pipe_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the guard of an open that must not wait on a pipe, whose end answers false, which fails the caller, and the pause between two openings of the pipe's other end",
+			},
+			"git_host_open_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"git_host_open_test.go time.AfterFunc": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"go_app_world_test.go time.NewTimer": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on where nothing changed for 20 ms, since a timer of the core's may be what the test waits for; its end proves nothing, and the test's own guard fails it",
+			},
+			"goapp/tool_process_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in tool's process whose whole work is to stay, so that only its starter's end can end it; the sleep's end clears a leftover and proves nothing",
+			},
+			"goappengine/engine_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the engine times a program's slow turn by the real clock (SlowTurnTimeout), which the loop must outlast before it is stopped",
+			},
+			"goappengine/program_test.go time.AfterFunc": {
+				since: "2026-12-25",
+				why:   "ends a load a moment into its compile, which has no hook inside; the load must answer the same wherever the end meets it",
+			},
+			"infer_engine_litert_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in library call that takes a millisecond, so that one that doesn't wait for it meets it and fails the test; its end proves nothing",
+			},
+			"mail_on_approval_daemon_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"oauth_daemon_connect_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "pauses between two tries at a real loopback port, each of which uses up a port of the system's; and leaves the daemon the time to see a real connection end",
+			},
+			"smtpedgeservice/proof_stream_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in check that takes 2 ms, so that a check past the limit meets it and fails the test; its end proves nothing",
+			},
+			"smtpproof/measure_vole_test.go time.NewTicker": {
+				since: "2026-12-25",
+				why:   "the measurement reads the memory held at each tick of real time; the firing only takes the next sample and proves nothing",
+			},
+			"smtpproof/mx_fixture_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "holds a part back a moment after the MX's late record came, so that a sender that doesn't wait for the part goes past it and fails the test; its end proves nothing",
+			},
+			"smtpproof/proofprocess/process_linux_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in proof process whose whole work is to stay, so that only its starter's end can end it; the sleep's end clears a leftover and proves nothing",
+			},
+			"smtpproof/send_world_test.go time.NewTicker": {
+				since: "2026-12-25",
+				why:   "the engine's clock follows the real one, so that its waits and limits run beside real proofs as they do in service; a tick proves nothing",
+			},
+			"storageengines/first_repository_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"storageengines/memory_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the memory probe reads the heap every so often in real time; the firing only takes the next sample and proves nothing",
+			},
+			"storageengines/restore_alone_test.go time.After": {
+				since: "2026-12-25",
+				why:   "moves the fake clock on beside storage engines at work on a real disk, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
+			},
+			"storageengines/restore_alone_whole_test.go time.After": {
+				since: "2026-12-25",
+				why:   "asks again whether the mail comes on, which storage engines at work on a real disk decide, and a spin would take the processor from them; its end proves nothing, and the test's own deadline fails it",
+			},
+			"work_join_test.go time.After": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"work_join_test.go time.AfterFunc": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"work_join_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
 			"infer_engine_end_windows_test.go time.Sleep": {
 				since: "2026-12-25",
 				why:   "a stand-in helper process whose whole work is to stay, so that only its starter's end can end it; the sleep's end clears a leftover and proves nothing",
