@@ -91,6 +91,22 @@ func StorageModeOfLimits(limits *QuotaLimits) StorageMode {
 	}
 }
 
+// Whether this build moves a network's own storage to our servers (storage_move_run.go).
+var storageMovesToHosted func() bool
+
+// What limits say of the network's storage with our servers, for a page. A network that pays nothing has room there for
+// its settings alone, which nobody is shown.
+func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
+	local, known := storageLimitsStoreLocal(limits)
+	switch {
+	case !known, limits.Tier == storageTierCommunity:
+	case local:
+		self.CanMoveToHosted = storageMovesToHosted != nil && storageMovesToHosted()
+	default:
+		self.HostedBytes, self.IncludedBytes = limits.StoredByteCount, max(0, limits.StorageIncluded)
+	}
+}
+
 // The tier as the store's rules read it: Community's for any network whose store is local (storageLimitsStoreLocal),
 // so each rule owner decision 816 gave Community binds a local Pro network too; else the tier api named, and Pro's for a
 // hosted network api names free, a compute plan's whose payment is retried past Pro's grace. "" for nil.

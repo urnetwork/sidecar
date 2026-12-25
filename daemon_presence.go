@@ -57,6 +57,16 @@ func (self *Daemon) PresencePrompt(running *Sidecar) SidecarPresenceCheck {
 	return NewPresencePrompt(running, provider)
 }
 
+// PresencePrompt for the control request ctx belongs to: the time the person takes is outside the request's bound, and
+// a prompt still up ends with the request, so that nothing is signed after its caller was told it timed out.
+func (self *Daemon) PresencePromptWithin(ctx context.Context, running *Sidecar) SidecarPresenceCheck {
+	provider := self.PresenceProvider()
+	if provider == nil || running == nil {
+		return nil
+	}
+	return newPresencePromptWithin(ctx, running, provider)
+}
+
 // The presence prompt of running over provider: the first of the keys running registered for its member, live at its
 // state, that provider holds, asserted over each message within Ingest.PresencePromptTimeout.
 func NewPresencePrompt(running *Sidecar, provider PresenceProvider) SidecarPresenceCheck {

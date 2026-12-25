@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -258,6 +259,50 @@ func TestEraseEndsTheDaemonsNetwork(t *testing.T) {
 	}
 	if further, err := network.furtherSidecar(); err != nil || further == nil || further.NetworkId() != nil {
 		t.Fatalf("no unenrolled Sidecar waits for the next login: %v", err)
+	}
+}
+
+// A call whose network takes longer to end than the call waits says that the erase is pending, and the erase goes on: the
+// network's data is gone without another start of the daemon.
+func TestAnEraseGoesOnPastItsCall(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	world.invite()
+	network := world.start()
+	if enrolled, err := world.boot(network, cloudBootGcp); err != nil || !enrolled {
+		t.Fatalf("no enrollment: %v", err)
+	}
+	networkId := world.net.DefaultNetworkId()
+	callCtx, endCall := context.WithCancel(world.ctx)
+	defer endCall()
+	release := make(chan struct{})
+	network.stop = func(*sidecar.Sidecar) {
+		endCall()
+		<-release
+	}
+	world.api.DeleteNetwork(networkId)
+	err := network.erase(callCtx, networkId, networkId, "", os.Getpid())
+	if !errors.Is(err, sidecar.ErrSidecarErasePending) || len(network.hosted()) != 0 {
+		t.Fatalf("a call that ended before the network did: %v, hosts %d", err, len(network.hosted()))
+	}
+	// no record is taken while the mark for erasing stands
+	record := sidecar.SidecarNetworkRecord{NetworkId: networkId, ClientId: sidecar.NewId(), SidecarId: sidecar.NewId(), ConnectInstanceId: sidecar.NewId()}
+	if err := network.instance.RecordNetwork(record); !errors.Is(err, sidecar.ErrSidecarErasePending) {
+		t.Fatalf("the erase ended before the network did: %v", err)
+	}
+	close(release)
+	for {
+		err := network.instance.RecordNetwork(record)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, sidecar.ErrSidecarErasePending) {
+			t.Fatal(err)
+		}
+		select {
+		case <-world.ctx.Done():
+			t.Fatal("the erase ended with its call")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
 

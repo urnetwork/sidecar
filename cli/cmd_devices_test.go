@@ -41,6 +41,8 @@ type testUrDevices struct {
 	keep      sidecar.DaemonDevicesKeepReply
 	proposal  *sidecar.DaemonDevicesProposalReply
 	cosign    *sidecar.DaemonDevicesCosignReply
+	// how long the person takes at a signing call's presence prompt
+	promptTime time.Duration
 }
 
 func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
@@ -49,6 +51,9 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.calls = append(self.calls, &testUrDevicesCall{method: name, confirmed: call.Confirmed, params: append(json.RawMessage{}, call.Params...)})
+			if confirm {
+				time.Sleep(self.promptTime)
+			}
 			return answer(), nil
 		}}
 	}
@@ -126,7 +131,7 @@ func TestDevicesListsEachDevice(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
 	if len(lines) != 4 || lines[2] != "what is kept of removed device "+oldId.String()+" is still being saved" ||
-		!strings.HasPrefix(lines[3], "the notes and settings of removed device "+lostId.String()+" were not kept") {
+		!strings.HasPrefix(lines[3], "the notes and settings of removed device "+lostId.String()+" were not kept: another removal of it came first, or this device can't tell") {
 		t.Fatalf("the list: %q", stdout.String())
 	}
 	if !strings.HasPrefix(lines[0], thisId.String()) || !strings.Contains(lines[0], "this device") ||
@@ -197,6 +202,25 @@ func TestApproveListsTheDevicesThatWait(t *testing.T) {
 	stdout.Reset()
 	if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk || !strings.Contains(stdout.String(), "nothing waits") {
 		t.Errorf("with none: exit %d: %q", code, stdout)
+	}
+}
+
+// The presence prompt may stand longer than a call takes: ur devices revoke waits for the person and tells what was
+// signed, never that it timed out.
+func TestRevokeWaitsForThePersonAtThePrompt(t *testing.T) {
+	phoneId := sidecar.NewId()
+	devices := &testUrDevices{
+		preview:    &sidecar.DaemonDevicesPreviewReply{Plan: testDevicesPlan(phoneId, strings.Repeat("ab", 32), strings.Repeat("cd", 32))},
+		revoke:     &sidecar.DaemonDevicesRevokeReply{Position: 41, VaultRead: true},
+		promptTime: 2 * time.Second,
+	}
+	daemon := startTestDevicesDaemon(t, devices)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	code := cli.main(t.Context(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have"})
+	if code != urExitOk || !strings.Contains(stdout.String(), "revoked at entry 41") {
+		t.Errorf("exit %d: %q, %q", code, stdout.String(), stderr.String())
 	}
 }
 

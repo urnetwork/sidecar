@@ -81,7 +81,7 @@ func TestPageProgramSizeGate(t *testing.T) {
 	repository := openThisCheckout(t)
 	settings := repository.settings
 	for _, program := range settings.sidecarPagePrograms {
-		size := repository.measureSidecarPageProgram(t, program.pattern, program.tags, "")
+		size := repository.measureSidecarPageProgram(t, program)
 		t.Logf("%s: %d B packed, measured %d B when it was cut; %d data segments", program.name, size.byteCount, program.measuredByteCount, size.segmentCount)
 		failFindings(t, "size", settings.sidecarPageProgramFindings(program, size))
 	}

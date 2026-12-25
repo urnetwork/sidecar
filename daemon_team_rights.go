@@ -95,7 +95,7 @@ func DaemonTeamRightsMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, err
 				}
 				return newDaemonTeamRoleReply(call.Sidecar.SignRoleRights(ctx, params.RoleId, rights, params.MemberIds, params.Addresses, params.Digest,
-					SidecarActConfirmed, daemon.PresencePrompt(call.Sidecar)))
+					SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
 		{

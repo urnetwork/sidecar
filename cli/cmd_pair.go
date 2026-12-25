@@ -197,7 +197,7 @@ func urIslandPairDevice(pairings *sidecar.IslandPairings, text string) (sidecar.
 // storage.pair, confirmed, a refusal as its error.
 func urIslandPairCall(ctx context.Context, cli *urCli, params *sidecar.DaemonStoragePairParams) (*sidecar.DaemonStoragePairReply, error) {
 	reply := &sidecar.DaemonStoragePairReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStoragePair, params, true, reply); err != nil {
+	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodStoragePair, params, reply); err != nil {
 		return nil, err
 	}
 	if reply.Refusal != nil {
@@ -308,7 +308,7 @@ func runUrIslandUnpair(ctx context.Context, cli *urCli, network string, device s
 		return nil
 	}
 	reply := &sidecar.DaemonStoragePairReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageUnpair, &sidecar.DaemonStorageUnpairParams{Network: network, Peer: peerId}, true, reply); err != nil {
+	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodStorageUnpair, &sidecar.DaemonStorageUnpairParams{Network: network, Peer: peerId}, reply); err != nil {
 		return err
 	}
 	if reply.Refusal != nil {

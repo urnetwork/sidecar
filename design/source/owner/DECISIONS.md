@@ -8687,7 +8687,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - It fills in 1341.
     - Answer: Every compute plan includes UR Pro, and so the 10 GB. A Team’s 10 GB for each paid seat are one pool. A Pro network’s storage stays on its own devices, free, until the person moves it, and it may move without buying a Team.
-    - When a plan ends, we delete nothing for as long as the network can’t move its storage home (1203). Once it can, the 30 days of CO-129 apply again. 256 MiB stay free, and above that new files are refused until there is credit (1329).
+    - When a plan ends, we delete nothing for as long as the network can’t move its storage home (1203). Once it can, the 30 days of CO-129 are looked at again (1384). 256 MiB stay free, and above that new files are refused until there is credit (1329).
     - Being built (2026-12-25).
 
 1366. **Which copies of `ur` have the Go compiler?**
@@ -8735,3 +8735,81 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1374. **Which health checks do warp’s DNS records use in the first release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - Answer: The same as today, HTTP on port 80. Checks over HTTPS come after the release.
+
+1375. **Does the first release wait for the rules on an Owner’s recovery?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1343 and 1355.
+    - Answer: Yes. The release waits until the code keeps both of them in every case.
+
+1376. **Can a device that came in with an Owner’s stolen recovery code stop that Owner’s own recovery?**
+    - Statement: asked about a further rule for a stolen code, the owner chose “Yes, add it” (2026-12-25).
+    - Answer: No. Such a device only takes away “alone”: the recovery then needs its usual admin signatures. The same holds for an admin’s report that the device on which an Owner’s code was made less than 14 days before is compromised. It neither voids the code nor closes the recovery.
+    - It narrows 1343, 1350 and 1355, and is in the first release.
+    - Its price, which the owner was told: while a stolen code is in use, an admin who is fooled could sign the thief in.
+
+1377. **Is a person told by mail when their recovery code is used in a Team?**
+    - Statement: asked about a mail when an Owner’s recovery code is used, the owner chose “Yes, in this release” (2026-12-25).
+    - Answer: Yes, to the address that person signs in with, once for each recovery that is started: “Somebody used your recovery code to get into the Team [name]. The new device gets in on [date and time]. If this was you, you don’t need to do anything. If it wasn’t, stop it on one of your devices, or call an admin or another Owner of the Team now. Without a device, start a recovery yourself with your code: the last one started counts.”
+
+1378. **Does somebody who bought something before this release keep what they bought?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes. Where this release sells or grants something in another way than the released servers do, whoever bought it there keeps what it gave them, above all a month of an agents’ Team.
+
+1379. **May the host that keeps the off-site backups fetch the encrypted dump of sidecar’s tables?**
+    - Statement: asked about it, the owner said yes (2026-12-25).
+    - Answer: Yes. Its key may fetch that one encrypted dump and write its mark that the dump was checked, and has no other right. Old copies there go on the same schedule as at the source.
+    - The owner puts it in place before mail or storage goes live.
+
+1380. **How are open questions decided from now on?**
+    - Statement: the owner’s own, 2026-12-25: “Accept the default/recommended answer to all questions until i say otherwise.”
+    - Answer: The lead takes the recommended answer and says so. Pushes to a main branch, releases, money, accounts and deletions still wait for the owner’s word.
+
+1381. **How long can a report keep an Owner’s recovery code from working alone?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It adds to 1343 and 1376.
+    - Answer: Until 28 days after the code was made. From then on it brings that Owner in alone again, whatever is reported later. Without this one Admin could keep a Team’s only Owner out for good.
+    - Its price: a thief who made a code on a stolen device gets in then too, if no Owner stops it.
+
+1382. **Does a device that a recovery code let in need a second person for its first 14 days?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: Not in the first release. In a Team with one Owner nobody could give the second signature.
+
+1383. **Is a computer trimmed that was set to keep full copies?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It narrows D-JJ-7 (DESIGN-COMPUTE.md §52.7).
+    - Answer: No. Those copies are there for the loss of the other holder.
+
+1384. **Do the 30 days of CO-129 stand beside 1365?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: 1365 stands: nothing is deleted when a plan ends. CO-129’s 30 days are looked at again when storage can move home.
+
+1385. **Does the release wait until dropped old versions are deleted?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: No, as long as the second format of the storage is off. A test shows that a drop is refused then. Before that format is turned on, `ur` and the console say of a drop that was only checked that nothing was deleted yet, and the part that follows drops on a device is read, tested and joined.
+
+1386. **Do the compute plans include the same storage as Pro, and may Pro move without a Team?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It confirms 1365.
+    - Answer: Yes to both.
+
+1387. **Do the apps say what an Owner’s save of the access rules leaves out or publishes for somebody else?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: Yes, in the first release, with a line in each app. It is about who may do what in a Team, and `ur` says it already.
+    - Not in the apps yet (2026-12-25).
+
+1388. **Which small limits and notices are in the first release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: A Go app has no push limit of its own; the network’s limits hold. An auth key’s name isn’t kept with us (QD-1763 stands). Linux gets no page for passkeys, since nothing there can ask for one. Linux’ notice about a budget names the provider alone.
+
+1389. **What does the warning mail say where a recovery code alone isn’t enough?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It adds to 1377.
+    - Answer: That the new device can get in from that time on, but only if an admin or another Owner of the Team signs too. If it was the person, they ask one of them to sign. If it wasn’t, they stop it on one of their devices, or call an admin or another Owner now, so that nobody signs.
+    - Five a day for one address and Team go out at once, and later ones as one mail. It is in English, like our other account mails.
+    - In the server, and in no release (2026-12-25).
+
+1390. **How does a device learn whether its network is billed in the EEA or the UK?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It lets a network elsewhere use a machine whose holder isn’t named (DESIGN-COMPUTE.md §59.6).
+    - Answer: The server tells the network’s own devices yes or no, from the country it already keeps for prices. Unknown counts as inside, so such a machine is refused. The Owner’s exception stays out until counsel has answered.
+    - Being built for the first release (2026-12-25).

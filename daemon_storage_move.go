@@ -10,6 +10,12 @@
 //	storage.go_on_without   Confirm: {migration}, going on without the device that did the moving (owner decision 1292)
 //	storage.answer_removed_device   Confirm: {migration, remove}, the answer to waits_for removed_device
 //	storage.pause_session   Confirm: {migration}, ends the answer of the session that waits_for session names
+//	storage.approve_second  Confirm: {migration}, the person's yes at the stage ask, on their second device, to bring in what
+//	                        it stores (owner decision 1357)
+//
+// A confirmation is any program's to send. So the person unlocks this computer before the yes to a move, the second
+// device's own yes and going on without a device, as a phone asks for its lock. A computer that can't ask begins a move
+// without it, as it does a network, and refuses the other two (StorageRefusalNoUnlock).
 //
 // A move that another device makes is a row too, with its holder, the holder's name in source.name and no repos: our
 // servers know counts alone.
@@ -27,6 +33,7 @@ const (
 	DaemonMethodStorageGoOnWithout   = "storage.go_on_without"
 	DaemonMethodStorageAnswerRemoved = "storage.answer_removed_device"
 	DaemonMethodStoragePauseSession  = "storage.pause_session"
+	DaemonMethodStorageApproveSecond = "storage.approve_second"
 )
 
 // storage.answer_removed_device's params.
@@ -72,7 +79,19 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				return self.goOnWithout(ctx, call.Sidecar, params, daemonStorageOrigin(call))
+				return self.goOnWithout(ctx, call, params)
+			},
+		},
+		{
+			Name:    DaemonMethodStorageApproveSecond,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonStorageMigrationParams{}
+				if err := decodeDaemonStorageParams(call, params); err != nil {
+					return nil, err
+				}
+				return self.approveSecond(ctx, call, params)
 			},
 		},
 		{
@@ -111,7 +130,7 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, errDaemonStorageParams
 				}
-				migration, err := call.Sidecar.StorageMoves().AnswerRemovedDevice(ctx, migrationId, params.Remove, daemonStorageOrigin(call))
+				migration, err := call.Sidecar.StorageMoves().AnswerRemovedDevice(ctx, migrationId, params.Remove, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call))
 				return self.moveReply(call.Sidecar, migration, err)
 			},
 		},
@@ -155,8 +174,9 @@ func (self *daemonStorageJobs) offerOf(running *Sidecar, look *StorageTeamLook) 
 	return wire
 }
 
-// storage.go_on_without: the answer is the move as it stands after, where our servers list it already.
-func (self *daemonStorageJobs) goOnWithout(ctx context.Context, running *Sidecar, params *DaemonStorageMigrationParams, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
+// storage.go_on_without: the answer is the move as our servers said it last, and what they say next comes as an event.
+func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall, params *DaemonStorageMigrationParams) (*DaemonStorageMigrateReply, error) {
+	running := call.Sidecar
 	if _, err := daemonStorageEngine(running); err != nil {
 		return nil, err
 	}
@@ -164,23 +184,94 @@ func (self *daemonStorageJobs) goOnWithout(ctx context.Context, running *Sidecar
 	if err != nil {
 		return nil, errDaemonStorageParams
 	}
-	if err := running.StorageMoves().GoOnWithout(ctx, migrationId, origin); err != nil {
+	moves := running.StorageMoves()
+	device := "another device of yours"
+	served, _ := moves.Elsewhere()
+	for _, move := range served {
+		if move.MigrationId == migrationId && mailSecretLine(move.DeviceName) != "" {
+			device = move.DeviceName
+		}
+	}
+	if err := call.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Device: device}); err != nil {
+		return self.moveReply(running, nil, err)
+	}
+	if err := moves.GoOnWithout(ctx, migrationId, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call)); err != nil {
 		return self.moveReply(running, nil, err)
 	}
 	return &DaemonStorageMigrateReply{Migration: daemonStorageMoveElsewhere(ctx, running)}, nil
 }
 
-// storage.migrate of a move to a Team's storage: the yes to what was looked at, or going on with a paused or failed one.
-// Only the hosted store may be named.
-func (self *daemonStorageJobs) migrateMove(ctx context.Context, running *Sidecar, moves *StorageMoves, migrationId Id, named string, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
-	if named != "" && named != DaemonStorageDestinationHosted {
+// storage.approve_second.
+func (self *daemonStorageJobs) approveSecond(ctx context.Context, call *DaemonCall, params *DaemonStorageMigrationParams) (*DaemonStorageMigrateReply, error) {
+	if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+		return nil, err
+	}
+	migrationId, err := ParseId(params.Migration)
+	if err != nil {
 		return nil, errDaemonStorageParams
 	}
-	migration, err := moves.Resume(migrationId, origin)
-	if errors.Is(err, ErrStorageMigrationUnknown) {
-		migration, err = moves.Start(ctx, migrationId, origin)
+	moves := call.Sidecar.StorageMoves()
+	if moves.Asks(migrationId) {
+		if err := call.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockStorageMove, Network: call.promptNetwork()}); err != nil {
+			return self.moveReply(call.Sidecar, nil, err)
+		}
 	}
-	return self.moveReply(running, migration, err)
+	migration, err := moves.ApproveSecond(ctx, migrationId, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call))
+	return self.moveReply(call.Sidecar, migration, err)
+}
+
+// The person's presence key where this computer's own authenticator holds it, nil for none.
+func daemonStorageMoveCheck(ctx context.Context, call *DaemonCall) SidecarPresenceCheck {
+	if call.daemon == nil {
+		return nil
+	}
+	provider := call.daemon.PresenceProvider()
+	if provider == nil {
+		return nil
+	}
+	return newPresencePromptWithin(ctx, call.Sidecar, provider)
+}
+
+// storage.migrate of a move to a Team's storage: the yes to what was looked at, or going on with a paused or failed one.
+// Only the hosted store may be named.
+func (self *daemonStorageJobs) migrateMove(ctx context.Context, call *DaemonCall, params *DaemonStorageMigrateParams) (reply *DaemonStorageMigrateReply, held bool, err error) {
+	if params.Migration == "" || params.Clash != "" || params.Choice != "" {
+		return nil, false, nil
+	}
+	if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+		return nil, false, err
+	}
+	migrationId, err := ParseId(params.Migration)
+	if err != nil {
+		return nil, false, errDaemonStorageParams
+	}
+	moves := call.Sidecar.StorageMoves()
+	if !moves.Holds(migrationId) {
+		return nil, false, nil
+	}
+	if params.Destination != "" && params.Destination != DaemonStorageDestinationHosted {
+		return nil, true, errDaemonStorageParams
+	}
+	reply, err = self.moveOn(ctx, call, moves, migrationId)
+	return reply, true, err
+}
+
+func (self *daemonStorageJobs) moveOn(ctx context.Context, call *DaemonCall, moves *StorageMoves, migrationId Id) (*DaemonStorageMigrateReply, error) {
+	origin := daemonStorageOrigin(call)
+	migration, err := moves.Resume(migrationId, origin)
+	if !errors.Is(err, ErrStorageMigrationUnknown) {
+		return self.moveReply(call.Sidecar, migration, err)
+	}
+	err = call.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockStorageMove, Network: call.promptNetwork()})
+	if refusal := (*PersonUnlockRefusal)(nil); errors.As(err, &refusal) && refusal.Reason.Unavailable() {
+		call.Sidecar.log.Infof("[storage]a move begins without an unlock, which this computer can't ask for: %s", refusal.Reason)
+		err = nil
+	}
+	if err == nil {
+		// what the person was shown is what they said yes to: a look that changed meanwhile has another id
+		migration, err = moves.Start(ctx, migrationId, origin, daemonStorageMoveCheck(ctx, call))
+	}
+	return self.moveReply(call.Sidecar, migration, err)
 }
 
 // An act's reply, the runner's own knowledge with it.
@@ -203,6 +294,7 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 	wire.WaitsFor, wire.WaitsForName = string(view.WaitsFor), view.WaitsForName
 	wire.WaitsForCount = view.WaitsForCount
 	wire.NeedNanoUsd, wire.Running = view.NeedNanoUsd, view.Active
+	wire.LogStep, wire.Plan = view.LogStep(StorageMoveStage(wire.Stage)), moves.Plan()
 	wire.InApp = self.inApp
 	return true
 }
@@ -210,11 +302,11 @@ func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMig
 // The network's move where this device has no part in it, nil for none.
 func daemonStorageMoveElsewhere(ctx context.Context, running *Sidecar) *DaemonStorageMigration {
 	moves := running.StorageMoves()
-	move := moves.ElsewhereShown(ctx)
+	move := moves.ElsewhereShown()
 	if move == nil {
 		return nil
 	}
-	_, files := moves.Elsewhere(ctx)
+	_, files := moves.Elsewhere()
 	state, logStep, waitsFor := move.Shown(running.clock.Now(), files)
 	clientId := move.ClientId
 	return &DaemonStorageMigration{
@@ -227,7 +319,7 @@ func daemonStorageMoveElsewhere(ctx context.Context, running *Sidecar) *DaemonSt
 		FinishedRepoCount: int(move.MovedRepoCount), FinishedByteCount: move.MovedByteCount,
 		Holder: &clientId, HolderPhone: move.Phone,
 		LogStep: logStep, WaitsFor: string(waitsFor), RepoCount: int(move.RepoCount),
-		HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges,
+		HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges, Plan: moves.Plan(),
 		Devices: moves.Devices(ctx, nil),
 	}
 }

@@ -183,8 +183,9 @@ always   users' --now, the 7-day timer and per-entry erasure proceed under every
 counsel  alongside the build, holding nothing (owner decision 1196), confirms each kind's applicability and
          owner decision 133's condition: that
          deleting wrapped keys to ciphertext URnetwork cannot read is permitted, beside which it sees the
-         silent deferral of a held network's deletions (owner decision 526) and connect-1's rows in holds
-         (owner decision 529); abuse.yml's holds_enabled is false by default and, while it is, refuses placement;
+         silent deferral of a held network's deletions (owner decision 526), connect-1's rows in holds
+         (owner decision 529) and that a held network whose move of its storage broke off is refused its next
+         move, which the person can notice (owner decisions 1284, 1293); abuse.yml's holds_enabled is false by default and, while it is, refuses placement;
          readers of hold/ need no gate, since no object has no effect
 ```
 

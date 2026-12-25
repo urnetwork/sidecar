@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,7 +58,7 @@ func runUrAdminMemberInvite(ctx context.Context, cli *urCli, options docopt.Opts
 	}
 	expireDays := urAdminInviteDefaultDays
 	if text := urOptionString(options, "--expire-days"); text != "" {
-		if _, err := fmt.Sscanf(text, "%d", &expireDays); err != nil {
+		if expireDays, err = strconv.Atoi(text); err != nil {
 			return fmt.Errorf("--expire-days takes a number of days: %q", text)
 		}
 	}

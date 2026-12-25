@@ -90,16 +90,16 @@ func (self *urDaemonNetwork) decideRequest(ctx context.Context, approvalId sidec
 	if err != nil {
 		return err
 	}
-	return approver.Decide(ctx, approvalId, decision, sidecar.SidecarActConfirmed, self.presenceCheck(running))
+	return approver.Decide(ctx, approvalId, decision, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 }
 
 // The presence check this host's own requests take: the daemon's presence prompt over its authenticator, nil where none
-// is set, which refuses an own request.
-func (self *urDaemonNetwork) presenceCheck(running *sidecar.Sidecar) sidecar.SidecarPresenceCheck {
+// is set, which refuses an own request. ctx is the control call's: the person's time is outside its bound.
+func (self *urDaemonNetwork) presenceCheck(ctx context.Context, running *sidecar.Sidecar) sidecar.SidecarPresenceCheck {
 	if self.daemon == nil {
 		return nil
 	}
-	return self.daemon.PresencePrompt(running)
+	return self.daemon.PresencePromptWithin(ctx, running)
 }
 
 // A confirmed control call.
@@ -399,7 +399,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 		return errUrRequestLeft
 	}
 	params := &urRequestDecideParams{Network: item.network, ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
-	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
+	if err := cli.callDaemonPresence(ctx, urMethodApprovalsRequest, params, nil); err != nil {
 		return err
 	}
 	cli.printf("%s: %s\n", approvalId, decision)

@@ -67,7 +67,7 @@ func (self *urDaemonNetwork) enclaveChanges(ctx context.Context, call *sidecar.D
 	if err != nil {
 		return nil, err
 	}
-	return &urEnclavePresenceChanges{EnclaveLifecycle: lifecycle, check: self.daemon.PresencePrompt(running)}, nil
+	return &urEnclavePresenceChanges{EnclaveLifecycle: lifecycle, check: self.daemon.PresencePromptWithin(ctx, running)}, nil
 }
 
 // The device's own lifecycle, with this computer's presence prompt for the revocation that a removal or a stop signs.
@@ -162,7 +162,7 @@ func runUrEnclaveChange(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return nil
 	}
 	params.Review = review
-	if err := cli.callDaemon(ctx, urEnclaveChangeMethod, params, true, &struct{}{}); err != nil {
+	if err := cli.callDaemonPresence(ctx, urEnclaveChangeMethod, params, &struct{}{}); err != nil {
 		return err
 	}
 	if remove {

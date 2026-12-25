@@ -94,7 +94,7 @@ func (self *urDaemonNetwork) decideApproval(ctx context.Context, approvalId side
 	if err != nil {
 		return err
 	}
-	return running.DecideApproval(ctx, approvalId, decision, sidecar.SidecarActConfirmed, self.presenceCheck(running))
+	return running.DecideApproval(ctx, approvalId, decision, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 }
 
 func (self *urDaemonNetwork) approvalRevokePlan(ctx context.Context, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
@@ -128,7 +128,7 @@ func (self *urDaemonNetwork) approvalCleanupRevoke(ctx context.Context, approval
 	if err != nil {
 		return nil, err
 	}
-	return running.RevokeCleanup(ctx, approvalId, sidecar.SidecarActConfirmed, self.presenceCheck(running))
+	return running.RevokeCleanup(ctx, approvalId, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 }
 
 // approvals.cleanup_revoke's reply: the Workers whose revocation the act signed, and the proposal_id, in hex, of each
@@ -208,6 +208,8 @@ type urApprovalItem struct {
 	// when a recovery's 72 hours are over, unix milliseconds: a recovery_window's, and an admission's that a recovery key
 	// began
 	ActivatesAfterMs int64 `json:"activates_after_ms,omitempty"`
+	// a recovery_window's: denying here doesn't stop it, it then takes the admins' signatures
+	DenyAsksSignature bool `json:"deny_asks_signature,omitempty"`
 	// an admission's, its alarm's and a recovery_window's: what the request says of the device, which an app shows as the request's own words
 	// beside the safety number (sidecar.SidecarAdmissionClaims): its own name, and whose device it is said to be
 	ClaimedDeviceName  string `json:"claimed_device_name,omitempty"`
@@ -344,6 +346,8 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						StopBy:           item.StopBy,
 						Alone:            item.Alone,
 						ActivatesAfterMs: activatesAfterMs,
+
+						DenyAsksSignature: item.DenyAsksSignature,
 
 						ClaimedDeviceName:  claims[item.ApprovalId].DeviceName,
 						ClaimedMemberEmail: claims[item.ApprovalId].MemberEmail,
@@ -665,7 +669,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 	}
 	if cleanupList != nil {
 		reply := &urCleanupRevokeReply{}
-		if err := cli.callDaemon(ctx, urMethodApprovalsCleanupRevoke, &urApprovalRevokePlanParams{Network: item.network, ApprovalId: item.ApprovalId}, true, reply); err != nil {
+		if err := cli.callDaemonPresence(ctx, urMethodApprovalsCleanupRevoke, &urApprovalRevokePlanParams{Network: item.network, ApprovalId: item.ApprovalId}, reply); err != nil {
 			return err
 		}
 		cli.printf("%s: revoked %d page Workers\n", item.ApprovalId, len(reply.Revoked))
@@ -677,7 +681,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		}
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodApprovalsDecide, &urDecideParams{Network: item.network, ApprovalId: item.ApprovalId, Decision: decision}, true, nil); err != nil {
+	if err := cli.callDaemonPresence(ctx, urMethodApprovalsDecide, &urDecideParams{Network: item.network, ApprovalId: item.ApprovalId, Decision: decision}, nil); err != nil {
 		return err
 	}
 	cli.printf("%s: %s\n", item.ApprovalId, decision)
@@ -748,7 +752,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		return nil
 	}
 	reply := &sidecar.DaemonDevicesCosignReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesCosign, params, true, reply); err != nil {
+	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesCosign, params, reply); err != nil {
 		return err
 	}
 	switch {
@@ -828,30 +832,21 @@ func urApprovalInviteLine(invite *sidecar.DaemonMemberInvite, decision string) s
 	return line
 }
 
-// Whose recovery an item is, when its device gets in and who can stop it; none for an item of no recovery.
+// Whose recovery an item is, and the sentences an app says of it; none for an item of no recovery.
 func urApprovalRecoveryLines(item *urApprovalItem) []string {
-	if item.ActivatesAfterMs == 0 {
-		return nil
-	}
 	lines := []string{}
-	switch {
-	case item.ClaimedMemberMine:
-		lines = append(lines, "Somebody used your recovery code. If it wasn't you, stop it.")
-	case item.ClaimedMemberEmail != "":
-		lines = append(lines, "Somebody used the recovery code of "+sidecar.ApprovalPrintable(item.ClaimedMemberEmail)+". Ask this person in another way whether it's them.")
-	default:
-		lines = append(lines, "Somebody used a recovery code. Ask the person in another way whether it's them.")
+	if item.ActivatesAfterMs != 0 && item.ClaimedMemberEmail != "" && !item.ClaimedMemberMine {
+		lines = append(lines, "It is said to be a device of "+sidecar.ApprovalPrintable(item.ClaimedMemberEmail)+".")
 	}
-	line := "The device can get in from " + time.UnixMilli(item.ActivatesAfterMs).UTC().Format(time.RFC3339)
-	switch {
-	case item.Kind == sidecar.SidecarApprovalAdmission:
-		line += ", once enough admins have signed."
-	case item.StopBy == sidecar.SidecarStopByOwner:
-		line += ", unless an Owner or another device of this person stops it."
-	default:
-		line += ", unless an Owner or an admin stops it."
+	recovery := &sidecar.ApprovalRecovery{
+		Kind: item.Kind, StopBy: item.StopBy, Alone: item.Alone,
+		DenyAsksSignature: item.DenyAsksSignature && slices.Contains(item.Decisions, sidecar.SidecarDecisionDeny),
+		ActivatesAfterMs:  item.ActivatesAfterMs, Mine: item.ClaimedMemberMine,
 	}
-	return append(lines, line)
+	for _, note := range recovery.Meanings() {
+		lines = append(lines, note.Text)
+	}
+	return lines
 }
 
 // What this device may answer an item, and for an admission that needs several admins how many have signed.

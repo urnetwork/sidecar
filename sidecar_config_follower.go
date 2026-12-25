@@ -931,6 +931,24 @@ func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse,
 	return nil
 }
 
+// The settings of the client on anchor, a copy. A joined store's log is kept with its full tail on a phone too: once that
+// store is merged into another, this device judges by what it kept here whose form may take its keys along
+// (gkm_source_log.go).
+func (self *SidecarConfigFollower) clientSettings(anchor *SidecarAnchor) *ConfigClientSettings {
+	settings := DefaultConfigClientSettings()
+	if self.settings.ConfigClient != nil {
+		copied := *self.settings.ConfigClient
+		settings = &copied
+	}
+	if settings.Log == nil {
+		settings.Log = self.log
+	}
+	if anchor.Source == SidecarAnchorStoreJoin {
+		settings.RetainFullTail = true
+	}
+	return settings
+}
+
 // The client on the anchored genesis, its store authlog/, its reads checked for the anchored genesis.
 func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnchor) (*ConfigClient, error) {
 	genesisChain := [sha256.Size]byte(anchor.GenesisSha256)
@@ -967,14 +985,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			return nil, ErrStorageStoreUnreachable
 		}
 	}
-	settings := DefaultConfigClientSettings()
-	if self.settings.ConfigClient != nil {
-		copied := *self.settings.ConfigClient
-		settings = &copied
-	}
-	if settings.Log == nil {
-		settings.Log = self.log
-	}
+	settings := self.clientSettings(anchor)
 	// the client's first read waits until the follower holds it, so VerifiedState answers for every base it checks
 	kept := make(chan struct{})
 	defer close(kept)

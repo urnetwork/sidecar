@@ -73,7 +73,7 @@ func (self *urDaemonNetwork) enclaveLauncher(ctx context.Context, call *sidecar.
 	if err != nil {
 		return nil, err
 	}
-	return &urEnclavePresenceLauncher{EnclaveLauncher: launcher, check: self.daemon.PresencePrompt(running)}, nil
+	return &urEnclavePresenceLauncher{EnclaveLauncher: launcher, check: self.daemon.PresencePromptWithin(ctx, running)}, nil
 }
 
 // The device's own launcher, with this computer's presence prompt for the revocation a next start may have to sign.
@@ -378,7 +378,7 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	params.Review = review
 	reply := &urEnclaveResolveReply{}
-	if err := cli.callDaemon(ctx, urEnclaveLaunchMethod, params, true, reply); err != nil {
+	if err := cli.callDaemonPresence(ctx, urEnclaveLaunchMethod, params, reply); err != nil {
 		return err
 	}
 	if reply.EnclaveId != review.EnclaveId.String() {

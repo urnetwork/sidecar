@@ -171,11 +171,6 @@ func (self *ComputeModelGate) AllowsTier(tier ModelTier) error {
 	return nil
 }
 
-// Whether the tier is off by the network's own choice.
-func (self *ComputeModelGate) networkTierOff(tier ModelTier) bool {
-	return !modelTierOn(self.networkTiers, tier)
-}
-
 // Nil where a model named name, of label, may run here; else a *ComputeModelRefusedError naming the rule, or a name
 // outside §6.3's grammar. name is the canonical name the call runs, which the router resolves an alias to first; the
 // provider is its first part.

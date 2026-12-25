@@ -369,6 +369,8 @@ func TestMailSentWebPicturesAreBounded(t *testing.T) {
 	world, ref, web := newTestMailSentWebWorld(t, sources...)
 	settings := DefaultMailSentSettings()
 	settings.Web.Duration, settings.Web.AtOnceMaxCount, settings.Web.LoadMaxCount = testScaled(3*time.Second), 2, 2
+	// longer than the load, so its end alone ends the pictures
+	settings.Web.Timeout = testScaled(settings.Web.Timeout)
 	world.client.settings.Sent = settings
 	ctx := t.Context()
 	start := func() Id {
@@ -433,6 +435,8 @@ func TestMailSentWebPicturesOfAPageThatIsLeft(t *testing.T) {
 	settings := DefaultMailSentSettings()
 	// real time, in which the first picture's message is read too before the picture counts as asked for
 	settings.Web.IdleTimeout = testScaled(500 * time.Millisecond)
+	// the slow picture's own time is as much longer
+	settings.Web.Timeout, settings.Web.Duration = testScaled(settings.Web.Timeout), testScaled(settings.Web.Duration)
 	world.client.settings.Sent = settings
 	ctx := t.Context()
 	load, err := world.client.LoadSentPictures(ctx, ref)
@@ -445,7 +449,7 @@ func TestMailSentWebPicturesOfAPageThatIsLeft(t *testing.T) {
 	}
 	select {
 	case <-web.closed:
-	case <-time.After(30 * time.Second):
+	case <-time.After(testScaled(30 * time.Second)):
 		t.Fatal("the exit is still held")
 	}
 	if _, err := world.client.ReadLoadedPicture(ctx, ref, load, 2); !errors.Is(err, errMailSentPictureUnread) {
