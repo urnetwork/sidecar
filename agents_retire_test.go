@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -239,6 +240,41 @@ func TestRetirementPastAListsLength(t *testing.T) {
 	world.settings.CardListMaxCount = shown
 	if names := world.standingNames(laptop); len(names) != 0 {
 		t.Errorf("past a list's length stand %q", names)
+	}
+}
+
+// A repo that tells a test of each status it is asked for, first.
+type testAgentsStatusHeardRepo struct {
+	AgentsRepoAccess
+	heard func()
+}
+
+func (self *testAgentsStatusHeardRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if strings.HasPrefix(args.Path, agentStatusDirectory+"/") {
+		self.heard()
+	}
+	return self.AgentsRepoAccess.History(ctx, args)
+}
+
+// A daemon that just started has measured no clock yet, and its first reads do: found wrong by then, it retires no one
+// for idleness.
+func TestClockFoundWrongInAPassRetiresNoIdleAgent(t *testing.T) {
+	world := newTestAgentRetireWorld(t)
+	laptop := world.client(world.laptop)
+	world.registerAll(laptop, "at-work")
+	defer SetDeviceClockSkewSource(nil)
+	access := laptop.args.Repo
+	laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsStatusHeardRepo{AgentsRepoAccess: access(repoId), heard: func() {
+			SetDeviceClockSkewSource(testDeviceClockSource{Known: true, Wrong: true, DeviceAheadMillis: world.settings.RetireAfterIdle.Milliseconds()})
+		}}
+	}
+	world.timers.Sleep(world.settings.RetireAfterIdle)
+	if err := laptop.retireEnded(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if names := world.standingNames(laptop); !slices.Equal(names, []string{"at-work"}) {
+		t.Fatalf("a device a month fast, found so in its first pass, left %q", names)
 	}
 }
 

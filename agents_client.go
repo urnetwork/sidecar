@@ -969,7 +969,8 @@ func (self *AgentsClient) stillIdle(ctx context.Context, place *agentsPlace) fun
 		if err != nil {
 			return err
 		}
-		if !idle {
+		if !idle || CurrentDeviceClockSkew().Wrong {
+			// a clock measured wrong since the pass began, as by the pass's own reads, says of no agent that it is idle
 			return errAgentCardLive
 		}
 		return nil
