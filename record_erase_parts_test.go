@@ -323,6 +323,39 @@ func TestRecordEraseOfARunOfMoreTurnsThanTheSetHolds(t *testing.T) {
 	world.index.Sweep()
 }
 
+// A handoff of the run is erased while the file that holds the run's turns does not read. The erasure is not done before the
+// file reads, and then every turn stands in the index again, since the transcript holds them all. Its own erasure takes them.
+func TestRecordEraseOfAHandoffKeepsTheTurnsOfAFileThatReadsLate(t *testing.T) {
+	ctx := t.Context()
+	indexerId := sidecar.NewId()
+	world := newTestEraseTurnsWorldIndexedBy(t, 11, 3, &indexerId)
+	args := world.args()
+	args.EntryIds = []sidecar.Id{world.handoff().EntryId}
+	read := world.index.Unread(world.turns)
+	result, err := world.laptop.Eraser().Erase(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, complete := world.index.Erases(result.ErasureId); complete || result.Index == nil || !result.Index.Unproven || result.Index.DocumentCount != 13 {
+		t.Fatalf("while a file did not read: complete %t, %+v", complete, result.Index)
+	}
+	read()
+	if err := world.laptop.Eraser().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, complete := world.index.Erases(result.ErasureId); !complete || world.held() != 11 {
+		t.Fatalf("once it reads: complete %t, %d turns held of the 11 that stand", complete, world.held())
+	}
+	world.index.Sweep()
+	if result, err = world.laptop.Eraser().Erase(ctx, world.args()); err != nil {
+		t.Fatal(err)
+	}
+	if held := world.held(); held != 0 || result.Index == nil || !result.Index.Completed {
+		t.Fatalf("the transcript's erasure left %d turns: %+v", held, result.Index)
+	}
+	world.index.Sweep()
+}
+
 // Past the bound of the whole nothing is erased, the entry's own turns counted, and the refusal names the bound.
 func TestRecordEraseRefusesMoreThanItsParts(t *testing.T) {
 	world := newTestEraseTurnsWorld(t, 11, 3)
