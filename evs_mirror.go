@@ -1544,7 +1544,7 @@ func (self *evsMirrorRun) applyErasure(statement *EvsVerifiedStatement, checked 
 
 // The ERASEs of the store in use, where an import took the versions of the erasure ref the mirror holds: that history is
 // kept as it is, and each ERASE past the last version both have, through head, is applied, oldest first. The next sync
-// goes on from the last one applied.
+// goes on from the first one whose records were missing, which holds back none after it, else from the last one applied.
 func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) error {
 	mirror := self.mirror
 	client := mirror.client
@@ -1568,6 +1568,7 @@ func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) e
 	if err != nil {
 		return err
 	}
+	found := true
 	for _, statement := range walked {
 		if statement.Version <= since.Version {
 			continue
@@ -1579,13 +1580,16 @@ func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) e
 			}
 			if !records {
 				// named missing, and taken by a sync that finds them
-				return nil
+				found = false
+				continue
 			}
 			if err := self.removeErased(checked); err != nil {
 				return err
 			}
 		}
-		since.Version = statement.Version
+		if found {
+			since.Version = statement.Version
+		}
 	}
 	return nil
 }

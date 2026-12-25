@@ -597,3 +597,37 @@ func TestEvsMirrorAppliesAnErasureFoundAfterALaterOne(t *testing.T) {
 		t.Errorf("a sync with no ERASE since: %+v", result)
 	}
 }
+
+// An ERASE of the store an import left in use whose record is missing holds back no later one, and is applied once its
+// record is found.
+func TestEvsMirrorAppliesLaterErasuresOfTheStoreInUsePastOneMissing(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	erasures := check.world.erasureRef(check.admin)
+	export := erasures.snapshot()
+	erasures.erase(&EvsErasedKey{SlotId: evsTestId("erased before 1")})
+	erasures.erase(&EvsErasedKey{SlotId: evsTestId("erased before 2")})
+	erasures.erase(&EvsErasedKey{SlotId: evsTestId("erased before 3")})
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	sync()
+	holds := evsMirrorTestSlots(t, mirror, "erased since 1", "erased since 2")
+	device.clock.advance(time.Minute)
+	check.bringBack(t, check.admin)
+	erasures.restore(export)
+	erasures.pushLabel = " in the new store"
+
+	first := erasures.erase(&EvsErasedKey{SlotId: evsTestId("erased since 1")})
+	erasures.erase(&EvsErasedKey{SlotId: evsTestId("erased since 2")})
+	erasures.missingRecords = map[uint64]bool{first: true}
+	result := sync()
+	if !slices.Contains(result.LowerRefIds, erasures.refId) || result.MissingCount != 1 || !holds("erased since 1") || holds("erased since 2") {
+		t.Fatalf("a sync that misses the first ERASE's record: %+v, the copy the next destroys held: %t", result, holds("erased since 2"))
+	}
+	erasures.missingRecords = nil
+	if result := sync(); result.MissingCount != 0 || holds("erased since 1") {
+		t.Fatalf("a sync that finds the first ERASE's record: %+v", result)
+	}
+	if result := sync(); result.ErasureCount != 0 {
+		t.Errorf("a sync with no ERASE since: %+v", result)
+	}
+}
