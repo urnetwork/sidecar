@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The threads of an import's branches and pull requests (program_import_threads.go).
+
 import (
 	"context"
 	"maps"

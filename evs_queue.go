@@ -205,9 +205,14 @@ type evsQueueRecord struct {
 	// (evs_imported_aside.go)
 	Kept   *evsQueueAside `json:"kept,omitempty"`
 	MadeMs int64          `json:"made_ms"`
-	// made for a store that left this device, whose path the person has changed on this device's own island since: it goes
-	// there no more (evs_queue_leave.go)
+	// made for a store that left this device, and stays with it: the person has changed its path on this device's own island
+	// since, or the island takes no such change (evs_queue_leave.go)
 	Passed bool `json:"passed,omitempty"`
+	// the push last built for it on this device's own island, kept before it is sent, so a stop or a lost answer leaves
+	// the island's history to say whether it landed
+	IslandPushId *Id `json:"island_push_id,omitempty"`
+	// ended committed on this device's own island: the store it was made for never had it (rebaseWithLock)
+	OnIsland bool `json:"on_island,omitempty"`
 	// written before its content and cleared after it (the file header's record row)
 	Filling bool `json:"filling,omitempty"`
 	// a join's writes, named before their content is kept and cleared as they are applied, and the contents the join
@@ -1761,6 +1766,11 @@ func (self *evsQueue) refusalsAt(now time.Time) (int, evsQueueRefusal) {
 
 // Finishes a durable outcome. The waiting record is removed last so restart can repeat unfinished cleanup.
 func (self *evsQueue) finishWithLock(store SidecarStore, record *evsQueueRecord) error {
+	if record.OnIsland {
+		if err := self.rebaseWithLock(store, record); err != nil {
+			return err
+		}
+	}
 	for i, write := range record.Writes {
 		name := self.pathName(record.Source, record.RepoId, record.RefName, write.Path)
 		note, err := self.pathNote(store, name)
@@ -1781,6 +1791,55 @@ func (self *evsQueue) finishWithLock(store SidecarStore, record *evsQueueRecord)
 		}
 	}
 	return self.removeWaitingWithLock(store, record)
+}
+
+// Has each change that waits behind record be held to what record was held to: record went onto this device's own island,
+// so the store both were made for never had it, and would find no version of it to hold the later one to, should it take
+// this device back.
+func (self *evsQueue) rebaseWithLock(store SidecarStore, record *evsQueueRecord) error {
+	behind := false
+	for _, write := range record.Writes {
+		note, err := self.pathNote(store, self.pathName(record.Source, record.RepoId, record.RefName, write.Path))
+		if err != nil {
+			return err
+		}
+		behind = behind || note.QueueId != nil && *note.QueueId != record.QueueId
+	}
+	if !behind {
+		return nil
+	}
+	entries, err := store.List(evsQueueWaitingPrefix)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name <= evsQueueWaitingName(record.Seq) {
+			continue
+		}
+		later, err := self.readRecord(store, entry.Name)
+		if err != nil {
+			return err
+		}
+		rebased := false
+		for _, write := range later.Writes {
+			if write.After == nil || *write.After != record.QueueId {
+				continue
+			}
+			index := slices.IndexFunc(record.Writes, func(earlier *evsQueueWrite) bool { return earlier.Path == write.Path })
+			if index < 0 {
+				continue
+			}
+			earlier := record.Writes[index]
+			write.IfVersion, write.IfBaseVersion, write.After = earlier.IfVersion, earlier.IfBaseVersion, earlier.After
+			rebased = true
+		}
+		if rebased {
+			if err := self.writeRecord(store, later); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // An ended change by its queue_id, nil where none is kept.

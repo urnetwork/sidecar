@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The model an approval lets an agent move to (approval_compute_fallback.go).
+
 import (
 	"bytes"
 	"errors"

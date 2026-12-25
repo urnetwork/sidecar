@@ -53,6 +53,7 @@ type indexErasurePartHead [indexErasurePartHeadByteCount]byte
 // The document names of an index file could not all be read, so nothing says which documents it holds.
 var errIndexDocumentsUnread = errors.New("index: a file that may hold the documents did not read")
 
+// What names the parts of erasureId: every device that takes one up draws the same.
 func indexErasurePartHeadOf(erasureId Id) indexErasurePartHead {
 	hash := sha256.New()
 	hash.Write([]byte(indexErasurePartLabel))

@@ -10,12 +10,14 @@
 //	          window's start, taken before any vendor call, so a sender killed after the send still holds it
 //	          (FS-36). A window already held from at or after the hint folds the entry into that wake
 //	          (coalesced); one held from before the hint puts the entry off to the window's end, the one wake at
-//	          a window's end a hint inside it earns
+//	          a window's end a hint inside it earns. A wake its cap holds takes no window: nothing went out, so
+//	          no other topic's hint may fold into it
 //	caps      APNs ApnsWindowMaxCount (3) an ApnsWindow (1 h) per device, FCM FcmWindowMaxCount (1) an
 //	          FcmWindow (1 min) per device and topic: fields of the same {wake_<C>}, counted in the same step
 //	          as the window (WakeRateScript), each expiring on its own within the hour
 //	send      the vendor, retried after a 429, a 5xx or no answer at most RetryCount (3) times, backing off from
-//	          RetryBackoff, doubling; APNs' 410 or FCM's UNREGISTERED tombstones the client's row only while
+//	          RetryBackoff, doubling, or as long as the vendor asks, and never past MaxAge from the hint, so a
+//	          vendor that names a long wait holds no worker; APNs' 410 or FCM's UNREGISTERED tombstones the client's row only while
 //	          its revision is the tokrev read with that token (WakeTokenStore), so a newer registration
 //	          survives, and the store applies the tombstone by §18.7's script
 //	ack       XACK, whatever came of it; a sender killed before it leaves the entry pending, which a sender
@@ -588,7 +590,7 @@ func (self *WakeSender) settle(held *wakeHeldEntry) {
 	}
 
 	payload := &WakePayload{TopicClass: entry.TopicClass, Version: entry.Version}
-	result := self.submit(vendor, token, payload, clientId)
+	result := self.submit(vendor, token, payload, entry)
 	settled.Status = result.Status
 	switch result.Outcome {
 	case WakeVendorSent:
@@ -612,11 +614,11 @@ func (self *WakeSender) settle(held *wakeHeldEntry) {
 type wakeRate struct {
 	// When it was asked, in unix milliseconds: a window taken then begins then.
 	decidedMs int64
-	// The window was taken, and the wake counted against its cap.
+	// No window was held. Unless capped, it was taken and the wake counted against its cap.
 	acquired bool
 	// A window still held: when it began, in unix milliseconds.
 	windowStartMs int64
-	// The cap holds the wake: its count passed the platform's most.
+	// The cap holds the wake: the platform's most went out in the cap's window. No window was taken.
 	capped bool
 }
 
@@ -634,6 +636,7 @@ func (self *WakeSender) rate(clientId connect.Id, platform string, topicClass st
 		strconv.FormatInt(self.settings.ClientWindow.Milliseconds(), 10),
 		capField,
 		strconv.FormatInt(capWindow.Milliseconds(), 10),
+		strconv.FormatInt(capMaxCount, 10),
 	})
 	testHookBarrier("pushservice.wake_sender.window_set", clientId.String())
 	if err != nil {
@@ -654,18 +657,21 @@ func (self *WakeSender) rate(clientId connect.Id, platform string, topicClass st
 			startMs = now.UnixMilli()
 		}
 		return &wakeRate{decidedMs: now.UnixMilli(), windowStartMs: startMs}, nil
-	case 1:
+	case 1, 2:
 		if value.Kind != sidecar.RedisReplyInteger {
 			return nil, errWakeRateReply
 		}
-		return &wakeRate{decidedMs: now.UnixMilli(), acquired: true, capped: capMaxCount < value.Integer}, nil
+		return &wakeRate{decidedMs: now.UnixMilli(), acquired: true, capped: reply.Replies[0].Integer == 2}, nil
 	}
 	return nil, errWakeRateReply
 }
 
-// The vendor's answer to one wake, after at most RetryCount retries of a 429, a 5xx or no answer, the
-// n-th after RetryBackoff times 2^(n-1), or the vendor's Retry-After where that is longer.
-func (self *WakeSender) submit(vendor WakeVendor, token string, payload *WakePayload, clientId connect.Id) *WakeVendorResult {
+// The vendor's answer to entry's wake, after at most RetryCount retries of a 429, a 5xx or no answer, the
+// n-th after RetryBackoff times 2^(n-1), or the vendor's Retry-After where that is longer. A retry that would
+// fall past MaxAge from the hint is not waited for: the entry is dropped by then, and the wait would keep this
+// worker from every other phone's wake.
+func (self *WakeSender) submit(vendor WakeVendor, token string, payload *WakePayload, entry *WakeEntry) *WakeVendorResult {
+	clientId := entry.ClientId
 	backoff := self.settings.RetryBackoff
 	var result *WakeVendorResult
 	for attempt := 0; ; attempt += 1 {
@@ -681,6 +687,10 @@ func (self *WakeSender) submit(vendor WakeVendor, token string, payload *WakePay
 		}
 		wait := max(backoff, result.RetryAfter)
 		backoff *= 2
+		// the age compared alone, so no vendor's wait overflows the sum
+		if age := time.Duration(self.clock.Now().UnixMilli()-entry.HintMs) * time.Millisecond; self.settings.MaxAge-age < wait {
+			return result
+		}
 		if !self.wait(wait) {
 			return result
 		}
@@ -736,11 +746,12 @@ var errWakeRateReply = errors.New("wake sender: the rate script's reply malforme
 
 // §19.4's rate row in one step on the client's {wake_<C>}: takes the client's window, and with it counts the wake
 // against its vendor's cap. KEYS: {wake_<C>}. ARGV: now and the window, in milliseconds, the cap's field, apns or
-// fcm:<topic class>, and the cap's window in milliseconds.
+// fcm:<topic class>, the cap's window in milliseconds and the most wakes in it.
 //
-// A window still held answers {0, its start} and counts nothing. Else the window field is set to now with the
-// window's ttl, the cap's field raised by one, given its window's ttl at its first wake, and {1, the count}
-// answered. Each field lapses on its own, so a counter lives at most its window from its first wake and the key
+// A window still held answers {0, its start} and counts nothing. A cap whose most is reached answers {2, the
+// count} and writes nothing: no wake goes out, so no window begins for another topic's hint to fold into. Else
+// the window field is set to now with the window's ttl, the cap's field raised by one, given its window's ttl at
+// its first wake, and {1, the count} answered. Each field lapses on its own, so a counter lives at most its window from its first wake and the key
 // at most the longest of them. Arguments that are not what the sender passes are refused and write nothing.
 var WakeRateScript = &sidecar.RedisScript{
 	Name: "pushservice.wake_rate",
@@ -750,18 +761,23 @@ local now = ARGV[1]
 local window = ARGV[2]
 local capField = ARGV[3]
 local capWindow = ARGV[4]
+local capMaxCount = ARGV[5]
 
 local function decimal(text)
   return #text > 0 and #text <= 15 and string.find(text, '^[1-9][0-9]*$') ~= nil
 end
 
-if not decimal(now) or not decimal(window) or not decimal(capWindow) or
+if #ARGV ~= 5 or not decimal(now) or not decimal(window) or not decimal(capWindow) or not decimal(capMaxCount) or
     (capField ~= 'apns' and string.find(capField, '^fcm:[a-z]+$') == nil) then
   return redis.error_reply('ERR wake rate arguments malformed')
 end
 local start = redis.call('HGET', key, 'w')
 if start then
   return {0, start}
+end
+local counted = tonumber(redis.call('HGET', key, capField) or '0')
+if counted and counted >= tonumber(capMaxCount) then
+  return {2, counted}
 end
 redis.call('HSET', key, 'w', now)
 redis.call('HPEXPIRE', key, window, 'FIELDS', 1, 'w')

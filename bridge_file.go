@@ -130,6 +130,12 @@ var (
 	// No verified config state, no block, no config key, or a head the ledger's rows need that this device cannot
 	// read: nothing can be judged, so nothing is filed.
 	ErrBridgeFileNoState = errors.New("bridge filing has no verified state to file against")
+	// Beside ErrBridgeFileRefused, why a close found nothing to close: the rule is withdrawn already, or another
+	// sidecar's, so there is nothing of this host's left to do; or neither a rule of this host's nor a grant of its own is
+	// under the id in this host's view, where one filed a moment ago may still arrive.
+	errBridgeFileWithdrawn = errors.New("the rule is withdrawn already")
+	errBridgeFileNotOwn    = errors.New("a BridgeWithdraw of another sidecar's rule")
+	errBridgeFileNotHeld   = errors.New("no rule of this host's and no forward's grant of its own under the id")
 	// The filing may have landed: a post's answer was lost, so a retry or a restart finds it by its id.
 	ErrBridgeFileUncertain = errors.New("bridge filing uncertain")
 	// A meeting's move is not filed (SettleAddressMeeting): the ledger voids a second BridgeAddress for an addressed
@@ -673,7 +679,7 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileNoState, err)
 		}
-		exposed, err := AllocateBridgeUpperBlock(plan, route.GetPrefixes()[0].GetLength())
+		exposed, err := AllocateBridgeUpperBlockAt(plan, route.GetPrefixes()[0].GetLength(), self.clock.Now())
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 		}
@@ -2097,11 +2103,11 @@ func (self *BridgeFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id
 	self.appendOwedRoutes(view)
 	rule, err := view.ownRule(id)
 	if err != nil {
-		return nil, fmt.Errorf("%w: a BridgeWithdraw of another sidecar's rule", ErrBridgeFileRefused)
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, errBridgeFileNotOwn)
 	}
 	if rule != nil {
 		if rule.Withdrawn != nil {
-			return nil, fmt.Errorf("%w: the rule is withdrawn already", ErrBridgeFileRefused)
+			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, errBridgeFileWithdrawn)
 		}
 		mode := bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN
 		if reset {
@@ -2139,7 +2145,7 @@ func (self *BridgeFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id
 	grant := acl.grantRule(id)
 	if grant == nil || !acl.grantSubjectIs(grant, view.self) ||
 		!(grant.allows(protocol.AclAction_ACL_ACTION_DIAL) || grant.allows(protocol.AclAction_ACL_ACTION_ROUTE)) {
-		return nil, fmt.Errorf("%w: no rule of this host's and no forward's grant of its own under the id", ErrBridgeFileRefused)
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, errBridgeFileNotHeld)
 	}
 	if self.args.Grants == nil {
 		return nil, fmt.Errorf("%w: no grant filer", ErrBridgeFileRefused)

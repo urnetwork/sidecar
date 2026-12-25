@@ -13,6 +13,8 @@ import (
 	"testing"
 )
 
+// A review takes a rating of 1 to 5 and only where one belongs. The one fix check waits from support's word that the
+// item is fixed until its person answers.
 func TestSupportReviewsAndTheOneFixCheck(t *testing.T) {
 	world := newTestSupportWorld(t)
 

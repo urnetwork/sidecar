@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A config signed in an app, by a device that is a config writer.
+
 import (
 	"errors"
 	"testing"

@@ -71,7 +71,7 @@ func TestFakeReleasePackagesHoldTheRealLayout(t *testing.T) {
 		return reader
 	}
 	archive := newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseTarGz})
-	if names := tarNames(t, unzip(archive)); !slices.Equal(names, []string{"ur", "git-remote-ur -> ur", "ur-engine", "LICENSE", "NOTICE"}) {
+	if names := tarNames(t, unzip(archive)); !slices.Equal(names, []string{"ur", "git-remote-ur -> ur", "git-credential-ur -> ur", "ur-engine", "LICENSE", "NOTICE"}) {
 		t.Fatalf("the Linux archive holds %v", names)
 	}
 	if !bytes.Equal(archive, newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseTarGz})) {
@@ -82,7 +82,7 @@ func TestFakeReleasePackagesHoldTheRealLayout(t *testing.T) {
 	}
 	zipped := newPackage(t, &computetest.FakeReleasePackageArgs{Form: computetest.FakeReleaseZip, Goos: "windows"})
 	reader, err := zip.NewReader(bytes.NewReader(zipped), int64(len(zipped)))
-	if err != nil || !slices.ContainsFunc(reader.File, func(file *zip.File) bool { return file.Name == "ur.exe" }) {
+	if err != nil || !slices.ContainsFunc(reader.File, func(file *zip.File) bool { return file.Name == "git-credential-ur.exe" }) {
 		t.Fatalf("the Windows archive: %v", err)
 	}
 

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A member's invite link, from its making to the invitee's first device (member_invite_join.go).
+
 import (
 	"bytes"
 	"context"

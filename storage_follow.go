@@ -345,8 +345,8 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 			return nil, err
 		}
 	}
-	var offline *EvsHolderOfflineError
-	if storageFollowedKeysRefused(refused) && errors.As(leftErr, &offline) && sidecar.logNamesRepo(repoId) {
+	if storageFollowedKeysRefused(refused) && leftErr != nil && sidecar.logNamesRepo(repoId) {
+		// away, or gone with the call in hand, which it may have done
 		refused.Body.Close()
 		return nil, leftErr
 	}
@@ -464,11 +464,11 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	}
 	left, err := self.askLeft(sidecar, store, request)
 	if err != nil {
-		var offline *EvsHolderOfflineError
-		if refused != nil && request.Context().Err() == nil && !(errors.As(err, &offline) && sidecar.logNamesRepo(repoId)) {
+		if refused != nil && request.Context().Err() == nil && !sidecar.logNamesRepo(repoId) {
 			return refused, nil
 		}
-		// the repo is one of the network's, and its content is where nobody answers now
+		// the repo is one of the network's, and its content is where nobody answers now. A holder that ended the call without
+		// an answer may have done what it asked, so that is no refusal either
 		if refused != nil {
 			refused.Body.Close()
 		}

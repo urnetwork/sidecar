@@ -2,8 +2,9 @@
 
 // §6.6's idempotency for mutating handlers: a retry runs nothing twice and gets the kept bytes; a
 // response past 16 KiB is not kept, and its retry gets ALREADY_EXISTS with the handler's result_ref; a
-// retry while the first run is live joins it; expiry and the byte caps evict, after which a retry runs
-// again; and a handler that is not mutating runs for each retry.
+// retry while the first run is live joins it, within its peer's bound on runs; a call refused before it ran is
+// not remembered; expiry and the byte caps evict, after which a retry runs again; and a handler that is not
+// mutating runs for each retry.
 
 package sidecar
 
@@ -156,6 +157,116 @@ func TestConcurrentRetryJoinsTheLiveRun(t *testing.T) {
 	}
 	if responses := testSentOfType(b, testCallBlockType+1); len(responses) != 2 {
 		t.Errorf("%d answers", len(responses))
+	}
+}
+
+// A mutating call refused RESOURCE_EXHAUSTED for its peer's bound ran nothing, so its retry under the same request_id
+// runs once there is room, and only then is its answer kept. A refusal kept for IdempotencyTimeout would answer each
+// retry of a charge or a proof that never happened.
+func TestRefusedMutatingCallRunsOnItsRetry(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	b := pair.add(nil, nil)
+	var runCount atomic.Int64
+	remove, err := b.subprotocol.Handle(testCallType, func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
+		return []byte{byte(runCount.Add(1))}, nil
+	}, &HandleOptions{Mutating: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	// the peer's every run in flight, held by hand
+	runKeys := []rpcCallKey{}
+	for range b.settings.PeerQueueMessageCount {
+		key := rpcCallKey{sourceId: a.clientId, requestId: newRequestId()}
+		if !b.subprotocol.startRun(key, func(cause error) {}) {
+			t.Fatal("a run within the bound was refused")
+		}
+		runKeys = append(runKeys, key)
+	}
+	requestId := newRequestId()
+	for range 2 {
+		_, err = a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, nil, &CallOptions{RequestId: requestId})
+		if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED || runCount.Load() != 0 {
+			t.Fatalf("past the bound: %v after %d runs", err, runCount.Load())
+		}
+	}
+	for _, key := range runKeys {
+		b.subprotocol.endRun(key)
+	}
+	for attempt := range 2 {
+		body, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, nil, &CallOptions{RequestId: requestId})
+		if err != nil || !bytes.Equal(body, []byte{1}) || runCount.Load() != 1 {
+			t.Fatalf("retry %d with room again: %v, %v after %d runs", attempt, body, err, runCount.Load())
+		}
+	}
+}
+
+// Retries that wait on a live run count among their peer's runs: past PeerQueueMessageCount they are refused
+// RESOURCE_EXHAUSTED rather than each holding a goroutine. The run they name goes on, a later retry gets its answer, and
+// every place comes back.
+func TestJoinedRetriesAreBoundedPerPeer(t *testing.T) {
+	const bound = 4
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	b := pair.add(nil, func(settings *SidecarProtocolSettings) {
+		settings.PeerQueueMessageCount = bound
+	})
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var runCount atomic.Int64
+	options := &HandleOptions{Mutating: true}
+	handler := func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
+		runCount.Add(1)
+		started <- struct{}{}
+		<-release
+		return []byte("once"), nil
+	}
+	remove, err := b.subprotocol.Handle(testCallBlockType, handler, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	requestId := newRequestId()
+	results := testStartCall(a, context.Background(), b, testCallBlockType, nil, &CallOptions{RequestId: requestId})
+	testAwait(t, started, "handler")
+	// each retry as its source's worker dispatches it, on this goroutine, so none waits in the queue
+	const retryCount = 3 * bound
+	for range retryCount {
+		b.subprotocol.dispatchRequest(handler, options, &subprotocolMessage{
+			sourceId:    a.clientId,
+			envelope:    testSentOfType(a, testCallBlockType)[0],
+			arrivalTime: b.clock.Now(),
+		})
+	}
+	if joinCount := b.subprotocol.stats.idempotentJoinCount.Load(); joinCount != bound-1 {
+		t.Errorf("%d retries wait on the run, past the peer's bound of %d with the run itself", joinCount, bound)
+	}
+	if refusals := testSentOfType(b, protocol.MessageType_ERROR); len(refusals) != retryCount-(bound-1) {
+		t.Errorf("%d retries refused", len(refusals))
+	}
+	// the first call's answer: a refusal, since the retries went under its request_id
+	if code, _ := SubprotocolErrorCode(testAwait(t, results, "call").err); code != protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED {
+		t.Errorf("the refused retries answered %s", code)
+	}
+	close(release)
+	// the run's own answer and each joined retry's, after which the entry holds the answer
+	for {
+		_, sent := b.sentCount.Get()
+		if bound <= len(testSentOfType(b, testCallBlockType+1)) {
+			break
+		}
+		testAwait(t, sent, "the answers to the run and the retries that joined it")
+	}
+	body, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallBlockType, nil, &CallOptions{RequestId: requestId})
+	if err != nil || string(body) != "once" || runCount.Load() != 1 {
+		t.Errorf("a later retry: %q, %v after %d runs", body, err, runCount.Load())
+	}
+	b.subprotocol.Close()
+	b.subprotocol.stateLock.Lock()
+	defer b.subprotocol.stateLock.Unlock()
+	if held := b.subprotocol.sourceIdRunCounts[a.clientId]; held != 0 {
+		t.Errorf("%d places still held", held)
 	}
 }
 
