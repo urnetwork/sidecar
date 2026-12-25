@@ -270,7 +270,9 @@ type evsPinAuthority struct {
 	// judged yet
 	repoIdImportUnanswered map[Id]*evsImportUnanswered
 	repoIdImportWithheld   map[Id]time.Time
-	importTurn             chan struct{}
+	// how often a client reached another store: what an ask under way then learns is not noted
+	importStoreCount uint64
+	importTurn       chan struct{}
 	// The ERASEs held for an import (evs_erase_kept.go): their files' names per repo, under erasureLock with the files,
 	// and each repo's due ones, under stateLock.
 	erasureLock        sync.Mutex

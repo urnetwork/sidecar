@@ -561,6 +561,35 @@ func TestEvsImportAskItsCallerLeftRaisesNoAlarm(t *testing.T) {
 	}
 }
 
+// What an ask learned of the store the client has left since says nothing of the store in use: the next read asks that
+// one at once and takes its import, whether the other had said that it keeps none or had answered nothing.
+func TestEvsImportAnswerOfTheStoreLeftIsForgotten(t *testing.T) {
+	for _, answered := range []bool{true, false} {
+		check := newEvsImportedTestCase(t)
+		device := check.device(t, newEvsTestStore(t))
+		check.bringBack(t, check.admin)
+		imported := check.site.imported
+		check.site.serve(nil, nil)
+		check.site.leaveUnanswered(func(writer http.ResponseWriter, request *http.Request) {
+			device.client.pins.forgetImportAsked()
+			if !answered {
+				writer.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			check.site.leaveUnanswered(nil)
+			check.site.ServeHTTP(writer, request)
+		})
+		if _, _, err := evsTestRead(t, device, check.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
+			t.Fatalf("a head of the store left, its ask answered %t: %v", answered, err)
+		}
+		check.site.leaveUnanswered(nil)
+		check.site.serve(nil, imported)
+		if got, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil || string(got) != "a 2" {
+			t.Errorf("the store in use after an ask answered %t: %q %v", answered, got, err)
+		}
+	}
+}
+
 // A store in use that answers no ask for a while, but whose heads hide nothing, is read on in, and the pins rise there.
 // Once it answers, the import takes none of that history for a loss, nor that of a ref made since, which the export does
 // not name: only what the old store alone held falls.
