@@ -1312,10 +1312,13 @@ func (x *ProposalSigner) GetAt() uint64 {
 }
 
 type ProjectionSettings struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SelfAdmit     uint32                 `protobuf:"varint,1,opt,name=self_admit,json=selfAdmit,proto3" json:"self_admit,omitempty"`          // SelfAdmitMode's value: 0 unset (on), 1 on, 2 off (owner decision 112)
-	ScimSigner    []byte                 `protobuf:"bytes,2,opt,name=scim_signer,json=scimSigner,proto3" json:"scim_signer,omitempty"`        // ServiceSettings.scim_signer (7.6), empty for none
-	AuthFeatures  uint32                 `protobuf:"varint,3,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // ServiceSettings.auth_features, the authorization features the head turns
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	SelfAdmit    uint32                 `protobuf:"varint,1,opt,name=self_admit,json=selfAdmit,proto3" json:"self_admit,omitempty"`          // SelfAdmitMode's value: 0 unset (on), 1 on, 2 off (owner decision 112)
+	ScimSigner   []byte                 `protobuf:"bytes,2,opt,name=scim_signer,json=scimSigner,proto3" json:"scim_signer,omitempty"`        // ServiceSettings.scim_signer (7.6), empty for none
+	AuthFeatures uint32                 `protobuf:"varint,3,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // ServiceSettings.auth_features, the authorization features the head turns
+	// on (DESIGN-COMPUTE §16.6; owner decision 775), which every reader holds
+	// at its base: a bit its release lacks holds it there
+	GoApps        uint32 `protobuf:"varint,4,opt,name=go_apps,json=goApps,proto3" json:"go_apps,omitempty"` // GoAppsMode's value: 0 unset (on), 1 on, 2 off (CO-201)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1367,6 +1370,13 @@ func (x *ProjectionSettings) GetScimSigner() []byte {
 func (x *ProjectionSettings) GetAuthFeatures() uint32 {
 	if x != nil {
 		return x.AuthFeatures
+	}
+	return 0
+}
+
+func (x *ProjectionSettings) GetGoApps() uint32 {
+	if x != nil {
+		return x.GoApps
 	}
 	return 0
 }
@@ -2061,8 +2071,11 @@ type DelegationRow struct {
 	HostClientPublicKey []byte `protobuf:"bytes,14,opt,name=host_client_public_key,json=hostClientPublicKey,proto3" json:"host_client_public_key,omitempty"`
 	SupersededAt        uint64 `protobuf:"varint,15,opt,name=superseded_at,json=supersededAt,proto3" json:"superseded_at,omitempty"`           // the position of S's newer forwarding Delegation; 0 none
 	ReaderKeySha256     []byte `protobuf:"bytes,16,opt,name=reader_key_sha256,json=readerKeySha256,proto3" json:"reader_key_sha256,omitempty"` // SHA-256(the Delegation's reader_xwing_public_key): the key is
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	//   gkm's object (§10.5), since 1,216 B a device would pass §8.8's
+	//   4 MiB of rows at about 2,600 app devices
+	GoApp         []byte `protobuf:"bytes,17,opt,name=go_app,json=goApp,proto3" json:"go_app,omitempty"` // Delegation.go_app: a Go app's (DESIGN-COMPUTE.md §58.6; CO-200)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DelegationRow) Reset() {
@@ -2203,6 +2216,13 @@ func (x *DelegationRow) GetSupersededAt() uint64 {
 func (x *DelegationRow) GetReaderKeySha256() []byte {
 	if x != nil {
 		return x.ReaderKeySha256
+	}
+	return nil
+}
+
+func (x *DelegationRow) GetGoApp() []byte {
+	if x != nil {
+		return x.GoApp
 	}
 	return nil
 }
@@ -3139,13 +3159,14 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x04kind\x18\t \x01(\rR\x04kind\"8\n" +
 	"\x0eProposalSigner\x12\x16\n" +
 	"\x06signer\x18\x01 \x01(\fR\x06signer\x12\x0e\n" +
-	"\x02at\x18\x02 \x01(\x04R\x02at\"y\n" +
+	"\x02at\x18\x02 \x01(\x04R\x02at\"\x92\x01\n" +
 	"\x12ProjectionSettings\x12\x1d\n" +
 	"\n" +
 	"self_admit\x18\x01 \x01(\rR\tselfAdmit\x12\x1f\n" +
 	"\vscim_signer\x18\x02 \x01(\fR\n" +
 	"scimSigner\x12#\n" +
-	"\rauth_features\x18\x03 \x01(\rR\fauthFeatures\":\n" +
+	"\rauth_features\x18\x03 \x01(\rR\fauthFeatures\x12\x17\n" +
+	"\ago_apps\x18\x04 \x01(\rR\x06goApps\":\n" +
 	"\aRingRow\x12!\n" +
 	"\fstatement_id\x18\x01 \x01(\fR\vstatementId\x12\f\n" +
 	"\x01n\x18\x02 \x01(\x04R\x01n\"n\n" +
@@ -3212,7 +3233,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\rconfirmations\x18\x15 \x03(\v2\".urnetwork.sidecar.ConfirmationRowR\rconfirmations\x12=\n" +
 	"\bcascades\x18\x16 \x03(\v2!.urnetwork.sidecar.CascadeSpanRowR\bcascades\x12(\n" +
 	"\x10admitted_time_ms\x18\x17 \x01(\x03R\x0eadmittedTimeMs\x12K\n" +
-	"\rrevoke_reason\x18\x18 \x01(\x0e2&.urnetwork.sidecar.SidecarRevokeReasonR\frevokeReason\"\xcc\x04\n" +
+	"\rrevoke_reason\x18\x18 \x01(\x0e2&.urnetwork.sidecar.SidecarRevokeReasonR\frevokeReason\"\xe3\x04\n" +
 	"\rDelegationRow\x12#\n" +
 	"\rdelegation_id\x18\x01 \x01(\fR\fdelegationId\x12\x16\n" +
 	"\x06signer\x18\x02 \x01(\fR\x06signer\x12\x0e\n" +
@@ -3233,7 +3254,8 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x0ehost_client_id\x18\r \x01(\fR\fhostClientId\x123\n" +
 	"\x16host_client_public_key\x18\x0e \x01(\fR\x13hostClientPublicKey\x12#\n" +
 	"\rsuperseded_at\x18\x0f \x01(\x04R\fsupersededAt\x12*\n" +
-	"\x11reader_key_sha256\x18\x10 \x01(\fR\x0freaderKeySha256\"\x97\x01\n" +
+	"\x11reader_key_sha256\x18\x10 \x01(\fR\x0freaderKeySha256\x12\x15\n" +
+	"\x06go_app\x18\x11 \x01(\fR\x05goApp\"\x97\x01\n" +
 	"\fForwardScope\x12,\n" +
 	"\x12forward_sidecar_id\x18\x01 \x01(\fR\x10forwardSidecarId\x12$\n" +
 	"\x0ehost_client_id\x18\x02 \x01(\fR\fhostClientId\x123\n" +

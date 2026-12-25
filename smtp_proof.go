@@ -268,7 +268,7 @@ type SmtpProver interface {
 	// Empty when no family is ready, and then the host only queues (D-SMTP-18).
 	KeySet() []byte
 	// Advances the host's check of its pinned key sets by one shape at most, and reports what is ready. A
-	// host calls it at idle, only once mail is enabled on it, since the check fetches transcripts (§2.8
-	// smtp-7), and cancels it when a send starts (DESIGN-DETAILS 3.7's SMTP-M9-09).
+	// host calls it at idle, only once mail is enabled on it, and cancels it when a send starts (DESIGN-DETAILS
+	// 3.7's SMTP-M9-09).
 	PrepareKeys(ctx context.Context) (*SmtpProverReadiness, error)
 }

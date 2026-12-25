@@ -589,7 +589,7 @@ service-settings-7-9-admin-settings-command (QD-1131), in the shape `ur admin di
 
 ```text
 ur admin settings [--network=<name>]    the three as this device honors them, and the authorization features
-ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--network=<name>]
+ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--go-apps=on|off] [--network=<name>]
                                         sign the options given into the config head, after a yes on /dev/tty
 ur admin settings --feature=<feature> [--network=<name>]
                                         turn an authorization feature on, after a yes on /dev/tty

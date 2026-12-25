@@ -22,11 +22,20 @@ type QuotaRefusal = operator.QuotaRefusal
 // pre-check follows through quotaLocalLimit (api_limits.go).
 type QuotaLimits = operator.QuotaLimits
 
+// See operator.QuotaStorageMove.
+type QuotaStorageMove = operator.QuotaStorageMove
+
 // QuotaLimits.StorageRule's values (§20.7), for what a screen says of a network whose plan keeps no hosted storage:
 // local_store, on its own devices, or stays, still held by our servers until the person brings it home.
 const (
 	QuotaStorageRuleLocalStore = operator.QuotaStorageRuleLocalStore
 	QuotaStorageRuleStays      = operator.QuotaStorageRuleStays
+)
+
+// QuotaStorageMove.Wait's values.
+const (
+	QuotaStorageMoveWaitPayment = operator.QuotaStorageMoveWaitPayment
+	QuotaStorageMoveWaitCredit  = operator.QuotaStorageMoveWaitCredit
 )
 
 // The limit_key of a local store's refusals (§11.13.1's refusal row, D-EVS-75, §20.7's local stores row), a 403
