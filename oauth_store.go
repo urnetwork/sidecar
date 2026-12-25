@@ -858,6 +858,8 @@ const (
 type ConnectionWriteTokenResult struct {
 	Outcome ConnectionWriteTokenOutcome
 	Entry   *ConnectionEntry
+	// The write made a rejected connection serve again.
+	Restored bool
 }
 
 // Writes a new refresh token as its entry's next generation, or decides not to: see the file header's WriteToken row.
@@ -877,9 +879,12 @@ func (self *ConnectionStore) WriteToken(ctx context.Context, args *ConnectionWri
 	}
 	testHookSecret(connectionCredentialSecretKind, args.RefreshToken)
 	outcome := ConnectionTokenWritten
+	restored := false
 	entry, written, err := self.change(ctx, args.RepoId, me, func(entry *ConnectionEntry, connection *Connection) (*Connection, error) {
+		rejected := connection.State == ConnectionStateRejected
 		next, decided, err := self.nextToken(ctx, args, me, entry, connection)
 		outcome = decided
+		restored = rejected && next != nil && next.State == ConnectionStateActive
 		return next, err
 	})
 	if err != nil {
@@ -888,7 +893,7 @@ func (self *ConnectionStore) WriteToken(ctx context.Context, args *ConnectionWri
 	if written {
 		self.poke()
 	}
-	return &ConnectionWriteTokenResult{Outcome: outcome, Entry: entry}, nil
+	return &ConnectionWriteTokenResult{Outcome: outcome, Entry: entry, Restored: written && restored}, nil
 }
 
 // connection with args' token as its entry's next generation, or nil and why not (WriteToken).

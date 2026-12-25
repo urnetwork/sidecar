@@ -159,7 +159,7 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 	failed := false
 	for _, check := range checks {
 		if check.read == nil {
-			fmt.Fprintln(cli.stdout, check.name)
+			cli.printf("%s\n", check.name)
 			continue
 		}
 		for _, finding := range self.read(ctx, check) {
@@ -183,13 +183,13 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 		}
 	}
 	if len(pending) > 0 {
-		fmt.Fprintln(cli.stdout, "\nProposed fixes")
+		cli.printf("\nProposed fixes\n")
 		for _, item := range pending {
-			fmt.Fprintln(cli.stdout, strings.TrimSpace(item.preview))
+			cli.printf("%s\n", strings.TrimSpace(item.preview))
 		}
 	}
 	if len(commands) > 0 {
-		fmt.Fprintln(cli.stdout, "\nFor you to run, since ur doctor never runs sudo")
+		cli.printf("\nFor you to run, since ur doctor never runs sudo\n")
 		for _, command := range commands {
 			cli.printf("  sudo %s\n", sidecar.HarnessSanitizeLine(command))
 		}

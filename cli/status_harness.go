@@ -12,7 +12,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -77,7 +76,7 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 		if lacks := urStatusSkillsLacked(status, release); status.Harness != "" && len(lacks) != 0 {
 			cli.printf(", lacks this release's (%s)", strings.Join(lacks, ", "))
 		}
-		fmt.Fprintln(cli.stdout)
+		cli.printf("\n")
 	}
 }
 

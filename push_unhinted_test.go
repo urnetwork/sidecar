@@ -555,6 +555,8 @@ func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
 	platform := newTestSidecarPlatform()
 	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	// the status names a generation before its leg has started, and it is published only then
+	awaitTestRunningGeneration(sidecar, 1)
 	feed := sidecar.runningGeneration().leg.(*sidecarConnectGeneration).pushClient.feed
 	reached := func() bool {
 		feed.stateLock.Lock()

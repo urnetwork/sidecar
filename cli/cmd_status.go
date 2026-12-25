@@ -73,33 +73,34 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	// a daemon of another release is no error of status's own, and doctor restarts it (§38.17)
 	if unanswered || err != nil || cli.statusNeedsDoctor {
-		fmt.Fprintln(cli.stdout, "ur doctor checks this computer's setup and fixes what it can")
+		cli.printf("ur doctor checks this computer's setup and fixes what it can\n")
 	}
 	return callErr
 }
 
 // The reply, as a person reads it.
 func printUrStatus(cli *urCli, reply *urStatusReply) {
-	cli.printf("instance:   %s\n", reply.Instance)
+	out := cli.printed()
+	fmt.Fprintf(out, "instance:   %s\n", reply.Instance)
 	if reply.Version != "" {
-		cli.printf("version:    %s\n", urUpdateReleaseName(reply.Version))
+		fmt.Fprintf(out, "version:    %s\n", urUpdateReleaseName(reply.Version))
 	}
 	if reply.NoSidecar != "" {
-		cli.printf("sidecar:    none: %s\n", reply.NoSidecar)
+		fmt.Fprintf(out, "sidecar:    none: %s\n", reply.NoSidecar)
 	} else {
 		state := reply.State
 		if reply.Reason != "" {
 			state += " (" + reply.Reason + ")"
 		}
-		cli.printf("state:      %s\n", state)
-		cli.printf("generation: %d\n", reply.Generation)
+		fmt.Fprintf(out, "state:      %s\n", state)
+		fmt.Fprintf(out, "generation: %d\n", reply.Generation)
 	}
 	for _, network := range reply.Networks {
 		state := network.State
 		if network.Reason != "" {
 			state += " (" + network.Reason + ")"
 		}
-		cli.printf("network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
+		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkSecureUpdate(cli, &network)
 		printUrNetworkHeadCheck(cli, &network)
@@ -111,11 +112,11 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		if listener.LanExposed {
 			exposure = "LAN-exposed"
 		}
-		cli.printf("listening:  %s on %s (%s)\n", listener.Service, strings.Join(listener.Addresses, ", "), exposure)
+		fmt.Fprintf(out, "listening:  %s on %s (%s)\n", listener.Service, strings.Join(listener.Addresses, ", "), exposure)
 	}
 	if 0 < reply.Sockets || 0 < reply.LiveShares {
 		// a share is served only while this daemon runs (§9.9), so the person learns why it stays up
-		cli.printf("sockets:    %d held, %d live shares; the daemon stays up while any is\n", reply.Sockets, reply.LiveShares)
+		fmt.Fprintf(out, "sockets:    %d held, %d live shares; the daemon stays up while any is\n", reply.Sockets, reply.LiveShares)
 	}
 	keyStore := reply.KeyStore
 	if keyStore == string(osKeyStoreKeyFile) {
@@ -126,15 +127,15 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	} else if reply.KeyStoreRefusal != "" {
 		keyStore += " (" + urKeyStoreRefusalText(reply.KeyStoreRefusal) + ")"
 	}
-	cli.printf("key store:  %s\n", keyStore)
+	fmt.Fprintf(out, "key store:  %s\n", keyStore)
 	if reply.ClockSkew != nil {
 		// the clock named as the cause, in the apps' approved words (DESIGN-MCP.md §51.27)
 		for _, message := range sidecar.DeviceClockMessages(*reply.ClockSkew, runtime.GOOS) {
-			cli.printf("clock:      %s\n", message)
+			fmt.Fprintf(out, "clock:      %s\n", message)
 		}
 	}
 	if 0 < len(reply.CredentialStores) {
-		cli.printf("warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
+		fmt.Fprintf(out, "warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
 			strings.Join(reply.CredentialStores, " and "))
 	}
 	if reply.Stats != nil {
@@ -160,7 +161,7 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 // nothing while none is asserted.
 func printUrNetworkSecureUpdate(cli *urCli, network *urNetworkStatus) {
 	if network.SecureUpdateDue {
-		cli.printf("  update:   URnetwork asks for a newer ur than this one, for security; run ur update\n")
+		fmt.Fprintf(cli.stdout, "  update:   URnetwork asks for a newer ur than this one, for security; run ur update\n")
 	}
 }
 
@@ -236,7 +237,7 @@ func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 
 // --stats' counters.
 func printUrStats(cli *urCli, stats *sidecar.SidecarStats) {
-	out := cli.stdout
+	out := cli.printed()
 	fmt.Fprintf(out, "generations started: %d\n", stats.GenerationCount)
 	fmt.Fprintf(out, "core hints:          %d\n", stats.CoreHintCount)
 	for _, component := range stats.Components {
