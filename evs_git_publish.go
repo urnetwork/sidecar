@@ -925,7 +925,8 @@ func (self *evsGitPublishUpdate) signImport(git *protocol.EvsGitUpdate) ([]byte,
 
 // Judges a head past the update's base by the versions between, walked from the base's chain (8.2.5's 409 row):
 // committed when one is a push this update sent, commitless when each is a PATH_EPOCH, a REKEY or a pin push, which
-// move no tip. Neither, the tip having moved, where the base went with a history the ref's pin fell from (baseLost).
+// move no tip. Neither, the tip having moved, where the base went with a history the ref's pin fell from
+// (EvsRepo.baseLost).
 func (self *evsGitPublishUpdate) judgeMoved(ctx context.Context, moved *EvsGitHeadMovedError, chain [sha256.Size]byte) (*EvsGitPublishResult, bool, error) {
 	repo := self.repo
 	head := moved.Head
@@ -943,7 +944,7 @@ func (self *evsGitPublishUpdate) judgeMoved(ctx context.Context, moved *EvsGitHe
 		}
 		return self.judgeMoved(ctx, moved, chain)
 	}
-	lost, err := self.baseLost(ctx, head, moved.BaseVersion, chain, statements)
+	lost, err := repo.baseLost(ctx, head, moved.BaseVersion, chain, statements)
 	if err != nil || lost {
 		return nil, false, err
 	}
@@ -975,31 +976,6 @@ func (self *evsGitPublishUpdate) judgeMoved(ctx context.Context, moved *EvsGitHe
 		}
 	}
 	return nil, commitless, nil
-}
-
-// Whether the update's base, chain at version, went with a history the ref's pin fell from: the pin holds a loss, and the
-// verified head stands on another push at version, by statements, evs's log after it. The first of them names C at version
-// as the head's history has it, which holds only where the walk from there reaches the head's own chain. False for any
-// other log, which the walk from chain then judges, with its alarm.
-func (self *evsGitPublishUpdate) baseLost(ctx context.Context, head *EvsVerifiedHead, version uint64, chain [sha256.Size]byte, statements []*protocol.EvsReadStatement) (bool, error) {
-	repo := self.repo
-	pin, pinned, err := repo.client.pins.Pin(repo.repoId, self.refId)
-	if err != nil || !pinned || pin.Loss == nil || len(statements) == 0 {
-		return false, err
-	}
-	first, err := ParseEvsStatementFormat2(statements[0].GetStatement())
-	if err != nil || first.Push.GetBaseVersion() != version {
-		return false, nil
-	}
-	stands, err := EvsChainFromBytes(first.Push.GetBaseChain())
-	if err != nil || stands == chain {
-		return false, nil
-	}
-	walked, err := repo.client.verifier.walk(ctx, repo.repoId, self.refId, version, stands, statements, head.Version)
-	if err != nil {
-		return false, err
-	}
-	return walked[len(walked)-1].Chain == head.Chain, nil
 }
 
 // Whether a version moves its ref's tip, by its push record's sealed update: a REKEY moves none, and neither does a pin

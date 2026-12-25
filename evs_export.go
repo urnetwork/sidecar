@@ -457,6 +457,16 @@ func (self *evsGitExport) next(ctx context.Context, ref *evsGitExportRef) (*EvsV
 		if err != nil {
 			return nil, err
 		}
+		if ref.head.ask != nil && client.pins.fellSince(self.repo.repoId, ref.refId, ref.head.ask) {
+			// the pin fell since the ref's head was read: the log may be of a history that what was passed is not of
+			lost, err := self.repo.baseLost(ctx, ref.head, ref.passed, ref.chain, statements)
+			if err != nil {
+				return nil, err
+			}
+			if lost {
+				return nil, errEvsGitResumeLost
+			}
+		}
 		walked, err := client.verifier.walk(ctx, self.repo.repoId, ref.refId, ref.passed, ref.chain, statements, through)
 		if err != nil {
 			return nil, err
@@ -583,6 +593,22 @@ func (self *evsGitExport) ref(head *EvsVerifiedHead) *evsGitExportRef {
 		self.refs[head.RefId] = ref
 	}
 	return ref
+}
+
+// A replay that would go on from a version that went with a history the ref's pin fell from (EvsRepo.baseLost).
+var errEvsGitResumeLost = errors.New("evs: a ref's replay stands on a history evs no longer has")
+
+// Holds what an earlier replay kept of ref, which this one resumes from, to evs's history: errEvsGitResumeLost where it
+// went with a history the ref's pin fell from, before any version past it is walked. Nil for a ref replayed from its start.
+func (self *evsGitExport) checkResumed(ctx context.Context, ref *evsGitExportRef) error {
+	if self.options == nil || self.options.resume[ref.refId] == nil {
+		return nil
+	}
+	lost, err := self.repo.baseLost(ctx, ref.head, ref.passed, ref.chain, nil)
+	if err == nil && lost {
+		err = errEvsGitResumeLost
+	}
+	return err
 }
 
 // A ref's state as a store keeps it for the next replay to resume from: at the last version applied, which every
@@ -1130,6 +1156,9 @@ func (self *evsGitExport) replaySource(ctx context.Context, source *protocol.Evs
 			return fmt.Errorf("%w: a source that is no git-mode ref", ErrEvsGitUpdateRefused)
 		}
 		ref = self.ref(head)
+		if err := self.checkResumed(ctx, ref); err != nil {
+			return err
+		}
 	}
 	if ref.head.Version < source.GetVersion() {
 		return fmt.Errorf("%w: a source past its ref's head", ErrEvsGitUpdateRefused)
