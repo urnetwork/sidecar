@@ -61,23 +61,19 @@ func testMailForwardIngested(t *testing.T, world *mailClientTestWorld, address s
 	message := "Received: from mx.shop.example by mx.acme.root.example\r\nFrom: " + from + "\r\nTo: " + address +
 		"\r\nSubject: Your receipt\r\nDate: Tue, 10 Nov 2026 12:00:00 +0000\r\nMessage-ID: <r1@shop.example>\r\n" +
 		"DKIM-Signature: v=1; d=shop.example; s=s1; b=abc\r\n" + extra + "\r\nThanks for your order.\r\n"
-	if _, err := world.ingest.store.Write(context.Background(), []*mailStoreWrite{{Path: MailMessagePath(month, id), Content: []byte(message)}}); err != nil {
+	entry := &protocol.IndexEntry{
+		Id: id.Bytes(), Time: testMailIngestReceiveMillis, Address: address, From: from, Subject: "Your receipt", SpamScore: spamScore,
+		AuthResults: &protocol.MailAuthResults{Dmarc: dmarc},
+	}
+	index := NewMailIndexWriter(world.ingest.store, world.client.settings.Store)
+	if _, err := index.Append(context.Background(), entry, &mailStoreWrite{Path: MailMessagePath(month, id), Content: []byte(message)}); err != nil {
 		t.Fatal(err)
 	}
 	mailboxId, err := world.client.mailboxId()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &MailMessage{
-		RepoId: mailboxId,
-		Id:     id,
-		Month:  month,
-		Entry: &protocol.IndexEntry{
-			Id: id.Bytes(), Address: address, From: from, Subject: "Your receipt", SpamScore: spamScore,
-			AuthResults: &protocol.MailAuthResults{Dmarc: dmarc},
-		},
-		Untrusted: true,
-	}
+	return &MailMessage{RepoId: mailboxId, Id: id, Month: month, Entry: entry, Untrusted: true}
 }
 
 // The code confirms the address: a wrong one is refused and counted, the right one writes the signed forward entry
