@@ -106,6 +106,7 @@ An op changes one key, (`message_id`, `op`, `label`), and `set` says which way. 
 | `spam` | A person's verdict that the message is spam, which `s/model` trains on and which outranks `spam_score`. |
 | `not-spam` | A person's verdict that it is not, as `spam` is. |
 | `archive` | A person's archive (QD-1477): the message leaves the Inbox folder for the Archive folder and is kept. Trash and then spam keep their precedence over it, so an archived message in trash is in Trash and not Archive, and one that is spam in Spam and not Archive. |
+| `rule:unopened_lists` | The message whose unsubscribe link the person's rule "Unsubscribe from lists I never open" used (15.9.2), set once the list took the request and cleared if a reply to it bounced. It moves the message to no folder, and no agent sets it. |
 
 A reader's folders follow from these, a message's trash op and its `spam_score`: Trash holds what is in trash, and every other folder leaves it out; Spam holds a person's `spam` verdict, else with no verdict a `spam_score` at or past the mailbox's threshold; Sent holds `sent`; Inbox leaves out spam, `sent` and `archive`; Archive holds `archive` that is not spam; a label's folder holds that label. The label is sealed in `f/` like every op, so `archive` adds no field and no value any server sees.
 

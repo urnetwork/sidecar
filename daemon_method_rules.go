@@ -674,6 +674,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.recipients.rm":                      methodConfirm,
 	"mail.records":                            methodPlain,
 	"mail.records.fix":                        methodAsksAncestry | methodConfirm,
+	"mail.rule":                               methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.secret.reveal":                      methodSecret | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.send":                               methodPersonOnly,
 	"mail.send_result":                        methodPlain,

@@ -115,6 +115,9 @@ type inferHostModel struct {
 
 // The app's host as an InferLocalEngine: see the file comment.
 type inferHostEngine struct {
+	// its ordinary calls, and the question that gives way to them (infer_question_line.go)
+	questions inferQuestionLine
+
 	host     SidecarLocalInferenceHost
 	models   InferModelFiles
 	settings *InferSettings
