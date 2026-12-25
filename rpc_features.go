@@ -12,8 +12,11 @@
 //   - bit 1, asks remote search: set by an app host toward each indexer its remote-search mode lets it
 //     ask (§18.4), never toward anyone else. It marks nothing: the pair's contracts are accounted like
 //     any peer's (§6.10; owner decision 609).
+//   - bit 2, reads the hosted designation: sent always, by every sidecar whose rules know §7.9's hosted designation
+//     (config_indexer.go). A device that reads the log without them would take the entry for a fork, so a network's
+//     storage moves to the hosted store only once every device in its log said this bit (storage_upgrade.go).
 //
-// Callers decide both through SetFeatures: designation is §7.9's and mode is §18.4's, so SEARCH's tasks
+// Callers decide the first two through SetFeatures: designation is §7.9's and mode is §18.4's, so SEARCH's tasks
 // set them, and the dispatcher only carries them.
 //
 // Beside bit 1, an app host's asking role tells the dispatcher two things HeadCheck reads: whether the
@@ -36,12 +39,14 @@ const (
 	SubprotocolFeatureServesSearch uint64 = 1 << 0
 	// Bit 1: this sidecar asks the peer it sends this to for remote search.
 	SubprotocolFeatureAsksSearch uint64 = 1 << 1
+	// Bit 2: this sidecar reads a network whose storage moves to the hosted store.
+	SubprotocolFeatureReadsHostedStorage uint64 = 1 << 2
 	// Every bit this release implements, the only bits it may send.
-	subprotocolFeaturesImplemented = SubprotocolFeatureServesSearch | SubprotocolFeatureAsksSearch
+	subprotocolFeaturesImplemented = SubprotocolFeatureServesSearch | SubprotocolFeatureAsksSearch | SubprotocolFeatureReadsHostedStorage
 )
 
 var (
-	// A bit this release does not implement, or bit 1 asked toward every peer.
+	// A bit this release does not implement, bit 1 asked toward every peer, or bit 2, which is no caller's to set.
 	errSubprotocolFeatures = errors.New("subprotocol features: a bit this side may not send so")
 )
 
@@ -55,20 +60,20 @@ type subprotocolFeatureSet struct {
 // may hold only SubprotocolFeatureServesSearch, set while this sidecar serves remote search; and
 // SubprotocolFeatureAsksSearch toward each peer asksSearch names, the indexers the host's remote-search
 // mode lets it ask, nil naming none. A Hello that stands keeps the bits it was verified with until the
-// next one. Refuses a bit this release does not implement, and bit 1 in features.
+// next one. Refuses a bit this release does not implement, and bits 1 and 2 in features.
 func (self *Subprotocol) SetFeatures(features uint64, asksSearch func(clientId Id) bool) error {
-	if features&^subprotocolFeaturesImplemented != 0 || features&SubprotocolFeatureAsksSearch != 0 {
+	if features&^subprotocolFeaturesImplemented != 0 || features&(SubprotocolFeatureAsksSearch|SubprotocolFeatureReadsHostedStorage) != 0 {
 		return fmt.Errorf("%w: %#x", errSubprotocolFeatures, features)
 	}
 	self.features.Store(&subprotocolFeatureSet{features: features, asksSearch: asksSearch})
 	return nil
 }
 
-// The bits this side sends peerId: its features, and bit 1 if asksSearch names the peer.
+// The bits this side sends peerId: bit 2, its features, and bit 1 if asksSearch names the peer.
 func (self *Subprotocol) featuresToward(peerId connect.Id) uint64 {
-	features := uint64(0)
+	features := SubprotocolFeatureReadsHostedStorage
 	if set := self.features.Load(); set != nil {
-		features = set.features
+		features |= set.features
 		if set.asksSearch != nil && set.asksSearch(Id(peerId)) {
 			features |= SubprotocolFeatureAsksSearch
 		}

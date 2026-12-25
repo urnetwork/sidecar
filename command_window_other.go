@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !ios_extension
 
 package sidecar
 

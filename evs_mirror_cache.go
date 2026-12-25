@@ -15,6 +15,8 @@
 //	                                                them, each inline record's body cut out to inl/, the head and
 //	                                                erasure pin it was read at, and what its chain used; the name is
 //	                                                keyed (cache/key), so none shows a path
+//	  <repo>/cache/erased                           how far the repo's ERASEs are applied here: what one names leaves the
+//	                                                cache (evs_mirror_cache_erased.go)
 //	  <repo>/cache/dir/<name>                       a directory's listing a List verified: its rows' names and kinds,
 //	                                                the head, erasure pin and read record it was listed at, replaced at
 //	                                                each listing; keyed as ver/'s names are
@@ -362,6 +364,8 @@ type evsMirrorCache struct {
 	waitCount   int
 	waitHolder  *EvsHolderOfflineError
 	waitChanged func()
+	// holds one after a slot copy was put, for a pass over the network's ERASEs that found none (evs_mirror_cache_erased.go)
+	slotAdded chan struct{}
 }
 
 // Every live client's cache, by the client: weak, so a client dropped takes its cache with it.
@@ -378,7 +382,9 @@ func (self *EvsClient) mirrorCache() *evsMirrorCache {
 	if cache := evsMirrorCaches.caches[key]; cache != nil {
 		return cache
 	}
-	cache := &evsMirrorCache{component: self.args.Store, settings: self.settings, capByteCount: self.cacheCapByteCount}
+	cache := &evsMirrorCache{
+		component: self.args.Store, settings: self.settings, capByteCount: self.cacheCapByteCount, slotAdded: make(chan struct{}, 1),
+	}
 	evsMirrorCaches.caches[key] = cache
 	runtime.AddCleanup(self, func(key weak.Pointer[EvsClient]) {
 		evsMirrorCaches.lock.Lock()
@@ -1144,6 +1150,48 @@ type evsCacheStoreRef struct {
 	GenesisSha256 [sha256.Size]byte `json:"genesis_sha256"`
 }
 
+// A repo's record in its cache's directory: how far its ERASEs are applied to the cache (evs_mirror_cache_erased.go).
+const evsCacheErasedName = "erased"
+
+// A place in the erasure ref's history: the version, and the chain there, by which another history shows.
+type evsCacheErased struct {
+	Version uint64            `json:"version"`
+	Chain   [sha256.Size]byte `json:"chain"`
+}
+
+// How far the repo's ERASEs are applied to the cache, nil where none are or the record does not read. Taken before
+// what it answers for is looked up: the record is written after what the ERASEs name is gone.
+func (self *evsMirrorCache) erasedThrough(repoId Id) *evsCacheErased {
+	store, err := self.repoStore(repoId)
+	if err != nil {
+		return nil
+	}
+	erased, err := evsCacheReadJson[evsCacheErased](store, evsCacheErasedName)
+	if err != nil {
+		return nil
+	}
+	return erased
+}
+
+// Whether no ERASE through pin, the erasure ref's, names what this was read with: it was read at that pin, or the
+// cache had let go of all those ERASEs name before it was looked up. A pin that a reseed lowered vouches for its own
+// reads alone, since an earlier one may be of the history lost.
+func (self *evsCachedVersion) matchesErasurePin(pin *EvsPin) bool {
+	switch {
+	case pin == nil:
+		return self.erasureVersion == 0 && self.erasureChain == nil
+	case self.erasureVersion == pin.Version && self.erasureChain != nil:
+		return *self.erasureChain == pin.Chain
+	case pin.Loss != nil:
+		return false
+	case pin.Version == 0:
+		// read before anything asked for the ref, which holds nothing
+		return true
+	}
+	return self.erased != nil && *self.erased == evsCacheErased{Version: pin.Version, Chain: pin.Chain} &&
+		self.erasureVersion < pin.Version
+}
+
 // A version a read verified, as the cache keeps it: what an offline read reconstructs from (evs_read_offline.go).
 type evsCachedVersion struct {
 	refId          Id
@@ -1164,6 +1212,8 @@ type evsCachedVersion struct {
 	// the erasure ref's pin before it was read: missing chain for a read made before any erasure pin
 	erasureVersion uint64
 	erasureChain   *[sha256.Size]byte
+	// how far the repo's ERASEs were applied to the cache before this was looked up, nil for none; never stored with it
+	erased *evsCacheErased
 	// read with its push's provenance, nil where the push gave none
 	provenanceRead bool
 	provenance     *EvsPushProvenance
@@ -1573,6 +1623,15 @@ func (self *EvsClient) cacheRead(
 	if err := cache.loadWithLock(); err != nil {
 		return err
 	}
+	// a read that began before an ERASE this device heard of since would put back what the ERASE took
+	// (evs_mirror_cache_erased.go)
+	pin, _, err := self.pins.Pin(repoId, EvsErasureRefId(repoId))
+	if err != nil {
+		return err
+	}
+	if !cached.matchesErasurePin(pin) {
+		return nil
+	}
 	if cache.offline[repoId] {
 		pins |= EvsCachePinOffline
 	}
@@ -1655,6 +1714,10 @@ func (self *EvsClient) cacheRead(
 				return evsCacheCopy(writer, blob.Reader(), blob.Size())
 			}); err != nil {
 				return err
+			}
+			select {
+			case cache.slotAdded <- struct{}{}:
+			default:
 			}
 			cached.objects = append(cached.objects, name)
 		}

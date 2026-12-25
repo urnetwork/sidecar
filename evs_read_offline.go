@@ -7,12 +7,13 @@
 //
 //	cache    the version comes from the cache (evs_mirror_cache.go) as verified when it was fetched and as of this
 //	         device's pins: the version the path's read record names, or the one asked by number, never one below
-//	         the record; and none read before an ERASE this device has since learned of (its erasure ref's pin moved),
-//	         none read at a head a reseed lowered the ref's pin below, and none of a repo under prefix rules, whose
-//	         version is the rules' walk. Its chain's objects come from the cache and the mirror's own families, and it
-//	         is reconstructed and checked as an online read is, the receipt gate first, so nothing but the holder's
-//	         answer is taken on trust. EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh
-//	         read asks for the holder's head, which no cache answers
+//	         the record; and none read before an ERASE this device has since learned of (its erasure ref's pin moved)
+//	         and not yet applied to the cache (evs_mirror_cache_erased.go), none read at a head a reseed lowered the
+//	         ref's pin below, and none of a repo under prefix rules, whose version is the rules' walk. Its chain's
+//	         objects come from the cache and the mirror's own families, and it is reconstructed and checked as an
+//	         online read is, the receipt gate first, so nothing but the holder's answer is taken on trust.
+//	         EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh read asks for the
+//	         holder's head, which no cache answers
 //	no wait  a caller that asks not to wait (EvsReadArgs.NoWait), an MCP tool among them, gets EVS_HOLDER_OFFLINE
 //	         naming the holder at once for content the cache lacks
 //	wait     any other waits for the holder, the apps showing it "on <holder>, offline" (EvsClient.OfflineWaits beside
@@ -236,7 +237,11 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 		if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
 			return nil, err
 		}
+		erased := cache.erasedThrough(self.repoId)
 		cached, _, err := cache.versionWithLock(self.repoId, refId, args.Path, version)
+		if cached != nil {
+			cached.erased = erased
+		}
 		return cached, err
 	}()
 	if err != nil {
@@ -425,11 +430,7 @@ func (self *EvsRepo) cachedPinsMatchWithLock(refId Id, cached *evsCachedVersion,
 	if state == nil {
 		return false
 	}
-	if pin := state.refIdPins[EvsErasureRefId(self.repoId)]; pin != nil {
-		if cached.erasureVersion != pin.Version || cached.erasureChain == nil || *cached.erasureChain != pin.Chain {
-			return false
-		}
-	} else if cached.erasureVersion != 0 || cached.erasureChain != nil {
+	if !cached.matchesErasurePin(state.refIdPins[EvsErasureRefId(self.repoId)]) {
 		return false
 	}
 	pin := state.refIdPins[refId]
