@@ -344,11 +344,11 @@ func (self *SupportClient) automaticLimit(state *supportState, sender string, co
 // One automatic report to queue.
 type supportAutoArgs struct {
 	// the sender's reference, and the agent it stands for, "" for sidecar itself
-	sender    string
-	agent     string
-	agentId   *Id
-	failure   *supportLogFailure
-	host      *SupportLogBundleHost
+	sender  string
+	agent   string
+	agentId *Id
+	failure *supportLogFailure
+	host    *SupportLogBundleHost
 	// the run the agent's process belongs to, nil for none and for sidecar itself
 	run       *RunFile
 	disclosed uint32
