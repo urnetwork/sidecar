@@ -29,7 +29,7 @@ func (self *testProviderKeyDevice) keptExit(t testing.TB) Id {
 // lets it go, and the next auto picks anew. What a removed device picked is picked again.
 func TestProviderKeyKeepsOneExit(t *testing.T) {
 	online := newTestProviderKeyNet(t)
-	online.serve("api.anthropic.com", testProviderKeyAnthropicList)
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnthropicList)
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{net: online})
 	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
 	testProviderKeyShare(t, entry.RepoId, desktop, laptop)

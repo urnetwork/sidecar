@@ -79,11 +79,11 @@ func TestProviderKeyGatewaySwitch(t *testing.T) {
 			t.Errorf("%s: still on", name)
 		}
 	}
-	address := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.com/v1"}, "workkey")
+	address := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.example.com/v1"}, "workkey")
 	address.RepoId = NewId()
 	testProviderKeySwitch(t, caller, address, true)
 	moved := *address
-	moved.Source = &ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.example-hosting.com/v1"}
+	moved.Source = &ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.example-hosting.example.com/v1"}
 	if !caller.allowsKey(address) || caller.allowsKey(&moved) {
 		t.Error("another address under the same name is on")
 	}
@@ -203,16 +203,16 @@ func TestProviderKeyGatewayCall(t *testing.T) {
 		}
 		return testProviderKeyUsageOf(heard), nil
 	}
-	if usage, failed := call(testProviderKeyOpus); failed != nil || usage == nil || usage.ChargeNanoUsd == 0 || world.sent("api.anthropic.com") != 1 {
+	if usage, failed := call(testProviderKeyOpus); failed != nil || usage == nil || usage.ChargeNanoUsd == 0 || world.sent(testProviderKeyAnthropicHost) != 1 {
 		t.Fatalf("a program that is on: %+v, %+v", usage, failed)
 	}
 	refused := func(what string, model string, reason string) {
 		t.Helper()
-		sent := world.sent("api.anthropic.com") + world.sent("models.acme-hosting.com")
+		sent := world.sent(testProviderKeyAnthropicHost) + world.sent("models.acme-hosting.example.com")
 		if _, failed := call(model); failed == nil || failed.Code != InferErrorModelRefused || failed.Reason != reason {
 			t.Errorf("%s: %+v", what, failed)
 		}
-		if world.sent("api.anthropic.com")+world.sent("models.acme-hosting.com") != sent {
+		if world.sent(testProviderKeyAnthropicHost)+world.sent("models.acme-hosting.example.com") != sent {
 			t.Errorf("%s: it was sent", what)
 		}
 	}

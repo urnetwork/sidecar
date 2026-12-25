@@ -85,7 +85,7 @@ func testGitHostView() *sidecar.GitHostSetupView {
 			{KeyId: sidecar.Id{0x34}, Name: "twin", Public: "ssh-ed25519 CCCCsynthetic", Fingerprint: "SHA256:third", Here: true},
 		},
 		Hosts: []*sidecar.GitHostView{
-			{Host: "github.com", Known: true, KeysPage: "https://github.com/settings/ssh/new", Pins: []sidecar.GitHostKeyPin{{Type: "ssh-ed25519", Fingerprint: "SHA256:known"}}},
+			{Host: "code.example", Known: true, KeysPage: "https://code.example/settings/ssh/new", Pins: []sidecar.GitHostKeyPin{{Type: "ssh-ed25519", Fingerprint: "SHA256:known"}}},
 			{Host: "git.example:22", Pins: []sidecar.GitHostKeyPin{{Type: "ssh-ed25519", Fingerprint: "SHA256:pinned"}}, ConfirmedMs: 1800000000000, OwnConnection: true},
 		},
 		Repositories: []*sidecar.GitHostRepositoryView{{Repository: "git.example/team/app", Address: "git@git.example:team/app.git", Host: "git.example:22", KeyId: testGitHostKeyId}},
@@ -113,7 +113,7 @@ func TestUrGitHostLists(t *testing.T) {
 		t.Fatalf("exit %d, %+v: %s", code, calls, stderr)
 	}
 	checkTestGitHostText(t, "the list", stdout, "Ada Synthetic <ada@example.com>", "ssh-ed25519 AAAAsynthetic laptop", "opens git.example/team/app", "old phone had this key",
-		"key add --replaces="+testGitHostKeyId.String(), "You brought this key", "This device has no copy yet", "github.com  comes with URnetwork", "git.example:22  confirmed 2027-01-15",
+		"key add --replaces="+testGitHostKeyId.String(), "You brought this key", "This device has no copy yet", "code.example  comes with URnetwork", "git.example:22  confirmed 2027-01-15",
 		"SHA256:pinned", "reached by this device's own connection", "git@git.example:team/app.git  key laptop", "1 entries can't be read", "key rm "+testGitHostUnreadId.String())
 	if strings.Contains(stdout, "SHA256:known") {
 		t.Errorf("the keys that come with the release are listed: %q", stdout)
@@ -213,7 +213,7 @@ func TestUrGitHostAddByState(t *testing.T) {
 		sent  int
 		says  string
 	}{
-		"known":                    {check: sidecar.GitHostCheck{Host: "github.com", State: sidecar.GitHostCheckKnown}, sent: 1, says: "comes with URnetwork"},
+		"known":                    {check: sidecar.GitHostCheck{Host: "code.example", State: sidecar.GitHostCheckKnown}, sent: 1, says: "comes with URnetwork"},
 		"confirmed":                {check: sidecar.GitHostCheck{Host: "git.new", State: sidecar.GitHostCheckConfirmed, Shown: shown}, sent: 1, says: "shows the key you confirmed"},
 		"changed":                  {check: sidecar.GitHostCheck{Host: "git.new", State: sidecar.GitHostCheckChanged, Shown: shown}, lines: []string{"y"}, sent: 1, code: urExitFailed, says: "another key than the one you confirmed"},
 		"no key":                   {check: sidecar.GitHostCheck{Host: "git.new", State: sidecar.GitHostCheckNew}, lines: []string{"y"}, sent: 1, code: urExitFailed, says: "didn't answer what the host shows"},
@@ -273,7 +273,7 @@ func TestUrGitHostTakesAPersonsKey(t *testing.T) {
 		}
 		want = []byte(passphrase)
 	}
-	checkTestGitHostText(t, "key add", stdout, "ssh-ed25519 AAAAsynthetic", "https://github.com/settings/ssh/new")
+	checkTestGitHostText(t, "key add", stdout, "ssh-ed25519 AAAAsynthetic", "https://code.example/settings/ssh/new")
 	for _, secret := range []string{"SYNTHETIC KEY", passphrase} {
 		if strings.Contains(stdout+stderr+tty.written.String(), secret) {
 			t.Errorf("%q was printed", secret)

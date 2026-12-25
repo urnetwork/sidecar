@@ -41,7 +41,7 @@ func TestProviderKeyPickNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.com/v1"}, "workkey", picked...)
+	entry := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.example.com/v1"}, "workkey", picked...)
 	if catalog := base.withKeyRows(entry.catalogEntries(settings, base.settings)); catalog == nil || len(catalog.entries) != len(picked) {
 		t.Errorf("the picked models don't stand in one catalog: %+v", catalog)
 	}

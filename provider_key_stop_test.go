@@ -206,7 +206,7 @@ func TestProviderKeyHiddenFromAgents(t *testing.T) {
 	rows := []*InferPickerRow{}
 	for _, entry := range listing.Entries {
 		if entry.Kind == InferCatalogKindKey {
-			rows = append(rows, &InferPickerRow{Name: entry.Name, Group: inferPickerKeysGroup, Worker: entry, Privacy: "models.acme-hosting.com sees it", Price: "On your Anthropic key · $4", Disabled: entry.Unavailable})
+			rows = append(rows, &InferPickerRow{Name: entry.Name, Group: inferPickerKeysGroup, Worker: entry, Privacy: "models.acme-hosting.example.com sees it", Price: "On your Anthropic key · $4", Disabled: entry.Unavailable})
 		}
 	}
 	if len(rows) != 3 {

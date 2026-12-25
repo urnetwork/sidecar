@@ -26,7 +26,7 @@ func TestProviderKeyPickerGroup(t *testing.T) {
 	}
 	catalog := providerKeyJoin(base, []*ProviderKeyEntry{
 		testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyAnthropic}, "anthropickey", testProviderKeyModel("claude-opus-5-5", price)),
-		testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.com/v1"}, "workkey", testProviderKeyModel("qwen3-8-27b", nil)),
+		testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.example.com/v1"}, "workkey", testProviderKeyModel("qwen3-8-27b", nil)),
 	}, "", settings)
 	listing := InferModelsListingOf(catalog, nil, nil, nil)
 	if len(listing.Entries) != 2 || listing.Recommended != "" || listing.Entries[0].Signed || listing.Entries[0].Key == nil || listing.Entries[0].Key.Price == nil {
@@ -51,7 +51,7 @@ func TestProviderKeyPickerGroup(t *testing.T) {
 	}
 	for id, want := range map[string][2]string{
 		"anthropickey-claude-opus-5-5-high": {"Anthropic sees it", "On your Anthropic key · $4 in / $20 out per M"},
-		"workkey-qwen3-8-27b-high":          {"models.acme-hosting.com sees it", `On your "work" key · price unknown`},
+		"workkey-qwen3-8-27b-high":          {"models.acme-hosting.example.com sees it", `On your "work" key · price unknown`},
 	} {
 		row := view.Entry(id)
 		if row == nil || row.Privacy != want[0] || row.Price != want[1] || row.Tag.Display != "" || row.Tag.Recommended || row.SuggestedMentor != nil || slices.Contains(view.Recommendations, id) {

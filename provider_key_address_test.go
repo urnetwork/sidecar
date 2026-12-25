@@ -16,7 +16,7 @@ import (
 // The network and the services the refusals name.
 func testProviderKeyAddressArgs() *ProviderKeyAddressArgs {
 	return &ProviderKeyAddressArgs{
-		PrivateSuffixes: []string{"home1.sidecar.example.net", "acme-alias.com"},
+		PrivateSuffixes: []string{"home1.sidecar.example.net", "acme-alias.example.com"},
 		ServiceHosts:    []string{"api.service.example.net", "networks.example.net"},
 	}
 }
@@ -80,22 +80,22 @@ func TestProviderKeyAddressRefused(t *testing.T) {
 		"https://models.example.com/v1\nHost: x":       ProviderKeyAddressCodeForm,
 		"https://" + strings.Repeat("a", 600) + ".com": ProviderKeyAddressCodeForm,
 
-		"https://models":                  ProviderKeyAddressCodeName,
-		"https://10.0.0.1/v1":             ProviderKeyAddressCodeName,
-		"https://203.0.113.9/v1":          ProviderKeyAddressCodeName,
-		"https://127.1/v1":                ProviderKeyAddressCodeName,
-		"https://2130706433/v1":           ProviderKeyAddressCodeName,
-		"https://0x7f000001/v1":           ProviderKeyAddressCodeName,
-		"https://0x7f.1/v1":               ProviderKeyAddressCodeName,
-		"https://0177.0.0.1/v1":           ProviderKeyAddressCodeName,
-		"https://1.2.3.0x4/v1":            ProviderKeyAddressCodeName,
-		"https://[::1]/v1":                ProviderKeyAddressCodeName,
-		"https://[fd00::1]:8443/v1":       ProviderKeyAddressCodeName,
-		"https://::1/v1":                  ProviderKeyAddressCodeName,
-		"https://models.exa mple.com/v1":  ProviderKeyAddressCodeName,
-		"https://-models.example.com":     ProviderKeyAddressCodeName,
-		"https://m\u00fcller.example.com": ProviderKeyAddressCodeName,
-		"https://models\u3002example.com": ProviderKeyAddressCodeName,
+		"https://models":                    ProviderKeyAddressCodeName,
+		"https://10.0.0.1/v1":               ProviderKeyAddressCodeName,
+		"https://203.0.113.9/v1":            ProviderKeyAddressCodeName,
+		"https://127.1/v1":                  ProviderKeyAddressCodeName,
+		"https://2130706433/v1":             ProviderKeyAddressCodeName,
+		"https://0x7f000001/v1":             ProviderKeyAddressCodeName,
+		"https://0x7f.1/v1":                 ProviderKeyAddressCodeName,
+		"https://0177.0.0.1/v1":             ProviderKeyAddressCodeName,
+		"https://192.0.2.0x4/v1":            ProviderKeyAddressCodeName,
+		"https://[::1]/v1":                  ProviderKeyAddressCodeName,
+		"https://[fd00::1]:8443/v1":         ProviderKeyAddressCodeName,
+		"https://::1/v1":                    ProviderKeyAddressCodeName,
+		"https://models.exa mple.com/v1":    ProviderKeyAddressCodeName,
+		"https://-models.example.com":       ProviderKeyAddressCodeName,
+		"https://m\u00fcller.example.com":   ProviderKeyAddressCodeName,
+		"https://models\u3002x.example.com": ProviderKeyAddressCodeName,
 
 		"https://localhost/v1":         ProviderKeyAddressCodeLocal,
 		"https://localhost:8443/v1":    ProviderKeyAddressCodeLocal,
@@ -110,19 +110,19 @@ func TestProviderKeyAddressRefused(t *testing.T) {
 
 		"https://ur.io/v1":                          ProviderKeyAddressCodeOwn,
 		"https://api.ur.network/v1":                 ProviderKeyAddressCodeOwn,
-		"https://connect.bringyour.com/v1":          ProviderKeyAddressCodeOwn,
+		"https://a.bringyour.com/v1":                ProviderKeyAddressCodeOwn,
 		"https://host.home1.sidecar.example.net/v1": ProviderKeyAddressCodeOwn,
-		"https://gpu.acme-alias.com/v1":             ProviderKeyAddressCodeOwn,
+		"https://gpu.acme-alias.example.com/v1":     ProviderKeyAddressCodeOwn,
 		"https://api.service.example.net/v1":        ProviderKeyAddressCodeOwn,
 		"https://another.networks.example.net":      ProviderKeyAddressCodeOwn,
 
-		"https://api.anthropic.com/v1":                            ProviderKeyAddressCodeListed,
-		"https://eu.api.openai.com/v1":                            ProviderKeyAddressCodeListed,
+		"https://" + testProviderKeyAnthropicHost + "/v1":         ProviderKeyAddressCodeListed,
+		"https://europe." + testProviderKeyOpenAiHost + "/v1":     ProviderKeyAddressCodeListed,
 		"https://chatgpt.com/backend-api":                         ProviderKeyAddressCodeListed,
-		"https://generativelanguage.googleapis.com/v1beta/openai": ProviderKeyAddressCodeListed,
-		"https://api.grok.com/v1":                                 ProviderKeyAddressCodeListed,
+		"https://" + testProviderKeyGeminiHost + "/v1beta/openai": ProviderKeyAddressCodeListed,
+		"https://" + testProviderKeyXaiHost + "/v1":               ProviderKeyAddressCodeListed,
 		"https://api.x.ai/v1":                                     ProviderKeyAddressCodeListed,
-		"https://openrouter.ai/api/v1":                            ProviderKeyAddressCodeListed,
+		"https://" + testProviderKeyOpenRouterHost + "/api/v1":    ProviderKeyAddressCodeListed,
 
 		"https://models.example.com:80/v1":    ProviderKeyAddressCodePort,
 		"https://models.example.com:22/v1":    ProviderKeyAddressCodePort,
@@ -153,7 +153,7 @@ func TestProviderKeyAddressRefused(t *testing.T) {
 // Every address that isn't a public host's is refused, in whichever spelling it is hidden, and one such address refuses
 // the whole answer beside it.
 func TestProviderKeyAddressMustBePublic(t *testing.T) {
-	public := []string{"203.0.113.10", "8.8.8.8", "2606:4700:4700::1111", "2a00:1450:4001:82a::200e", "::ffff:8.8.8.8"}
+	public := []string{"203.0.113.10", "198.51.100.8", "2606:4700:4700::1111", "2a00:1450:4001:82a::200e", "::ffff:198.51.100.8"}
 	for _, text := range public {
 		if checked, err := checkProviderKeyAddrs([]netip.Addr{netip.MustParseAddr(text)}, nil); err != nil || len(checked) != 1 {
 			t.Errorf("%s: %v %v", text, checked, err)
@@ -167,9 +167,9 @@ func TestProviderKeyAddressMustBePublic(t *testing.T) {
 		"::", "::1", "fe80::1", "fec0::1", "fc00::1", "fd12:3456:789a::1", "ff02::1", "ff05::2",
 		// IPv4-mapped and IPv4-compatible
 		"::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:100.64.0.1", "::ffff:192.0.0.9", "::ffff:0.0.0.0",
-		"::127.0.0.1", "::10.0.0.1", "::8.8.8.8",
+		"::127.0.0.1", "::10.0.0.1", "::198.51.100.8",
 		// NAT64, by the well-known prefix and the local one
-		"64:ff9b::10.0.0.1", "64:ff9b::127.0.0.1", "64:ff9b::8.8.8.8", "64:ff9b:1::10.0.0.1", "64:ff9b:1:ffff::1",
+		"64:ff9b::10.0.0.1", "64:ff9b::127.0.0.1", "64:ff9b::198.51.100.8", "64:ff9b:1::10.0.0.1", "64:ff9b:1:ffff::1",
 		// 6to4 and Teredo with an address inside
 		"2002:0a00:0001::1", "2002:7f00:0001::", "2002:c0a8:0101::1", "2002:0808:0808::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001:0:a00:1::1",
 		"2001:10::1", "2001:20::1", "2001:1::1", "2001:db8::1", "100::1",
@@ -214,10 +214,10 @@ func TestProviderKeySlugHasNoHyphen(t *testing.T) {
 		if ProviderKeyLabelValid(label, settings) {
 			t.Errorf("an address may be named %q", label)
 		}
-		if _, err := desktop.keys.Save(t.Context(), testProviderKeySaveAddress(label, "https://models.acme-hosting.com/v1", testProviderKeyCanary)); !errors.Is(err, ErrProviderKeyInvalid) {
+		if _, err := desktop.keys.Save(t.Context(), testProviderKeySaveAddress(label, "https://models.acme-hosting.example.com/v1", testProviderKeyCanary)); !errors.Is(err, ErrProviderKeyInvalid) {
 			t.Errorf("an address was saved as %q: %v", label, err)
 		}
-		content, err := json.Marshal(&ProviderKeySource{Format: providerKeyFormat, Provider: ProviderKeyCustom, Generation: 1, Label: label, Address: "https://models.acme-hosting.com/v1", KeySha256: digest, SavedMs: 1})
+		content, err := json.Marshal(&ProviderKeySource{Format: providerKeyFormat, Provider: ProviderKeyCustom, Generation: 1, Label: label, Address: "https://models.acme-hosting.example.com/v1", KeySha256: digest, SavedMs: 1})
 		if err != nil {
 			t.Fatal(err)
 		}

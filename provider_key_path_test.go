@@ -120,21 +120,21 @@ func newTestProviderKeyCallWorld(t *testing.T, answers ...http.HandlerFunc) *tes
 		handler(writer, request)
 	}
 	list := testProviderKeyAnthropicList
-	world.online.serve("api.anthropic.com", func(writer http.ResponseWriter, request *http.Request) {
+	world.online.serve(testProviderKeyAnthropicHost, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodPost {
 			answer(writer, request)
 			return
 		}
 		list(writer, request)
 	})
-	world.online.serve("models.acme-hosting.com", answer)
+	world.online.serve("models.acme-hosting.example.com", answer)
 	world.seals, _, world.desktop, world.laptop = newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{net: world.online})
 	typed := testProviderKeySave(testProviderKeyCanary)
 	typed.Choices = &ProviderKeyChoices{LimitNanoUsd: 20_000_000_000, Models: []*ProviderKeyModel{
 		testProviderKeyModel("claude-opus-5-5", testProviderKeyTwoPrices()), testProviderKeyModel("claude-haiku-5-5", nil),
 	}}
 	world.entry = world.desktop.save(t, typed)
-	typed = testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork)
+	typed = testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork)
 	unpriced := testProviderKeyModel("qwen3-8-27b", nil)
 	unpriced.Efforts = nil
 	typed.Choices = &ProviderKeyChoices{NoLimit: true, Models: []*ProviderKeyModel{unpriced}}
@@ -230,7 +230,7 @@ func TestProviderKeyCall(t *testing.T) {
 	if spent, held := world.month(world.entry); spent != want || held != 0 {
 		t.Errorf("the key's month has %d spent and %d held, want %d", spent, held, want)
 	}
-	requests := world.online.requests("api.anthropic.com")
+	requests := world.online.requests(testProviderKeyAnthropicHost)
 	if len(requests) != 1 || requests[0].Path != "/v1/messages" || requests[0].Header.Get("Authorization") != "Bearer "+testProviderKeyCanary ||
 		!strings.Contains(string(requests[0].Body), `"model":"claude-opus-5-5"`) {
 		t.Errorf("the provider got %+v", requests)
@@ -299,7 +299,7 @@ func TestProviderKeyCallRefused(t *testing.T) {
 			if test.code == InferErrorKeyLimit && failed.RetryAtMs == 0 {
 				t.Errorf("no word of when the month ends")
 			}
-			if sent := world.sent("api.anthropic.com") + world.sent("models.acme-hosting.com"); sent != 0 {
+			if sent := world.sent(testProviderKeyAnthropicHost) + world.sent("models.acme-hosting.example.com"); sent != 0 {
 				t.Errorf("it was sent %d times", sent)
 			}
 			if spent, held := world.month(world.entry); spent != before || held != 0 {
@@ -337,7 +337,7 @@ func TestProviderKeyCallMarksAndGateway(t *testing.T) {
 	if usage := testProviderKeyUsageOf(events); usage == nil || usage.InputTokens != 7 || usage.ChargeNanoUsd != 0 {
 		t.Errorf("counted %+v", usage)
 	}
-	if strings.Contains(string(world.online.requests("models.acme-hosting.com")[0].Body), "reasoning") {
+	if strings.Contains(string(world.online.requests("models.acme-hosting.example.com")[0].Body), "reasoning") {
 		t.Errorf("an address was sent an effort nobody said it knows")
 	}
 	world.block.network.Providers = []string{computeEveryProvider}
@@ -351,7 +351,7 @@ func TestProviderKeyCallMarksAndGateway(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if world.sent("api.anthropic.com") != 0 {
+	if world.sent(testProviderKeyAnthropicHost) != 0 {
 		t.Errorf("a refused call was sent")
 	}
 	catalog, err := world.router.Catalog(context.WithValue(t.Context(), planCatalogGrantKey{}, func(string) bool { return true }))
@@ -397,7 +397,7 @@ func TestProviderKeyCallCheckedAgain(t *testing.T) {
 			if failed == nil || failed.Code != test.code || !harnessRunBudgetUnsent(failed) || testProviderKeyUsageOf(events) != nil {
 				t.Errorf("%s: %+v after %v", name, failed, testInferKinds(events))
 			}
-			if world.sent("api.anthropic.com") != 0 || len(world.online.dialed()) != 0 {
+			if world.sent(testProviderKeyAnthropicHost) != 0 || len(world.online.dialed()) != 0 {
 				t.Errorf("%s: it was sent", name)
 			}
 			if spent, held := world.month(world.entry); spent != 0 || held != 0 {
@@ -463,7 +463,7 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			world := newTestProviderKeyCallWorld(t, test.answers...)
 			if test.ended {
-				world.online.serve("api.anthropic.com", func(writer http.ResponseWriter, request *http.Request) { refused(writer, request) })
+				world.online.serve(testProviderKeyAnthropicHost, func(writer http.ResponseWriter, request *http.Request) { refused(writer, request) })
 			}
 			events, failed := world.ask(t, t.Context(), testProviderKeyOpus)
 			code, reason := InferErrorCode(""), ""
@@ -476,7 +476,7 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 			if code != test.code || reason != test.reason || failed != nil && test.until != (failed.RetryAtMs != 0) {
 				t.Errorf("%s: %+v", name, failed)
 			}
-			if sent := world.sent("api.anthropic.com"); sent != test.sent || !slices.Equal(world.calls.waited, test.waited) {
+			if sent := world.sent(testProviderKeyAnthropicHost); sent != test.sent || !slices.Equal(world.calls.waited, test.waited) {
 				t.Errorf("%s: sent %d times, waited %v", name, sent, world.calls.waited)
 			}
 			spent, held := world.month(world.entry)

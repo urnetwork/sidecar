@@ -38,6 +38,16 @@ const (
 	testProviderKeyCanaryWork2 = "canary-8s3Wc6Yj1Gu7Ee4Rt9Mv2Xk5"
 )
 
+// The hosts that provider_key_definition.go pins, which a person's key goes to and to no other. The tests' own internet
+// answers at them, so none is dialed.
+const (
+	testProviderKeyAnthropicHost  = "api.anthropic.com"
+	testProviderKeyOpenAiHost     = "api.openai.com"
+	testProviderKeyGeminiHost     = "generativelanguage.googleapis.com"
+	testProviderKeyXaiHost        = "api.grok.com"
+	testProviderKeyOpenRouterHost = "openrouter.ai"
+)
+
 // An address no host has, which the public check passes.
 var testProviderKeyPublicAddr = netip.MustParseAddr("203.0.113.10")
 

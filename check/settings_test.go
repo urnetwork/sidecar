@@ -361,6 +361,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "a path into mmm's ur.io checkout, a directory name and no host",
 			},
+			"attest_policy_release_embed_test.go apt.ur.io": {
+				since: "2026-12-25",
+				why:   "the build pins the compute policy's serving path at apt.ur.io (attest_policy_pin.go), which the test holds the build to; nothing is fetched",
+			},
 			"check/fixture_test.go mozilla.org": {
 				since: "2026-11-09",
 				why:   "the MPL's own notice, which names its URL, in a fixture license",
@@ -373,13 +377,25 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "a vulnerability report's link as govulncheck prints it, planted",
 			},
+			"cli/cmd_account_test.go ur.io": {
+				since: "2026-12-25",
+				why:   "ur account prints ur.io's account pages, whose host the test holds; none is opened",
+			},
 			"cli/cmd_keys_ssh_test.go openssh.com": {
 				since: "2026-12-14",
 				why:   "OpenSSH's algorithm names, ssh-mldsa44-ed25519@openssh.com among them, which the SSH wire format fixes; no host",
 			},
+			"cli/cmd_update_release_test.go github.com": {
+				since: "2026-12-25",
+				why:   "ur's releases come from github.com/urnetwork/sidecar (owner decision 1149), whose addresses the test holds as they are written; nothing is fetched",
+			},
 			"cli/harness_console_skills_test.go github.com": {
 				since: "2026-12-19",
 				why:   "§43.15 names the featured obra/superpowers repository. The console must show its GitHub URL before consent.",
+			},
+			"cli/presence_webauthn_test.go ur.io": {
+				since: "2026-12-25",
+				why:   "§16.6 fixes the relying party ur.io and its origin, which each ceremony signs",
 			},
 			"cloud_aws_sigv4_test.go example.amazonaws.com": {
 				since: "2026-12-16",
@@ -392,6 +408,10 @@ func defaultCheckSettings() *checkSettings {
 			"cloud_aws_template_test.go rolesanywhere.amazonaws.com": {
 				since: "2026-12-16",
 				why:   "the IAM service principal the AWS template's role must trust (§11.3), a format constant and no host dialed",
+			},
+			"computeservice/provider_chutes_catalog_test.go llm.chutes.ai": {
+				since: "2026-12-25",
+				why:   "provider_chutes_catalog.go pins the host of Chutes' catalog, which the test holds the request to; its own transport answers",
 			},
 			"daemon_ssh_key_test.go openssh.com": {
 				since: "2026-12-14",
@@ -464,6 +484,26 @@ func defaultCheckSettings() *checkSettings {
 			"enclave_stream_rpc_test.go ur.io": {
 				since: "2026-12-19",
 				why:   "QD-2165 (D-TEE-15) fixes the SSH request names origin@ur.io and origin-shaped-v1@ur.io for ordinary and verified enclave connections. The suffix identifies the request type and is never dialed.",
+			},
+			"git_host_open_test.go openssh.com": {
+				since: "2026-12-25",
+				why:   "OpenSSH's channel and request names, auth-agent@openssh.com and hostkeys-00@openssh.com, which its protocol fixes; no host",
+			},
+			"go_app_test.go device.info": {
+				since: "2026-12-25",
+				why:   "a method of a Go app's pipe, device.info, and no host",
+			},
+			"infer_manifest_test.go huggingface.co": {
+				since: "2026-12-25",
+				why:   "the manifest pins each model's file at Hugging Face, which the test holds its addresses to; nothing is fetched",
+			},
+			"mail_page_doh_test.go cloudflare-dns.com": {
+				since: "2026-12-25",
+				why:   "mail_page_doh.go pins the resolvers that a page asks, which the test holds the list to; none is asked",
+			},
+			"mail_page_doh_test.go dns10.quad9.net": {
+				since: "2026-12-25",
+				why:   "mail_page_doh.go pins the resolvers that a page asks, which the test holds the list to; none is asked",
 			},
 			"mxedgeservice/caps_test.go 203.0.114.1": {
 				since: "2026-11-09",
@@ -540,6 +580,106 @@ func defaultCheckSettings() *checkSettings {
 			"program_import_public_test.go gitlab.com": {
 				since: "2026-12-19",
 				why:   "§43.6 accepts GitLab pages. Its archive stays on GitLab and names the pinned commit in both directory and filename.",
+			},
+			"provider_key_address_test.go 192.175.48.1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (192.175.48.0/24, AS112), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 192.31.196.1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (192.31.196.0/24, AS112), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 192.52.193.1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (192.52.193.0/24, AMT), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 192.88.99.1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (192.88.99.0/24, 6to4 relays), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:0:4136:e378:8000:63bf:3fff:fdd2": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001::/32, Teredo), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:0:a00:1::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001::/32, Teredo), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:10::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001:10::/28, ORCHID), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:1::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001:1::1/128, Port Control Protocol), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2001:20::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2001:20::/28, ORCHIDv2), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2002:0808:0808::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2002::/16, 6to4), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2002:0a00:0001::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2002::/16, 6to4), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2002:7f00:0001::": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2002::/16, 6to4), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2002:c0a8:0101::1": {
+				since: "2026-12-25",
+				why:   "IANA's special-purpose registry has the range (2002::/16, 6to4), which the check of a provider's address must refuse; only the check reads it",
+			},
+			"provider_key_address_test.go 2606:4700:4700::1111": {
+				since: "2026-12-25",
+				why:   "the check of a provider's address must take a public IPv6 address, and it refuses documentation space; only the check reads it",
+			},
+			"provider_key_address_test.go 2a00:1450:4001:82a::200e": {
+				since: "2026-12-25",
+				why:   "the check of a provider's address must take a public IPv6 address, and it refuses documentation space; only the check reads it",
+			},
+			"provider_key_address_test.go a.bringyour.com": {
+				since: "2026-12-25",
+				why:   "provider_key_address.go refuses URnetwork's own names as a person's provider, by this list; the test reads the refusal and dials nothing",
+			},
+			"provider_key_address_test.go api.x.ai": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go lists the provider's domains, at which an address is refused for the provider itself; the test reads the refusal and dials nothing",
+			},
+			"provider_key_address_test.go chatgpt.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go lists the provider's domains, at which an address is refused for the provider itself; the test reads the refusal and dials nothing",
+			},
+			"provider_key_address_test.go notanthropic.com": {
+				since: "2026-12-25",
+				why:   "a name that only ends as a listed provider's domain does, which the check must take for another host; nothing is dialed",
+			},
+			"provider_key_address_test.go ur.io": {
+				since: "2026-12-25",
+				why:   "provider_key_address.go refuses URnetwork's own names as a person's provider, by this list; the test reads the refusal and dials nothing",
+			},
+			"provider_key_fixture_test.go api.anthropic.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
+			},
+			"provider_key_fixture_test.go api.grok.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
+			},
+			"provider_key_fixture_test.go api.openai.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
+			},
+			"provider_key_fixture_test.go generativelanguage.googleapis.com": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
+			},
+			"provider_key_fixture_test.go openrouter.ai": {
+				since: "2026-12-25",
+				why:   "provider_key_definition.go pins the host that a person's key goes to; the tests' own internet answers at it, so nothing is dialed",
 			},
 			"record_presence_attest_test.go ur.io": {
 				since: "2026-11-09",

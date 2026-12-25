@@ -267,8 +267,8 @@ func TestLoginDoneAsksOnlyTheSitesOwnSignedLists(t *testing.T) {
 		{name: "another site", domain: "stranger.example", edit: func(shape *testMailUnsubscribeShape) {
 			shape.from, shape.signatures[0].domain = "News <news@stranger.example>", "stranger.example"
 		}},
-		{name: "a public inbox", domain: "gmail.com", edit: func(shape *testMailUnsubscribeShape) {
-			shape.from, shape.signatures[0].domain = "News <news@gmail.com>", "gmail.com"
+		{name: "a public inbox", domain: mailBlockGmailDomain, edit: func(shape *testMailUnsubscribeShape) {
+			shape.from, shape.signatures[0].domain = "News <news@"+mailBlockGmailDomain+">", mailBlockGmailDomain
 		}},
 		{name: "no list", domain: "sender.example", edit: func(shape *testMailUnsubscribeShape) { shape.list, shape.noPost = "", true }},
 	} {

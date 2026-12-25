@@ -23,11 +23,11 @@ func testProviderKeyDraft(key string, choice *ProviderKeyChoice) *ProviderKeyDra
 // The key is asked about before it is saved, and what the person ticked is completed from the provider's list.
 func TestProviderKeyConnected(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
-	online.serve("api.anthropic.com", testProviderKeyAnthropicList)
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnthropicList)
 	draft := testProviderKeyDraft(testProviderKeyCanary, &ProviderKeyChoice{
 		LimitNanoUsd: 5_000_000_000, Models: []*ProviderKeyModelChoice{{Id: "claude-haiku-5-5"}, {Id: "claude-opus-5-5"}},
 	})
-	if _, err := desktop.keys.Connect(t.Context(), draft, false); !errors.Is(err, ErrProviderKeyUnconfirmed) || len(online.requests("api.anthropic.com")) != 0 {
+	if _, err := desktop.keys.Connect(t.Context(), draft, false); !errors.Is(err, ErrProviderKeyUnconfirmed) || len(online.requests(testProviderKeyAnthropicHost)) != 0 {
 		t.Fatalf("a key nobody confirmed: %v", err)
 	}
 	entry, err := desktop.keys.Connect(t.Context(), draft, true)
@@ -54,7 +54,7 @@ func TestProviderKeyConnected(t *testing.T) {
 // they did, and then it stands as unchecked.
 func TestProviderKeyConnectWithoutAnAnswer(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
-	online.serve("api.anthropic.com", testProviderKeyAnthropicList)
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnthropicList)
 	none := func(when string) {
 		t.Helper()
 		if entries, err := desktop.keys.List(t.Context()); err != nil || len(entries) != 0 {
@@ -95,7 +95,7 @@ func TestProviderKeyConnectWithoutAnAnswer(t *testing.T) {
 // they typed of it wins.
 func TestProviderKeyChosen(t *testing.T) {
 	online, desktop := newTestProviderKeyOnline(t, nil)
-	online.serve("api.anthropic.com", testProviderKeyAnthropicList)
+	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnthropicList)
 	ctx := t.Context()
 	first, err := desktop.keys.Connect(ctx, testProviderKeyDraft(testProviderKeyCanary, &ProviderKeyChoice{Models: []*ProviderKeyModelChoice{{Id: "claude-opus-5-5"}}}), true)
 	if err != nil {
@@ -121,9 +121,9 @@ func TestProviderKeyChosen(t *testing.T) {
 	}
 
 	// a change of the limit alone asks the provider nothing
-	asked := len(online.requests("api.anthropic.com"))
+	asked := len(online.requests(testProviderKeyAnthropicHost))
 	entry, err = desktop.keys.Choose(ctx, "anthropickey", &ProviderKeyChoice{NoLimit: true}, true)
-	if err != nil || !entry.Choices.NoLimit || entry.Choices.LimitNanoUsd != 0 || len(entry.Choices.Models) != 2 || len(online.requests("api.anthropic.com")) != asked {
+	if err != nil || !entry.Choices.NoLimit || entry.Choices.LimitNanoUsd != 0 || len(entry.Choices.Models) != 2 || len(online.requests(testProviderKeyAnthropicHost)) != asked {
 		t.Errorf("no limit: %+v %v", entry, err)
 	}
 	// an empty list is a choice too: the key stays, with no model
@@ -236,11 +236,11 @@ func TestProviderKeyViewStates(t *testing.T) {
 // The address that a removed device typed is not shown as the key's: a key typed again would go there.
 func TestProviderKeyViewForgetsARemovedDevicesAddress(t *testing.T) {
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
-	desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork))
+	desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com/v1", testProviderKeyCanaryWork))
 	for _, test := range []struct {
 		state   string
 		address string
-	}{{ProviderKeyViewWaiting, "https://models.acme-hosting.com/v1"}, {ProviderKeyViewTypeAgain, ""}} {
+	}{{ProviderKeyViewWaiting, "https://models.acme-hosting.example.com/v1"}, {ProviderKeyViewTypeAgain, ""}} {
 		entry, err := laptop.keys.Get(t.Context(), "workkey")
 		if err != nil {
 			t.Fatal(err)
