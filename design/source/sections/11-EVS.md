@@ -2855,7 +2855,8 @@ reports  every evs, gkm, api and taskworker process reports in {nvb_<set>} every
          and A2 is handed out rank by rank; {nvb_<set>} also carries a per-cluster at_limit flag, which the budget
          loop sets from FileClusterAdminInfo at 80% summed raw use or 70% inodes (§19.9) and evs reads with its
          allowance, keeping the last value while the key is absent; §19.6's loop splits A1, A_U and A2 across
-         processes by the reports, with no network or repo id
+         processes by the reports, with no network or repo id, a twentieth of A1 evenly over all of them first, so
+         that the first write of a process that was idle, a push or a new group, waits for no interval
 order    P2 runs by deadline: evacuation, oldest minute directory first; the folds a page-out needs; other folds,
          path-epoch copies, packing, retention, GC and drops; a fence goes with the work that raises it, a refusal's
          record with its request
@@ -3025,9 +3026,9 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
           never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
           that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
-          version stays for its readers in flight, and the pass runs once more over the same window when the last of
-          them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and evacuation's staged
-          decision
+          version stays for its readers in flight, and the pass runs once more, from the first of them to the same
+          end, when the last of them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and
+          evacuation's staged decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```
@@ -3760,7 +3761,11 @@ older     an import merges a store as old as its export, so a device that went o
           ascending by ref id. The migrate route takes it with those rows from that driver alone and only while the
           repo arrives under the migration, and evs keeps both at reseed-import/<repo>/_, for a reader that asks.
           A device asks once a migration, at its first read of the repo that shows the EvsMoved, or a head below its
-          pin; judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
+          pin. An ask that is refused, cut, held open or answered with junk explains nothing: the head is judged as
+          with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
+          with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
+          the device's log withholds the read with no alarm for one follow's bound, 60 s from the first time, and
+          past it explains nothing. The device judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
           lowers at once every pin of the repo above its row, one with no row to the ref's start, each kept as a loss
           that names the import. A pin at a row's version with another chain is another history: nothing falls, and
           the head is refused as forked. The device keeps the migration as settled, also where it lowered nothing or

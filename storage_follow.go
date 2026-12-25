@@ -394,20 +394,23 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		if err != nil {
 			return nil, err
 		}
-		begins, err := self.beginsToFollow(sidecar, key, request, response)
-		if err != nil {
-			response.Body.Close()
-			return nil, err
-		}
-		if !begins {
+		begins, came, err := self.beginsToFollow(sidecar, key, request, response)
+		if err == nil && !begins && !came {
 			return response, nil
 		}
 		response.Body.Close()
-		again := request.Clone(request.Context())
-		if request.GetBody != nil {
-			if again.Body, err = request.GetBody(); err != nil {
-				return nil, err
+		if err != nil {
+			if wait := storageFollowedKeysWait(request, err); keys && wait != nil {
+				return wait, nil
 			}
+			return nil, err
+		}
+		if came {
+			return self.askHostedAgain(request)
+		}
+		again, err := storageFollowedAgain(request)
+		if err != nil {
+			return nil, err
 		}
 		return self.RoundTrip(again)
 	}
@@ -504,6 +507,15 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 
 // Sends the hosted store a call that it has answered once, with its body from the start.
 func (self *storageFollowTransport) askHostedAgain(request *http.Request) (*http.Response, error) {
+	again, err := storageFollowedAgain(request)
+	if err != nil {
+		return nil, err
+	}
+	return self.hosted.RoundTrip(again)
+}
+
+// A call that was sent once, to send again with its body from the start.
+func storageFollowedAgain(request *http.Request) (*http.Request, error) {
 	again := request.Clone(request.Context())
 	if request.GetBody != nil {
 		var err error
@@ -511,50 +523,50 @@ func (self *storageFollowTransport) askHostedAgain(request *http.Request) (*http
 			return nil, err
 		}
 	}
-	return self.hosted.RoundTrip(again)
+	return again, nil
 }
 
 // See the file header's joined row: whether response, the hosted store's to a call on key's repo or on a repo's keys, has
-// this device follow the move of the store that the log names.
-func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string, request *http.Request, response *http.Response) (bool, error) {
+// this device follow the move of the store that the log names. came is whether the repo came to the hosted store after that
+// answer, which is not the call's then.
+func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string, request *http.Request, response *http.Response) (begins bool, came bool, err error) {
 	repoId, keys := gkmCallRepo(request.Context())
 	if keys && !storageFollowedKeysRefused(response) ||
 		!keys && (key == "" || response.StatusCode != http.StatusNotFound && response.StatusCode != http.StatusConflict) {
-		return false, nil
+		return false, false, nil
 	}
 	if !keys {
-		var err error
 		if repoId, err = ParseId(strings.TrimPrefix(key, storageFollowedRepoPath)); err != nil {
-			return false, nil
+			return false, false, nil
 		}
 	}
 	store, over, named := sidecar.storeLeftByLog(repoId)
 	if !named {
-		return false, nil
+		return false, false, nil
 	}
 	if !keys && response.StatusCode == http.StatusConflict {
 		// what moved down once and is to come back, whatever is known of the move up before that
 		if code, err := self.refusal(response); err != nil || code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
-			return false, err
+			return false, false, err
 		}
-		return sidecar.beginStoreFollowed(store), nil
+		return sidecar.beginStoreFollowed(store), false, nil
 	}
 	follow := sidecar.storageFollow()
 	if over || follow.hasLanded(store, repoId) {
-		return false, nil
+		return false, false, nil
 	}
 	served, err := self.serves(sidecar, request.Context(), repoId)
 	switch {
 	case err == nil && served:
-		// a repo that is there answers so for what it does not have
+		// a repo that is there answers so for what it does not have, or it came only since
 		follow.setLanded(store, repoId)
-		return false, nil
+		return false, true, nil
 	case err != nil && storageFollowedAnswered(err):
-		return false, nil
+		return false, false, nil
 	case err != nil:
-		return false, err
+		return false, false, err
 	}
-	return sidecar.beginStoreFollowed(store), nil
+	return sidecar.beginStoreFollowed(store), false, nil
 }
 
 // The network store whose holder the verified log still names, on a device that uses the hosted store, where the log names

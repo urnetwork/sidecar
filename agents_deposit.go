@@ -469,7 +469,9 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) (*AgentMess
 	if from.MemberId == self.memberId {
 		if self.card != nil {
 			card, err := self.card(from.Name)
-			if err != nil {
+			if errors.Is(err, errAgentSenderUnread) {
+				trust.SenderUnread = true
+			} else if err != nil {
 				return nil, err
 			}
 			if card != nil && !card.Person() && card.SidecarId == from.SidecarId && card.AgentId == from.AgentId {
@@ -478,7 +480,9 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) (*AgentMess
 		}
 	} else if self.labeled != nil {
 		labeled, err := self.labeled(from.MemberId, from.Name, from.RepoId)
-		if err != nil {
+		if errors.Is(err, errAgentSenderUnread) {
+			trust.SenderUnread = true
+		} else if err != nil {
 			return nil, err
 		}
 		repoHolds = labeled

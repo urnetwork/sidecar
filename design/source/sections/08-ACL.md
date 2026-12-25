@@ -765,6 +765,11 @@ message PrefixRule {
   repeated bytes path = 2;                // the prefix in whole components; none: every path
   PrefixAction action = 3;
 }
+message ApprovalDelivery {                // §16.8 (owner decision 447)
+  StatementHeader header = 1;
+  bytes requester_sidecar_id = 2;
+  bytes sealed = 3;                       // enc (1,120 B) || ct: the Signed answer, 0x80, zeros to a multiple of 1,024 B
+}
 message AuditOptIn { StatementHeader header = 1; repeated bytes reader_atoms = 2; int64 not_after = 3; }
 message AuditOptOut { StatementHeader header = 1; }
 enum RepoAdminChange {

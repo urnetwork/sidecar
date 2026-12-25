@@ -138,6 +138,8 @@ type urTunWindowsAdapter struct {
 	name   string
 	index4 uint32
 	index6 uint32
+	// its IANA interface type
+	interfaceType uint32
 	// the interface metrics, which a route's own adds to
 	metric4   uint32
 	metric6   uint32
@@ -558,12 +560,13 @@ func (self *urTunWindowsIphlpapi) Adapters() ([]urTunWindowsAdapter, error) {
 	adapters := []urTunWindowsAdapter{}
 	for entry := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buffer[0])); entry != nil; entry = entry.Next {
 		adapter := urTunWindowsAdapter{
-			luid:    entry.Luid,
-			name:    windows.UTF16PtrToString(entry.FriendlyName),
-			index4:  entry.IfIndex,
-			index6:  entry.Ipv6IfIndex,
-			metric4: entry.Ipv4Metric,
-			metric6: entry.Ipv6Metric,
+			luid:          entry.Luid,
+			name:          windows.UTF16PtrToString(entry.FriendlyName),
+			index4:        entry.IfIndex,
+			index6:        entry.Ipv6IfIndex,
+			interfaceType: entry.IfType,
+			metric4:       entry.Ipv4Metric,
+			metric6:       entry.Ipv6Metric,
 		}
 		for unicast := entry.FirstUnicastAddress; unicast != nil; unicast = unicast.Next {
 			if address, ok := urTunWindowsSocketAddress(unicast.Address); ok {
