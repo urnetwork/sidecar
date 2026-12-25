@@ -76,6 +76,7 @@ type memberHarnessConfigCopy struct {
 	OwnPassedOver bool `json:"own_passed_over,omitempty"`
 }
 
+// Whether both copies are of one member's file, in one vault and store.
 func (self *memberHarnessConfigCopy) sameFile(other *memberHarnessConfigCopy) bool {
 	return self != nil && other != nil && self.MemberId == other.MemberId && self.VaultId == other.VaultId && self.StoreId == other.StoreId
 }

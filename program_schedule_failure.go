@@ -70,14 +70,17 @@ type programScheduledEnd struct {
 	cause error
 }
 
+// Says that the scheduled run stopped, and why.
 func (self *programScheduledEnd) Error() string {
 	return ErrProgramScheduledStopped.Error() + ": " + self.stopReason
 }
 
+// Matches ErrProgramScheduledStopped.
 func (self *programScheduledEnd) Is(target error) bool {
 	return target == ErrProgramScheduledStopped
 }
 
+// The underlying cause.
 func (self *programScheduledEnd) Unwrap() error {
 	return self.cause
 }
