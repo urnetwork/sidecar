@@ -1415,7 +1415,8 @@ func (self *RedactionList) redact(value []byte) (*RedactionDecided, error) {
 			other.LastCharacters = ""
 		}
 	}
-	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true, Unreached: RedactionUnreached}
+	// who was sent it is the list's own knowledge, which the answer keeps where the history does not read (RedactValue)
+	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true, Unreached: RedactionUnreached, Caveats: entry.Caveats()}
 	self.historyRevision++
 	if decided.HistoryRewritePending {
 		self.historyRedacted = true

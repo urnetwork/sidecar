@@ -723,7 +723,8 @@ type AttestCollateralClientArgs struct {
 	// The broker's base url, https://<host>[:port] with no path, whose compute/v1/collateral/ serves the cache; empty
 	// asks no cache, every item then fetched through the egress.
 	CacheUrl string
-	// How the cache is reached. nil: a client of the standard transport, with no proxy, that follows no redirect.
+	// How the cache is reached. nil: a client held to §6.9's rule for URnetwork's hosts, with no proxy, that follows no
+	// redirect.
 	CacheHttpClient *http.Client
 	// The device's own fetch: FETCH's auto egress (FETCH-M13-01). nil fetches nothing itself, so an item the cache does
 	// not give fresh and verified is refused.
@@ -774,7 +775,7 @@ func NewAttestCollateralClient(args *AttestCollateralClientArgs) (*AttestCollate
 	cacheClient := args.CacheHttpClient
 	if cacheClient == nil {
 		cacheClient = &http.Client{
-			Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true},
+			Transport: newServiceHttpTransport(serviceKeyExchangeGroups(nil)),
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			},

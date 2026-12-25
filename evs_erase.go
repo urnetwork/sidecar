@@ -523,6 +523,10 @@ const evsChainSlotKeyIndex = 0
 // slot the list lacks: an erasure never counts such a list whole.
 var ErrEvsSlotKeysIncomplete = errors.New("evs: a path's history not walked to its first version")
 
+// ErrEvsSlotKeysIncomplete where a directory stands at the path since: for as long as it does, evs shows no version of
+// the file that was there, so another walk finds no more.
+var errEvsVersionsUnderDirectory = fmt.Errorf("%w: a directory stands at the path", ErrEvsSlotKeysIncomplete)
+
 // The authenticated versions an eraser may use for slot discovery. A displayable prefix does not prove that
 // all older keys were found. Keep the proof and the versions from the same fresh walk.
 func (self *EvsRepo) erasureVersions(ctx context.Context, refName []byte, path string) ([]*EvsHistoryVersion, error) {
@@ -540,6 +544,9 @@ func (self *EvsRepo) erasureVersionsThrough(ctx context.Context, refName []byte,
 		if !last.Removed && (last.Version == 1 || last.Created) {
 			return history.Versions, nil
 		}
+	}
+	if history.underDirectory && len(history.Versions) == 0 {
+		return nil, errEvsVersionsUnderDirectory
 	}
 	return nil, fmt.Errorf("%w: %d versions walked", ErrEvsSlotKeysIncomplete, len(history.Versions))
 }

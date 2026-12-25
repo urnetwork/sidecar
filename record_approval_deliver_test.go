@@ -884,3 +884,51 @@ func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	check("folded", 0, first, second)
 	check("past the folded one", first, second)
 }
+
+// A folded delivery is held to where its signer stood when it was filed: one of a device that was suspended, or parked
+// since another device let it in and was stolen, is answered from no head, as the log refused it, and what the same
+// device filed before stays.
+func TestAFoldedDeliveryOfADeviceHeldBackIsNotAnswered(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	requester := net.admitMemberDevice("requester")
+	suspended, phone, tablet := net.device("owner desktop", net.ownerMemberId), net.device("owner phone", net.ownerMemberId), net.device("owner tablet", net.ownerMemberId)
+	net.admitDevice(net.owner, suspended, 0)
+	net.admitDevice(net.owner, phone, 0)
+	since := net.n
+	net.admitDevice(phone, tablet, 0)
+	file := func(signer testConfigDevice) uint64 {
+		t.Helper()
+		delivery := aclTestDelivery(requester.sidecarId, 4)
+		delivery.Header = net.header()
+		net.post(signer, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+		return net.n
+	}
+	took := func(n uint64) bool { return net.verdicts[n].Accepted() }
+	stood := []uint64{file(suspended), file(tablet)}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: suspended.sidecarId.Bytes(), SuspendId: aclTestSuspendId("delivery")})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: net.header(), SidecarId: phone.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, SinceN: since,
+	})
+	if !net.log.State().Parked(tablet.sidecarId) {
+		t.Fatal("the tablet a stolen phone let in is not parked")
+	}
+	held := []uint64{file(suspended), file(tablet)}
+	if !took(stood[0]) || !took(stood[1]) || took(held[0]) || took(held[1]) {
+		t.Fatalf("the log took %t, %t, %t and %t", took(stood[0]), took(stood[1]), took(held[0]), took(held[1]))
+	}
+	if verdict := net.fold(net.owner, net.n, 2); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	deliveries, through, err := client.approvalDeliveries(t.Context(), requester.sidecarId, 0)
+	positions := []uint64{}
+	for _, delivery := range deliveries {
+		positions = append(positions, delivery.n)
+	}
+	if err != nil || !slices.Equal(positions, stood) || through != net.n {
+		t.Errorf("%v through %d, want %v through %d: %v", positions, through, stood, net.n, err)
+	}
+}

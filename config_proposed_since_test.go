@@ -125,3 +125,20 @@ func TestDevicesSayWhenOnesTheLogFoldedAwayWereAdmitted(t *testing.T) {
 		t.Errorf("the phone in the list: %+v, admitted at %d", devices, loss.admittedMs)
 	}
 }
+
+// The network's first device came with its Genesis, by no entry: its row carries no time, and the list says when the
+// network was founded.
+func TestDevicesSayWhenTheFirstDeviceFoundedTheNetwork(t *testing.T) {
+	loss := newTestConfigOldLoss(t)
+	devices, err := loss.owner.Devices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(devices, func(device MemberDevice) bool { return device.SidecarId == loss.world.net.owner.sidecarId })
+	if i < 0 || devices[i].AdmittedAt.UnixMilli() != testConfigStartMs {
+		t.Errorf("the first device in the list: %+v, the network founded at %d", devices, testConfigStartMs)
+	}
+	if at, known := (&ConfigAuthority{client: &ConfigClient{}}).EntryTime(0); known {
+		t.Errorf("a client that read no log names %v", at)
+	}
+}
