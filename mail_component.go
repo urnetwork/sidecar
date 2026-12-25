@@ -1198,6 +1198,8 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		Serving:    status.Serving,
 		ApprovalId: status.ApprovalId,
 		Problem:    status.Problem,
+
+		OlderTlsSessionCount: receiver.OlderTlsSessionCount(),
 	})
 }
 
