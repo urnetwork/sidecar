@@ -221,3 +221,28 @@ func TestEvsQueueDeliversWhatFollowedAChangeTheIslandTook(t *testing.T) {
 		t.Errorf("the change after one made on version %d ended %s %s", base, entry.State, entry.Code)
 	}
 }
+
+// A removal made after a change that stays, stays with it, of the file or of the directory it is in: should the store left
+// take the device back, it would get the older text with nothing to remove it again, and a file the person deleted would
+// come back. A removal that follows no such change has nothing left to do.
+func TestEvsQueueKeepsARemovalMadeAfterAChangeThatStays(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	stays := []Id{
+		device.waits(t, "notes.txt", []byte("the older line")), device.waits(t, "notes.txt", nil),
+		device.waits(t, "trip/plan.txt", []byte("the older plan")), device.waits(t, "trip", nil),
+	}
+	done := device.waits(t, "hers.txt", nil)
+	device.leave(t, device.left)
+	device.start(t)
+	for _, path := range []string{"notes.txt", "trip/plan.txt", "hers.txt"} {
+		device.commit(t, path, []byte("the person's own"))
+	}
+	device.take(t, "", 0)
+	for _, path := range []string{"notes.txt", "trip/plan.txt", "hers.txt"} {
+		device.requireRead(t, path, []byte("the person's own"))
+	}
+	device.requireStays(t, stays...)
+	if entry := device.entry(t, done); entry.State != EvsQueueCommitted {
+		t.Errorf("a removal of what the island holds as the person wrote it ended %s %s", entry.State, entry.Code)
+	}
+}

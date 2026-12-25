@@ -16,7 +16,8 @@
 //	         the island's history says whether it landed, and what the person wrote there is never taken for it
 //	person   what the person writes or deletes on the island while older changes still come is newer than each of them: a
 //	         write is held to the version the queue itself wrote last, none for a path it has not written, and one that
-//	         finds another stays, while a removal has nothing left to do
+//	         finds another stays, while a removal has nothing left to do. A change made after one that stays, of its path,
+//	         stays with it, a removal too, so the store left gets either all of what the person did there last or none
 //	kind     a change that the island takes at no try stays too, as a file below a path where the person keeps a file
 //	refused  a repo that cannot be made or written yet keeps none of the others back. One the person deletes on the island
 //	         while its changes still come is not made again: what had not come stays
@@ -44,6 +45,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -507,6 +509,26 @@ func (self *EvsRepo) standsAsPushed(ctx context.Context, refId Id, write *evsQue
 	return nil, nil
 }
 
+// Whether a change made before record for the same store stays with it, of a path that record changes, of one below it or of
+// one above it. Record then stays too: a removal, say, that ended here would leave the store the file the person deleted.
+func (self *evsQueue) followsWhatStays(store SidecarStore, record *evsQueueRecord) (bool, error) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	stays, err := self.waitingWithLock(store, func(earlier *evsQueueRecord) bool {
+		return earlier.Passed && earlier.Seq < record.Seq && earlier.RepoId == record.RepoId &&
+			evsQueueWaitsFor(earlier, record.Source.GenesisSha256) &&
+			slices.ContainsFunc(earlier.Writes, func(stays *evsQueueWrite) bool {
+				return slices.ContainsFunc(record.Writes, func(write *evsQueueWrite) bool { return evsQueuePathsMeet(stays.Path, write.Path) })
+			})
+	})
+	return 0 < len(stays), err
+}
+
+// Whether two paths are one, or one is below the other.
+func evsQueuePathsMeet(a string, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
 // Has record stay, for why, which names no path: the person's own change on the island is newer, or the island takes no
 // such change (the file header's person and kind rows).
 func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord, why string) error {
@@ -533,6 +555,13 @@ func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord, why s
 func (self *evsQueue) applyLeft(ctx context.Context, store SidecarStore, genesis [sha256.Size]byte, repo *EvsRepo, record *evsQueueRecord) error {
 	if err := self.killed("left.apply"); err != nil {
 		return err
+	}
+	follows, err := self.followsWhatStays(store, record)
+	if err != nil {
+		return err
+	}
+	if follows {
+		return self.passLeft(store, record, "it was made after one that stays")
 	}
 	landed, err := self.landedOnIsland(ctx, store, genesis, repo, record)
 	if err != nil {
