@@ -396,6 +396,13 @@ ur mail block <message> [--unsubscribe] [--network=<net>]
                                     refuses mail from the sender of one message
 ur mail blocked [--json] [--network=<net>]
 ur mail unblock <sender> [--network=<net>]
+ur mail rule [--json] [--network=<net>]
+                                    the rule that unsubscribes from lists you never open: on or off, and what it did
+ur mail rule on [--keep=<sender>]... [--network=<net>]
+                                    shows the lists it would leave today, and asks before it turns the rule on
+ur mail rule off [--network=<net>]
+ur mail keep <sender> [--undo] [--network=<net>]
+                                    keeps a list that the rule decided on, or lets the rule decide on it again
 ```
 
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
