@@ -1727,7 +1727,8 @@ leaves      every other root file, by its !ios_extension tag, as connect-facing 
             and make check refuses each in the leg's go list -deps beyond what connect links there itself
             (§4.7's legs); without the tags the same entry points measured 1,885,888 B more, stripped
             (2026-11-10)
-never       cli/, mcp/, smtpproof, sidecarctl and every <svc>service: other modules or packages; and of Go apps
+never       cli/, mcp/, smtpproof, sidecarctl and every <svc>service: other modules or packages (the sdk brings
+            smtpproof into the apps and the page beside the root, never into the iOS extension); and of Go apps
             the toolchain, wazero and the bridge (DESIGN-COMPUTE.md §58); sidecar.wasm links none of these three
 make size   from M4 the leg adds at most 7.5 MiB (7,864,320 B) of executable over today's binding, measured
             stripped as the shipped binding is (owner decision 491, amending 215's 6 MiB), and the signed iOS
@@ -2035,7 +2036,7 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
 | Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
-| Send mail to other people's addresses | phones and ur.io, until their part of the prover is built in (§14, D-SMTP-18; owner decision 1214): the mail waits for a computer of the network's meanwhile |
+| Send mail to other people's addresses | nowhere, once the prover is built into every app and ur.io (§14, D-SMTP-18; owner decision 1214; being joined, 2026-12-25). Until then the mail of a phone and of ur.io waits for a computer of the network |
 | Read, write, search and block mail; see a login's password | `ur` |
 | Change the settings for approvals, privacy, disclosures, memory and devices | ur.io, which can't save what every agent follows either (below) |
 
