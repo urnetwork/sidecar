@@ -45,7 +45,7 @@ func DaemonMethodNeedsNoYes(method string) string {
 // The methods without a confirmation, by the reason. Never changes.
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
-		"acl.log", "acl.push.plan", "acl.test", "admin.agents.plan", "admin.delegations.list",
+		"acl.log", "acl.test", "admin.agents.plan", "admin.delegations.list",
 		"admin.directory.show", "admin.mail.disable_plan", "admin.members.plan", "admin.scopes.show", "admin.settings.show",
 		"admin.versioning.get", "agents.graph", "agents.inbox", "agents.list", "agents.watch",
 		"agents.working",
@@ -112,7 +112,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
 	},
 	daemonNeedsNoYesPersonAlone: {
-		"approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "cloud.facts",
+		"acl.push.plan", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "cloud.facts",
 		"compute.budget.raise", "devices.keep", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
