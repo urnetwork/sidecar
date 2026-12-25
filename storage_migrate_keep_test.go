@@ -224,6 +224,47 @@ func TestStoreRemovalTellsItsNamingFromAPersons(t *testing.T) {
 	judged("a person's of another device, the removal's own overtaken", StorageRemovalNaming{ProposedAt: asked, Nonce: own}, 0, errStorageWholeNotNamed)
 }
 
+// A person's naming of a device is two statements. Between them the holder the removal was asked under still is the store
+// indexer, and the removal names its own device over nobody's word but its own: signed there, its naming would stand
+// beside the person's for good.
+func TestStoreRemovalSignsNoNamingOverAPersonsFirstHalf(t *testing.T) {
+	across := newStorageAcrossTestNet(t)
+	net, keeperId := across.net, across.next.sidecarId
+	other := net.device("another device", net.ownerMemberId)
+	net.admitDevice(net.owner, other, 0)
+	asked, _ := net.log.State().StoreIndexer()
+	for _, c := range []struct {
+		name   string
+		device testConfigDevice
+	}{
+		{name: "the device that keeps the store", device: across.next},
+		{name: "another device", device: other},
+	} {
+		designation := net.storeIndexerSet(c.device)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, designation)
+		state := net.log.State()
+		if indexer, named := state.StoreIndexer(); !named || indexer.At != asked.At {
+			t.Fatalf("%s: the store indexer after the first half is %+v", c.name, indexer)
+		}
+		if c.device.sidecarId == keeperId {
+			own := StorageRemovalNaming{ProposedAt: asked.At, Nonce: designation.GetHeader().GetNonce()}
+			if at, err := own.at(state, keeperId); at != 0 || err != nil {
+				t.Errorf("the removal's own first half: named at %d, %v", at, err)
+			}
+		}
+		persons := StorageRemovalNaming{ProposedAt: asked.At}
+		if at, err := persons.at(state, keeperId); at != 0 || !errors.Is(err, errStorageWholeNotNamed) {
+			t.Errorf("%s: a person's first half: named at %d, %v", c.name, at, err)
+		}
+		left := net.storeIndexerSet(c.device)
+		left.Store, left.Retire = false, true
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, left)
+		if at, err := persons.at(net.log.State(), keeperId); at != 0 || err != nil {
+			t.Errorf("%s: that naming taken back: named at %d, %v", c.name, at, err)
+		}
+	}
+}
+
 // The nonce of the naming a removal signs is kept before anything is posted, so a run that a stop cuts off right after
 // its post still knows its own word.
 func TestStoreRemovalKeepsTheNonceOfItsNaming(t *testing.T) {
