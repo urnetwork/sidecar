@@ -399,6 +399,38 @@ type RecordMergeStreams interface {
 	ReadMerged(ctx context.Context, repoId Id, ingesterSidecarId Id, migrationId Id, afterVersion uint64) ([]*RecordStreamVersion, error)
 }
 
+// What a binding knows of the versions its logs lost under a statement a repo admin signed: a site loss's re-seed, or the
+// import of an older export (§11.13's re-seed row, §11.13.1's older row). A reader goes on with a log that came back
+// shorter only by these (record_reader_loss.go).
+type RecordLosses interface {
+	// The losses of the repo's refs that this device took, each once: what its evs pins fell by. Asked at each sync, so
+	// it makes no request.
+	StreamLosses(ctx context.Context, repoId Id) ([]*RecordStreamLoss, error)
+	// The ref of a stream this device has read, false where the stream's id does not tell it.
+	StreamRefId(ctx context.Context, repoId Id, streamId Id) (Id, bool, error)
+	// What the statements evs keeps now say of streams' refs, whether or not this device had read past the cut, each
+	// verified as a loss's is. Asked for a gap nothing else explains, so it may make requests.
+	StreamCuts(ctx context.Context, repoId Id, refIds []Id) ([]*RecordStreamLoss, error)
+}
+
+// RecordStreams that say what their logs lost. Optional: over a binding without it a stream below what was read is one
+// wound back, whatever evs says of it.
+type RecordLossStreams interface {
+	RecordStreams
+	RecordLosses
+}
+
+// The end one loss left a ref at.
+type RecordStreamLoss struct {
+	RefId Id
+	// The recovery's or the import's id, which tells one loss of a ref from another.
+	IncidentId []byte
+	// The last version left, 0 for a ref the store came back without, and C_v there, empty from a binding that no longer
+	// knows it.
+	Version uint64
+	Chain   []byte
+}
+
 // One merge ref or merge stream of a log (RecordMergeStreams).
 type RecordMergeHead struct {
 	// A merge ref's depositor, or a merge stream's ingester.

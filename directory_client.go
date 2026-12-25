@@ -431,18 +431,24 @@ func (self *DirectoryClient) readableDirectory() (Id, error) {
 // Deletes the copy and the reader's state: this sidecar no longer reads the directory (§5.9). The caller holds
 // syncLock.
 func (self *DirectoryClient) loseRead(directoryId Id, cause error) error {
+	if err := self.dropCopy(); err != nil {
+		return err
+	}
+	self.log.Infof("[directory]%s: the read is lost, its copy deleted", recordChainIdText(directoryId))
+	return fmt.Errorf("%w: %w", ErrDirectoryReadLost, cause)
+}
+
+// Deletes the copy, and what this client holds of it with it. The caller holds syncLock.
+func (self *DirectoryClient) dropCopy() error {
 	if err := self.store.Reset(); err != nil {
 		return err
 	}
 	self.reader = self.newReader()
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.fold = nil
-		clear(self.repoWrittenVersions)
-	}()
-	self.log.Infof("[directory]%s: the read is lost, its copy deleted", recordChainIdText(directoryId))
-	return fmt.Errorf("%w: %w", ErrDirectoryReadLost, cause)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.fold = nil
+	clear(self.repoWrittenVersions)
+	return nil
 }
 
 // The directory's entries this copy verified, in read order (RecordReader.Entries), for RECORD-M6-14's fold.

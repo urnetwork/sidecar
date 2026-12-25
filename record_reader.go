@@ -571,6 +571,13 @@ type recordReadLog struct {
 	// An ordinary push that published a prefix before a slot or borrowed body failed to read, by stream.
 	// Keep this across changes of store until the reader finishes the push.
 	partialVersions map[Id]uint64
+	// the entries forgotten since this process first read the log, which an index into its order counts (EntriesOfKinds)
+	orderedBase int
+	// the losses this reader went on from, once their file was read, and the ref of each stream whose head states none
+	// (record_reader_loss.go)
+	losses       []*recordLossRow
+	lossesLoaded bool
+	lossRefIds   map[Id]Id
 }
 
 // An entry a merged erasure entry named, by the log its log_id names.
@@ -799,114 +806,32 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	if err != nil {
 		return err
 	}
-	slices.SortFunc(heads, func(a *RecordStreamHead, b *RecordStreamHead) int { return a.SidecarId.Cmp(b.SidecarId) })
-	hookKey := recordChainIdText(logId)
-	complete := true
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		// what a view reads changes only where this sync changes it (the file header's search row)
 		log.complete = false
 	}()
-	testHookBarrier("record.sync.before", hookKey)
-	for _, head := range heads {
-		readVersion := func() uint64 {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if head.RefId != (Id{}) && log.streamRefIds[head.SidecarId] != head.RefId {
-				log.streamRefIds[head.SidecarId] = head.RefId
-				log.searchChangedWithLock()
-			}
-			return log.streamVersions[head.SidecarId]
-		}()
-		pinned, err := self.pinnedVersion(log, head.SidecarId)
-		if err != nil {
-			return err
-		}
-		if head.Version < max(readVersion, pinned) {
-			// evs holds less of this stream than this device already read: a lost read, which ends every search view
-			// of the log (D-MCP-25)
-			func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				log.searchChangedWithLock()
-			}()
-			streamId := head.SidecarId
-			self.raise(SidecarRecordAlarmChainFork, logId, &streamId)
-			complete = false
-			continue
-		}
-		if head.Version == readVersion {
-			continue
-		}
-		testHookBarrier("record.read.before", hookKey)
-		var staged recordInitialVersions
-		var versions []*RecordStreamVersion
-		if binding, ok := streams.(recordInitialStreams); ok && self.forVaultMerge && readVersion == 0 {
-			staged, err = binding.initialVersions(ctx, streams, logId, head.SidecarId)
-		}
-		inParts, _ := streams.(recordStreamsInParts)
-		if staged != nil || err != nil {
-			inParts = nil
-		} else if inParts == nil {
-			versions, err = streams.ReadStream(ctx, logId, head.SidecarId, readVersion)
-		}
-		if inParts == nil {
-			testHookBarrier("record.read.after", hookKey)
-		}
-		if err != nil {
-			return err
-		}
-		visit := func(version *RecordStreamVersion, entries []BlobSource) (bool, error) {
-			if version.Version <= readVersion {
-				return false, nil
-			}
-			ahead, err := self.readVersionFrom(ctx, streams, auth, log, head.SidecarId, version, false, entries)
-			if err != nil || ahead {
-				return ahead, err
-			}
-			readVersion = version.Version
-			return false, nil
-		}
-		ahead, err := func() (ahead bool, err error) {
-			if staged != nil {
-				defer func() {
-					if closeErr := staged.close(); closeErr != nil {
-						err = errors.Join(err, closeErr)
-					}
-				}()
-				return staged.walk(ctx, visit)
-			}
-			take := func(versions []*RecordStreamVersion) (bool, error) {
-				defer CloseRecordStreamVersions(versions)
-				for _, version := range versions {
-					ahead, err := visit(version, nil)
-					if err != nil || ahead {
-						return ahead, err
-					}
-				}
-				return false, nil
-			}
-			if inParts == nil {
-				return take(versions)
-			}
-			err = inParts.readStreamParts(ctx, logId, head.SidecarId, readVersion, func(versions []*RecordStreamVersion) (bool, error) {
-				var err error
-				ahead, err = take(versions)
-				return ahead, err
-			})
-			testHookBarrier("record.read.after", hookKey)
-			return ahead, err
-		}()
-		if err != nil {
-			return err
-		}
-		if ahead {
-			complete = false
-		}
+	testHookBarrier("record.sync.before", recordChainIdText(logId))
+	if _, err := self.takeLosses(ctx, streams, log, heads); err != nil {
+		return err
+	}
+	complete, err := self.readStreams(ctx, streams, auth, log, heads)
+	if err != nil {
+		return err
 	}
 	if merge, ok := streams.(RecordMergeStreams); ok {
 		mergedComplete, err := self.readMerged(ctx, merge, streams, auth, log)
+		if errors.Is(err, errRecordLossTaken) {
+			// the look at the merge streams' heads had evs take a loss: all is read again, at the heads as they are now
+			if heads, err = streams.Streams(ctx, logId); err != nil {
+				return err
+			}
+			if complete, err = self.readStreams(ctx, streams, auth, log, heads); err != nil {
+				return err
+			}
+			mergedComplete, err = self.readMerged(ctx, merge, streams, auth, log)
+		}
 		if err != nil {
 			return err
 		}
@@ -915,7 +840,9 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	if err := self.readErasures(ctx, streams, log); err != nil {
 		return err
 	}
-	self.checkChains(auth, log)
+	if err := self.checkChains(ctx, streams, auth, log); err != nil {
+		return err
+	}
 	self.checkBodies(auth, log)
 	if log.payloads != nil {
 		// Finish staging the payloads before the final pin comparisons.
@@ -985,6 +912,112 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		return then(log)
 	}
 	return nil
+}
+
+// Reads each of heads' streams past what this reader read, in the order of their sidecars. False where a stream was not
+// read to its head: a push waits on a pin this state has not reached, or the stream was wound back, which alarms.
+func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams, auth RecordAuthView, log *recordReadLog, heads []*RecordStreamHead) (bool, error) {
+	logId := log.logId
+	hookKey := recordChainIdText(logId)
+	complete := true
+	slices.SortFunc(heads, func(a *RecordStreamHead, b *RecordStreamHead) int { return a.SidecarId.Cmp(b.SidecarId) })
+	for _, head := range heads {
+		readVersion := func() uint64 {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if head.RefId != (Id{}) && log.streamRefIds[head.SidecarId] != head.RefId {
+				log.streamRefIds[head.SidecarId] = head.RefId
+				log.searchChangedWithLock()
+			}
+			return log.streamVersions[head.SidecarId]
+		}()
+		pinned, err := self.pinnedVersion(log, head.SidecarId)
+		if err != nil {
+			return false, err
+		}
+		if head.Version < max(readVersion, pinned) {
+			// evs holds less of this stream than this device already read: a lost read, which ends every search view
+			// of the log (D-MCP-25)
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				log.searchChangedWithLock()
+			}()
+			streamId := head.SidecarId
+			self.raise(SidecarRecordAlarmChainFork, logId, &streamId)
+			complete = false
+			continue
+		}
+		if head.Version == readVersion {
+			continue
+		}
+		testHookBarrier("record.read.before", hookKey)
+		var staged recordInitialVersions
+		var versions []*RecordStreamVersion
+		if binding, ok := streams.(recordInitialStreams); ok && self.forVaultMerge && readVersion == 0 {
+			staged, err = binding.initialVersions(ctx, streams, logId, head.SidecarId)
+		}
+		inParts, _ := streams.(recordStreamsInParts)
+		if staged != nil || err != nil {
+			inParts = nil
+		} else if inParts == nil {
+			versions, err = streams.ReadStream(ctx, logId, head.SidecarId, readVersion)
+		}
+		if inParts == nil {
+			testHookBarrier("record.read.after", hookKey)
+		}
+		if err != nil {
+			return false, err
+		}
+		visit := func(version *RecordStreamVersion, entries []BlobSource) (bool, error) {
+			if version.Version <= readVersion {
+				return false, nil
+			}
+			ahead, err := self.readVersionFrom(ctx, streams, auth, log, head.SidecarId, version, false, entries)
+			if err != nil || ahead {
+				return ahead, err
+			}
+			readVersion = version.Version
+			return false, nil
+		}
+		ahead, err := func() (ahead bool, err error) {
+			if staged != nil {
+				defer func() {
+					if closeErr := staged.close(); closeErr != nil {
+						err = errors.Join(err, closeErr)
+					}
+				}()
+				return staged.walk(ctx, visit)
+			}
+			take := func(versions []*RecordStreamVersion) (bool, error) {
+				defer CloseRecordStreamVersions(versions)
+				for _, version := range versions {
+					ahead, err := visit(version, nil)
+					if err != nil || ahead {
+						return ahead, err
+					}
+				}
+				return false, nil
+			}
+			if inParts == nil {
+				return take(versions)
+			}
+			err = inParts.readStreamParts(ctx, logId, head.SidecarId, readVersion, func(versions []*RecordStreamVersion) (bool, error) {
+				var err error
+				ahead, err = take(versions)
+				return ahead, err
+			})
+			testHookBarrier("record.read.after", hookKey)
+			return ahead, err
+		}()
+		if err != nil {
+			return false, err
+		}
+		if ahead {
+			complete = false
+		}
+	}
+	return complete, nil
 }
 
 // Runs hook after each sync of a log that pinned, on the syncing goroutine, with that log's sync lock held: a hook
@@ -1102,7 +1135,8 @@ func (self *RecordReadEntry) matchesKind(kinds []RecordKind) bool {
 }
 
 // The entries of kinds read at or after index from of the log's read order, each a copy, and the index to ask from
-// next: how a follower of a few kinds reads on without copying the log.
+// next: how a follower of a few kinds reads on without copying the log. Once a loss had the log read again, it reads on
+// from the new read's first entry (record_reader_loss.go's followed row).
 func (self *RecordReader) EntriesOfKinds(logId Id, from int, kinds ...RecordKind) ([]*RecordReadEntry, int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1111,12 +1145,12 @@ func (self *RecordReader) EntriesOfKinds(logId Id, from int, kinds ...RecordKind
 		return nil, 0
 	}
 	entries := []*RecordReadEntry{}
-	for _, entry := range log.ordered[min(max(from, 0), len(log.ordered)):] {
+	for _, entry := range log.ordered[min(max(from-log.orderedBase, 0), len(log.ordered)):] {
 		if entry.matchesKind(kinds) {
 			entries = append(entries, entry.clone())
 		}
 	}
-	return entries, len(log.ordered)
+	return entries, log.orderedBase + len(log.ordered)
 }
 
 // An ordered projection of the opened Body field. Hold stateLock for the
@@ -1700,11 +1734,17 @@ func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry 
 
 // Reads the log's merge streams past what this reader read (the file header's merge row): each closed one's history
 // after checking its history reaches its EvsMoved; an open one waits unread. False where the marker or the history
-// disagrees with the closed head, with an alarm for each such stream.
+// disagrees with the closed head, with an alarm for each such stream. errRecordLossTaken, with nothing of the log read,
+// where the look at their heads showed a loss this reader had read past.
 func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStreams, streams RecordStreams, auth RecordAuthView, log *recordReadLog) (bool, error) {
 	heads, err := merge.MergedStreams(ctx, log.logId)
 	if err != nil {
 		return false, err
+	}
+	if taken, err := self.takeLosses(ctx, streams, log, nil); err != nil {
+		return false, err
+	} else if taken {
+		return false, errRecordLossTaken
 	}
 	slices.SortFunc(heads, func(a *RecordMergeHead, b *RecordMergeHead) int {
 		if order := a.SidecarId.Cmp(b.SidecarId); order != 0 {
@@ -2558,16 +2598,17 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 }
 
 // Raises each writer's gap: at once for a writer with no deposit right on the log, and for a merged chain of another
-// log, which its merge brought whole; past ChainGapTimeout for one that deposits; once a gap.
-func (self *RecordReader) checkChains(auth RecordAuthView, log *recordReadLog) {
-	nowMillis := self.clock.Now().UnixMilli()
-	alarmed := []Id{}
-	func() {
+// log, which its merge brought whole; past ChainGapTimeout for one that deposits; once a gap. One that a loss left raises
+// nothing (record_reader_loss.go), and before the first alarm for a gap evs is asked whether one did.
+func (self *RecordReader) checkChains(ctx context.Context, streams RecordStreams, auth RecordAuthView, log *recordReadLog) error {
+	// the chains whose gap is to alarm now
+	due := func() []Id {
+		nowMillis := self.clock.Now().UnixMilli()
+		chainIds := []Id{}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		for chainId, chain := range log.writerChains {
-			writerId := log.chainWriterWithLock(chainId)
-			if chain.head == chain.highest() {
+			if chain.head == chain.highest() || log.gapsLostWithLock(chain) {
 				chain.gapMillis = 0
 				chain.gapAlarmed = false
 				continue
@@ -2578,16 +2619,35 @@ func (self *RecordReader) checkChains(auth RecordAuthView, log *recordReadLog) {
 			if chain.gapAlarmed {
 				continue
 			}
+			writerId := log.chainWriterWithLock(chainId)
 			deposits := chainId == writerId && auth.Deposits(log.logId, writerId)
 			if !deposits || self.settings.ChainGapTimeout.Milliseconds() <= nowMillis-chain.gapMillis {
-				chain.gapAlarmed = true
-				alarmed = append(alarmed, writerId)
+				chainIds = append(chainIds, chainId)
 			}
 		}
-	}()
-	for _, writerId := range alarmed {
+		return chainIds
+	}
+	chainIds := due()
+	if len(chainIds) == 0 {
+		return nil
+	}
+	if err := self.askCuts(ctx, streams, log, chainIds); err != nil {
+		if ctx.Err() != nil {
+			// the caller left before evs answered: the next sync asks, and alarms where nothing explains the gap
+			return err
+		}
+		self.log.Warningf("[record]log %s has a gap, and whether a loss left it is not known: %s", log.logId, err)
+	}
+	for _, chainId := range due() {
+		writerId := func() Id {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			log.writerChains[chainId].gapAlarmed = true
+			return log.chainWriterWithLock(chainId)
+		}()
 		self.raise(SidecarRecordAlarmChainGap, log.logId, &writerId)
 	}
+	return nil
 }
 
 // Holds the sync to the pins, then raises them: a writer's head below its pin, or another leaf at the pinned seq,
@@ -2652,6 +2712,11 @@ func (self *RecordReader) pin(log *recordReadLog) error {
 			return err
 		}
 	}
+	return self.writePins(log, pins)
+}
+
+// Writes pins as the log's, durably, then keeps them.
+func (self *RecordReader) writePins(log *recordReadLog, pins *recordPins) error {
 	// A change of storage mode can leave this same host on the map path.
 	if self.pinSession != nil {
 		if err := self.pinSession.enter(); err != nil {

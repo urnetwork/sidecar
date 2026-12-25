@@ -205,6 +205,12 @@ func (self *testLogWorld) reader() *testRecordDevice {
 // One process's life of a device's record, reaching witnesses through witness.
 func (self *testRecordDevice) openWith(witness sidecar.RecordLogWitness) *sidecar.SidecarRecord {
 	self.t.Helper()
+	return self.openOver(self.tap, witness)
+}
+
+// openWith, over streams in the place of the device's own reach.
+func (self *testRecordDevice) openOver(streams sidecar.RecordStreams, witness sidecar.RecordLogWitness) *sidecar.SidecarRecord {
+	self.t.Helper()
 	record, err := sidecar.OpenSidecarRecord(self.t.Context(), &sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
 		IdentityPublicKey: sidecartest.IdentityPublicKeyOf(self.key),
@@ -212,7 +218,7 @@ func (self *testRecordDevice) openWith(witness sidecar.RecordLogWitness) *sideca
 		Sign:              self.sign,
 		Spool:             self.spool,
 		Runs:              self.world.runs,
-		Streams:           self.tap,
+		Streams:           streams,
 		Auth:              func() sidecar.RecordAuthView { return self.world.auth.Tip() },
 		Alarm: func(alarm *sidecar.RecordAlarm) {
 			self.stateLock.Lock()

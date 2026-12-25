@@ -152,6 +152,7 @@ directory_decode.go
 directory_fields.go
 directory_fold.go
 directory_format.go
+directory_loss.go
 directory_repo.go
 directory_rules.go
 directory_store.go
@@ -390,6 +391,7 @@ record_pins_other.go
 record_presence.go
 record_program_runner.go
 record_reader.go
+record_reader_loss.go
 record_receipt.go
 record_redact.go
 record_redact_entropy.go
