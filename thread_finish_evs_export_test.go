@@ -36,7 +36,7 @@ func NewContainerThreadsForTest(root string, git func(ctx context.Context, direc
 // Files the scan's finding of what on branch, or answers what became of it: nil where the scan finds none.
 func (self *ContainerThreadsForTest) File(t *testing.T, what ThreadWhat, branch string) *ThreadFiling {
 	t.Helper()
-	scans, err := threadContainerScans(t.Context(), self.container, "/workspace", func(string) []EvsGitOid { return nil }, nil, self.store.Settings(), time.Now().UnixMilli())
+	scans, err := threadContainerScans(t.Context(), self.container, "/workspace", func(string) []EvsGitOid { return nil }, nil, self.store.Settings(), time.Now().UnixMilli(), nil)
 	if err != nil || len(scans) != 1 || scans[0].Unverified != nil {
 		t.Fatalf("the container's scan %+v, %v", scans, err)
 	}
