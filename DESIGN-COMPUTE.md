@@ -10785,11 +10785,13 @@ secrets     the record's redaction patterns (DESIGN §16.7) with the person's re
             decodes, every credential the daemon holds (DESIGN §16.6's
             secrets row: gateway and service tokens, connections' tokens and calendar links' secrets) and
             sign-in code and link patterns (§23.4), checked locally with no codes retained for it, in each message, file's
-            name and text file: a code only right beside words that make it one (your code, verification code), since a
-            report is full of error and exit codes, and a link only where it carries its secret. A list that cannot be read
-            sends nothing. A match refuses an agent's message, secret_in_message, naming the pattern's class and the
-            span, never the match, nothing sent or queued; a person's own message is warned and the person
-            decides, as FB section 10.1 has it
+            name and text file: a code only right beside words that make it one, in a sentence or a program's key (your
+            code, verification_code), since a report is full of error and exit codes, and a link only where it carries
+            its secret: a repository's page, a line or a comment of it and a documentation page carry none. A list that
+            cannot be read sends nothing, whoever wrote the message and whatever they confirm, and both are told so. A
+            match refuses an agent's message, secret_in_message, naming the pattern's class and the span, never the
+            match, nothing sent or queued; a person's own message is warned and the person decides, as FB section 10.1
+            has it
 gate        W, or kind 27 (28.8)
 limits      28.14's
 outbox      the body, SupportBody (28.10), its attachments and the client_ref kept in the device's state before

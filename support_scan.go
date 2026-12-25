@@ -8,9 +8,9 @@
 //	list         the record's redaction patterns as every text that others read is scanned (Sidecar.ScanSharedWrite):
 //	             in each form §37.5 decodes, every match the person has not kept and each value on their redaction list,
 //	             which no pattern knows, so what they hid from their history is not told to support
-//	sign-in      a sign-in code a phrase of SupportSettings.SignInCodeWords stands right beside, and a sign-in, reset or
-//	             magic link that carries its secret (§23.4). Mail's own rule takes any number near the word "code", which
-//	             a report about a program is full of
+//	sign-in      a sign-in code a phrase of SupportSettings.SignInCodeWords stands right beside, as a sentence or a
+//	             program's key names it, and a sign-in, reset or magic link that carries its secret (§23.4). Mail's own
+//	             rule takes any number near the word "code", which a report about a program is full of
 //
 // A match says its class and where it starts, never the match. Package-level functions are safe for concurrent use.
 
@@ -100,11 +100,19 @@ func (self *supportScanner) scan(text string, names []string, fileTypes []uint32
 	return nil, nil
 }
 
-// What may stand between a code and the phrase before it, and between a code and the phrase after it.
+// What may stand between a code and the phrase before it: "(OTP) is ", " for Example is ", " - ", "\": \"". And between a
+// code and the phrase after it: " is your ", " as my Example ", whose words before the phrase are its group. The verbs are
+// those of the languages SupportSettings.SignInCodeWords has phrases of, and Chinese, Japanese and Korean set no space.
 var (
-	supportCodeAfterPattern  = regexp.MustCompile(`^(?:\s+(?:is|was))?[\s:="'` + "`" + `*(]*$`)
-	supportCodeBeforePattern = regexp.MustCompile(`^["'` + "`" + `*)]*\s+is\s+(?:[\pL-]+\s+){0,3}$`)
+	supportCodeAfterPattern = regexp.MustCompile(`^["'\\` + "`" + `*)\]」』】]*(?:(?:\s+(?:for|to)(?:\s+[\pL\pN.@-]+){1,4})?(?:\s+(?:is|was|ist|war|lautet|est|es|è|é)|\s*[:：])|\s*(?:是|为|為|は|는|은)|)` +
+		`(?:\s+[-–—>]+\s)?[\s:：="'\\` + "`" + `*(\[「『【]*$`)
+	supportCodeBeforePattern = regexp.MustCompile(`^["'` + "`" + `*)\]」』】]*(?:\s+(?:is|as|ist|als|est|comme|es|como|è|come)\s+((?:[\pL-]+\s+){0,3})|` +
+		`\s*(?:是|为|為|は|는|은)[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\s]*)$`)
 )
+
+// Text with a space for each hyphen, underscore and line break, so a phrase is found however its words are joined, at the
+// same offsets.
+var supportPhraseSpaces = strings.NewReplacer("-", " ", "_", " ", "\n", " ", "\r", " ", "\t", " ")
 
 // The name of a file with an extension.
 var supportFileNamePattern = regexp.MustCompile(`\.[A-Za-z]{1,5}$`)
@@ -121,10 +129,17 @@ func supportSignIn(text []byte, settings *SupportSettings) *SecretMatch {
 	// lowered rune by rune, so an offset is the same in both
 	whole := indexMailCodeText(text)
 	lower := mailCodeLower(whole)
-	first := -1
+	spaced := supportPhraseSpaces.Replace(lower)
+	phrases := slices.Clone(settings.SignInCodeWords)
 	for _, phrase := range settings.SignInCodeWords {
-		for offset := 0; offset < len(lower); {
-			index := strings.Index(lower[offset:], phrase)
+		if joined := strings.ReplaceAll(phrase, " ", ""); joined != phrase {
+			phrases = append(phrases, joined)
+		}
+	}
+	first := -1
+	for _, phrase := range phrases {
+		for offset := 0; offset < len(spaced); {
+			index := strings.Index(spaced[offset:], phrase)
 			if index < 0 {
 				break
 			}
@@ -133,7 +148,7 @@ func supportSignIn(text []byte, settings *SupportSettings) *SecretMatch {
 			if !mailCodeUnspaced(phrase) && (mailCodeLetterAt(lower, start, -1) || mailCodeLetterAt(lower, end, 1)) {
 				continue
 			}
-			if at := supportCodeBeside(whole, lower, start, end, settings.SignInCodeContextByteCount); 0 <= at && (first < 0 || at < first) {
+			if at := supportCodeBeside(whole, lower, start, end, settings); 0 <= at && (first < 0 || at < first) {
 				first = at
 			}
 		}
@@ -145,55 +160,133 @@ func supportSignIn(text []byte, settings *SupportSettings) *SecretMatch {
 }
 
 // Where a code right beside the phrase at [start, end) of text starts, -1 for none.
-func supportCodeBeside(text string, lower string, start int, end int, contextByteCount int) int {
-	from, to := max(0, start-contextByteCount), min(len(text), end+contextByteCount)
+func supportCodeBeside(text string, lower string, start int, end int, settings *SupportSettings) int {
+	from, to := max(0, start-settings.SignInCodeContextByteCount), min(len(text), end+settings.SignInCodeContextByteCount)
 	for 0 < from && !utf8.RuneStart(text[from]) {
 		from -= 1
 	}
 	for to < len(text) && !utf8.RuneStart(text[to]) {
 		to += 1
 	}
-	for _, candidate := range mailCodeCandidates(text[from:to]) {
+	for _, candidate := range mailCodeCandidates(supportSpaced(text[from:to])) {
 		candidate.start, candidate.end = candidate.start+from, candidate.end+from
 		if candidate.start == from && 0 < from || candidate.end == to && to < len(text) {
 			// it may go on past what was looked at
 			continue
 		}
-		beside := end <= candidate.start && supportCodeAfterPattern.MatchString(lower[end:candidate.start]) ||
-			candidate.end <= start && supportCodeBeforePattern.MatchString(lower[candidate.end:start])
-		if beside && !mailCodeRefused(lower, candidate) {
+		beside := end <= candidate.start && supportCodeAfterPattern.MatchString(lower[end:candidate.start])
+		if candidate.end <= start {
+			between := supportCodeBeforePattern.FindStringSubmatch(lower[candidate.end:start])
+			beside = between != nil && !slices.ContainsFunc(strings.Fields(between[1]), func(word string) bool {
+				return slices.Contains(settings.SignInCodeNotWords, word)
+			})
+		}
+		if beside && !mailCodeRefused(lower, candidate) && !supportCodeCounts(lower, candidate, settings) {
 			return candidate.start
 		}
 	}
 	return -1
 }
 
+// text with spaces for the letters of a script that sets none between its words, at the same offsets, so that a number
+// between two of them is one of its own.
+func supportSpaced(text string) string {
+	var spaced strings.Builder
+	spaced.Grow(len(text))
+	for _, character := range text {
+		if mailCodeUnspaced(string(character)) {
+			spaced.WriteString(strings.Repeat(" ", utf8.RuneLen(character)))
+		} else {
+			spaced.WriteRune(character)
+		}
+	}
+	return spaced.String()
+}
+
+// Whether a number counts or places something, as "4821 lines" and "line 4821" do.
+func supportCodeCounts(lower string, candidate mailCodeCandidate, settings *SupportSettings) bool {
+	if mailCodePrecededBy(lower, candidate.start, settings.SignInCodePlaceWords) {
+		return true
+	}
+	after := strings.TrimLeft(lower[candidate.end:], " ")
+	return slices.ContainsFunc(settings.SignInCodeUnitWords, func(word string) bool {
+		return strings.HasPrefix(after, word) && !mailCodeLetterAt(after, len(word), 1)
+	})
+}
+
 // Whether link is a sign-in link that carries its secret: in its query, its fragment, or a part of its path after the
-// word that makes it one. The path of a source file or an issue names such words too, so a part of it is a secret only
-// with a digit, at SignInPathSecretMinCharacterCount characters, and where it is no file's name.
+// word that makes it one.
 func supportSignInLink(link string, settings *SupportSettings) bool {
 	parsed, err := url.Parse(link)
 	if err != nil || !mailSignInRules.link(link, false) {
 		return false
 	}
+	path := parsed.EscapedPath()
+	// what follows the # of a repository's page is a line or a comment of it
+	source := slices.ContainsFunc(strings.Split(path, "/"), settings.signInSource)
+	return supportPathSecret(path, settings) || supportQuerySecret(parsed.RawQuery, false, settings) ||
+		supportQuerySecret(parsed.EscapedFragment(), source, settings)
+}
+
+// Whether a part of a link's path says that a page of a repository follows.
+func (self *SupportSettings) signInSource(segment string) bool {
+	return slices.Contains(self.SignInPathSourceWords, strings.ToLower(segment))
+}
+
+// Whether a part of a link that no key names is long enough for a secret, and holds a run like one: "client-credentials-v2"
+// and "session.go" are words.
+func supportSecretPart(part string, settings *SupportSettings) bool {
+	return settings.SignInPathSecretMinCharacterCount <= len(part) && !supportFileNamePattern.MatchString(part) && mailSignInRules.segmentSecret(part) &&
+		slices.ContainsFunc(strings.Split(part, "-"), func(run string) bool {
+			return settings.SignInPathSecretRunMinCharacterCount <= len(run) && strings.ContainsAny(run, "0123456789")
+		})
+}
+
+// Whether a link's path has a secret after its sign-in word. The path of a source file or an issue names such words too,
+// so no part of it is one where a word before it says that a repository's page follows.
+func supportPathSecret(path string, settings *SupportSettings) bool {
 	word := false
-	for _, segment := range strings.Split(parsed.EscapedPath(), "/") {
-		if word && settings.SignInPathSecretMinCharacterCount <= len(segment) && strings.ContainsAny(segment, "0123456789") &&
-			!supportFileNamePattern.MatchString(segment) && mailSignInRules.segmentSecret(segment) {
+	for _, segment := range strings.Split(path, "/") {
+		if word && settings.signInSource(segment) {
+			return false
+		}
+		if word && supportSecretPart(segment, settings) {
 			return true
 		}
 		words := mailSignInRules.words(segment)
 		word = word || slices.ContainsFunc(mailSignInRules.LinkWords, func(each string) bool { return words[each] })
 	}
-	for _, query := range []string{parsed.RawQuery, parsed.EscapedFragment()} {
-		for _, pair := range strings.FieldsFunc(query, func(r rune) bool { return r == '&' || r == ';' || r == '?' }) {
-			_, value, named := strings.Cut(pair, "=")
-			if !named {
-				value = pair
-			}
-			if mailSignInRules.segmentSecret(mailSignInUnescaped(value)) {
+	return false
+}
+
+// Whether a link's query or fragment has a secret: the value of any key but one that holds none, which may be a link that
+// carries one, and what no key names where it is a number or could be a part of a path that is one. source is a fragment of
+// a repository's page, where only a key names a secret.
+func supportQuerySecret(query string, source bool, settings *SupportSettings) bool {
+	for _, pair := range strings.FieldsFunc(query, func(r rune) bool { return r == '&' || r == ';' || r == '?' }) {
+		key, value, named := strings.Cut(pair, "=")
+		if !named {
+			value = mailSignInUnescaped(pair)
+			if !source && (supportPathSecret(value, settings) || supportSecretPart(value, settings) ||
+				mailCodeAllDigits(value) && mailSignInRules.segmentSecret(value)) {
 				return true
 			}
+			continue
+		}
+		value, key = mailSignInUnescaped(value), strings.ToLower(key)
+		if slices.Contains(mailSignInRules.PlainKeys, key) || slices.Contains(settings.SignInLinkPlainKeys, key) ||
+			slices.ContainsFunc(mailSignInRules.PlainKeyPrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
+			path, rest := value, ""
+			if at := strings.IndexAny(value, "?#"); 0 <= at {
+				path, rest = value[:at], value[at+1:]
+			}
+			if supportPathSecret(path, settings) || supportQuerySecret(rest, false, settings) {
+				return true
+			}
+			continue
+		}
+		if slices.ContainsFunc(strings.Fields(value), mailSignInRules.segmentSecret) {
+			return true
 		}
 	}
 	return false
