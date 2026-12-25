@@ -176,3 +176,14 @@ func (self *Subprotocol) Subscribe(topic string, callback PushNoticeFunction) (r
 	}
 	return client.Subscribe(topic, callback)
 }
+
+// Subscribe for a component of a generation, whose push client may have applied the start's versions before the
+// component attached: callback is first told of each of its topics that moved since the client began
+// (pushFeed.subscribeCaughtUp).
+func (self *Subprotocol) subscribeCaughtUp(topic string, callback PushNoticeFunction) (remove func(), err error) {
+	client := self.pushClient.Load()
+	if client == nil {
+		return nil, ErrSidecarPushUnattached
+	}
+	return client.feed.subscribeCaughtUp(topic, callback)
+}

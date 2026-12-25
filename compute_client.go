@@ -1319,7 +1319,7 @@ func (self *computeHintComponent) Attach(env *SidecarEnv) error {
 	if env.Subprotocol == nil {
 		return nil
 	}
-	remove, err := env.Subprotocol.Subscribe(PushTopicCompute, func(notice PushNotice) {
+	remove, err := env.Subprotocol.subscribeCaughtUp(PushTopicCompute, func(notice PushNotice) {
 		self.client.Refresh()
 	})
 	if err != nil {

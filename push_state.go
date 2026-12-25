@@ -674,6 +674,8 @@ type pushFeed struct {
 	// subscribers by exact topic, and by family prefix (gkm:, evs:)
 	topicSubscribers  map[string]map[*pushSubscriber]bool
 	familySubscribers map[string]map[*pushSubscriber]bool
+	// each held topic a notice was given for since the feed began, for who subscribes later (subscribeCaughtUp)
+	noticedTopics map[string]bool
 	// raised for every resync asked for, which run coalesces, its reconnects counted apart
 	asks *MonitorValue[pushAsks]
 	// whether a person waits at the client while no push reaches it (setUnhinted)
@@ -707,6 +709,7 @@ func newPushFeed(ctx context.Context, settings *PushClientSettings, store Sideca
 		storeLock:         make(chan struct{}, 1),
 		topicSubscribers:  map[string]map[*pushSubscriber]bool{},
 		familySubscribers: map[string]map[*pushSubscriber]bool{},
+		noticedTopics:     map[string]bool{},
 		asks:              NewMonitorValue(pushAsks{}),
 		unhinted:          NewMonitorValue(false),
 		done:              make(chan struct{}),
@@ -794,6 +797,32 @@ func (self *pushFeed) subscribe(topic string, callback PushNoticeFunction) (func
 	}, nil
 }
 
+// Subscribes as subscribe does, and first tells callback of each of its topics that moved since the feed began, once
+// each, as a resync notice at the version held. The feed asks for versions as it starts, so what moved while the
+// device was away may be applied, and kept as applied, before a component of its generation subscribes, and no later
+// page names it again. A notice given while this runs may come twice.
+func (self *pushFeed) subscribeCaughtUp(topic string, callback PushNoticeFunction) (func(), error) {
+	remove, err := self.subscribe(topic, callback)
+	if err != nil {
+		return nil, err
+	}
+	family := topic == PushTopicGkmGroupPrefix || topic == PushTopicEvsPrefix
+	missed := []PushNotice{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, noticed := range slices.Sorted(maps.Keys(self.noticedTopics)) {
+			if noticed == topic || family && len(topic) < len(noticed) && strings.HasPrefix(noticed, topic) {
+				missed = append(missed, PushNotice{Topic: noticed, Version: self.machine.topicVersions[noticed], Resync: true})
+			}
+		}
+	}()
+	for _, notice := range missed {
+		callback(notice)
+	}
+	return remove, nil
+}
+
 // Every subscriber notice reaches, snapshot under the lock.
 func (self *pushFeed) subscribersOfWithLock(topic string) []*pushSubscriber {
 	subscribers := []*pushSubscriber{}
@@ -828,6 +857,9 @@ func (self *pushFeed) apply(input func(machine *pushMachine) *pushAction) *pushA
 			self.pendingWrites.Add(1)
 		}
 		for _, notice := range action.notices {
+			if _, holds := self.machine.topicVersions[notice.Topic]; holds {
+				self.noticedTopics[notice.Topic] = true
+			}
 			for _, subscriber := range self.subscribersOfWithLock(notice.Topic) {
 				deliveries = append(deliveries, func() {
 					subscriber.callback(notice)
