@@ -92,6 +92,7 @@ type testMailFailingWriter struct {
 	err error
 }
 
+// See io.Writer.
 func (self testMailFailingWriter) Write(data []byte) (int, error) {
 	return 0, self.err
 }
