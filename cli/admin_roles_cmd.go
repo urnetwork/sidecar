@@ -306,6 +306,10 @@ func runUrAdminRoles(ctx context.Context, cli *urCli, options docopt.Opts) error
 		if plan.AddressMoves != nil && plan.AddressMoves.State != sidecar.TeamAddressMovesWaiting {
 			addresses = "its devices keep their addresses, but for one with another role of the team's own, which moves to that one's range"
 		}
+		if plan.AddressMoves != nil && plan.AddressMoves.State == sidecar.TeamAddressMovesReady {
+			// taking a role away turns moves on for the whole team too, while another role is left
+			cli.printf("%s\n", urAdminRoleMovesLine(plan.AddressMoves, true))
+		}
 		question = fmt.Sprintf("take the role %s away? Its people and servers lose what it reaches at once, and %s", params.Name, addresses)
 	case !params.Remove && plan.Role != nil:
 		cli.printAdminRole(plan.Role, plan.AddressMoves)

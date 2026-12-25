@@ -27,6 +27,7 @@ type TemplatePullForTest struct {
 	last *ProgramTemplateRunDelivery
 }
 
+// What NewTemplatePullForTest needs from an external test.
 type TemplatePullArgsForTest struct {
 	Services   *ServiceComponent
 	Connection Id

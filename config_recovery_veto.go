@@ -479,6 +479,18 @@ func (self *configHeldVeto) settled(state *ConfigState) bool {
 	return proposal == nil || !proposal.open(state.timeMs)
 }
 
+// Whether state holds the proposal's activation applied though this device held the veto in time: one that nothing it
+// changed could reverse, or one the log was applying as the veto came to be held, or applied while the veto did not
+// read. Not one this reader refused and saw reversed, nor one state holds reversed, as of a veto an older store brought
+// back. Under configHeldVetoes' stateLock.
+func (self *configHeldVeto) appliedAgainst(state *ConfigState) bool {
+	proposal := state.proposals[self.proposalId]
+	if self.late || proposal == nil || proposal.closed != ConfigProposalActivated {
+		return false
+	}
+	return !self.reversible() || self.passed < proposal.closedAt && !self.undone(state, proposal.closedAt)
+}
+
 // Verifies a Signed RecoveryVeto at state: of an open proposal a window holds there, signed by whom its rule allows,
 // with any countersignature the presence row asks, and its at at or after the proposal's entry, on this chain.
 func (self *ConfigState) verifyVeto(signedVeto []byte, signed *bridge.Signed, veto *protocol.RecoveryVeto) (*configHeldVeto, error) {

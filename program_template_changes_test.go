@@ -45,6 +45,8 @@ func templateTestFlaky() (*templateRun, *templateRunResult) {
 	return &templateRun{template: &ProgramTemplate{Id: "ci-gate"}}, &templateRunResult{flaky: []templateFlakyTest{{tool: "Go", id: "acme/store.TestTimer"}}}
 }
 
+// A test that fails and passes in one run is proposed for the quarantine in a pull request of its own, once while that
+// is open and never again once its person closed it.
 func TestTemplateProposesAQuarantineOfItsOwn(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	world.files[templateQuarantinePath] = "[]\n"
@@ -128,6 +130,8 @@ func TestTemplateAsksAgainForWhatNobodyAnswered(t *testing.T) {
 	}
 }
 
+// A quarantine is proposed only in a repository with the gate's list, for a test it can name, under the owner the
+// repository gives it.
 func TestTemplateProposesNothingItCannotNameOrOwn(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	run, result := templateTestFlaky()
@@ -163,6 +167,8 @@ func TestTemplateQuarantineReadsInTheGatesJob(t *testing.T) {
 	}
 }
 
+// A quarantined test's failure holds nothing until its day passes. One with no owner still holds, and a test that is
+// gone is lost all the same.
 func TestTemplateReportsHoldTheQuarantine(t *testing.T) {
 	line := func(action, test string) string {
 		return `{"Action":"` + action + `","Package":"acme/store","Test":"` + test + `"}` + "\n"
@@ -206,6 +212,8 @@ func TestTemplateReportsHoldTheQuarantine(t *testing.T) {
 	}
 }
 
+// A mutant its person ignores is that one mutation of that line. Another mutation there, and the same line once it
+// changed, still count.
 func TestTemplateIgnoresOnlyTheMutantItNames(t *testing.T) {
 	check := ProgramTemplateCheck{Tool: "Gremlins", Reader: "gremlins"}
 	files := map[string]string{"api/limit.go": "package api\n\treturn n*n > -1\n\treturn n > 3\n"}
@@ -240,6 +248,8 @@ func TestTemplateIgnoresOnlyTheMutantItNames(t *testing.T) {
 	}
 }
 
+// Turning a linter off changes the settings file by that linter alone, and a file it cannot read or a linter it cannot
+// place exactly is left as it is.
 func TestTemplateTurnsAPausedLinterOff(t *testing.T) {
 	enabled := "version: \"2\"\nlinters:\n  default: standard\n  enable:\n    - gocritic\n    - nolintlint\n"
 	for name, row := range map[string]struct{ text, linter, want string }{

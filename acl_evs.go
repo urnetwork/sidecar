@@ -648,16 +648,32 @@ func (self *AclState) standingRepoAdmin(sidecar *aclSidecarState, repo *aclRepoS
 	return false
 }
 
-// Whether the sidecar's standing RepoAdmin row in the repo counts. It does in every repo but the network's admin inbox,
-// whose mail is its Owners' and Admins' alone (§8.5, §15.8, Q-UI-5): there it counts only while the sidecar is an
+// Whether the sidecar's standing RepoAdmin row in the repo counts. It does in every repo but two. The network's admin
+// inbox's mail is its Owners' and Admins' alone (§8.5, §15.8, Q-UI-5): there it counts only while the sidecar is an
 // untagged device of one, so a member's change of role ends the way in of the device that made the inbox at that
-// position, as it ends autogroup:admin's reader grant, and waits for no RepoAdmin{remove}.
+// position, as it ends autogroup:admin's reader grant, and waits for no RepoAdmin{remove}. In the Team record a row the
+// sidecar filed for itself (aclTeamRecordOwnRow) counts only while it could file it again and is consented (§8.8's
+// team_record row): a device that made the record, or that said it erases there, would else read, erase and delete what
+// approves every member's runs for good after its person's role ended.
 func (self *aclRepoState) administeredBy(sidecar *aclSidecarState) bool {
-	if !self.admins[sidecar.id] {
+	switch {
+	case !self.admins[sidecar.id]:
 		return false
+	case self.row.GetInbox() == protocol.RepoInbox_REPO_INBOX_ADMIN:
+		return sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
+	case aclTeamRecordOwnRow(self.row, sidecar.id):
+		return sidecar.configWriter && sidecar.consented()
 	}
-	return self.row.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN ||
-		sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
+	return true
+}
+
+// Whether the sidecar's standing admin row in the Team record is one it filed for itself, as the record's RepoCreate or
+// a RepoAdmin of its own, which the log takes of a config writer's device alone. A row that another device filed names
+// it by that person's word, and stands until a RepoAdmin{remove}, as in every other repo.
+func aclTeamRecordOwnRow(repo *protocol.AclRepo, sidecarId Id) bool {
+	return repo.GetKind() == protocol.RepoKind_REPO_KIND_TEAM_RECORD && slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) && bytes.Equal(admin.GetSigner(), sidecarId.Bytes())
+	})
 }
 
 // The position of the sidecar's standing RepoAdmin row in the repo's access log, zero when it holds none, as a

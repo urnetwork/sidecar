@@ -125,6 +125,7 @@ func TestAnImportedStoreBecomesItsMovesSource(t *testing.T) {
 	}
 }
 
+// One way of the move above: holds says whether the device holds a store of its own, and not another device.
 func testImportedStoreIsItsMovesSource(t *testing.T, holds bool) {
 	loss := newStorageRestoreTestLoss(t)
 	holderId := NewId()
