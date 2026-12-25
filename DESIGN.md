@@ -15996,7 +15996,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     turns the repo's key once on the ladder the form carried (§10.5's merge row). It asks who vouches
                     for them apart from the history, again once whoever does may form the group no more, and turns the
                     key whatever became of the history: also where it can prove none, or the store takes no signature
-                    for it. Keys that wait hold no base and shorten none's hold
+                    for it. Keys that wait hold no base and shorten none's hold: a pass signs for every history first,
+                    and the signing that a lost device's bridge block waits for leaves the keys to the keeper's turns
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's
