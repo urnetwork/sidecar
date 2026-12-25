@@ -5,8 +5,14 @@
 // user's session, and grants the container's SID read and execute by ACL on the engine and model directories, inherited
 // by what they hold, and on the helper's own executable where containers cannot read it already: a copy in the user's
 // profile needs the grant, and an installed app's in Program Files neither needs nor allows it. The helper's stdio are
-// the only handles it inherits. It starts in a job of this process's that ends with it (inferEngineJob). The helper refuses to run outside an AppContainer, and then proves it cannot list the
-// instance's state directory.
+// the only handles it inherits. It starts in a job of this process's that ends with it (inferEngineJob). The helper
+// refuses to run outside an AppContainer, and then proves it cannot list the instance's state directory.
+//
+// Its memory holds a conversation, so a crash of the helper leaves no dump of it: the job ends the helper at an exception
+// nothing handles, before Windows makes a report; the helper keeps its heap out of a report a fail-fast end makes all the
+// same (inferEngineKeepHeapOutOfReports); and the person's Windows makes none for ur-engine.exe at all
+// (inferEngineExcludeFromReports). What is left is a computer whose administrator has every crash dumped
+// (Windows Error Reporting's LocalDumps), at a fail-fast end alone.
 //
 // One AppContainer profile serves every helper of the user: CreateAppContainerProfile makes it at the first start, and
 // DeriveAppContainerSidFromAppContainerName names it after. Granting read again is idempotent, so each start grants it,
@@ -49,6 +55,8 @@ const (
 	inferEngineTokenIsAppContainer = 29
 	// SECURITY_BUILTIN_PACKAGE_ANY_PACKAGE, ALL APPLICATION PACKAGES: every AppContainer
 	inferEngineAllApplicationPackages = "S-1-15-2-1"
+	// WER_FAULT_REPORTING_FLAG_NOHEAP (werapi.h)
+	inferEngineWerNoHeap = 0x1
 	// what running a program from a file takes
 	inferEngineFileReadExecute = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE
 )
@@ -66,6 +74,14 @@ var (
 	inferEngineUserenv                       = windows.NewLazySystemDLL("userenv.dll")
 	inferEngineCreateAppContainerProfile     = inferEngineUserenv.NewProc("CreateAppContainerProfile")
 	inferEngineDeriveAppContainerSidFromName = inferEngineUserenv.NewProc("DeriveAppContainerSidFromAppContainerName")
+)
+
+// Windows Error Reporting's calls: a process's own flags, and the programs a person's Windows reports no crash of.
+var (
+	inferEngineKernel32                  = windows.NewLazySystemDLL("kernel32.dll")
+	inferEngineWerGetFlags               = inferEngineKernel32.NewProc("WerGetFlags")
+	inferEngineWerSetFlags               = inferEngineKernel32.NewProc("WerSetFlags")
+	inferEngineWerAddExcludedApplication = windows.NewLazySystemDLL("wer.dll").NewProc("WerAddExcludedApplication")
 )
 
 // See infer_engine_confine.go: an AppContainer is made where userenv offers its calls, Windows 8 on.
@@ -178,6 +194,59 @@ func inferEngineReadableByContainers(path string) bool {
 	return readable
 }
 
+// This process's error reporting flags.
+func inferEngineReportFlags() (uint32, error) {
+	if err := inferEngineWerGetFlags.Find(); err != nil {
+		return 0, err
+	}
+	var flags uint32
+	if result, _, _ := inferEngineWerGetFlags.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&flags))); uint32(result) != 0 {
+		return 0, fmt.Errorf("WerGetFlags answered 0x%08x", uint32(result))
+	}
+	return flags, nil
+}
+
+// Keeps this process's heap out of any report Windows makes of its crash, its other flags as they were. The helper's own
+// first step; the job it runs in ends it with no report at an exception, so this is for a fail-fast end alone.
+func inferEngineKeepHeapOutOfReports() error {
+	if err := inferEngineWerSetFlags.Find(); err != nil {
+		return err
+	}
+	// flags that do not read count as none
+	flags, _ := inferEngineReportFlags()
+	if result, _, _ := inferEngineWerSetFlags.Call(uintptr(flags | inferEngineWerNoHeap)); uint32(result) != 0 {
+		return fmt.Errorf("WerSetFlags answered 0x%08x", uint32(result))
+	}
+	return nil
+}
+
+// Has the person's Windows report no crash of the program named name, under their own registry key, which outlasts this
+// process. Best effort: a computer that refuses it keeps the job's and the helper's own steps. Only ever ur-engine.exe,
+// so that a test binary run as a helper changes nothing of the person's.
+func inferEngineExcludeFromReports(name string) error {
+	if !strings.EqualFold(name, inferEngineHelperName()) {
+		return nil
+	}
+	if err := inferEngineWerAddExcludedApplication.Find(); err != nil {
+		return err
+	}
+	program, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return err
+	}
+	if result, _, _ := inferEngineWerAddExcludedApplication.Call(uintptr(unsafe.Pointer(program)), 0); uint32(result) != 0 {
+		return fmt.Errorf("WerAddExcludedApplication answered 0x%08x", uint32(result))
+	}
+	return nil
+}
+
+// Once a process: the exclusion lasts.
+var inferEngineExcludeOnce sync.Once
+
+// The limits of the job a helper runs in: it ends with the job, and at an exception nothing handles it ends there and
+// then, with no error report and so no dump.
+const inferEngineJobLimits = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
+
 // A job that ends every process in it once its last handle closes, which Windows does for a process that ends however it
 // ends: the helper goes with the app, killed or not. The handle is this process's alone, never inherited.
 func inferEngineJob() (windows.Handle, error) {
@@ -186,7 +255,7 @@ func inferEngineJob() (windows.Handle, error) {
 		return 0, err
 	}
 	limits := &windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	limits.BasicLimitInformation.LimitFlags = inferEngineJobLimits
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(limits)), uint32(unsafe.Sizeof(*limits))); err != nil {
 		windows.CloseHandle(job)
@@ -272,6 +341,7 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 			return nil, fmt.Errorf("%w: read could not be granted to the AppContainer: %s", ErrInferEngineUnconfined, err)
 		}
 	}
+	inferEngineExcludeOnce.Do(func() { inferEngineExcludeFromReports(filepath.Base(spec.Path)) })
 	application, err := windows.UTF16PtrFromString(spec.Path)
 	if err != nil {
 		return nil, err
@@ -429,7 +499,7 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 }
 
 // See infer_engine_confine.go: the daemon started this process in its AppContainer, which holds already, so this only
-// checks the token is one and proves the state directory unlistable.
+// checks the token is one, proves the state directory unlistable and keeps its heap out of a crash report.
 func inferEngineConfine(confinement *inferEngineConfinement, settings *InferSettings, argv []string, env []string) error {
 	if err := confinement.validate(); err != nil {
 		return err
@@ -441,5 +511,12 @@ func inferEngineConfine(confinement *inferEngineConfinement, settings *InferSett
 	if err != nil || isAppContainer == 0 {
 		return fmt.Errorf("%w: the helper does not run in an AppContainer", ErrInferEngineUnconfined)
 	}
-	return inferEngineConfineProbe(confinement.DeniedDirectory)
+	if err := inferEngineConfineProbe(confinement.DeniedDirectory); err != nil {
+		return err
+	}
+	// the job this helper was started in holds without it, so a Windows that refuses it still runs a model
+	if err := inferEngineKeepHeapOutOfReports(); err != nil {
+		fmt.Fprintf(os.Stderr, "ur-engine: a report of a crash could hold its heap: %s\n", err)
+	}
+	return nil
 }

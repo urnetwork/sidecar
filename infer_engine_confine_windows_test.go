@@ -16,6 +16,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // What makes this test binary a confined helper's probe rather than the tests.
@@ -35,6 +38,9 @@ type testInferEngineWindowsReport struct {
 	ReadModel    bool   `json:"read_model"`
 	WriteModels  bool   `json:"write_models"`
 	DialLoopback bool   `json:"dial_loopback"`
+	// Windows Error Reporting's flags for the helper, and why they do not read
+	ReportFlags uint32 `json:"report_flags"`
+	ReportError string `json:"report_error,omitempty"`
 }
 
 // The probe: confines itself from its environment, then tries each thing and prints the report.
@@ -61,12 +67,18 @@ func testInferEngineWindowsProbe() int {
 		connection.Close()
 	}
 	report.DialLoopback = err == nil
+	flags, err := inferEngineReportFlags()
+	if err != nil {
+		report.ReportError = err.Error()
+	}
+	report.ReportFlags = flags
 	json.NewEncoder(os.Stdout).Encode(report)
 	return 0
 }
 
 // Started as the daemon starts a helper, the probe runs in its AppContainer: the state directory and a file in it do
-// not read, nothing in the models is writable, no connection opens, and its model reads.
+// not read, nothing in the models is writable, no connection opens, its model reads, and its heap stays out of a report
+// of its crash.
 func TestEngineConfinedWindowsAppContainer(t *testing.T) {
 	if err := inferEngineConfineAvailable(); err != nil {
 		t.Skipf("this Windows makes no AppContainer: %s", err)
@@ -114,6 +126,26 @@ func TestEngineConfinedWindowsAppContainer(t *testing.T) {
 	}
 	if !report.ReadModel {
 		t.Error("the model did not read in the AppContainer")
+	}
+	if report.ReportFlags&inferEngineWerNoHeap == 0 {
+		t.Errorf("a report of the helper's crash would hold its heap: flags 0x%x, %s", report.ReportFlags, report.ReportError)
+	}
+}
+
+// The job a helper runs in ends it with its starter, and ends it at an exception without the report that a dump comes from.
+func TestEngineJobEndsTheHelperWithNoReportWindows(t *testing.T) {
+	job, err := inferEngineJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(job)
+	limits := &windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	if err := windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(limits)),
+		uint32(unsafe.Sizeof(*limits)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if limits.BasicLimitInformation.LimitFlags != inferEngineJobLimits {
+		t.Errorf("the job's limits are 0x%x, not 0x%x", limits.BasicLimitInformation.LimitFlags, uint32(inferEngineJobLimits))
 	}
 }
 
