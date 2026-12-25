@@ -154,8 +154,23 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 		content  string
 		maxBytes int64
 		stays    int
+		// where git-lfs keeps the checkout's objects, its own folder where nil
+		lfs func(checkout string) string
 	}{
 		{name: "held", content: "a large object"},
+		{name: "held by the repository the checkout is a worktree of", content: "a large object", lfs: func(checkout string) string {
+			repository := filepath.Join(t.TempDir(), "repository")
+			evsTestGit(t, filepath.Dir(repository), "init", "-q", repository)
+			evsTestGit(t, repository, "-c", "user.name=a", "-c", "user.email=a@a.example", "commit", "-q", "--allow-empty", "-m", "first")
+			evsTestGit(t, repository, "worktree", "add", "-q", "--detach", checkout)
+			return filepath.Join(repository, ".git", "lfs")
+		}},
+		{name: "held where lfs.storage says", content: "a large object", lfs: func(checkout string) string {
+			evsTestGit(t, checkout, "init", "-q")
+			storage := filepath.Join(t.TempDir(), "large files")
+			evsTestGit(t, checkout, "config", "lfs.storage", storage)
+			return storage
+		}},
 		{name: "a broken copy", content: "a large abject", stays: 1},
 		{name: "past the store's bound", content: "a large object", maxBytes: 1, stays: 1},
 	} {
@@ -167,7 +182,11 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 			importing.publisher.writer.test.client.settings.LfsObjectMaxByteCount = c.maxBytes
 		}
 		checkout := t.TempDir()
-		folder := filepath.Join(checkout, ".git", "lfs", "objects", oid.String()[0:2], oid.String()[2:4])
+		lfs := filepath.Join(checkout, ".git", "lfs")
+		if c.lfs != nil {
+			lfs = c.lfs(checkout)
+		}
+		folder := filepath.Join(lfs, "objects", oid.String()[0:2], oid.String()[2:4])
 		if err := errors.Join(os.MkdirAll(folder, 0o700), os.WriteFile(filepath.Join(folder, oid.String()), []byte(c.content), 0o600)); err != nil {
 			t.Fatal(err)
 		}
