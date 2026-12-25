@@ -89,7 +89,7 @@ func TestRecordReaderAssemblyFailure(t *testing.T) {
 	if err != nil || record == nil || streams.writer != record.writer || record.reader == rejected {
 		t.Fatalf("standalone retry did not bind its own writer, error %v", err)
 	}
-	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: DefaultSidecarSettings(), log: NewNoopLogger()}
+	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: testDefaultSettings(), log: NewNoopLogger()}
 	t.Cleanup(host.closeRecordPinSession)
 	host.instance, host.networkId = disk.instance, disk.networkId
 	host.identity = &SidecarIdentity{NetworkId: *disk.networkId, SidecarId: world.writerId}
@@ -135,7 +135,7 @@ func (self *testRecordIngestMetadata) Sync(ctx context.Context, logId Id) error 
 
 func TestRecordReaderAssemblyEnrolled(t *testing.T) {
 	disk := evsTestDiskStore(t).(*sealedStore)
-	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: DefaultSidecarSettings(), log: NewNoopLogger()}
+	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: testDefaultSettings(), log: NewNoopLogger()}
 	t.Cleanup(host.closeRecordPinSession)
 	refuses := func(want error) {
 		t.Helper()

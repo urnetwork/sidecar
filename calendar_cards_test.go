@@ -39,7 +39,7 @@ var errTestCalendarProposalExternal = errors.New("unexpected proposal fixture op
 // Installs the actual CalendarTools type, so a native Add built from the registry finds its own Sidecar's component.
 func newTestCalendarProposalHost(t *testing.T, readOnly bool) *testCalendarProposalHost {
 	t.Helper()
-	host := &testCalendarProposalHost{sidecar: &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}, enabled: true}
+	host := &testCalendarProposalHost{sidecar: &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()}, enabled: true}
 	net := newTestConfigNet(t)
 	installTestMailCalendarAuthority(host.sidecar, net, net.owner)
 	if readOnly {

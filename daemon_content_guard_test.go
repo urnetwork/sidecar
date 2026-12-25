@@ -91,7 +91,7 @@ func newTestGoneCallerGuard(t *testing.T, kinds map[Id]protocol.RepoKind) (*daem
 		t.Skipf("this system names no process: %v", err)
 	}
 	network := testNetworkId
-	sidecar := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network}
+	sidecar := &Sidecar{settings: testDefaultSettings(), networkId: &network}
 	sidecar.instance, _, _ = newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	runs, err := sidecar.Runs()
 	if err != nil {
@@ -783,7 +783,7 @@ func TestContentGuardReadsAnUnknownCallerAsAnAgent(t *testing.T) {
 	}
 	for _, stored := range []bool{true, false} {
 		network := testNetworkId
-		sidecar := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network}
+		sidecar := &Sidecar{settings: testDefaultSettings(), networkId: &network}
 		if stored {
 			// what keeps the runs; without it the Sidecar has none
 			sidecar.instance, _, _ = newTestRunStoreOn(t, NewSidecarMemoryBackend())

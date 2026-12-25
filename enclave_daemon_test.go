@@ -359,7 +359,7 @@ func TestEnclaveIncarnationLifecycleRefusals(t *testing.T) {
 		return nil, errors.New("synthetic unreachable broker")
 	})}
 	credentials := &testComputeCredentials{tokens: []string{"synthetic-compute-token"}}
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	broken := []*protocol.EnclaveBootstrap{nil}
 	for _, change := range []func(*protocol.EnclaveBootstrap){
 		func(changed *protocol.EnclaveBootstrap) { changed.Incarnation = 0 },
@@ -632,7 +632,7 @@ func TestEnclaveContainerSocketDrainsIdleSessionAfterAcceptFailure(t *testing.T)
 		first: &testEnclaveIdleSocketConn{Conn: server, reading: reading}, reading: reading,
 		err: errors.New("test listener ended"),
 	}
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	scope := testEnclaveIdleSocketScope{}
 	socket := &EnclaveContainerSocket{
 		settings: DefaultEnclaveContainerSocketSettings(), local: settings.LocalSettings, ingest: settings.Ingest,

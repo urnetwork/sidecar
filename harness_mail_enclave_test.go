@@ -26,7 +26,7 @@ func init() {
 // Drives private input through the native refusal path and checks that only the field-free event was written.
 func testEnclaveMailCalendarCanary(t *testing.T, log *SupportLog, name string, code SupportLogCode) {
 	t.Helper()
-	hosted := &Sidecar{settings: DefaultSidecarSettings()}
+	hosted := &Sidecar{settings: testDefaultSettings()}
 	hosted.settings.SupportLog = log
 	harness := &Harness{network: &harnessSidecarNetwork{sidecar: hosted}}
 	spec := harnessToolSpecs[name]

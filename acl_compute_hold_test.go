@@ -135,7 +135,7 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 		t.Fatal("the authority answers no hold")
 	}
 	act := &sidecarAct{
-		sidecar:   &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}},
+		sidecar:   &Sidecar{settings: testDefaultSettings(), clock: RealClock{}},
 		authority: authority,
 		origin:    SidecarActConfirmed,
 		identity:  &SidecarIdentity{NetworkId: net.networkId, SidecarId: first.sidecarId},
