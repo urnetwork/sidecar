@@ -3183,7 +3183,10 @@ commands   Pi's prompt, steer, follow_up, abort, get_state and get_messages, eac
                                            launched since is then read from its first event, one that ended
                                            since to its end, and one whose journal no longer reaches back to
                                            the cursor from what it still has, named in {lost: [<agent>]},
-                                           which the view says, so no watch is refused at every dial
+                                           which the view says, so no watch is refused at every dial. An agent
+                                           that works on is then read from its newest event, or from the
+                                           oldest kept dialog that waits, and one at rest from where it came
+                                           to rest, so no view goes on taking it to be working
            ur_hosts {}                     this host's resources, at once and then every 5 s while
                                            the caller has a run with work here: physical and logical
                                            cores, model and load; memory total, available and pressure;

@@ -54,14 +54,18 @@ func (self *harnessEventJournal) rewrite(rewrite func(encoded json.RawMessage) j
 	self.events = kept
 }
 
+// The oldest cursor that every event since is still read from.
+func (self *harnessEventJournal) keptAfter() uint64 {
+	if len(self.events) > 0 {
+		return max(self.base, self.events[0].seq-1)
+	}
+	return max(self.base, self.seq)
+}
+
 // Reads after the requested sequence, limited to one page with its first event always included. The caller reads
 // the encoded bytes without changing them. Gap reports any history lost between the cursor and the retained suffix.
 func (self *harnessEventJournal) read(after uint64, eventCount int, byteCount int) (events []json.RawMessage, next uint64, gap bool) {
-	retainedAfter := self.seq
-	if len(self.events) > 0 {
-		retainedAfter = self.events[0].seq - 1
-	}
-	gap = after < max(self.base, retainedAfter)
+	gap = after < self.keptAfter()
 	events, next = []json.RawMessage{}, after
 	total := 0
 	for _, event := range self.events {

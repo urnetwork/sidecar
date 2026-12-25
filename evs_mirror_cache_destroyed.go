@@ -13,7 +13,7 @@
 //	         the head that holds it is pinned; its list is read, from its push's record, at the end of the next kept
 //	         read of the repo, usually the one that verified the head. Until then no version read before the DROP is
 //	         shown away from the holder, since the list may name it. A cancel takes back a DROP still waiting; one that a
-//	         mirror's sync read already holds nothing back, since it lists nothing
+//	         mirror's sync read already holds nothing back, since it lists nothing, and no more does the DROP it took back
 //	gap      a head past the catch-up budget comes without the statements before it: the repo's drop table names the
 //	         DROPs among them
 //	lost     a repo this device may read no longer, or that is deleted, leaves the cache whole as the config log says so
@@ -74,7 +74,7 @@ type evsCacheDueDrop struct {
 	PushId  []byte `json:"push_id"`
 	// where its body was read and its window stands open: when it ends
 	NotBeforeMs int64 `json:"not_before_ms,omitempty"`
-	// its body was read, and it is a cancel
+	// its body was read, and it is a cancel, or a cancel whose body was read took it back
 	Cancel bool `json:"cancel,omitempty"`
 }
 
@@ -249,9 +249,11 @@ func (self *evsMirrorCache) maybeDroppedWithLock(repoId Id, cached *evsCachedVer
 	}), nil
 }
 
-// Notes that the statement walked is a cancel, whose body a mirror's sync read and held to the DROP it names: it stays due,
-// since that DROP is to be taken back, and holds no version back meanwhile.
-func (self *evsMirrorCache) noteCancel(repoId Id, refId Id, reseedId []byte, walked *EvsVerifiedStatement) error {
+// Notes that the statement walked is a cancel, whose body a mirror's sync read and held to target, the DROP it names at
+// version targetVersion: both stay due, since the DROP is to be taken back, and hold no version back meanwhile.
+func (self *evsMirrorCache) noteCancel(
+	repoId Id, refId Id, reseedId []byte, walked *EvsVerifiedStatement, targetVersion uint64, target *EvsStatement,
+) error {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if made, err := self.loadIfMadeWithLock(); err != nil || !made {
@@ -265,13 +267,19 @@ func (self *evsMirrorCache) noteCancel(repoId Id, refId Id, reseedId []byte, wal
 	if ref == nil || !bytes.Equal(ref.ReseedId, reseedId) {
 		return nil
 	}
+	noted := false
 	for _, due := range ref.Due {
-		if due.Version == walked.Version && bytes.Equal(due.PushId, walked.Statement.Push.GetPushId()) && !due.Cancel {
+		isCancel := due.Version == walked.Version && bytes.Equal(due.PushId, walked.Statement.Push.GetPushId())
+		isTarget := due.Version == targetVersion && bytes.Equal(due.PushId, target.Push.GetPushId())
+		if (isCancel || isTarget) && !due.Cancel {
 			due.Cancel = true
-			return self.writeDestroyedWithLock(repoId, record)
+			noted = true
 		}
 	}
-	return nil
+	if !noted {
+		return nil
+	}
+	return self.writeDestroyedWithLock(repoId, record)
 }
 
 // The erase row, once a read of the erasure ref verified every ERASE after afterVersion through head.

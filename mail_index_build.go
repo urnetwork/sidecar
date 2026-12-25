@@ -353,7 +353,7 @@ func (self *mailIndexContent) listMessages(ctx context.Context) (map[string]*mai
 		}
 		for _, n := range numbers {
 			segment, _, err := self.store.Read(ctx, MailIndexPath(month, n), mailIndexSegmentReadMaxByteCount)
-			if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+			if errors.Is(err, ErrEvsPathAbsent) || mailStoreUnopened(err) {
 				continue
 			}
 			if err != nil {
