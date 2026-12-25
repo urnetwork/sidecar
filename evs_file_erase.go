@@ -725,7 +725,7 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 // are named to evs again first, which finishes the slot or answers that nothing is left. Only then may the erasure be said
 // to be complete, so that ERASE says no more than the newest does, and what follows completes it.
 func (self *EvsRepo) fileEraseCarryOn(ctx context.Context, target *evsFileEraseTarget, erasureId Id, committed *evsFileEraseCommitted) (*EvsFileErased, error) {
-	note := committed.erase.Note
+	note := fileEraseNoteOf(target, committed)
 	named := map[EvsErasedKey]bool{}
 	for _, erase := range committed.erases {
 		keys := slices.DeleteFunc(slices.Clone(erase.Keys), func(key *EvsErasedKey) bool { return named[*key] })
@@ -750,6 +750,18 @@ func (self *EvsRepo) fileEraseCarryOn(ctx context.Context, target *evsFileEraseT
 		return nil, fmt.Errorf("%w: the search index it cut is not open to this device", ErrEvsFileEraseUnfinished)
 	}
 	return self.fileEraseRewrite(ctx, index, erasureId, note, false), nil
+}
+
+// The note what is left of target's erasure goes out with, by which every device lists the file: its file's ERASE's. Where
+// the content went before any, the erasure's first ERASE is an index file's, which names nothing: the note is made from
+// what this device kept, its removal's version, which nothing reads, left 0.
+func fileEraseNoteOf(target *evsFileEraseTarget, committed *evsFileEraseCommitted) []byte {
+	for _, erase := range committed.erases {
+		if _, ok := parseEvsFileEraseNote(erase.Note); ok {
+			return erase.Note
+		}
+	}
+	return (&evsFileEraseNote{refId: target.refId, version: target.version.Version, path: target.path}).bytes()
 }
 
 // Has evs finish the slots of a complete erasure whose first ERASE said so already, as a format-1 network's one ERASE
@@ -780,8 +792,7 @@ func (self *EvsRepo) fileEraseUnlist(ctx context.Context, target *evsFileEraseTa
 	if err != nil || index == nil {
 		return err
 	}
-	note := &evsFileEraseNote{refId: target.refId, version: target.version.Version, path: target.path}
-	unlisted, err := index.eraser.Unlist(ctx, erasureId, note.bytes())
+	unlisted, err := index.eraser.Unlist(ctx, erasureId, fileEraseNoteOf(target, &evsFileEraseCommitted{}))
 	if err == nil && !unlisted {
 		err = fmt.Errorf("%w: its search index waits", ErrEvsFileEraseUnfinished)
 	}

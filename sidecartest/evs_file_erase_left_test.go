@@ -349,6 +349,47 @@ func TestEvsFileEraseEndsThoughItsContentWasPurgedEndToEnd(t *testing.T) {
 	}
 }
 
+// As above, where index files held the file: the erasure's first ERASE is then an index file's, which says nothing of what
+// it erased. A device cut off after that one ends the erasure under the file's path, as every device lists it.
+func TestEvsFileEraseOfPurgedContentIsListedByItsPathEndToEnd(t *testing.T) {
+	path := "team/secret.bin"
+	world := newFileEraseWorld(t)
+	purger := world.startPurger()
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.writeSetting(path, versionlessContent("secret", 40*1024), sidecar.EvsVersioningOff); err != nil {
+		t.Fatal(err)
+	}
+	// stands for an index file's old version
+	if _, err := w.write("team/index.bin", []byte("postings")); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{"team/index.bin"})
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("%d keys: %v", len(keys), err)
+	}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if fileEraseIsErase(request) {
+			return errors.New("the ERASE was not sent")
+		}
+		return nil
+	})
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose ERASE fails: %v", err)
+	}
+	world.setIntercept(nil)
+	world.purgeDue(purger)
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: w.onlyErasure().ErasureId, Keys: keys}); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
+		t.Fatalf("the next try: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
+	}
+	if states := v.erasureStates(path); states != "[done]" {
+		t.Fatalf("the erasure is listed %s", states)
+	}
+}
+
 // The search index's erasure set has room for few erasures, and an erasure cut off between its CUT and its ERASE waits in
 // it. Where a later erasure of the path takes its versions, no ERASE of its own ever ends it: its device takes it off,
 // whether it held the erasure, since the file was written again, or ran the later one itself.
