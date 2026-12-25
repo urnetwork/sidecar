@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -92,6 +93,67 @@ func (self *testRecordWorld) dismiss(device *testRecordDevice) {
 		*ids = removeTestId(*ids, device.sidecarId)
 	}
 	self.publish()
+}
+
+// A device erases the old words, and goes away before the search index had room for its part, so before it wrote the
+// erasure's entry. Another of its person's devices ends that part 25 hours on. The redaction still waits for a phone
+// that slept through the erasure and holds the old words.
+func TestRedactionWaitsForAHolderThatSleptThroughAnErasure(t *testing.T) {
+	world, index, devices, taps := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone := world.shareDevice(7, nil)
+	if err := phone.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	laptop.write(testRecordNote(nil, "the violet key"))
+	taps[0].stop(true)
+	laptop.redact("violet key")
+	for range 4 {
+		// refused while the store takes no ERASE of it
+		laptop.share.Step(t.Context())
+		if err := laptop.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		phone.attempt(1)
+		desktop.attempt(1)
+	}
+	// the phone's list holds the value, as the others know, and it sleeps from here
+	asleep := func(waits sidecar.RedactionHolder) bool { return waits.SidecarId == phone.sidecarId }
+	if progress := desktop.progress(); progress.Done || slices.ContainsFunc(progress.WaitingFor, asleep) || len(taps[0].erases) != 0 {
+		t.Fatalf("before the erasure, with %d ERASEs made, the redaction reads %+v", len(taps[0].erases), progress)
+	}
+	taps[0].stop(false)
+	index.FailNext("cut", sidecar.ErrIndexErasureSetFull)
+	laptop.attempt(1)
+	if len(taps[0].erases) != 1 || !slices.Equal(index.Calls(), []string{"cut"}) {
+		t.Fatalf("the laptop made %d ERASEs and asked the index for %v", len(taps[0].erases), index.Calls())
+	}
+	desktop.attempt(2)
+	// the laptop stays away: a day on the desktop goes on in its place
+	for _, hours := range []int{0, 25} {
+		index.Advance(time.Duration(hours)*time.Hour + time.Minute)
+		taken, err := desktop.record.Eraser().ResumeOthers(t.Context(), world.vaultId)
+		if err != nil || len(taken) != 1 || taken[0].Index.Completed != (hours != 0) {
+			t.Fatalf("the desktop %d hours on: %+v, %v", hours, taken, err)
+		}
+	}
+	world.clock.Advance(sidecar.DefaultScrubSettings().RewriteTakeoverTimeout)
+	desktop.attempt(6)
+	// before the laptop is removed: its decision is written again then, which the phone has to confirm in any case
+	if progress := desktop.progress(); progress.Done || !slices.ContainsFunc(progress.WaitingFor, asleep) {
+		t.Fatalf("with the phone asleep since before the erasure, the redaction reads %+v", progress)
+	}
+	// the person takes the laptop off their devices, and the phone wakes
+	world.dismiss(laptop.testRecordDevice)
+	for range 6 {
+		phone.attempt(1)
+		desktop.attempt(1)
+	}
+	if !desktop.done() || !phone.done() {
+		t.Fatalf("the redaction ends as %+v", desktop.progress())
+	}
+	world.requireGone("violet key", laptop, desktop, phone)
+	testShareAlarms(t, desktop.testRecordDevice, phone.testRecordDevice)
 }
 
 // While the index's part of a redaction's erasure waits, the person erases the same entry. The redaction ends all the

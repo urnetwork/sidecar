@@ -723,7 +723,7 @@ func (self *scrubShare) read(vault Id) {
 		return ok && own == vault
 	})
 	confirms, _ := reader.EntriesOfKinds(vault, 0, RecordKindRedactionConfirm, RecordKindErasure)
-	self.confirms = scrubConfirmFold(confirms, func(entry *RecordReadEntry) bool {
+	self.confirms = scrubConfirmFold(confirms, reader.redactionsTaken(vault), func(entry *RecordReadEntry) bool {
 		return !scrubEnclave(auth, recordIdOf(entry.Header.Header.GetWriterSidecarId())) && recordPushedByAdmin(auth, vault, entry)
 	})
 	maps.DeleteFunc(self.pending, func(id string, version *scrubShareVersion) bool {

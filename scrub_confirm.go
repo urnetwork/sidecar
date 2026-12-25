@@ -9,9 +9,11 @@
 //	decisions  a device confirms one version that redacts a value once its own list has it and what it shows is
 //	           redrawn. All it sealed before that comes before the confirmation in its own chain, and what it seals
 //	           after is masked. An enclave confirms like any device: it holds the list, and decides nothing of it
-//	erasures   a holder confirms each erasure of a redaction once its reader dropped the bodies it names. One that a
-//	           sweep names and its reader took no word of, as a removed device's from before this one's log, it
-//	           confirms once it read the vault whole after that sweep: the keys were gone before it, so no body opened
+//	erasures   a holder confirms each erasure of a redaction once its reader dropped the bodies it names: at the
+//	           ERASE, whose note names them, since the erasure's entry comes last, and never from a device that went away
+//	           before it wrote it, whoever ended the erasure in its place. One that a sweep names and its reader took no
+//	           word of, as a removed device's from before this one's log, it confirms once it read the vault whole after
+//	           that sweep: the keys were gone before it, so no body opened
 //	sweeps     the device that rewrites history says, for each value, which confirmations it had read when a whole scan
 //	           found the value nowhere, which erasures were not yet confirmed by all, and how many entries it was in.
 //	           Only one that could rewrite the vault when it was pushed counts
@@ -58,7 +60,8 @@ type scrubConfirms struct {
 	full map[Id]map[Id]bool
 	// by decision version
 	sweeps map[Id][]*scrubSweep
-	// every erasure a redaction made that this device's reader applied, in read order
+	// every erasure a redaction made that this device's reader applied: those with an entry in read order, then those it
+	// read the ERASE of alone
 	redactions []Id
 	// the other erasures the sweeps name
 	unread []Id
@@ -74,9 +77,9 @@ type scrubConfirm struct {
 }
 
 // The confirmations and the redactions' erasures among entries, the vault's kinds 44 and 36 as its reader verified
-// them. rewrites says whether an entry's writer could rewrite the vault's history when it was pushed: any other one's
-// sweeps count for nothing.
-func scrubConfirmFold(entries []*RecordReadEntry, rewrites func(entry *RecordReadEntry) bool) *scrubConfirms {
+// them, and in taken, those it read an ERASE of. rewrites says whether an entry's writer could rewrite the vault's
+// history when it was pushed: any other one's sweeps count for nothing.
+func scrubConfirmFold(entries []*RecordReadEntry, taken []Id, rewrites func(entry *RecordReadEntry) bool) *scrubConfirms {
 	confirms := &scrubConfirms{decisions: map[Id]map[Id]scrubConfirm{}, erasures: map[Id]map[Id]bool{}, full: map[Id]map[Id]bool{},
 		sweeps: map[Id][]*scrubSweep{}}
 	for _, entry := range entries {
@@ -138,6 +141,11 @@ func scrubConfirmFold(entries []*RecordReadEntry, rewrites func(entry *RecordRea
 				decisionId := Id(row.GetDecisionId())
 				confirms.sweeps[decisionId] = append(confirms.sweeps[decisionId], sweep)
 			}
+		}
+	}
+	for _, id := range taken {
+		if !slices.Contains(confirms.redactions, id) {
+			confirms.redactions = append(confirms.redactions, id)
 		}
 	}
 	confirms.unread = slices.DeleteFunc(confirms.unread, func(id Id) bool { return slices.Contains(confirms.redactions, id) })

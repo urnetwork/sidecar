@@ -559,6 +559,17 @@ func (self *RecordReader) redactionsOpen(logId Id) map[Id]Id {
 	return open
 }
 
+// Every redaction's erasure this reader read an ERASE of in logId, by id: the bodies it names went as it was read.
+func (self *RecordReader) redactionsTaken(logId Id) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	return slices.SortedFunc(maps.Keys(log.redactionErasures), Id.Cmp)
+}
+
 // keys without those an ERASE of logId took already, as this reader read them.
 func (self *RecordReader) keysStanding(logId Id, keys []*RecordSlotKey) []*RecordSlotKey {
 	self.stateLock.Lock()
