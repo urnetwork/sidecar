@@ -53,7 +53,7 @@ const (
 // Whether label is one of MAIL-FORMAT.md's labels with a meaning of its own, never a person's own label.
 func mailLabelHasMeaning(label string) bool {
 	switch label {
-	case MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive:
+	case MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelRuleUnopened:
 		return true
 	}
 	return false

@@ -163,31 +163,34 @@ func TestTheFirstPlaceIsTheConsentRulesOwn(t *testing.T) {
 		{name: "a plain device", takes: true},
 		{name: "a revoked device", revoked: true, takes: true},
 	} {
-		world := newTestFirstDeviceWorld(t)
-		admission := world.admission
-		memberId := world.member("m")
-		before := admission.Device("before", memberId)
-		notAfter := int64(0)
-		if c.ephemeral {
-			notAfter = admission.State().TimeMs() + time.Hour.Milliseconds()
-		}
-		admission.MustLand(admission.Sign(world.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
-			admission.Admission(before, nil, c.ephemeral, notAfter, c.capabilities)))
-		if c.revoked {
-			admission.MustLand(admission.Sign(world.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
-				admission.Revocation(before, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)))
-		}
-		laptop := admission.Device("invited laptop", memberId)
-		release := world.hold(laptop)
-		err := world.signAdmission(laptop, testFirstInvited)
-		if c.takes && !errors.Is(err, sidecar.ErrSidecarInvitedLater) || !c.takes && err != nil {
-			t.Errorf("after %s: %v", c.name, err)
-		}
-		release()
-		admission.AdmitDevice(world.owner, laptop, testFirstInvited)
-		if consented := admission.Consented(laptop, memberId); consented == c.takes {
-			t.Errorf("after %s: consented %t", c.name, consented)
-		}
+		// a network of its own that ends with the case: each one's test hooks are the whole process's
+		t.Run(c.name, func(t *testing.T) {
+			world := newTestFirstDeviceWorld(t)
+			admission := world.admission
+			memberId := world.member("m")
+			before := admission.Device("before", memberId)
+			notAfter := int64(0)
+			if c.ephemeral {
+				notAfter = admission.State().TimeMs() + time.Hour.Milliseconds()
+			}
+			admission.MustLand(admission.Sign(world.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+				admission.Admission(before, nil, c.ephemeral, notAfter, c.capabilities)))
+			if c.revoked {
+				admission.MustLand(admission.Sign(world.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+					admission.Revocation(before, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)))
+			}
+			laptop := admission.Device("invited laptop", memberId)
+			release := world.hold(laptop)
+			err := world.signAdmission(laptop, testFirstInvited)
+			if c.takes && !errors.Is(err, sidecar.ErrSidecarInvitedLater) || !c.takes && err != nil {
+				t.Errorf("the invited laptop after it: %v", err)
+			}
+			release()
+			admission.AdmitDevice(world.owner, laptop, testFirstInvited)
+			if consented := admission.Consented(laptop, memberId); consented == c.takes {
+				t.Errorf("the invited laptop after it: consented %t", consented)
+			}
+		})
 	}
 }
 

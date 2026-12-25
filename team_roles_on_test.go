@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // Turning a Team's own roles on (team_roles_on.go): the plan names the devices that pause, nobody plans or turns it on who
 // may not turn a feature on or can't be told which devices pause, and in a browser the person's key confirms that plan.

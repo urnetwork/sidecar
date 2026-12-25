@@ -84,6 +84,9 @@ type InferEngineProcessArgs struct {
 
 // The desktop engine (§6.5): see the file comment.
 type InferEngineProcess struct {
+	// its ordinary calls, and the question that gives way to them (infer_question_line.go)
+	questions inferQuestionLine
+
 	helperPath      string
 	helperArgs      []string
 	helperEnv       []string
@@ -449,8 +452,9 @@ func inferEngineConversationKey(request *InferRequest) string {
 
 // The loaded model's helper for plan, started and loading where none runs; it counts the caller as a user until done
 // is called. Stops the least recently used idle helper past EngineProcessMaxCount, and refuses capacity where none is
-// idle. A model's helper is read only once its load has answered, which its loaded channel says.
-func (self *InferEngineProcess) modelProcess(plan *inferEnginePlan) (*inferEngineModelProcess, func(), error) {
+// idle. A model's helper is read only once its load has answered, which its loaded channel says. canceled where ctx ends
+// before the load does, which goes on. loading is told where the caller waits for a load, nil for nobody.
+func (self *InferEngineProcess) modelProcess(ctx context.Context, plan *inferEnginePlan, loading func()) (*inferEngineModelProcess, func(), error) {
 	key := plan.params.Model.Path
 	// a helper found ended is replaced once; one that ends again at once answers its error
 	for attempt := 0; ; attempt += 1 {
@@ -499,9 +503,7 @@ func (self *InferEngineProcess) modelProcess(plan *inferEnginePlan) (*inferEngin
 			stop.helper.stop(self.settings.EngineStopTimeout)
 		}
 		if start {
-			self.load(model, plan)
-		} else {
-			<-model.loaded
+			go self.load(model, plan)
 		}
 		done := func() {
 			self.stateLock.Lock()
@@ -510,6 +512,23 @@ func (self *InferEngineProcess) modelProcess(plan *inferEnginePlan) (*inferEngin
 			if model.users == 0 && 0 < self.settings.EngineIdleTimeout {
 				used := model.used
 				self.clock.AfterFunc(self.settings.EngineIdleTimeout, func() { self.endIdle(key, model, used) })
+			}
+		}
+		select {
+		case <-model.loaded:
+		default:
+			if loading != nil {
+				loading()
+			}
+			select {
+			case <-model.loaded:
+			case <-ctx.Done():
+				// it stays a user until the load has answered, so nothing reads the helper before
+				go func() {
+					<-model.loaded
+					done()
+				}()
+				return nil, nil, newInferError(InferErrorCanceled, "the call's context ended")
 			}
 		}
 		if model.loadErr == nil && !model.helper.ended() {
@@ -554,10 +573,23 @@ func (self *InferEngineProcess) load(model *inferEngineModelProcess, plan *infer
 	defer close(model.loaded)
 	helper, err := startInferEngineHelperProcess(self.childSpec(), self.settings, self.clock, self.log)
 	if err != nil {
-		model.helper, model.loadErr = startInferEngineEndedHelper(err), err
+		helper, model.loadErr = startInferEngineEndedHelper(err), err
+	}
+	// Close reads it before the load has answered
+	closed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		model.helper = helper
+		return self.closed
+	}()
+	if model.loadErr != nil {
 		return
 	}
-	model.helper = helper
+	if closed {
+		helper.stop(self.settings.EngineStopTimeout)
+		model.loadErr = newInferError(InferErrorEngineFailed, "the engine process is closed")
+		return
+	}
 	result := &inferEngineLoadResult{}
 	ctx, cancel := context.WithCancel(context.Background())
 	stopTimer := self.clock.AfterFunc(self.settings.EngineLoadTimeout, cancel)
@@ -582,7 +614,7 @@ func (self *InferEngineProcess) Generate(ctx context.Context, call *InferCall, e
 	if err != nil {
 		return err
 	}
-	model, done, err := self.modelProcess(plan)
+	model, done, err := self.modelProcess(ctx, plan, call.Request.loading)
 	if err != nil {
 		return err
 	}
@@ -662,8 +694,8 @@ func (self *InferEngineProcess) Call(ctx context.Context, method string, params 
 	return helper.call(ctx, method, params, nil, result)
 }
 
-// Ends every helper: each is asked to exit and ended past EngineStopTimeout, once its load has answered. Calls after
-// it refuse.
+// Ends every helper, one whose model still loads too: each is asked to exit and ended past EngineStopTimeout. Calls
+// after it refuse.
 func (self *InferEngineProcess) Close() {
 	models, helpers := func() ([]*inferEngineModelProcess, []*inferEngineHelperProcess) {
 		self.stateLock.Lock()
@@ -674,18 +706,21 @@ func (self *InferEngineProcess) Close() {
 			models = append(models, model)
 		}
 		helpers := []*inferEngineHelperProcess{self.methods, self.checking}
+		for _, model := range models {
+			// one that still loads is ended too, which its load then answers
+			helpers = append(helpers, model.helper)
+		}
 		self.models = map[string]*inferEngineModelProcess{}
 		self.methods = nil
 		return models, helpers
 	}()
-	for _, model := range models {
-		<-model.loaded
-		model.helper.stop(self.settings.EngineStopTimeout)
-	}
 	for _, helper := range helpers {
 		if helper != nil {
 			helper.stop(self.settings.EngineStopTimeout)
 		}
+	}
+	for _, model := range models {
+		<-model.loaded
 	}
 }
 

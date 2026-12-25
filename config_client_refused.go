@@ -68,8 +68,9 @@ func (self *ConfigClient) startsPastRefusal(started *ConfigLog) *ConfigForkError
 	return refused.fork()
 }
 
-// Whether a start of this client met a fork, or an earlier run refused a base that this one hasn't met again. For what
-// reads the log's own fork beside it under the log's lock, rather than Fork.
+// Whether a start of this client met a fork, or an earlier run refused a base, or held at one, that this one hasn't met
+// again. For what reads the log's own fork beside it under the log's lock, rather than Fork.
 func (self *ConfigClient) stoppedAtStart() bool {
-	return self.startFork.Load() != nil || self.refusedBase.Load() != nil
+	log := self.configLog.Load()
+	return self.startFork.Load() != nil || self.refusedBase.Load() != nil || log != nil && log.keptHold() != nil
 }

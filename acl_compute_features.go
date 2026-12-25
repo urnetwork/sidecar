@@ -26,12 +26,13 @@
 //	          from, applies nothing from there: its log stops there through the fork stop, a ConfigForkError whose
 //	          UpgradeRequired names the features it lacks, so every path the fork stop stops stops, but with no fork
 //	          alarm: the client raises upgrade_required instead (SidecarEventUpgradeRequired), and what it holds stays
-//	          readable
+//	          readable. A base whose policy holds a word its release does not know holds it the same way (owner decision
+//	          1247). Past the hold it reads on for the people and devices the network removed (config_held.go)
 //	older     a build from before the reservation compiles rows without field 3, so it fails the compile check of the
 //	          base that turns a feature on and goes no further, before any entry uses the feature
-//	update    the hold lives in memory alone, so an updated build resumes where its kept log stopped, below the base,
-//	          and applies that base as any reader does, its rows checked against its head's compile, before it judges
-//	          on; a build whose kept log holds a base it did not implement, a faulty one, re-derives from the newest
+//	update    the log is kept as it stood below the base, with the hold and what was removed since beside it, so an
+//	          updated build resumes there and applies that base as any reader does, its rows checked against its head's
+//	          compile, before it judges on; a build whose kept log holds a base it did not implement, a faulty one, re-derives from the newest
 //	          base it keeps and writes nothing until its next base's rows and tail verdicts agree (ConfigClient)
 //
 // AuthFeaturesImplemented is this build's identifier set, never a tunable: a feature's owner registers it from its own
@@ -119,9 +120,10 @@ var (
 	ErrAuthFeatureUnsupported = fmt.Errorf("%w: an authorization feature this release does not implement", ErrConfigRefused)
 	// A base whose rows clear a feature the base before set: every reader withholds it, the log staying where it is.
 	ErrAuthFeatureCleared = fmt.Errorf("%w: the base clears an authorization feature", ErrConfigHeadUnavailable)
-	// The log holds at a base turning on a feature this release does not implement (§16.6's hold): it applies
-	// nothing from there until an update. A held ConfigForkError unwraps to it, never to ErrConfigFork.
-	ErrConfigUpgradeRequired = errors.New("config log held: this release lacks an authorization feature the network turned on")
+	// The log holds at a base this release cannot read, one turning on a feature it does not implement or whose policy
+	// holds a word it does not know (§16.6's hold): it admits and grants nothing from there until an update. A held
+	// ConfigForkError unwraps to it, never to ErrConfigFork.
+	ErrConfigUpgradeRequired = errors.New("config log held: this release cannot read what the network turned on")
 	// A name that is no feature's.
 	ErrAuthFeatureUnknown = errors.New("not an authorization feature")
 	// The log re-derives its state after a faulty build applied a base turning on a feature it did not implement
@@ -131,8 +133,8 @@ var (
 )
 
 // A reader that lacks a feature the network turned on holds, applying nothing from that base until it is updated
-// (§16.6's hold): AuthFeatures names what it lacks. A kind beside head_alarm, which `ur status` and the apps show with
-// the update that ends it.
+// (§16.6's hold): AuthFeatures names what it lacks, and nothing where the policy holds a word it does not know. A kind
+// beside head_alarm, which `ur status` and the apps show with the update that ends it.
 const SidecarEventUpgradeRequired SidecarEventKind = "upgrade_required"
 
 // The feature's names, in bit order; a bit the format does not name reads as bit<n>.
@@ -403,19 +405,31 @@ func configCheckBaseAuthFeatures(state *ConfigState, header *bridge.ProjectionHe
 // the fork stop with UpgradeRequired set, so every later entry is refused as at a fork and every path the stop stops
 // stops, logged as a warning, never a fork's error, and alarmed by the client as upgrade_required, never head_alarm.
 func (self *ConfigLog) holdAtBase(kept *configKeptEntry, lacking AuthFeature) error {
-	hold := &ConfigForkError{
-		N:               kept.n,
-		RemoteChain:     kept.chain,
-		Entry:           append([]byte{}, kept.entryBytes...),
+	return self.hold(kept, &ConfigForkError{
 		Reason:          fmt.Sprintf("the base turns on %s, which this release does not implement", lacking),
 		UpgradeRequired: lacking,
-	}
+	})
+}
+
+// Holds the log at the base kept, whose policy holds a word this release does not know, as at a feature it lacks (owner
+// decision 1247). A writer saves only what its own release reads, so such a word is a newer release's and no fault of the
+// base. The reason names neither the word nor its place (I-13).
+func (self *ConfigLog) holdAtWord(kept *configKeptEntry) error {
+	return self.hold(kept, &ConfigForkError{
+		Reason:      "the base's policy holds a word this release does not know",
+		UnknownWord: true,
+	})
+}
+
+// Stops the log at the base kept with hold, which it completes.
+func (self *ConfigLog) hold(kept *configKeptEntry, hold *ConfigForkError) error {
+	hold.N, hold.RemoteChain, hold.Entry = kept.n, kept.chain, append([]byte{}, kept.entryBytes...)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.fork = hold
 	}()
-	self.log.Warningf("[config]%s held at base %d: this release lacks %s", self.networkId, kept.n, lacking)
+	self.log.Warningf("[config]%s held at base %d: %s", self.networkId, kept.n, hold.Reason)
 	return hold
 }
 

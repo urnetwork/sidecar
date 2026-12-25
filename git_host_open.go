@@ -13,7 +13,7 @@
 //	          allowed repository never leads to a second one unasked. A scheduled program's run asks for each one the
 //	          person didn't choose for it, whatever it has read
 //	push      git-receive-pack runs for a push the person approved, of this very repository, alone; what it may update
-//	          is held to the approval as it is sent (git_host_push.go)
+//	          is held to the approval as it is sent (approval_git_host_push.go)
 //	host      its key is pinned and checked before the person's key is opened (git_host_key.go)
 //	record    the repository is noted in the run's file and the run tainted, fsynced, before the program starts
 //	program   one session channel and one exec, git-upload-pack or git-receive-pack with the path as the list holds

@@ -20,21 +20,32 @@ const urAclNamesMaxCount = 6
 type urTeamNames struct {
 	emails  map[sidecar.Id]string
 	devices map[sidecar.Id]*sidecar.TeamAccessDevice
+	// the same devices, in team.access' order
+	deviceList []*sidecar.TeamAccessDevice
+	// each person's built-in role, by its name
+	builtIn map[sidecar.Id]string
 }
 
 // The names that team.access gives, and those of the people a plan names for the first time.
 func newUrTeamNames(access *sidecar.TeamAccess, people []*sidecar.AclPolicyEditPerson) *urTeamNames {
-	names := &urTeamNames{emails: map[sidecar.Id]string{}, devices: map[sidecar.Id]*sidecar.TeamAccessDevice{}}
+	names := &urTeamNames{emails: map[sidecar.Id]string{}, devices: map[sidecar.Id]*sidecar.TeamAccessDevice{}, builtIn: map[sidecar.Id]string{}}
 	if access != nil {
 		for _, role := range access.Roles {
 			for _, person := range role.People {
-				if person.MemberId != nil && person.Email != "" {
+				if person.MemberId == nil {
+					continue
+				}
+				if person.Email != "" {
 					names.emails[*person.MemberId] = person.Email
+				}
+				if role.Kind == sidecar.TeamAccessRoleBuiltIn {
+					names.builtIn[*person.MemberId] = role.Name
 				}
 			}
 		}
 		for _, device := range access.Devices {
 			names.devices[device.SidecarId] = device
+			names.deviceList = append(names.deviceList, device)
 		}
 	}
 	for _, person := range people {

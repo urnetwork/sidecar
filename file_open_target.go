@@ -158,7 +158,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 			return nil, err
 		}
 		link := &protocol.FileLink{Kind: 7, Who: 1, Where: 1, Path: relative, Written: relative, FileId: file.FileId.Bytes(), RepoId: self.repoId.Bytes(), RefId: names.RefId.Bytes(), Version: file.Version}
-		held := &fileEditorVersion{path: name, link: link, location: self.remote, size: file.Size, changedSeconds: file.ChangedSeconds, writer: file.WriterId.String()}
+		held := &fileEditorVersion{path: name, link: link, location: self.remote, size: file.Size, changedSeconds: file.ChangedSeconds, signerId: file.WriterId}
 		if file.Size > uint64(self.settings.ReadByteCount) {
 			held.viewOnly = "Can't be edited here yet"
 			return held, nil
@@ -177,7 +177,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 		sum := sha256.Sum256(out.buffer.Bytes())
 		link.Sha256 = sum[:]
 		held.token, held.data, held.size = fileVersionToken(link), out.buffer.Bytes(), info.Size
-		held.changedSeconds, held.writer = info.Time.Unix(), info.SignerSidecarId.String()
+		held.changedSeconds, held.signerId = info.Time.Unix(), info.SignerSidecarId
 		if self.git {
 			held.viewOnly = "Read only"
 		}

@@ -8076,7 +8076,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: It asks for an update, keeps the last policy that it could read, and still applies removals.
     - So the Team’s switch for approvals by a computer’s unlock (1209) needs no authorization feature: no released version reads the policy.
-    - Not joined yet (2026-12-24).
+    - The app says that it needs an update, as for a feature it lacks (1264).
+    - Only the removal of devices and people is applied. A revoked grant, a suspension or a lowered role waits for the update (DESIGN-COMPUTE.md §16.6).
+    - Written, not joined yet, and its tests not run (2026-12-25).
 
 1248. **Does a repair to the core need a push of its own before the release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -8131,7 +8133,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1257. **Who turns mail on again after it was turned off for the whole network?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Only an Owner or an Admin, by the same act that turned it off (1166). The first time stays as it is.
-    - Written, not joined yet, its tests not run (2026-12-25).
+    - In the core and the server, their tests not run yet (2026-12-25).
 
 1258. **How do the Windows and Linux apps run the Go compiler?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
@@ -8208,7 +8210,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1271. **Where can a person bring an export back with the 12 words?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: In every app and with `ur`, not on ur.io alone. It extends 1158.
-    - It is a condition of the first release. The page for every app is written and not joined yet, and none of its tests has run (2026-12-25). §11.13 has how it goes.
+    - It is a condition of the first release. The core and the sdk have it, the pages are written, and none of its tests has run (2026-12-25). §11.13 has how it goes.
 
 1272. **May a desktop app approve this computer’s own lasting requests?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
@@ -8246,7 +8248,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: In one list, in every app under Settings, Approvals, and in `ur`. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. No app has such a list today.
     - “Always finish work in this repository” ends by itself, as its text promises. The core has to hold it to that.
     - Until the list is there, a key held on this computer (1272) approves only what already has a place to take it back: shared links, schedules and repositories.
-    - It is a condition of the first release. Not built yet (2026-12-24).
+    - It is a condition of the first release. The core and `ur` have it, and their tests haven’t run yet (2026-12-25).
 
 1278. **Where do the models that run on a device come from?**
     - Statement: the owner’s own, 2026-12-24. Asked whether an app may take a model’s file from Hugging Face while our storage lacks it: “the models will be served from our api, and will be versioned in config/all”. Then: “Go ahead and download the models into config now”.
@@ -8323,7 +8325,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes. An admin can give such a role chosen management rights. Nobody may use them to get more rights than they have.
     - The release waits for it, and for a separate reading of every place where a right is checked.
     - It carries out 909 and 911, and changes DESIGN-UI.md’s D-UI-66.
-    - Not built yet, and its form in the signed records isn’t settled (2026-12-24).
+    - Its form in the signed records is settled: a statement of its own in the log, behind the feature `team_roles` (§7.5, §7.9). Its code is being built (2026-12-25).
 
 1291. **May a person tune a model on another computer of theirs?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.

@@ -315,6 +315,7 @@ func TestPageRemoteClosedOperations(t *testing.T) {
 		`{"operation":"tune","body":{"method":"tune.use","params":{"id":"a","row":{}}}}`,
 		`{"operation":"tune","body":{"method":"tune.start","params":{"limit":{"usd":1}}}}`,
 		`{"operation":"tune","body":{"method":"tune.start","params":{"model":"a","model":"b"}}}`,
+		`{"operation":"stop_asking","body":{"approval":"a","device":"b"}}`,
 	} {
 		if _, err := remote.Call(t.Context(), json.RawMessage(raw)); !errors.Is(err, ErrHarnessSpecInvalid) {
 			t.Fatalf("%s: %v", raw, err)

@@ -88,15 +88,20 @@ const agentNodeMainThread = "mainthread"
 // one followed by "-", as Codex's binary is named for its target. A node or a ur that carries a mark itself is an
 // agent's own.
 func agentProgramNamed(name string, marked bool) bool {
+	if marked && agentProgramAsMarked(name) {
+		return false
+	}
 	if name == agentNodeMainThread {
 		name = "node"
-	}
-	if marked && (name == "node" || name == "ur") {
-		return false
 	}
 	return slices.ContainsFunc(agentMarks, func(mark *agentMark) bool {
 		return slices.ContainsFunc(mark.programs, func(program string) bool { return name == program || strings.HasPrefix(name, program+"-") })
 	})
+}
+
+// Whether a program of name, as processBaseName gives it, is a harness's own only while it carries no mark itself.
+func agentProgramAsMarked(name string) bool {
+	return name == "node" || name == agentNodeMainThread || name == "ur"
 }
 
 // The variable of the first mark in an environment, entries of name=value each ended by a NUL; empty for none. A variable

@@ -159,7 +159,7 @@ func TestDaemonMailCheckSendAnswersADraftsDomains(t *testing.T) {
 				return nil, nil
 			}
 			return &SmtpSendCheck{Domains: []*SmtpDomainCheck{
-				{Domain: "chunking.example", Mode: SmtpModeBdat, ByteCount: 2048, CapByteCount: 1024, ExpectedDelay: 30 * time.Second, Prediction: SmtpCheckOk},
+				{Domain: "chunking.example", Mode: SmtpModeBdat, ByteCount: 2048, CapByteCount: 1024, ExpectedDelay: 30 * time.Second, Prediction: SmtpCheckOk, UploadByteCount: 3_000_000},
 				nil,
 				{Domain: "plain.example", Mode: SmtpModeData, ByteCount: 2048, CapByteCount: 1024, ExpectedDelay: 40 * time.Minute, Prediction: SmtpCheckTooLarge},
 				{Domain: "new.example", ByteCount: 2048, Prediction: SmtpCheckUnknown},
@@ -181,7 +181,7 @@ func TestDaemonMailCheckSendAnswersADraftsDomains(t *testing.T) {
 		t.Fatal(response.Error.Message)
 	}
 	want := `{"domains":[` +
-		`{"domain":"chunking.example","mode":1,"byte_count":2048,"cap_byte_count":1024,"expected_delay_ms":30000,"prediction":1},` +
+		`{"domain":"chunking.example","mode":1,"byte_count":2048,"cap_byte_count":1024,"expected_delay_ms":30000,"prediction":1,"upload_byte_count":3000000},` +
 		`{"domain":"plain.example","mode":2,"byte_count":2048,"cap_byte_count":1024,"expected_delay_ms":2400000,"prediction":2},` +
 		`{"domain":"new.example","mode":0,"byte_count":2048,"cap_byte_count":0,"expected_delay_ms":0,"prediction":3}]}`
 	if string(response.Result) != want {
