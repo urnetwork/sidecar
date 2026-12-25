@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 )
 
 // An outstanding operation owns its client until replay determines the outcome.
@@ -49,26 +50,59 @@ type sidecarPendingBinding struct {
 	Replace        bool
 	MachineIdHash  string
 	Anchor         []byte
+	// api refused ByJwt itself: the client was removed, or its token expired while the candidate waited. Only a
+	// bearer that api takes again binds it, so the next enrollment may go past it, whichever action that is.
+	ClientRefused bool `json:",omitempty"`
 }
 
-// Journals a re-enrollment or re-pair after the mint's marks have been checked and before the first POST.
+// The candidate secrets holds, nil for none. The caller clears its seed.
+func loadSidecarPendingBinding(secrets SidecarSecrets) (*sidecarPendingBinding, error) {
+	encoded, err := secrets.Get(sidecarPendingBindingName)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer clear(encoded)
+	pending := &sidecarPendingBinding{}
+	if err := json.Unmarshal(encoded, pending); err != nil {
+		return nil, ErrSidecarStoreFailed
+	}
+	return pending, nil
+}
+
+// Journals a re-enrollment or re-pair after the mint's marks have been checked and before the first POST, and answers the
+// generation it bound: the one signed names, or the one after a candidate that this one takes the place of.
 func (self *Sidecar) changeBinding(ctx context.Context, previous *sidecarIdentityRecord, keys *sidecarIdentityKeys, signed []byte,
-	byJwt string, previousByJwt string, source sidecarBindingSource, replace bool, anchor *SidecarAnchor) error {
+	byJwt string, previousByJwt string, source sidecarBindingSource, replace bool, anchor *SidecarAnchor) (int64, error) {
 	networkId := previous.identity.NetworkId
 	secrets := self.instance.secrets(networkId, sidecarCoreSecretsNamespace)
-	pending := &sidecarPendingBinding{
-		Signed: signed, ClientKeySeed: keys.clientKeySeed, ByJwt: byJwt, PreviousByJwt: previousByJwt,
-		Operation: source.operation, Child: source.operation == bindingChild || source.operation == bindingPair,
-		ParentClientId: source.parentClientId,
-		Replace:        replace, MachineIdHash: stateMachineIdHash(self.instance.currentDocument().InstanceId, self.instance.machineId),
-	}
-	abandonBeforeWrite := func(cause error) error {
+	abandonBeforeWrite := func(cause error) (int64, error) {
 		if _, clientId, ok := sidecarJwtClient(byJwt); ok {
 			if err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, clientId); err != nil {
 				self.log.Infof("[identity]the unused client was not removed: %s", err)
 			}
 		}
-		return cause
+		return 0, cause
+	}
+	// resumeBinding left one here only where api refuses its client's token
+	refused, err := loadSidecarPendingBinding(secrets)
+	if err != nil {
+		return abandonBeforeWrite(err)
+	}
+	if refused != nil {
+		defer clear(refused.ClientKeySeed)
+	}
+	signed, generation, err := self.bindingAfterRefused(ctx, refused, keys, signed, byJwt)
+	if err != nil {
+		return abandonBeforeWrite(err)
+	}
+	pending := &sidecarPendingBinding{
+		Signed: signed, ClientKeySeed: keys.clientKeySeed, ByJwt: byJwt, PreviousByJwt: previousByJwt,
+		Operation: source.operation, Child: source.operation == bindingChild || source.operation == bindingPair,
+		ParentClientId: source.parentClientId,
+		Replace:        replace, MachineIdHash: stateMachineIdHash(self.instance.currentDocument().InstanceId, self.instance.machineId),
 	}
 	if anchor != nil {
 		var err error
@@ -89,28 +123,78 @@ func (self *Sidecar) changeBinding(ctx context.Context, previous *sidecarIdentit
 	}
 	defer clear(encoded)
 	if err := secrets.Put(sidecarPendingBindingName, encoded); err != nil {
-		return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
+		return 0, fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
 	}
-	return self.finishBinding(ctx, networkId, secrets, pending, previous, false)
+	if refused != nil {
+		// its client may live yet, where one host of api's refused the token alone, so the next generation's start asks
+		// for its removal as for a replaced client's; kept only now, as before this the candidate could still be bound
+		if _, clientId, ok := sidecarJwtClient(refused.ByJwt); ok {
+			remove := &sidecarPendingRemove{id: clientId.String(), replacedByJwt: refused.ByJwt}
+			if err := secrets.Put(remove.recordName(), remove.encode()); err != nil {
+				self.log.Infof("[identity]the removal of a refused candidate's client was not kept: %s", err)
+			}
+		}
+	}
+	if err := self.finishBinding(ctx, networkId, secrets, pending, previous, false); err != nil {
+		return 0, err
+	}
+	return generation, nil
 }
 
-// Continues the exact candidate a previous process may have posted. Called with enrollLock held.
+// signed and its generation, for a candidate that takes the place of refused, nil for none. api takes only its newest
+// generation plus one, and it may have bound refused, or one that refused took the place of, before that answer was
+// lost. So the newest it holds is asked with the new client's token, and the binding is signed again as the generation
+// after it. One that is neither came from elsewhere, as a copy of this device: api refuses the binding then, as ever.
+func (self *Sidecar) bindingAfterRefused(ctx context.Context, refused *sidecarPendingBinding, keys *sidecarIdentityKeys, signed []byte,
+	byJwt string) ([]byte, int64, error) {
+	binding, err := VerifySidecarIdentityBinding(signed)
+	if err != nil {
+		return nil, 0, err
+	}
+	if refused == nil {
+		return signed, binding.Generation, nil
+	}
+	record, err := self.sidecarApi.withByJwt(byJwt).GetIdentity(ctx, binding.SidecarId, 0)
+	var refusal *SidecarApiError
+	if errors.As(err, &refusal) && refusal.Status == http.StatusNotFound {
+		// an api that holds no identity holds no generation of it
+		return signed, binding.Generation, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	newest, err := VerifySidecarIdentityBinding(record.Binding)
+	if err != nil {
+		return nil, 0, err
+	}
+	passed, err := VerifySidecarIdentityBinding(refused.Signed)
+	if err != nil {
+		return nil, 0, err
+	}
+	if newest.SidecarId != binding.SidecarId || !bytes.Equal(newest.IdentityPublicKey, binding.IdentityPublicKey) ||
+		newest.Generation < binding.Generation || passed.Generation < newest.Generation ||
+		(newest.Generation == passed.Generation && !bytes.Equal(record.Binding, refused.Signed)) {
+		return signed, binding.Generation, nil
+	}
+	binding.Generation = newest.Generation + 1
+	signed, err = NewSidecarIdentityBinding(binding, keys.identitySeed, keys.clientKeySeed)
+	if err != nil {
+		return nil, 0, err
+	}
+	return signed, binding.Generation, nil
+}
+
+// Continues the exact candidate a previous process may have posted. An enrollment, unlike the lifecycle's recovery, goes
+// past one whose client's token api refuses, with nothing bound and no error: no bind of it can land, so waiting for it
+// would keep the person from ever enrolling again. Called with enrollLock held.
 func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace bool, source sidecarBindingSource, clientId *Id) (*SidecarIdentityBinding, error) {
 	if networkId == nil {
 		return nil, nil
 	}
 	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
-	encoded, err := secrets.Get(sidecarPendingBindingName)
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return nil, nil
-	}
-	if err != nil {
+	pending, err := loadSidecarPendingBinding(secrets)
+	if pending == nil || err != nil {
 		return nil, err
-	}
-	defer clear(encoded)
-	pending := &sidecarPendingBinding{}
-	if err := json.Unmarshal(encoded, pending); err != nil {
-		return nil, ErrSidecarStoreFailed
 	}
 	defer clear(pending.ClientKeySeed)
 	testHookSecret("ClientKey", pending.ClientKeySeed)
@@ -126,6 +210,9 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 		previousChild = source.operation == bindingChild && pending.Child &&
 			(pending.Operation == bindingChild || pending.Operation == bindingRecovery)
 		if !previousChild {
+			if pending.ClientRefused {
+				return nil, nil
+			}
 			// The lifecycle owns candidates from other actions.
 			self.wake()
 			return nil, ErrSidecarBindingPending
@@ -137,6 +224,10 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 	}
 	defer previous.keys.erase()
 	if err := self.finishBinding(ctx, *networkId, secrets, pending, previous, hold); err != nil {
+		if source.operation != bindingRecovery && sidecarBearerRefused(err) {
+			self.log.Infof("[identity]api refuses the pending binding's client, so this enrollment goes past it: %s", err)
+			return nil, nil
+		}
 		return nil, err
 	}
 	if previousChild {
@@ -176,8 +267,8 @@ func (self *sidecarPendingBinding) matches(operation sidecarBindingOperation, ex
 func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets SidecarSecrets, pending *sidecarPendingBinding, previous *sidecarIdentityRecord, hold bool) error {
 	binding, err := VerifySidecarIdentityBinding(pending.Signed)
 	if err != nil || binding.NetworkId != networkId || binding.SidecarId != previous.identity.SidecarId ||
-		len(pending.ClientKeySeed) != ed25519.SeedSize || (binding.Generation != previous.identity.Generation+1 &&
-		(binding.Generation != previous.identity.Generation || binding.ClientId != previous.identity.ClientId)) {
+		len(pending.ClientKeySeed) != ed25519.SeedSize || binding.Generation < previous.identity.Generation ||
+		(binding.Generation == previous.identity.Generation && binding.ClientId != previous.identity.ClientId) {
 		return ErrSidecarStoreFailed
 	}
 	childNetworkId, childClientId, ok := sidecarJwtClient(pending.ByJwt)
@@ -209,6 +300,18 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 			}
 			api.RemoveClient(ctx, binding.ClientId)
 			return err
+		}
+		if sidecarBearerRefused(err) && !pending.ClientRefused {
+			// marked and kept: one host of api's may refuse the token of a client that lives, and then a retry binds it
+			pending.ClientRefused = true
+			encoded, markErr := json.Marshal(pending)
+			if markErr == nil {
+				markErr = secrets.Put(sidecarPendingBindingName, encoded)
+				clear(encoded)
+			}
+			if markErr != nil {
+				self.log.Infof("[identity]the pending binding's refusal was not kept: %s", markErr)
+			}
 		}
 		return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
 	}

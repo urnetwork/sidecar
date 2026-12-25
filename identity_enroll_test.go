@@ -105,6 +105,8 @@ type testEnrollApi struct {
 	generationsBy map[Id]int64
 	bindingsBy    map[Id][]byte
 	loseBindReply bool
+	// GET /sidecar/identity/<sidecar_id> answers with the newest binding instead of a 404
+	identities bool
 	// POST /network/config/delta's next answers, "ok", "lost", "refused" or "restoring", the 409 of a log being restored,
 	// ok when they run out; and its posts
 	deltaAnswers []string
@@ -299,6 +301,21 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		self.removed = append(self.removed, wire.ClientId)
 		self.removers = append(self.removers, bearer)
 		return testApiAnswer(http.StatusOK, map[string]any{})
+	}
+	if name, ok := strings.CutPrefix(request.URL.Path, "/sidecar/identity/"); ok && self.identities {
+		sidecarId, err := ParseId(name)
+		if err != nil {
+			return testApiAnswer(http.StatusBadRequest, map[string]string{"error": "bad", "code": "bad_request"})
+		}
+		if binding, err := VerifySidecarIdentityBinding(self.bindingsBy[sidecarId]); err == nil {
+			return testApiAnswer(http.StatusOK, map[string]any{
+				"sidecar_id":          sidecarId,
+				"identity_public_key": binding.IdentityPublicKey,
+				"identity_alg":        "mldsa65-ed25519",
+				"status":              "active",
+				"binding":             self.bindingsBy[sidecarId],
+			})
+		}
 	}
 	return testApiAnswer(http.StatusNotFound, map[string]string{"error": "not found"})
 }
