@@ -520,6 +520,30 @@ func TestAChangeOfRolesPlanNamesWhatWasMovedIn(t *testing.T) {
 	}
 }
 
+// Another admin who is asked to sign a member's removal reads which repos may lose what that member's devices moved into
+// them, as their own device sees it.
+func TestAProposalNamesWhatWasMovedIn(t *testing.T) {
+	team := newTestConfigTeam(t)
+	staying, _ := team.consentedMember("staying member")
+	repoId := team.movedRepo(team.adminC, "a repo moved in")
+	team.mustPost(team.adminC, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+		Header: team.header(), RepoId: repoId.Bytes(), Subject: staying.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+	})
+	verdict, _ := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE,
+		&bridge.MemberRevoke{Header: team.header(), MemberId: team.adminC.memberId.Bytes()})
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	cosigner, _, _ := newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
+	proposals, err := cosigner.ReadMemberProposals(t.Context())
+	if err != nil || len(proposals) != 1 || !proposals[0].MaySign {
+		t.Fatalf("the open changes: %d, %v", len(proposals), err)
+	}
+	if rows := proposals[0].Inboxes; len(rows) != 1 || !rows[0].Moved || rows[0].RepoId != repoId || rows[0].Keys != InboxKeysUnread {
+		t.Errorf("the removal another admin is asked to sign names %d repos", len(rows))
+	}
+}
+
 // Every notice says what is lost, and a name reaches the person alone, never an error.
 func TestMovedRepoNoticesNameTheRepoToThePersonAlone(t *testing.T) {
 	rows := []*InboxKeys{}

@@ -61,8 +61,9 @@ type MemberProposal struct {
 	// This device may sign it, and does so under its presence check.
 	MaySign  bool
 	Presence bool
-	// The shared inboxes that may lose their keys once it lands, as this device sees them; ReadMemberProposals' alone.
-	// Shown and never held: whoever proposed it was, and went on all the same.
+	// The shared inboxes that may lose their keys once it lands, and the repos that may lose what was moved into them, as
+	// this device sees them; ReadMemberProposals' alone. Shown and never held: whoever proposed it was, and went on all
+	// the same.
 	Inboxes []*InboxKeys
 	// Lowercase hex of what it does at this state, which CosignMemberProposal takes back.
 	Effect string
@@ -181,7 +182,8 @@ func (self *Sidecar) MemberProposals() ([]*MemberProposal, error) {
 
 // MemberProposals with each one's Inboxes, for the person who decides whether to sign it: this device looks once for
 // the key of each inbox it goes on reading, for inboxKeyLook in all. One whose key it could not find by then reads as
-// waiting, so that a key server out of reach never keeps a change from the admin who is asked to sign it.
+// waiting, so that a key server out of reach never keeps a change from the admin who is asked to sign it. The merged repos
+// are looked at within the same time.
 func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal, error) {
 	proposals, err := self.MemberProposals()
 	if err != nil {
@@ -203,7 +205,12 @@ func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		proposal.Inboxes = inboxesNotHere(inboxes)
+		// those not looked at within the time are among them, as the log alone tells them
+		moved, _ := self.movedReposAfter(lookCtx, state, state.movedEndOf(proposal))
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		proposal.Inboxes = append(inboxesNotHere(inboxes), moved...)
 	}
 	return proposals, nil
 }

@@ -49,6 +49,14 @@ func (self *ConfigState) movedRoleChange(moves ...MemberRoleMove) *configMovedEn
 	return end
 }
 
+// What an open proposal's removal, or its role changes together, end.
+func (self *ConfigState) movedEndOf(proposal *MemberProposal) *configMovedEnd {
+	if proposal.removes != nil {
+		return self.movedRemoval(self.standingDeviceIds(*proposal.removes), proposal.removes)
+	}
+	return self.movedRoleChange(proposal.Moves...)
+}
+
 // The devices whose word for what was moved into the repo ends with the act, none where no admin of it does: all of
 // the devices it removes, and those that a change of roles leaves no admin.
 func (self *configMovedEnd) leavingIds(state *ConfigState, repoId Id) []Id {
