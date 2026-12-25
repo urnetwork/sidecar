@@ -207,6 +207,9 @@ func TestEvsQueueOnAnotherNetworksStoreCountsWhatWaitsForTheOneLeft(t *testing.T
 		if client.fillQueueStatus(state); state.Queued != queued || state.Left != stays {
 			t.Errorf("%s the status counts %d queued and %d left, not %d and %d", when, state.Queued, state.Left, queued, stays)
 		}
+		if status, err := client.QueueStatus(); err != nil || status.Count != queued || (status.Text == "") != (queued == 0) {
+			t.Errorf("%s the sync status says %+v, not %d waiting: %v", when, status, queued, err)
+		}
 		if records, names, err := queue().leftBehind(joined, false); err != nil || len(records) != stays || names[writer.world.repoId.String()] != "notes" {
 			t.Errorf("%s %d changes are listed, not %d, of the repos %v, %v", when, len(records), stays, names, err)
 		}
