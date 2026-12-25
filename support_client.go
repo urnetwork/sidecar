@@ -1414,7 +1414,9 @@ func (self *SupportClient) pass() error {
 				continue
 			}
 		case supportOutboxPending:
-			if now.UnixMilli() < item.NextMillis {
+			// no backoff is longer than RetryMaxInterval: a time past that was set while the clock ran ahead, and holds
+			// nothing back
+			if wait := item.NextMillis - now.UnixMilli(); 0 < wait && wait <= self.settings.RetryMaxInterval.Milliseconds() {
 				continue
 			}
 			if item.Auto != nil {
