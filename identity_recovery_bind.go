@@ -77,7 +77,9 @@ type RecoveryRotation struct {
 	Compromise bool
 	// The entry the statement landed at. Nil while its post is pending (Pending) or it went as a proposal.
 	Entry *bridge.AuthPin
-	// §7.9's 32-byte proposal_id where the statement went as an AuthorityProposal, awaiting cosigns.
+	// §7.9's 32-byte proposal_id where the statement went as an AuthorityProposal, awaiting cosigns: an Owner's or Admin's
+	// where more than one has to sign, and that of anybody else who holds rights (config_recovery_ask.go). Until it has them
+	// the code counts for nothing, and the one of PreviousKeySha256 stays.
 	ProposalId []byte
 	// The statement is signed and kept, and its post goes again with the same bytes: the code is the member's new
 	// code once it lands.
@@ -115,6 +117,21 @@ func (self *Sidecar) CurrentRecoveryKey() ([]byte, bool) {
 		return nil, false
 	}
 	return bytes.Clone(authority.CurrentBinding(own.MemberId).GetKeySha256()), true
+}
+
+// The hash of the signing key of the newest recovery code of this device's member that others still have to sign, nil for
+// none and where that isn't known. It counts for nothing yet: CurrentRecoveryKey's does until it takes its place.
+func (self *Sidecar) WaitingRecoveryKey() []byte {
+	authority, identity := self.authority(), self.currentIdentity()
+	codes, ok := authority.(SidecarAuthorityCodes)
+	if !ok || identity == nil {
+		return nil
+	}
+	own, ok := self.approvalCapableAdmission(authority)
+	if !ok {
+		return nil
+	}
+	return codes.WaitingRecoveryKey(own.MemberId)
 }
 
 // Draws a fresh code, signs its binding for this device's member (BindRecovery) and answers the code, shown once. On

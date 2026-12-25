@@ -54,6 +54,7 @@ func (self *urNetworkStatus) setNetworkStart(running *sidecar.Sidecar) {
 		if len(keySha256) != 0 {
 			self.RecoveryKeyHash = hex.EncodeToString(keySha256)
 		}
+		self.RecoveryKeyWaiting = hex.EncodeToString(running.WaitingRecoveryKey())
 	}
 	switch mode, open := running.NetworkStartStore(); {
 	case open && mode == sidecar.StorageModeHosted:

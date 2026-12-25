@@ -350,9 +350,11 @@ func (self *configRecordsReplay) applyStatement(next *configStateBuilder, entry 
 	if err != nil {
 		return refused(err, false)
 	}
+	waiting := self.state.waitingCodes()
 	if err := configApplyStatement(next, statement, false); err != nil {
 		return refused(err, true)
 	}
+	configCloseWaitingCodes(next, waiting)
 	next.addRing(kept.n, statement.id)
 	outcome.bits = configTailEffect
 	effective := statement
@@ -476,9 +478,11 @@ func (self *configRecordsReplay) applyTick(next *configStateBuilder, entry *brid
 	if err != nil {
 		return refused(err, false)
 	}
+	waiting := self.state.waitingCodes()
 	if err := configApplyTick(next, tick, activations); err != nil {
 		return refused(err, true)
 	}
+	configCloseWaitingCodes(next, waiting)
 	for _, activation := range activations {
 		if activation.statement.signedType == bridge.SignedType_SIGNED_ADMIN_SET {
 			self.adminSetAt = kept.n

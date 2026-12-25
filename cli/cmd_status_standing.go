@@ -30,6 +30,8 @@ type urNetworkStanding struct {
 	AwaitsExport bool `json:"awaits_export,omitempty"`
 	// it is in, and its person has no recovery code that counts
 	NoCode bool `json:"no_code,omitempty"`
+	// it is in, and its person made a code that an Owner or Admin still has to sign: it doesn't count yet
+	CodeWaits bool `json:"code_waits,omitempty"`
 	// with NoCode: this computer keeps the network's storage, so the code brings nothing back without an export
 	OwnStore bool `json:"own_store,omitempty"`
 }
@@ -46,6 +48,7 @@ func newUrNetworkStanding(device *sidecar.Sidecar) *urNetworkStanding {
 		if waiting.State == sidecar.SidecarWaitAdmitted {
 			key, known := device.CurrentRecoveryKey()
 			standing.NoCode = known && len(key) == 0
+			standing.CodeWaits = known && len(device.WaitingRecoveryKey()) != 0
 			standing.OwnStore = standing.NoCode && device.StorageMode() == sidecar.StorageModeIsland
 		}
 		return standing
@@ -104,15 +107,32 @@ func printUrNetworkStanding(out io.Writer, network *urNetworkStatus) {
 	}
 }
 
-// ur status's lines for a person without a recovery code, nothing for any other.
+// ur status's lines for a person without a recovery code, or with one that doesn't count yet, nothing for any other.
 func printUrNoRecoveryCode(out io.Writer, network *urNetworkStatus) {
-	if network.Standing == nil || !network.Standing.NoCode {
+	switch standing := network.Standing; {
+	case standing == nil:
 		return
+	case standing.CodeWaits:
+		fmt.Fprintf(out, "  words:    %s\n", urWaitingRecoveryCodeWords(!standing.NoCode))
+		if !standing.NoCode {
+			return
+		}
+	case !standing.NoCode:
+		return
+	default:
+		fmt.Fprintf(out, "  words:    %s: ur keychain recovery-rotate\n", urNoRecoveryCodeWords)
 	}
-	fmt.Fprintf(out, "  words:    %s: ur keychain recovery-rotate\n", urNoRecoveryCodeWords)
 	if network.Standing.OwnStore {
 		fmt.Fprintf(out, "            %s\n", urOwnStoreCodeWords)
 	}
+}
+
+// What a person reads whose new code others still have to sign, with whether an older one counts until then.
+func urWaitingRecoveryCodeWords(replaces bool) string {
+	if replaces {
+		return "your new 12 words don't count yet: an Owner or another admin has to approve them. Your old ones work until then, so keep them"
+	}
+	return "your 12 words don't count yet: an Owner or another admin has to approve them. Until then you have none that work"
 }
 
 const (

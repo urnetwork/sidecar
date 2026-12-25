@@ -353,8 +353,8 @@ func (self *Sidecar) confirmTeamAct(ctx context.Context, countersigned []byte) e
 	return gate.confirm(ctx, Id{})
 }
 
-// The changes of people that wait for signatures, as TeamAccess lists them: roles, admissions, removals and the rights
-// of the network's own roles.
+// The changes of people that wait for signatures, as TeamAccess lists them: roles, admissions, removals, the rights of
+// the network's own roles, and a person's recovery code.
 func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error) {
 	access, err := self.TeamAccess()
 	if err != nil {
@@ -365,7 +365,7 @@ func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error
 			continue
 		}
 		switch proposal.Change {
-		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights:
+		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights, TeamAccessChangeRecoveryCode:
 			return proposal, nil
 		}
 	}

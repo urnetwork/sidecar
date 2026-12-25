@@ -329,7 +329,8 @@ func (self *ConfigState) checkEnclaveProposal(statement *configStatement, propos
 }
 
 // An AuthorityProposal at state: a device proposer counts for the proposed statement, and at k = 1 the proposal
-// completes at its own entry, where the proposed statement's rule must hold. A recovery key's proposal takes the kind
+// completes at its own entry, where the proposed statement's rule must hold. One that doesn't count proposes its own
+// person's recovery code alone, which never completes there (checkCodeAsk). A recovery key's proposal takes the kind
 // §7.9's Recovery table gives it and never completes at its own entry: Recovery's window holds it, or for a
 // recovery-scoped admission one admission signer's cosign completes it. An agents' enclave's admission takes the
 // enclave kind whoever proposes it, never a k of n, and opens only by checkEnclaveProposal's rule.
@@ -366,7 +367,12 @@ func configCheckProposal(state *ConfigState, statement *configStatement) error {
 		return nil
 	}
 	if len(state.countedAt(statement.signers, targets, statement.timeMs)) != 1 {
-		return fmt.Errorf("%w: the proposer is no counted signer for %s", ErrConfigAuthority, proposed.signedType)
+		// their own recovery code alone, which waits for all k (config_recovery_ask.go)
+		if err := state.checkCodeAsk(proposed); err != nil {
+			return err
+		}
+		statement.proposed = proposed
+		return nil
 	}
 	if state.completesAt(proposed, targets) {
 		if err := configCheckStatement(state, proposed); err != nil {

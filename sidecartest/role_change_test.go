@@ -382,7 +382,7 @@ func TestAManagersRecoveryCodeTakesASecondSignature(t *testing.T) {
 		}
 		proposal := world.waiting(turn.signer, proposalId)
 		if proposal == nil || proposal.Change != sidecar.TeamAccessChangeRecoveryCode || !proposal.Shown || proposal.MemberId == nil ||
-			*proposal.MemberId != world.memberIds[turn.person] || proposal.Compromised != turn.compromised || !proposal.Completes {
+			*proposal.MemberId != world.memberIds[turn.person] || proposal.Compromised != turn.compromised || proposal.Replaces != (len(before) != 0) || !proposal.Completes {
 			t.Fatalf("%+v: the signer reads %+v", turn, proposal)
 		}
 		if err := world.cosign(turn.signer, proposal); err != nil {

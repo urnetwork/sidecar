@@ -95,7 +95,10 @@ func TestUrStatusSaysThatThereAreNoTwelveWords(t *testing.T) {
 		standing *urNetworkStanding
 		words    bool
 		export   bool
+		waits    string
 	}{
+		"one that waits":     {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, NoCode: true, CodeWaits: true}, waits: "you have none that work"},
+		"another that waits": {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, CodeWaits: true}, waits: "Your old ones work until then"},
 		"not known":          {},
 		"a code that counts": {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted}},
 		"none":               {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, NoCode: true}, words: true},
@@ -103,7 +106,8 @@ func TestUrStatusSaysThatThereAreNoTwelveWords(t *testing.T) {
 	} {
 		out := &bytes.Buffer{}
 		printUrNoRecoveryCode(out, &urNetworkStatus{Standing: test.standing})
-		if strings.Contains(out.String(), "ur keychain recovery-rotate") != test.words || strings.Contains(out.String(), "ur storage export") != test.export {
+		if strings.Contains(out.String(), "ur keychain recovery-rotate") != test.words || strings.Contains(out.String(), "ur storage export") != test.export ||
+			strings.Contains(out.String(), "don't count yet") != (test.waits != "") || !strings.Contains(out.String(), test.waits) {
 			t.Errorf("%s: %q", name, out)
 		}
 	}
