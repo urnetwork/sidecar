@@ -3410,7 +3410,8 @@ fields    {"v":1, "device", "updated", "sessions":[{"session", "harness":"claude
           "by":"turn|subagent|hook|current"}]}]}
 written   at SessionStart, when the session's model, effort or login changes, at each run's start and end, and
           every 30 minutes while a session is open; a session leaves the file at its end hook or when its
-          relay's stdio closes
+          relay's stdio closes. "updated" is the sequencer's time, as the device's statements are dated, and a
+          reader takes the file's age by it too, so a device whose clock is wrong offers what it has open
 greyed    a reader greys a session whose file is older than 75 minutes, its device having stopped answering,
           and drops it after 24 hours, so the lists show what was offered and has closed
 servers   see EVS ciphertext: its writer, padded size and times, so that a device's sessions changed, never
