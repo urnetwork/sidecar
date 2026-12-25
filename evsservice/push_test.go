@@ -242,9 +242,14 @@ func (self *pushFixture) head() *EvsStoredHead {
 // Waits for every started step 8 to finish.
 func (self *pushFixture) awaitStepEights() {
 	self.t.Helper()
+	self.awaitStepEightsOf(self.engine)
+}
+
+func (self *pushFixture) awaitStepEightsOf(engine *EvsEngine) {
+	self.t.Helper()
 	deadline := time.After(sidecartest.Scaled(10 * time.Second))
 	for {
-		started, finished, changed := self.engine.StepEights()
+		started, finished, changed := engine.StepEights()
 		if started == finished {
 			return
 		}
@@ -603,9 +608,13 @@ func TestPushBehindTheHeadReadsOnlyWhatLiesPastItsBase(t *testing.T) {
 		body := fixture.body(plan)
 		requests := fixture.host.Blobs.WatchRequests("meta-1")
 		recorder := fixture.postOn(engine, token, body)
-		return recorder, slices.DeleteFunc(requests(), func(request string) bool {
+		gets := slices.DeleteFunc(requests(), func(request string) bool {
 			return !strings.HasPrefix(request, sidecartest.FaultOpGet+" ")
 		})
+		// The next evs takes the head this one's step 8 caches for all of them. Without it that one starts on the head
+		// before, meets the 412 and reads the head and its record beside what it had read.
+		fixture.awaitStepEightsOf(engine)
+		return recorder, gets
 	}
 	recorder, straight := reads(onHead)
 	fixture.requireCommitted(recorder, 41)
