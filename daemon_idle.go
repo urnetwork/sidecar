@@ -179,6 +179,17 @@ func (self *Daemon) EndingLosesEnclave() bool {
 	return self.unfinishedEnclaves(time.Time{})
 }
 
+// Whether ending the daemon now stops a mail that it is sending, in any network it hosts (Sidecar.EndingStopsMail). It
+// keeps no daemon up: the mail goes on at the next start.
+func (self *Daemon) EndingStopsMail() bool {
+	for _, network := range self.Sidecars() {
+		if network.Sidecar.EndingStopsMail() {
+			return true
+		}
+	}
+	return false
+}
+
 // Whether a hosted network holds an unfinished enclave verified after after.
 func (self *Daemon) unfinishedEnclaves(after time.Time) bool {
 	for _, network := range self.Sidecars() {

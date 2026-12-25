@@ -191,7 +191,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	workers.Go(func() { runner.Run(ctx, wake) })
 	composed = true
 	return &mailComponentSmtp{
-		memberId: memberId, mailboxId: mailboxId, sender: sender, dkim: dkim,
+		memberId: memberId, mailboxId: mailboxId, sender: sender, runner: runner, dkim: dkim,
 		close: func() {
 			cancel()
 			remove()

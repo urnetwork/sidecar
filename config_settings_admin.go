@@ -74,7 +74,7 @@ func configServiceSettingsSigner(state *ConfigState, sidecarId Id) error {
 	if state == nil {
 		return ErrSidecarActNoAuthority
 	}
-	return configRecordSigner(state, sidecarId, configAdminSignerRole, ErrServiceSettingsSigner)
+	return configRecordSigner(state, sidecarId, configAdminSigns, ErrServiceSettingsSigner)
 }
 
 // The writer the change saves through: ConfigWriter is one.

@@ -667,7 +667,7 @@ func TestLockedStoreEntersLocked(t *testing.T) {
 	if sidecar.sidecarApi.currentByJwt() != "" {
 		t.Error("the token stayed in memory past the lock")
 	}
-	if _, err := sidecar.Sign(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, []byte("x"), nil); !errors.Is(err, ErrSidecarStoreLocked) {
+	if _, err := sidecar.Sign(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, []byte("x"), nil); !errors.Is(err, ErrSidecarStoreLocked) {
 		t.Errorf("sign while locked: %v", err)
 	}
 }
