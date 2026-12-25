@@ -50,6 +50,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -478,7 +479,9 @@ func attestTunnelDo(ctx context.Context, dialer attestTlsDialer, request *http.R
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		refusal := &attestHostRefusal{status: response.StatusCode}
-		if seconds, err := strconv.Atoi(response.Header.Get("Retry-After")); err == nil && 0 < seconds {
+		// a count no duration holds names no time
+		if seconds, err := strconv.ParseInt(response.Header.Get("Retry-After"), 10, 64); err == nil && 0 < seconds &&
+			seconds <= math.MaxInt64/int64(time.Second) {
 			refusal.retryAfter = time.Duration(seconds) * time.Second
 		}
 		return nil, refusal

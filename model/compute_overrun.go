@@ -385,6 +385,8 @@ type ComputeOverrunItem struct {
 	AmountNanoUsd  int64        `json:"amount_nano_usd"`
 	OverrunNanoUsd int64        `json:"overrun_nano_usd"`
 	SettleTimeMs   int64        `json:"settle_time_ms"`
+	// The time as the row keeps it, which the list's order and its next page read.
+	SettleTime time.Time `json:"-"`
 }
 
 // A network snapshot or a single member's calls. Community has no broker
@@ -462,7 +464,7 @@ func ComputeOverrunItemsInTx(ctx context.Context, tx operator.DbTx, filter *Comp
 		if amount == nil || overrun == nil || settled == nil || catalogId == nil {
 			return nil, nil, nil, ErrComputeOpArgs
 		}
-		item := &ComputeOverrunItem{ChargeId: *chargeId, AgentId: agentId, MemberId: memberId, Provider: provider, CatalogId: *catalogId, AmountNanoUsd: *amount, OverrunNanoUsd: *overrun, SettleTimeMs: settled.UnixMilli()}
+		item := &ComputeOverrunItem{ChargeId: *chargeId, AgentId: agentId, MemberId: memberId, Provider: provider, CatalogId: *catalogId, AmountNanoUsd: *amount, OverrunNanoUsd: *overrun, SettleTimeMs: settled.UnixMilli(), SettleTime: settled.UTC()}
 		if bindingBudget != nil {
 			item.BindingBudget = *bindingBudget
 		}

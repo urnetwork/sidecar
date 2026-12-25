@@ -37,7 +37,7 @@
 //	           and the signature_delta that carries the gateway's sealed blob, input_json_delta) and its
 //	           content_block_stop, one block at a time in the order the blocks began, a block that began while another
 //	           streams held whole until that one stops; then message_delta with stop_reason (max_tokens where the
-//	           provider said the answer reached its output limit, tool_use where the model called a tool, else
+//	           output limit cut the answer, whatever tools it calls, else tool_use where the model called a tool, else
 //	           end_turn, the router giving no other) and the whole usage, and message_stop. A
 //	           block is recorded whole before its content_block_stop (IC-19), and a thinking block's signature names
 //	           the node that recorded it (§24.8). No block opens empty: a text or thinking block opens at its first
@@ -1090,7 +1090,7 @@ func (self *gatewayMessagesProducer) complete(ctx context.Context) ([][]byte, er
 	if self.toolUse {
 		stopReason = gatewayMessagesStopToolUse
 	}
-	if self.used != nil && self.used.outputCut {
+	if self.used.CutByLength(self.run.prepared.maxOutput) {
 		stopReason = gatewayMessagesStopLength
 	}
 	usage := gatewayMessagesUsage(self.used)

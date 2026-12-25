@@ -278,6 +278,11 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	if len(upgraded) != 3 || upgraded[2] != "migrations: 1, the newest pending; 2 KiB of local content waits to move" {
 		t.Errorf("hosted with a store still to move: %q", upgraded)
 	}
+	// that store serves until it has moved, so the person learns that it is not open, on whichever plan
+	closed := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", NotOpen: sidecar.StorageNotOpenDiskFull})
+	if want := "store:      the one on this device, in use until it has moved, is not open: this device's disk is full. Make room, and it opens by itself"; !slices.Contains(closed, want) {
+		t.Errorf("hosted with its store closed: %q", closed)
+	}
 	// and what waits for a store used before, and what an import took, which no hosted store takes either
 	hosted = urStorageStatusLines(&sidecar.DaemonStorageState{
 		Mode: "hosted", Left: 3, ImportKept: 1, ImportExportMs: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC).UnixMilli(),

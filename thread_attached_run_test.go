@@ -825,6 +825,23 @@ func checkThreadAttachedOrderedBatch(t *testing.T, name string) {
 	}
 }
 
+// A session's branch with commits and with uncommitted files: the batch merges the older of the two threads and says that
+// the other stays open. The two once had the sheet of all the person's work refused.
+func TestThreadAttachedBatchOfABranchWithUncommittedFiles(t *testing.T) {
+	h, store, first, driver, _ := newThreadAttachedCheckout(t, "batch")
+	threadTestWrite(t, driver.repo, "draft.txt", "added by nobody yet\n")
+	threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUncommitted, Title: "files", Source: first.Thread.Source,
+		Where: ThreadWhere{Repository: driver.repo, Branch: "work", Worktree: driver.repo, Oid: first.Thread.Where.Oid}})
+	sheet, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, All: true, Repository: driver.repo, Practice: ThreadFinishMerge})
+	if err != nil || sheet.Blocked != "" || sheet.Digest == "" || sheet.Plan == nil || len(sheet.Plan.Items) != 1 ||
+		sheet.Plan.Items[0].Thread != threadReviewId(first.Thread.Id) || sheet.Plan.Items[0].After != "" {
+		t.Fatalf("the sheet %+v, %v", sheet, err)
+	}
+	if want := "Stays open: " + driver.repo + "  work. Other work is merged into main first. Finish this after it"; !slices.Contains(sheet.Lines, want) {
+		t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
+	}
+}
+
 // A sheet opened for other work of the repository while a Finish still holds its session: the first row closed on its
 // evidence, and its run checks the merge once more. The sheet waits for the session, and where the run keeps it, it says
 // so and not that the person should open a harness, since one is open.
