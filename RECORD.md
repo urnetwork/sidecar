@@ -503,6 +503,16 @@ bodies      a session entry (section 5.2's body apart row) is read at steps 1 to
             no header at e/<n> in its push or an earlier one is ignored and alarmed (DESIGN-COMPUTE.md 24.5)
 flagged     an entry is flagged, for §16.6 and I-9, when its header's tainted is true; §16.10's trust rule reads
             this, so reading a flagged entry's text taints the reader's run first
+cut         a log whose store came back shorter, by a site loss's re-seed (§11.13) or the import of an older export
+            (§11.13.1): the reader goes on only by a loss a repo admin signed, as evs's own pins took it, each ref and
+            incident once. The pins of the streams it cut fall to where they end now, every writer's pinned head is
+            dropped, what was read is forgotten and the log is read again from its start; what an ERASE or an erasure
+            entry destroyed stays destroyed. A writer goes on at its next seq, so its chain keeps a gap there, which
+            raises no alarm where the entry above it landed past the cut and the one below did not; a history that has
+            to be whole is refused at it as at any gap. A device that had read nothing past the cut has no loss of its
+            own: before such a gap alarms it asks evs once for the statements of those refs, and one that verifies and
+            whose chain value is the one read here is kept the same way. A stream below its pin with no loss is one
+            wound back, and alarms (I-16). D's copy, which is small, is deleted and read again whole
 push time   an entry's push time is the time_ms of the earliest push holding a copy of it: signed, and bounded by evs
             (§11.8's step 5b), where time_millis is only the writer's assertion
 newest      among entries restating one thing across writers (a class's retention, a ledger_scope, a log_settings with
@@ -1500,7 +1510,11 @@ monitor     every reader of the log, at each sync: batch is the last + 1; first_
             entry at or below a frontier's version of its stream and not in the tree alarms too, a position and never a
             time, since an ingested entry's time_millis can long precede its push
 lost        after a site loss, checkpoint entries re-seed verbatim (D-MCP-10), and a leaf with no entry and no such
-            BASE shows as lost
+            BASE shows as lost. A reader that took the loss (section 5.5's cut row) verifies the log from its first
+            batch again: a frontier row past the cut is held to what is left of its stream, and what the loss took of a
+            batch is no miss. Where the loss took the newest batches themselves, their log key signs no other tree at a
+            size it signed, since a witness may hold those notes: the checkpointer stops, and ur record log on goes on
+            from the last batch left with a new log key, as a successor's
 ```
 
 **What a witness learns.** The origin, the tree size and its times, so how many entries a log holds and when it grew (REC:241). It reads no entry. A customer or auditor runs it: the public witness network was not in production when REC read it (REC:203). Without a witness a checkpoint is the team's own statement, and a verifier should say so.
