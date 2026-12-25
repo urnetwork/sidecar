@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
@@ -24,9 +26,12 @@ var (
 	errSessionClaimStoreAway = fmt.Errorf("%w: the store's holder is away", ErrSessionClaimUnavailable)
 	// The member has no vault, and this device files none without their yes, as ur daemon's.
 	errSessionClaimNoVault = fmt.Errorf("%w: you have no vault yet, where your sessions are kept. Run ur harness at a terminal, which asks to make it", ErrSessionClaimUnavailable)
-	// A store that no other device holds gave no answer in time, as on a device too busy to send the request. A lease
-	// asks it again, and its term is not extended.
+	// A store that no other device holds gave no answer in time, as on a device too busy to send the request, or the
+	// vault's other writers overtook the read of it. A lease asks it again, and its term is not extended.
 	errSessionClaimUnanswered = fmt.Errorf("%w: the store gave no answer", ErrSessionClaimUnavailable)
+	// The network's store is read-only until it is paid for, whichever device writes, so no device can take a session
+	// either. A lease outlives it as it does an absent holder, since local models run in every state of the balance.
+	errSessionClaimStoreReadOnly = fmt.Errorf("%w: your storage is read-only until it is paid for", ErrSessionClaimUnavailable)
 )
 
 // The holder's verified device identity. A claimant may show this error to
@@ -161,11 +166,17 @@ func (self *sessionClaimVault) moved() <-chan struct{} {
 	return self.holderMoved()
 }
 
-// What a read or a write that failed with err says of the claim. Any answer counts, a refusal too. Another device's
+// What a read or a write that failed with err says of the claim. Any answer counts, a refusal too, but a read that the
+// vault's other writers overtook each time says nothing of the claim, whichever device holds the store. Another device's
 // silence can last, so a lease outlives it. A store URnetwork hosts and one this device holds are answerable at once, so
 // their silence is asked again within the lease's term and never past it.
 func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
+	if ctx.Err() == nil && evsReadOvertaken(err) {
+		return errSessionClaimUnanswered
+	}
 	if ctx.Err() == nil && !harnessStoreAway(err) {
+		// this can end a run, which would else close with no word in the log of why
+		self.repo.Client().log.Warningf("[harness]the store refused a session's claim: %v", err)
 		return ErrSessionClaimUnavailable
 	}
 	if _, ok := self.repo.Client().cacheHolderOf(endpoint); ok {
@@ -229,6 +240,9 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 	}}})
 	if !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
+	}
+	if ctx.Err() == nil && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT) {
+		return 0, errSessionClaimStoreReadOnly
 	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)

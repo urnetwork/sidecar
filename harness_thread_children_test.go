@@ -7,6 +7,9 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -136,6 +139,105 @@ func TestHarnessChildThreadsWaitForTheRoot(t *testing.T) {
 		if left := harnessThreadTestLeftOpen(t, events); variant.busy && len(left) != want {
 			shown, _ := json.Marshal(left)
 			t.Errorf("%s: the root's result leaves open %s, want %d", variant.name, shown, want)
+		}
+	}
+}
+
+// A writer child can be closed and its own copy removed while its root still works, as once its parent merged its branch.
+// What it named as not committed is on EVS by then, so the root's end files no thread for a folder that is gone. A copy
+// that went before its work was saved leaves the work open, as the child saw it, and so does one that still stands.
+func TestHarnessChildThreadsOfAClosedCopy(t *testing.T) {
+	for _, variant := range []struct {
+		name string
+		// whether its work reached the remote before the child closed, and whether its folder went without that
+		saved, lost bool
+		want        int
+	}{
+		{name: "its work was saved", saved: true},
+		{name: "its work was not saved", want: 1},
+		{name: "its folder is lost", lost: true, want: 1},
+	} {
+		router := newHarnessScriptedRouter(t)
+		store, _ := newThreadTestStore(nil)
+		world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{Threads: store})
+		lead := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		release := make(chan struct{})
+		router.script(&harnessScriptedCall{events: harnessTextCall("The lead's own work.").events, release: release})
+		if err := lead.Prompt(ctx, "Write the hours.", nil); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-router.called:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		launched, err := world.harness.Launch(ctx, lead.Id(), &HarnessLaunchSpec{Name: "hours", Model: harnessTestModel})
+		if err != nil {
+			t.Fatalf("%s: %v", variant.name, err)
+		}
+		child := launched.(*harnessAgent)
+		folder := child.workspace.HostPath()
+		remote, clone := filepath.Join(t.TempDir(), "remote.git"), filepath.Join(folder, "app")
+		threadTestGit(t, filepath.Dir(remote), "init", "-q", "--bare", "-b", "main", remote)
+		threadTestGit(t, folder, "clone", "-q", remote, clone)
+		threadTestGit(t, clone, "commit", "-q", "--allow-empty", "-m", "main")
+		threadTestGit(t, clone, "push", "-q", "origin", "main")
+		threadTestWrite(t, clone, "hours.md", "Open at ten.\n")
+		router.script(harnessTextCall("The hours are written."), harnessTextCall("Noted."))
+		if err := child.Prompt(ctx, "Write them.", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := child.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		held := func() []*Thread {
+			lead := lead.(*harnessAgent)
+			lead.stateLock.Lock()
+			defer lead.stateLock.Unlock()
+			findings := []*Thread{}
+			for _, left := range lead.childThreads {
+				findings = append(findings, left.findings...)
+			}
+			return findings
+		}()
+		if len(held) != 1 || held[0].What != ThreadWhatUncommitted {
+			t.Fatalf("%s: the root holds %v of its child, want its file", variant.name, held)
+		}
+		if variant.saved {
+			threadTestGit(t, clone, "add", "-A")
+			threadTestGit(t, clone, "commit", "-q", "-m", "hours")
+			threadTestGit(t, clone, "push", "-q", "origin", "main")
+		}
+		child.Close()
+		if variant.lost {
+			if err := os.RemoveAll(folder); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) != (variant.saved || variant.lost) {
+			t.Fatalf("%s: the closed child's folder: %v", variant.name, err)
+		}
+		close(release)
+		if err := lead.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		versions, err := store.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := []string{}
+		for _, version := range versions {
+			if version.Thread.State.Counted() {
+				open = append(open, version.Thread.Title)
+				if source := version.Thread.Source.AgentId; source == nil || *source != child.Id() || version.Thread.What != ThreadWhatUncommitted {
+					t.Errorf("%s: the review holds %+v", variant.name, version.Thread)
+				}
+			}
+		}
+		if len(open) != variant.want {
+			t.Errorf("%s: the review holds %q, want %d", variant.name, open, variant.want)
 		}
 	}
 }

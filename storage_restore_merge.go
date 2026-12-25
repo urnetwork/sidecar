@@ -23,7 +23,9 @@
 //	          failure stops this import for good and nothing else: no alarm of the network's is raised, since the log
 //	          this device follows is not the one that failed
 //	admin     this device makes itself an admin, in the export's log, of each repo that log lets it, as a move asks of
-//	          its driver. A repo of another member's stays that member's, and the wizard says so
+//	          its driver. A repo of another member's stays that member's, and the wizard says so. For a device that
+//	          filed nothing with the words, the restore's wait for other devices' later entries ends here, before the
+//	          first of these: until then the log takes no entry
 //	move      the import recorded as a migration (SidecarMigrationImport) from the restored store into the one in use,
 //	          which the person starts and answers as any. From then on the store is that move's source and gives no
 //	          words a home. A kill at any step goes on at the next call, or at the next open once the move is recorded
@@ -278,8 +280,16 @@ func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity
 }
 
 // This device an admin, in the export's log, of each of its repos that log lets it administer, and the repos as the
-// move's proposal lists them.
+// move's proposal lists them. clients opened with the words, so the store's Genesis is checked.
 func (self *Sidecar) administerImported(ctx context.Context, clients *StorageMigrationStoreClients, sidecarId Id) ([]*SidecarMigrationRepo, error) {
+	component := self.storageComponent()
+	if component == nil {
+		return nil, ErrStorageStoreUnreachable
+	}
+	// a statement of the words ended the wait already; a device the log admits has filed none
+	if err := component.finishRestored(ctx); err != nil {
+		return nil, fmt.Errorf("the restore's wait for later entries: %w", err)
+	}
 	list := func() ([]*SidecarMigrationRepo, error) {
 		state, err := clients.Refresh(ctx)
 		if err != nil {

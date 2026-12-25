@@ -238,9 +238,9 @@ func TestUpdateDailyCheckOnceADayBesideADaemonOfAWrongStart(t *testing.T) {
 			checks := []time.Time{}
 			for at := testUpdateStart; at.Before(testUpdateStart.Add(5 * 24 * time.Hour)); at = at.Add(10 * time.Minute) {
 				world.clock = at
-				steps := []*urUpdateDailyStep{wrong.dailyStepAt(context.Background(), at.Add(off))}
+				steps := []*urUpdateDailyStep{wrong.dailyStepAt(context.Background(), at.Add(off), at)}
 				if !wrongAlone {
-					steps = append(steps, right.dailyStepAt(context.Background(), at))
+					steps = append(steps, right.dailyStepAt(context.Background(), at, at))
 				}
 				for _, step := range steps {
 					if step.err != nil {
@@ -642,11 +642,11 @@ func TestUpdateDailyDelayedTimerAndClockChange(t *testing.T) {
 		t.Fatalf("missed the first check: %+v", step)
 	}
 	world.clock = world.clock.Add(-48 * time.Hour)
-	if step := updater.dailyStepAt(ctx, draw.next.Add(time.Minute)); step.checked || step.err != nil {
+	if step := updater.dailyStepAt(ctx, draw.next.Add(time.Minute), world.clock); step.checked || step.err != nil {
 		t.Fatalf("a clock jump triggered a check: %+v", step)
 	}
 	world.urio.put("/app/ur/latest.json", append(release.statement, ' '))
-	if next := updater.dailyStepAt(ctx, step.next); !next.checked || next.err == nil {
+	if next := updater.dailyStepAt(ctx, step.next, world.clock); !next.checked || next.err == nil {
 		t.Fatalf("a changed statement passed without verification: %+v", next)
 	}
 }

@@ -330,6 +330,53 @@ func TestUpdateDaemonChecksWithinTheDayAfterDailyOn(t *testing.T) {
 	}
 }
 
+// A daemon's clock on a busy computer: time passes after each reading of it, before the daemon does anything more.
+type testUpdateBusyClock struct {
+	*sidecartest.FakeClock
+	passes time.Duration
+}
+
+func (self *testUpdateBusyClock) Now() time.Time {
+	now := self.FakeClock.Now()
+	self.FakeClock.Advance(self.passes)
+	return now
+}
+
+// UPD-9: the person's two daemons on a computer so busy that time passes within each step. Neither the one that drew the
+// next check nor the one that read it checks before the drawn time, and the first to look after it does, once for both.
+func TestUpdateDaemonsOfABusyComputerCheckAtTheDrawnTime(t *testing.T) {
+	const passes = 400 * time.Millisecond
+	for first := range 2 {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		world.installScript(testUpdateOld)
+		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		world.host.random = func(n int64) int64 { return n - 1 }
+		clock := sidecartest.NewFakeClock(world.clock)
+		ctx := context.Background()
+		jobs := []*urDaemonUpdate{}
+		for range 2 {
+			job := newTestUpdateJob(t, world, clock, (&testUpdateRestarts{}).args(true, false))
+			job.clock = &testUpdateBusyClock{FakeClock: clock, passes: passes}
+			jobs = append(jobs, job)
+		}
+		// the first draws, and the second reads what it drew
+		for _, job := range jobs {
+			job.step(ctx)
+		}
+		drawn := world.readState().NextCheckAt
+		clock.AdvanceTo(drawn.Add(-passes / 2))
+		jobs[first].step(ctx)
+		if reads := testUpdateStatementReads(world.urio.recorded()); reads != 0 {
+			t.Fatalf("daemon %d read latest.json %d times before %s, the time drawn", first, reads, drawn)
+		}
+		jobs[first].step(ctx)
+		jobs[1-first].step(ctx)
+		if reads := testUpdateStatementReads(world.urio.recorded()); reads != 1 {
+			t.Fatalf("after %s, the time drawn, the daemons read latest.json %d times, want once", drawn, reads)
+		}
+	}
+}
+
 // No job runs where nothing updates in place: another system, or a build from source.
 func TestUpdateDaemonJobOnlyOnALinuxRelease(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)

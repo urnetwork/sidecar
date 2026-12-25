@@ -356,6 +356,9 @@ func TestStreamRevokedPeerKeepsItsRestrictedStream(t *testing.T) {
 	}, StreamListenOptions{AcceptsRestricted: true}); err != nil {
 		t.Fatal(err)
 	}
+	// b's first wait is armed before the state moves: a first pass that came late would reset the old stream by itself,
+	// with no new one there to leave
+	testAwaitStreamKeepaliveArmed(t, b, b.clock.Now().Add(b.settings.PingTimeout))
 	revokedAt := authority.Pin().GetVersion() + 1
 	authority.edit(a.sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = revokedAt })
 
