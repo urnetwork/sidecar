@@ -41,6 +41,8 @@ type StorageHeld interface {
 	Status() (*StorageServiceStatus, error)
 	SetCap(capByteCount int64) error
 	SetAppOpen(open bool)
+	// The limits or this device's identity may have changed, for a store that keeps its host's last word.
+	HostChanged()
 
 	// The verified state of the store's own log, nil before it has one.
 	LogState(ctx context.Context) (*ConfigState, error)

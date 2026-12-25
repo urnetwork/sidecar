@@ -61,10 +61,14 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 )
 
 // The component's name, its keychain namespace and its directory's.
 const storageComponentName = "storage"
+
+// How long a store was open that is opened again at once after it ended on its own.
+const storageReopenMinInterval = time.Minute
 
 // An app's or a browser's role holds only its own island, never the network store (§5.4; D-TEAM-35).
 var errStorageAppHostNetworkStore = errors.New("storage: an app or browser holds only its island, never the network store")
@@ -265,6 +269,9 @@ func (self *storageComponent) closeIslandPairings() {
 // which only a host that can hold the island does.
 func (self *storageComponent) limitsAnswered() {
 	self.reconcile()
+	if service := self.held(); service != nil {
+		service.HostChanged()
+	}
 	// who lets a recovering device in hangs on the plan
 	self.sidecar.tellWaiting()
 	self.stateLock.Lock()
@@ -503,11 +510,35 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
 	self.stateLock.Unlock()
+	// one that ends on its own, with the program that has it (storage_program.go), opens again
+	openedAt := self.sidecar.clock.Now()
+	context.AfterFunc(service.Context(), func() { self.storeEnded(service, openedAt) })
 	self.sidecar.ownStoreOpened()
 	// after the store is published, so a report that came while it opened is not lost
 	self.syncAppOpen()
 	self.sidecar.StorageChanged()
 	return nil
+}
+
+// Opens the store again where service was the one held and nobody here closed it. One that ended soon after it opened waits
+// for the next limits answer, so a program that ends each time isn't started without a break.
+func (self *storageComponent) storeEnded(service StorageHeld, openedAt time.Time) {
+	self.stateLock.Lock()
+	lost := self.service == service
+	self.stateLock.Unlock()
+	if !lost {
+		return
+	}
+	self.sidecar.log.Warningf("[storage]the store ended on its own")
+	self.closeStore()
+	if self.sidecar.clock.Now().Sub(openedAt) < storageReopenMinInterval {
+		self.stateLock.Lock()
+		self.openErr = ErrStorageStoreUnreachable
+		self.stateLock.Unlock()
+	} else {
+		self.reconcile()
+	}
+	self.sidecar.StorageChanged()
 }
 
 // Drains, fsyncs and closes the store held, releasing its hold. Nothing held is nothing to do.

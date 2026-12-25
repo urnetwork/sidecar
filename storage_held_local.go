@@ -292,6 +292,9 @@ func (self *StorageService) Standing() bool {
 	return self.indexerCurrent()
 }
 
+// See StorageHeld. This store asks its host each time.
+func (self *StorageService) HostChanged() {}
+
 // See StorageHeld.
 func (self *StorageService) LogState(ctx context.Context) (*ConfigState, error) {
 	return self.sequencer.State(ctx, self.networkId)
