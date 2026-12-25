@@ -267,7 +267,9 @@ type goAppsParts struct {
 	// decides another device's request to publish as this person, where it is exactly the one expected. False where none
 	// waits
 	approvePublish func(ctx context.Context, expected *goAppExpectedPublish, check SidecarPresenceCheck) (bool, error)
-	revokeGrant    func(ctx context.Context, grantId []byte) error
+	// has the person confirm a save in a browser, right before each try to write it (go_apps_save.go)
+	confirmSave func(saving *harnessSaving) func(ctx context.Context) error
+	revokeGrant func(ctx context.Context, grantId []byte) error
 	// the network's storage is on this device
 	storageHere func() bool
 	// makes the repo of new Go apps
@@ -827,7 +829,7 @@ func (self *GoApps) logOf(key string) (*goAppLog, error) {
 	return log, nil
 }
 
-// Sets what a Go app may spend in a day, 0 for nothing.
+// Sets what a Go app may spend in a day, 0 for nothing. In a browser more than before takes the person's presence key.
 func (self *GoApps) SetDayBudget(ctx context.Context, key string, nanoUsd int64) error {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return err
@@ -835,7 +837,13 @@ func (self *GoApps) SetDayBudget(ctx context.Context, key string, nanoUsd int64)
 	if nanoUsd < 0 {
 		return goAppRefusal(GoAppRefusedFailed, "a budget is not less than nothing", nil)
 	}
+	confirm := self.parts.confirmSave(goAppBudgetSaving(key, nanoUsd))
 	if _, err := self.changeRecord(ctx, key, func(record *goAppRecord) error {
+		if record.DayBudgetNanoUsd < nanoUsd {
+			if err := confirm(ctx); err != nil {
+				return err
+			}
+		}
 		record.DayBudgetNanoUsd = nanoUsd
 		return nil
 	}); err != nil {
@@ -882,6 +890,7 @@ func newGoAppsSidecarParts(sidecar *Sidecar, settings *GoAppSettings) *goAppsPar
 		},
 		places:         sidecar.goAppPlaces,
 		approvePublish: sidecar.approveGoAppPublish,
+		confirmSave:    sidecar.confirmGoAppSave,
 		revokeGrant:    sidecar.EndTlsPublishGrant,
 		storageHere:    func() bool { return sidecar.StorageStatus().HolderThis },
 		repos:          &gitRepositorySidecarNetwork{sidecar: sidecar},

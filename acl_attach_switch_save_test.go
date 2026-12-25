@@ -87,7 +87,13 @@ func TestAclAttachSwitchSavesThePlanShown(t *testing.T) {
 func TestAclAttachSwitchIsTheAdmins(t *testing.T) {
 	world := newTestTeamAccessWorld(t)
 	member := world.network.AdmitMember(world.network.Owner(), "kim", bridge.MemberRole_MEMBER_ROLE_MEMBER)
-	running, err := world.instance.AddSidecarIn(world.network.NetworkId(), nil)
+	// a computer of its own: an instance hosts a network once
+	instance, err := world.net.StartInstance("kim's daemon", &sidecartest.TestInstanceArgs{Start: world.follow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	running, err := instance.AddSidecarIn(world.network.NetworkId(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
