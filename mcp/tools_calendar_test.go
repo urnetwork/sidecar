@@ -194,6 +194,10 @@ func (self *testMcpCalendarAuthority) FormerConfigWriter(sidecarId sidecar.Id, m
 	return false
 }
 
+func (self *testMcpCalendarAuthority) Removed(sidecarId sidecar.Id) bool {
+	return false
+}
+
 func (self *testMcpCalendarAuthority) ApprovalCapable(sidecarId sidecar.Id) bool {
 	return false
 }

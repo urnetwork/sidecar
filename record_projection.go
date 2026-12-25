@@ -235,9 +235,13 @@ type RecordProjectionLog struct {
 }
 
 // The log name names for this sidecar, "" taking the vault: refused with ErrRecordProjectionLog for a form section 5.6
-// does not hold, a log the network has none of, and one this sidecar does not read.
+// does not hold, a log the network has none of, and one this sidecar does not read. ErrRecordLogUnread before the
+// config is read, which says neither which logs there are nor who reads them.
 func (self *RecordProjection) ResolveLog(name string) (*RecordProjectionLog, error) {
 	auth := self.record.writer.auth()
+	if _, unread := auth.(RecordAuthUnavailable); unread && recordProjectionLogForm(name) {
+		return nil, ErrRecordLogUnread
+	}
 	sidecarId := self.record.writer.sidecarId
 	teamRecordId, directoryId := recordTeamLogs(auth)
 	log := &RecordProjectionLog{Name: name}
@@ -268,11 +272,8 @@ func (self *RecordProjection) ResolveLog(name string) (*RecordProjectionLog, err
 		log.LogId = *directoryId
 		log.Directory = true
 	default:
-		if len(name) != 2*recordIdByteCount {
-			return nil, fmt.Errorf("%w: a log is vault, team, directory or an id in 32 lowercase hex", ErrRecordProjectionLog)
-		}
-		logId, err := ParseId(name)
-		if err != nil || recordChainIdText(logId) != name {
+		logId, ok := recordProjectionLogId(name)
+		if !ok {
 			return nil, fmt.Errorf("%w: a log is vault, team, directory or an id in 32 lowercase hex", ErrRecordProjectionLog)
 		}
 		log.LogId = logId
@@ -288,6 +289,25 @@ func (self *RecordProjection) ResolveLog(name string) (*RecordProjectionLog, err
 		return nil, fmt.Errorf("%w: this sidecar does not read that log", ErrRecordProjectionLog)
 	}
 	return log, nil
+}
+
+// The id a log's name is, in 32 lowercase hex; false for any other text.
+func recordProjectionLogId(name string) (Id, bool) {
+	if len(name) != 2*recordIdByteCount {
+		return Id{}, false
+	}
+	logId, err := ParseId(name)
+	return logId, err == nil && recordChainIdText(logId) == name
+}
+
+// Whether name has one of section 5.6's forms, "" among them.
+func recordProjectionLogForm(name string) bool {
+	switch name {
+	case "", RecordProjectionLogVault, RecordProjectionLogTeam, RecordProjectionLogDirectory:
+		return true
+	}
+	_, ok := recordProjectionLogId(name)
+	return ok
 }
 
 // The entries log holds now, in read order, after asking for a sync: the record's reader's for a vault, team record or
@@ -1426,6 +1446,9 @@ func (self *RecordProjection) AppendLog(kind RecordKind) (*RecordProjectionLog, 
 		return &RecordProjectionLog{LogId: *directoryId, Name: RecordProjectionLogDirectory, Directory: true}, false, nil
 	}
 	route, err := recordVaultRoute(auth, sidecarId)
+	if errors.Is(err, ErrRecordLogUnread) {
+		return nil, false, ErrRecordLogUnread
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: no vault takes this sidecar's entries now", ErrRecordProjectionLog)
 	}

@@ -107,7 +107,7 @@ func (self *EvsVerifier) checkAsked(ctx context.Context, repoId Id, refId Id, as
 		return ErrEvsReadStale
 	}
 	self.alarmFork(repoId, refId, pin, version, chain)
-	return ErrEvsHeadForked
+	return self.client.headForked(repoId)
 }
 
 // Every ref's pin of one repo and its count of reseeds, as one request that answers them all asks at them: a

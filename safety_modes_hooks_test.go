@@ -72,7 +72,11 @@ func TestSafetyApprovalModeTurnInAnotherNetwork(t *testing.T) {
 	go func() {
 		ended <- core.SetSafetyApprovalSettings(core.ctx, testMemberConfigConfirmed, `{"mode":"ask"}`)
 	}()
-	<-waits
+	select {
+	case <-waits:
+	case err := <-ended:
+		t.Fatalf("the choice ended before its turn: %v", err)
+	}
 	func() {
 		core.stateLock.Lock()
 		defer core.stateLock.Unlock()

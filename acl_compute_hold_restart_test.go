@@ -181,3 +181,42 @@ func TestAuthFeatureHoldIsKeptBesideAnotherStop(t *testing.T) {
 		t.Fatalf("the second restart's hold: %v", hold)
 	}
 }
+
+// The hold a restart kept ends in the store too, with the entry past its base that ends it: a restart that then reads
+// nothing, as one with no network, stands on the log and not held.
+func TestAuthFeatureHoldEndsInTheStoreToo(t *testing.T) {
+	WithAuthFeaturesImplementedForTest(t, 0, nil)
+	world := newTestConfigClientWorld(t)
+	member, first := world.net.consentedMember("m")
+	world.publish()
+	settings := DefaultConfigClientSettings()
+	client := world.client(settings)
+	world.caughtUp(client)
+	client.Close()
+	client.keptHold.Store(newConfigHold(world.net.n+1, AuthFeatureAgentRepos))
+	if err := client.save(nil, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// the store went back below the base, and the entry it holds at its place now turns on nothing
+	world.net.admitDevice(first, world.net.device("m second", member), 0)
+	world.publish()
+	restarted := world.client(settings)
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	if err := restarted.CatchUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hold := restarted.Fork(); hold != nil || restarted.Pin().GetVersion() != world.net.n {
+		t.Fatalf("the restart past the base stands at %v, held by %v", restarted.Pin(), hold)
+	}
+	restarted.Close()
+
+	offline := world.clientWith(settings, func(args *ConfigClientArgs) {
+		args.Projection = &testClosedProjection{testConfigProjection: world.projection, opened: make(chan struct{})}
+	})
+	defer offline.Close()
+	if hold := offline.Fork(); hold != nil || offline.Pin().GetVersion() != world.net.n {
+		t.Errorf("the next restart, which reads nothing, stands at %v, held by %v", offline.Pin(), hold)
+	}
+}

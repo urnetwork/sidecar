@@ -981,6 +981,9 @@
                     "from_verified": {
                       "type": "boolean"
                     },
+                    "sender_unread": {
+                      "type": "boolean"
+                    },
                     "to": {
                       "type": "string"
                     },

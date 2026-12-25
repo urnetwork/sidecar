@@ -1136,6 +1136,8 @@ type testSpendFixtureState struct {
 	forked          bool
 	identityKeys    map[Id][]byte
 	approvalCapable map[[2]Id]bool
+	// the devices admitted for a member that may approve no more
+	formerlyCapable map[[2]Id]bool
 	presenceKeys    []*bridge.KeyRow
 	rule            *testSpendFixtureRule
 }

@@ -14,14 +14,20 @@
 //	         folded reads the end from what the statement did, and where that does not show says that it is closed
 //	tells    the approvals event at the end, and the item stays until the person dismisses it. One that answered another
 //	         item and did not take effect has the person asked again (askAgain)
-//	direct   a revocation, a removal or a change of the Owners and Admins that waits for nobody, answers no item, and
-//	         was refused or lapsed after its act said that its post goes again: an item of the same kind, ended from the
-//	         start, unless another signature did it meanwhile
+//	direct   a revocation, a removal, a change of the Owners and Admins or a naming of the network's storage holder that
+//	         waits for nobody, answers no item, and was refused or lapsed after its act said that its post goes again: an
+//	         item of the same kind, unless another signature did it meanwhile
+//	unread   a statement whose time ended before its post was answered may be in the log all the same, where another
+//	         member may have completed it. Its item says so until this device read the log to its end, and then how it
+//	         ended
+//	bounds   an ended item keeps no statement, SidecarAlarmSettings.EndedProposalMaxCount of them stay listed, and one
+//	         taken away leaves the record once its statement can come back in no entry and no post's answer
 
 package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -52,6 +58,9 @@ const (
 	SidecarProposalClosed = "closed"
 )
 
+// How a person reads the time an act lapses at.
+const sidecarProposalTimeFormat = "2006-01-02 15:04 UTC"
+
 // An act that waits for others, or how it ended.
 type SidecarProposalStanding struct {
 	Outcome string
@@ -70,10 +79,12 @@ type SidecarProposalStanding struct {
 
 // One such act as the alarm record holds it, inside its item.
 type sidecarOwnProposal struct {
-	// the proposed statement, its StatementHeader's nonce included, which no other statement repeats
+	// the proposed statement, its StatementHeader's nonce included, which no other statement repeats; gone once it ended
 	StatementType uint32 `json:"statement_type"`
-	Statement     []byte `json:"statement"`
+	Statement     []byte `json:"statement,omitempty"`
 	NotAfterMs    int64  `json:"not_after_ms"`
+	// the entry of this device's own signature, 0 for one that never landed
+	SignedAt uint64 `json:"signed_at,omitempty"`
 	// what the statement is about, as this device named it when it was signed
 	Name string `json:"name,omitempty"`
 	// shown to nobody: another item answers for it
@@ -101,6 +112,16 @@ type SidecarProposalProgressAuthority interface {
 }
 
 var _ SidecarProposalProgressAuthority = (*ConfigAuthority)(nil)
+
+// Where a statement took its place in the log. Optional beside SidecarAuthority: without it a statement whose post got
+// no answer is found by its entry alone.
+type SidecarStatementAuthority interface {
+	// The position of the applied statement statementId among the entries the newest state remembers (§7.9's replay
+	// row), false for none.
+	StatementPosition(statementId []byte) (uint64, bool)
+}
+
+var _ SidecarStatementAuthority = (*ConfigAuthority)(nil)
 
 // The kind's row in identity_approvals.go's table: nothing to decide while it waits, and the notice taken away once it
 // ended.
@@ -130,6 +151,15 @@ func (self *ConfigAuthority) ProposalProgress(proposalId []byte) (*SidecarPropos
 		return nil, false
 	}
 	return state.proposalProgress(proposalId), true
+}
+
+// See SidecarStatementAuthority.
+func (self *ConfigAuthority) StatementPosition(statementId []byte) (uint64, bool) {
+	state := self.client.State()
+	if state == nil || len(statementId) != sha256.Size {
+		return 0, false
+	}
+	return state.ringFind(state.n+1, [sha256.Size]byte(statementId))
 }
 
 // See SidecarProposalProgressAuthority, by this state: k of n members but the act's targets for an authority statement
@@ -192,6 +222,10 @@ func sidecarStatementSubject(signedType bridge.SignedType, statement []byte) (si
 		if admit := (&protocol.MemberAdmit{}); proto.Unmarshal(statement, admit) == nil {
 			return nil, idOf(admit.GetMemberId())
 		}
+	case bridge.SignedType_SIGNED_INDEXER_SET:
+		if set := (&protocol.IndexerSet{}); proto.Unmarshal(statement, set) == nil && set.GetStore() {
+			return idOf(set.GetSidecarId()), nil
+		}
 	}
 	return nil, nil
 }
@@ -213,7 +247,8 @@ func (self *Sidecar) ownProposalItem(proposalId []byte, signedType bridge.Signed
 		ItemId: sidecarApprovalItemId(SidecarApprovalProposal, proposalId, 0), Kind: SidecarApprovalProposal,
 		SidecarId: sidecarId, MemberId: memberId, ProposalId: hex.EncodeToString(proposalId), Position: position,
 		RaisedAtMs: self.clock.Now().UnixMilli(), Decided: silent,
-		Proposal: &sidecarOwnProposal{StatementType: uint32(signedType), Statement: bytes.Clone(statement), NotAfterMs: notAfterMs, Name: name, Silent: silent},
+		Proposal: &sidecarOwnProposal{StatementType: uint32(signedType), Statement: bytes.Clone(statement), NotAfterMs: notAfterMs, SignedAt: position,
+			Name: name, Silent: silent},
 	}
 }
 
@@ -249,8 +284,9 @@ func (self *Sidecar) ownProposalPosted(pending *sidecarPendingStatement, pin *br
 	}
 }
 
-// Tells the person of a revocation, a removal or a change of the Owners and Admins that they signed as no answer to an
-// approval, whose act said that its post goes again: it was refused or lapsed, so it never took effect.
+// Tells the person of a revocation, a removal, a change of the Owners and Admins or a naming of the network's storage
+// holder that they signed as no answer to an approval, whose act said that its post goes again: it was refused or lapsed,
+// so it never took effect.
 func (self *Sidecar) ownActDropped(pending *sidecarPendingStatement) {
 	signed := &bridge.Signed{}
 	if !pending.stored || proto.Unmarshal(pending.signed, signed) != nil {
@@ -260,7 +296,9 @@ func (self *Sidecar) ownActDropped(pending *sidecarPendingStatement) {
 	switch signedType {
 	case bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_MEMBER_REVOKE, bridge.SignedType_SIGNED_ADMIN_SET:
 	default:
-		return
+		if !pending.namesStore() {
+			return
+		}
 	}
 	id := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, signedType, signed.GetBody())
 	item := self.ownProposalItem(id[:], signedType, signed.GetBody(), pending.notAfterMs, 0)
@@ -269,27 +307,28 @@ func (self *Sidecar) ownActDropped(pending *sidecarPendingStatement) {
 	self.tellDropped(pending, item)
 }
 
-// Records item, a statement dropped before it landed, as ended, with its event, unless what it was to bring holds by
-// another's signature.
+// Records item, a statement whose post got no answer and goes no more, unless what it was to bring holds by another's
+// signature: refused, with its event, where the network refused it. One whose time ended may have landed with the answer
+// lost, so it is told once the log was read (readLapsedProposals).
 func (self *Sidecar) tellDropped(pending *sidecarPendingStatement, item *sidecarApprovalRecord) {
 	if holds, _ := sidecarStatementHolds(self.authority(), item); holds {
 		return
 	}
-	item.Proposal.Outcome = SidecarProposalRefused
-	if pending.notAfterMs <= self.statementTime().UnixMilli() {
-		item.Proposal.Outcome = SidecarProposalLapsed
+	if self.statementTime().UnixMilli() < pending.notAfterMs {
+		item.Proposal.Outcome = SidecarProposalRefused
 	}
 	opened, err := self.openOwnProposal(item)
 	if err != nil {
 		self.log.Warningf("[identity]an act that never landed was not recorded: %s", err)
 		return
 	}
-	if opened && !item.Proposal.Silent {
+	if opened && item.Proposal.Outcome != "" && !item.Proposal.Silent {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: item.SidecarId, ApprovalId: &item.ItemId})
 	}
 }
 
-// Keeps item once, however often its proposal is read, and watches its not_after. Answers whether it is new.
+// Keeps item once, however often its proposal is read, and watches its not_after. Answers whether it is new. One whose
+// statement was taken for unanswered until its entry came waits from that entry on.
 func (self *Sidecar) openOwnProposal(item *sidecarApprovalRecord) (bool, error) {
 	opened, err := func() (bool, error) {
 		self.alarms.stateLock.Lock()
@@ -298,16 +337,53 @@ func (self *Sidecar) openOwnProposal(item *sidecarApprovalRecord) (bool, error) 
 		if err != nil {
 			return false, err
 		}
-		if slices.ContainsFunc(record.Items, func(held *sidecarApprovalRecord) bool { return held.ItemId == item.ItemId }) {
-			return false, nil
+		if i := slices.IndexFunc(record.Items, func(held *sidecarApprovalRecord) bool { return held.ItemId == item.ItemId }); 0 <= i {
+			held := record.Items[i]
+			if held.Position != 0 || item.Position == 0 || held.Proposal == nil || held.Proposal.Outcome != "" {
+				return false, nil
+			}
+			held.Position, held.Proposal.SignedAt = item.Position, item.Proposal.SignedAt
+			return false, self.persistAlarmRecord(record)
 		}
 		record.open(item)
+		self.boundOwnProposals(record)
 		return true, self.persistAlarmRecord(record)
 	}()
 	if opened && err == nil {
 		self.watchOwnProposals()
 	}
 	return opened, err
+}
+
+// Bounds what record keeps of the acts that ended: no statement; no item taken away, once neither its entry, which a
+// follower may deliver again while it is the newest, nor its post's answer can open it anew; and of those still listed
+// the newest EndedProposalMaxCount, the acts that took effect going before those that did not. Waiting ones all stay.
+func (self *Sidecar) boundOwnProposals(record *sidecarAlarmRecord) {
+	nowMs := self.statementTime().UnixMilli()
+	listedCount := 0
+	for _, item := range record.Items {
+		if item.Proposal != nil && item.Proposal.Outcome != "" {
+			item.Proposal.Statement = nil
+			if !item.Decided {
+				listedCount += 1
+			}
+		}
+	}
+	for _, effective := range []bool{true, false} {
+		for _, item := range record.Items {
+			if listedCount <= self.settings.alarmSettings().EndedProposalMaxCount {
+				break
+			}
+			if item.Proposal != nil && item.Proposal.Outcome != "" && !item.Decided && (item.Proposal.Outcome == SidecarProposalEffective) == effective {
+				item.Decided, item.Decision = true, "closed"
+				listedCount -= 1
+			}
+		}
+	}
+	record.Items = slices.DeleteFunc(record.Items, func(item *sidecarApprovalRecord) bool {
+		return item.Proposal != nil && item.Proposal.Outcome != "" && item.Decided && item.Proposal.NotAfterMs < nowMs &&
+			item.Proposal.SignedAt < record.AppliedThrough
+	})
 }
 
 // One applied entry: it opens the item of a proposal or a cosign this device signed, and ends those it completes,
@@ -339,7 +415,7 @@ func (self *Sidecar) applyOwnProposalEntry(authority SidecarAuthority, entry *Si
 			}
 		}
 	}
-	self.settleOwnProposals(authority, entry)
+	self.settleOwnProposals(authority, entry, false)
 }
 
 // The item of the proposal entry carries or cosigns, nil for any other entry and for a cosign that completed its
@@ -362,7 +438,9 @@ func (self *Sidecar) ownProposalOfEntry(authority SidecarAuthority, entry *Sidec
 	if row == nil {
 		return nil
 	}
-	return self.ownProposalItem(row.GetProposalId(), bridge.SignedType(row.GetStatementType()), row.GetStatement(), row.GetNotAfterMs(), row.GetProposedAt())
+	item := self.ownProposalItem(row.GetProposalId(), bridge.SignedType(row.GetStatementType()), row.GetStatement(), row.GetNotAfterMs(), row.GetProposedAt())
+	item.Proposal.SignedAt = n
+	return item
 }
 
 // Whether the proposed statement took effect at entry.
@@ -372,14 +450,33 @@ func (self *sidecarOwnProposal) tookEffect(entry *SidecarAuthorityEntry) bool {
 	})
 }
 
-// How a waiting item stands after entry, or, for nil, after this device read the log to its end: its outcome, empty
-// while it waits on, and the entry it ended at.
-func (self *Sidecar) ownProposalOutcome(authority SidecarAuthority, item *sidecarApprovalRecord, entry *SidecarAuthorityEntry) (string, uint64) {
+// Where a waiting item whose post got no answer took its place in the log, 0 while this device knows of none.
+func (self *sidecarApprovalRecord) landedAt(authority SidecarAuthority) uint64 {
+	statements, ok := authority.(SidecarStatementAuthority)
+	if !ok {
+		return 0
+	}
+	statementId, err := hex.DecodeString(self.ProposalId)
+	if err != nil {
+		return 0
+	}
+	if self.ProposalId == "" {
+		id := bridge.SignedBytesSha256(bridge.SignedPurposeAuthority, bridge.SignedType(self.Proposal.StatementType), self.Proposal.Statement)
+		statementId = id[:]
+	}
+	position, _ := statements.StatementPosition(statementId)
+	return position
+}
+
+// How a waiting item stands after entry, or, for nil, by the newest state, read whether that is the log's end by now:
+// its outcome, empty while it waits on, and the entry it ended at. item takes its place in the log where its post's
+// answer was lost and the state knows it.
+func (self *Sidecar) ownProposalOutcome(authority SidecarAuthority, item *sidecarApprovalRecord, entry *SidecarAuthorityEntry, read bool) (string, uint64) {
 	proposalId, err := hex.DecodeString(item.ProposalId)
 	if err != nil {
 		return SidecarProposalClosed, 0
 	}
-	n, atMs := uint64(0), self.statementTime().UnixMilli()
+	n, atMs := authority.Pin().GetVersion(), self.statementTime().UnixMilli()
 	if entry != nil {
 		n, atMs = entry.Pin.GetVersion(), entry.TimeMs
 		if item.Proposal.tookEffect(entry) {
@@ -389,15 +486,26 @@ func (self *Sidecar) ownProposalOutcome(authority SidecarAuthority, item *sideca
 			return SidecarProposalRefused, n
 		}
 	}
-	if reader, ok := authority.(SidecarProposalProgressAuthority); ok {
-		progress, read := reader.ProposalProgress(proposalId)
+	if item.Position == 0 {
+		item.Position = item.landedAt(authority)
 		switch {
-		case !read:
+		case item.Position != 0 && len(proposalId) == 0:
+			// it waited for nobody
+			return SidecarProposalEffective, item.Position
+		case item.Position == 0 && entry != nil:
+			// a later entry may still be the statement's own
+			return "", 0
+		}
+	}
+	over := item.Proposal.NotAfterMs < atMs
+	holds, shown := sidecarStatementHolds(authority, item)
+	if reader, ok := authority.(SidecarProposalProgressAuthority); ok && item.Position != 0 {
+		progress, known := reader.ProposalProgress(proposalId)
+		switch {
+		case !known:
 		case progress == nil:
-			over := item.Proposal.NotAfterMs < atMs
-			if item.Position < n || entry == nil && over {
+			if item.Position < n || read && over {
 				// closed, and folded into a base while this device was away
-				holds, shown := sidecarStatementHolds(authority, item)
 				switch {
 				case holds:
 					return SidecarProposalEffective, 0
@@ -410,18 +518,24 @@ func (self *Sidecar) ownProposalOutcome(authority SidecarAuthority, item *sideca
 			return SidecarProposalEffective, progress.ClosedAt
 		case progress.Closed == ConfigProposalVetoed:
 			return SidecarProposalVetoed, progress.ClosedAt
+		case progress.Closed == ConfigProposalVoided:
+			return SidecarProposalRefused, progress.ClosedAt
 		}
 	}
-	if item.Proposal.NotAfterMs < atMs {
-		return SidecarProposalLapsed, 0
+	switch {
+	case !over || entry == nil && !read:
+		return "", 0
+	case item.Position == 0 && holds:
+		return SidecarProposalEffective, 0
 	}
-	return "", 0
+	return SidecarProposalLapsed, 0
 }
 
 // Whether authority's state holds what item's statement was to bring, and whether a state shows that by itself, as it
 // does a revoked device and a removed member.
 func sidecarStatementHolds(authority SidecarAuthority, item *sidecarApprovalRecord) (holds bool, shown bool) {
-	if authority == nil {
+	if authority == nil || authority.Pin() == nil {
+		// no state was read, and one that is missing names no member
 		return false, false
 	}
 	switch bridge.SignedType(item.Proposal.StatementType) {
@@ -430,33 +544,41 @@ func sidecarStatementHolds(authority SidecarAuthority, item *sidecarApprovalReco
 			return false, false
 		}
 		admission := authority.Admission(*item.SidecarId)
-		return admission != nil && admission.Row.GetRevokedAt() != 0, true
+		return admission != nil && admission.Row.GetRevokedAt() != 0, admission != nil
 	case bridge.SignedType_SIGNED_MEMBER_REVOKE:
 		if members, ok := authority.(SidecarMemberAuthority); ok && item.MemberId != nil {
 			_, known := members.MemberRole(*item.MemberId)
 			return !known, true
 		}
+	case bridge.SignedType_SIGNED_INDEXER_SET:
+		if indexers, ok := authority.(SidecarIndexerAuthority); ok && item.SidecarId != nil {
+			return slices.ContainsFunc(indexers.IndexerDesignations(*item.SidecarId), func(designation SidecarIndexerDesignation) bool {
+				return designation.Store
+			}), false
+		}
 	}
 	return false, false
 }
 
-// Ends the waiting items entry ended, or, for a nil entry, a read of the log to its end did, and tells their person: the
-// approvals event, and the question they had answered, asked again where the answer did not take effect.
-func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *SidecarAuthorityEntry) {
+// Ends the waiting items entry ended, or, for a nil entry, the newest state did, read whether that is the log's end by
+// now, and tells their person: the approvals event, and the question they had answered, asked again where the answer did
+// not take effect.
+func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *SidecarAuthorityEntry, read bool) {
 	waiting, err := self.waitingOwnProposals()
 	if err != nil {
 		self.log.Warningf("[identity]the acts that wait for others were not read: %s", err)
 		return
 	}
 	type end struct {
-		outcome string
-		at      uint64
+		outcome  string
+		at       uint64
+		position uint64
 	}
 	// the verified state is read outside the record's lock, as an entry's alarms read it (applyAlarmEntry)
 	ends := map[Id]end{}
 	for _, item := range waiting {
-		if outcome, at := self.ownProposalOutcome(authority, item, entry); outcome != "" {
-			ends[item.ItemId] = end{outcome: outcome, at: at}
+		if outcome, at := self.ownProposalOutcome(authority, item, entry, read); outcome != "" {
+			ends[item.ItemId] = end{outcome: outcome, at: at, position: item.Position}
 		}
 	}
 	if len(ends) == 0 {
@@ -472,11 +594,13 @@ func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *Sidec
 		}
 		for _, item := range record.Items {
 			if end, ok := ends[item.ItemId]; ok && item.Proposal != nil && item.Proposal.Outcome == "" {
-				item.Proposal.Outcome, item.Proposal.EndedAt = end.outcome, end.at
-				copied := *item
+				item.Position, item.Proposal.Outcome, item.Proposal.EndedAt = end.position, end.outcome, end.at
+				copied, proposal := *item, *item.Proposal
+				copied.Proposal = &proposal
 				ended = append(ended, &copied)
 			}
 		}
+		self.boundOwnProposals(record)
 		return self.persistAlarmRecord(record)
 	}()
 	if err != nil {
@@ -521,7 +645,7 @@ func (self *Sidecar) watchOwnProposals() {
 		return
 	}
 	first := slices.MinFunc(waiting, func(a *sidecarApprovalRecord, b *sidecarApprovalRecord) int {
-		return int(a.Proposal.NotAfterMs - b.Proposal.NotAfterMs)
+		return cmp.Compare(a.Proposal.NotAfterMs, b.Proposal.NotAfterMs)
 	})
 	self.watchOwnProposalsAfter(time.UnixMilli(first.Proposal.NotAfterMs).Add(self.settings.alarmSettings().ProposalLapseMargin).Sub(self.statementTime()))
 }
@@ -563,7 +687,7 @@ func (self *Sidecar) readLapsedProposals() {
 			return
 		}
 	}
-	self.settleOwnProposals(authority, nil)
+	self.settleOwnProposals(authority, nil, true)
 	self.watchOwnProposals()
 }
 
@@ -590,7 +714,6 @@ func (self *Sidecar) proposalStanding(authority SidecarAuthority, item *sidecarA
 
 // standing in words: what the act does, that it waits, for whose signature and until when, or how it ended.
 func (self *Sidecar) proposalText(authority SidecarAuthority, item *sidecarApprovalRecord, standing *SidecarProposalStanding) string {
-	const timeFormat = "2006-01-02 15:04 UTC"
 	act, undone := item.proposalAct()
 	if holds, _ := sidecarStatementHolds(authority, item); holds {
 		undone = "It was done all the same, as the log shows by now."
@@ -599,9 +722,12 @@ func (self *Sidecar) proposalText(authority SidecarAuthority, item *sidecarAppro
 	if revokes, ok := authority.(SidecarRevokeAuthority); ok && item.SidecarId != nil {
 		suspended = revokes.Suspended(*item.SidecarId)
 	}
-	notAfter := standing.NotAfter.UTC().Format(timeFormat)
+	notAfter := standing.NotAfter.UTC().Format(sidecarProposalTimeFormat)
 	switch standing.Outcome {
 	case SidecarProposalWaiting:
+		if item.Position == 0 {
+			return act + " was signed, and its time ended on " + notAfter + " before the network's answer came. This device has yet to read whether the network took it."
+		}
 		text := act + " has not taken effect: it waits for "
 		switch {
 		case standing.Missing == 0:
@@ -677,6 +803,11 @@ func (self *sidecarApprovalRecord) proposalAct() (act string, undone string) {
 		return "The new role of " + named("member", self.MemberId), "The role is unchanged."
 	case bridge.SignedType_SIGNED_ADMIN_SET:
 		return "The change of the Team's Owners and Admins", "The roles are unchanged."
+	case bridge.SignedType_SIGNED_INDEXER_SET:
+		if self.SidecarId != nil {
+			return "The naming of " + named("device", self.SidecarId) + " as the holder of the network's storage",
+				"The storage stays where the network has it."
+		}
 	case bridge.SignedType_SIGNED_RECOVERY_BIND, bridge.SignedType_SIGNED_RECOVERY_REBIND:
 		return "The new recovery code", "The new code recovers nothing."
 	}

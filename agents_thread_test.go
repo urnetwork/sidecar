@@ -370,6 +370,9 @@ func TestCardUnreadForGoodHidesNoMessage(t *testing.T) {
 			read.Messages[0].Trust.Class != AgentMessageTrustUntrusted || read.Messages[0].Trust.FromVerified {
 			t.Fatalf("the thread whose sender's card stays unread: %+v, %v", read, err)
 		}
+		if shown := agentInboxMessageOf(read.Messages[0]); !read.Messages[0].Trust.SenderUnread || !shown.SenderUnread {
+			t.Fatalf("the message does not say that its trust may change: %+v", shown)
+		}
 		cards, err := env.phone.Cards(world.ctx, true)
 		if err != nil || len(cards) == 0 || slices.ContainsFunc(cards, func(card *AgentCardView) bool { return card.Name == "orchestrator" }) {
 			t.Fatalf("the cards beside one that stays unread: %d, %v", len(cards), err)
@@ -379,7 +382,8 @@ func TestCardUnreadForGoodHidesNoMessage(t *testing.T) {
 		t.Fatalf("the message nothing confirms raised %+v", world.alarms)
 	}
 	away.Store(false)
-	if read, err := env.phone.Thread(world.ctx, sent.RepoId, sent.Message.Thread); err != nil || read.Messages[0].Trust.Class != AgentMessageTrustMemberRun {
+	if read, err := env.phone.Thread(world.ctx, sent.RepoId, sent.Message.Thread); err != nil || read.Messages[0].Trust.Class != AgentMessageTrustMemberRun ||
+		read.Messages[0].Trust.SenderUnread {
 		t.Fatalf("the thread once the card is read: %+v, %v", read, err)
 	}
 	away.Store(true)

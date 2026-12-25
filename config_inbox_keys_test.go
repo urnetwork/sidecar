@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,6 +176,10 @@ func TestInboxKeysAfterWaitsForTheKeyOnItsWay(t *testing.T) {
 	if err != nil || len(inboxes) != 1 || inboxes[0].RepoId != adminInbox || inboxes[0].Keys != InboxKeysWaiting || inboxKeysHold(inboxes) == nil {
 		t.Fatalf("a key that did not come: %+v %v", inboxes, err)
 	}
+	// which of the two it was this device can't tell, so the person reads both
+	if notice := inboxes[0].Notice(); !strings.Contains(notice, "have not reached this device yet, or the key server did not answer") {
+		t.Fatalf("the person reads %q", notice)
+	}
 
 	// a key server that never answers ends neither the wait of a removal nor the one look of a device's revocation with an
 	// error: the person reads what may be lost
@@ -194,6 +199,10 @@ func TestInboxKeysAfterWaitsForTheKeyOnItsWay(t *testing.T) {
 	cancel()
 	if _, err := sidecar.inboxKeysAfter(ctx, state, []Id{admin.sidecarId}, nil, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a plan nobody waits for: %v", err)
+	}
+	// a device's plan is still read then, as an app reads one that took its time at the cloud: it names what may be lost
+	if items := sidecar.previewInboxKeys(ctx, &DeviceRevokePlan{SidecarId: admin.sidecarId}); len(items) != 1 || items[0].Kind != DeviceRevokeKindInbox || items[0].Name != "admin waiting" {
+		t.Fatalf("a device's plan whose time is over: %+v", items)
 	}
 }
 
