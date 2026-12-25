@@ -39,7 +39,11 @@ func TestProgramTemplateLintReaders(t *testing.T) {
 		{name: "eslint after a fix of a suppressed finding", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[]}]`},
 		{name: "eslint with another finding beside it", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[{"ruleId":"no-debugger","line":2}]}]`, want: []string{`src/user.ts {"ruleId":"no-debugger","line":2}`}},
 		{name: "eslint that broke off", reader: "eslint", exit: 2, broken: true},
-		{name: "eslint with a file it can't read", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[{"ruleId":null,"fatal":true,"line":2}]}]`, broken: true},
+		// a listed file that no longer parses meets none of its suppressions, and is the finding it is with 1
+		{name: "eslint with a listed file it can't read", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[{"ruleId":null,"fatal":true,"line":2}]}]`, want: []string{`src/user.ts {"ruleId":null,"fatal":true,"line":2}`}},
+		{name: "eslint with a file it can't read", reader: "eslint", exit: 1, output: `[{"filePath":"src/user.ts","messages":[{"ruleId":null,"fatal":true,"line":2}]}]`, want: []string{`src/user.ts {"ruleId":null,"fatal":true,"line":2}`}},
+		{name: "eslint with a suppression nothing needs", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[{"ruleId":null,"message":"Unused directive","line":2}]}]`, want: []string{`src/user.ts {"ruleId":null,"message":"Unused directive","line":2}`}},
+		{name: "eslint with a message that says nothing", reader: "eslint", exit: 2, output: `[{"filePath":"src/user.ts","messages":[{}]}]`, broken: true},
 		{name: "a formatter's list", reader: "format-diff", exit: 1, output: "src/a.ts\nsrc/b.ts\n", want: []string{"src/a.ts", "src/b.ts"}},
 		{name: "a formatter's diff", reader: "format-diff", exit: 1, output: "--- app/a.py\t2026-01-01 00:00:00.000000+00:00\n+++ app/a.py\t2026-01-01 00:00:09.000000+00:00\n@@ -1 +1 @@\n-x = {  }\n+x = {}\n@@ -4,2 +4,2 @@\n y = 1\n---- a.py\n+-- a.py\n--- app/b.py\n+++ app/b.py\n@@ -1 +1 @@\n-z=1\n+z = 1\n",
 			want: []string{"app/a.py", "app/b.py"}},
