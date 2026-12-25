@@ -834,8 +834,8 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		return
 	}
 	defer leave()
-	answered, ok := self.admitNewRepo(w, request)
-	if !ok {
+	request, answered := self.admitNewRepo(w, request)
+	if request == nil {
 		return
 	}
 	defer answered()

@@ -331,7 +331,7 @@ func (self *storageTeamMover) lookAtDevices(ctx context.Context, source *storage
 		if !configRowPaired(row) {
 			continue
 		}
-		paired := StorageTeamDevice{ClientId: device.ClientId, Name: names[device.SidecarId], PairedMillis: row.GetAdmittedTimeMs()}
+		paired := StorageTeamDevice{ClientId: device.ClientId, Name: names[device.SidecarId], PairedMillis: row.GetAdmittedTimeMs(), SidecarId: device.SidecarId}
 		look.LetIn = append(look.LetIn, paired)
 		// a paired device holds a storage of its own: pairing joins two of them
 		look.Others = append(look.Others, paired)

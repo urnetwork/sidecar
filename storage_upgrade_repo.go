@@ -21,11 +21,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"syscall"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// The hosted store has the repo open, and something of the one on this device isn't in it.
+var errStorageUpgradeBothOpen = errors.New("storage: our servers and this device each hold this repo, and what they hold differs")
 
 // Whether the repo opened with the hosted store, or may have: its way back is closed.
 func storageUpgradeOpened(step SidecarMigrationStep) bool {
@@ -187,6 +191,10 @@ func (self *storageUpgradeRun) place(ctx context.Context, repo *SidecarMigration
 	if err != nil {
 		return "", err
 	}
+	if home.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
+		// made meanwhile and never written: the next look leaves it out, until somebody uses it
+		return "", fmt.Errorf("%w: a repo is being made", ErrStorageMoveAway)
+	}
 	if !storageUpgradeInUse(home) {
 		return self.placeGone(ctx, repo)
 	}
@@ -233,8 +241,7 @@ func (self *storageUpgradeRun) place(ctx context.Context, repo *SidecarMigration
 		}
 		standing, stands := destination.object(ctx)
 		if stands == nil && standing.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
-			// it opened there and the record of that is lost. The one here takes nothing more, and goes once it compares
-			return SidecarMigrationStepFinal, self.cut(ctx, one, repo)
+			return SidecarMigrationStepFinal, self.meetOpened(ctx, one, repo)
 		}
 		// an earlier arrival under this id was taken back, or stands as the other kind
 		if err := self.takeBack(ctx, repo); err != nil {
@@ -245,6 +252,24 @@ func (self *storageUpgradeRun) place(ctx context.Context, repo *SidecarMigration
 			return "", err
 		}
 	}
+}
+
+// The repo is open with the hosted store already, and the record of that is lost. The one here takes nothing more and goes,
+// once all of it is there too. Where something of it isn't, as where the store here is from a backup, this device has two
+// that went on apart: neither is touched, and the person learns which repo it is.
+func (self *storageUpgradeRun) meetOpened(ctx context.Context, one *storageMigrationRun, repo *SidecarMigrationRepo) error {
+	key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, false)
+	if err != nil {
+		return err
+	}
+	if key != "" {
+		repo.MismatchKey = key
+		return errStorageUpgradeBothOpen
+	}
+	if err := self.recordClosed(repo, true); err != nil {
+		return err
+	}
+	return self.cut(ctx, one, repo)
 }
 
 // A repo that the store here no longer holds in use has nothing to move: it is with the hosted store, or it was deleted,
@@ -320,10 +345,18 @@ func (self *storageUpgradeRun) takeBack(ctx context.Context, repo *SidecarMigrat
 	}
 	one := self.one(repo)
 	err := one.move(ctx, self.destination, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(self.migration.Source.Mode))
-	if repo.Step == SidecarMigrationStepVerified && err != nil {
-		if standing, readErr := self.destination.Repo(repo.RepoId).object(ctx); readErr == nil && standing.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE {
+	if refusal, ok := EvsErrorOf(err); ok && (refusal.Status == http.StatusConflict || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)) {
+		standing, readErr := self.destination.Repo(repo.RepoId).object(ctx)
+		opened := readErr == nil && standing.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE
+		if opened && repo.Step == SidecarMigrationStepVerified {
 			repo.Step, repo.Closed = SidecarMigrationStepActivated, nil
 			return self.save()
+		}
+		if opened || refusal.Status == http.StatusConflict || repo.Step == SidecarMigrationStepNone && repo.Closed == nil {
+			// no copy of this arrival's is hidden there. One that is open there without this move having opened it stays as it
+			// is, and so does the one here. Neither does one go that is hidden under the id of a record that is lost: the repo
+			// stays here as one that didn't move
+			err = nil
 		}
 	}
 	if err != nil && !storageUpgradeNoRepo(err) {

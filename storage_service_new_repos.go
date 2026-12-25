@@ -15,19 +15,65 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+const (
+	// The most that a request for a new repo holds. Neither kind has a body today.
+	storageNewRepoRequestMaxByteCount = 64 * 1024
+	// The most that one takes in the store, the read of its body aside.
+	storageNewRepoTimeout = 30 * time.Second
+)
+
 type storageNewRepos struct {
-	// held for reading by each request that could bring a new repo into use
-	stateLock sync.RWMutex
+	stateLock sync.Mutex
 	closed    bool
+	// the requests that went on to the engine and could bring a new repo into use, and what closes once there are none
+	admittedCount int
+	drained       chan struct{}
+}
+
+// Counts a request that goes on to the engine, unless the store takes no new repo.
+func (self *storageNewRepos) admit() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return false
+	}
+	self.admittedCount += 1
+	return true
+}
+
+func (self *storageNewRepos) leave() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.admittedCount -= 1
+	if self.admittedCount == 0 && self.drained != nil {
+		close(self.drained)
+		self.drained = nil
+	}
+}
+
+// Takes nobody in from now on, and answers what closes once those before are gone, nil for none.
+func (self *storageNewRepos) close() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.closed = true
+	if self.admittedCount == 0 {
+		return nil
+	}
+	if self.drained == nil {
+		self.drained = make(chan struct{})
+	}
+	return self.drained
 }
 
 // The repo that a request would make or bring into use, false for every other request.
@@ -53,17 +99,30 @@ func storageRequestNewRepo(request *http.Request) (Id, bool) {
 	return repoId, err == nil
 }
 
-// Answers a request for a new repo where the store takes none. leave ends one that goes on to its engine.
-func (self *StorageService) admitNewRepo(writer http.ResponseWriter, request *http.Request) (leave func(), ok bool) {
+// Answers a request for a new repo where the store takes none. admitted is the request that goes on to the engine, nil for
+// one that is answered, and leave ends it. Its body is read before it counts, and its time is bounded from then on, so a
+// slow device holds up neither the store's end nor anybody else's repo.
+func (self *StorageService) admitNewRepo(writer http.ResponseWriter, request *http.Request) (admitted *http.Request, leave func()) {
 	repoId, isNew := storageRequestNewRepo(request)
 	if !isNew {
-		return func() {}, true
+		return request, func() {}
 	}
-	self.newRepos.stateLock.RLock()
-	if !self.newRepos.closed {
-		return self.newRepos.stateLock.RUnlock, true
+	if request.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(request.Body, storageNewRepoRequestMaxByteCount+1))
+		if err != nil || storageNewRepoRequestMaxByteCount < len(body) {
+			http.Error(writer, "the request can't be read", http.StatusBadRequest)
+			return nil, nil
+		}
+		request = request.WithContext(request.Context())
+		request.Body = io.NopCloser(bytes.NewReader(body))
 	}
-	self.newRepos.stateLock.RUnlock()
+	if self.newRepos.admit() {
+		ctx, cancel := context.WithTimeout(request.Context(), storageNewRepoTimeout)
+		return request.WithContext(ctx), func() {
+			cancel()
+			self.newRepos.leave()
+		}
+	}
 	cluster, err := self.backend.BlobStore().FirstCluster()
 	var object *protocol.EvsRepoObject
 	if err == nil {
@@ -72,9 +131,9 @@ func (self *StorageService) admitNewRepo(writer http.ResponseWriter, request *ht
 	switch {
 	case err != nil && !errors.Is(err, ErrEvsRepoNotFound):
 		http.Error(writer, "the store can't read the repo", http.StatusServiceUnavailable)
-		return nil, false
+		return nil, nil
 	case object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE, object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVING:
-		return func() {}, true
+		return request, func() {}
 	}
 	code := protocol.EvsRefusalCode_EVS_REFUSAL_MOVED
 	status, _ := EvsRefusalStatus(code)
@@ -83,24 +142,27 @@ func (self *StorageService) admitNewRepo(writer http.ResponseWriter, request *ht
 	})
 	if err != nil {
 		http.Error(writer, "the store takes no new repos", http.StatusServiceUnavailable)
-		return nil, false
+		return nil, nil
 	}
 	writer.Header().Set("Content-Type", evsHttpContentType)
 	writer.WriteHeader(status)
 	writer.Write(body)
-	return nil, false
+	return nil, nil
 }
 
-// Has the store take no new repo from now on, once those that are being answered have been. The caller has written it to
-// storage.state.
+// Has the store take no new repo from now on, and waits for those that are being answered. The caller has written it to
+// storage.state, and an error leaves the store closed to new ones: the next call waits for what is left.
 func (self *StorageService) CloseToNewRepos(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	drained := self.newRepos.close()
+	if drained == nil {
+		return ctx.Err()
 	}
-	self.newRepos.stateLock.Lock()
-	defer self.newRepos.stateLock.Unlock()
-	self.newRepos.closed = true
-	return nil
+	select {
+	case <-drained:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Closes a store that opens to new repos where storage.state says so of it.

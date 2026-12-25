@@ -44,6 +44,8 @@ type SidecarMigrationToHosted struct {
 	Closed bool `json:"closed,omitempty"`
 	// The directory of the store that this device leaves, once its designation ended (storage_upgrade_clean.go).
 	LeftStore string `json:"left_store,omitempty"`
+	// It ended before the log stopped, with nothing moved, and the next yes takes its record away.
+	Ended bool `json:"ended,omitempty"`
 }
 
 // A paired device that a yes lets in.
@@ -128,6 +130,14 @@ func (self *storageTeamMover) Agree(ctx context.Context, look *StorageTeamLook, 
 	if err := engine.save(migration); err != nil {
 		return nil, errors.Join(err, self.endDesignations(ctx, source))
 	}
+	if earlier, err := engine.List(); err == nil {
+		for _, ended := range earlier {
+			if ended.endedBeforeStop() {
+				// one that is left is read once more and stands in nobody's way
+				engine.forget(ended.MigrationId)
+			}
+		}
+	}
 	return migration.clone(), nil
 }
 
@@ -205,7 +215,8 @@ func (self *storageTeamMover) letIn(ctx context.Context, source *storageUpgradeS
 	letIn := []SidecarMigrationLetIn{}
 	for _, device := range look.LetIn {
 		sidecarId, ok := storageUpgradeSidecarId(known, device.ClientId)
-		if !ok {
+		if !ok || sidecarId != device.SidecarId {
+			// api names another key for it than the one that the look saw, which the person was asked about
 			return nil, ErrStorageMigrationUnknown
 		}
 		row := source.state.SidecarRow(sidecarId)

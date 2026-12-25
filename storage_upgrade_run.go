@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // This device's designation ended before anything had moved.
@@ -50,6 +51,8 @@ type storageUpgradeRun struct {
 	door *storageMoveDoor
 	// how many versions the hidden copy at hand had after its last round
 	arrivedVersionCount uint64
+	// where the log stood as the repos were last looked up in it (takeRepos)
+	lookedPin *bridge.AuthPin
 }
 
 // See StorageTeamMover.
@@ -302,8 +305,7 @@ func (self *storageUpgradeRun) finishLetIn(ctx context.Context) error {
 		designated[designation.SidecarId] = true
 	}
 	if !designated[self.held.identity.SidecarId] {
-		// somebody ended it, and nothing is reserved: all is as before the yes
-		return errors.Join(errStorageUpgradeEnded, self.engine.forget(self.migration.MigrationId))
+		return self.endBeforeStop(ctx, errStorageUpgradeEnded, false)
 	}
 	proposed := map[Id]bool{}
 	for _, proposal := range state.AdmissionProposals() {
@@ -319,11 +321,8 @@ func (self *storageUpgradeRun) finishLetIn(ctx context.Context) error {
 		case configRowPaired(row) && proposed[device.SidecarId]:
 			waiting = true
 		case configRowPaired(row):
-			// the yes can't be kept any more, and the page asks for another one
-			if err := self.mover.endDesignations(ctx, self.held); err != nil {
-				return err
-			}
-			return errors.Join(errStorageUpgradeNotLetIn, self.engine.forget(self.migration.MigrationId))
+			// the yes can't be kept any more
+			return self.endBeforeStop(ctx, errStorageUpgradeNotLetIn, true)
 		case !designated[device.SidecarId]:
 			missing = append(missing, device.SidecarId)
 		}
@@ -356,6 +355,31 @@ func (self *storageUpgradeRun) finishLetIn(ctx context.Context) error {
 		return ErrStorageMoveApproval
 	}
 	return nil
+}
+
+// Ends a move whose log never stopped, cause saying why. A cut may have left its reservation at api, which goes first, then
+// this device's designation where it still stands: all is as before the yes. The record stays as failed with cause, which the person reads, and the
+// next yes takes its place. Where api has gone on from the reservation this store is from before that, and learns it.
+func (self *storageUpgradeRun) endBeforeStop(ctx context.Context, cause error, designated bool) error {
+	upgrade := self.migration.Upgrade
+	err := self.held.api.CancelConfigLogMove(ctx, &upgrade.LogMoveId)
+	switch {
+	case isConfigLogMoveCode(err, configLogMoveUnknownCode), isConfigLogMoveCode(err, configLogMoveEndedCode):
+	case isConfigLogMoveCode(err, configLogMoveWritingCode), isConfigLogMoveCode(err, configLogAdoptedCode):
+		if err := self.held.service.AskHostedLog(ctx); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: our servers hold the log already", ErrStorageMoveAway)
+	case err != nil:
+		return err
+	}
+	if designated {
+		if err := self.mover.endDesignations(ctx, self.held); err != nil {
+			return err
+		}
+	}
+	upgrade.Ended = true
+	return errors.Join(cause, self.save())
 }
 
 // Moves the config repo, which every device reads its settings from: right after the log and before anything is paid.
@@ -476,6 +500,7 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(ErrStorageMoveAway, err)
 	}
+	self.lookedPin = state.Pin()
 	acl, err := state.Acl()
 	if err != nil {
 		return err
@@ -491,6 +516,16 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 				return err
 			}
 			continue
+		}
+		if repo.Step == SidecarMigrationStepNone || repo.Step == SidecarMigrationStepInventoried {
+			home, err := self.homeRepo(ctx, repo.RepoId)
+			if err != nil {
+				return err
+			}
+			if home.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
+				// as one that nobody has written to below, though the yes listed it
+				continue
+			}
 		}
 		kept = append(kept, repo)
 	}

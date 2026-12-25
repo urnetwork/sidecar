@@ -172,6 +172,8 @@ type StorageTeamDevice struct {
 	Phone    bool   `json:"phone,omitempty"`
 	// When it was paired, in unix milliseconds, 0 for not known.
 	PairedMillis int64 `json:"paired_ms,omitempty"`
+	// Of LetIn alone: the row of the network's log that gets full access.
+	SidecarId Id `json:"sidecar_id"`
 }
 
 // What would move to a Team's storage, or why it can't.
@@ -465,6 +467,11 @@ func (self *SidecarMigration) toServers() bool {
 	return self.Stage != "" || self.Whole && self.Reason == SidecarMigrationUpgrade
 }
 
+// Whether the record is only left to say why the move ended before anything had moved. It takes another yes to begin again.
+func (self *SidecarMigration) endedBeforeStop() bool {
+	return self.State == SidecarMigrationFailed && self.Upgrade != nil && self.Upgrade.Ended
+}
+
 // The move to a Team's storage that this device's records hold open, nil for none.
 func (self *StorageMoves) open() *SidecarMigration {
 	engine := self.sidecar.StorageMigrations()
@@ -476,7 +483,7 @@ func (self *StorageMoves) open() *SidecarMigration {
 		return nil
 	}
 	for _, migration := range migrations {
-		if migration.toServers() && migration.State != SidecarMigrationDone {
+		if migration.toServers() && migration.State != SidecarMigrationDone && !migration.endedBeforeStop() {
 			return migration
 		}
 	}
@@ -800,6 +807,10 @@ func (self *StorageMoves) Resume(migrationId Id, origin SidecarActOrigin) (*Side
 	migration, err := engine.Get(migrationId)
 	if err != nil {
 		return nil, err
+	}
+	if migration.endedBeforeStop() {
+		// what the person read of it is all that it was kept for, and the page offers the move again
+		return nil, errors.Join(ErrStorageMigrationUnknown, engine.forget(migrationId))
 	}
 	switch migration.State {
 	case SidecarMigrationRunning:
