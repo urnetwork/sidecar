@@ -91,6 +91,7 @@ const (
 	harnessActChild harnessActState = "child"
 )
 
+// One record in a run's journal about an act: which it is and what became of it.
 type harnessActMark struct {
 	Run   Id              `json:"run"`
 	Agent Id              `json:"agent"`
@@ -185,10 +186,12 @@ func (self *harnessOpenAct) isOver() bool {
 	return true
 }
 
+// Whether all that is known is that the device which did the act is away.
 func (self *harnessOpenAct) isAway() bool {
 	return self.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY
 }
 
+// Whether the act is known to be done.
 func (self *harnessOpenAct) isDone() bool {
 	return self.evidence == protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DONE
 }
@@ -258,6 +261,7 @@ func (self *harnessOpenActs) take(runId Id, node *HarnessJournalNode) {
 	self.takeNodeWithLock(runId, node)
 }
 
+// Takes one journal entry into the open acts: a tool result ends the call that has none, and a mark is applied.
 func (self *harnessOpenActs) takeNodeWithLock(runId Id, node *HarnessJournalNode) {
 	if message := node.Entry.Message(); message != nil {
 		// a call's id may come again in a later turn, so a result settles what was begun before it, and since that call
@@ -299,6 +303,7 @@ func (self *harnessOpenActs) takeUnreadWithLock(at time.Time) {
 	self.acts = append(self.acts, &harnessOpenAct{began: at, evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT})
 }
 
+// Applies one mark: it opens an act, ends it or changes what is known of it.
 func (self *harnessOpenActs) takeWithLock(mark *harnessActMark, at time.Time) {
 	act := &harnessOpenAct{id: mark.Act, kind: SidecarActionKind(mark.Kind), sha256: mark.Sha256, call: mark.Call, began: at}
 	if mark.Approval != nil {
@@ -382,6 +387,7 @@ func (self *harnessOpenActs) judgedVersion() uint64 {
 	return self.version
 }
 
+// Raises the judged version and tells whoever listens.
 func (self *harnessOpenActs) judged() {
 	func() {
 		self.stateLock.Lock()
@@ -421,6 +427,7 @@ func (self *harnessOpenActs) settle(id Id) (recordIds []Id) {
 	return []Id{id, childRunId}
 }
 
+// Drops an act and remembers that it was settled.
 func (self *harnessOpenActs) settledWithLock(id Id) {
 	self.settleWithLock(id)
 	if self.settledIds == nil {
@@ -507,6 +514,7 @@ func (self *harnessOpenActs) idsOf(childRunId Id) []Id {
 	return self.idsOfWithLock(childRunId)
 }
 
+// The IDs of the open acts that stand for a child's run.
 func (self *harnessOpenActs) idsOfWithLock(childRunId Id) []Id {
 	ids := []Id{}
 	for _, act := range self.acts {
@@ -614,18 +622,21 @@ func (self *harnessOpenAct) leftBy(openActs *harnessOpenActs, nodes []*HarnessJo
 	return append(ended, openActs.all()...)
 }
 
+// Whether setNamed was called.
 func (self *harnessOpenActs) named() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.isNamed
 }
 
+// Records that the acts were named.
 func (self *harnessOpenActs) setNamed() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.isNamed = true
 }
 
+// Whether the act is among the open ones.
 func (self *harnessOpenActs) has(id Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -646,6 +657,7 @@ func (self *harnessOpenActs) isSettled(id Id) bool {
 	return self.settledIds[id]
 }
 
+// Drops an act from the open and the unrecorded ones.
 func (self *harnessOpenActs) settleWithLock(id Id) {
 	isSettled := func(act *harnessOpenAct) bool { return act.id == id }
 	self.acts = slices.DeleteFunc(self.acts, isSettled)
@@ -931,6 +943,7 @@ func (self *harnessAgent) sharesSession(other *harnessAgent) bool {
 	return self.treeId() == other.treeId() || self.run.openActs.has(other.run.runId) || other.run.openActs.has(self.run.runId)
 }
 
+// Whether the agent has a run under way.
 func (self *harnessAgent) isRunning() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1399,6 +1412,7 @@ func (self *harnessActStep) close(ctx context.Context, mark *harnessActMark) {
 	}
 }
 
+// Appends the mark to the run's journal and gives back the time the record holds for it.
 func (self *harnessActStep) write(ctx context.Context, mark *harnessActMark) (time.Time, error) {
 	mark.Run, mark.Agent = self.run.runId, self.run.agentId
 	entry, err := newHarnessActEntry(mark, self.agent.turnPoint().leaf, self.run.harness.clock.Now())

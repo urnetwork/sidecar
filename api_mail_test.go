@@ -57,6 +57,28 @@ func TestSidecarApiMailStatusReadsItsBody(t *testing.T) {
 	}
 }
 
+// Mail that an Owner or Admin turned off for the whole network (owner decision 1257): the status says since when, and the
+// enable's refusal is ErrMailTurnedOff by its code, never by its status alone.
+func TestSidecarApiMailTurnedOffForTheNetwork(t *testing.T) {
+	api := newTestSidecarApi(t, answerWith(http.StatusOK, `{"enabled":false,"turned_off_time":1793923200000,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[]}`))
+	status, err := api.MailStatus(context.Background())
+	if err != nil || status.Enabled || !status.TurnedOffTime.Equal(time.UnixMilli(1793923200000)) {
+		t.Fatalf("status %+v, %v", status, err)
+	}
+	api = newTestSidecarApi(t, answerWith(http.StatusForbidden, `{"error":"An Owner or Admin turned mail off for this network.","code":"mail_turned_off"}`))
+	_, err = api.MailEnable(context.Background())
+	if !errors.Is(err, ErrMailTurnedOff) {
+		t.Errorf("the enable: %v", err)
+	}
+	if apiErr := asSidecarApiError(t, err); apiErr.Route != sidecarMailEnableRoute || apiErr.Status != http.StatusForbidden {
+		t.Errorf("%+v", apiErr)
+	}
+	api = newTestSidecarApi(t, answerWith(http.StatusForbidden, `{"error":"Not authorized.","code":"zone_suspended"}`))
+	if _, err := api.MailEnable(context.Background()); err == nil || errors.Is(err, ErrMailTurnedOff) {
+		t.Errorf("another refusal: %v", err)
+	}
+}
+
 // An answer that is not the route's is refused whole, never taken in part.
 func TestSidecarApiMailRoutesRefuseAnAnswerThatIsNotTheirShape(t *testing.T) {
 	for _, body := range []string{`{}`, `{"enabled_time":0}`, `{"enabled_time":-5}`, `{"enabled_time":"now"}`, `[]`} {
@@ -79,6 +101,8 @@ func TestSidecarApiMailRoutesRefuseAnAnswerThatIsNotTheirShape(t *testing.T) {
 		`{"enabled":true,"storage_full":false,"spent":false,"direct_mx":true,"strict_domains":[],"direct_mx_addresses":["10.2.3.4"]}`,
 		`{"enabled":true,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[],"direct_mx_addresses":["192.0.2.25"]}`,
 		`{"enabled":true,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[],"verified_domains":["Customer.Example"]}`,
+		`{"enabled":true,"turned_off_time":1793923200000,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[]}`,
+		`{"enabled":false,"turned_off_time":-1,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[]}`,
 		`[]`,
 	} {
 		api := newTestSidecarApi(t, answerWith(http.StatusOK, body))

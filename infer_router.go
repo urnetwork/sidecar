@@ -187,7 +187,7 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 	if manifest == nil && manifestErr == nil {
 		manifest, manifestErr = InferReleaseManifest(args.Settings)
 	}
-	return &inferRouter{
+	router := &inferRouter{
 		settings:         args.Settings,
 		log:              log,
 		manifest:         manifest,
@@ -202,7 +202,9 @@ func newInferRouter(args *inferRouterArgs) (*inferRouter, error) {
 		usage:            args.Usage,
 		computeNeeded:    args.ComputeNeeded,
 		sellers:          args.Sellers,
-	}, nil
+	}
+	router.background.freeLocal = router.freeLocal
+	return router, nil
 }
 
 // Sets the local engine every later local call runs on, nil for none, and drops the local view judged for the last.
@@ -222,9 +224,10 @@ func (self *inferRouter) engine() InferLocalEngine {
 }
 
 // A catalog of no entry, saying why it lists no local one.
-func (self *inferRouter) emptyCatalog(localUnavailable string) *InferCatalog {
+func (self *inferRouter) emptyCatalog(none InferLocalNone, localUnavailable string) *InferCatalog {
 	// with no entry nothing can fail
 	catalog, _ := newInferCatalog(nil, nil, localUnavailable, self.settings)
+	catalog.localNone = none
 	return catalog
 }
 
@@ -241,18 +244,18 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 	}
 	switch {
 	case self.manifestErr != nil:
-		return self.emptyCatalog("this build's release manifest does not read: " + self.manifestErr.Error())
+		return self.emptyCatalog(InferLocalNoneUnsupported, "this build's release manifest does not read: "+self.manifestErr.Error())
 	case engine == nil:
-		return self.emptyCatalog("no local engine runs on this host")
+		return self.emptyCatalog(InferLocalNoneUnsupported, "no local engine runs on this host")
 	}
 	capabilities, err := engine.Capabilities(ctx)
 	if err != nil {
 		// not kept: a later call asks again
-		return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
+		return self.emptyCatalog(inferLocalNoneOf(err), "the local engine does not say what this device can run: "+err.Error())
 	}
 	view, err = NewInferLocalCatalog(self.manifest, capabilities, self.settings)
 	if err != nil {
-		return self.emptyCatalog("the local view does not build: " + err.Error())
+		return self.emptyCatalog(InferLocalNoneUnread, "the local view does not build: "+err.Error())
 	}
 	func() {
 		self.stateLock.Lock()
@@ -589,13 +592,14 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		stream.computeNeeded = self.computeNeeded
 	}
 	// tracked for the app's lifecycle until the source returns (infer_background.go)
-	tracked := self.background.track(gpu, cancelCall)
+	running := &inferBackgroundCall{cancel: cancelCall, local: call.Entry.Kind == InferCatalogKindLocal, gpu: gpu}
+	tracked := self.background.track(running)
 	testHookBarrier("infer.dispatch.before", string(call.Entry.Kind))
 	release, err := self.fanout.enter(callCtx, call, call.Request.cacheFirstTokenP95)
 	if err != nil {
 		cancelCall()
 		tracked()
-		return nil, inferErrorOf(err)
+		return nil, inferErrorOf(self.background.errorOf(running, call.Name, err))
 	}
 	if call.Request != nil && call.Request.cachePing != nil {
 		ping := call.Request.cachePing
@@ -667,7 +671,7 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		if call.Request != nil && call.Request.cachePing != nil && !call.Request.cachePing.admitted(callCtx, self, call) {
 			err = inferSelectionRefused(call)
 		} else {
-			err = source(callCtx, call, emit)
+			err = self.background.errorOf(running, call.Name, source(callCtx, call, emit))
 		}
 		if charge != nil {
 			charge.finish()

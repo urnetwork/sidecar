@@ -9,7 +9,48 @@ package sidecar
 import (
 	"errors"
 	"testing"
+	"time"
 )
+
+// A clock whose waits are over at once.
+type hastyTestClock struct {
+	*identityTestClock
+}
+
+func (self *hastyTestClock) After(timeout time.Duration) <-chan time.Time {
+	self.advance(timeout)
+	return time.After(0)
+}
+
+// The 12 words are entered once, though the store doesn't answer the first reads after the admission. They are erased at
+// the end, and other refusals are answered at once.
+func TestTheWordsOfARestoredStoreAreEnteredOnceWhileItReadsItsLog(t *testing.T) {
+	world := newRecoverTestWorld(t, false)
+	world.sidecar.clock = &hastyTestClock{world.clock}
+	world.heads.unanswered = 3
+	code := recoverTestCode(t, world.words)
+	recovery, err := world.sidecar.recoverWithCodeOnceRead(t.Context(), code, SidecarActConfirmed, DefaultStorageRecoverAloneSettings())
+	if err != nil || recovery.Phase != SidecarRecoveryAnchored {
+		t.Fatalf("the words, entered once: %+v %v", recovery, err)
+	}
+	if !code.erased || len(world.heads.reads) != 4 || len(world.api.postsSoFar(t)) != 1 {
+		t.Fatalf("erased %t, head reads %v, admissions posted %d", code.erased, world.heads.reads, len(world.api.postsSoFar(t)))
+	}
+
+	world = newRecoverTestWorld(t, false)
+	world.heads.unanswered = 1
+	code = recoverTestCode(t, world.words)
+	// this clock's waits never end, so only the timeout does
+	settings := &StorageRecoverAloneSettings{ReadTimeout: time.Millisecond, ReadInterval: time.Millisecond}
+	if _, err := world.sidecar.recoverWithCodeOnceRead(t.Context(), code, SidecarActConfirmed, settings); !errors.Is(err, ErrConfigHeadUnavailable) || !code.erased {
+		t.Fatalf("a store that never answers: %v, erased %t", err, code.erased)
+	}
+
+	code = recoverTestCode(t, recoverTestWords(t, 0x41))
+	if _, err := world.sidecar.recoverWithCodeOnceRead(t.Context(), code, SidecarActConfirmed, DefaultStorageRecoverAloneSettings()); !errors.Is(err, ErrSidecarRecoveryOtherCode) || !code.erased {
+		t.Fatalf("other words: %v, erased %t", err, code.erased)
+	}
+}
 
 func TestStorageComponentGivesARestoreItsDiskAlone(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)

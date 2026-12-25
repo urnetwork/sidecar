@@ -185,7 +185,7 @@ func TestErasingOneOfTwoNetworksLeavesTheOtherRunning(t *testing.T) {
 	platform, api := newTestSidecarPlatform(), newTestEnrollApi(t)
 	second := newTestRunningSidecar(t, world.instance, nil, testSidecarSettings(platform))
 	second.sidecarApi.setTransport(api)
-	second.hostStores = func() []SidecarHostCredentialStore { return nil }
+	second.hostStores = func(bool) []SidecarHostCredentialStore { return nil }
 	store := &testStoreComponent{testComponent: newTestComponent("store"), platform: platform, called: NewMonitorValue(0)}
 	if _, err := second.AddComponent(store); err != nil {
 		t.Fatal(err)

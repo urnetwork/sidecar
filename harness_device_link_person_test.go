@@ -46,6 +46,8 @@ type testLinkRecord struct {
 	refuse    bool
 	receipts  []*protocol.ReachReceipt
 	actions   []string
+	// closed by the next receipt, nil while nobody waits for it
+	changed chan struct{}
 }
 
 func (self *testLinkRecord) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
@@ -59,7 +61,21 @@ func (self *testLinkRecord) Append(draft *RecordDraft) ([]*RecordEntryRef, error
 	}
 	self.receipts = append(self.receipts, draft.Body.(*protocol.ReachReceipt))
 	self.actions = append(self.actions, string(draft.ActionId))
+	if self.changed != nil {
+		close(self.changed)
+		self.changed = nil
+	}
 	return nil, nil
+}
+
+// Closed by the next receipt.
+func (self *testLinkRecord) next() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.changed == nil {
+		self.changed = make(chan struct{})
+	}
+	return self.changed
 }
 
 func (self *testLinkRecord) writer(*Sidecar) (RecordWriter, error) {

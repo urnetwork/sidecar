@@ -15,20 +15,29 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	ur "UR_PACKAGE"
 )
 
-//go:wasmimport ur.echo echo
-func echo(id uint32, pointer uint32, byteCount uint32)
+//go:wasmimport ur.echo open
+func echoOpen(stream uint32)
+
+//go:wasmimport ur.pipe write
+func pipeWrite(pointer uint32, byteCount uint32)
 
 //go:wasmimport ur.rt idle
 func idle(due int64)
 
 //go:wasmexport ur_start
 func urStart() {
-	if os.Args[1] == "deadlock" {
-		// what our runtime says when every goroutine waits for another
+	// what our runtime says when every goroutine waits and no timer is set: for another one, or for a stream
+	switch os.Args[1] {
+	case "stream":
+		echoOpen(1)
+		fmt.Println("begun")
+		fallthrough
+	case "deadlock":
 		idle(-1)
 		return
 	}
@@ -45,10 +54,11 @@ var ways = map[string]func(){
 	"wait":      func() { fmt.Println("begun"); time.Sleep(time.Hour) },
 	"memory":    func() { for { kept = append(kept, make([]byte, 16*1024*1024)) } },
 	"print":     func() { line := []byte(strings.Repeat("x", 1023) + "\n"); for range 8 * 1024 { os.Stdout.Write(line) } },
-	"zero id":   func() { echo(0, 0, 0) },
-	"same id":   func() { echo(7000, 0, 0); echo(7000, 0, 0) },
-	"outside":   func() { echo(7000, 0xffff0000, 1024) },
-	"unwaiting": func() { for id := uint32(7000); ; id += 1 { echo(id, 0, 1) } },
+	"no stream": func() { echoOpen(0) },
+	"old one":   func() { echoOpen(7); echoOpen(7) },
+	"outside":   func() { pipeWrite(0xffff0000, 1024) },
+	"unopened":  func() { frame := []byte{9, 0, 0, 0, 1, 0, 0, 0, 'x'}; pipeWrite(uint32(uintptr(unsafe.Pointer(&frame[0]))), 9) },
+	"unwaiting": func() { for stream := uint32(1); ; stream += 2 { echoOpen(stream) } },
 	"place":     place,
 	"bridge":    bridge,
 }

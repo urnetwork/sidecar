@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"runtime"
 	"sync"
 	"testing"
@@ -72,12 +73,22 @@ func testVoleEach(count int, f func(i int)) {
 	group.Wait()
 }
 
+// B7's tries: 8 pieces of 512, each a subtest that fits a short run alone. Δ's octet for the changed tree is 0
+// about 1 time in 256, 16 times in all 4,096 tries; where it is, the changed correction must pass, which shows
+// that the refusals elsewhere come from Δ times the change and not from anything else the change broke.
+const (
+	testVoleTamperPieces     = 8
+	testVoleTamperPieceTries = 512
+	// fewer zeros than this in all 4,096 tries happen by chance about once in 60,000 runs (Poisson, mean 16)
+	testVoleTamperLeastZeros = 3
+)
+
 // B7: a correction of tree 1 to 15 changed before it is hashed, so the challenges are the changed proof's own.
 // The verifier applies tree i's correction times Δ's octet i, so the proof passes exactly where that octet is
-// 0, about 1 time in 256, and is refused everywhere else. 512 tries, as many at once as there are cores.
+// 0, about 1 time in 256, and is refused everywhere else. Each piece's tries are made as many at once as there
+// are cores; run whole, the pieces together must meet the zero side a few times.
 func TestVoleRefusesACorrectionChangedBeforeItIsHashed(t *testing.T) {
 	c := newTestVoleCase(t, 64, nil)
-	const tries = 512
 	type outcome struct {
 		target  int
 		changes int
@@ -85,43 +96,58 @@ func TestVoleRefusesACorrectionChangedBeforeItIsHashed(t *testing.T) {
 		err     error
 		proved  error
 	}
-	outcomes := make([]*outcome, tries)
-	testVoleEach(tries, func(try int) {
-		o := &outcome{target: 1 + try%15}
-		var proof bytes.Buffer
-		o.delta, o.proved = vole.ProveTampered(context.Background(), testVoleSettings(nil), c.prover, &proof, func(tree int, at int, correction []byte) {
-			if tree == o.target && o.changes == 0 {
-				correction[(try*131)%len(correction)] ^= 1 << (try % 8)
-				o.changes += 1
+	pieces, accepted, zero := 0, 0, 0
+	for piece := range testVoleTamperPieces {
+		first := piece * testVoleTamperPieceTries
+		t.Run(fmt.Sprintf("tries %d to %d", first, first+testVoleTamperPieceTries-1), func(t *testing.T) {
+			outcomes := make([]*outcome, testVoleTamperPieceTries)
+			testVoleEach(testVoleTamperPieceTries, func(i int) {
+				try := first + i
+				o := &outcome{target: 1 + try%15}
+				var proof bytes.Buffer
+				o.delta, o.proved = vole.ProveTampered(context.Background(), testVoleSettings(nil), c.prover, &proof, func(tree int, at int, correction []byte) {
+					if tree == o.target && o.changes == 0 {
+						correction[(try*131)%len(correction)] ^= 1 << (try % 8)
+						o.changes += 1
+					}
+				})
+				if o.proved == nil {
+					o.err = c.verify(proof.Bytes())
+				}
+				outcomes[i] = o
+			})
+			pieceAccepted, pieceZero := 0, 0
+			for i, o := range outcomes {
+				try := first + i
+				if o.proved != nil {
+					t.Fatalf("try %d: %v", try, o.proved)
+				}
+				if o.changes != 1 {
+					t.Fatalf("try %d: the hook changed %d corrections of tree %d", try, o.changes, o.target)
+				}
+				octet := o.delta[o.target]
+				if octet == 0 {
+					pieceZero += 1
+				}
+				switch {
+				case o.err == nil && octet != 0:
+					t.Errorf("try %d: tree %d's correction changed, Δ's octet %#x: ACCEPTED", try, o.target, octet)
+				case o.err != nil && octet == 0:
+					t.Errorf("try %d: tree %d's correction changed where Δ's octet is 0: %v; the hook's account of the verifier is wrong", try, o.target, o.err)
+				case o.err == nil:
+					pieceAccepted += 1
+				}
 			}
+			t.Logf("tampered corrections, tries %d to %d: %d accepted, all where Δ's octet was 0 (%d times), expected %.1f (1 in 256)", first, first+testVoleTamperPieceTries-1, pieceAccepted, pieceZero, float64(testVoleTamperPieceTries)/256)
+			pieces += 1
+			accepted += pieceAccepted
+			zero += pieceZero
 		})
-		if o.proved == nil {
-			o.err = c.verify(proof.Bytes())
-		}
-		outcomes[try] = o
-	})
-	accepted, zero := 0, 0
-	for try, o := range outcomes {
-		if o.proved != nil {
-			t.Fatalf("try %d: %v", try, o.proved)
-		}
-		if o.changes != 1 {
-			t.Fatalf("try %d: the hook changed %d corrections of tree %d", try, o.changes, o.target)
-		}
-		octet := o.delta[o.target]
-		if octet == 0 {
-			zero += 1
-		}
-		switch {
-		case o.err == nil && octet != 0:
-			t.Errorf("try %d: tree %d's correction changed, Δ's octet %#x: ACCEPTED", try, o.target, octet)
-		case o.err != nil && octet == 0:
-			t.Errorf("try %d: tree %d's correction changed where Δ's octet is 0: %v; the hook's account of the verifier is wrong", try, o.target, o.err)
-		case o.err == nil:
-			accepted += 1
-		}
 	}
-	t.Logf("tampered corrections: %d of %d accepted, all where Δ's octet was 0 (%d times), expected %.1f (1 in 256)", accepted, tries, zero, float64(tries)/256)
+	t.Logf("tampered corrections: %d pieces, %d tries, %d accepted, all where Δ's octet was 0 (%d times), expected %.1f (1 in 256)", pieces, pieces*testVoleTamperPieceTries, accepted, zero, float64(pieces*testVoleTamperPieceTries)/256)
+	if pieces == testVoleTamperPieces && zero < testVoleTamperLeastZeros {
+		t.Errorf("Δ's octet was 0 in %d of %d tries, fewer than %d: the side where a changed correction must pass wasn't met often enough to show anything", zero, pieces*testVoleTamperPieceTries, testVoleTamperLeastZeros)
+	}
 }
 
 // The forger's calls, and the bounds on their tries together. Each call tries until it guesses Δ's 4 bits, 1 in
@@ -216,12 +242,13 @@ func TestVoleWeakSetTakesAnHonestProof(t *testing.T) {
 	}
 }
 
-// A hash of PROOF-V2.md section 4: SHA-256 over the label, then each field as its 8-octet length, little endian,
-// and its octets.
+// A hash of PROOF-V2.md section 4: SHA-256 over the label as a field, then each other field, every field as its
+// 8-octet length, little endian, and its octets. The plan said the label went in bare until 24 December, when
+// this test found that the code had always written its length first; the plan was corrected to the code (the
+// lead's decision; named in the reviewers' notes, since the standard changed after the code).
 func testVoleHash(label string, fields ...[]byte) [32]byte {
 	hash := sha256.New()
-	hash.Write([]byte(label))
-	for _, field := range fields {
+	for _, field := range append([][]byte{[]byte(label)}, fields...) {
 		hash.Write(binary.LittleEndian.AppendUint64(nil, uint64(len(field))))
 		hash.Write(field)
 	}

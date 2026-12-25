@@ -494,6 +494,7 @@ func (self *GitHostSetup) namedView(row *gitRepositoryName, open *gitRepositoryO
 	return view
 }
 
+// What a list shows of a repository, with the Team and the access when it is a Team's.
 func (self *GitHostSetup) view(repoId Id, name string, open *gitRepositoryOpen) *GitRepositoryView {
 	view := &GitRepositoryView{RepoId: repoId, Name: name, Address: self.network.address(repoId), Folder: gitRepositoryFolder(name)}
 	if open != nil {

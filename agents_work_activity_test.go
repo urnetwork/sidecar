@@ -269,6 +269,56 @@ func testHarnessMeasuredTerminal(t *testing.T, outcome InferEventKind) {
 	}
 }
 
+// A call on this device's own model says that the model loads, from when its engine says so to the answer's start, and
+// also ends that where no answer starts.
+func TestHarnessWorkSaysThatTheModelLoads(t *testing.T) {
+	failed := newInferError(InferErrorEngineFailed, "fixture failure")
+	for name, call := range map[string]*harnessScriptedCall{
+		"answers":       harnessTextCall("Done."),
+		"fails":         {events: []*InferEvent{{Kind: InferEventError, Error: failed}}},
+		"isn't started": {refuse: failed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			router := newHarnessScriptedRouter(t)
+			world := newHarnessTestWorld(t, router, nil, nil)
+			agent := world.agent(t, nil).(*harnessAgent)
+			says := func() string {
+				member, _, _ := agent.workMember(world.clock.Now())
+				return member.Activity
+			}
+			router.inferring = func(request *InferRequest) {
+				if says() != "" {
+					t.Errorf("before the load the run says %q", says())
+				}
+				request.loading()
+				// an engine may tell it twice
+				request.loading()
+				if says() != agentWorkModelLoad {
+					t.Errorf("under the load the run says %q", says())
+				}
+			}
+			router.script(call)
+			started := false
+			request := &InferRequest{Model: "local-gemma-4-e2b-off"}
+			local := &InferCatalogResolution{Name: request.Model, Entry: &InferCatalogEntry{Kind: InferCatalogKindLocal}}
+			err := agent.inferWithObservedWork(t.Context(), request, local, "working on a turn", "K-6", func(event *InferEvent) {
+				if event.Kind == InferEventStart {
+					started = true
+					if says() != "working on a turn" {
+						t.Errorf("at the start the run says %q", says())
+					}
+				}
+			}, nil)
+			if (err != nil) != (call.refuse != nil) || started != (name == "answers") {
+				t.Fatalf("the call: %v, started %t", err, started)
+			}
+			if member, _, _ := agent.workMember(world.clock.Now()); member.RunningCount != 0 || request.loading != nil {
+				t.Fatalf("after the call %d operations run", member.RunningCount)
+			}
+		})
+	}
+}
+
 func TestHarnessMeasuredWorkDistinguishesParallelToolsAndPersonWait(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
 	defer cancel()

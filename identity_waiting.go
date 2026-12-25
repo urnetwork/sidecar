@@ -44,6 +44,7 @@ const (
 	SidecarWaitActivatorHolder SidecarWaitActivator = "holder"
 )
 
+// Where this device stands on being let into its network.
 type SidecarWaiting struct {
 	State SidecarWaitState
 	// Who can let it in, nil unless it waits.
@@ -56,6 +57,7 @@ type SidecarWaiting struct {
 	RequestEnds time.Time
 }
 
+// Has every new authority entry tell whoever watches the waiting state.
 func init() {
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
 		sidecar.tellWaiting()
@@ -101,6 +103,7 @@ func (self *Sidecar) ReadNetworkLog(ctx context.Context) error {
 	return err
 }
 
+// Who ends a recovery's window, by where the network's storage is.
 func (self *Sidecar) waitActivator() SidecarWaitActivator {
 	switch mode, _, _ := self.knownStorageModeAndHolder(); mode {
 	case "":
@@ -124,6 +127,7 @@ func (self *Sidecar) recoveryRequestEnds() time.Time {
 	return time.UnixMilli(record.NotAfterMs)
 }
 
+// Where this device stands, as far as its identity and the config log say.
 func (self *Sidecar) logStanding() SidecarWaiting {
 	identity := self.currentIdentity()
 	if identity == nil {
@@ -194,6 +198,7 @@ type sidecarWaitingTold struct {
 	activator SidecarWaitActivator
 }
 
+// The part of a recovery whose change is worth telling.
 type sidecarRecoveryTold struct {
 	phase          SidecarRecoveryPhase
 	ended          SidecarRecoveryEnd

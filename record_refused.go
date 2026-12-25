@@ -56,6 +56,7 @@ type RecordRefusedCount struct {
 	NewestTimeMillis int64
 }
 
+// The store prefix of the refused entries of a log.
 func recordRefusedPrefix(logId Id) string {
 	return recordRefusedDirectory + "/" + recordChainIdText(logId) + "/"
 }

@@ -120,6 +120,26 @@ func TestUrMailAddressAddNamesTheDeviceThatBeganMail(t *testing.T) {
 	}
 }
 
+// Mail that an Owner or Admin turned off for the whole network: whoever tries to turn it on here reads who can, nobody is
+// asked anything, no address is made, and the status says the same.
+func TestUrMailEnableAfterTheNetworksOffNamesWhoTurnsItOn(t *testing.T) {
+	client := newTestUrMailTerminalClient()
+	client.enableErr = sidecar.ErrMailTurnedOff
+	status := &sidecar.MailClientStatus{DisabledHere: true, Network: &sidecar.MailNetworkStatus{TurnedOffTime: time.UnixMilli(1798156800000)}}
+	client.setStatus(status)
+	cli, terminal := startTestUrMailTerminal(t, client, nil, "yes", "yes")
+	for _, args := range [][]string{{"ur", "mail", "enable"}, {"ur", "mail", "address", "add", "bo"}} {
+		code := cli.main(t.Context(), args)
+		if _, stderr := terminal.output(); code != urExitFailed || len(client.created) != 0 || terminal.tty.written.Len() != 0 || !strings.Contains(stderr, "ur admin mail enable") {
+			t.Errorf("%v: exit %d, made %v, asked %q: %q", args, code, client.created, terminal.tty.written.String(), stderr)
+		}
+	}
+	reply := urMailStatusReplyOf(status)
+	if line := formatUrMailStatus(reply, "")[0]; reply.TurnedOffTimeMillis != 1798156800000 || !strings.Contains(line, "off (an Owner or Admin turned it off") || strings.Contains(line, "on this device") {
+		t.Errorf("the status says %q", line)
+	}
+}
+
 // Another device began to turn mail on and is gone. ur names it and asks, and only a yes at the terminal starts again
 // here: a no, a program's --json and a shell with no terminal change nothing. An address is made only once mail is on.
 func TestUrMailEnableStartsAgainOnAYes(t *testing.T) {

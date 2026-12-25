@@ -44,6 +44,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -146,6 +147,19 @@ func (self *RunFile) clone() *RunFile {
 
 // gaps with code counted once more: "code" for one, "code:n" for n.
 func addRunGap(gaps []string, code string) []string {
+	return addRunGapCount(gaps, code, 1)
+}
+
+// gaps with each code counted as many times more as codeCounts says: a run file's list, or a Coverage's.
+func RecordCoverageGapsAdd(gaps []string, codeCounts map[string]int) []string {
+	for _, code := range slices.Sorted(maps.Keys(codeCounts)) {
+		gaps = addRunGapCount(gaps, code, codeCounts[code])
+	}
+	return gaps
+}
+
+// gaps with code counted addedCount times more, which is at least one.
+func addRunGapCount(gaps []string, code string, addedCount int) []string {
 	for i, gap := range gaps {
 		gapCode, countText, counted := strings.Cut(gap, ":")
 		if gapCode != code {
@@ -157,10 +171,13 @@ func addRunGap(gaps []string, code string) []string {
 				count = parsed
 			}
 		}
-		gaps[i] = fmt.Sprintf("%s:%d", code, count+1)
+		gaps[i] = fmt.Sprintf("%s:%d", code, count+addedCount)
 		return gaps
 	}
-	return append(gaps, code)
+	if addedCount == 1 {
+		return append(gaps, code)
+	}
+	return append(gaps, fmt.Sprintf("%s:%d", code, addedCount))
 }
 
 // The network's run files and their taint. One per Sidecar (Sidecar.Runs), so a taint set in memory is seen by every
@@ -491,6 +508,13 @@ func (self *RunStore) AddSession(ctx context.Context, runId Id, sessionId string
 func (self *RunStore) AddGap(ctx context.Context, runId Id, code string) error {
 	return self.update(ctx, runId, func(run *RunFile) {
 		run.Gaps = addRunGap(run.Gaps, code)
+	})
+}
+
+// Counts several gaps of the run in one write: each code as many times as codeCounts says.
+func (self *RunStore) AddGaps(ctx context.Context, runId Id, codeCounts map[string]int) error {
+	return self.update(ctx, runId, func(run *RunFile) {
+		run.Gaps = RecordCoverageGapsAdd(run.Gaps, codeCounts)
 	})
 }
 

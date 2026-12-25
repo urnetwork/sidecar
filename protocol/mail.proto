@@ -194,6 +194,15 @@ message MailBurner {               // mailcfg burner/<h>/<blabel>, created only 
                                    //   rotated itself for stop now; 0 until rotated
 }
 
+message MailBurned {               // the body of a Signed, SIGNED_MAIL_BURNED, purpose mail-burned, by the burning
+                                   //   device's identity key, in POST /mail/burned (15.9): what api publishes a null
+                                   //   MX at. It holds no site, name, category or time, and api keeps none of it but
+                                   //   the records
+  bytes network_id = 1;
+  bytes sidecar_id = 2;            // the signer
+  repeated string labels = 3;      // word-number labels, sorted, none twice
+}
+
 message IndexEntry {               // one message in an i/ segment; every value is sealed and most are the sender's
   bytes id = 1;                    // the message id, which is the deposit id: 16 B
   string address = 2;              // the first of the deposit's recipients in this repo
@@ -392,6 +401,7 @@ enum MailOutcomeKind {
   MAIL_OUTCOME_TLS_REFUSED = 6;
   MAIL_OUTCOME_FAILED = 7;
   MAIL_OUTCOME_CANCELLED = 8;        // a person took it back while it waited, before a prover host started it
+  MAIL_OUTCOME_UNCONFIRMED = 9;      // the MX had the whole message and its answer never came: it may have taken it
 }
 
 message MailOutcome {              // one recipient domain's result of a send (§14.5): SmtpDomainOutcome's fields
@@ -418,6 +428,10 @@ message MailRecipientProgress {
   bytes envelope_sha256 = 2;       // binds the ordinals to this immutable send and its ordered recipient domain
   repeated uint32 delivered = 3;   // recipient ordinals after final message acceptance
   repeated uint32 refused = 4;     // recipient ordinals after a permanent refusal
+  bytes offer_send_id = 5;         // the connection that last gave an MX the whole message, written just before its last
+                                   //   record goes; empty before any did
+  bool offer_answered = 6;         // that MX answered it, so what it did is known
+  bytes sidecar_id = 7;            // the device whose attempt this is, which alone starts it again before the takeover time
 }
 
 message MailProverRecord {         // p/<sidecar_id>, rewritten at each measurement (§14.5)
