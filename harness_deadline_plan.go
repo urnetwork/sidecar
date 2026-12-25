@@ -260,7 +260,10 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	recheckChildren, reranked := false, false
 	defer func() {
 		if recheckChildren {
-			self.boundDescendants(now)
+			for _, child := range self.boundDescendants(now) {
+				// the person's other devices read the child's new time in its status, and one that waits writes none soon
+				agentsHarnessTurnHook.noteWork(child)
+			}
 		}
 	}()
 	state := &self.deadline
@@ -381,7 +384,9 @@ func (self *harnessAgent) deadlineTool(tier string, spec *HarnessToolSpec, tool 
 	state.lock.Unlock()
 	// the end check's follow-up asks for this filing once the prompt is answered, and a follow-up asks for no plan (§33.6)
 	files := spec.BuiltIn && spec.Name == HarnessToolThreadFile && self.threadCheck.followUpSent
-	if !hasPlan && !files && self.needsFirstPlan() {
+	// the agent's own account of its work, asked for in the next turn, whatever that turn's prompt is (§20.6)
+	reports := spec.BuiltIn && spec.Name == AgentToolSummary
+	if !hasPlan && !files && !reports && self.needsFirstPlan() {
 		return errHarnessFirstPass
 	}
 	if spec.Name == HarnessToolAgentLaunch && reading.Phase == "wrap-up" {

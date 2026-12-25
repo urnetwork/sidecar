@@ -506,6 +506,66 @@ func TestGkmGroupCreateResumesAfterACrash(t *testing.T) {
 	}
 }
 
+// A creator that was away when its creation was cut short, or whose answer was lost: what gkm holds with the request's
+// bytes is not judged again, though its time is past gkm's skew and its pin before the state's previous base. A gen/1
+// that never landed is held to both, and lands signed afresh beside the form that stands; and a request that differs
+// from what stands is answered with that, so its creator can go on from it.
+func TestGkmGroupCreateResumesLongAfterACrash(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	fixture.settings = DefaultGkmServiceSettings()
+	fixture.start()
+	request := world.createRequest(world.groupId)
+	request.CipherSuite, request.GenWrap, request.SealedGroupInfo = 0, nil, nil
+	if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+		Op:        sidecartest.FaultOpPut,
+		KeyPrefix: GkmGenerationKey(world.groupId, 1),
+		Result:    sidecartest.FailBeforeApply,
+		Repeat:    1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if recorder := world.postCreate(request); recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a creation whose gen/1 PUT failed: %d", recorder.Code)
+	}
+	away := func(version uint64) {
+		fixture.clock.Advance(24 * time.Hour)
+		fixture.auth.advanceLog(version, version-1)
+		world.adminToken = fixture.token(world.admin.sidecarId, repoScope(world.repoId, "admin"))
+	}
+	away(20)
+	if recorder := world.postCreate(request); recorder.Code != http.StatusForbidden || fixture.object("meta-2", GkmGenerationKey(world.groupId, 1)) != nil {
+		t.Fatalf("a gen/1 a day old that never landed: %d", recorder.Code)
+	}
+	newForm := proto.Clone(request).(*protocol.GkmGroupCreateRequest)
+	newForm.Form = world.formAt(world.admin, world.groupId, nil, 1, fakeGkmPin(20))
+	_, newForm.GenRotate = world.firstGeneration(world.admin, world.groupId, fixture.clock.Now(), fakeGkmPin(20))
+	if recorder := world.postCreate(newForm); recorder.Code != http.StatusConflict || !bytes.Equal(recorder.Body.Bytes(), fixture.marshal(request.GetForm())) {
+		t.Fatalf("another form of the group that stands: %d", recorder.Code)
+	}
+
+	request.GenRotate = newForm.GetGenRotate()
+	if recorder := world.postCreate(request); recorder.Code != http.StatusOK {
+		t.Fatalf("the creation with its gen/1 signed again: %d", recorder.Code)
+	}
+	if !bytes.Equal(fixture.object("meta-2", GkmGenerationKey(world.groupId, 1)), fixture.marshal(request.GetGenRotate())) {
+		t.Fatal("gen/1 is not the one signed again")
+	}
+
+	away(30)
+	if recorder := world.postCreate(request); recorder.Code != http.StatusOK {
+		t.Fatalf("the finished creation sent again a day later: %d", recorder.Code)
+	}
+	late := proto.Clone(request).(*protocol.GkmGroupCreateRequest)
+	_, late.GenRotate = world.firstGeneration(world.admin, world.groupId, fixture.clock.Now(), fakeGkmPin(30))
+	if recorder := world.postCreate(late); recorder.Code != http.StatusConflict || !bytes.Equal(recorder.Body.Bytes(), fixture.marshal(request.GetGenRotate())) {
+		t.Fatalf("another gen/1 of the group that stands: %d", recorder.Code)
+	}
+	if fixture.object("meta-2", GkmFormKey(world.repoId, 2)) != nil {
+		t.Error("a retry filed a second form")
+	}
+}
+
 // DESIGN-DETAILS 6.6: a group belongs to one repo from its first byte. A form for repo b naming repo a's group
 // answers 409 at the owner marker and writes nothing, even in the race where a's creation has written only its
 // marker; equal bytes resume a's crashed creation; a form of b that names a's group in the store reaches none of

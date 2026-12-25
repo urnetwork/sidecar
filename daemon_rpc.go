@@ -48,6 +48,8 @@ type DaemonMethod struct {
 	// As Long, but it runs on where its caller's session ends, as a confirmed launch does once a machine was asked for,
 	// until it is done or the daemon ends.
 	Finishes bool
+	// It reads no keychain, so a call of it opens none that locked itself.
+	KeepsLocks bool
 	// Runs the call. Its result is JSON-encoded as the response's result, after the secret walk; its error's text
 	// is the response's message.
 	Handler func(ctx context.Context, call *DaemonCall) (any, error)
@@ -250,7 +252,9 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return answer(daemonRpcMethodNotFound, "method not found")
 	}
 	defer self.answerRequest()()
-	self.reopenKeychain(request.Method)
+	if !method.KeepsLocks {
+		self.reopenKeychain(request.Method)
+	}
 	confirmed := hello.Mode == DaemonModeControl && request.UrConfirmed
 	if method.Confirm && !confirmed {
 		return answer(DaemonRpcConfirmationRequired, "this call needs a person's confirmation on /dev/tty or in an app")
@@ -292,7 +296,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		if request.UrUnwaited {
 			ctx = WithoutHolderWait(ctx)
 		}
-		return method.Handler(ctx, call)
+		return method.Handler(withDaemonCall(ctx, call), call)
 	})
 	if timedOut {
 		return answer(DaemonRpcTimeout, "the call timed out")

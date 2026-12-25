@@ -20,12 +20,14 @@ type templateTestMutantWork struct {
 	mutants []ProgramTemplateMutantTest
 }
 
+// The fix, with the tests it adds.
 func (self *templateTestMutantWork) Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error) {
 	tree, err := self.templateTestRunWork.Fix(ctx, request)
 	tree["api/user_test.go"] = strings.Join(self.tests, "\n")
 	return tree, err
 }
 
+// The base's report, with a result for each added test.
 func (self *templateTestMutantWork) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	data, exit, err := self.templateTestRunWork.CheckTree(ctx, tree, check, pin, env)
 	if check.Whole {
@@ -36,6 +38,7 @@ func (self *templateTestMutantWork) CheckTree(ctx context.Context, tree map[stri
 	return data, exit, err
 }
 
+// The mutants the test measured.
 func (self *templateTestMutantWork) FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
 	return ProgramTemplateFinishEvidence{Mutants: self.mutants}, ctx.Err()
 }

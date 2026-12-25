@@ -2,8 +2,9 @@
 
 // The first part of a run's fix (DESIGN-COMPUTE §41.8, §41.14): the checks' own tools fix what they can before a model
 // is asked, each by its check's own command made to write, on a copy of its own. Only their edits of the files whose
-// findings the run may fix are kept, within one pull request's findings and lines, and only where every check, the whole
-// suite among them, passes on them together. Otherwise the run goes on as if no tool had fixed anything.
+// findings the run may fix are kept, within one pull request's findings and lines, none that the guard refuses, and only
+// where every check, the whole suite among them, passes on them together. Otherwise the run goes on as if no tool had
+// fixed anything.
 package sidecar
 
 import (
@@ -168,6 +169,10 @@ func (self *templateRun) toolWork(ctx context.Context, base, found []*templateMa
 		tree := maps.Clone(work.tree)
 		for _, file := range slices.Sorted(maps.Keys(left)) {
 			if left[file] == work.tree[file] || !mayEdit(file) {
+				continue
+			}
+			if self.guard.takes(file, self.guard.base[file], left[file]) != nil {
+				// a formatter rewrote a line with a suppression on it, say: this file is the agent's, the others stay fixed
 				continue
 			}
 			held, edited := taken[file]

@@ -95,6 +95,10 @@ type StorageStateRecord struct {
 	// The network store whose move up is known to be over, so that a repo it never brought up has nobody look for the store
 	// again (storage_follow.go).
 	StoreFollowOver *storageStateStoreRef `json:"store_follow_over,omitempty"`
+	// Whether a repo that this device made may be in the network store that moves up: its clients left that store for the
+	// hosted one, or the hosted store had a repo move down there. False for a device that joined while the store moved up;
+	// nil where neither was kept (storage_follow.go's own row).
+	NetworkStoreUsed *bool `json:"network_store_used,omitempty"`
 	// The network store this device held and moved up whole, and when its own clients left it: until MovedAnswerTime later it
 	// answers the Owner's other devices how that move ended (storage_follow.go).
 	StoreMovedUp *storageStateMovedUp `json:"store_moved_up,omitempty"`
@@ -236,6 +240,15 @@ func (self *storageStateStoreRef) valid() bool {
 	}
 }
 
+// Whether this device, on the hosted store now, is known to have used no network store before it. A build before
+// NetworkStoreUsed kept the store left alone.
+func (self *StorageStateRecord) usedNoNetworkStore() bool {
+	if self.NetworkStoreUsed != nil {
+		return !*self.NetworkStoreUsed
+	}
+	return self.StoreFollowed == nil && self.StoreFollowOver == nil
+}
+
 // A copy.
 func (self *StorageStateRecord) clone() *StorageStateRecord {
 	record := *self
@@ -255,6 +268,10 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	record.StoreArriving = self.StoreArriving.clone()
 	record.StoreFollowed = self.StoreFollowed.clone()
 	record.StoreFollowOver = self.StoreFollowOver.clone()
+	if self.NetworkStoreUsed != nil {
+		used := *self.NetworkStoreUsed
+		record.NetworkStoreUsed = &used
+	}
 	record.StoreMovedUp = self.StoreMovedUp.clone()
 	record.StoreRestored = self.StoreRestored.clone()
 	if self.HostedLogClaim != nil {

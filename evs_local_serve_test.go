@@ -376,6 +376,13 @@ func TestEvsLocalServeNamesAFullDisk(t *testing.T) {
 			t.Errorf("%v reads as %q", err, words)
 		}
 	}
+	// a repo that has yet to leave its old holder is said to be moving, and that holder is offline only where it is
+	for _, moving := range []bool{true, false} {
+		err := fmt.Errorf("evs: %w", &EvsHolderOfflineError{HolderId: NewId(), Moving: moving})
+		if words := evsGitReadRefusal(err); strings.Contains(words, "is offline") == moving || strings.Contains(words, "still moving") != moving {
+			t.Errorf("%v reads as %q", err, words)
+		}
+	}
 	// two histories shown, by whichever check found it and with whatever it is joined to, are no passing failure
 	for _, found := range []error{ErrEvsPinLower, ErrEvsPinFork, ErrEvsChainBroken, ErrEvsHeadForked} {
 		if words := evsGitReadRefusal(errors.Join(context.Canceled, fmt.Errorf("main: %w", found))); !strings.Contains(words, "another history of the repo") {
@@ -523,6 +530,7 @@ type evsTestReadClock struct {
 	reads chan struct{}
 }
 
+// Tells of the reading where somebody listens.
 func (self *evsTestReadClock) Now() time.Time {
 	select {
 	case self.reads <- struct{}{}:

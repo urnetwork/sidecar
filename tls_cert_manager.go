@@ -208,7 +208,8 @@ type tlsCertOrderEntry struct {
 	IdentifierSetSha256 []byte `json:"identifier_set_sha256"`
 }
 
-// A revocation owed to POST /tls/cert-revoke: a suspected key's predecessor, once its successor serves.
+// A revocation owed to POST /tls/cert-revoke: a certificate, or an order that may still become one, on a key that a
+// rotation for suspicion replaced.
 type tlsCertRevokeEntry struct {
 	CertId        Id   `json:"cert_id"`
 	KeyCompromise bool `json:"key_compromise,omitempty"`
@@ -957,9 +958,9 @@ func (self *TlsCertManager) installWithPass(certId Id, chain [][]byte, key *TlsD
 
 // Promotes the pending key once the network's certificate on it is installed and its row reads issued, and no custom
 // host waits for its own (customHostsWaitWithPass), with the pass lock held: the swap of a rotation, with no gap, since
-// the old certificate served until this write. Then drops every chain and order on a key this device no longer holds,
-// and owes each one's revocation, a custom host's too, when the rotation was for suspicion (§13.8). Run after each
-// install and at each pass, so a kill between the store's write and the keychain's is finished by the next.
+// the old certificate served until this write. Then drops what is on a key the device no longer holds. Run after each
+// install and at each pass, so a kill between the store's write and the keychain's, or between the keychain's and the
+// store's next, is finished by the next.
 func (self *TlsCertManager) promoteWithPass() error {
 	now := self.clock.Now()
 	var successor *tlsCertEntry
@@ -978,39 +979,62 @@ func (self *TlsCertManager) promoteWithPass() error {
 			}
 		}
 	}()
-	if successor == nil || self.customHostsWaitWithPass(pending, successor, now) {
-		return nil
+	if successor != nil && !self.customHostsWaitWithPass(pending, successor, now) {
+		testHookBarrier("tls.cert_promote.before", "")
+		if err := self.keys.PromoteTlsKey(pending.SpkiSha256()); err != nil && !errors.Is(err, ErrTlsDeviceKeyNotPending) {
+			return err
+		}
+		testHookBarrier("tls.cert_promote.after", "")
+		if _, _, err := self.refreshKeysWithPass(); err != nil {
+			return err
+		}
 	}
-	testHookBarrier("tls.cert_promote.before", "")
-	if err := self.keys.PromoteTlsKey(pending.SpkiSha256()); err != nil && !errors.Is(err, ErrTlsDeviceKeyNotPending) {
-		return err
-	}
-	testHookBarrier("tls.cert_promote.after", "")
-	if _, _, err := self.refreshKeysWithPass(); err != nil {
-		return err
-	}
-	customChanged := false
-	func() {
+	return self.dropUnheldWithPass()
+}
+
+// Drops every chain and order on a key this device no longer holds, with the pass lock held, and owes each one's
+// revocation, a custom host's too, when the rotation that replaced its key was for suspicion (§13.8), which the pending
+// key tells until its promotion and the current one from then on. An order is owed one as well: certs, or a desktop
+// that has it, may issue it days after its key is gone. Nothing pending is no reason to pass this by: where the store
+// did not take what a promotion dropped, that is how the next pass, or the next start, finds it.
+func (self *TlsCertManager) dropUnheldWithPass() error {
+	dropped, customDropped := func() (bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		for _, entry := range self.state.Certs {
-			if self.heldKeyWithLock(entry.spkiSha256) != nil {
-				continue
-			}
-			customChanged = customChanged || entry.CustomHost != ""
-			if pending.Reason() == TlsKeyRotationSuspicion && tlsCertRevocable(entry.State) {
-				self.state.Revokes = append(self.state.Revokes, &tlsCertRevokeEntry{CertId: entry.CertId, KeyCompromise: true})
+		suspicion := self.currentKey != nil && self.currentKey.Reason() == TlsKeyRotationSuspicion ||
+			self.pendingKey != nil && self.pendingKey.Reason() == TlsKeyRotationSuspicion
+		owe := func(certId Id) {
+			owed := slices.ContainsFunc(self.state.Revokes, func(revoke *tlsCertRevokeEntry) bool { return revoke.CertId == certId })
+			if suspicion && !owed {
+				self.state.Revokes = append(self.state.Revokes, &tlsCertRevokeEntry{CertId: certId, KeyCompromise: true})
 			}
 		}
+		dropped, customDropped := false, false
 		self.state.Certs = slices.DeleteFunc(self.state.Certs, func(entry *tlsCertEntry) bool {
-			return self.heldKeyWithLock(entry.spkiSha256) == nil
+			if self.heldKeyWithLock(entry.spkiSha256) != nil {
+				return false
+			}
+			dropped, customDropped = true, customDropped || entry.CustomHost != ""
+			if tlsCertRevocable(entry.State) {
+				owe(entry.CertId)
+			}
+			return true
 		})
 		self.state.Orders = slices.DeleteFunc(self.state.Orders, func(order *tlsCertOrderEntry) bool {
-			return len(order.SpkiSha256) != sha256.Size || self.heldKeyWithLock([sha256.Size]byte(order.SpkiSha256)) == nil
+			if len(order.SpkiSha256) == sha256.Size && self.heldKeyWithLock([sha256.Size]byte(order.SpkiSha256)) != nil {
+				return false
+			}
+			dropped = true
+			owe(order.CertId)
+			return true
 		})
+		return dropped, customDropped
 	}()
-	if customChanged {
+	if customDropped {
 		self.customVersion.Update(func(version uint64) uint64 { return version + 1 })
+	}
+	if !dropped {
+		return nil
 	}
 	return self.persistWithPass()
 }
@@ -1065,6 +1089,11 @@ func (self *TlsCertManager) networkInstalled(key *TlsDeviceKey, identifierSetSha
 // custom host's (DESIGN-DETAILS 17.2.12).
 func tlsCertRevocable(state TlsCertState) bool {
 	return state == TlsCertStateIssued || state == TlsCertStateCustomIssued
+}
+
+// Whether a certificate in state has none yet and may still get one: its order waits or is under way.
+func tlsCertOpen(state TlsCertState) bool {
+	return state == TlsCertStateQueued || state == TlsCertStateOrdering || state == TlsCertStateWaitingDns || state.CustomOpen()
 }
 
 // The network's set and its hash from names.
@@ -1655,7 +1684,8 @@ func (self *TlsCertManager) expireWithPass() error {
 }
 
 // Sends each revocation owed, with the pass lock held: one is done when the route took it, or when its row is no
-// longer issued, since something else already retired it.
+// longer issued, since something else already retired it. One whose order is still open is kept until that ends: the
+// route has nothing to revoke before, and a certificate may come of it.
 func (self *TlsCertManager) revokeOwedWithPass(ctx context.Context, api TlsCertApi, ownRows map[Id]*TlsCertRecord) error {
 	owed := func() []*tlsCertRevokeEntry {
 		self.stateLock.Lock()
@@ -1668,7 +1698,11 @@ func (self *TlsCertManager) revokeOwedWithPass(ctx context.Context, api TlsCertA
 	var firstErr error
 	doneIds := []Id{}
 	for _, revoke := range owed {
-		if row, ok := ownRows[revoke.CertId]; !ok || !tlsCertRevocable(row.State) {
+		row, ok := ownRows[revoke.CertId]
+		if ok && tlsCertOpen(row.State) {
+			continue
+		}
+		if !ok || !tlsCertRevocable(row.State) {
 			doneIds = append(doneIds, revoke.CertId)
 			continue
 		}

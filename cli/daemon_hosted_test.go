@@ -7,7 +7,7 @@ import (
 
 // A signal ends the daemon, and its open runs' coverage is still sealed by Sidecars that run, once, and then their records
 // sent, once, before they stop. Without a signal they run on, so each sends its record and releases its claims as it is
-// closed.
+// closed. Either way what the daemon hosts is closed last, once, while the instance's lock is held.
 func TestDaemonSealsRunsBeforeItsSidecarsStop(t *testing.T) {
 	for _, signalled := range []bool{true, false} {
 		ctx, signal := context.WithCancel(t.Context())
@@ -26,6 +26,13 @@ func TestDaemonSealsRunsBeforeItsSidecarsStop(t *testing.T) {
 				t.Errorf("signalled %v: the records are sent after %d seals by sidecars that ended with %v", signalled, sealed, err)
 			}
 		}
+		closed := 0
+		hosted.closeHosted = func() {
+			closed += 1
+			if stopped := hosted.ctx.Err() != nil; sealed != 1 || stopped != signalled {
+				t.Errorf("signalled %v: what the daemon hosts is closed after %d seals, its context ended %v", signalled, sealed, stopped)
+			}
+		}
 		if signalled {
 			signal()
 		}
@@ -37,6 +44,9 @@ func TestDaemonSealsRunsBeforeItsSidecarsStop(t *testing.T) {
 		hosted.end()
 		if sealed != 1 {
 			t.Errorf("signalled %v: the runs were sealed %d times", signalled, sealed)
+		}
+		if closed != 1 {
+			t.Errorf("signalled %v: what the daemon hosts was closed %d times", signalled, closed)
 		}
 		if sent := flushed == 1; sent != signalled || 1 < flushed {
 			t.Errorf("signalled %v: the records were sent %d times", signalled, flushed)

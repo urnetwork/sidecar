@@ -27,51 +27,63 @@ type migrateKeysServiceState struct {
 	mover *gkmservice.GkmSidecarFacts
 }
 
+// No session is revoked.
 func (self *migrateKeysServiceState) CheckRevocation(ctx context.Context, principal *sidecar.Principal) error {
 	return nil
 }
 
+// The mover, whichever device is asked for.
 func (self *migrateKeysServiceState) Sidecar(principal *sidecar.Principal, sidecarId sidecar.Id) (*gkmservice.GkmSidecarFacts, gkmservice.GkmAuthAnswer) {
 	facts := *self.mover
 	return &facts, gkmservice.GkmAuthAllowed
 }
 
+// Every scope is honored.
 func (self *migrateKeysServiceState) HonorScope(principal *sidecar.Principal, repoId sidecar.Id, rights sidecar.AclEvsRights, now time.Time) gkmservice.GkmAuthAnswer {
 	return gkmservice.GkmAuthAllowed
 }
 
+// Every read is allowed.
 func (self *migrateKeysServiceState) Reads(principal *sidecar.Principal, repoId sidecar.Id, sidecarId sidecar.Id, now time.Time) gkmservice.GkmAuthAnswer {
 	return gkmservice.GkmAuthAllowed
 }
 
+// No device waits for a key.
 func (self *migrateKeysServiceState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*gkmservice.GkmPendingTarget, gkmservice.GkmAuthAnswer) {
 	return nil, gkmservice.GkmAuthAllowed
 }
 
+// Allowed, with no other reader.
 func (self *migrateKeysServiceState) RepoReaders(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {
 	return nil, gkmservice.GkmAuthAllowed
 }
 
+// Allowed, with no other writer.
 func (self *migrateKeysServiceState) RepoWriters(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {
 	return nil, gkmservice.GkmAuthAllowed
 }
 
+// Every pin is good.
 func (self *migrateKeysServiceState) CheckPin(principal *sidecar.Principal, pin *bridge.AuthPin) gkmservice.GkmAuthAnswer {
 	return gkmservice.GkmAuthAllowed
 }
 
+// Never by a Delegation.
 func (self *migrateKeysServiceState) DelegationReads(principal *sidecar.Principal, repoId sidecar.Id, delegationId []byte, now time.Time) gkmservice.GkmAuthAnswer {
 	return gkmservice.GkmAuthDenied
 }
 
+// There is no Delegation.
 func (self *migrateKeysServiceState) DelegationKey(principal *sidecar.Principal, delegationId []byte) (*gkmservice.GkmDelegationKeyFacts, gkmservice.GkmAuthAnswer) {
 	return nil, gkmservice.GkmAuthDenied
 }
 
+// Nobody held a key late.
 func (self *migrateKeysServiceState) LateHolders(principal *sidecar.Principal, repoId sidecar.Id, recipient string, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {
 	return nil, gkmservice.GkmAuthAllowed
 }
 
+// Not known to have been dropped.
 func (self *migrateKeysServiceState) HoldersDropped(principal *sidecar.Principal, repoId sidecar.Id, pin *bridge.AuthPin, since time.Time, now time.Time) gkmservice.GkmAuthAnswer {
 	return gkmservice.GkmAuthDenied
 }
@@ -81,6 +93,7 @@ type migrateKeysServiceTransport struct {
 	handler http.Handler
 }
 
+// The handler's answer to request.
 func (self *migrateKeysServiceTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	recorder := httptest.NewRecorder()
 	self.handler.ServeHTTP(recorder, request)

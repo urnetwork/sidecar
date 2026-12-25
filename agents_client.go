@@ -129,6 +129,9 @@ type AgentsClient struct {
 	parentCards      *agentCardsKept
 	// The messages a call is landing now, which the outbox's flush leaves to it (agents_outbox.go). Protected by stateLock.
 	outboxLanding map[AgentMessageId]int
+	// The outbox's entries whose messages landed and the device's store would not drop, which the flush drops and never
+	// writes again. Protected by stateLock.
+	outboxUndropped map[string]bool
 	// Has runOutbox flush: a message was left in the outbox, or the device can reach its repos now.
 	outboxWake chan struct{}
 	// Has runRetire make a pass (agents_retire.go).
@@ -156,7 +159,7 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	}
 	client := &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
 		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1),
-		outboxLanding: map[AgentMessageId]int{}, outboxWake: make(chan struct{}, 1),
+		outboxLanding: map[AgentMessageId]int{}, outboxUndropped: map[string]bool{}, outboxWake: make(chan struct{}, 1),
 		retireWake: make(chan struct{}, 1), statusCardsToken: make(chan struct{}, 1)}
 	client.parentCards, client.statusCards = newAgentCardsKept(client), newAgentCardsKept(client)
 	client.statusCards.lasting = true

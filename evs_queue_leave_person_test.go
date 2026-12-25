@@ -2,6 +2,9 @@
 
 package sidecar
 
+// The queue of a device its store left beside what the person writes on the island meanwhile: theirs is the newer,
+// and no change of the queue goes over it or is lost by it.
+
 import (
 	"context"
 	"errors"

@@ -671,3 +671,15 @@ func TestQueuedRevocationsWaitForAnUnansweredApiRemoval(t *testing.T) {
 		t.Fatal("the pending removal was not resolved before delivery resumed")
 	}
 }
+
+// Settings that leave the removal's times out take the defaults' own, so the two never differ.
+func TestRemovalTimesLeftOutAreTheDefaults(t *testing.T) {
+	defaults := DefaultSidecarSettings()
+	left := &SidecarSettings{}
+	if left.pendingRemoveRetryInterval() != defaults.PendingRemoveRetryInterval || defaults.PendingRemoveRetryInterval <= 0 {
+		t.Errorf("a pending removal goes again after %s, by default %s", left.pendingRemoveRetryInterval(), defaults.PendingRemoveRetryInterval)
+	}
+	if left.replacedRemoveTimeout() != defaults.ReplacedRemoveTimeout || defaults.ReplacedRemoveTimeout <= 0 {
+		t.Errorf("a replaced client's removal has %s, by default %s", left.replacedRemoveTimeout(), defaults.ReplacedRemoveTimeout)
+	}
+}
