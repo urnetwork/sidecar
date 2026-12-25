@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,4 +57,99 @@ func TestUrLocalGitTierStartsOnceItsDiskHasRoom(t *testing.T) {
 			t.Fatal("the tier does not start though there is room")
 		}
 	}
+}
+
+// A clock whose waits of one length the test ends itself.
+type testUrRetryClock struct {
+	sidecar.RealClock
+	interval time.Duration
+	// one for each such wait
+	waits chan struct{}
+	ends  chan time.Time
+}
+
+func (self *testUrRetryClock) After(timeout time.Duration) <-chan time.Time {
+	if timeout != self.interval {
+		return self.RealClock.After(timeout)
+	}
+	self.waits <- struct{}{}
+	return self.ends
+}
+
+// Hears the support log's one line as its ring opens.
+type testUrRingLog struct {
+	sidecar.Logger
+	opened chan struct{}
+}
+
+func (self *testUrRingLog) Infof(format string, args ...any) {
+	if strings.Contains(format, "the support log is on disk") {
+		close(self.opened)
+	}
+}
+
+// A support log whose disk has no room as the daemon starts keeps what happens in memory, answers ur support logs with
+// it, and is on disk with all of it once there is room.
+func TestUrSupportLogOpensOnceItsDiskHasRoom(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes into any directory")
+	}
+	// a directory that takes nothing stands for the disk
+	directory := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(directory, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(directory, 0o700) })
+	settings := sidecar.DefaultSidecarSettings()
+	clock := &testUrRetryClock{interval: settings.Support.OpenRetryInterval, waits: make(chan struct{}, 8), ends: make(chan time.Time)}
+	settings.Clock = clock
+	log := &testUrRingLog{Logger: sidecar.NewNoopLogger(), opened: make(chan struct{})}
+	var stop func(reason sidecar.SupportLogStopReason)
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		var err error
+		if stop, err = startUrSupportLog(daemon, directory, settings, false, true, log); err != nil {
+			t.Fatal(err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	next := func() {
+		t.Helper()
+		select {
+		case <-clock.waits:
+		case <-ctx.Done():
+			t.Fatal("the ring is not tried again")
+		}
+	}
+	if settings.SupportLog == nil {
+		t.Fatal("a daemon on a full disk has no support log")
+	}
+	next()
+	shown := func() string {
+		t.Helper()
+		cli, _, stderr := newTestUrCli(started.socketPath)
+		tty := &testTty{}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), []string{"ur", "support", "logs"}); code != urExitOk {
+			t.Fatalf("ur support logs: %d, %s", code, stderr.String())
+		}
+		return tty.written.String()
+	}
+	shown()
+	// still no room, then room
+	clock.ends <- time.Time{}
+	next()
+	if err := os.Chmod(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clock.ends <- time.Time{}
+	select {
+	case <-log.opened:
+	case <-ctx.Done():
+		t.Fatal("the ring does not open though there is room")
+	}
+	if written := shown(); !strings.Contains(written, "daemon.started") || !strings.Contains(written, "support_log.opened") {
+		t.Fatalf("the ring that opened late lacks the daemon's start:\n%s", written)
+	}
+	stop(sidecar.SupportLogStopReasonClosed)
 }
