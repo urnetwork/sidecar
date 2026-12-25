@@ -272,6 +272,46 @@ func TestEnclaveLifecycleStopAndStart(t *testing.T) {
 	}
 }
 
+// The device that started an enclave stopped before it saved that the room runs. The room costs money, so the person can
+// stop it and remove it. Nothing starts it again by itself.
+func TestEnclaveRoomStopsThoughItsStartWasCutOff(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	ctx := t.Context()
+	read, err := world.keeper.Store.Read(ctx, world.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.File.Incarnations[0].Step = EnclaveStepAdmitted
+	if _, err := world.keeper.Store.Write(ctx, read, read.File); err != nil {
+		t.Fatal(err)
+	}
+	causes := []uint32{}
+	recorder := &EnclaveRecorder{Store: world.keeper.Store, Append: func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+		causes = append(causes, draft.Body.(*protocol.EnclaveEntryBody).GetCause())
+		return nil, draft.check()
+	}}
+	lifecycle := &EnclaveLifecycle{
+		Store: world.keeper.Store, Keeper: world.keeper, RecordStop: recorder.Stop,
+		RequestStop: func(ctx context.Context, target EnclaveLifecycleTarget) error {
+			world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+			return nil
+		},
+	}
+	review, err := lifecycle.ReviewChange(ctx, world.enclaveId, false)
+	if err != nil {
+		t.Fatalf("a running room can't be stopped: %v", err)
+	}
+	if err := lifecycle.ConfirmChange(ctx, *review, SidecarActConfirmed); err != nil ||
+		world.facts.View.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPED || !slices.Equal(causes, []uint32{enclaveRecordPerson}) {
+		t.Fatalf("the stop did not reach the room: %v, %v", err, causes)
+	}
+	world.facts.Stop, world.facts.BalanceReady, world.facts.Revoked = EnclaveStopRecord{Cause: EnclaveStopBalance}, true, true
+	card, err := world.keeper.Card(ctx, world.enclaveId)
+	if err != nil || !card.CanRemove || card.CanStart || card.Restart {
+		t.Fatalf("want a card to remove and no start, got %+v, %v", card, err)
+	}
+}
+
 // The agents' stop path cannot take down a network indexer.
 func TestEnclaveLifecycleNoRunMayStopTheIndexer(t *testing.T) {
 	world := newTestKeeperWorld(t, true, EnclaveProviderCathedral)
