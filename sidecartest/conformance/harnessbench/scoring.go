@@ -7,6 +7,8 @@ import (
 	"math/bits"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The shipped capabilities that determine which named tasks must run.

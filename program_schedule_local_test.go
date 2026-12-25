@@ -95,6 +95,8 @@ func TestScheduledAppSidecarRegistration(t *testing.T) {
 			t.Fatal(why, err)
 		}
 	}
+	// its run loop reads the identity from the keychain, which an app waits for too
+	awaitSidecarStatus(t, device, func(SidecarStatus) bool { return device.Identity() != nil })
 	refused("hosted schedules with no config follower")
 	if _, err := device.FollowConfig(nil); err != nil {
 		t.Fatal(err)

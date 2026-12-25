@@ -133,6 +133,7 @@ var goAppCallRows = []*goAppCallRow{
 	{area: goAppAreaEvs, name: wire.CallList, tier: goAppTierRead, need: goAppNeedFolder, handle: goAppEvsListCall},
 	{area: goAppAreaEvs, name: wire.CallWrite, tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
 	{area: goAppAreaEvs, name: wire.CallRemove, tier: goAppTierWrite, need: goAppNeedFolder, handle: goAppEvsWriteCall},
+	{area: goAppAreaEvs, name: wire.CallWatch, tier: goAppTierRead, need: goAppNeedFolder, serve: goAppEvsWatchCall},
 	{area: goAppAreaMail, name: wire.CallSend, tier: goAppTierOutward, need: goAppNeedRecipient, handle: goAppMailSendCall},
 }
 

@@ -90,6 +90,9 @@ type InferSettings struct {
 	// How long a canceled call's helper may take to stop it before the helper is ended, which frees its engine: 10
 	// seconds, many times a stream's cancel. Non-positive ends the helper at once.
 	EngineCancelTimeout time.Duration
+	// Wait before an app's engine is told again to stop a canceled call that hasn't ended: 100 milliseconds. Told as the call
+	// is only just given to it, it may know of none. Non-positive tells it once.
+	EngineCancelAgainInterval time.Duration
 	// Wait before a call asks again for an engine that a feature's question still lets go of (infer_question_line.go): 50
 	// milliseconds. Non-positive asks again at once.
 	EngineQuestionRetryInterval time.Duration
@@ -379,6 +382,7 @@ func DefaultInferSettings() *InferSettings {
 		EngineInstanceMaxCount:      2,
 		EngineLoadTimeout:           5 * time.Minute,
 		EngineCancelTimeout:         10 * time.Second,
+		EngineCancelAgainInterval:   100 * time.Millisecond,
 		EngineStopTimeout:           5 * time.Second,
 		EngineQuestionRetryInterval: 50 * time.Millisecond,
 		EngineCheckTimeout:          20 * time.Second,

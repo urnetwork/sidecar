@@ -209,8 +209,9 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 		proposal.Kind = TeamAccessProposalAuthority
 		proposal.Needed, _ = state.Threshold()
 		proposal.Counted = len(state.countedAt(held.statement.signers, targets, self.nowMs))
-		if proposal.StopBy, proposal.Alone = state.recoveryRule(held); proposal.Alone {
-			proposal.Needed = 1
+		if held.windowed() {
+			rule := state.recoveryRule(held)
+			proposal.StopBy, proposal.Alone, proposal.Needed = rule.StopBy, rule.Alone, state.recoveryNeeds(held)
 		}
 	}
 	for _, signer := range held.statement.signers {
