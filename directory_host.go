@@ -82,6 +82,7 @@ type DirectoryHostArgs struct {
 	Erasure *DirectoryErasureSettings
 }
 
+// Has the poster of a grant tell this build's directory that it was answered.
 func init() {
 	directoryGrantAnswered = (*Sidecar).goOnAfterGrant
 }

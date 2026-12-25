@@ -214,8 +214,6 @@ func TestSidecarFetchesThePolicyByItsPlatformsTransport(t *testing.T) {
 	settings := testSidecarSettings(platform)
 	settings.Attest = DefaultAttestSettings()
 	settings.Attest.FetchBaseUrls = []string{"https://key-origin.example" + testAttestPolicyBasePath}
-	// the refusal of a policy nobody serves is what ends the fetch, so no schedule is needed
-	settings.Attest.FetchInterval = 0
 	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
 	gate, err := sidecar.ComputePolicyGate()
 	if err != nil {
@@ -226,15 +224,19 @@ func TestSidecarFetchesThePolicyByItsPlatformsTransport(t *testing.T) {
 	}
 	platform.stateLock.Lock()
 	defer platform.stateLock.Unlock()
-	policies := 0
+	policies := map[string]int{}
 	for _, asked := range platform.asked {
 		if strings.HasPrefix(asked, "https://key-origin.example"+testAttestPolicyBasePath+"/") {
-			policies += 1
+			policies[asked] += 1
+			// by the refused work, and by the schedule that it began
+			if 2 < policies[asked] {
+				t.Errorf("%s was asked %d times", asked, policies[asked])
+			}
 		}
 	}
 	// the tickets of the days a window covers, and the version after the one held
-	if want := int(settings.Attest.TicketMaxWindow/computePolicyDay) + 1; policies != want {
-		t.Errorf("the platform carried %d of the policy's requests, not %d: %v", policies, want, platform.asked)
+	if want := int(settings.Attest.TicketMaxWindow/computePolicyDay) + 1; len(policies) != want {
+		t.Errorf("the platform carried %d of the policy's files, not %d: %v", len(policies), want, platform.asked)
 	}
 }
 

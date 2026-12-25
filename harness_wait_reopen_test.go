@@ -227,16 +227,32 @@ func TestHarnessParkedCallWaitsOverRestart(t *testing.T) {
 	}
 }
 
-// A call nobody decided expires at the time it was given, not at one the restart gave it.
+// A call nobody decided expires at the time it was given, not at one the restart gave it. The run's own time was up long
+// before, so the message alone arrives, once, and no model is asked (§35.9), as where no restart came between
+// (TestHarnessParallelParkedDisclosure's day).
 func TestHarnessParkedCallExpiresOverRestart(t *testing.T) {
 	daemon := newTestParkedDaemon(t, nil)
+	calls := len(daemon.world.router.made())
 	daemon.harness.Close()
 	daemon.world.clock.Advance(daemon.view.Expires.Sub(daemon.world.clock.Now()) + time.Minute)
-	daemon.world.router.script(harnessTextCall("Understood."))
 	daemon.start(t)
 	daemon.settled(t)
-	if heard := daemon.heard(); daemon.approval.effect.count() != 0 || !strings.Contains(heard, "no decision came by") {
-		t.Fatalf("%d runs, the agent heard %q", daemon.approval.effect.count(), heard)
+	nodes, err := daemon.args.RunReader.Nodes(t.Context(), daemon.agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := []string{}
+	for _, node := range nodes {
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleUser && strings.Contains(message.Text(), "Your call send (held") {
+			told = append(told, message.Text())
+		}
+	}
+	want := "no decision came by " + daemon.view.Expires.UTC().Format(time.RFC3339) + ", so it did not run"
+	if daemon.approval.effect.count() != 0 || len(told) != 1 || !strings.HasSuffix(told[0], want) {
+		t.Fatalf("%d runs, the agent was told %q, not %q", daemon.approval.effect.count(), told, want)
+	}
+	if made := len(daemon.world.router.made()); made != calls {
+		t.Fatalf("a run whose time is up asked the model %d times", made-calls)
 	}
 }
 

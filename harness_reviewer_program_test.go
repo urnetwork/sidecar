@@ -71,7 +71,7 @@ func TestHarnessReviewProgramQuote(t *testing.T) {
 
 // One listing of an enclave's models reads its sponsor's picks once, and the next one reads them again.
 func TestProgramReviewersEnclaveConfig(t *testing.T) {
-	device, other := &Sidecar{}, &Sidecar{}
+	device, other := &Sidecar{settings: DefaultSidecarSettings()}, &Sidecar{settings: DefaultSidecarSettings()}
 	reads, fail := 0, errors.New("away")
 	read := func(config *MemberHarnessConfigRead, err error) func() (*MemberHarnessConfigRead, error) {
 		return func() (*MemberHarnessConfigRead, error) {

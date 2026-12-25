@@ -26,8 +26,8 @@ func TestUpdateNamesEachCloudImagesOwnWay(t *testing.T) {
 		if err := os.WriteFile(world.settings.ImageMarkerPath, []byte(marker), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		code, stdout, stderr := world.update(nil, "--check")
-		if code != urUpdateExitNewer || !strings.Contains(stdout, want) || strings.Contains(stdout, move) == strings.Contains(stdout, anew) {
+		code, stdout, stderr := world.update(nil)
+		if code != urExitOk || !strings.Contains(stdout, want) || strings.Contains(stdout, move) == strings.Contains(stdout, anew) {
 			t.Errorf("%q: %d %q %q", marker, code, stdout, stderr)
 		}
 	}

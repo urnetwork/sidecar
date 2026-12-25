@@ -447,17 +447,24 @@ func TestHandleRefusesReservedTypes(t *testing.T) {
 func TestCallTooLargeForThePeer(t *testing.T) {
 	pair := newTestRpcPair(t)
 	a := pair.add(nil, nil)
+	bound := 0
 	b := pair.add(nil, func(settings *SidecarProtocolSettings) {
-		// a Hello's bound stays within reassembly's, and above the double-signed binding's ~5.6 KB Hello (§6.5)
-		settings.ReassemblyMaxBodyByteCount = 8 * 1024
-		settings.HelloMaxBodyByteCount = 8 * 1024
+		// as low as reassembly's bound goes: a Hello under double signatures comes near its own, which stays within it
+		// (§6.5)
+		settings.ReassemblyMaxBodyByteCount = settings.HelloMaxBodyByteCount
+		bound = int(settings.HelloMaxBodyByteCount)
 	})
 	testEchoHandler(t, b, nil)
-	_, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, make([]byte, 8*1024+1), nil)
+	// one at the bound arrives, so what refuses the next is its size and no Hello
+	if echo, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, make([]byte, bound), nil); err != nil || len(echo) != bound+1 {
+		t.Fatalf("%d B, %v", len(echo), err)
+	}
+	sentCount := len(testSentOfType(a, testCallType))
+	_, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, make([]byte, bound+1), nil)
 	if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_TOO_LARGE {
 		t.Errorf("err %v", err)
 	}
-	if len(testSentOfType(a, testCallType)) != 0 {
+	if len(testSentOfType(a, testCallType)) != sentCount {
 		t.Errorf("a body past the peer's bound was sent")
 	}
 }
@@ -465,11 +472,12 @@ func TestCallTooLargeForThePeer(t *testing.T) {
 // An answer past what the caller's Hello says it takes is TOO_LARGE at once, and one at that bound arrives whole. The
 // caller would drop a larger body unread and wait out its deadline, again at each retry.
 func TestAnswerTooLargeForTheCaller(t *testing.T) {
-	const bound = 8 * 1024
 	pair := newTestRpcPair(t)
+	bound := 0
 	a := pair.add(nil, func(settings *SidecarProtocolSettings) {
-		settings.ReassemblyMaxBodyByteCount = bound
-		settings.HelloMaxBodyByteCount = bound
+		// as low as reassembly's bound goes (TestCallTooLargeForThePeer)
+		settings.ReassemblyMaxBodyByteCount = settings.HelloMaxBodyByteCount
+		bound = int(settings.HelloMaxBodyByteCount)
 	})
 	b := pair.add(nil, nil)
 	remove, err := b.subprotocol.Handle(testCallType, func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {

@@ -377,7 +377,7 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	}
 	budgets := self.harness.runBudgets
 	if budgets == nil {
-		return nil, refuse("this device keeps no ledger of budgets, so an agent with a budget of its own sends no priced call")
+		return nil, refuse("this device keeps no ledger of budgets, so a run or an agent with a budget of its own sends no priced call")
 	}
 	worstCase, priced := budgets.WorstCase(selection.Entry)
 	if !priced {

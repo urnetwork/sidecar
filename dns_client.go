@@ -111,10 +111,12 @@ type dnsUnsentError struct {
 	err error
 }
 
+// The token error's own text.
 func (self *dnsUnsentError) Error() string {
 	return self.err.Error()
 }
 
+// The token error, for errors.Is and errors.As.
 func (self *dnsUnsentError) Unwrap() error {
 	return self.err
 }

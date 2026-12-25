@@ -55,7 +55,7 @@ func (self *threadDropSnapshot) registration() (string, error) {
 	}
 	for name := range self.Metadata {
 		switch name {
-		case ".git", "HEAD", "ORIG_HEAD", "COMMIT_EDITMSG", "FETCH_HEAD", "gitdir", "commondir", "logs/HEAD":
+		case ".git", "HEAD", "ORIG_HEAD", "AUTO_MERGE", "COMMIT_EDITMSG", "FETCH_HEAD", "gitdir", "commondir", "logs/HEAD":
 		default:
 			return "", ErrThreadFolderRefused
 		}

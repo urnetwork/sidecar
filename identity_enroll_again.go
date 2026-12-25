@@ -24,6 +24,7 @@ type enrollmentAsks struct {
 	endTime time.Time
 }
 
+// One enrollment's asks, their bound counted from now.
 func (self *Sidecar) newEnrollmentAsks() *enrollmentAsks {
 	settings := self.bundleSettings()
 	return &enrollmentAsks{sidecar: self, settings: settings, endTime: self.clock.Now().Add(settings.AskTimeout)}

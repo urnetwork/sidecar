@@ -105,11 +105,12 @@ func TestHarnessDeadlineEndsARunThatWaitsToRetry(t *testing.T) {
 		"K-8": {Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonHeld, Model: harnessTestModel, Message: "holds stand in the way"},
 	} {
 		run := newTestDeadlineEnd(t, false)
-		refuse.RetryAtMs = run.world.clock.Now().Add(time.Hour).UnixMilli()
-		run.ask(t, 20, &harnessScriptedCall{refuse: refuse})
+		// the latest time a run waits for (RetryMaxWait), which is past its deadline and its grace
+		refuse.RetryAtMs = run.world.clock.Now().Add(DefaultHarnessSettings().RetryMaxWait).UnixMilli()
+		run.ask(t, 10, &harnessScriptedCall{refuse: refuse})
 		run.waits(t, row)
 		// past the grace too, which the open step would fit
-		run.world.clock.Advance(26 * time.Minute)
+		run.world.clock.Advance(13 * time.Minute)
 		run.ended(t, HarnessStopEnded, 2)
 	}
 }
@@ -192,22 +193,22 @@ func TestHarnessDeadlineEndsARunThatNeverStarted(t *testing.T) {
 // the next one.
 func TestHarnessDeadlineOfAnItemLeavesItsRunsRetry(t *testing.T) {
 	world, _ := newHarnessWorkEventWorld(t, nil)
-	agent := world.agent(t, &HarnessAgentSpec{Name: "support", programStart: true, continuousProgram: true, programItemWindow: 20 * time.Minute}).(*harnessAgent)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "support", programStart: true, continuousProgram: true, programItemWindow: 10 * time.Minute}).(*harnessAgent)
 	const plan = `{"goal":"Support mail","open_ended":true,"done":"Each answer is checked","first_pass":["reply"],"steps":[{"id":"reply","title":"Answer a letter","state":"doing","estimate":15,"makes":["answer.json"]}]}`
 	const item = `{"step":"reply","items":[{"id":"one","name":"First","state":"doing"}]}`
 	harnessWorkPrompt(t, world, agent, [3]string{"plan", AgentToolWorkPlan, plan}, [3]string{"arrived", AgentToolWorkItems, item})
 	run := &testDeadlineEnd{world: world, agent: agent, log: harnessCollect(t, agent)}
 	made := len(world.router.made())
 	world.router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorCapacity, Model: harnessTestModel, Message: "at capacity",
-		RetryAtMs: world.clock.Now().Add(40 * time.Minute).UnixMilli()}}, harnessTextCall("The next letter is answered."))
+		RetryAtMs: world.clock.Now().Add(DefaultHarnessSettings().RetryMaxWait).UnixMilli()}}, harnessTextCall("The next letter is answered."))
 	harnessPromptIdle(t, agent, "Go on with the letters.")
 	run.waits(t, "K-7")
 	// past the item's own time and its grace
-	world.clock.Advance(30 * time.Minute)
+	world.clock.Advance(13 * time.Minute)
 	if view := world.harness.RunWaits(agent.run.Id()); len(view.Open) != 1 || view.Open[0].Row != "K-7" {
 		t.Fatalf("the run waits on %+v", view.Open)
 	}
-	world.clock.Advance(10 * time.Minute)
+	world.clock.Advance(2 * time.Minute)
 	events := run.log.until(t, HarnessEventAgentSettled)
 	if got := harnessStopReason(events[len(events)-1]); got != HarnessStopEnded || len(world.router.made()) != made+2 {
 		t.Fatalf("the program's run ended as %q after %d more calls", got, len(world.router.made())-made)

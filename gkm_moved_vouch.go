@@ -162,6 +162,7 @@ func (self *GkmGroupClient) VouchMovedForm(ctx context.Context, repoId Id) error
 	return nil
 }
 
+// VouchMovedForm without the words its error takes there.
 func (self *GkmGroupClient) vouchMovedForm(ctx context.Context, repoId Id) error {
 	state, err := self.currentState()
 	if err != nil {

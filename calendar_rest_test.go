@@ -156,7 +156,7 @@ func TestCalendarCaldavOccurrenceKeepsTheSeries(t *testing.T) {
 	}
 	override := "BEGIN:VEVENT\r\nUID:clinic@calendar.example\r\nDTSTAMP:20261201T090000Z\r\n" +
 		"RECURRENCE-ID;TZID=Europe/Berlin:20261205T090000\r\nDTSTART;TZID=Europe/Berlin:20261205T110000\r\n" +
-		"DTEND;TZID=Europe/Berlin:20261205T120000\r\nSUMMARY:Clinic, later\r\nURL:https://clinic.example/later\r\nEND:VEVENT\r\n"
+		"DTEND;TZID=Europe/Berlin:20261205T120000\r\nSUMMARY:Clinic\\, later\r\nURL:https://clinic.example/later\r\nEND:VEVENT\r\n"
 	series = strings.Replace(series, "END:VCALENDAR", override+"END:VCALENDAR", 1)
 	if _, err := stand.fake.PutCaldavObject(testCalendarUser, "personal", "clinic.ics", series); err != nil {
 		t.Fatal(err)

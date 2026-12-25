@@ -77,7 +77,7 @@ func TestOsTtyAsksASecretWithEchoOff(t *testing.T) {
 // character spelled out, and any other text shows its plain characters alone.
 // A view that draws the screen itself still moves the cursor.
 func TestOsTtyTakesNoControlFromWhatAQuestionQuotes(t *testing.T) {
-	file, err := os.Create(filepath.Join(t.TempDir(), "terminal"))
+	file, err := os.OpenFile(filepath.Join(t.TempDir(), "terminal"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,11 @@ func TestOsTtyTakesNoControlFromWhatAQuestionQuotes(t *testing.T) {
 		Holders: []*urEvsEraseHolder{{SidecarId: "one", Name: "Ana\x1b]0;x\x07\tdesk"}},
 	})
 	cli, _, _ := newTestUrCli("none")
-	cli.openTty = func() (urTty, error) { return &osTty{file: file, reader: tty.reader}, nil }
+	cli.openTty = func() (urTty, error) {
+		// a file of its own on the terminal, as /dev/tty is opened: the question closes what it asked on
+		opened, err := os.OpenFile(file.Name(), os.O_WRONLY|os.O_APPEND, 0)
+		return &osTty{file: opened, reader: tty.reader}, err
+	}
 	if yes, err := confirmOnTty(cli, "Erase \x1b[8ma.txt?\nIt is destroyed for good."); err != nil || !yes {
 		t.Fatalf("confirmed %t, %v", yes, err)
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Has an import ask what this build's mounts applied (evs_imported.go).
 func init() {
 	evsImportedApplied = evsLocalApplied
 }
