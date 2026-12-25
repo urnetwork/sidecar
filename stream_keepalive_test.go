@@ -110,7 +110,7 @@ func TestStreamSilenceAsksForAContractByThePeer(t *testing.T) {
 	const streamCount = 1000
 	pair, a, b := newTestStreamSides(t, func(settings *SidecarProtocolSettings) {
 		// the credit for so many windows with one peer
-		settings.StreamPeerCreditByteCount = streamCount * settings.StreamInitialWindowByteCount
+		settings.StreamPeerCreditByteCount = 2 * streamCount * settings.StreamMinWindowByteCount
 		settings.StreamProcessCreditByteCount = 2 * settings.StreamPeerCreditByteCount
 	})
 	incomings := testStreamAccepting(t, a, testStreamTarget)
