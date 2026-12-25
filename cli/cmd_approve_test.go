@@ -19,18 +19,23 @@ type testUrApprovalsTarget struct {
 	decisions []string
 	// the plan a revoke answer signs, nil for a device that may sign none
 	revokePlan *sidecar.DeviceRevokePlan
+	// the network each call named, after its method
+	networks []string
 }
 
-func (self *testUrApprovalsTarget) pendingApprovals() ([]*sidecar.SidecarApprovalItem, error) {
+func (self *testUrApprovalsTarget) pendingApprovals(network string) ([]*sidecar.SidecarApprovalItem, error) {
+	self.networks = append(self.networks, urMethodApprovalsList+" "+network)
 	return self.items, nil
 }
 
-func (self *testUrApprovalsTarget) decideApproval(ctx context.Context, approvalId sidecar.Id, decision string) error {
+func (self *testUrApprovalsTarget) decideApproval(ctx context.Context, network string, approvalId sidecar.Id, decision string) error {
+	self.networks = append(self.networks, urMethodApprovalsDecide+" "+network)
 	self.decisions = append(self.decisions, approvalId.String()+" "+decision)
 	return nil
 }
 
-func (self *testUrApprovalsTarget) approvalRevokePlan(approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
+func (self *testUrApprovalsTarget) approvalRevokePlan(network string, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
+	self.networks = append(self.networks, urMethodApprovalsRevokePlan+" "+network)
 	if self.revokePlan == nil {
 		return nil, &sidecar.DeviceRevokeError{Code: sidecar.DeviceRevokeCodeNotCapable}
 	}

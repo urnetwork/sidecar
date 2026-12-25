@@ -20,7 +20,7 @@ func TestDaemonApprovalFileGoesToNoAgentsSession(t *testing.T) {
 	underHarness := false
 	var file *DaemonMethod
 	for _, method := range DaemonApprovalRequestMethods(&DaemonApprovalRequests{
-		File: func(ctx context.Context, approvalId Id, index int) (*SupportFileShown, error) {
+		File: func(ctx context.Context, network string, approvalId Id, index int) (*SupportFileShown, error) {
 			reads += 1
 			return &SupportFileShown{SupportFileCard: SupportFileCard{Index: index, Name: "notes.txt", Type: ApprovalFileText}, Lines: []string{"step 3"}}, nil
 		},

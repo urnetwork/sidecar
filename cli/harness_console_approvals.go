@@ -54,7 +54,7 @@ func (self *urHarnessView) approvalHere(ctx context.Context, approval *urHarness
 		return nil, true, nil
 	}
 	reply := &urRequestsReply{}
-	if err := self.call(ctx, urMethodApprovalsRequests, nil, reply); err != nil {
+	if err := self.call(ctx, urMethodApprovalsRequests, &sidecar.DaemonApprovalsParams{Network: self.network}, reply); err != nil {
 		return nil, false, err
 	}
 	index := slices.IndexFunc(reply.Items, func(item *urRequestItem) bool {
@@ -119,5 +119,5 @@ func (self *urHarnessLiveScreen) decideApproval(ctx context.Context, target urHa
 	if approval == nil {
 		return nil
 	}
-	return self.view.call(ctx, urMethodApprovalsRequest, &urRequestDecideParams{ApprovalId: approval.id, Decision: target.choice}, nil)
+	return self.view.call(ctx, urMethodApprovalsRequest, &urRequestDecideParams{Network: self.view.network, ApprovalId: approval.id, Decision: target.choice}, nil)
 }

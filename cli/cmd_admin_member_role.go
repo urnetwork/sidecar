@@ -356,7 +356,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 	switch {
 	case act.ProposalId != "":
 		cli.printf("the change is proposed: another Owner or Admin runs ur approve %s\n", act.ProposalId)
-		urPrintProposalWaits(ctx, cli, act.ProposalId)
+		urPrintProposalWaits(ctx, cli, "", act.ProposalId)
 	case act.Pending:
 		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
 	default:
@@ -379,9 +379,9 @@ func urMemberMovesText(proposal *urMemberProposalReply) string {
 }
 
 // The changes to the Team's people this device may sign, for ur approve's list.
-func urPendingMemberProposals(ctx context.Context, cli *urCli) ([]*urMemberProposalReply, error) {
+func urPendingMemberProposals(ctx context.Context, cli *urCli, network string) ([]*urMemberProposalReply, error) {
 	reply := &urMemberProposalsReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminMemberProposals, nil, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodAdminMemberProposals, &urMemberProposalsParams{Network: network}, false, reply); err != nil {
 		return nil, err
 	}
 	return slices.DeleteFunc(reply.Proposals, func(proposal *urMemberProposalReply) bool { return !proposal.MaySign }), nil
@@ -414,9 +414,9 @@ func urMemberProposalLines(proposal *urMemberProposalReply) []string {
 }
 
 // ur approve <proposal_id> for a change to the Team's people; found false for an id none of them has, nothing done.
-func runUrApproveMemberProposal(ctx context.Context, cli *urCli, proposalIdText string) (found bool, err error) {
+func runUrApproveMemberProposal(ctx context.Context, cli *urCli, network string, proposalIdText string) (found bool, err error) {
 	reply := &urMemberProposalsReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminMemberProposals, nil, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodAdminMemberProposals, &urMemberProposalsParams{Network: network}, false, reply); err != nil {
 		return false, err
 	}
 	var proposal *urMemberProposalReply
@@ -448,7 +448,7 @@ func runUrApproveMemberProposal(ctx context.Context, cli *urCli, proposalIdText 
 		return true, nil
 	}
 	cosigned := &urMemberCosignReply{}
-	params := &urMemberCosignParams{ProposalId: proposalIdText, Effect: proposal.Effect}
+	params := &urMemberCosignParams{Network: network, ProposalId: proposalIdText, Effect: proposal.Effect}
 	if err := cli.callDaemon(ctx, urMethodAdminMemberCosign, params, true, cosigned); err != nil {
 		return true, err
 	}
@@ -459,7 +459,7 @@ func runUrApproveMemberProposal(ctx context.Context, cli *urCli, proposalIdText 
 		cli.printf("proposal %s: approved at entry %d\n", proposalIdText, cosigned.EntryVersion)
 	default:
 		cli.printf("proposal %s: signed at entry %d; it still waits for another Owner or Admin\n", proposalIdText, cosigned.EntryVersion)
-		urPrintProposalWaits(ctx, cli, proposalIdText)
+		urPrintProposalWaits(ctx, cli, network, proposalIdText)
 	}
 	return true, nil
 }

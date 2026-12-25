@@ -61,17 +61,17 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urApproveRequestMethods)
 }
 
-// What the request methods act on: a daemon target that runs a Sidecar.
+// What the request methods act on: a daemon target that runs a Sidecar. network is the one a call names (namedSidecar).
 type urRequestsTarget interface {
-	pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error)
-	decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error
-	cancelApproval(ctx context.Context, approvalId sidecar.Id) error
-	requestFile(ctx context.Context, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error)
+	pendingRequests(ctx context.Context, network string) ([]*sidecar.SidecarRequestItem, error)
+	decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error
+	cancelApproval(ctx context.Context, network string, approvalId sidecar.Id) error
+	requestFile(ctx context.Context, network string, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error)
 	requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool
 }
 
-func (self *urDaemonNetwork) pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) pendingRequests(ctx context.Context, network string) ([]*sidecar.SidecarRequestItem, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -83,8 +83,8 @@ func (self *urDaemonNetwork) pendingRequests(ctx context.Context) ([]*sidecar.Si
 }
 
 // A confirmed control call, the person having answered on /dev/tty; an own request takes the daemon's presence prompt.
-func (self *urDaemonNetwork) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -105,8 +105,8 @@ func (self *urDaemonNetwork) presenceCheck(running *sidecar.Sidecar) sidecar.Sid
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId sidecar.Id) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) cancelApproval(ctx context.Context, network string, approvalId sidecar.Id) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -118,8 +118,8 @@ func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId side
 }
 
 // One file of the message approvalId's request names, read whole and checked on this device.
-func (self *urDaemonNetwork) requestFile(ctx context.Context, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) requestFile(ctx context.Context, network string, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -161,9 +161,9 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 // The requests waiting for this device, or an error a daemon without the methods answers.
-func urPendingRequests(ctx context.Context, cli *urCli) ([]*urRequestItem, error) {
+func urPendingRequests(ctx context.Context, cli *urCli, network string) ([]*urRequestItem, error) {
 	reply := &urRequestsReply{}
-	if err := cli.callDaemon(ctx, urMethodApprovalsRequests, nil, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodApprovalsRequests, &sidecar.DaemonApprovalsParams{Network: network}, false, reply); err != nil {
 		return nil, err
 	}
 	return reply.Items, nil
@@ -196,7 +196,8 @@ func urPrintRequests(cli *urCli, items []*urRequestItem) {
 // ur approve <id> on a request: its render on /dev/tty, then the person's yes, then the decision, signed by the
 // daemon. Without a terminal it refuses, never reading stdin.
 func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
-	items, err := urPendingRequests(ctx, cli)
+	network := urOptionString(options, "--network")
+	items, err := urPendingRequests(ctx, cli, network)
 	if err != nil {
 		return err
 	}
@@ -273,7 +274,7 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 	}
 	var filesShown []string
 	if approving && item.Files != nil {
-		if filesShown, err = urShowRequestFiles(ctx, cli, tty, approvalId, item.Files.Files); err != nil {
+		if filesShown, err = urShowRequestFiles(ctx, cli, tty, network, approvalId, item.Files.Files); err != nil {
 			tty.Close()
 			return err
 		}
@@ -304,7 +305,7 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	params := &urRequestDecideParams{ApprovalId: approvalId, Decision: decision, Uses: uses, Events: events, FilesShown: filesShown}
+	params := &urRequestDecideParams{Network: network, ApprovalId: approvalId, Decision: decision, Uses: uses, Events: events, FilesShown: filesShown}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
 		return err
 	}
@@ -314,11 +315,11 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 
 // Prints each text file of a message whole on tty, under a bar as untrusted text is, and answers the hashes of what it
 // printed.
-func urShowRequestFiles(ctx context.Context, cli *urCli, tty io.Writer, approvalId sidecar.Id, files []*sidecar.SupportFileCard) ([]string, error) {
+func urShowRequestFiles(ctx context.Context, cli *urCli, tty io.Writer, network string, approvalId sidecar.Id, files []*sidecar.SupportFileCard) ([]string, error) {
 	shown := []string{}
 	for _, file := range files {
 		reply := &urApprovalFileReply{}
-		if err := cli.callDaemon(ctx, urMethodApprovalsFile, &urApprovalFileParams{ApprovalId: approvalId, Index: file.Index}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodApprovalsFile, &urApprovalFileParams{Network: network, ApprovalId: approvalId, Index: file.Index}, false, reply); err != nil {
 			return nil, err
 		}
 		if reply.SupportFileCard == nil || reply.Type != sidecar.ApprovalFileText || reply.Sha256 != file.Sha256 {
@@ -396,7 +397,7 @@ func runUrApproveCancel(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodApprovalsCancel, &urApprovalCancelParams{ApprovalId: approvalId}, true, nil); err != nil {
+	if err := cli.callDaemon(ctx, urMethodApprovalsCancel, &urApprovalCancelParams{Network: urOptionString(options, "--network"), ApprovalId: approvalId}, true, nil); err != nil {
 		return err
 	}
 	cli.printf("%s: cancelled\n", approvalId)
