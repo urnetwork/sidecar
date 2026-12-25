@@ -15,6 +15,7 @@ func TestUrStatusStorageLine(t *testing.T) {
 	indexerId := sidecar.NewId()
 	for want, state := range map[string]*sidecar.DaemonStorageState{
 		"storage:    hosted":                                         {Mode: "hosted"},
+		"storage:    hosted, 3 changes waiting":                      {Mode: "hosted", Queued: 3},
 		"storage:    island on this device (desk)":                   {Mode: "island", Holder: "desk", HolderThis: true},
 		"storage:    network on indexer, full, 12 changes waiting":   {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true, Full: true, Queued: 12},
 		"storage:    network on indexer":                             {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true},

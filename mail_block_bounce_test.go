@@ -219,17 +219,32 @@ func TestMailBlockRecordThatDoesNotDecodeHoldsNoMail(t *testing.T) {
 		decision []byte
 		// The file of the returned reply's outcomes, nil for the one that was written.
 		outcomes []byte
+		// Whether the decision's file has no key to open it by.
+		unopened bool
 	}{
 		{name: "a decision cut short", decision: []byte(`{"sender":`)},
 		{name: "another sender's decision", decision: anothers},
 		{name: "a decision past its bound", decision: bytes.Repeat([]byte(" "), DefaultMailBlockSettings().DecisionMaxByteCount+1)},
+		{name: "a decision that does not open", decision: anothers, unopened: true},
 		{name: "outcomes cut short", outcomes: []byte{0xff}},
 	} {
 		world, sendId, records := newTestMailBlockSentReply(t)
 		client := world.client
 		now := client.clock.Now()
-		if test.decision != nil {
-			records.put(mailBlockSender{Kind: "address", Value: "ada@sender.example"}.path(), test.decision)
+		path := mailBlockSender{Kind: "address", Value: "ada@sender.example"}.path()
+		switch {
+		case test.unopened:
+			if _, err := records.Write(t.Context(), []*mailStoreWrite{{Path: path, Content: test.decision}}); err != nil {
+				t.Fatal(err)
+			}
+			for _, slotId := range records.slotIdsOf(path) {
+				delete(records.heldSlotIds, slotId)
+			}
+			if _, _, err := records.Read(t.Context(), path, len(test.decision)); !errors.Is(err, ErrEvsEntryRefused) {
+				t.Fatalf("the decision opens: %v", err)
+			}
+		case test.decision != nil:
+			records.put(path, test.decision)
 		}
 		if test.outcomes != nil {
 			book, err := client.blockBook(t.Context())

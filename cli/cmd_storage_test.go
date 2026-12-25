@@ -81,6 +81,27 @@ func testUrStorageIsland() *sidecar.DaemonStorageReply {
 	}}
 }
 
+// ur storage left names the storage in use as what it is, hosted or at home: ur storage status sends a person on hosted
+// storage here too, whose device holds no store of its own that could refuse what is left.
+func TestUrStorageLeftSpeaksOfTheStorageInUse(t *testing.T) {
+	reply := &sidecar.DaemonStorageLeftReply{Items: []*sidecar.DaemonStorageLeftItem{{Kind: "message", Count: 1, MadeMs: 1767225600000}}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodStorageLeft,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) { return reply, nil }}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "left"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	want := "2026-01-01 00:00  message\n" +
+		"this device made these for storage it used before, and the storage it uses now does not hold them. They go there should this device use that storage again; ur storage left <folder> writes them out.\n"
+	if stdout.String() != want {
+		t.Errorf("got %q, want %q", stdout.String(), want)
+	}
+}
+
 // ST3 (§48.11): a hosted store on credits says what it holds, what is set aside for it and why, and what an unfunded
 // reserve stops, under the status lines; a store with no reserve yet says nothing more.
 // While the network is suspended it names the day its files are deleted and the way out, to a person who may take it.

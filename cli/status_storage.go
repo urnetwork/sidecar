@@ -39,13 +39,15 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 		if state.Full {
 			line += ", full"
 		}
-		if 0 < state.Queued {
-			line += ", " + urStorageWaitingText(state.Queued)
-		}
-		if text := urStorageMovingText(state); text != "" {
-			line += "\n            " + text
-		}
-	} else if text := urStorageNotOpenText(state); text != "" {
+	}
+	if 0 < state.Queued {
+		// on hosted storage too: what this device still has to send is on it alone
+		line += ", " + urStorageWaitingText(state.Queued)
+	}
+	if text := urStorageMovingText(state); state.Mode != "hosted" && text != "" {
+		line += "\n            " + text
+	}
+	if text := urStorageNotOpenText(state); state.Mode == "hosted" && text != "" {
 		// a store of before the plan serves until it has moved (D-EVS-80)
 		line += "\n            the storage on this device, in use until it has moved, is not open: " + text
 	}

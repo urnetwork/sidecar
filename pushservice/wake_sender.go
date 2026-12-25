@@ -17,8 +17,10 @@
 //	          as the window (WakeRateScript), each expiring on its own within the hour
 //	send      the vendor, retried after a 429, a 5xx or no answer at most RetryCount (3) times, backing off from
 //	          RetryBackoff, doubling, or as long as the vendor asks, and never past MaxAge from the hint. An entry
-//	          waits for its retry in the heap and not at a worker, so a vendor's wait keeps no other phone's wake;
-//	          at the retry the rows above but window and caps, taken once a wake, are settled again. APNs' 410 or
+//	          waits for its retry in the heap and not at a worker, so a vendor's wait keeps no other phone's wake,
+//	          and is kept from being claimed meanwhile (WakeKeepScript, as the wait begins and each ClaimInterval):
+//	          another sender would take a second window and count, and ask the vendor before its time. At the
+//	          retry the rows above but window and caps, taken once a wake, are settled again. APNs' 410 or
 //	          FCM's UNREGISTERED tombstones the client's row only while its revision is the tokrev read with that
 //	          token (WakeTokenStore), so a newer registration survives, and the store applies the tombstone by
 //	          §18.7's script
@@ -45,6 +47,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -59,7 +62,7 @@ import (
 type WakeSenderRedis interface {
 	// See sidecar.Redis.
 	GetMany(ctx context.Context, keys []string) (values [][]byte, err error)
-	// See sidecar.Redis: WakeGroupCreateScript and WakeRateScript.
+	// See sidecar.Redis: WakeGroupCreateScript, WakeRateScript and WakeKeepScript.
 	RunScript(ctx context.Context, script *sidecar.RedisScript, keys []string, args []string) (*sidecar.RedisReply, error)
 	// See sidecar.Redis.
 	StreamGroupRead(ctx context.Context, key string, group string, consumer string, count int64, block time.Duration) (entries []*sidecar.RedisStreamEntry, err error)
@@ -370,6 +373,29 @@ return 1
 `,
 }
 
+// Keeps a consumer's pending entries from being claimed: each counts as idle from now, where it is still the consumer's
+// and in the stream. One that another consumer claimed stays its. KEYS: the shard. ARGV: the group, the consumer and the
+// entries' ids. Answers how many it kept.
+var WakeKeepScript = &sidecar.RedisScript{
+	Name: "pushservice.wake_keep",
+	Source: `
+if #KEYS ~= 1 or #ARGV < 3 then
+  return redis.error_reply('ERR wrong number of arguments')
+end
+local kept = 0
+for i = 3, #ARGV do
+  local pending = redis.pcall('XPENDING', KEYS[1], ARGV[1], ARGV[i], ARGV[i], 1, ARGV[2])
+  if pending.err then
+    return pending
+  end
+  if #pending == 1 then
+    kept = kept + #redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, ARGV[i], 'JUSTID')
+  end
+end
+return kept
+`,
+}
+
 // Holds entries read or claimed from streamKey until due; one malformed is acknowledged and dropped, and
 // one already held is held once.
 func (self *WakeSender) hold(streamKey string, entries []*sidecar.RedisStreamEntry, claimed bool) {
@@ -421,8 +447,24 @@ func (self *WakeSender) runClaimer(next <-chan time.Time) {
 		if !self.enabled() {
 			continue
 		}
+		// before any claim, this sender's own among them, whose passes may be slow
+		self.keep(func() map[string][]string {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.held.putOff()
+		}())
 		for shard := range self.settings.Queue.ShardCount {
 			self.claimShard(WakeQueueKey(shard))
+		}
+	}
+}
+
+// Keeps the entries of streamEntryIds, by stream, from being claimed for ClaimMinIdle from now. One whose keep fails is
+// kept at the next pass, and claimed as a dead sender's where none succeeds in time.
+func (self *WakeSender) keep(streamEntryIds map[string][]string) {
+	for streamKey, entryIds := range streamEntryIds {
+		for ids := range slices.Chunk(entryIds, int(self.settings.ReadCount)) {
+			self.redis.RunScript(self.ctx, WakeKeepScript, []string{streamKey}, slices.Concat([]string{self.settings.ConsumerGroup, self.consumer}, ids))
 		}
 	}
 }
@@ -610,6 +652,8 @@ func (self *WakeSender) settle(held *wakeHeldEntry) {
 	held.submitCount, held.platform, held.answer = held.submitCount+1, platform, result
 	if result.Outcome == WakeVendorRetry {
 		if atMs, retries := self.retryAt(held); retries {
+			// it may have waited long for its due already
+			self.keep(map[string][]string{held.streamKey: {held.entryId}})
 			self.holdUntil(held, atMs)
 			return
 		}

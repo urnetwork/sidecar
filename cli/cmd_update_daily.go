@@ -267,6 +267,14 @@ func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdate
 		return &urUpdateDailyStep{}
 	}
 	wall := self.host.now()
+	if !state.CheckedAt.Equal(self.checkedAt.kept) || !state.NextCheckAt.Equal(self.nextCheckAt.kept) {
+		// another daemon or a command wrote since
+		self.unkept = false
+	}
+	if self.unkept {
+		// what the state still says is from before the checks this daemon could not write down
+		state.FailedCount = self.failedCount
+	}
 	self.checkedAt.read(state.CheckedAt, now, wall)
 	self.nextCheckAt.read(state.NextCheckAt, now, wall)
 	checkedAt, due := self.checkedAt.at, self.nextCheckAt.at
@@ -304,13 +312,16 @@ func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdate
 
 // Writes state with next as its next check, a time of the schedule that is at now as the computer's clock shows wall, and
 // goes by it and by checkedAt, the last check's, from then on. A state that could not be written holds what it held, which
-// then says nothing new: the schedule goes on in memory, and the next check writes again.
+// then says nothing new: the schedule goes on in memory, the failed checks counted with it, and the next check writes
+// again.
 func (self *urUpdater) keepSchedule(state *urUpdateState, checkedAt time.Time, next time.Time, now time.Time, wall time.Time) error {
 	state.NextCheckAt = wall.Add(next.Sub(now))
 	self.checkedAt.at, self.nextCheckAt.at = checkedAt, next
+	self.failedCount, self.unkept = state.FailedCount, true
 	if err := self.writeState(state); err != nil {
 		return fmt.Errorf("the update state could not be kept: %w", err)
 	}
 	self.checkedAt.kept, self.nextCheckAt.kept = state.CheckedAt, state.NextCheckAt
+	self.unkept = false
 	return nil
 }

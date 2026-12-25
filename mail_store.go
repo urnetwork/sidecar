@@ -95,6 +95,14 @@ var (
 	ErrMailStoreQueued = errors.New("mail store: a change of the path waits in this device's write queue")
 )
 
+// Whether err is of a file evs served whose bytes do not open, or run past their reader's bound: every read of that
+// version ends the same, so the mail that waits on it would wait for good, and its reader passes it over as one that
+// does not decode. Never a read that failed, or a key still on its way to this device.
+func mailStoreUnopened(err error) bool {
+	return errors.Is(err, ErrMailStoreTooLarge) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing) ||
+		errors.Is(err, ErrEvsEntryRefused) || errors.Is(err, ErrEvsErased)
+}
+
 // The top bit of a mail store version that names a queued change (the file header's read row), which no evs version
 // reaches.
 const mailQueuedVersionBit = uint64(1) << 63

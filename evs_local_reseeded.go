@@ -15,6 +15,9 @@
 //	         published, so what the incident took and this device still holds is not lost
 //	once     the record names the loss it goes on past, so a later replay goes on from what this one applied
 //
+// A mount may have applied more of the ref than the pin says, as where its replay stopped part way. A loss between the two
+// lowers no pin, so the mount asks for the ref's EvsReseed at the version it applied (lossPastPin).
+//
 // A push this device had sent on a lost version is dead (evs_local_journal.go's resolve): evs takes no statement whose
 // base its history does not hold.
 
@@ -22,7 +25,10 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strconv"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The ref at which a mount keeps the tip of refId that the loss at atMs took from evs.
@@ -45,10 +51,37 @@ func (self *EvsGitSyncEngine) lossOf(ref *EvsGitRef) (*EvsPinLoss, error) {
 	return pin.Loss, nil
 }
 
+// The loss of what the mount applied past the device's pin of the ref, nil where evs serves no EvsReseed for it that
+// verifies.
+func (self *EvsGitSyncEngine) lossPastPin(ctx context.Context, ref *EvsGitRef) (*EvsPinLoss, error) {
+	repoId := self.mount.RepoId
+	reply, objects, err := self.client.postRead(ctx, repoId, &protocol.EvsReadRequest{RefId: ref.RefId.Bytes(), PinVersion: ref.Version, Fresh: true})
+	if err != nil {
+		return nil, err
+	}
+	objects.close()
+	stands := reply.head.GetVersion()
+	if reply.reseed == nil || ref.Version <= stands {
+		return nil, nil
+	}
+	incidentId, _, err := self.client.verifier.checkReseed(reply.reseed, repoId, ref.RefId, reply.head)
+	if errors.Is(err, ErrEvsStatementRefused) {
+		self.client.log.Warningf("[evs]the reseed served for repo %s ref %s is refused: %v", repoId, ref.RefId, err)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &EvsPinLoss{IncidentId: incidentId, FromVersion: ref.Version, ToVersion: stands, At: self.client.clock.Now()}, nil
+}
+
 // The ref's record, started again where a site loss took versions it stands on: see the file header. headVersion is
 // evs's head of the ref, which the replay goes on to.
 func (self *EvsGitSyncEngine) restartPastReseed(ctx context.Context, ref *EvsGitRef, headVersion uint64) (*EvsGitRef, error) {
 	loss, err := self.lossOf(ref)
+	if err == nil && loss == nil && headVersion < ref.Version {
+		loss, err = self.lossPastPin(ctx, ref)
+	}
 	if err != nil || loss == nil {
 		return ref, err
 	}

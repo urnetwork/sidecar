@@ -221,9 +221,75 @@ data: {"type":"response.incomplete","sequence_number":2,"response":{"id":"one","
 	if stop := (&harnessStream{actualUsage: usage}).finalStopReason(nil, false, false); stop != HarnessPiStopLength {
 		t.Errorf("the agent reads a cut answer as %q", stop)
 	}
+	// the reasoning the cut fell in, and the one before a call it cut, go back to no company: nothing follows them
+	const opaque = `{"type":"reasoning","status":"completed","encrypted_content":"opaque"}`
+	const half = `{"type":"message","status":"incomplete","content":[{"type":"output_text","text":"half"}]}`
+	for _, test := range []struct {
+		output string
+		text   string
+		want   int
+	}{
+		{output: `{"type":"reasoning","status":"incomplete","encrypted_content":"cut"}`},
+		{output: opaque + `,{"type":"function_call","status":"incomplete","call_id":"b","name":"lookup","arguments":"{\"pa"}`},
+		{output: opaque + `,` + half + `,{"type":"reasoning","status":"incomplete","encrypted_content":"cut"}`, text: "half", want: 1},
+	} {
+		cut := `data: {"type":"response.created","sequence_number":0,"response":{"id":"one","model":"plain"}}
+data: {"type":"response.output_text.delta","sequence_number":1,"delta":"` + test.text + `"}
+data: {"type":"response.incomplete","sequence_number":2,"response":{"id":"one","model":"plain","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1,"output_tokens":9},"output":[` + test.output + `]}}
+`
+		usage = nil
+		if err := path.responses(strings.NewReader(cut), call, emit); err != nil || usage == nil || !usage.outputCut {
+			t.Fatalf("an answer cut in %s: %+v, %v", test.output, usage, err)
+		}
+		kept := 0
+		if usage.planReasoning != nil {
+			kept = len(usage.planReasoning.Items)
+			if kept == 0 || !bytes.Contains(usage.planReasoning.Items[kept-1], []byte("opaque")) {
+				t.Errorf("an answer cut in %s keeps %q", test.output, usage.planReasoning.Items)
+			}
+		}
+		if kept != test.want {
+			t.Errorf("an answer cut in %s keeps %d reasoning items, want %d", test.output, kept, test.want)
+		}
+	}
 	for _, broken := range []string{strings.ReplaceAll(raw, "max_output_tokens", "content_filter"), strings.ReplaceAll(raw, `"status":"incomplete","incomplete_details"`, `"status":"completed","incomplete_details"`)} {
 		if err := path.responses(strings.NewReader(broken), call, emit); err == nil {
 			t.Error("a broken answer was taken for a cut one")
 		}
+	}
+}
+
+// A plan signed in to again reads its own list at once, whatever the login before it left: a list that failed a moment
+// ago, or one its company has yet to answer.
+func TestPlanListWaitsForItsOwnLoginAlone(t *testing.T) {
+	clock := newTlsCertTestClock()
+	path := &planPath{settings: DefaultPlanSettings(), clock: clock}
+	path.settings.SignInOn = true
+	earlier, now, login := NewId(), NewId(), &PlanLogin{}
+	release, begun := path.beginList(earlier)
+	if !begun {
+		t.Fatal("the first list does not begin")
+	}
+	if _, begun := path.beginList(earlier); begun {
+		t.Error("two lists of one login at once")
+	}
+	other, begun := path.beginList(now)
+	if !begun {
+		t.Fatal("the new login waits for the list of the one before it")
+	}
+	other()
+	path.listAnswered(earlier, false)
+	release()
+	if path.listDue(earlier, login) || !path.listDue(now, login) {
+		t.Errorf("past a failed list: the login's own is due %t, the new login's %t", path.listDue(earlier, login), path.listDue(now, login))
+	}
+	clock.advance(path.settings.ModelListRetryInterval)
+	if !path.listDue(earlier, login) {
+		t.Error("the login's own is not due after its wait")
+	}
+	if release, begun := path.beginList(earlier); !begun {
+		t.Error("an answered list still holds the next")
+	} else {
+		release()
 	}
 }

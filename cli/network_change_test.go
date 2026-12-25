@@ -30,8 +30,9 @@ type testNetworkHost struct {
 	stateLock sync.Mutex
 	routes    []urDefaultRoute
 	links     map[int]urNetworkLink
-	// how many of the next readings of the routes fail
-	failureCount int
+	// how many of the next readings of the routes fail, and of an interface
+	failureCount     int
+	linkFailureCount int
 }
 
 func newTestNetworkHost() *testNetworkHost {
@@ -67,11 +68,11 @@ func (self *testNetworkHost) DefaultRoutes() ([]urDefaultRoute, error) {
 func (self *testNetworkHost) link(index int) (urNetworkLink, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	link, ok := self.links[index]
-	if !ok {
-		return urNetworkLink{}, errors.New("no such interface")
+	if 0 < self.linkFailureCount {
+		self.linkFailureCount -= 1
+		return urNetworkLink{}, errors.New("the interface did not read")
 	}
-	return link, nil
+	return self.links[index], nil
 }
 
 func (self *testNetworkHost) set(routes []urDefaultRoute, links map[int]urNetworkLink) {
@@ -84,6 +85,12 @@ func (self *testNetworkHost) failReads(count int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.failureCount = count
+}
+
+func (self *testNetworkHost) failLinks(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.linkFailureCount = count
 }
 
 func (self *testNetworkHost) notice(t *testing.T) {
@@ -306,6 +313,37 @@ func TestNetworkWatchReadsAgainAfterAFailure(t *testing.T) {
 	watch.settle(t, 0)
 	if count := watch.changeCount(t); count != 1 {
 		t.Fatalf("%d changes", count)
+	}
+}
+
+// An interface that did not read is no interface that carries nothing: the reading is made again with no further notice,
+// and the lines hear of the new path once, where another default route stands behind it too. One that is gone carries
+// nothing.
+func TestNetworkWatchReadsAgainAfterAnInterfaceThatDidNotRead(t *testing.T) {
+	const home, wired = 4, 5
+	homeRoute, wiredRoute := testDefaultRoute(home, "192.0.2.1", 100), testDefaultRoute(wired, "203.0.113.1", 50)
+	links := map[int]urNetworkLink{home: testNetworkLink("192.0.2.20/24"), wired: testNetworkLink("203.0.113.9/24")}
+	host := newTestNetworkHost()
+	host.set([]urDefaultRoute{homeRoute}, links)
+	watch := newTestNetworkWatch(t, host)
+	if count := watch.changeCount(t); count != 0 {
+		t.Fatalf("%d changes at the start", count)
+	}
+	host.set([]urDefaultRoute{wiredRoute, homeRoute}, links)
+	host.failLinks(1)
+	watch.settle(t, 1)
+	// no notice from here on
+	watch.settle(t, 0)
+	if count := watch.changeCount(t); count != 1 {
+		t.Fatalf("%d changes to the preferred network", count)
+	}
+	host.set([]urDefaultRoute{wiredRoute, homeRoute}, map[int]urNetworkLink{home: links[home]})
+	watch.settle(t, 1)
+	if count := watch.changeCount(t); count != 1 {
+		t.Fatalf("%d changes once its interface was gone", count)
+	}
+	if link, err := urReadNetworkLink(1 << 30); err != nil || link.carries || len(link.addresses) != 0 {
+		t.Fatalf("no interface reads as %+v, %v", link, err)
 	}
 }
 

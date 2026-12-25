@@ -91,11 +91,11 @@ func (self *storageFollowTestStore) serves(path string) bool {
 	return named && code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
 }
 
-// Whether the store says that the repo of path moved away.
+// Whether the store says that the repo of path moved away, or that a whole move brings it back.
 func (self *storageFollowTestStore) movedAway(path string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.refuses[path] == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED
+	return self.refuses[path] == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED || self.arrives[path]
 }
 
 // The calls since the last ask.
@@ -1932,67 +1932,126 @@ func TestStorageFollowAsksNoHolderForARepoItsDeviceMade(t *testing.T) {
 }
 
 // The network's store was at home while this device was off, took down a repo that the device had made in the hosted store,
-// and moves up again. The hosted gkm refuses that repo's keys as those of one of no right, whichever call of the device's
-// comes first: evs tells that the repo moved, so its keys are read at the holder, and the move is not taken for over before
-// the repo came.
+// and moves up again, whether or not it began to bring that repo. The hosted gkm refuses the repo's keys as those of one of
+// no right, and its evs refuses the repo as one in the making, which would end its deletion with its content at the holder.
+// Whichever call of the device's comes first, the holder is asked, and the move is not taken for over before the repo came.
 func TestStorageFollowFindsARepoItsDeviceMadeThatTheStoreTookDown(t *testing.T) {
 	const least = 200 * time.Millisecond
-	for _, followed := range []bool{false, true} {
-		world := newStorageFollowTestWorld(t)
-		device := world.device
-		madeId := world.named(t, newTestConfigNet(t))
-		made := "/evs/v1/repos/" + evsUrlId(madeId)
-		world.left.set(made, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
-		world.hosted.set(made, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
-		yes, no := true, false
-		world.hosted.gkm = storageFollowTestGkm("hosted", madeId, madeId, &no, &no)
-		world.left.gkm = storageFollowTestGkm("left", madeId, madeId, &yes, &yes)
-		world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: madeId, Role: GkmScopeRoleWrite}})
-		// a device that used no network store, and follows the move up already where a call on another repo began that
-		keep := func() {
-			used := false
-			world.record(t, func(record *StorageStateRecord) {
-				record.StoreFollowOver, record.NetworkStoreUsed = nil, &used
-				if !followed {
-					record.StoreFollowed, record.StoreFollowedHeardMs = nil, 0
-				}
-			})
-			if !device.madeRepoHosted(madeId) {
-				t.Fatal("the repo is not known as one this device made")
+	for _, c := range []struct {
+		name               string
+		followed, arriving bool
+	}{
+		{name: "nothing is followed"},
+		{name: "nothing is followed and the repo arrives", arriving: true},
+		{name: "the move is followed", followed: true},
+		{name: "the move is followed and the repo arrives", followed: true, arriving: true},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			world := newStorageFollowTestWorld(t)
+			device := world.device
+			madeId := world.named(t, newTestConfigNet(t))
+			made := "/evs/v1/repos/" + evsUrlId(madeId)
+			world.left.set(made, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+			world.hosted.set(made, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+			if c.arriving {
+				world.hosted.arrive(made)
 			}
-		}
-		keep()
-		if generations, err := world.keys.Generations(t.Context(), madeId, madeId, 0); err != nil || len(generations.GetGenerations()) != 1 ||
-			string(generations.GetGenerations()[0].GetBody()) != "left" {
-			t.Fatalf("followed %t: the keys of a repo that is to come back up: %v, %v", followed, generations, err)
-		}
-		if store, follows := device.storeFollowed(); !follows || *store.HolderId != world.holder.holderId {
-			t.Fatalf("followed %t: after the call on its keys: %+v, %t", followed, store, follows)
-		}
-		if !followed {
-			continue
-		}
+			yes, no := true, false
+			world.hosted.gkm = storageFollowTestGkm("hosted", madeId, madeId, &no, &no)
+			world.left.gkm = storageFollowTestGkm("left", madeId, madeId, &yes, &yes)
+			world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: madeId, Role: GkmScopeRoleWrite}})
+			// a device that used no network store, and follows the move already where a call on another repo began that
+			keep := func() {
+				used := false
+				world.record(t, func(record *StorageStateRecord) {
+					record.StoreFollowOver, record.NetworkStoreUsed = nil, &used
+					if !c.followed {
+						record.StoreFollowed, record.StoreFollowedHeardMs = nil, 0
+					}
+				})
+				if !device.madeRepoHosted(madeId) {
+					t.Fatal("the repo is not known as one this device made")
+				}
+			}
+			follows := func(after string) {
+				t.Helper()
+				if store, follows := device.storeFollowed(); !follows || *store.HolderId != world.holder.holderId {
+					t.Fatalf("after %s: %+v, %t", after, store, follows)
+				}
+			}
+			keep()
+			if generations, err := world.keys.Generations(t.Context(), madeId, madeId, 0); err != nil || len(generations.GetGenerations()) != 1 ||
+				string(generations.GetGenerations()[0].GetBody()) != "left" {
+				t.Fatalf("the keys of a repo that is to come back up: %v, %v", generations, err)
+			}
+			follows("the call on its keys")
+			for _, method := range []string{http.MethodGet, http.MethodDelete} {
+				keep()
+				path := made
+				if method == http.MethodGet {
+					path += "/refs"
+				}
+				if status, answer, err := world.call(t, method, path, ""); err != nil || status != http.StatusOK || answer != "left" {
+					t.Fatalf("%s of a repo that is to come back up: %d %q, %v", method, status, answer, err)
+				}
+				follows(method)
+			}
 
-		// on a full disk the move is not kept, and no call says that this device has no right to its own repo
-		keep()
-		disk := &testRoomDisk{SidecarStoreBackend: device.instance.backend}
-		device.instance.backend = disk
-		disk.full.Store(true)
-		_, err := world.keys.Generations(t.Context(), madeId, madeId, 0)
-		if _, refused := GkmErrorOf(err); err == nil || refused {
-			t.Fatalf("the keys of a repo that is to come back up, on a full disk: %v", err)
-		}
-		disk.full.Store(false)
+			// on a full disk none of it is kept, and no call says that there is no repo, or no right to it
+			keep()
+			disk := &testRoomDisk{SidecarStoreBackend: device.instance.backend}
+			device.instance.backend = disk
+			disk.full.Store(true)
+			var offline *EvsHolderOfflineError
+			if _, err := world.keys.Generations(t.Context(), madeId, madeId, 0); !errors.As(err, &offline) || !offline.Moving {
+				t.Fatalf("the keys on a full disk: %v", err)
+			}
+			if status, _, err := world.call(t, http.MethodDelete, made, ""); !errors.As(err, &offline) || !offline.Moving {
+				t.Fatalf("a deletion on a full disk: %d, %v", status, err)
+			}
+			disk.full.Store(false)
+			if !c.followed {
+				return
+			}
 
-		// no call came yet, and the holder is away
-		keep()
-		device.storageFollow().serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) { return repoId != madeId, nil }
-		world.listen()
-		wait, _ := device.followStoreMove(t.Context(), least, time.Minute)
-		storageFollowTestPass(device, wait)
-		if _, follows := device.followStoreMove(t.Context(), least, time.Minute); !follows || world.over(t) {
-			t.Errorf("the move is over with a repo still to come back: followed %t, over %t", follows, world.over(t))
-		}
+			// no call came yet, and the holder is away
+			keep()
+			device.storageFollow().serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) { return repoId != madeId, nil }
+			world.listen()
+			wait, _ := device.followStoreMove(t.Context(), least, time.Minute)
+			storageFollowTestPass(device, wait)
+			if _, follows := device.followStoreMove(t.Context(), least, time.Minute); !follows || world.over(t) {
+				t.Errorf("the move is over with a repo still to come back: followed %t, over %t", follows, world.over(t))
+			}
+		}()
+	}
+}
+
+// A device that followed a move up to its end was off while the network's store moved down and up again. A call on the keys of
+// a repo still to come back finds that out as one on the repo does, and is not answered as one of no right.
+func TestStorageFollowIsBegunAgainByTheKeysOfARepoThatMovedDown(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	device := world.device
+	repoId := world.named(t, newTestConfigNet(t))
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	store, _, _ := device.storeLeftByLog(repoId, false)
+	ended := storageStateStoreRef(store)
+	world.record(t, func(record *StorageStateRecord) { record.StoreFollowed, record.StoreFollowOver = nil, &ended })
+	yes, no := true, false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, repoId, &no, &no)
+	world.left.gkm = storageFollowTestGkm("left", repoId, repoId, &yes, &yes)
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleWrite}})
+	if _, err := world.keys.Generations(t.Context(), repoId, repoId, 0); !IsGkmStatus(err, http.StatusForbidden) || len(world.left.took()) != 0 {
+		t.Fatalf("the keys of a repo that no store has after the move: %v", err)
+	}
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+	if generations, err := world.keys.Generations(t.Context(), repoId, repoId, 0); err != nil || len(generations.GetGenerations()) != 1 ||
+		string(generations.GetGenerations()[0].GetBody()) != "left" {
+		t.Fatalf("the keys of a repo that is to come back up: %v, %v", generations, err)
+	}
+	if _, followed := device.storeFollowed(); !followed || world.over(t) {
+		t.Fatalf("after the keys of a repo that is to come back up: followed %t, over %t", followed, world.over(t))
 	}
 }
 
