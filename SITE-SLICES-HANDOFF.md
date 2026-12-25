@@ -13,7 +13,7 @@ Two changes to ur.io. The privacy page and the products page both open with "Pos
 | 3 | The part that puts a screen on a plate | the same | nothing |
 | 4 | Four slices that move: the models, mail, storage and routing | the same | step 3's component. Mail can't ship before Burner has its rules and "Done with this login" (parts C and F), nor the models before entry 6's tier page is live (Q-UI-123), nor storage before the app searches at each letter (Q-UI-124) and finds files by mail (part E), nor routing before Bridge has part D (Q-UI-126) |
 | 5 | The open source slice, with its counting script in the site's build | the same | step 3's component |
-| 6 | The check that keeps the slices equal to the app | the same | step 3 |
+| 6 | The words, copied from the app's, and a person's comparison before each release | the same | step 3 |
 
 This is third-pass work. Step 1 is small and stands alone.
 
@@ -57,7 +57,7 @@ The source of each screen is one small file in [design/mocks/slices](design/mock
    | L8 | Fully auditable and safe | A network that encrypts your device’s data end to end across it, and hides who you are from the sites you visit, anywhere in the world. Security rules, on by default, stop what causes problems: bulk mail, torrents and connections to known malware. All of it is open for anyone to audit. |
    | L7 | Flexible routing options | Tap Connect and it picks the best route for you. Or choose the provider, the mode, a fixed IP, strong anonymization and post-quantum encryption yourself. A team shares one network, with its own rules. |
    | L6 | Trustless model based on encryption | You don’t have to trust us. By default, the app seals your traffic to the providers that carry it, so our servers can’t read it. Every dot is a real provider: pale while testing, green when added, coral when rejected. |
-   | L5 | Private models, verified | Private models run in sealed hardware from verified sellers that compete on price. Local models are included, free, and fully run the app’s sandboxes on your own device. |
+   | L5 | Private models | Private models run in sealed hardware from verified sellers that compete on price. Local models are included, free, and fully run the app’s sandboxes on your own device. |
    | L3 | Quickly use your data | Search all of it in an instant. Files are linked to the conversations about them, so you can find one by what was said. All of it is fully encrypted: private to you, and accessible to all your devices, and the models and harnesses you choose. |
    | L2 | 100% open source and encrypted | Every layer runs on the same open-source SDK, free for anyone to read, audit or embed. Everything you store has full post-quantum encryption, and only you hold the keys. Then the link "Audited by Cure53, November 2026" |
    | L1 | Your own private cloud | Simple to use and scales with you. Your devices, enclaves, remote harnesses and TLS endpoints, working as one. Each one is a private island with its own address, and every link between them is encrypted. |
@@ -107,7 +107,7 @@ In `ExplodedConnect.jsx`, each deck is an `<svg>` from `ART[key]` (line 1389, an
 
 ## Step 6. The words
 
-**A slice says only what the app says.** Read its words from the app's strings by name, so that a changed string changes the slice and a missing one fails the build.
+**A slice says only what the app says.** Copy its words from the app's strings, in each language. **No build check compares them** (Q-UI-116, UI-157): before each release a person opens each screen in the app beside its slice and corrects what differs. Add that to the site's release steps, with the list of screens from entry 5's table.
 
 - Already in mmm, in `ur.io/react/src/i18n/app/sidecar/` on `ui-parity/web-next`: Burner's and the indexer's words.
 - Not there yet: Bridge, Which file? and the run. In the Android app they are `bridge_own_device`, `bridge_tagged_device`, `bridge_reachable`, `bot_file_which`, `bot_file_changed_by`, `bot_run_reply_to` and `bot_run_cost_answer` (`strings.xml` on `ui-parity/android-next`).
@@ -120,7 +120,7 @@ In `ExplodedConnect.jsx`, each deck is an `<svg>` from `ART[key]` (line 1389, an
 - **The "Audited" seal keeps its scope** round the edge, and the callout gets a link to /audit. Don't use it on another plate: Burner, Bot and storage weren't audited.
 - **One-tap enclaves and harnesses on Bridge's rows are new too:** part D. Keep the seller, its pill and the price beside the button.
 - **The calendar card names who approved it.** Keep that line: a run that has read mail can't write to a calendar unasked (COMPUTE §23.9).
-- **`bitprecipice` may be somebody's network.** Mail and the models show an address at it. Don't ship until the name is reserved for URnetwork or replaced (Q-UI-117).
+- **`bitprecipice` is the owner's network** since 2026-12-24 (Q-UI-117), so the addresses shown at it are safe to ship. Don't show an address at any other.
 - **Storage promises a name the app can't show yet.** It says "by Codex on laptop", but `file_open_target.go:180` in this repo sends a raw device ID, and a file on a disk has no writer at all. That is a fix in the core.
 - **Screen readers** skip the screens (`aria-hidden`), as they skip the drawings today. The callout has to stand alone, on phones too, where only the larger words can be read.
 - **Don't test Safari from its own snapshots.** Playwright's WebKit and `WKWebView.takeSnapshot` flatten 3D, so the upper plates seem to lie on the open one. Safari itself draws the stack right: checked on an iPad simulator, 2026-12-24. Use `simctl io screenshot` or a real screen.
@@ -129,7 +129,7 @@ In `ExplodedConnect.jsx`, each deck is an `<svg>` from `ART[key]` (line 1389, an
 - **"This phone" must not cover its neighbours.** Its label hangs from the plate's near corner. Where that is over the laptop or the home server, `drawNetworkLabels` centres it in the gap between them, and the labels' backing is now no wider than their words.
 - **Arabic.** The stack's callouts already read right to left. The screens inside must as well.
 
-## Decided, and still open
+## Decided
 
 The owner answered on 2026-12-24. What each means here:
 
@@ -143,8 +143,13 @@ The owner answered on 2026-12-24. What each means here:
 | Q-UI-129. A login the person is done with | Trash for 30 days. Its address bounces at once |
 | Q-UI-122, Q-UI-125, Q-UI-130. Three sentences | The table in step 2 has the final words |
 | Q-UI-133. A file just saved | "Changed just now by you" |
+| Q-UI-112. "Post-AI Privacy" in other languages | Translated in all six |
+| Q-UI-116. Keeping the slices equal to the app | A person, before each release. No build check |
+| Q-UI-117. `bitprecipice` | Reserved |
+| Q-UI-120. The card for a mail read | The inbox's address, the sender and the subject, in the apps and the console too |
+| Q-UI-131. Line counts | Counted at each build of the site; if a count fails, the last good ones stay |
 
-Open, to build as recommended: Q-UI-131, the lines are counted at each build of the site.
+Nothing is open.
 
 ## Done when
 

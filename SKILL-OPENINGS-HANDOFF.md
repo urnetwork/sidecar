@@ -10,10 +10,10 @@ A model decides for itself whether to open a skill. Today we measure whether a s
 |---|---|---|---|
 | 1 | Detect an opening, and run the opening check on our own 14 skills | §54.2, §54.4 | nothing: **start now**, it runs before launch |
 | 2 | Openings in the eval suite and the bench, with the verdict *rarely opened* | §54.3 | the third pass |
-| 3 | Drafts that see which practice runs failed, and whose commands are run first | §54.5 | the third pass, and Q-SKO-2 |
-| 4 | A first skill for a library the person names | §54.6 | steps 2 and 3, and Q-SKO-3 |
+| 3 | Drafts that see which practice runs failed, and whose commands are run first | §54.5 | the third pass |
+| 4 | A first skill for a library the person names | §54.6 | steps 2 and 3 |
 
-**Only step 1 is approved.** The owner decided Q-SKO-1 on 2026-12-23 (CO-186): the opening check runs before launch. Build it on the recommended answers to Q-SKO-5 (a missed goal is fixed and holds no release) and Q-SKO-6 (the six pairs), which are still open. Run one pair first and report what it cost before running the other five: all six are estimated at about $177. Don't start steps 3 or 4 on the recommendation alone: step 3 refines Q-HIMP-5, which the owner decided.
+**Only step 1 starts now** (CO-186): the opening check runs before launch. Steps 2 to 4 are approved for the third pass. The owner answered the last questions on 2026-12-24 (CO-205): a missed goal is fixed and holds no release (Q-SKO-5), the check uses the six pairs (Q-SKO-6), a skill is *rarely opened* below half (Q-SKO-4), a drafting model sees which practice runs failed (Q-SKO-2, which refines Q-HIMP-5), and "Teach your agents this library" is built after steps 2 and 3 (Q-SKO-3). Run one pair first and report what it cost before running the other five: all six are estimated at about $177.
 
 ## Read first
 

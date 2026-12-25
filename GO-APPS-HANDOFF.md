@@ -1,6 +1,6 @@
 # Handoff to the implementation developer: Go apps
 
-*2026-12-24. For the developer who builds the Go toolchain, the wasm runner and the `ur` bridge. Changed the same day for CO-194: each process gets its own device and sidecar. The design is entry 4 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#4-go-apps-built-and-run-on-every-app-co-187), to become DESIGN-COMPUTE.md §55. No product code has changed. Line numbers are at 8441617e6, on the `sidecar` branch.*
+*2026-12-24. For the developer who builds the Go toolchain, the wasm runner and the `ur` bridge. Changed the same day for CO-194 (each process gets its own device and sidecar), and for CO-203 and CO-204 (the last questions). The design is entry 4 of [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md#4-go-apps-built-and-run-on-every-app-co-187), to become DESIGN-COMPUTE.md §55. No product code has changed. Line numbers are at 8441617e6, on the `sidecar` branch.*
 
 ## In short
 
@@ -28,9 +28,17 @@ A person writes Go in any app, builds it there to one `.wasm` file, and runs tha
 - None of it goes in the network extension or Android's VPN service.
 - A Go app can follow an EVS folder and is told which files changed (`ur.Watch`, §55.5.1). It is in the first version.
 
-**Open, and yours to settle on the recommended answer:** Q-WASM-7 (modules from Go's proxy), Q-WASM-8 (a prebuilt library), Q-WASM-9 (the desktop compiler is a file beside `ur`), Q-WASM-10 (an app isn't told of its own writes), Q-WASM-11 (the app remembers where it left off), Q-WASM-12 (a sidecar joins the network at its first need) and Q-WASM-14 (running Go apps show under their device). Bring a different answer back as a question.
+**Also decided (CO-203, CO-204):**
 
-**Not proven:** a real phone, a web view inside our apps, a real sidecar or a connected device for each process, and Apple's view of it. Apple has to be asked before step 4's iOS work starts (§55.9); settle with the owner who asks.
+- Modules come from Go's public proxy, through URnetwork, and are then kept in the person's EVS. The library ships prebuilt.
+- **The desktop compiler is inside `ur`,** not a file beside it. `ur` starts itself again with a hidden command for each call.
+- **`Watch` sends an app its own changes too,** marked `ev.Own`. What follows a folder is the process's device, and one device can hold many writers and readers. `ur.SkipOwn` leaves them out.
+- The app remembers where it left off. Its sidecar joins the network at its first need. Running Go apps show under their device.
+- **Apple isn't asked first.** Build it, and App Review sees it in a release. Give the iPhone's part a build switch, so that a refusal doesn't hold up the release.
+
+Nothing is open.
+
+**Not proven:** a real phone, a web view inside our apps, a real sidecar or a connected device for each process, and Apple's view of it. Apple is not asked first (CO-203), so step 4's iOS work may be refused once it is done.
 
 ## Read first
 
@@ -136,6 +144,8 @@ The pipe is shared, but each area opens its stream on it through its own import.
 - **An app an agent runs gets no more than the agent's run has,** taint included, until the person approves the file.
 - **`Subscribe` names the followed folder, not the file.** `EvsRepoChange.Paths` holds the subscription's own paths. Match the statement's path tokens to the names this device can read, and tell a write from a removal with `WritesEntry()`. A statement whose list isn't inline gives only covering folders: send `Rescan`.
 - **`Subscribe` starts from now after a restart.** Its marks are in memory. `ur.Since` has to read the log from the app's version itself.
+- **An app that writes to the folder it follows can set itself off for ever,** each turn a signed push, now that it hears its own changes. Show `ev.Own` in the library's first example.
+- **The linker claims flag names as a program starts,** and it is now linked into `ur`. Keep that away from `ur`'s own flags and those of everything it links, and measure `ur`'s start time and size with and without it.
 - **`Watch` is one call that the host answers when something has changed.** The prototype did it this way, with no new callback. Merge by path at the host while the app is busy.
 - **EVS writes can be refused.** Each is made on the version it read. Pass the conflict to the Go app as its own error; never merge or retry silently.
 - **On Community, "Keep running on" may need the data moved.** A store that lives on the phone alone stops with the app.

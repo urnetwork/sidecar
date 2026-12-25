@@ -6,12 +6,12 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 | # | Entry | Owner statements | Date | Changes |
 |---|---|---|---|---|
-| 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; the `sidecar-git` skill |
-| 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §12.4, §13.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15 and Appendix K; DESIGN.md §5.9 and §16.7 |
-| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) |
-| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-195 | 2026-12-24 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §5.5, §7.7, §7.9, §11.10, §13.7, §13.8, §16, §18.4, §18.5, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) |
-| 5 | [ur.io: "Post-AI Privacy", and real screens on the products stack](#5-urio-post-ai-privacy-and-real-screens-on-the-products-stack-ui-112) | UI-112 to UI-155 | 2026-12-24 | DESIGN-UI.md: ur.io's privacy page, the products page's stack, B18, B25, BR2 and T1; DESIGN.md §15.9 (mail rules); INTEGRATION.md. The slices: [ui-products-slices.html](design/mocks/ui-products-slices.html). For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) |
-| 6 | [Private model tiers](#6-private-model-tiers-co-196) | CO-196 to CO-201 | 2026-12-24 | DESIGN-COMPUTE.md: a new §56, and edits to §2.8, §4.3, §4.3.1, §5.4, §6.4, §7.12, §11.7, §11.10, §16.4, §23.5 and §47.6; DESIGN-UI.md T1, T3, T4, T49, T62 and a new T73; INTEGRATION.md. **All but §56.7 is in version 1.** For the implementer: [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) |
+| 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181, CO-207 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; the `sidecar-git` skill |
+| 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183, CO-206 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §12.4, §13.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15 and Appendix K; DESIGN.md §5.9 and §16.7 |
+| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186, CO-205 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) |
+| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-195, CO-203, CO-204 | 2026-12-24 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §5.5, §7.7, §7.9, §11.10, §13.7, §13.8, §16, §18.4, §18.5, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) |
+| 5 | [ur.io: "Post-AI Privacy", and real screens on the products stack](#5-urio-post-ai-privacy-and-real-screens-on-the-products-stack-ui-112) | UI-112 to UI-157 | 2026-12-24 | DESIGN-UI.md: ur.io's privacy page, the products page's stack, B18, B25, BR2 and T1; DESIGN.md §15.9 (mail rules); INTEGRATION.md. The slices: [ui-products-slices.html](design/mocks/ui-products-slices.html). For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) |
+| 6 | [Private model tiers](#6-private-model-tiers-co-196) | CO-196 to CO-202 | 2026-12-24 | DESIGN-COMPUTE.md: a new §56, and edits to §2.8, §4.3, §4.3.1, §5.4, §6.4, §7.12, §11.7, §11.10, §16.4, §23.5 and §47.6; DESIGN-UI.md T1, T3, T4, T49, T62 and a new T73; INTEGRATION.md. **All but §56.7 is in version 1.** For the implementer: [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) |
 
 ## 1. jj beside git, and one packed store per repo (CO-180)
 
@@ -21,7 +21,9 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 > CO-181: "`The saving comes from agents sharing one copy of the history, and both tools can do that.` make sure our ur-git also incorporates the savings" (2026-12-22)
 
-**Status.** Drafted 2026-12-22. CO-181 decides that `ur git` gets part A's savings, and so Q-JJ-1. CO-183 (entry 2) decides Q-JJ-2: it lands in the third pass, first. The other questions are open, each with a recommended answer. The ones about storage are Q-JJ-6 to Q-JJ-10.
+> CO-207: Answered one at a time (2026-12-24): Q-JJ-3 "Yes, tested each release (Recommended)"; Q-JJ-4 "Build it now"; Q-JJ-5 "On for everyone"; Q-JJ-6 "Yes (Recommended)"; Q-JJ-7 "Yes (Recommended)"; Q-JJ-8 "The outline, rest on demand (Recommended)"; Q-JJ-9 "Trim now"; Q-JJ-10 "After 30 days (Recommended)"
+
+**Status.** Drafted 2026-12-22. CO-181 decides that `ur git` gets part A's savings, and so Q-JJ-1. CO-183 (entry 2) decides Q-JJ-2: it lands in the third pass, first. CO-207 decides the rest, three of them against the recommendation: `ur jj` is built without waiting for the bench, new files are snapshotted everywhere, and the sealed mirror is trimmed without being measured first.
 
 ### Summary
 
@@ -35,7 +37,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 |---|---|---|---|
 | A | **One packed store per repo on each device**, which every `ur git` worktree, and any jj one, borrows from | It is what delivers the storage goal: 165 MB once, where today it would be 1.7 GB for each agent | **Decided for `ur git` (CO-181)**, first |
 | B | **Stock `jj` over `ur://`**, supported as stock git is | It already works through a stand-in for `git-remote-ur`. What is missing is identity setup, ref naming, the unmerged-work scan and tests | Yes, second |
-| C | **`ur jj`, a bundled front end** for the Harness, in Go, on part A's store | It adds undo, automatic snapshots and conflicts that don't block. It saves no space over part A, and no published measurement shows agents do better with jj | Only if a bench shows a gain |
+| C | **`ur jj`, a bundled front end** for the Harness, in Go, on part A's store | It adds undo, automatic snapshots and conflicts that don't block. It saves no space over part A, and no published measurement shows agents do better with jj | **Decided: build it** (CO-207) |
 
 ### What was measured (2026-12-22)
 
@@ -210,7 +212,7 @@ never      jj pointed straight at the daemon's bare repository (jj git init --gi
            skip the hooks that hold the committer rule and the journal
 ```
 
-#### 52.4 Part C: `ur jj`, if the bench supports it
+#### 52.4 Part C: `ur jj`
 
 One tool, `jj(args: string[])`, and `ur jj` on the command line, in Go over git_*.go and part A's store.
 
@@ -229,7 +231,7 @@ One tool, `jj(args: string[])`, and `ur jj` on the command line, in Go over git_
 - **Undo and taint.** Undo never clears a run's taint.
 - **One front end per run.** A Harness agent gets `git` or `jj`, set per model by the bench, never both.
 
-**The bench.** §34's parallel-writer tasks and the harness bench's repository tasks, run with `git` and with `jj` on part A's store, for each recommended model. It measures the tasks finished, turns, tokens and work lost. `ur jj` is built only if at least one recommended model finishes more tasks, or the same number for fewer tokens, beyond the bench's noise. Stock jj in an enclave runs it, so nothing of part C is built first.
+**The bench.** §34's parallel-writer tasks and the harness bench's repository tasks, run with `git` and with `ur jj` on part A's store, for each recommended model. It measures the tasks finished, turns, tokens and work lost. It no longer decides whether `ur jj` is built (CO-207), only who gets it: a model gets `jj` if it finishes more tasks with it, or the same number for fewer tokens, beyond the bench's noise. Until then agents get `git`, and a person can choose `jj`.
 
 #### 52.5 Work the scan would miss
 
@@ -262,9 +264,10 @@ unknown    a jj format the scan doesn't know is shown as "a jj repository this v
 - **D-JJ-1 (decided for `ur git`, CO-181).** One packed store per repo and device, borrowed by every worktree. *Why:* R-JJ-1, R-JJ-6; it saves the most, and helps git users too.
 - **D-JJ-2.** Provenance is judged per worktree, never by an object's presence in the store. *Why:* R-JJ-3; otherwise one run's fetch would launder content for another.
 - **D-JJ-3.** Stock jj is supported through `git-remote-ur`, with `ur jj setup` for identity and refs. *Why:* R-JJ-2, for little new code.
-- **D-JJ-4.** `ur jj` waits for the bench. *Why:* it saves no space, and its benefit to agents is unmeasured.
+- **D-JJ-4 (decided, CO-207).** `ur jj` is built in the third pass, without waiting for the bench. The bench decides which models get it. *Why:* the owner's choice. Waiting was recommended, since it saves no space and its benefit to agents is unmeasured.
 - **D-JJ-5.** The scan reads jj's own state and never stays silent about a repo it can't read. *Why:* R-JJ-4.
 - **D-JJ-6.** `ur git commit --amend` keeps a commit's extra headers, except signatures, as stock git does. *Why:* R-JJ-5. Today it drops them (git_commit.go:302), so amending a jj user's commit gives it a new change id.
+- **D-JJ-7 (decided, CO-207).** Where this device isn't a repo's only holder, evs's sealed mirror drops what the plain store already has. *Why:* one history is enough on one disk, and what is dropped can be fetched again.
 
 #### 52.8 Questions
 
@@ -272,21 +275,21 @@ unknown    a jj format the scan doesn't know is shown as "a jj repository this v
 
 **Q-JJ-2.** When does part A land? *Options:* (a) third pass, first; (b) pulled into the second pass. *Answer:* (a). *Decider:* owner, decided 2026-12-22 (CO-183: "Save all changes for the third pass"). Until then a full `ur git` clone of a repo this size doesn't fit the workspace cap.
 
-**Q-JJ-3.** Is stock jj supported officially? *Options:* (a) yes, tested at each release; (b) it may work, untested. *Answer:* (a). People will try it either way, and without 52.5 the scan would miss their work. *Decider:* owner.
+**Q-JJ-3.** Is stock jj supported officially? *Options:* (a) yes, tested at each release; (b) it may work, untested. *Answer:* (a). People will try it either way, and without 52.5 the scan would miss their work. *Decider:* owner, decided 2026-12-24 (CO-207).
 
-**Q-JJ-4.** Is `ur jj` built? *Options:* (a) only if the bench shows a gain; (b) now; (c) never. *Answer:* (a). *Decider:* owner.
+**Q-JJ-4.** Is `ur jj` built? *Options:* (a) only if the bench shows a gain; (b) now; (c) never. *Answer:* (b). "Now" is in the third pass, after parts A and B, since CO-183 keeps every change for it. (a) was recommended. *Decider:* owner, decided 2026-12-24 (CO-207).
 
-**Q-JJ-5.** Does stock jj keep snapshotting untracked files? *Options:* (a) yes for people, whose choice of jj it is, while in an agents' enclave `ur jj setup` sets `snapshot.auto-track` to `none()`, so agents add files by name; (b) off everywhere; (c) on everywhere. *Answer:* (a). *Decider:* owner.
+**Q-JJ-5.** Does stock jj keep snapshotting untracked files? *Options:* (a) yes for people, whose choice of jj it is, while in an agents' enclave `ur jj setup` sets `snapshot.auto-track` to `none()`, so agents add files by name; (b) off everywhere; (c) on everywhere. *Answer:* (c), so `ur jj setup` leaves `snapshot.auto-track` alone. (a) was recommended. What it leaves: an agent's stray file, a build's output or a file with a secret, can reach a commit unless `.gitignore` names it. `ur jj` leaves out what the detector flags (52.4); stock jj has no such check. *Decider:* owner, decided 2026-12-24 (CO-207).
 
-**Q-JJ-6.** Do clones made by stock git borrow the store too? *Options:* (a) yes, those `ur mount add` makes, under the same OS user; (b) no. *Answer:* (a). A plain `git clone ur://…` stays a full copy, since a remote helper can't change how git stores it. *Decider:* peer review.
+**Q-JJ-6.** Do clones made by stock git borrow the store too? *Options:* (a) yes, those `ur mount add` makes, under the same OS user; (b) no. *Answer:* (a). A plain `git clone ur://…` stays a full copy, since a remote helper can't change how git stores it. *Decider:* owner, decided 2026-12-24 (CO-207).
 
-**Q-JJ-7.** Does `ur git` gain `worktree add`, `list` and `remove`? *Options:* (a) yes; (b) no, since each clone shares the store anyway. *Answer:* (a). Agents reach for `git worktree add` on their own (§36.4), and today it answers "not supported". A new worktree carries its parent's taint mark. *Decider:* owner.
+**Q-JJ-7.** Does `ur git` gain `worktree add`, `list` and `remove`? *Options:* (a) yes; (b) no, since each clone shares the store anyway. *Answer:* (a). Agents reach for `git worktree add` on their own (§36.4), and today it answers "not supported". A new worktree carries its parent's taint mark. *Decider:* owner, decided 2026-12-24 (CO-207).
 
-**Q-JJ-8.** How much history does a phone or browser keep? *Options:* (a) commits and trees, with file contents fetched when first read; (b) everything, as a desktop does. *Answer:* (a), with (b) for a repo the person sets to Keep offline. For this repo, stock git's form of (a) is 95 MB with the files checked out, against 165 MB. *Decider:* owner.
+**Q-JJ-8.** How much history does a phone or browser keep? *Options:* (a) commits and trees, with file contents fetched when first read; (b) everything, as a desktop does. *Answer:* (a), with (b) for a repo the person sets to Keep offline. For this repo, stock git's form of (a) is 95 MB with the files checked out, against 165 MB. *Decider:* owner, decided 2026-12-24 (CO-207).
 
-**Q-JJ-9.** A desktop holds a mounted repo's history twice: the plain store, and evs's sealed mirror. Is one enough? *Options:* (a) keep both; (b) where this device is not the repo's only holder, drop from the mirror what the store already has, and fetch it again if needed. *Answer:* measure the mirror first, since its size is not known here, then (b) if it is a large share. The mirror's statements and heads always stay, as they prove the history. *Decider:* owner, after the measurement.
+**Q-JJ-9.** A desktop holds a mounted repo's history twice: the plain store, and evs's sealed mirror. Is one enough? *Options:* (a) keep both; (b) where this device is not the repo's only holder, drop from the mirror what the store already has, and fetch it again if needed. *Answer:* (b), without measuring first. Measuring first was recommended, since the mirror's size is not known here, so the saving isn't either. The mirror's statements and heads always stay, as they prove the history. *Decider:* owner, decided 2026-12-24 (CO-207).
 
-**Q-JJ-10.** When does a store leave the device? *Options:* (a) 30 days after its last worktree or mount goes, a setting; (b) at once; (c) never. *Answer:* (a). EVS still has the history, so the cost of a wrong guess is one download. *Decider:* owner.
+**Q-JJ-10.** When does a store leave the device? *Options:* (a) 30 days after its last worktree or mount goes, a setting; (b) at once; (c) never. *Answer:* (a). EVS still has the history, so the cost of a wrong guess is one download. *Decider:* owner, decided 2026-12-24 (CO-207).
 
 #### 52.9 Risks
 
@@ -296,14 +299,16 @@ unknown    a jj format the scan doesn't know is shown as "a jj repository this v
 | The shared store hides a taint | medium | untrusted text acts as trusted | D-JJ-2; JJ-2; a security review before it ships |
 | Our packs are wrong | low | lost history | every pack is checked by its index and read back before a loose object goes; stock git's `fsck` in tests; EVS holds the pushed history |
 | A jj release breaks setup or the scan | high | jj users stuck, work unlisted | pinned versions, a test at each release, the "can't check" line |
+| Trimming the mirror drops something nobody else holds | low | lost history | nothing is dropped until another holder has confirmed it; JJ-13 |
+| An agent's jj snapshots a file nobody meant to keep | high | a secret or a build's output in the history | `.gitignore`; the detector in `ur jj`; the `sidecar-git` skill tells agents to look at `jj status` before a push; redaction of history (§37) |
 | Agents push many amended versions | medium | EVS storage grows | owned refs' joined pushes; the repo's quota |
 
 #### 52.10 Order
 
 1. **Fix now, on its own:** D-JJ-6, a small change to `ur git`'s amend.
-2. **Part A, for `ur git`:** pack reading and borrowing with the taint rule, on every path in 52.2's table; then our delta writer; then copy-on-write checkouts and the single deferred-blob table; then `worktree` (Q-JJ-7). Nothing here waits on jj.
+2. **Part A, for `ur git`:** pack reading and borrowing with the taint rule, on every path in 52.2's table; then our delta writer; then copy-on-write checkouts and the single deferred-blob table; then `worktree` (Q-JJ-7), and the sealed mirror trimmed (Q-JJ-9). Nothing here waits on jj.
 3. **Part B:** `ur jj setup`, the refusal text, the skill and the image, then the scan. It needs part A only for `--jj` clones that borrow.
-4. **The bench,** with stock jj in an enclave, then part C or not.
+4. **Part C:** `ur jj`. Then the bench, which picks the models that get it. Until it has run, agents get `git`, and a person can choose `jj`.
 
 ### Changes to the current text
 
@@ -313,7 +318,7 @@ Written against the text as it stands on 2026-12-22. Checked again at the fold, 
 2. **§7.5, The workspace.** After "counted across the agent's files and `git` worktrees", add "but not the device's shared git store (§52.2)".
 3. **§13.4, workspace row.** Replace "packs appear only in transfer" with "history is read from the device's packed store, which the worktree borrows (§52.2)". Its clone row gains "objects the store holds are not fetched again, their pushes' provenance judged all the same".
     §13.2 gains "R-GIT-5: a repo's history is on a device once, packed, whatever number of worktrees use it | CO-181", and §13.12 gains 52.9's first three risks.
-4. **§13.5, `commit` row.** After "`--amend` (unpushed commits only)", add "keeping the commit's extra headers, except signatures". If Q-JJ-7 is (a), `worktree` moves from "Not supported" to a row of its own: `add`, `list`, `remove`.
+4. **§13.5, `commit` row.** After "`--amend` (unpushed commits only)", add "keeping the commit's extra headers, except signatures". `worktree` moves from "Not supported" to a row of its own: `add`, `list`, `remove`.
 5. **§11.5, The image.** After "the system git", add "a pinned jj".
 6. **§15.1.** After the `ur git …` row, add "`ur jj setup [<dir>]`: §52.3", and `--jj` to `ur mount add`.
 7. **§34.8, `own` row.** Replace "so the Harness makes the copy, sparse where the parent's clone is, within the child's own workspace cap" with "so the Harness makes the worktree on the device's shared store, its files copied by copy-on-write where the file system can (§52.2)".
@@ -341,6 +346,8 @@ All gate the third pass.
 | **JJ-10. Packs without a system git** | P1 | A store packed by our writer passes stock git's `fsck` and is at most 1.5 times git's own packing |
 | **JJ-11. Every `ur git` path shares** | P0 | On JJ-1's repo, the Harness's clone, a child agent's worktree, a person's `ur git clone`, a sparse clone, and two agents in one enclave container each add under 5% of the history's packed size to disk |
 | **JJ-12. An old worktree gets the savings** | P1 | A loose `ur git` clone with one unpushed commit is opened and committed to. Its pushed objects are then in the store alone, the unpushed commit is intact, and `log` and `status` read as before |
+| **JJ-13. A trimmed mirror loses nothing** | P0 | A device that holds a repo alone trims nothing. Once another holder confirms it has the history, the mirror drops what the plain store has, and the disk use falls by that much. With the plain store then deleted, the device reads every object again from the other holder, and every signature still checks |
+| **JJ-14. `ur jj` and stock jj agree** | P1 | On one repo, each command in 52.4's table leaves the same commits and change ids as the pinned stock jj, and each reads the other's work. A file the detector flags is left out and named, and undo clears no taint |
 
 ### Research
 
@@ -356,7 +363,9 @@ All gate the third pass.
 
 > CO-183: "Save all changes for the third pass. The third pass will start soon." (2026-12-22)
 
-**Status.** Reviewed and drafted 2026-12-22. No code is changed. The owner decided Q-MANY-1 (every change waits for the third pass), Q-MANY-7 (**200 agents** on one desktop) and Q-MANY-8 (one run may use all 200) the same day. The other questions are open, each with a recommended answer.
+> CO-206: Answered one at a time (2026-12-24): Q-MANY-2 "Within one run (Recommended)"; Q-MANY-3 "No (Recommended)"; Q-MANY-4 "No (Recommended)"; Q-MANY-5 "Safety marks only (Recommended)"; Q-MANY-6 "Half its time limit (Recommended)"
+
+**Status.** Reviewed and drafted 2026-12-22. No code is changed. The owner decided Q-MANY-1 (every change waits for the third pass), Q-MANY-7 (**200 agents** on one desktop) and Q-MANY-8 (one run may use all 200) the same day. CO-206 decides the rest, each as recommended.
 
 ### Summary
 
@@ -564,11 +573,11 @@ What stays outside the device's control is the model provider's own rate limits.
 #### 53.10 Questions
 
 - **Q-MANY-1. Do the small fixes wait for the third pass?** *Options:* (a) all wait; (b) the token check alone goes in now; (c) all six go in now. *Answer:* (a). *Decider:* owner, decided 2026-12-22 (CO-183). The six are the running byte count (C1), the checkout's index time (C3), the token check (B6), the robots.txt failure (B7), counting only after every limit passes (D2), and freeing closed runs (A8). They go first in the third pass.
-- **Q-MANY-2. May fetches share a window?** *Options:* (a) never; (b) within one run; (c) across runs. *Recommended:* (b). The sites one run reads can then be linked by its exit, which its own requests often reveal anyway. (c) would link separate runs.
-- **Q-MANY-3. May runs share fetched pages?** *Recommended:* no, as §22.4 says. Only a site's robots.txt is shared.
-- **Q-MANY-4. May two identical searches in flight be paid for once?** *Recommended:* no. R-SRCH-8 bars answering a later query, and joining them would test that line to save about $0.012.
-- **Q-MANY-5. When does a hook answer?** *Options:* (a) after its entry is synced, as now; (b) once its taint and path holds are synced, the entry following. *Recommended:* (b), except where the Team requires the record, which keeps (a). The shared log makes that wait short.
-- **Q-MANY-6. How long may a call wait at a device limit?** *Recommended:* half its own timeout, so 10 s for a fetch. That is long enough to absorb a burst and still leaves time to do the work.
+- **Q-MANY-2. May fetches share a window?** *Options:* (a) never; (b) within one run; (c) across runs. **Decided (CO-206):** (b). The sites one run reads can then be linked by its exit, which its own requests often reveal anyway. (c) would link separate runs.
+- **Q-MANY-3. May runs share fetched pages?** **Decided (CO-206):** no, as §22.4 says. Only a site's robots.txt is shared.
+- **Q-MANY-4. May two identical searches in flight be paid for once?** **Decided (CO-206):** no. R-SRCH-8 bars answering a later query, and joining them would test that line to save about $0.012.
+- **Q-MANY-5. When does a hook answer?** *Options:* (a) after its entry is synced, as now; (b) once its taint and path holds are synced, the entry following. **Decided (CO-206):** (b), except where the Team requires the record, which keeps (a). The shared log makes that wait short.
+- **Q-MANY-6. How long may a call wait at a device limit?** **Decided (CO-206):** half its own timeout, so 10 s for a fetch. That is long enough to absorb a burst and still leaves time to do the work.
 - **Q-MANY-7. How many agents must one desktop carry?** *Options:* 30 (recommended), 50 or 16. *Answer:* **"200"**. *Decider:* owner, decided 2026-12-22. It is the test target, not a cap: CPU, memory and storage still decide how many start (§35.15). Phones keep today's numbers.
 - **Q-MANY-8. May one run use all 200?** *Options:* (a) yes: on a desktop the backstop of 32 a run (Q-PAR-9) becomes 200, and a run's shared allowances grow with its agents (53.7); (b) no: 200 is across runs, and each keeps the backstop of 32; (c) yes, once the person approves it for that run. *Answer:* (a). *Decider:* owner, decided 2026-12-22.
 
@@ -639,7 +648,9 @@ All gate the third pass. "Counted" tests count operations, so a busy machine can
 
 > CO-186: "agree" (2026-12-23), answering "should step 1, the opening check on our own skills, run before launch? I recommend yes."
 
-**Status.** Drafted 2026-12-23. No code is changed. CO-186 decides Q-SKO-1: part B, with 54.2's detector, is built and run before launch. The rest waits for the third pass. The other five questions are open, each with a recommended answer. The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
+> CO-205: Answered one at a time (2026-12-24): Q-SKO-2 "Yes, results only (Recommended)"; Q-SKO-3 "Yes, after the basics (Recommended)"; Q-SKO-5 "No, report and fix (Recommended)"; Q-SKO-4 "Half (Recommended)"; Q-SKO-6 "Three to start (Recommended)"
+
+**Status.** Drafted 2026-12-23. No code is changed. CO-186 decides Q-SKO-1: part B, with 54.2's detector, is built and run before launch. The rest waits for the third pass. CO-205 decides the other five questions, each as recommended. The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
 
 ### Summary
 
@@ -804,11 +815,11 @@ Today evals improve a skill that exists. This writes the first one, for a librar
 #### 54.9 Questions
 
 - **Q-SKO-1. When does the opening check run on our own skills?** *Options:* (a) before launch, B alone; (b) in the third pass, with the rest. *Answer:* (a). These skills ship at launch, the check changes no product code, and a fix is a change of wording. Like entries 10 and 17, it is a named exception to the rule that later passes wait. *Decider:* owner, decided 2026-12-23 (CO-186).
-- **Q-SKO-2. May a drafting model see which practice runs failed?** *Options:* (a) yes: pass or fail, opened or not, and whether a limit was hit, never the tests; (b) no, as D-HIMP-5 has it. *Recommended:* (a). It is what the paper's gain rests on, and the measuring tasks stay unseen. *Decider:* owner, since it refines Q-HIMP-5.
-- **Q-SKO-3. Is "Teach your agents this library" built?** *Options:* (a) yes, after A and C work; (b) no. *Recommended:* (a). It is the part a person would notice, and small models gain most. *Decider:* owner.
-- **Q-SKO-4. Below what rate is a skill *rarely opened*?** *Options:* half; a third; three quarters. *Recommended:* half. Below it, most of the measurement is of runs the skill never touched. It is a setting, and the first runs may move it.
-- **Q-SKO-5. Does a missed goal hold a release?** *Options:* (a) no, it is reported and fixed; (b) yes. *Recommended:* (a), as §42.19's audits do. Models change between releases, and a held release helps no one.
-- **Q-SKO-6. Which harnesses and models does the check use?** *Recommended:* 54.4's six pairs. Gemini CLI, Grok Build, Copilot CLI and Antigravity join when a fake session of theirs can report openings.
+- **Q-SKO-2. May a drafting model see which practice runs failed?** *Options:* (a) yes: pass or fail, opened or not, and whether a limit was hit, never the tests; (b) no, as D-HIMP-5 has it. *Answer:* (a). It is what the paper's gain rests on, and the measuring tasks stay unseen. It refines Q-HIMP-5. *Decider:* owner, decided 2026-12-24 (CO-205).
+- **Q-SKO-3. Is "Teach your agents this library" built?** *Options:* (a) yes, after A and C work; (b) no. *Answer:* (a). It is the part a person would notice, and small models gain most. *Decider:* owner, decided 2026-12-24 (CO-205).
+- **Q-SKO-4. Below what rate is a skill *rarely opened*?** *Options:* half; a third; three quarters. **Decided (CO-205):** half. Below it, most of the measurement is of runs the skill never touched. It is a setting, and the first runs may move it.
+- **Q-SKO-5. Does a missed goal hold a release?** *Options:* (a) no, it is reported and fixed; (b) yes. **Decided (CO-205):** (a), as §42.19's audits do. Models change between releases, and a held release helps no one.
+- **Q-SKO-6. Which harnesses and models does the check use?** **Decided (CO-205):** 54.4's six pairs, two each for Claude Code, Codex and the Harness. Gemini CLI, Grok Build, Copilot CLI and Antigravity join when a fake session of theirs can report openings.
 
 #### 54.10 Risks
 
@@ -885,7 +896,11 @@ SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The othe
 
 > CO-195, on Q-WASM-13, may a Team member who isn't an admin approve a Go app: "Yes, within their access (Recommended)" (2026-12-24)
 
-**Status.** Drafted 2026-12-24, and amended the same day for CO-193 (§55.5.1) and CO-194 (§55.5, which it replaces). No code is changed. CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. CO-194 decides that each process has a device and sidecar of its own. CO-195 decides Q-WASM-13. Q-WASM-7 to Q-WASM-12 and Q-WASM-14 are technical and open, each with a recommended answer. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
+> CO-203: Answered one at a time (2026-12-24): Q-WASM-15, who asks Apple before the iPhone's part is built, "Don't ask first"; Q-WASM-7 "Go's public service (Recommended)"; Q-WASM-14 "Under their device (Recommended)"; Q-WASM-12 "When first needed (Recommended)"; Q-WASM-11 "The Go app (Recommended)"; Q-WASM-9 "Inside `ur`"; Q-WASM-8 "Ready-built (Recommended)"
+
+> CO-204, on Q-WASM-10, after first choosing "No, unless it asks (Recommended)": "the question about whether the writer should get its own change, i think actually yes it should, since the sub is a device and there can be many writers and readers in a single device" (2026-12-24)
+
+**Status.** Drafted 2026-12-24, and amended the same day for CO-193 (§55.5.1) and CO-194 (§55.5, which it replaces). No code is changed. CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. CO-194 decides that each process has a device and sidecar of its own. CO-195 decides Q-WASM-13. CO-203 and CO-204 decide the rest. No question is open. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
 
 ### Summary
 
@@ -1008,8 +1023,8 @@ copy        the release build copies cmd/compile, cmd/link and the internal pack
             script and checked by hash, never edited by hand
 changes     each is a small patch kept beside the script: flags reset for each tool, since the linker's
             start-up claims names the compiler uses; and the runtime's idle and timer hooks (55.5)
-desktops    native, in a process of its own for each call, since both tools keep global state and end by
-            exiting
+desktops    native, linked into `ur` (Q-WASM-9): `ur` starts itself again with a hidden command, so that each
+            call has a process of its own, since both tools keep global state and end by exiting
 phones      the toolchain as wasm, in a hidden web view of its own (55.4)
 ur.io       the toolchain as wasm, in a Worker of its own, downloaded at first use, never part of
             sidecar.wasm, which is over its size goal already (D-SDK-19)
@@ -1116,14 +1131,14 @@ ur.io       a MessagePort
 
 ##### 55.5.1 Following a folder (CO-193)
 
-`ur.Watch` tells a Go app what changed in an EVS folder, whoever changed it: the person, an agent, a member, or the same app on another device.
+`ur.Watch` tells a Go app what changed in an EVS folder, whoever changed it: the person, an agent, a member, the same app on another device, or the app itself.
 
 ```go
 w, err := ur.Watch("notes/", ur.Since(last)) // last: the version it had handled, or leave Since out for "from now"
 if err != nil {
 	log.Fatal(err)
 }
-for ev := range w.Events { // ev.Path, ev.Op, ev.Version
+for ev := range w.Events { // ev.Path, ev.Op, ev.Version, ev.Own
 	switch ev.Op {
 	case ur.Created, ur.Written:
 		load(ev.Path)
@@ -1147,8 +1162,9 @@ merged      changes wait at the host, the newest for each path, until the app ta
 rescan      also sent when a push was too large to list its changes, or the log no longer reaches Since
 late        about 2 s after the commit while connected (DESIGN's S2); a lost hint is made up at the next change
             or reconnect, and within the hour at the latest (§11.10)
-its own     the app's own writes on this device aren't sent to it, unless it asks with ur.Own, so a handler that
-            writes can't set itself off (Q-WASM-10)
+its own     sent too, with ev.Own set (CO-204): what follows a folder is the process's device, and one device may
+            have many writers and readers in it, each needing the others' changes; ur.SkipOwn leaves them out,
+            for a handler that writes to the folder it follows
 permission  reading the folder; Watch asks for it like any first use, and ends with an error once it is withdrawn;
             names written by others carry their taint, as a listing's do (§7.8)
 limits      16 watches an app, each a subscription of its own sidecar, so they end when it does
@@ -1203,7 +1219,7 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 #### 55.9 The stores
 
 - **Apple.** Guideline 2.5.2 says apps may not "download, install, or execute code which introduces or changes features or functionality of the app", and makes an exception "in limited circumstances" for apps that teach, develop or test code, if the source is "completely viewable and editable by the user". 4.7 allows some software not in the binary, naming HTML5 and JavaScript mini apps and plug-ins, with rules on moderation, an index and native APIs. Neither names wasm.
-- **So at first** a phone runs only what the person or their agents built, with the source always open to view and edit, and no gallery or share link (Q-WASM-4). App Review is asked before the feature is built for iOS.
+- **So at first** a phone runs only what the person or their agents built, with the source always open to view and edit, and no gallery or share link (Q-WASM-4). Apple isn't asked first (CO-203): the feature is built, and App Review sees it in a release. So the iPhone's part has a build switch of its own, and a refusal holds up Go apps on iPhone alone, not the release.
 - **Google Play** bars downloaded executable code, but not "code that runs in a virtual machine or an interpreter".
 
 #### 55.10 Alternatives considered
@@ -1237,7 +1253,7 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 | D-WASM-8 | No VPN component links or loads any of it (**decided**, CO-188) |
 | D-WASM-9 | Agents may build and run Go apps on a person's device, with no permission beyond their run's own (**decided**, CO-192) |
 | D-WASM-10 | The first version has "Keep running on", and has no sharing and no screens of a Go app's own (**decided**, CO-192) |
-| D-WASM-11 | The bridge has `Watch` for EVS folders in the first version (**decided**, CO-193). It names files and what happened to them, merges by path, and resumes from a version |
+| D-WASM-11 | The bridge has `Watch` for EVS folders in the first version (**decided**, CO-193). It names files and what happened to them, merges by path, sends an app its own changes marked as such (**decided**, CO-204), and resumes from a version |
 | D-WASM-12 | Each process has a new device and a new sidecar, which no other process uses. The app outside closes both when the process ends, however it ends (**decided**, CO-194) |
 | D-WASM-13 | An approved file has a Delegation and a tag, and each process's sidecar is an ephemeral child admitted by it, so a start or a stop changes no policy and no key |
 | D-WASM-14 | `ur`'s remotes are generated from the protocol the SDK's use, and link no network engine |
@@ -1249,23 +1265,24 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 - **Q-WASM-1. As whom does a Go app act?** *Options:* (a) itself, with what the person gave it; (b) the person. *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-191).
 - **Q-WASM-2. What are they called, and what are the commands?** `ur run` already runs a task on a harness's model (CF-23), and "program" is taken (§29). *Options:* (a) "Go apps", with `ur go build` and `ur go run`; (b) the owner's `ur-go-build` and `ur-run`, renaming today's `ur run`. *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-192).
 - **Q-WASM-3. May agents build and run Go apps on a person's device?** *Options:* (a) yes, in the same sandbox, with no permission beyond the run's own; (b) people only; (c) agents build, and a person taps Run. *Answer:* (a). It gives agents on a device a way to compute without a shell. It changes IC-36's "starts a process", since a desktop build starts our compiler. *Decider:* owner, decided 2026-12-24 (CO-192). It adds to CO-6, which gave agents on a device only the tools bundled with sidecar: the compiler and the sandbox are now among them, and there is still no shell.
-- **Q-WASM-4. May people share Go apps?** *Options:* (a) not at first; (b) source only, which the receiver builds; (c) the file. *Answer:* (a), then (b) once Apple has answered. *Decider:* owner, decided 2026-12-24 (CO-192).
+- **Q-WASM-4. May people share Go apps?** *Options:* (a) not at first; (b) source only, which the receiver builds; (c) the file. *Answer:* (a), then (b) once Apple has answered, which since CO-203 means once a release with Go apps has passed App Review. *Decider:* owner, decided 2026-12-24 (CO-192).
 - **Q-WASM-5. When is "Keep running on" built?** *Options:* (a) with the first version; (b) later. *Answer:* (a). Without it an API made on a phone stops when the app closes. *Decider:* owner, decided 2026-12-24 (CO-192).
 - **Q-WASM-6. Do Go apps get a screen in the app?** *Options:* (a) not at first: text, files, and pages they publish; (b) their own page shown in the app, from the first version. *Answer:* (a). It also keeps the first Apple review simpler. *Decider:* owner, decided 2026-12-24 (CO-192).
-- **Q-WASM-7. Where do modules come from?** *Options:* (a) Go's public proxy and checksum database, fetched through URnetwork's network; (b) only modules the person has put in EVS. *Recommended:* (a), kept in EVS after the first fetch. The proxy sees module names and an exit's address, not the person's.
-- **Q-WASM-8. Does the library ship prebuilt or as source?** *Recommended:* prebuilt, 21 MB with xz. Source is 7 MB, but building all of it took 28 s of CPU on the test Mac.
-- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** *Recommended:* beside it, in the same signed release. It adds 21 MB, and most commands never use it.
-- **Q-WASM-10. Is an app told of its own writes?** *Options:* (a) no, unless it asks; (b) yes, marked as its own. *Recommended:* (a). A handler that writes to the folder it follows would otherwise run for ever, each turn a signed push. The same app's writes on another device are always sent.
-- **Q-WASM-11. Who remembers where an app left off?** *Options:* (a) the app, by keeping `ev.Version` and passing `Since`; (b) the host, for each file's hash. *Recommended:* (a). Only the app knows when it has finished with a change, and a rebuilt file has a new hash.
-- **Q-WASM-12. When does a process's sidecar join the network?** *Options:* (a) at its first call that needs it; (b) as it starts. *Recommended:* (a). A Go app that only computes then makes no device on the servers and works offline. The first call takes longer, by a sign-up and an admission.
+- **Q-WASM-7. Where do modules come from?** *Options:* (a) Go's public proxy and checksum database, fetched through URnetwork's network; (b) only modules the person has put in EVS. **Decided (CO-203):** (a), kept in EVS after the first fetch. The proxy sees module names and an exit's address, not the person's.
+- **Q-WASM-8. Does the library ship prebuilt or as source?** **Decided (CO-203):** prebuilt, 21 MB with xz. Source is 7 MB, but building all of it took 28 s of CPU on the test Mac.
+- **Q-WASM-9. Is the desktop compiler inside `ur`, or a file beside it?** **Decided (CO-203):** inside `ur`, so there is one file to install and nothing to go missing. It adds 21 MB to every copy of `ur`, enclaves' included. Beside it was recommended, for that reason. The linker claims flag names as a program starts, so `ur` has to be shielded from that, and step 3 measures how long `ur` takes to start with and without it.
+- **Q-WASM-10. Is an app told of its own writes?** *Options:* (a) no, unless it asks; (b) yes, marked as its own. **Decided (CO-204):** (b). What follows a folder is a device, and there can be many writers and readers in one. (a) was recommended, since a handler that writes to the folder it follows can set itself off for ever, each turn a signed push. The mark, `ur.SkipOwn` and EVS's push limits answer that.
+- **Q-WASM-11. Who remembers where an app left off?** *Options:* (a) the app, by keeping `ev.Version` and passing `Since`; (b) the host, for each file's hash. **Decided (CO-203):** (a). Only the app knows when it has finished with a change, and a rebuilt file has a new hash.
+- **Q-WASM-12. When does a process's sidecar join the network?** *Options:* (a) at its first call that needs it; (b) as it starts. **Decided (CO-203):** (a). A Go app that only computes then makes no device on the servers and works offline. The first call takes longer, by a sign-up and an admission.
 - **Q-WASM-13. May a Team member who isn't an admin approve a Go app?** **Decided (CO-195):** yes, for a tag of the member's own that can be given only what the member could share themselves, and an admin can switch it off for the team.
-- **Q-WASM-14. Do running Go apps show as devices?** *Options:* (a) as a line under the device they run on; (b) each as a device. *Recommended:* (a). They come and go by the minute, and they don't count toward a plan's devices.
+- **Q-WASM-14. Do running Go apps show as devices?** *Options:* (a) as a line under the device they run on; (b) each as a device. **Decided (CO-203):** (a). They come and go by the minute, and they don't count toward a plan's devices.
+- **Q-WASM-15. Is App Review asked before the iPhone's part is built?** *Options:* (a) yes, by the owner with a drafted message; (b) yes, by the implementer; (c) no, build it and submit it. **Decided (CO-203):** (c). (a) was recommended.
 
 #### 55.13 Risks
 
 | Risk | Answer |
 |---|---|
-| Apple refuses it | Ask first (55.9). The other apps don't depend on the answer |
+| Apple refuses it, once it is built | The owner's choice (CO-203). The work on the iPhone's part may be lost, and the build switch lets the release go without it (55.9). The other apps don't depend on the answer |
 | A real phone is much slower than the simulator, or ends a web view that uses too much memory | The first step measures an older iPhone and a mid-range Android before anything else is built |
 | Go moves its internal packages | The copy follows `cmd/dist`'s list, which Go keeps working for its own build. A release that breaks the script keeps the last toolchain |
 | A security fix in Go | The toolchain follows the release's pinned Go, and files built with a version that has a known hole say so, with Rebuild |
@@ -1273,11 +1290,11 @@ Owner decision (CO-191): a Go app is a caller of its own, neither the person nor
 | Many processes use up a phone's memory | The limits in 55.5, and step 2 measures a connected device and a real sidecar before they are fixed |
 | Each process that joins adds an entry to the network's authorization log | Only those that use the network join (Q-WASM-12). An agent's runs reuse nothing, so step 2 measures 200 agents starting Go apps against the log's limits |
 | Two devices write one file | The second write is refused, never merged silently (55.8) |
-| Two apps set each other off through a shared folder | Changes merge by path, and each write counts against EVS's own push limits. The record has every write under the app's name (55.6), so the person can see the loop and stop either app |
+| An app sets itself off by writing to the folder it follows, or two apps set each other off | `ev.Own` and `ur.SkipOwn` are for the first (55.5.1), and the library's example uses them. For both, changes merge by path, and each write counts against EVS's own push limits. The record has every write under the app's name (55.6), so the person can see the loop and stop either app |
 
 #### 55.14 Order
 
-1. **Prove it on real phones:** the toolchain and one bridge call in a web view inside our apps, on an older iPhone and a mid-range Android. Ask App Review.
+1. **Prove it on real phones:** the toolchain and one bridge call in a web view inside our apps, on an older iPhone and a mid-range Android.
 2. **The bridge on a desktop:** the pipe, the two remotes, and a real device and sidecar for each process, first measured connected, for time to join and memory. Then `ListenTls`, EVS with `Watch`, permissions and the record.
 3. **The driver and modules,** then the toolchain in every app.
 4. **Phones and ur.io.**
@@ -1324,7 +1341,7 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 | **WASM-12. Not in the VPN** | P0 | The `ios_extension` leg and Android's VPN service link no toolchain, wazero or bridge, and their size limits hold |
 | **WASM-13. A module that lies** | P0 | A module whose bytes don't match its checksum is refused, and nothing it holds runs |
 | **WASM-14. An agent's Go app** | P0 | On a device, an agent builds and runs a Go app. It gets nothing the agent's run lacks, a tainted run's app is tainted, and no process but our compiler starts |
-| **WASM-15. Told what changed** | P0 | A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It isn't told of its own writes, and a withdrawn permission ends the watch with an error |
+| **WASM-15. Told what changed** | P0 | A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It is told of its own writes, marked `Own`, so two parts of one app that share a folder each hear the other, and with `SkipOwn` it isn't. A withdrawn permission ends the watch with an error |
 | **WASM-16. One device and sidecar each, and nothing left** | P0 | 50 Go apps run at once on a desktop, each with its own address and sidecar. They end in five ways: `main` returns, the person stops them, an endless loop is ended, a permission is withdrawn, the engine crashes. Each time that process's device and sidecar are closed, its names stop answering, api no longer lists its client, and no goroutine, stream, key or file of it is left. The others don't notice. When the app itself is killed, api has removed all of them within 36 minutes |
 | **WASM-17. Apart by keys, not only by checks** | P0 | With the bridge's own checks switched off in a test build, a Go app still can't read a folder it wasn't given, the person's mail, or another Go app's folder, since its sidecar holds no key for them and the policy refuses it |
 | **WASM-18. A pipe, and nothing else** | P1 | While Go apps run on each app, no port, socket or file joins them to the outside. A visitor who stops reading holds up that stream alone |
@@ -1429,7 +1446,11 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 
 > UI-155: "the device islands and edges should be flat on the plane on "your own private cloud". they are slightly tilted now" (2026-12-24)
 
-**Status.** Drafted 2026-12-24. The new stack is [ui-products-slices.html](design/mocks/ui-products-slices.html). No site code is changed. The owner has answered the questions put to them; Q-UI-112, 116, 117, 120 and 131 stand on their recommended answers. The implementer's note is [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md).
+> UI-156, on Q-UI-117: "Reserve it (Recommended)", then "Go ahead and reserve network bitprecipice [...] for me" (2026-12-24)
+
+> UI-157: Answered one at a time (2026-12-24): the title of the models layer, ""Private models" (Recommended)"; Q-UI-112 "Yes, all six (Recommended)"; Q-UI-120 "Address, sender, subject (Recommended)"; Q-UI-131 "At each site build (Recommended)"; Q-UI-116 "A person only"
+
+**Status.** Drafted 2026-12-24. The new stack is [ui-products-slices.html](design/mocks/ui-products-slices.html). No site code is changed. The owner has answered every question. The implementer's note is [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md).
 
 ### Summary
 
@@ -1437,7 +1458,7 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 2. **The stack has a new order and eight layers.** The models come right under the app's own layers, then mail, storage, the SDK and routing. The private enclaves, TLS edge and connected harnesses layers are gone (UI-118, UI-120, UI-125).
 3. **Four slices show a real app screen** in place of an abstract drawing: the models, mail, storage and routing. The open source slice lists our public repositories with their real line counts. All five move. The top three already show the app.
 4. **The callouts read left to right**, row by row, and the privacy line is at the foot of the stack, round each device.
-5. **The screens use the app's own words**, and a check fails when the app changes and the site doesn't.
+5. **The screens use the app's own words**, and a person compares them with the app before each release.
 6. **Burner gets a new kind of rule**, which the mail slice shows: a model on the person's device unsubscribes them from lists they never open (part C).
 7. **Bridge shows the whole network,** harnesses, TLS names and enclaves on each device's row, and makes a new enclave in one tap (part D).
 8. **A file is found by words in an email about it** (part E).
@@ -1462,7 +1483,7 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 - **Only this document.** The terms and the vulnerability policy keep "Legal" and their own titles.
 - **The policy's source doesn't change** (`ur.io/docs/legal/privacy.md`), so no new "Last modified" date is needed. The heading is page copy, not policy.
 
-### Part B. The stack: its order, and a real screen on each slice (UI-113, UI-118 to UI-155)
+### Part B. The stack: its order, and a real screen on each slice (UI-113, UI-118 to UI-157)
 
 | | Slice | The screen on it | What the visitor sees |
 |---|---|---|---|
@@ -1478,7 +1499,7 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
 - **The privacy line** is a dashed ring at the foot of the stack, round this device and everything in it, where it was half way up. Every other device has the same ring (UI-132). With L1 open, the devices stand as islands, each in its own ring, joined by sealed links with a padlock on each (UI-133). From each ring one more link leaves, for that device's exit. The desktop, the home server and the enclave leave to a dot in a country's color, the color the app gives it, labeled "Exit Canada" (UI-147). The phone leaves through the desktop, and the laptop through the home server, by a white arrow to that device (UI-148). Both are in the design: a person's own desktop or server can run as an exit (DESIGN §17.9, COMPUTE §30.8). Two links come in, in pink with a padlock, to what the person has deployed: an API on the home server, `myapi.bitprecipice.ur.network`, labeled "Your API · TLS ends on your server", and an app on the desktop, `myapp.bitprecipice.ur.network`, labeled "Your app · TLS ends on your desktop" (UI-149 to UI-151). The Bridge screen lists the same names. URnetwork's edge passes each on by its name and holds no key to it.
 - **The horizon** (UI-153, UI-154, a trial). Once the network is open, the page holds it still for a little over one window of scroll. Over that scroll the camera lowers onto the plane the devices sit on, until it looks across it from the side, square to the horizon. Every island and link lies flat on that one plane, its edges level with the horizon, and the person's devices spread out as it turns so that no label covers a link (UI-155). Many more devices, enclaves and harnesses rise behind the person's own, each in its own ring and linked to the next, out to a lit horizon. The other callouts step out, and "Your own private cloud" stays. Scrolling back goes back. With reduced motion there is no hold and the high view stays, and a phone keeps its flat drawing.
 - **L8's callout** is now "Fully auditable and safe", in place of "Every option, in daylight": "A network that encrypts your device’s data end to end across it, and hides who you are from the sites you visit, anywhere in the world. Security rules, on by default, stop what causes problems: bulk mail, torrents and connections to known malware. All of it is open for anyone to audit." (UI-135, UI-140, Q-UI-130). The rules are the connect engine's, on by default since before this entry, on the sender's device and again at the provider: mail on port 25 never leaves and other mail is capped at 60 connections an hour, BitTorrent is dropped, and so is anything to an address on public malware and botnet lists. They read addresses, ports and the first bytes, and decrypt nothing.
-- **L5's callout** keeps its title, "Private models, verified", and says "Private models run in sealed hardware from verified sellers that compete on price. Local models are included, free, and fully run the app’s sandboxes on your own device." (UI-145). The sandboxes are the agents' own workspace and tools (COMPUTE §7.5) and Go apps (entry 4). A phone's browser and the extension run no local model yet, so the sentence says the app.
+- **L5's callout** is "Private models" (UI-157), without "verified", since the screen under it shows the "Privacy light" pill. It says "Private models run in sealed hardware from verified sellers that compete on price. Local models are included, free, and fully run the app’s sandboxes on your own device." (UI-145). The sandboxes are the agents' own workspace and tools (COMPUTE §7.5) and Go apps (entry 4). A phone's browser and the extension run no local model yet, so the sentence says the app.
 - **L7's callout** is now "Flexible routing options", in place of "Routing is a choice": "Tap Connect and it picks the best route for you. Or choose the provider, the mode, a fixed IP, strong anonymization and post-quantum encryption yourself. A team shares one network, with its own rules." The sentence keeps the owner's beginners, pros and teams (UI-136).
 - **The page's title** is "Post-AI Privacy" (UI-124). It replaces "Privacy Super App" on `ui-parity/site-products`, and "Transparent all the way down" on the live page. The sentence under it stays.
 - **Three layers leave the stack:** private enclaves, the TLS edge and connected harnesses (UI-120, UI-125). The sealed lines between plates ran to them, so all three lines go. An enclave is still one of the person's devices around L1, and mail's callout still names the mail and search enclave. The harnesses stay on /cli. Bridge isn't shown on this page any more, except as L1's screen.
@@ -1506,7 +1527,7 @@ All gate the third pass. **WASM-1 is the acceptance test** (CO-191).
    - **Storage:** a word is typed, the list answers at each letter, and only the matching files are left by the last (Q-UI-124). Then words from an email are typed, and the file they were about is found, saying why. Its card opens as a preview, the preview as the editor, and a line is added and saved.
    - **Routing:** Bridge's list, three of its devices opened in turn, then New enclave tapped once and the new enclave starting, then running.
 
-**Keeping them true.** The slices are drawn as page markup, like the three app layers, not as pictures of the app. They stay sharp when tilted, translate with the site and follow the live prices. Their words are read at build time from the app's own strings, by name, so a changed string changes the slice, and a removed one fails the build (Q-UI-116).
+**Keeping them true.** The slices are drawn as page markup, like the three app layers, not as pictures of the app. They stay sharp when tilted, translate with the site and follow the live prices. Their words are copied from the app's own strings, in each language, into the site's. No build check compares the two: before each release a person opens each listed screen in the app beside its slice, and corrects what differs (Q-UI-116, UI-157).
 
 **The files.** Each screen is one file in [design/mocks/slices](design/mocks/slices), drawn with `kit.css` there. `design/mocks/tools/build_products_slices.py` puts them on the stack.
 
@@ -1600,7 +1621,7 @@ It amends owner decision 32 in one point, that burning touches no DNS.
 
 - **D-UI-S1.** The headings of /privacy and /products are "Post-AI Privacy", and /privacy keeps "Privacy Policy" in its badge, its document heading and its browser title.
 - **D-UI-S2.** The stack has Part B's eight layers in its order, and each of the five slices shows what its table says, by its eight rules. The app's own three layers keep their drawings.
-- **D-UI-S3.** The slices are markup whose words come from the app's strings, never recorded pictures.
+- **D-UI-S3.** The slices are markup in the app's own words, never recorded pictures. A person compares them with the app before each release (**decided**, UI-157).
 - **D-UI-S4.** Burner gains rules a person sets once and a model on their device carries out, the first being to unsubscribe from lists they never open, by part C.
 - **D-UI-S5.** Bridge lists what is on every device, harnesses, TLS names and enclaves among them, and makes another enclave on known terms in one tap, by part D.
 - **D-UI-S6.** A search for files reads the words of the person's mail too, and finds the files each email is about, by part E.
@@ -1611,12 +1632,12 @@ It amends owner decision 32 in one point, that burning touches no DNS.
 
 ### Questions
 
-- **Q-UI-112. Is "Post-AI Privacy" translated?** *Recommended:* yes, in all six languages, as the home page's "Privacy Rebuilt" is, and from one string, so both pages always say the same. The policy stays in English.
+- **Q-UI-112. Is "Post-AI Privacy" translated?** **Decided (UI-157):** yes, in all six languages, as the home page's "Privacy Rebuilt" is, and from one string, so both pages always say the same. The policy stays in English.
 - **Q-UI-113** (the harnesses' sentence), **Q-UI-114** (the provider's warning on the enclave slice), **Q-UI-115** (which provider it names) **and Q-UI-118** ("the key stays on this device", on the TLS edge) went with their slices (UI-120, UI-125).
-- **Q-UI-116. How do the slices stay equal to the app?** *Recommended:* words from the app's strings at build time, as above, and a person's look at the four slices when a listed screen changes.
-- **Q-UI-117. Whose network is `bitprecipice`?** The mockup prints addresses at it: `sam@`, `admin@` and `family@bitprecipice.ur.network`. *Recommended:* before the page ships, reserve the name for URnetwork, or use one that is. No visitor's mail may reach a stranger.
+- **Q-UI-116. How do the slices stay equal to the app?** *Options:* (a) words from the app's strings at build time, and a person's look when a listed screen changes; (b) the build check alone; (c) a person alone. **Decided (UI-157):** (c), before each release. (a) was recommended. What it leaves: a string changed in the app between releases stays wrong on the site until somebody looks.
+- **Q-UI-117. Whose network is `bitprecipice`?** The mockup prints addresses at it: `sam@`, `admin@` and `family@bitprecipice.ur.network`. **Decided (UI-156):** the owner's. The network was made for them on 2026-12-24, so no visitor's mail can reach a stranger, and the page isn't held up by it.
 - **Q-UI-119. What does the line under an answer say for a model at Chutes?** **Settled by entry 6 (CO-198):** its pill, "Privacy light". A tap names Chutes, the holder and what the device checked.
-- **Q-UI-120. What does a run's card show for a mail read?** The models slice shows the inbox's address in EVS, `ur://mail/<address>`, then the sender and subject. Today `mail_read` takes a message's id, which means nothing to a person. *Recommended:* draw the card as the slice has it, in the apps, the console and ur.io. The address family already exists (`mcp/resources_mail.go`).
+- **Q-UI-120. What does a run's card show for a mail read?** The models slice shows the inbox's address in EVS, `ur://mail/<address>`, then the sender and subject. Today `mail_read` takes a message's id, which means nothing to a person. **Decided (UI-157):** draw the card as the slice has it, in the apps, the console and ur.io. The address family already exists (`mcp/resources_mail.go`).
 - **Q-UI-121. May a rule unsubscribe without a tap each time?** **Decided (UI-144):** yes, within part C's limits. The person's rule is the approval, it touches lists only, and each one can be undone from the history. It amends D-BW-7. The mail slice can't ship before the app has it.
 - **Q-UI-122. How does storage's sentence end?** **Decided (UI-144):** "private to you, and accessible to all your devices, and the models and harnesses you choose." A model used at its maker reads what it is given, and so does a harness that runs on one, so "all" wasn't true of "private to you".
 - **Q-UI-123. Which provider does the models slice show?** **Decided (CO-196, entry 6):** Chutes, in version 1, with the pill "Privacy light". Entry 6 gives models and providers their tiers, and lets Chutes read mail once the page of the tiers was accepted. The slice ships with that page.
@@ -1627,7 +1648,7 @@ It amends owner decision 32 in one point, that burning touches no DNS.
 - **Q-UI-128** ("Made in the USA") **is closed:** the owner removed the seal (UI-139).
 - **Q-UI-129. Does "Done with this login" delete the login at once?** **Decided (UI-144):** it goes to Trash for 30 days, as mail does, since the account at the site may still exist and need its password. Its address is gone at once (UI-142).
 - **Q-UI-130. What does L8 say about encryption and anonymity?** **Decided (UI-144):** "A network that encrypts your device’s data end to end across it, and hides who you are from the sites you visit, anywhere in the world." Our encryption ends at the provider, and a site a person signs in to still knows them.
-- **Q-UI-131. When are the line counts taken?** *Options:* (a) at each build of the site, by the script, from the public repositories; (b) live from GitHub, which gives no line count. *Recommended:* (a). If the count fails, the build keeps the last one.
+- **Q-UI-131. When are the line counts taken?** *Options:* (a) at each build of the site, by the script, from the public repositories; (b) live from GitHub, which gives no line count. **Decided (UI-157):** (a). If the count fails, the build keeps the last one.
 - **Q-UI-132. How does mail to a burned address bounce at once when no device is online?** **Decided (UI-142):** a public record at the address's own label says it takes no mail, by part G.
 - **Q-UI-133. What does a file changed under a minute ago say?** **Decided (UI-144):** "Changed just now by you", in every app and on the slice, in place of Android's "0 min. ago".
 
@@ -1645,7 +1666,7 @@ It amends owner decision 32 in one point, that burning touches no DNS.
 | Test | Priority | It holds when |
 |---|---|---|
 | **SITE-8. The privacy page is still the policy** | P1 | In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source. The terms and the vulnerability policy are unchanged |
-| **SITE-9. Real screens on the stack** | P1 | The page's heading is "Post-AI Privacy" or its translation, once. The stack has its eight layers in Part B's order. Read left to right, row by row, the callouts run from L8 to L1, then the privacy line, whose ring is under L1 and round every device. Each of the five slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on an app screen is an app string or sample data. A string removed from the app fails the build, and a price changed in the catalog changes on the slice. They move only while selected and on screen, and are still with reduced motion |
+| **SITE-9. Real screens on the stack** | P1 | The page's heading is "Post-AI Privacy" or its translation, once. The stack has its eight layers in Part B's order. Read left to right, row by row, the callouts run from L8 to L1, then the privacy line, whose ring is under L1 and round every device. Each of the five slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on an app screen is an app string or sample data, as a person compares before each release. A price changed in the catalog changes on the slice. They move only while selected and on screen, and are still with reduced motion |
 | **SITE-10. True line counts** | P1 | Every number on the open source slice comes from the script: a second count at the same commits gives the same. Only public repositories appear. Each commit shown is in the repository, with those additions and deletions |
 | **MAIL-RULE-1. A rule unsubscribes** | P0 | With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent |
 | **BR-ENC-1. An enclave in one tap** | P0 | After one enclave made through T3, New enclave makes the next with one tap and the device's own confirmation, on the same machine, seller and price, which stood beside the button. A higher price, a changed disclosure, a missing machine or a low balance opens T3, and nothing is made. The first time always opens T3. An agent can't use it |
@@ -1676,7 +1697,9 @@ It amends owner decision 32 in one point, that burning touches no DNS.
 
 > CO-201, Q-PMT-4, whether web search joins the page: "Yes, on the same page (Recommended)", and then "web search should be tagged with privacy tier just like any other provider" (2026-12-24)
 
-**Status.** Drafted 2026-12-24, and rewritten the same day for CO-198. No code is changed. The owner's questions are decided. Two technical ones are open, each with a recommended answer. The implementer's note is [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md).
+> CO-202: Answered one at a time (2026-12-24): Q-PMT-5 "Yes, once (Recommended)"; Q-PMT-6 "Yes, within the tier (Recommended)"
+
+**Status.** Drafted 2026-12-24, and rewritten the same day for CO-198. No code is changed. Every question is decided. The implementer's note is [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md).
 
 ### Summary
 
@@ -1828,14 +1851,14 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 - **D-PMT-3 (decided, CO-198, CO-199).** One page, shown once, is the only disclosure that asks about models and their providers. It amends CO-31, CO-34, CO-52, D-TEE-3, D-INFER-6 and Q-TEE-7's default.
 - **D-PMT-4 (decided, CO-198).** A switch for each tier, all on at first, for a person and for a network.
 - **D-PMT-5 (decided, CO-196, CO-197).** Version 1 has Chutes, the pills, the page and the setting.
-- **D-PMT-6.** A run never changes tier by itself.
+- **D-PMT-6 (decided, CO-202).** A run never changes tier by itself. Within Enterprise privacy it may move between named holders, each named under its answer.
 - **D-PMT-7 (decided, CO-201).** A search provider wears a pill, is on the page, and follows the switches, as any other provider.
 
 ### Questions
 
 - **Q-PMT-4. Does web search join the page?** **Decided (CO-201):** yes. Parallel is named under "Not private", wears the pill, and its own prompt goes.
-- **Q-PMT-5. What does a person see who has already accepted a provider's own prompt?** *Recommended:* the page, once. What they accepted was narrower.
-- **Q-PMT-6. May "Enterprise privacy" models move between named holders during a run?** *Recommended:* yes, within the tier, each named under its answer.
+- **Q-PMT-5. What does a person see who has already accepted a provider's own prompt?** **Decided (CO-202):** the page, once. What they accepted was narrower.
+- **Q-PMT-6. May "Enterprise privacy" models move between named holders during a run?** **Decided (CO-202):** yes, within the tier, each named under its answer.
 
 ### Risks
 
