@@ -47,13 +47,16 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return errors.New("--invite joins a Team as a new device, so it goes with neither --replace nor --network")
 	}
 	var lost *urNetworkStatus
+	var err error
 	if invite == "" {
 		// a Team's device is a new one, beside any network whose keys this device lost
-		var err error
 		lost, err = confirmUrStartOver(ctx, cli, network)
 		if err != nil {
 			return err
 		}
+	}
+	if cli.loginNetwork, err = urLoginNetwork(ctx, cli, lost, network); err != nil {
+		return err
 	}
 	authKey, drop, err := login(ctx, cli, invite)
 	// the OAuth token goes before anything else runs: only the single-use key outlives it
@@ -78,6 +81,23 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	offerErr := offerUrLogin(ctx, cli)
 	printUrLoginWait(cli, admission)
 	return offerErr
+}
+
+// The network a login is into, which its sign-in must be for: the lost one it starts over, or the one named; nil for a
+// login into whichever network the person signs in to. A key made in another would open nothing here, after the start
+// over had already gone (cmd_admin_same_network.go).
+func urLoginNetwork(ctx context.Context, cli *urCli, lost *urNetworkStatus, named string) (*urAdminNetwork, error) {
+	if lost != nil {
+		return &urAdminNetwork{networkId: lost.NetworkId, name: lost.Name}, nil
+	}
+	if named == "" {
+		return nil, nil
+	}
+	network, err := cli.adminNetwork(ctx, named, false)
+	if err != nil {
+		return nil, fmt.Errorf("nobody was signed in: %w", err)
+	}
+	return network, nil
 }
 
 // What a login offers once its device is enrolled. An error says that the sign-in itself stands, and what to run for the

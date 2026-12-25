@@ -10,7 +10,9 @@
 //	                                            command covers no query, each page its own authorization (QD-1162)
 //	ur admin members invite <email>             POST /network/member-invite; then the daemon makes the bearer's link
 //	                                            (admin.members.invite_link, §7.5's invite block), which is printed
-//	                                            once; where this computer's device makes none, the bearer is, with why
+//	                                            once; where this computer's device makes none, the bearer is, with why.
+//	                                            It and remove refuse a sign-in for another network than the daemon's
+//	                                            (cmd_admin_same_network.go)
 //	ur admin members remove <member_id>         the MemberRevoke's plan from the verified log, confirmed on
 //	                                            /dev/tty; then POST /network/member-remove, the server's denial at
 //	                                            once, the member's auth keys and API keys among what it ends and
@@ -196,19 +198,27 @@ func init() {
 }
 
 // Runs one Team command with an admin token got for it alone, by PKCE or with device the device grant, and answers
-// the command's body. The token and its DPoP key are dropped before this returns. Tests replace it.
-var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
-	return urAdminRunCommandBeside(ctx, cli, command, nil, device)
+// the command's body. network is the one the daemon does the command's other half on, nil for a command with none: a
+// sign-in for another runs nothing (cmd_admin_same_network.go). The token and its DPoP key are dropped before this
+// returns. Tests replace it.
+var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
+	return urAdminRunCommandOn(ctx, cli, command, nil, network, device)
 }
 
-// urAdminRunCommand with beside as headers of the request that runs the command. The person's consent and the token bind
-// the command alone and show none of beside, so api must check it against the command.
+// urAdminRunCommand with beside as headers of the request that runs the command, which names its own network where it has
+// one. The person's consent and the token bind the command alone and show none of beside, so api must check it against
+// the command.
 func urAdminRunCommandBeside(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, device bool) ([]byte, error) {
+	return urAdminRunCommandOn(ctx, cli, command, beside, nil, device)
+}
+
+func urAdminRunCommandOn(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, network *urAdminNetwork, device bool) ([]byte, error) {
 	if device {
 		env, err := newUrcliDeviceEnv(cli)
 		if err != nil {
 			return nil, err
 		}
+		env.network = network
 		grant, err := urcliDeviceToken(ctx, env, command)
 		if err != nil {
 			return nil, err
@@ -221,6 +231,7 @@ func urAdminRunCommandBeside(ctx context.Context, cli *urCli, command *sidecar.A
 	if err != nil {
 		return nil, err
 	}
+	env.network = network
 	grant, err := urcliAdminToken(ctx, env, command)
 	if err != nil {
 		return nil, err
@@ -274,7 +285,12 @@ const urAdminMemberRemoveBundleNote = "a revoked auth key was pre-approved: a co
 // Runs a Team command and decodes its answer into result; a route's model refusal, {error: {message}}, is a
 // *urAdminRefusal.
 func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand, result any) error {
-	body, err := urAdminRunCommand(ctx, cli, command, urOptionBool(options, "--device"))
+	return urAdminRunOn(ctx, cli, options, command, nil, result)
+}
+
+// urAdminRun for a command whose other half the daemon does on network (urAdminRunCommand).
+func urAdminRunOn(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand, network *urAdminNetwork, result any) error {
+	body, err := urAdminRunCommand(ctx, cli, command, network, urOptionBool(options, "--device"))
 	if err != nil {
 		return err
 	}
@@ -313,12 +329,19 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if err != nil {
 			return err
 		}
+		// the network whose device makes the link; where no daemon has one the invite is the api's alone, and no daemon is
+		// asked for a link after it, since one that is up by then may host another network than the sign-in's
+		named := urOptionString(options, "--network")
+		network, linkErr := cli.adminNetwork(ctx, named, false)
+		if _, none := errors.AsType[*urNoAdminNetworkError](linkErr); linkErr != nil && !none {
+			return fmt.Errorf("nobody was invited: %w", linkErr)
+		}
 		result := &struct {
 			InviteId     string    `json:"invite_id"`
 			InviteBearer string    `json:"invite_bearer"`
 			ExpireTime   time.Time `json:"expire_time"`
 		}{}
-		if err := urAdminRun(ctx, cli, options, command, result); err != nil {
+		if err := urAdminRunOn(ctx, cli, options, command, network, result); err != nil {
 			return err
 		}
 		cli.printf("invite %s for %s as %s, until %s\n", result.InviteId, email, role, result.ExpireTime.UTC().Format(time.RFC3339))
@@ -328,12 +351,15 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			return nil
 		}
 		link := &urMemberInviteLinkReply{}
-		if err := cli.callDaemon(ctx, urMethodAdminMemberInviteLink, &urMemberInviteLinkParams{
-			Network: urOptionString(options, "--network"), InviteBearer: result.InviteBearer, Role: role, ExpireMillis: result.ExpireTime.UnixMilli(),
-		}, false, link); err != nil {
+		if linkErr == nil {
+			linkErr = cli.callDaemon(ctx, urMethodAdminMemberInviteLink, &urMemberInviteLinkParams{
+				Network: network.networkId.String(), InviteBearer: result.InviteBearer, Role: role, ExpireMillis: result.ExpireTime.UnixMilli(),
+			}, false, link)
+		}
+		if linkErr != nil {
 			// the invite stands at api, and its bearer still joins in an app
 			cli.printf("its bearer, for the person alone: %s\n", result.InviteBearer)
-			cli.printf("this computer makes no invite link (%v), and ur login --invite needs one: the person joins with the bearer in a URnetwork app, and an admin's device then lets their first device in\n", err)
+			cli.printf("this computer makes no invite link (%v), and ur login --invite needs one: the person joins with the bearer in a URnetwork app, and an admin's device then lets their first device in\n", linkErr)
 			return nil
 		}
 		cli.printf("its link, for the person alone, shown once: %s\n", link.Link)
@@ -635,7 +661,13 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	if err != nil {
 		return fmt.Errorf("a member is its member_id: %q", text)
 	}
-	network := urOptionString(options, "--network")
+	// the server's denial and the MemberRevoke are one removal, so a daemon that can't say where it would sign the second
+	// has the server asked for nothing
+	acting, err := cli.adminNetwork(ctx, urOptionString(options, "--network"), false)
+	if err != nil {
+		return fmt.Errorf("nothing changed: %w", err)
+	}
+	network := acting.networkId.String()
 	params := &urMemberRevokeParams{Network: network, MemberId: memberId}
 	plan := &urMemberRevokePlanReply{}
 	err = cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan)
@@ -709,7 +741,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		// which ur says in its own words rather than printing the server's note
 		BundleStillAdmits bool `json:"bundle_still_admits"`
 	}{}
-	err = urAdminRun(ctx, cli, options, command, denied)
+	err = urAdminRunOn(ctx, cli, options, command, acting, denied)
 	refusal := &urAdminRefusal{}
 	// neither the log, which wasn't read, nor the server knows the member: one removed already, or an id that is wrong
 	var unknown error
