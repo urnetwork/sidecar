@@ -49,6 +49,9 @@ var (
 // A flush passed over a message that a call lands now, and which that call may leave here.
 var errAgentsOutboxLanding = errors.New("agents: a message of the outbox is being sent")
 
+// A message landed and the device's store would not drop its copy.
+var errAgentsOutboxUndropped = errors.New("agents: the device's store would not drop a message that is sent")
+
 // One message waiting to land.
 type agentsOutboxEntry struct {
 	RepoId string `json:"repo"`
@@ -120,7 +123,14 @@ func (self *AgentsClient) outboxPutDeposit(repoId Id, depositRepoId Id, message 
 	if _, err := writer.Write(encoded); err != nil {
 		return err
 	}
-	return writer.Commit()
+	if err := writer.Commit(); err != nil {
+		return err
+	}
+	// a message composed again under an id that landed before is one to land
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.outboxUndropped, message.Id)
+	return nil
 }
 
 // Drops a message that landed.
@@ -132,12 +142,32 @@ func (self *AgentsClient) outboxRemove(id AgentMessageId) error {
 	return store.Remove(id.String() + agentsOutboxFileSuffix)
 }
 
-// Drops a message that landed. One the store would not drop is written again by a later flush, which finds it landed, so
+// Drops a message that landed. One the store would not drop is noted, so a later flush drops it and writes nothing, and
 // its sender is not told of a failure and sends it no second time.
 func (self *AgentsClient) outboxLanded(id AgentMessageId) {
-	if self.outboxRemove(id) != nil {
+	if self.outboxDropLanded(id) != nil {
 		self.wakeOutbox()
 	}
+}
+
+// Drops the message id, which landed, or notes that it did where the store would not drop it.
+func (self *AgentsClient) outboxDropLanded(id AgentMessageId) error {
+	err := self.outboxRemove(id)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err != nil {
+		self.outboxUndropped[id] = true
+	} else {
+		delete(self.outboxUndropped, id)
+	}
+	return err
+}
+
+// Whether the outbox holds the message id only because the store would not drop it once it landed.
+func (self *AgentsClient) isOutboxUndropped(id AgentMessageId) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.outboxUndropped[id]
 }
 
 // Keeps the outbox's flush off the message id while a call lands it, until the answer is called.
@@ -285,7 +315,8 @@ func (self *AgentsClient) outboxList() ([]*agentsOutboxMessage, error) {
 
 // Writes every message the outbox still holds, as a restart's first act: each lands once, a lost answer's included,
 // and leaves the outbox. Answers the messages that landed; one that fails stays for the next flush, which the error
-// tells. A run's message is not landed here, and one a call lands now is left to it (see the file header).
+// tells, as it tells of one that landed and the store would not drop: the next flush drops it alone. A run's message is
+// not landed here, and one a call lands now is left to it (see the file header).
 func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, error) {
 	waiting, err := self.outboxList()
 	if err != nil {
@@ -306,6 +337,14 @@ func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, err
 		if entry.message.Kind == AgentMessageKindRun {
 			if self.settings.Attached.OfferExpiry <= self.clock.Now().Sub(entry.composed) {
 				self.outboxRemove(entry.message.Id)
+			}
+			continue
+		}
+		if self.isOutboxUndropped(entry.message.Id) {
+			if err := self.outboxDropLanded(entry.message.Id); err == nil {
+				landed = append(landed, entry.message)
+			} else if firstErr == nil {
+				firstErr = err
 			}
 			continue
 		}
@@ -336,6 +375,10 @@ func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, err
 			continue
 		}
 		landed = append(landed, entry.message)
+		if self.isOutboxUndropped(entry.message.Id) && firstErr == nil {
+			// a store that takes no change now is asked again after a wait, as one that is away
+			firstErr = errAgentsOutboxUndropped
+		}
 	}
 	return landed, firstErr
 }

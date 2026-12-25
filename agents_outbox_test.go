@@ -220,6 +220,57 @@ func TestSendThatLandedIsNoFailure(t *testing.T) {
 	}
 }
 
+// A store that goes on refusing to drop a sent message, as a full or damaged disk does, has the outbox wait between its
+// tries as for a network that is away: each flush says so, and asks evs nothing about a message it knows is sent. A host
+// that starts again over the store asks once.
+func TestOutboxWaitsForAStoreThatDropsNothing(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	keeps := &atomic.Bool{}
+	keeps.Store(true)
+	store := &testAgentsKeepingStore{SidecarStore: newTestAgentsStore(), keeps: keeps}
+	restarted := world.client(world.laptop)
+	reads := 0
+	for _, client := range []*AgentsClient{env.laptop, restarted} {
+		client.args.Store = func() (SidecarStore, error) { return store, nil }
+		repo := client.args.Repo
+		client.args.Repo = func(repoId Id) AgentsRepoAccess {
+			reads += 1
+			return repo(repoId)
+		}
+	}
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "once"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name   string
+		client *AgentsClient
+		// the messages the flush finds sent, and whether it asks evs
+		landed int
+		asks   bool
+	}{
+		{name: "after the send", client: env.laptop},
+		{name: "again", client: env.laptop},
+		{name: "after a restart", client: restarted, landed: 1, asks: true},
+		{name: "again after it", client: restarted},
+	} {
+		reads = 0
+		landed, err := step.client.FlushOutbox(world.ctx)
+		if err == nil || len(landed) != step.landed || (0 < reads) != step.asks {
+			t.Fatalf("%s: the flush settled %d messages with %d repos opened: %v", step.name, len(landed), reads, err)
+		}
+	}
+	keeps.Store(false)
+	reads = 0
+	if landed, err := restarted.FlushOutbox(world.ctx); err != nil || len(landed) != 1 || reads != 0 {
+		t.Fatalf("a store that drops again: %d messages, %d repos opened: %v", len(landed), reads, err)
+	}
+	if waiting, err := restarted.outboxList(); err != nil || len(waiting) != 0 || env.fileCount(sent.RepoId, sent.Message.Thread) != 1 {
+		t.Fatalf("%d messages wait, %d files stand: %v", len(waiting), env.fileCount(sent.RepoId, sent.Message.Thread), err)
+	}
+}
+
 // A Sidecar runs its agents' outbox for its lifetime, and has it flush once its network's authority is installed.
 func TestSidecarRunsItsAgentsOutbox(t *testing.T) {
 	agentsOf := func(ctx context.Context) (*Sidecar, *AgentsClient) {
