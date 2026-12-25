@@ -33,10 +33,7 @@ type DaemonStorageLookForTeamReply struct {
 	BlockedName string `json:"blocked_name,omitempty"`
 	// The space that is missing here (blocked room), 0 for not known.
 	NeedByteCount int64 `json:"need_byte_count,omitempty"`
-	// What the person reads before the yes: the devices whose own storage stays there, the paired devices that get full
-	// access, and that another admin has to approve it too.
-	Stay        []string              `json:"stay,omitempty"`
-	LetIn       []StorageTeamDevice   `json:"let_in,omitempty"`
+	// Another admin has to approve the move too.
 	NeedsSecond bool                  `json:"needs_second,omitempty"`
 	Refusal     *DaemonStorageRefusal `json:"refusal,omitempty"`
 }
@@ -85,8 +82,7 @@ func (self *daemonStorageJobs) lookForTeam(ctx context.Context, running *Sidecar
 		return &DaemonStorageLookForTeamReply{}, nil
 	}
 	reply := &DaemonStorageLookForTeamReply{
-		Blocked: look.Blocked, BlockedName: look.BlockedName, NeedByteCount: look.NeedByteCount,
-		Stay: look.Stay, LetIn: look.LetIn, NeedsSecond: look.NeedsSecond,
+		Blocked: look.Blocked, BlockedName: look.BlockedName, NeedByteCount: look.NeedByteCount, NeedsSecond: look.NeedsSecond,
 	}
 	if look.Blocked == "" || 0 < look.ByteCount {
 		reply.Migration = self.offerOf(running, look)
@@ -102,7 +98,7 @@ func (self *daemonStorageJobs) offerOf(running *Sidecar, look *StorageTeamLook) 
 		ByteCount: look.ByteCount, RoomByteCount: -1, Estimate: look.Estimate, Whole: true,
 	}, daemonStorageDriver(running), nil)
 	wire.LogStep, wire.RepoCount = StorageMoveOffer, len(look.Repos)
-	wire.MonthNanoUsd, wire.InApp = look.MonthNanoUsd, self.inApp
+	wire.MonthNanoUsd, wire.InApp, wire.Devices = look.MonthNanoUsd, self.inApp, look.Devices()
 	return wire
 }
 
@@ -118,13 +114,7 @@ func (self *daemonStorageJobs) goOnWithout(ctx context.Context, running *Sidecar
 	if err := running.StorageMoves().GoOnWithout(ctx, migrationId, origin); err != nil {
 		return self.moveReply(running, nil, err)
 	}
-	reply := &DaemonStorageMigrateReply{}
-	for _, wire := range daemonStorageMovesElsewhere(ctx, running) {
-		if wire.MigrationId == migrationId {
-			reply.Migration = wire
-		}
-	}
-	return reply, nil
+	return &DaemonStorageMigrateReply{Migration: daemonStorageMoveElsewhere(ctx, running)}, nil
 }
 
 // storage.migrate of a move to a Team's storage: the yes to what was looked at, or going on with a paused or failed one.
@@ -149,37 +139,42 @@ func (self *daemonStorageJobs) moveReply(running *Sidecar, migration *SidecarMig
 	return reply, err
 }
 
-// Fills what the runner knows of a move to a Team's storage; every other migration stays as it is.
-func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMigration) {
-	if moves := running.StorageMoves(); wire.Reason == string(SidecarMigrationUpgrade) && moves.Holds(wire.MigrationId) {
-		view := moves.View(wire.MigrationId)
-		wire.WaitsFor, wire.NeedNanoUsd, wire.Running = string(view.WaitsFor), view.NeedNanoUsd, view.Active
-		wire.InApp = self.inApp
+// Fills what the runner knows of a move to a Team's storage, and says whether wire is one; every other migration stays
+// as it is.
+func (self *daemonStorageJobs) showMove(running *Sidecar, wire *DaemonStorageMigration) bool {
+	moves := running.StorageMoves()
+	if wire.Reason != string(SidecarMigrationUpgrade) || !moves.Holds(wire.MigrationId) {
+		return false
 	}
+	view := moves.View(wire.MigrationId)
+	wire.WaitsFor, wire.NeedNanoUsd, wire.Running = string(view.WaitsFor), view.NeedNanoUsd, view.Active
+	wire.InApp = self.inApp
+	return true
 }
 
-// The moves that other devices of the network make, as our servers have them.
-func daemonStorageMovesElsewhere(ctx context.Context, running *Sidecar) []*DaemonStorageMigration {
-	now := running.clock.Now()
-	wires := []*DaemonStorageMigration{}
-	moves, files := running.StorageMoves().Elsewhere(ctx)
-	for _, move := range moves {
-		state, logStep, waitsFor := move.Shown(now, files)
-		clientId := move.ClientId
-		wires = append(wires, &DaemonStorageMigration{
-			MigrationId: move.MigrationId, Reason: string(SidecarMigrationUpgrade), State: string(state),
-			Source:      DaemonStorageStore{Mode: string(StorageModeNetwork), Name: move.DeviceName},
-			Choices:     []DaemonStorageStore{},
-			Destination: &DaemonStorageStore{Mode: string(StorageModeHosted)},
-			Repos:       []*DaemonStorageMigrationRepo{},
-			ByteCount:   move.ByteCount, RoomByteCount: -1,
-			FinishedRepoCount: int(move.MovedRepoCount), FinishedByteCount: move.MovedByteCount,
-			Holder: &clientId, HolderPhone: move.Phone,
-			LogStep: logStep, WaitsFor: string(waitsFor), RepoCount: int(move.RepoCount),
-			HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges,
-		})
+// The network's move where this device has no part in it, nil for none.
+func daemonStorageMoveElsewhere(ctx context.Context, running *Sidecar) *DaemonStorageMigration {
+	moves := running.StorageMoves()
+	move := moves.ElsewhereShown(ctx)
+	if move == nil {
+		return nil
 	}
-	return wires
+	_, files := moves.Elsewhere(ctx)
+	state, logStep, waitsFor := move.Shown(running.clock.Now(), files)
+	clientId := move.ClientId
+	return &DaemonStorageMigration{
+		MigrationId: move.MigrationId, Reason: string(SidecarMigrationUpgrade), State: string(state),
+		Source:      DaemonStorageStore{Mode: string(StorageModeNetwork), Name: move.DeviceName},
+		Choices:     []DaemonStorageStore{},
+		Destination: &DaemonStorageStore{Mode: string(StorageModeHosted)},
+		Repos:       []*DaemonStorageMigrationRepo{},
+		ByteCount:   move.ByteCount, RoomByteCount: -1,
+		FinishedRepoCount: int(move.MovedRepoCount), FinishedByteCount: move.MovedByteCount,
+		Holder: &clientId, HolderPhone: move.Phone,
+		LogStep: logStep, WaitsFor: string(waitsFor), RepoCount: int(move.RepoCount),
+		HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges,
+		Devices: moves.Devices(ctx, nil),
+	}
 }
 
 // Whether a move to a Team's storage is under way in one of this daemon's networks, which keeps it from idling out. An

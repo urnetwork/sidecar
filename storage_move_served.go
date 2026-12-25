@@ -82,6 +82,54 @@ func (self *StorageServedMove) Shown(now time.Time, files string) (state Sidecar
 	return SidecarMigrationRunning, logStep, waitsFor
 }
 
+// One device's part of a network's move (owner decision 1339): each device that holds a storage brings it in itself, and
+// the person agrees once.
+type StorageMoveDevice struct {
+	// The zero id for this device.
+	ClientId Id     `json:"client_id"`
+	Name     string `json:"name,omitempty"`
+	This     bool   `json:"this,omitempty"`
+	Phone    bool   `json:"phone,omitempty"`
+	// A StorageMoveDevice state.
+	State    string          `json:"state"`
+	WaitsFor StorageMoveWait `json:"waits_for,omitempty"`
+	// What it holds, 0 for not known, and what of it has moved.
+	ByteCount      int64 `json:"byte_count,omitempty"`
+	MovedByteCount int64 `json:"moved_byte_count,omitempty"`
+	// When our servers last heard of its part, in unix milliseconds.
+	HeardAtMs int64 `json:"heard_at,omitempty"`
+	// An offer alone: this paired device gets full access with the yes, and when it was paired.
+	LetIn        bool  `json:"let_in,omitempty"`
+	PairedMillis int64 `json:"paired_ms,omitempty"`
+}
+
+// Where a device's part is (StorageMoveDevice.State).
+const (
+	// It holds no storage of its own.
+	StorageMoveDeviceNone = "none"
+	// Its part hasn't begun, or waits for the payment.
+	StorageMoveDeviceWaiting = "waiting"
+	StorageMoveDeviceMoving  = "moving"
+	StorageMoveDevicePaused  = "paused"
+	StorageMoveDeviceFailed  = "failed"
+	StorageMoveDeviceMoved   = "moved"
+)
+
+// A migration's state and stage as its device's part.
+func storageMoveDeviceStateOf(state SidecarMigrationState, stage StorageMoveStage) string {
+	switch {
+	case state == SidecarMigrationDone, stage == StorageMoveStageCleaning:
+		return StorageMoveDeviceMoved
+	case state == SidecarMigrationFailed:
+		return StorageMoveDeviceFailed
+	case state == SidecarMigrationPaused:
+		return StorageMoveDevicePaused
+	case stage == StorageMoveStagePay:
+		return StorageMoveDeviceWaiting
+	}
+	return StorageMoveDeviceMoving
+}
+
 // GET /network/storage/move's body.
 type StorageServedMoves struct {
 	Moves []*StorageServedMove `json:"moves"`

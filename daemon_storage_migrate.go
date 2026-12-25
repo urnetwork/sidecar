@@ -227,6 +227,8 @@ type DaemonStorageMigration struct {
 	HolderPhone bool  `json:"holder_phone,omitempty"`
 	Lost        bool  `json:"lost,omitempty"`
 	LostChanges bool  `json:"lost_changes,omitempty"`
+	// Each device that brings a storage in, this one first where it has a part.
+	Devices []*StorageMoveDevice `json:"devices,omitempty"`
 	// The app itself is the daemon, so the move goes on only while the app is open.
 	InApp bool `json:"in_app,omitempty"`
 }
@@ -643,10 +645,14 @@ func (self *daemonStorageJobs) listMigrations(ctx context.Context, running *Side
 	reply := &DaemonStorageMigrationsReply{Migrations: []*DaemonStorageMigration{}}
 	for _, migration := range migrations {
 		wire := newDaemonStorageMigration(migration, driverId, self.migrationJob(running, migration.MigrationId))
-		self.showMove(running, wire)
+		if self.showMove(running, wire) {
+			wire.Devices = running.StorageMoves().Devices(ctx, migration)
+		}
 		reply.Migrations = append(reply.Migrations, wire)
 	}
-	reply.Migrations = append(reply.Migrations, daemonStorageMovesElsewhere(ctx, running)...)
+	if elsewhere := daemonStorageMoveElsewhere(ctx, running); elsewhere != nil {
+		reply.Migrations = append(reply.Migrations, elsewhere)
+	}
 	// a device whose store another holds shows that holder's migrations too, driven from here (§11.13.1's bar row)
 	var driver *StorageMigrateDriver
 	var holderId Id

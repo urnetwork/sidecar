@@ -120,11 +120,13 @@ var (
 	ErrStorageMoveUnpaid = errors.New("storage: the plan that keeps the files isn't paid")
 )
 
-// A paired device that the move lets in, with the keys that it had no part in until now. It can't be made a paired
-// device again, so the person reads each by its name before the yes.
+// A device that a move is about beside this one: another that holds a storage (Others), or a paired one that the move
+// lets in, with the keys that it had no part in until now (LetIn). The last can't be made a paired device again, so the
+// person reads each by its name before the yes.
 type StorageTeamDevice struct {
 	ClientId Id     `json:"client_id"`
 	Name     string `json:"name"`
+	Phone    bool   `json:"phone,omitempty"`
 	// When it was paired, in unix milliseconds, 0 for not known.
 	PairedMillis int64 `json:"paired_ms,omitempty"`
 }
@@ -140,8 +142,9 @@ type StorageTeamLook struct {
 	Estimate  time.Duration
 	// What they cost a month out of the network's credit, 0 for nothing or not known. The runner fills it.
 	MonthNanoUsd int64
-	// The names of the person's devices that keep a store of their own, which this move leaves where it is.
-	Stay []string
+	// The person's other devices that hold a storage of their own, which follows by itself once each is open (owner
+	// decision 1339).
+	Others []StorageTeamDevice
 	// The paired devices that the yes gives full access, exactly these.
 	LetIn []StorageTeamDevice
 	// Another admin has to sign too.
@@ -169,6 +172,11 @@ type StorageTeamMover interface {
 	// ErrStorageMoveApproval, ErrStorageMoveUnpaid, a *SidecarApiError or an error of the connection, or no space on the disk. Any other error
 	// ends the move as failed.
 	GoOn(ctx context.Context, migrationId Id) error
+	// This device's part of a move that was agreed to on another device (owner decision 1339): the record that has to run
+	// here, as the log says, running and without a new yes; nil for none. It asks nobody.
+	Next(ctx context.Context) (*SidecarMigration, error)
+	// The devices whose storage has still to come, as the log says, this one not among them. It asks nobody.
+	Others(ctx context.Context) ([]StorageTeamDevice, error)
 	// Goes on without the device that did the moving (owner decision 1292), signed by this one.
 	GoOnWithout(ctx context.Context, migrationId Id) error
 }
@@ -401,6 +409,109 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 	return &StorageTeamLook{Blocked: StorageMoveBlockedDevice, BlockedName: served.LogDeviceName}, nil
 }
 
+// The devices of what is offered: this one, and each that follows or gets full access.
+func (self *StorageTeamLook) Devices() []*StorageMoveDevice {
+	devices := []*StorageMoveDevice{{This: true, State: StorageMoveDeviceWaiting, ByteCount: self.ByteCount}}
+	of := func(device StorageTeamDevice) *StorageMoveDevice {
+		for _, known := range devices {
+			if known.ClientId == device.ClientId && !known.This {
+				return known
+			}
+		}
+		added := &StorageMoveDevice{ClientId: device.ClientId, Name: device.Name, Phone: device.Phone, State: StorageMoveDeviceNone}
+		devices = append(devices, added)
+		return added
+	}
+	for _, device := range self.Others {
+		of(device).State = StorageMoveDeviceWaiting
+	}
+	for _, device := range self.LetIn {
+		letIn := of(device)
+		letIn.LetIn, letIn.PairedMillis = true, device.PairedMillis
+	}
+	return devices
+}
+
+// The devices of a move, own being this device's part of it, nil for none: the parts that have begun elsewhere as our
+// servers have them, and those that are still to come.
+func (self *StorageMoves) Devices(ctx context.Context, own *SidecarMigration) []*StorageMoveDevice {
+	devices := []*StorageMoveDevice{}
+	if own != nil {
+		report := storageMoveReportOf(own, self.View(own.MigrationId).WaitsFor)
+		devices = append(devices, &StorageMoveDevice{
+			This: true, State: storageMoveDeviceStateOf(own.State, own.Stage), WaitsFor: report.WaitsFor,
+			ByteCount: report.ByteCount, MovedByteCount: report.MovedByteCount,
+		})
+	}
+	now := self.sidecar.clock.Now()
+	known := map[Id]bool{}
+	moves, files := self.Elsewhere(ctx)
+	for _, move := range moves {
+		state, logStep, waitsFor := move.Shown(now, files)
+		stage := StorageMoveStageFiles
+		if logStep == StorageMoveUnpaid {
+			stage = StorageMoveStagePay
+		}
+		known[move.ClientId] = true
+		devices = append(devices, &StorageMoveDevice{
+			ClientId: move.ClientId, Name: move.DeviceName, Phone: move.Phone,
+			State: storageMoveDeviceStateOf(state, stage), WaitsFor: waitsFor,
+			ByteCount: move.ByteCount, MovedByteCount: move.MovedByteCount, HeardAtMs: move.HeardAtMs,
+		})
+	}
+	if self.mover != nil {
+		others, err := self.mover.Others(ctx)
+		if err != nil {
+			self.sidecar.log.Infof("[storage]the devices whose storage is still to come were not read: %s", err)
+		}
+		for _, other := range others {
+			if !known[other.ClientId] {
+				devices = append(devices, &StorageMoveDevice{
+					ClientId: other.ClientId, Name: other.Name, Phone: other.Phone,
+					State: StorageMoveDeviceWaiting, WaitsFor: StorageMoveWaitDevice,
+				})
+			}
+		}
+	}
+	return devices
+}
+
+// The network's move as a device shows it that has no part in it: the part that asks for something first, then the one
+// that goes on, nil for none and where this device has a part of its own.
+func (self *StorageMoves) ElsewhereShown(ctx context.Context) *StorageServedMove {
+	moves, _ := self.Elsewhere(ctx)
+	if len(moves) == 0 {
+		return nil
+	}
+	if engine := self.sidecar.StorageMigrations(); engine != nil {
+		if migrations, err := engine.List(); err == nil {
+			for _, migration := range migrations {
+				if migration.Whole && migration.Reason == SidecarMigrationUpgrade {
+					return nil
+				}
+			}
+		}
+	}
+	rank := func(move *StorageServedMove) int {
+		switch {
+		case move.Lost:
+			return 0
+		case move.State == string(SidecarMigrationDone):
+			return 3
+		case move.State == string(SidecarMigrationFailed), move.State == string(SidecarMigrationPaused):
+			return 1
+		}
+		return 2
+	}
+	shown := moves[0]
+	for _, move := range moves[1:] {
+		if rank(move) < rank(shown) {
+			shown = move
+		}
+	}
+	return shown
+}
+
 // The person's yes to what was looked at: records the move and begins it. The answer is its record.
 func (self *StorageMoves) Start(ctx context.Context, migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
 	if _, err := self.engineFor(origin); err != nil {
@@ -605,6 +716,13 @@ func (self *StorageMoves) goOn() {
 // goOn under actLock.
 func (self *StorageMoves) goOnHeld() {
 	migration := self.open()
+	if migration == nil && self.mover != nil && self.sidecar.ctx != nil {
+		next, err := self.mover.Next(self.sidecar.ctx)
+		if err != nil {
+			self.sidecar.log.Infof("[storage]this device's part of the move to our servers was not read: %s", err)
+		}
+		migration = next
+	}
 	if migration == nil || migration.State != SidecarMigrationRunning || self.mover == nil {
 		return
 	}
