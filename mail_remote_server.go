@@ -583,6 +583,19 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(struct{}{}, nil)
+	case MailRemoteCallLoginEnd:
+		request := &mailRemoteLoginEndRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		answer, err := self.serveLoginEnd(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(answer, nil)
 	case MailRemoteCallVaultPut, MailRemoteCallVaultUpdate:
 		var entry *protocol.VaultEntry
 		var err error

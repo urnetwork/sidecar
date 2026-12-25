@@ -11,6 +11,7 @@
 //	generate  a password the core draws by the phone's rules. It needs no unlock, since it is no login's yet
 //	passkeys  a passkey made for a login's site and a signature that signs in with it (mail_passkey_daemon.go), each
 //	          after an unlock of its own
+//	an end    "Done with this login", after an unlock of its own, and the logins in Trash (mail_login_end_daemon.go)
 //	rotate    the login's new password. The old one goes into its history and its notes inside the vault, so an app
 //	          that changes a password is not given the one before, nor the notes
 //
@@ -43,6 +44,11 @@ type DaemonMailSecretClient interface {
 	CreatePasskey(ctx context.Context, args *MailPasskeyCreateArgs) (*MailPasskeyRegistration, error)
 	PasskeyAssertionLogin(ctx context.Context, args *MailPasskeyAssertionArgs) (*MailSecretLogin, error)
 	PasskeyAssertion(ctx context.Context, args *MailPasskeyAssertionArgs) (*MailPasskeyAssertion, error)
+	ReviewLoginEnd(ctx context.Context, entryId Id) (*MailLoginEndReview, error)
+	EndLogin(ctx context.Context, entryId Id, args *MailLoginEndArgs) (*MailLoginEndState, error)
+	LoginEndState(ctx context.Context, entryId Id) (*MailLoginEndState, error)
+	TrashedVaultEntries(ctx context.Context) ([]*MailTrashedLogin, error)
+	PutBackVaultEntry(ctx context.Context, entryId Id) error
 }
 
 var _ DaemonMailSecretClient = (*MailClient)(nil)
@@ -132,6 +138,12 @@ func DaemonMailSecretMethods(args *DaemonMailSecretArgs) []*DaemonMethod {
 		log:  own.Log,
 		desk: own.desk,
 	}
+	loginEndLost := func(lost *Id) any {
+		return &DaemonMailLoginEndReply{Refused: PersonUnlockKeysLost, LostNetworkId: lost}
+	}
+	loginTrashLost := func(lost *Id) any {
+		return &DaemonMailLoginTrashReply{Refused: PersonUnlockKeysLost, LostNetworkId: lost}
+	}
 	return []*DaemonMethod{
 		self.method(DaemonMethodMailSecretReveal, self.reveal, func(lost *Id) any {
 			return &DaemonMailSecretReply{Refused: PersonUnlockKeysLost, LostNetworkId: lost}
@@ -148,6 +160,11 @@ func DaemonMailSecretMethods(args *DaemonMailSecretArgs) []*DaemonMethod {
 		self.method(DaemonMethodMailPasskeyAssert, self.assertPasskey, func(lost *Id) any {
 			return &DaemonMailPasskeyAssertion{Refused: PersonUnlockKeysLost, LostNetworkId: lost}
 		}),
+		self.method(DaemonMethodMailLoginEndReview, self.reviewLoginEnd, loginEndLost),
+		self.method(DaemonMethodMailLoginEnd, self.endLogin, loginEndLost),
+		self.method(DaemonMethodMailLoginEndState, self.loginEndState, loginEndLost),
+		self.method(DaemonMethodMailLoginTrash, self.loginTrash, loginTrashLost),
+		self.method(DaemonMethodMailLoginPutBack, self.putBackLogin, loginTrashLost),
 	}
 }
 

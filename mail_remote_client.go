@@ -92,7 +92,7 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 		return nil, err
 	}
 	timeout := self.client.remoteSettings().CallTimeout
-	if call == MailRemoteCallOpenFile {
+	if call == MailRemoteCallOpenFile || call == MailRemoteCallLoginEnd {
 		timeout = self.client.remoteSettings().FileTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)

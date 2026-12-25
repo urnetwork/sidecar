@@ -379,6 +379,8 @@ func (self *MailVault) UpdateVaultEntry(ctx context.Context, entryId Id, change 
 		}
 		current, version, err := self.openEntry(ctx, entryId)
 		switch {
+		case errors.Is(err, errMailVaultEntryTrashed):
+			return nil, err
 		case errors.Is(err, ErrMailVaultEntryAbsent):
 			current, version = nil, 0
 		case err != nil:
