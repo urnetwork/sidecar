@@ -822,6 +822,10 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 	join.listIdentities.stopTimer()
 	defer join.armListIdentityExpiry()
 	self.installStorageJoinHolder()
+	if component := self.storageComponent(); component != nil {
+		// first, whatever holds the rest up: an entry of the island's log may have refused a device whose stream is open
+		component.followPairingListen()
+	}
 	settings, device := self.storageJoinSettings()
 	interval := device.ListenersListInterval
 	join.stateLock.Lock()
