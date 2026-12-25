@@ -9,7 +9,8 @@
 //	         at its name
 //	retry    PublishBurnedLabels, each component pass: this member's burned labels that DNS isn't known to refuse at, so
 //	         a burn made offline, or by a device that went away, is published by whichever of the member's devices
-//	         passes next. The burn never waits for it and never fails with it: receivers answer 550 5.1.1 from the burn on
+//	         passes next. The burn stands before it is asked, waits for it BounceTimeout at most and never fails with
+//	         it: receivers answer 550 5.1.1 from the burn on
 //	known    from the zone the pass read, where it shows this device the label, and from api's own answers for
 //	         MailBurnerSettings.BounceKnownInterval, after which they are asked again, so records a server lost come back
 //	pace     api's: a 429 says how long to wait, and any other refusal waits BounceRefusedInterval
