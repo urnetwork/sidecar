@@ -77,8 +77,7 @@ func (self *testBridgeComponentWorld) portsInForce(component *BridgeComponent, n
 // A save's base stands before this device has read its rules' ports. The state in force, and so the flows under it,
 // stays until they are read, and then the new state comes with them and no compile between that knew no port. The first
 // compile, which has no flows to keep, runs at once and again with the ports; and ports that are never read close the
-// rule after DetailTimeout. The compile used to run without them, dropping every flow of a rule with ports at every
-// save, and stayed without them until the log's next entry.
+// rule after DetailTimeout. A compile without them would drop every flow of a rule with ports at every save.
 func TestACompileWaitsForANewBasesPorts(t *testing.T) {
 	aclCompiler := configAclCompiler.Load()
 	world := newTestBridgeComponentWorld(t)

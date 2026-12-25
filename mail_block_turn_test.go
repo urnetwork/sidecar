@@ -9,8 +9,9 @@ import (
 	"testing/synctest"
 )
 
-// A Done and the pass its writes wake published at once, and the network's log took each share of the set's repo twice.
-// The second waits its turn and then stands on what the first left; one whose context ends gives its turn up.
+// A Done and the pass its writes wake both publish, and at once the network's log would take each share of the set's
+// repo twice. So the second waits its turn and then stands on what the first left; one whose context ends gives its
+// turn up.
 func TestMailBlockPublishesInTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := &MailClient{blockPublishTurn: make(chan struct{}, 1)}

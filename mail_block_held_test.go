@@ -38,9 +38,9 @@ func (self *mailBlockReadsTestStore) taken() []string {
 	return paths
 }
 
-// With 5,000 blocks a receiver read each of them again for every message that landed, and stood behind the newest block
-// set for minutes. It reads again only the decisions a push touched. What a book's caller changes stays that book's,
-// and a device whose consent ended holds none.
+// A receiver reads again only the decisions a push touched: reading each of 5,000 blocks for every message that lands
+// would leave it behind the newest block set for minutes. What a book's caller changes stays that book's, and a device
+// whose consent ended holds none.
 func TestMailBlockBookReadsOnlyWhatMoved(t *testing.T) {
 	ctx := context.Background()
 	phoneWriter := newEvsTestWriter(t)
