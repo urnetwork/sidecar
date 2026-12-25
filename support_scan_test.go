@@ -232,6 +232,35 @@ func TestSupportScanAsksAgainOnceMoreOfAConfirmedMessageIsHidden(t *testing.T) {
 	}
 }
 
+// What the person hid on another device while this one was offline holds back a message that waited here: the list takes it
+// before the message is scanned, once for all that wait. A message just written asks for nothing.
+func TestSupportScanTakesWhatWasHiddenElsewhere(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	world := newTestSupportWorld(t)
+	world.service.failNext = 2
+	refs := []string{}
+	for _, text := range []string{"the sync stops at " + hidden, "and it stops again"} {
+		sent, err := world.send(testSupportPersonArgs(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, sent.ClientRef)
+	}
+	world.pass()
+	if world.host.takeDecisionsCount != 0 {
+		t.Fatalf("a message just written asked %d times for what was decided elsewhere", world.host.takeDecisionsCount)
+	}
+	world.host.takeDecisions = func() { world.hide(hidden) }
+	world.clock.advance(world.client.settings.RetryMaxInterval)
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret {
+		t.Fatalf("with its value hidden on another device the message is %+v", message)
+	}
+	if posts := world.service.snapshot(); len(posts) != 1 || posts[0].idempotencyKey != refs[1] || world.host.takeDecisionsCount != 1 {
+		t.Fatalf("%d messages left after %d questions", len(posts), world.host.takeDecisionsCount)
+	}
+}
+
 // A message support took, its answer lost, is not shown as not sent once its person hides what it holds: support has its
 // words already. The device asks, and until it knows it neither sends the message again nor says that it did not leave.
 // What a file of it holds has not left yet, and stays until the person sends it.

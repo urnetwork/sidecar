@@ -279,6 +279,16 @@ type testSupportHost struct {
 	withdrawn []Id
 	// what the person's list and patterns find, nil for nothing
 	scanShared func(text []byte) ([]RedactMatch, error)
+	// brings what the person decided on their other devices, nil for nothing, and how often it was asked for
+	takeDecisions      func()
+	takeDecisionsCount int
+}
+
+func (self *testSupportHost) supportTakeDecisions(ctx context.Context) {
+	self.takeDecisionsCount += 1
+	if self.takeDecisions != nil {
+		self.takeDecisions()
+	}
 }
 
 func (self *testSupportHost) ScanSharedWrite(text []byte) ([]RedactMatch, error) {

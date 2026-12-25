@@ -13,7 +13,7 @@
 //	             rule takes any number near the word "code", which a report about a program is full of
 //
 // A message that waits, for the network or the person's decision, is scanned once more as it leaves, since the person may
-// have hidden a value it holds by then.
+// have hidden a value it holds by then, here or on another of their devices.
 //
 // A match says its class and where it starts, never the match. Package-level functions are safe for concurrent use.
 
@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -175,6 +176,12 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 	body := &SupportBody{}
 	if err := json.Unmarshal(item.Body, body); err != nil {
 		return err
+	}
+	if now := self.clock.Now(); self.settings.RetryFirstInterval <= now.Sub(time.UnixMilli(item.CreatedMillis)) &&
+		self.settings.RetryFirstInterval <= now.Sub(self.decisionsTaken) {
+		// it waited, as while this device was offline, and the person may have hidden something on another meanwhile
+		self.decisionsTaken = now
+		self.host.supportTakeDecisions(self.ctx)
 	}
 	scanner, err := self.scanner(self.currentSources().Secrets)
 	if err != nil {

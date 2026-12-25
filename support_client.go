@@ -213,6 +213,9 @@ type supportHost interface {
 	supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error)
 	SecretMatcher() (*SecretMatcher, error)
 	ScanSharedWrite(text []byte) ([]RedactMatch, error)
+	// Has the list ScanSharedWrite reads take what the person decided on their other devices, within a bounded wait
+	// (scrub_sidecar.go).
+	supportTakeDecisions(ctx context.Context)
 	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
 	Runs() (*RunStore, error)
@@ -296,6 +299,8 @@ type SupportClient struct {
 	personReadings supportPersonReadings
 	// what this process keeps of automatic reports (support_auto.go)
 	autoRun supportAutoRun
+	// when the pass last had the list take the person's other devices' decisions (checkHidden); the pass's alone
+	decisionsTaken time.Time
 
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
