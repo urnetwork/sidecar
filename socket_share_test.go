@@ -929,6 +929,31 @@ func TestShareEndsOnceItsLastDoneCanBeWritten(t *testing.T) {
 	}
 }
 
+// A get resumed on a second conn can send its Done twice. Where the first one's write failed and its row is on the medium
+// all the same, the second writes no other, with which the record would never read again: the share goes on.
+func TestShareWritesADoneOnceThoughItsWriteFailed(t *testing.T) {
+	fixture, faults := newTestShareFaultFixture(t)
+	link := fixture.add(fixture.file("data.bin", testShareContent), 2, time.Hour)
+	share, getId := fixture.live(link.Token), NewId()
+	if decision := share.decide(testShareHeader(link.Secret, getId, 0), testSocketId("getter")); decision.kind != socketShareDecisionOk {
+		t.Fatal(decision.kind)
+	}
+	faults.set(func(faults *testShareFaults) { faults.failAppendAt, faults.keepRow = 1, true })
+	share.recordDone(getId)
+	share.recordDone(getId)
+	faults.set(nil)
+	fixture.shares.load()
+	if record := fixture.record(link.Token); record == nil || len(record.getIdDones) != 1 {
+		t.Fatalf("the record %+v", record)
+	}
+	if err := fixture.get(link, testSocketId("second"), filepath.Join(fixture.directory, "second")); err != nil {
+		t.Errorf("the use that is left: %v", err)
+	}
+	if fixture.record(link.Token) != nil {
+		t.Error("the share outlived its uses")
+	}
+}
+
 // ur share rm on a store that keeps neither the Remove nor the deletion ends the share in this daemon and says that the
 // removal was not saved. The daemon never serves the share again: a load leaves it be while the store fails, a second
 // rm answers for the removal itself, and the record goes once it can.

@@ -1347,6 +1347,12 @@ func (self *socketShare) recordDone(getId Id) {
 		if self.ended || self.state.getIdDones[getId] {
 			return false
 		}
+		if self.failed {
+			// An earlier write may be on the medium, this very Done among them: a get resumed on a second conn sends it
+			// twice. Nothing is written until the record is read again.
+			self.owedDoneGetIds = append(self.owedDoneGetIds, getId)
+			return false
+		}
 		if err := appendSocketShareRow(self.log, self.state, &socketShareDoneRow{GetId: getId, Millis: self.shares.clock.Now().UnixMilli()}); err != nil {
 			// the Done may be on the medium, where a second one would not read: the record is read again first
 			self.failed = true
