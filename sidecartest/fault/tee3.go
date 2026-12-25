@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -82,7 +83,8 @@ func tee3Card(world *fs145World, name string, want string) error {
 }
 
 // What the member's record says of name's enclave: that it runs in her cloud with the evidence her device verified, once
-// however often the wizard went on with it, and once she stops it that she did.
+// however often the wizard went on with it, and once she stops it that she did. Of each machine that gave no evidence it
+// says that she removed it, once, and nothing else.
 func tee3Recorded(world *fs145World, name string) *Step {
 	return fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
 		stackId, err := world.stack(name)
@@ -90,9 +92,25 @@ func tee3Recorded(world *fs145World, name string) *Step {
 			return err
 		}
 		stack := world.world.Stacks().Record(stackId)
-		// events are 11.12's, 2 for running and 3 for a stop
+		// events are 11.12's, 2 for running, 3 for a stop and 7 for a removal
 		require := func(when string, events ...uint32) error {
-			entries := world.world.EnclaveEntries()
+			entries, removed := []*protocol.EnclaveEntryBody{}, map[string]bool{}
+			for _, entry := range world.world.EnclaveEntries() {
+				if bytes.Equal(entry.GetEnclaveId(), stack.EnclaveId.Bytes()) {
+					entries = append(entries, entry)
+					continue
+				}
+				if entry.GetEvent() != 7 || entry.GetCause() != uint32(protocol.EnclaveStopCause_ENCLAVE_STOP_CAUSE_PERSON) || removed[string(entry.GetEnclaveId())] {
+					return fmt.Errorf("her record says of a machine that gave no evidence: %v", entry)
+				}
+				removed[string(entry.GetEnclaveId())] = true
+			}
+			world.stateLock.Lock()
+			refused := len(world.refused)
+			world.stateLock.Unlock()
+			if len(removed) != refused {
+				return fmt.Errorf("her record says of %d machines that she removed them, not of %d", len(removed), refused)
+			}
 			held := len(entries) == len(events)
 			for index := 0; held && index < len(events); index += 1 {
 				entry := entries[index]
@@ -107,8 +125,10 @@ func tee3Recorded(world *fs145World, name string) *Step {
 		if err := require("which runs", 2); err != nil {
 			return err
 		}
-		if label := world.world.EnclaveEntries()[0].GetAttestation().GetLabel(); label != string(sidecar.ComputeLabelA1) {
-			return fmt.Errorf("her record says %s runs at %q", name, label)
+		if !slices.ContainsFunc(world.world.EnclaveEntries(), func(entry *protocol.EnclaveEntryBody) bool {
+			return entry.GetEvent() == 2 && entry.GetAttestation().GetLabel() == string(sidecar.ComputeLabelA1)
+		}) {
+			return fmt.Errorf("her record says %s runs with no %s", name, sidecar.ComputeLabelA1)
 		}
 		if err := world.world.Call(sidecar.DaemonMethodCloudStop, &sidecar.DaemonCloudStackParams{StackId: stackId}, nil); err != nil {
 			return err
