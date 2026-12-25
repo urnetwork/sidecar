@@ -73,6 +73,10 @@ type DaemonStorageState struct {
 	Switching       bool   `json:"switching,omitempty"`
 	SwitchingWaits  bool   `json:"switching_waits,omitempty"`
 	FinishingWrites bool   `json:"finishing_writes,omitempty"`
+	HostedBytes     int64  `json:"hosted_bytes,omitempty"`
+	IncludedBytes   int64  `json:"included_bytes,omitempty"`
+	CanMoveToHosted bool   `json:"can_move_to_hosted,omitempty"`
+	MoveVersion     int64  `json:"move_version,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -121,6 +125,10 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		Switching:       state.Switching,
 		SwitchingWaits:  state.SwitchingWaits,
 		FinishingWrites: state.FinishingWrites,
+		HostedBytes:     state.HostedBytes,
+		IncludedBytes:   state.IncludedBytes,
+		CanMoveToHosted: state.CanMoveToHosted,
+		MoveVersion:     state.MoveVersion,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId

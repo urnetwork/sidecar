@@ -188,6 +188,26 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.storage-move">
+    <description>Move this computer's storage to URnetwork</description>
+    <message>ur was asked to move this computer's storage for the network $(network) to URnetwork, where the network's own devices can read it. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.storage-move-without">
+    <description>Go on without the device that was moving the storage</description>
+    <message>ur was asked to go on without the device $(device) and remove it from your network. What only that device has is lost. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.network-start">
     <description>Set up Burner, Bot and Storage on this computer</description>
     <message>ur was asked to set up Burner, Bot and Storage for the network $(network) on this computer, as its first device. Unlock only if you asked for this just now.</message>

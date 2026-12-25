@@ -68,6 +68,10 @@ const (
 	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
 	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
 	PersonUnlockNetworkStart PersonUnlockPurpose = "network_start"
+	// The move of this computer's storage to our servers for the network that the prompt names, and going on without the
+	// device that did the moving, which leaves the network (daemon_storage_move.go).
+	PersonUnlockStorageMove        PersonUnlockPurpose = "storage_move"
+	PersonUnlockStorageMoveWithout PersonUnlockPurpose = "storage_move_without"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it beside the app, which not everybody has
@@ -79,8 +83,9 @@ type PersonUnlockPrompt struct {
 	Purpose PersonUnlockPurpose
 	Site    string
 	Account string
-	// PersonUnlockDeviceLink's: the device's name, which is another computer's text, and the eight hexadecimal digits
-	// of its short id where another device of the person has that name, else empty.
+	// PersonUnlockDeviceLink's and PersonUnlockStorageMoveWithout's: the device's name, which is another computer's text,
+	// and for the first the eight hexadecimal digits of its short id where another device of the person has that name, else
+	// empty.
 	Device        string
 	DeviceShortId string
 	// A request's: what it does and to what, as ApprovalUnlockAsk.Act has it, the name of the agent that asks, which is
@@ -88,7 +93,7 @@ type PersonUnlockPrompt struct {
 	Act   string
 	Agent string
 	Code  string
-	// PersonUnlockRecoveryCode's and PersonUnlockNetworkStart's: the network's name.
+	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's and PersonUnlockStorageMove's: the network's name.
 	Network string
 }
 
@@ -109,8 +114,10 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Device) != "" && (self.DeviceShortId == "" || personUnlockShortId(self.DeviceShortId))
 	case self.request():
 		return promptLine(self.Act) != "" && self.Code != ""
-	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart:
+	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove:
 		return mailSecretLine(self.Network) != ""
+	case self.Purpose == PersonUnlockStorageMoveWithout:
+		return mailSecretLine(self.Device) != "" && self.DeviceShortId == ""
 	}
 	return true
 }
@@ -174,6 +181,10 @@ func (self *PersonUnlockPrompt) Words() string {
 			", in the place of any older one. Whoever has the code can sign a device in as you"
 	case PersonUnlockNetworkStart:
 		return "set up Burner, Bot and Storage for the network " + self.network() + " on this computer, as its first device"
+	case PersonUnlockStorageMove:
+		return "move this computer's storage for the network " + self.network() + " to URnetwork, where the network's own devices can read it"
+	case PersonUnlockStorageMoveWithout:
+		return "go on without the device " + self.device() + " and remove it from your network. What only that device has is lost"
 	}
 	words := "show a password"
 	switch self.Purpose {
