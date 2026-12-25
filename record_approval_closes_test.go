@@ -141,3 +141,54 @@ func TestApproversCancelCountsAfterAnotherMembers(t *testing.T) {
 		log.cancels = append(log.cancels, world.cancel(request, world.spend.phone))
 	}
 }
+
+// The approval world's state that also knows whose a requester is.
+type testRequesterStates struct {
+	*testApprovalStates
+	memberIds map[Id]Id
+}
+
+func (self *testRequesterStates) requesterMember(requesterId Id) (Id, bool) {
+	memberId, ok := self.memberIds[requesterId]
+	return memberId, ok
+}
+
+// A member cancels what their own sidecar asked after another approved it: every list holds the request no more, and the
+// sidecar may not go on to use the approval. A third member's cancel takes nothing away.
+func TestRequestersMemberCancelsWhatAnotherApproved(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	spend := world.spend
+	world.states.approvers, world.states.rule.named = []Id{spend.other}, []Id{spend.other}
+	world.args.States = func() (ApprovalStates, error) {
+		return &testRequesterStates{testApprovalStates: world.states, memberIds: map[Id]Id{spend.laptop: spend.member}}, nil
+	}
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil))
+	approval := testQuorumDecision(t, spend, request, spend.other, spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+	if _, err := world.inbox.Receive(t.Context(), approval); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.inbox.ReceiveCancel(t.Context(), world.cancel(request, spend.adminDevice)); err == nil {
+		t.Error("a third member's cancel is kept")
+	}
+	if got := world.status(request.ApprovalId()); got != ApprovalStatusApproved {
+		t.Fatalf("after a third member's cancel: %s", got)
+	}
+	if _, err := world.inbox.ReceiveCancel(t.Context(), world.cancel(request, spend.phone)); err != nil {
+		t.Errorf("the requester's member's cancel: %v", err)
+	}
+	if got := world.status(request.ApprovalId()); got != ApprovalStatusCancelled {
+		t.Errorf("after the requester's member's cancel: %s", got)
+	}
+
+	net := newTestSpendNet(t)
+	states, err := NewConfigSpendState(net.log.State(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if memberId, ok := states.requesterMember(net.laptop.sidecarId); !ok || memberId != net.member {
+		t.Errorf("the laptop's member: %s, %t", memberId, ok)
+	}
+	if memberId, ok := states.requesterMember(testConfigId("closes nobody")); ok {
+		t.Errorf("an unknown sidecar's member: %s", memberId)
+	}
+}
