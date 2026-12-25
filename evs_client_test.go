@@ -183,7 +183,8 @@ func TestEvsTransportReadsAgainWhereTheConnectionDropped(t *testing.T) {
 	for index, test := range tests {
 		client := newEvsTestClient(t, served, newEvsTestStore(t))
 		transport := &evsTestLossyTransport{served: client.client.http.transport, losses: test.losses}
-		client.client.http.transport = transport
+		// net/http's own errors, which no browser's fetch gives, also where the tests run in a Worker's shape
+		client.client.http.transport, client.client.http.fetches = transport, false
 		reply := &protocol.EvsRefsReply{}
 		err := client.client.http.callMessage(context.Background(), &evsCall{route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet,
 			path: "/evs/v1/repos/" + evsUrlId(evsTestId("repo")) + "/refs", repoId: evsTestId("repo"), role: evsScopeRead, retry: !test.push}, reply)
