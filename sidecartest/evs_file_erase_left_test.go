@@ -602,58 +602,80 @@ func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T
 	}
 }
 
-// An inbox file's versions name their slot after a drop too, and the slot holds its key until the drop's job deletes it.
-// Erasing the dropped file destroys the key at once. Where the job has run no key is left to name, and the erasure ends
-// all the same.
-func TestEvsFileEraseOfADroppedInboxFileEndsEndToEnd(t *testing.T) {
-	path := "team/secret.txt"
-	for _, jobRan := range []bool{false, true} {
-		t.Logf("Case the drop's job ran: %t", jobRan)
-		world := newFileEraseWorld(t)
-		world.allowDrops()
-		w := world.format2Device("w")
-		if _, err := w.write(path, []byte("secret")); err != nil {
-			t.Fatal(err)
-		}
-		keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{path})
-		if err != nil || len(keys) != 1 {
-			t.Fatalf("%d keys: %v", len(keys), err)
-		}
-		if _, err := w.write(path, nil); err != nil {
-			t.Fatal(err)
-		}
-		preview, err := w.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{
-			PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview), Now: true, ConfirmNow: sidecar.EvsDropConfirmNow,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		world.clock.Advance(time.Minute)
-		world.requireNoVersionOpens("dropped", path, 2)
-		if count := world.slotKeyCount(keys[0].SlotId); count != 1 {
-			t.Fatalf("the dropped file's slot holds %d keys before the drop's job", count)
-		}
-		if jobRan {
-			if err := world.cluster.Delete(world.ctx, evsservice.SlotKey(world.repoId, keys[0].SlotId)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if erased, err := w.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone || w.fileEraseRecordCount() != 0 {
-			t.Fatalf("a dropped file erased: %+v, %v, %d records", erased, err, w.fileEraseRecordCount())
-		}
-		if count := world.slotKeyCount(keys[0].SlotId); 0 < count {
-			t.Fatalf("the erased file's slot holds %d keys", count)
-		}
-		if jobRan {
-			continue
-		}
-		if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
-			t.Fatalf("an erased file erased again: %v", err)
+// An inbox file removed and dropped, before the drop's job: the drop took its versions from every reader at once, and the
+// slot that holds their key, which this answers, goes only with the job, about a day later (§11.7).
+func (self *epochDevice) dropInboxFile(path string) sidecar.Id {
+	world := self.world
+	world.t.Helper()
+	for _, content := range [][]byte{[]byte("secret"), nil} {
+		if _, err := self.write(path, content); err != nil {
+			world.t.Fatal(err)
 		}
 	}
+	keys, err := self.repo.SlotKeysOf(world.ctx, nil, []string{path})
+	if err != nil || len(keys) != 1 {
+		world.t.Fatalf("%d keys: %v", len(keys), err)
+	}
+	preview, err := self.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
+	if err != nil {
+		world.t.Fatal(err)
+	}
+	if _, err := self.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{
+		PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview), Now: true, ConfirmNow: sidecar.EvsDropConfirmNow,
+	}); err != nil {
+		world.t.Fatal(err)
+	}
+	world.clock.Advance(time.Minute)
+	world.requireNoVersionOpens("dropped", path, 2)
+	if count := world.slotKeyCount(keys[0].SlotId); count != 1 {
+		world.t.Fatalf("%d keys in the slot before the drop's job", count)
+	}
+	return keys[0].SlotId
+}
+
+// Erases the dropped file at path, whose slot is slotId: done at once, with no key left, no version that opens and no record
+// kept, and another device then lists its erasures as listed.
+func (self *epochDevice) eraseDroppedFile(path string, slotId sidecar.Id, listed string) {
+	world := self.world
+	world.t.Helper()
+	erased, err := self.eraseFile(path)
+	if err != nil || erased.State != sidecar.SidecarErasureDone || erased.Route != sidecar.EvsFileEraseKeys || self.fileEraseRecordCount() != 0 {
+		world.t.Fatalf("a dropped file erased: %+v, %v, %d records", erased, err, self.fileEraseRecordCount())
+	}
+	if count := world.slotKeyCount(slotId); 0 < count {
+		world.t.Fatalf("the slot holds %d keys after the erasure", count)
+	}
+	world.requireNoVersionOpens("erased", path, 2)
+	if states := world.format2Device("v").erasureStates(path); states != listed {
+		world.t.Fatalf("another device lists the erasure as %s, not %s", states, listed)
+	}
+}
+
+// Erasing a dropped inbox file before the drop's job destroys its key at once (§11.12's file row: one ERASE of every key
+// any version names).
+func TestEvsFileEraseOfADroppedInboxFileDestroysItsKeyEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	world.allowDrops()
+	w := world.format2Device("w")
+	w.eraseDroppedFile(path, w.dropInboxFile(path), "[done]")
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
+		t.Fatalf("erased again: %v", err)
+	}
+}
+
+// Once the drop's job took the slot no key is left to name, and the erasure ends all the same: it commits no ERASE, so no
+// device lists it.
+func TestEvsFileEraseOfADroppedInboxFileEndsEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	world.allowDrops()
+	w := world.format2Device("w")
+	slotId := w.dropInboxFile(path)
+	if err := world.cluster.Delete(world.ctx, evsservice.SlotKey(world.repoId, slotId)); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseDroppedFile(path, slotId, "[]")
 }
 
 // As the held case above, in a repo that is locked as the device looks again: a lock lasts a while, and only this device
