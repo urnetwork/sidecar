@@ -303,9 +303,9 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	start := &configKeptEntry{n: baseN, chain: chains[baseIndex], entry: baseEntry, entryBytes: rowsSource.ownBytes(baseBytes), verdictHeld: true}
 	// a feature this release lacks holds a reader that starts at b, before anything of b is built (§16.6's hold)
 	if indexed == nil {
-		err = self.checkBaseAuthFeatures(genesisState, start, rowsBytes)
+		err = self.checkBaseAuthFeatures(genesisState, start, header, rowsBytes)
 	} else {
-		err = self.checkBaseFeatures(genesisState, start, AuthFeature(indexed.rows.GetSettings().GetAuthFeatures()))
+		err = self.checkBaseFeatures(genesisState, start, header, AuthFeature(indexed.rows.GetSettings().GetAuthFeatures()))
 	}
 	if err != nil {
 		return err

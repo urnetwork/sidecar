@@ -661,6 +661,11 @@ type ProjectionHeader struct {
 	//   ceil(2*(version-1-folded_through)/8) bytes, padding bits 0; empty when
 	//   nothing is unfolded
 	ShrunkRepoIds [][]byte `protobuf:"bytes,11,rep,name=shrunk_repo_ids,json=shrunkRepoIds,proto3" json:"shrunk_repo_ids,omitempty"` // QD-746: the repos whose key holders this base's own change shrinks,
+	//   KeyHolders(R, version-1, t) not a subset of KeyHolders(R, version, t) at
+	//   t this entry's time_ms, which the writer computes from S(version-1) and
+	//   S(version); each a 16-byte repo_id of the rows, in ascending byte order,
+	//   none twice; empty for none
+	AuthFeatures  uint32 `protobuf:"varint,12,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // the rows' ProjectionSettings.auth_features from the base that turns
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -770,6 +775,13 @@ func (x *ProjectionHeader) GetShrunkRepoIds() [][]byte {
 		return x.ShrunkRepoIds
 	}
 	return nil
+}
+
+func (x *ProjectionHeader) GetAuthFeatures() uint32 {
+	if x != nil {
+		return x.AuthFeatures
+	}
+	return 0
 }
 
 type ProjectionRows struct {
@@ -3055,7 +3067,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x04body\x18\x06 \x01(\fR\x04body\"9\n" +
 	"\aAuthPin\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x12\x14\n" +
-	"\x05chain\x18\x02 \x01(\fR\x05chain\"\x9a\x03\n" +
+	"\x05chain\x18\x02 \x01(\fR\x05chain\"\xbf\x03\n" +
 	"\x10ProjectionHeader\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x18\n" +
@@ -3071,7 +3083,8 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\tthreshold\x18\t \x01(\rR\tthreshold\x12#\n" +
 	"\rtail_verdicts\x18\n" +
 	" \x01(\fR\ftailVerdicts\x12&\n" +
-	"\x0fshrunk_repo_ids\x18\v \x03(\fR\rshrunkRepoIds\"\xcd\x05\n" +
+	"\x0fshrunk_repo_ids\x18\v \x03(\fR\rshrunkRepoIds\x12#\n" +
+	"\rauth_features\x18\f \x01(\rR\fauthFeatures\"\xcd\x05\n" +
 	"\x0eProjectionRows\x126\n" +
 	"\amembers\x18\x01 \x03(\v2\x1c.urnetwork.sidecar.MemberRowR\amembers\x129\n" +
 	"\bsidecars\x18\x02 \x03(\v2\x1d.urnetwork.sidecar.SidecarRowR\bsidecars\x12B\n" +

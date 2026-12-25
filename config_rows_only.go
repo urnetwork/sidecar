@@ -433,7 +433,7 @@ func (self *ConfigLog) CheckBase(signedHeader []byte, rows []byte, timeMs int64)
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
 	// a feature api's own release lacks, or bits the rows clear (§16.6)
-	if err := configCheckBaseAuthFeatures(state, rows, self.authFeatures); err != nil {
+	if err := configCheckBaseAuthFeatures(state, header, rows, self.authFeatures); err != nil {
 		return err
 	}
 	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())

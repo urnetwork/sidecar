@@ -208,24 +208,6 @@ func (self *configRecordsReplay) rowEvidence(statement *configStatement, n uint6
 		return configEvidenceOf(self.revokedAt(configIdOrZero(body.GetSidecarId()), body, n))
 	case *bridge.MemberRevoke:
 		return configEvidenceOf(self.memberRevokedAt(body.GetMemberId(), n))
-	case *bridge.RoleRights:
-		// a role's row never leaves, and a later statement about the role moves it
-		row := base.roleRights[configIdOrZero(body.GetRoleId())]
-		if row == nil || row.GetAt() < n {
-			return configEvidenceRefused
-		}
-		if row.GetAt() == n {
-			return configEvidenceTook
-		}
-	case *protocol.MemberAdmit:
-		// Billing admin by an Admin's signature, before the feature that asks an Owner's
-		memberId := configIdOrZero(body.GetMemberId())
-		switch row, held := base.members[memberId], self.state.members[memberId]; {
-		case row != nil && row.GetRole() == body.GetRole():
-			return configEvidenceTook
-		case row != nil && row.GetRole() == held.GetRole():
-			return configEvidenceRefused
-		}
 	case *protocol.Delegation:
 		return configEvidenceOf(base.delegations[string(statement.id[:])].GetAt() == n)
 	case *protocol.DelegationRevoke:

@@ -220,9 +220,9 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	// a feature this release lacks holds the log here, and one the rows clear withholds the base (§16.6), before the
 	// head's compile, which a release lacking the feature cannot match
 	if indexed == nil {
-		err = self.checkBaseAuthFeatures(state, kept, rows)
+		err = self.checkBaseAuthFeatures(state, kept, header, rows)
 	} else {
-		err = self.checkBaseFeatures(state, kept, AuthFeature(indexed.rows.GetSettings().GetAuthFeatures()))
+		err = self.checkBaseFeatures(state, kept, header, AuthFeature(indexed.rows.GetSettings().GetAuthFeatures()))
 	}
 	if err != nil {
 		return nil, err

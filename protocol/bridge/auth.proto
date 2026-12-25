@@ -60,6 +60,9 @@ message ProjectionHeader {           // §6 Signed, purpose authority, by a conf
                                      //   t this entry's time_ms, which the writer computes from S(version-1) and
                                      //   S(version); each a 16-byte repo_id of the rows, in ascending byte order,
                                      //   none twice; empty for none
+  uint32 auth_features = 12;         // the rows' ProjectionSettings.auth_features from the base that turns
+                                     //   team_roles on, else 0; a base whose rows differ is refused. A replay of the
+                                     //   records, which has no base's rows, reads here which features were on
 }
 
 message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a rows-only verifier's whole state

@@ -168,33 +168,17 @@ func (self *ConfigState) rightAdmitsDevice(signerMemberId Id, memberId Id) bool 
 }
 
 // Whether signerMemberId's device alone may give memberId, in the network or not yet, this role outside the AdminSet:
-// an Owner's or Admin's, and with people alone a new person's as a Member. Billing admin is an Owner's to give and to
-// take from the feature on, since no other built-in role that signs holds billing.
+// an Owner's or Admin's, and with people alone a new person's as a Member. Whether it also takes an Owner's signature,
+// config_owner.go says.
 func (self *ConfigState) roleGives(signerMemberId Id, memberId Id, role bridge.MemberRole) bool {
 	signer, member := self.members[signerMemberId], self.members[memberId]
 	if signer == nil || signerMemberId == memberId {
-		return false
-	}
-	if signer.GetRole() == bridge.MemberRole_MEMBER_ROLE_ADMIN && configGivesBilling(member.GetRole(), role) && self.billingTakesOwner() {
 		return false
 	}
 	if configRoleAdmitsMembers(signer.GetRole()) {
 		return true
 	}
 	return self.Rights(signerMemberId).Has(MemberRightPeople) && member == nil && role == bridge.MemberRole_MEMBER_ROLE_MEMBER
-}
-
-// Whether giving and taking Billing admin takes an Owner: from the feature on. A replay of the records asks the base
-// being checked whether an Admin's signature did it.
-func (self *ConfigState) billingTakesOwner() bool {
-	if unrecorded := self.asksUnrecorded(); unrecorded != nil {
-		if !unrecorded.base.AuthFeatureOn(AuthFeatureTeamRoles) {
-			unrecorded.rested = true
-			return false
-		}
-		return !unrecorded.lets(func(base *ConfigState) bool { return false })
-	}
-	return self.AuthFeatureOn(AuthFeatureTeamRoles)
 }
 
 // Whether a change of role gives or takes Billing admin.
@@ -315,10 +299,11 @@ func configCheckRoleRights(state *ConfigState, statement *configStatement) error
 	for _, memberId := range countedIds {
 		held |= bridge.BuiltInRights(state.members[memberId].GetRole())
 	}
-	if lacking := changed &^ held; lacking != 0 {
+	if lacking := changed &^ held; lacking&^MemberRightBilling != 0 {
 		return fmt.Errorf("%w: no signer's own role holds %v", ErrConfigAuthority, lacking.Names())
 	}
-	return nil
+	// billing's holder among them is an Owner, who has to have signed themself
+	return configCheckOwnerSigned(state, statement)
 }
 
 // Refuses a recovery key's hand in a RoleRights, as its proposer or cosigner: the key counts for its member in an
