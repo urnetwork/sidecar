@@ -86,8 +86,15 @@ type GkmClient interface {
 	// §7.9's applier, after each entry it applies: the new state, from which pending commits and rotations follow.
 	// It never blocks, and a state below one already given changes nothing (I-16).
 	AuthAdvanced(state GkmAuthView)
-	// §11.12's shred: drops the repo's keys, MLS state and pins here (§10.8: members drop its keys).
+	// §11.12's shred: drops the repo's keys, MLS state and pins here (§10.8: members drop its keys). The shred is of the
+	// log this client's states are of (GkmLogForgetter).
 	ForgetRepo(ctx context.Context, repoId Id) error
+}
+
+// A key client that takes the log a repo was shredded in, by its A_0. One repo id stands in two logs once a storage is
+// merged into another, and a shred in one leaves the keys of the other alone. Nil drops the keys of every log.
+type GkmLogForgetter interface {
+	ForgetRepoIn(ctx context.Context, repoId Id, genesisSha256 []byte) error
 }
 
 // What a sidecar holds until a real client exists: every call refuses with ErrGkmUnavailable, and a new state

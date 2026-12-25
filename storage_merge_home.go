@@ -11,8 +11,8 @@
 //	         stood on is gone from it. The entry can't land on a later designation (checkHostedMerge)
 //	given    the entry stands, so home never takes a write again, whatever this disk says. The merge goes on out of it
 //	aside    the entry stands and its designation ended: the store is never merged and never used
-//	foreign  another device filed the entry for this store, which the log can't check. Home takes no writes either, the
-//	         person is told, and nothing of it is freed, set aside or deleted
+//	foreign  another device filed the entry for this store, which the log can't check, or one of this device's id with
+//	         another key. Home takes no writes either, the person is told, and nothing of it is freed, set aside or deleted
 //
 // Only the log's state counts, never a refusal. No answer leaves the mark's own word, and neither does a log that ends
 // below what this device saw of it, or that has another entry there. A disk brought back from a backup may know nothing of
@@ -146,7 +146,7 @@ func (self *storageMergeMark) answered(state *ConfigState) bool {
 
 // What the store with this Genesis on this device is by state, the hosted store's log as it was read now, nil for no
 // answer, and the mark to keep, nil for none. The mark is a new one wherever it differs from the one given.
-func judgeStorageMergeHome(mark *storageMergeMark, ownId Id, sourceGenesisSha256 [sha256.Size]byte, state *ConfigState) (storageMergeHome, *storageMergeMark) {
+func judgeStorageMergeHome(mark *storageMergeMark, ownId Id, ownKey []byte, sourceGenesisSha256 [sha256.Size]byte, state *ConfigState) (storageMergeHome, *storageMergeMark) {
 	if !mark.of(sourceGenesisSha256) {
 		mark = nil
 	}
@@ -170,7 +170,7 @@ func judgeStorageMergeHome(mark *storageMergeMark, ownId Id, sourceGenesisSha256
 			next = mark.clone()
 		}
 		next.MigrationId, next.GivenAt, next.EndedAt, next.FiledBy = entry.MigrationId, entry.At, entry.EndedAt, nil
-		if !entry.GivesOver(ownId) {
+		if !entry.GivesOver(ownId) || !state.IdentityKeyMatches(ownId, ownKey) {
 			next.FiledBy = &entry.SidecarId
 		}
 		if mark != nil && mark.GivenAt == next.GivenAt && mark.EndedAt == next.EndedAt {

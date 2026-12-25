@@ -55,7 +55,7 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 			return ErrEnclaveSettingsConflict
 		}
 		seen[file.EnclaveId] = true
-		if _, _, err := enclaveKeeperTarget(file, self.Store.settings); err == nil {
+		if _, _, err := enclaveAdmittedTarget(file, self.Store.settings); err == nil {
 			ids = append(ids, file.EnclaveId)
 		}
 		return nil
@@ -73,6 +73,26 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 			return ErrSidecarGateDenied
 		}
 		if _, err := self.Keeper.Housekeep(ctx, id); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// Saves that a room runs whose start was cut off (EnclaveKeeper.finishStart), for the running ones among cards that the
+// settings don't show as running yet. A phone's app has no daemon's pass and calls it with its person's own list. The
+// list itself only reads, so nothing that an agent asks for saves anything. The first error; each is tried all the same.
+func (self *Sidecar) FinishEnclaveStarts(ctx context.Context, cards []*EnclaveSummary) error {
+	var first error
+	for _, card := range cards {
+		if card == nil || !card.unsaved || card.State != "running" {
+			continue
+		}
+		lifecycle, err := self.EnclaveLifecycle()
+		if err == nil {
+			_, err = lifecycle.Keeper.finishStart(ctx, card.EnclaveId)
+		}
+		if err != nil && first == nil {
 			first = err
 		}
 	}

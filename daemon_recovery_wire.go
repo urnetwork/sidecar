@@ -149,6 +149,7 @@ type DaemonRecoverReply struct {
 	Position         uint64               `json:"position,omitempty"`
 	ActivatesAfterMs int64                `json:"activates_after_ms,omitempty"`
 	Alone            bool                 `json:"alone,omitempty"`
+	NeedsSignature   bool                 `json:"needs_signature,omitempty"`
 	Waiting          string               `json:"waiting,omitempty"`
 	Repos            []*DaemonRecoverRepo `json:"repos,omitempty"`
 	OfferRotate      bool                 `json:"offer_rotate,omitempty"`
@@ -166,6 +167,8 @@ func newDaemonRecoverReply(recovery *SidecarRecovery, stopped error) *DaemonReco
 		Alone:       recovery.Alone,
 		Waiting:     recovery.Waiting,
 		OfferRotate: recovery.OfferRotate,
+
+		NeedsSignature: recovery.NeedsSignature,
 	}
 	if recovery.Entry != nil {
 		reply.Position = recovery.Entry.GetVersion()
@@ -196,6 +199,8 @@ func (self *DaemonRecoverReply) Recovery() *SidecarRecovery {
 		Alone:       self.Alone,
 		Waiting:     self.Waiting,
 		OfferRotate: self.OfferRotate,
+
+		NeedsSignature: self.NeedsSignature,
 	}
 	if self.Position != 0 {
 		recovery.Entry = &bridge.AuthPin{Version: self.Position}

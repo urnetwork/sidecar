@@ -31,9 +31,10 @@
 //	          rewriting, and stalled 25 h after its last ERASE with none since; which device resumes it, its eraser's
 //	          at its start or another of its member's after 25 h, is the caller's, from these states and from each
 //	          content ref's CLOSUREs, whose notes name their erasure (EvsRepo.ReadClosures)
-//	after     on an ERASE's hint a reader deletes its cached object keys, slot copies and decrypted copies and refuses
-//	          those keys: not built here, since those caches are §15.7's mail stores, §16.8's record caches and §5.9's
-//	          index cache; ReadErasures gives them the keys to forget
+//	after     a device takes its copies of the keys an ERASE names, and what was kept with them, out of what it holds:
+//	          the disk cache when it connects and as it learns of the ERASE (evs_mirror_cache_erased.go), a full mirror
+//	          at its sync (evs_mirror.go). ReadErasures gives §15.7's mail stores, §16.8's record caches and §5.9's
+//	          index cache the keys to forget
 //
 // Versionless paths and drops (§11.12's versionless and drops rows; FS-69, FS-96; EVS2-M10-12). A slot-keyed repo's
 // versionless path keeps its one key in its own slot, so an ERASE naming it destroys every version of the path at
@@ -318,15 +319,24 @@ func (self *EvsRepo) walkErasures(ctx context.Context, afterVersion uint64) (*Ev
 	if err != nil || head.Version <= afterVersion {
 		return nil, nil, nil, err
 	}
-	walked, err := self.client.verifier.walkToHead(ctx, head)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	unchecked, err := self.uncheckedErasures(walked)
+	walked, unchecked, err := self.walkErasuresTo(ctx, head)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	return head, walked, unchecked, nil
+}
+
+// walkErasures to a head of the erasure ref the caller read.
+func (self *EvsRepo) walkErasuresTo(ctx context.Context, head *EvsVerifiedHead) ([]*EvsVerifiedStatement, map[uint64]bool, error) {
+	walked, err := self.client.verifier.walkToHead(ctx, head)
+	if err != nil {
+		return nil, nil, err
+	}
+	unchecked, err := self.uncheckedErasures(walked)
+	if err != nil {
+		return nil, nil, err
+	}
+	return walked, unchecked, nil
 }
 
 // The repo's committed ERASEs after afterVersion of its erasure ref, oldest first, each with its erased keys and its

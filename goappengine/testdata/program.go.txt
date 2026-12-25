@@ -61,6 +61,7 @@ var ways = map[string]func(){
 	"unwaiting": func() { for stream := uint32(1); ; stream += 2 { echoOpen(stream) } },
 	"place":     place,
 	"bridge":    bridge,
+	"serve":     serve,
 }
 
 var spin int
@@ -159,6 +160,27 @@ func bridge() {
 	err = server.Serve(listener)
 	<-stopped
 	fmt.Println("stopped:", errors.Is(err, http.ErrServerClosed))
+}
+
+// Serves a file of its own to whoever comes, until it is stopped. At /much it sends more than a visitor takes who doesn't
+// read.
+func serve() {
+	must(os.WriteFile("/tmp/page.txt", []byte("page"), 0o600))
+	page, err := os.Open("/tmp/page.txt")
+	must(err)
+	defer page.Close()
+	listener, err := ur.ListenTls("tls/443/notes")
+	must(err)
+	must(http.Serve(listener, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/much" {
+			writer.Write(make([]byte, 4*1024*1024))
+			return
+		}
+		content := make([]byte, 4)
+		_, err := page.ReadAt(content, 0)
+		must(err)
+		writer.Write(content)
+	})))
 }
 
 func must(err error) {
