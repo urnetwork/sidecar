@@ -77,7 +77,8 @@ func TestSchemaGuardExternalRequests(t *testing.T) {
 	}{
 		{rowId: "ext-16", value: "URnetwork's authoritative queries, from the site, for a custom domain's mail names", excluded: "never a credential of theirs"},
 		{rowId: "ext-16", value: "the signed template URnetwork mail and its values", excluded: "never a credential of theirs"},
-		{rowId: "ext-17", value: "the client's address and time and the file's name, which names the release, the system and the architecture", excluded: "no account, token, cookie or sidecar id"},
+		{rowId: "ext-17", value: "the client's address and time, which say that the address runs `ur`", excluded: "no account, token, cookie or sidecar id"},
+		{rowId: "ext-17", value: "the file's name, which names the release, the system and the architecture", excluded: "no account, token, cookie or sidecar id"},
 	} {
 		row := guard.list.Row(exposure.rowId)
 		if row == nil || !row.Live() || row.Store != "external" || guard.fieldMap.Values[exposure.value] != row.Id ||
