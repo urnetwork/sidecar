@@ -398,15 +398,37 @@ func TestEvsReplayLeavesNoHalfWrittenPack(t *testing.T) {
 // branch follows: the branch stays, and holds up nothing.
 func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefKeepsFiles(t *testing.T) {
 	own, sync := newEvsTestImporter(t)
-	refId := own.ref("main").refId
-	files := evsGitRefStateOf(&EvsGitRef{Mode: protocol.EvsRefMode_EVS_REF_FILE, Chain: EvsChainStart(own.writer.world.repoId, refId)})
-	func() {
-		sync.stateLock.Lock()
-		defer sync.stateLock.Unlock()
-		sync.refStates[refId] = files
-	}()
+	own.mainKeepsFiles(sync)
 	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
 	left.leave(t)
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+}
+
+// Somebody wrote a file into the empty main, as sync replayed it.
+func (self *evsTestPublisher) mainKeepsFiles(sync *evsTestSync) {
+	refId := self.ref("main").refId
+	files := evsGitRefStateOf(&EvsGitRef{Mode: protocol.EvsRefMode_EVS_REF_FILE, Chain: EvsChainStart(self.writer.world.repoId, refId)})
+	sync.stateLock.Lock()
+	defer sync.stateLock.Unlock()
+	sync.refStates[refId] = files
+}
+
+// The same where the import had begun, and a stop came before its first push.
+func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefCameToKeepFiles(t *testing.T) {
+	own, sync := newEvsTestImporter(t)
+	own.mount.repo.git = evsTestGitFailingOnce(t, "rev-list", "kill -9 $$")
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	left.leave(t)
+	if taken, stays, err := left.take(t); err == nil || taken || stays != 0 {
+		t.Fatalf("the cut off pass has the queue taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	status, err := own.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), own.writer.world.repoId)
+	if err != nil || len(status.Unfinished) != 1 || status.Unfinished[0].Reached != nil {
+		t.Fatalf("the island's imports are %+v, %v", status, err)
+	}
+	own.mainKeepsFiles(sync)
 	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
 		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
 	}

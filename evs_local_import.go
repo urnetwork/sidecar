@@ -74,6 +74,10 @@ var (
 		"what came stays, and --abandon ends the import")
 )
 
+// An import into a ref that keeps files: its head moves with every file written, so no push of the import would ever be the
+// next one.
+var errEvsImportIntoFiles = fmt.Errorf("%w: a ref that keeps files, not commits", ErrEvsImportRefused)
+
 // The ref prefix in a mount's bare repository at which an import keeps its source tip (8.2.2).
 const evsLocalImportRefPrefix = evsLocalDaemonRefPrefix + "/import/"
 
@@ -373,8 +377,7 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 		return err
 	}
 	if state.Files {
-		// its head moves with every file written, so no push of the import would ever be the next one
-		return fmt.Errorf("%w: a ref that keeps files, not commits", ErrEvsImportRefused)
+		return errEvsImportIntoFiles
 	}
 	if !owned && state.Tip != nil {
 		return fmt.Errorf("%w: a shared ref with a tip this import did not put there", ErrEvsImportRefused)
@@ -754,6 +757,10 @@ func (self *evsImporter) publish(ctx context.Context, name []byte, refId Id, new
 	}
 	if state.StuckAt != 0 && new != nil {
 		return fmt.Errorf("%w: the ref is stopped at a refused version %d and takes only a deletion", ErrEvsImportRefused, state.StuckAt)
+	}
+	if new != nil && state.Files {
+		// since the import began
+		return errEvsImportIntoFiles
 	}
 	if new != nil && state.Tip != nil {
 		if follows, err := self.follows(ctx, name, *state.Tip, *new); err != nil {
