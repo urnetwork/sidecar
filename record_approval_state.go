@@ -846,8 +846,9 @@ func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState,
 // Takes an approver's ApprovalCancel, its Signed as stored, and answers its approval id: a Cancel row appended under
 // the approval's hold, and the update callbacks run, once CheckApprovalCancel passes against a decision this ledger
 // keeps, or a device signed it that was the approver's until it was revoked (approvalByFormerDevice), or one of this
-// sidecar's own member, or its sponsor, who may cancel what it asked whoever approved it: every list holds the request no
-// more then (recordAnswerCloses). A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a
+// sidecar's own member, or its sponsor, who may cancel what it asked whoever approved it, or one of any member it asks
+// while it waits for more of them: every list holds the request no more then (recordAnswerCloses), so nobody else would
+// answer it. A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a
 // request this ledger never held or one with no decision kept, whose cancel has nothing to take away; a *SpendRefusal for
 // one not kept; nil, writing nothing, when a Cancel is kept already.
 func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byte) (Id, error) {
@@ -890,7 +891,7 @@ func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byt
 				break
 			}
 		}
-		if !verified && !approvalByRequesterMember(signed, self.args.SidecarId, states) {
+		if !verified && !approvalByRequesterMember(signed, self.args.SidecarId, states) && !self.cancelsGathering(signed, state, states) {
 			if checkErr == nil {
 				checkErr = fmt.Errorf("%w: no kept decision to check the cancel against", ErrApprovalRefused)
 			}
@@ -930,6 +931,23 @@ func approvalByRequesterMember(signed *bridge.Signed, requesterId Id, states Spe
 	}
 	memberId, ok := members.requesterMember(requesterId)
 	return ok && approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, memberId, states)
+}
+
+// Whether signed, a cancel, is the word of a member whom state's request asks while the approvals kept do not make the set
+// yet, or no more: a no of any of them ends it, as before the first approved. Once they make the set it takes nothing away.
+func (self *ApprovalInbox) cancelsGathering(signed *bridge.Signed, state *ApprovalLedgerState, states SpendState) bool {
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil || self.lacking(state, request, self.args.Clock.Now()) == nil {
+		return false
+	}
+	return approvalCancelOfAsked(signed, request, states)
+}
+
+// Whether signed, a cancel, is the word of a member whom request asks, also by a device revoked since.
+func approvalCancelOfAsked(signed *bridge.Signed, request *StoredApprovalRequest, states SpendState) bool {
+	return slices.ContainsFunc(request.Request.GetApprovers(), func(approver []byte) bool {
+		return approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, recordIdOf(approver), states)
+	})
 }
 
 // Appends the Cancel row of a cancel that checked, under the approval's hold; false where one is kept already.

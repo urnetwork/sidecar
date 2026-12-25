@@ -230,3 +230,51 @@ func TestCancelOfAnothersRequestSaysNotEligible(t *testing.T) {
 		t.Errorf("a cancel that closes nothing: %v", err)
 	}
 }
+
+// A rule asks two of three members and one approved. A cancel of another ends the request in every list, so it ends where the
+// request came from too, which would else wait for a second approval that nobody is asked for. Once two approved, a third's
+// cancel takes nothing away.
+func TestAskedMembersCancelEndsWhatStillGathers(t *testing.T) {
+	approve := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
+	for _, test := range []struct {
+		whole bool
+		want  ApprovalStatusState
+	}{
+		{want: ApprovalStatusCancelled},
+		{whole: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestApprovalWorld(t)
+		spend := world.spend
+		world.states.rule.count = 2
+		world.states.rule.named = []Id{spend.member, spend.other, spend.admin}
+		world.states.approvers = world.states.rule.named
+		log := &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}
+		world.args.Approvals = log
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		approvalId := request.ApprovalId()
+		log.approvalIdLater[approvalId] = [][]byte{testQuorumDecision(t, spend, request, spend.member, spend.phone, approve)}
+		if test.whole {
+			log.approvalIdLater[approvalId] = append(log.approvalIdLater[approvalId], testQuorumDecision(t, spend, request, spend.other, spend.otherDevice, approve))
+		}
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if state := world.state(approvalId); len(state.Decisions) == 0 || state.Cancel != nil {
+			t.Fatalf("%+v: before the cancel: %d decisions, cancelled %t", test, len(state.Decisions), state.Cancel != nil)
+		}
+		world.log.approvalIdCancels[approvalId] = world.cancel(request, spend.adminDevice)
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := world.status(approvalId); got != test.want {
+			t.Errorf("%+v: status %s", test, got)
+		}
+		if test.whole {
+			continue
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(stored), nil); !errors.Is(err, ErrApprovalCancelled) {
+			t.Errorf("the action after the cancel: %v", err)
+		}
+	}
+}
