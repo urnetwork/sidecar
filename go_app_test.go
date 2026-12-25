@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -194,13 +195,50 @@ func TestGoAppReachesOnlyWhatItWasGiven(t *testing.T) {
 	}
 }
 
+// What a Go app keeps beside its source is no source: it is in no build, and the source is still what the file was built
+// from. What a //go:embed names is, a file in a folder that it names too.
+func TestGoAppDataBesideTheSourceIsNoSource(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	for name, content := range map[string]string{
+		"notes-api/web/page.html": "page", "notes-api/web/more/style.css": "style", "notes-api/words.txt": "words", "notes-api/lib/lib.go": "package lib\n\n//go:embed data/*.txt \"a b.txt\"\nvar data embed.FS\n",
+		"notes-api/lib/data/x.txt": "x", "notes-api/lib/a b.txt": "a b", "notes-api/lib/data/x.csv": "no source", "notes-api/data/x.txt": "no source", "notes-api/README.md": "no source",
+	} {
+		world.storage.put(name, content, device.id, &EvsPushProvenance{})
+	}
+	source := goAppTestSource + "//go:embed all:web\n//go:embed words.txt\nvar files embed.FS\n"
+	device.build(source, func(program *goAppTestProgram) int {
+		program.call("evs.write", map[string]any{"path": "notes/a.txt"}, "one").want(t, "writing", 0)
+		return 0
+	})
+	device.run()
+	device.answer("notes", &GoAppAnswer{Access: GoAppAccessReadWrite})
+	device.awaitState(GoAppStateFinished)
+	page, err := device.apps.Page(t.Context(), world.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, file := range page.Source {
+		names = append(names, file.Path)
+	}
+	if want := []string{"go.mod", "go.sum", "lib/a b.txt", "lib/data/x.txt", "lib/lib.go", "main.go", "web/more/style.css", "web/page.html", "words.txt"}; !slices.Equal(names, want) || page.Build.SourceMoved {
+		t.Errorf("the source is %q, not %q, and moved is %v", names, want, page.Build.SourceMoved)
+	}
+	world.storage.put("notes-api/words.txt", "other words", device.id, &EvsPushProvenance{})
+	if page, err = device.apps.Page(t.Context(), world.key); err != nil || !page.Build.SourceMoved {
+		t.Errorf("an embedded file changed, and the page doesn't say so: %v", err)
+	}
+}
+
 // WASM-5: after a rebuild with one line changed nothing that was allowed before counts, until the person keeps it with
 // the changed source before them; and a review that is out of date runs nothing.
 func TestGoAppRebuiltFileAsksAgain(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
+	writeCount := atomic.Int64{}
 	write := func(program *goAppTestProgram) int {
-		program.call("evs.write", map[string]any{"path": "notes/" + program.run.Sha256[:8]}, "x").want(t, "writing", 0)
+		program.call("evs.write", map[string]any{"path": fmt.Sprintf("notes/%d", writeCount.Add(1))}, "x").want(t, "writing", 0)
 		return 0
 	}
 	first := device.build(goAppTestSource, write)
@@ -275,6 +313,9 @@ func TestGoAppConfirmsNothing(t *testing.T) {
 		"Log":          func() error { _, _, err := apps.Log(ctx, world.key, nil, "", 0, 10); return err },
 		"Resolve":      func() error { _, err := apps.Resolve(ctx, world.key); return err },
 		"Build":        func() error { return apps.Build(ctx, world.key, false, nil) },
+		"PrepareBuild": func() error { return apps.PrepareBuild(ctx, world.key) },
+		"KeptCount":    func() error { _, err := apps.CompilerKeptByteCount(ctx); return err },
+		"RemoveKept":   func() error { return apps.RemoveCompilerKept(ctx) },
 		"CancelBuild":  func() error { return apps.CancelBuild(ctx, world.key) },
 		"Review":       func() error { _, err := apps.Review(ctx, world.key); return err },
 		"Run":          func() error { return apps.Run(ctx, world.key, "", nil) },
@@ -306,9 +347,14 @@ func TestGoAppConfirmsNothing(t *testing.T) {
 	for name, value := range bridge.SignedType_value {
 		signedType := bridge.SignedType(value)
 		act := &sidecarAct{statements: []*sidecarActStatement{{signedType: signedType}}}
-		_, err := act.sign(ctx, nil)
+		err := act.programMaySign(ctx)
 		if own := sidecarOwnResourceTypes[signedType]; own == errors.Is(err, ErrSidecarActMode) {
 			t.Errorf("signing %s as a program: %v", name, err)
+		}
+		if err != nil {
+			if _, err := act.sign(ctx, nil); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("signing %s as a program: %v", name, err)
+			}
 		}
 		signed += 1
 	}
@@ -433,7 +479,11 @@ func TestGoAppPublishTaintsBeforeItOpens(t *testing.T) {
 		t.Errorf("answering what waits for an approval: %v", err)
 	}
 	device.decide("tls/443/api", ApprovalStatusApproved)
-	view := device.awaitState(GoAppStateRunning)
+	view := (*GoAppRunView)(nil)
+	world.await("the name", func() bool { view = device.view(); return len(view.Names) != 0 })
+	if view.State != GoAppStateRunning {
+		t.Errorf("it publishes and is %s", view.State)
+	}
 	if reasons := live.run.harness.TaintReasons(); !slices.Equal(reasons, []RunTaintReason{RunTaintServesOutside}) {
 		t.Errorf("it is tainted by %v", reasons)
 	}
@@ -810,14 +860,23 @@ func TestGoAppQuestionIsAnsweredFromAnotherDevice(t *testing.T) {
 func TestGoAppWithdrawnPermissionEndsIt(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
+	published := make(chan struct{}, 1)
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
-		program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "").want(t, "publishing", 0)
+		answer := program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "")
+		select {
+		case published <- struct{}{}:
+			answer.want(t, "publishing", 0)
+		default:
+			// the second run's, which nobody answers
+			answer.want(t, "publishing without an answer", GoAppCodeClosed)
+		}
 		<-program.ctx.Done()
 		return 0
 	})
 	device.run()
 	device.answer("tls/443/api", &GoAppAnswer{Access: GoAppAccessAllow, Audience: TlsPublishAudienceMembers, DurationMillis: time.Hour.Milliseconds()})
 	device.decide("tls/443/api", ApprovalStatusApproved)
+	world.await("the publish to be over", func() bool { return len(published) == 1 })
 	world.await("the grant to be noted", func() bool {
 		page, err := device.apps.Page(t.Context(), world.key)
 		return err == nil && len(page.Permissions) == 1 && len(page.Permissions[0].GrantId) != 0
@@ -838,11 +897,145 @@ func TestGoAppWithdrawnPermissionEndsIt(t *testing.T) {
 	default:
 		t.Error("the name is still served")
 	}
-	if len(device.network.revoked) != 1 {
-		t.Errorf("%d grants ended", len(device.network.revoked))
+	if count := device.network.revokedCount(); count != 1 {
+		t.Errorf("%d grants ended", count)
 	}
 	device.run()
 	device.question("tls/443/api")
+}
+
+// A permission that is withdrawn just as its name gets the grant: the name closes, and the grant ends with it, also where
+// the person gave the same name again meanwhile.
+func TestGoAppWithdrawnWhileItPublishesEndsTheGrant(t *testing.T) {
+	for _, isGivenAgain := range []bool{false, true} {
+		t.Logf("given again: %v", isGivenAgain)
+		testGoAppWithdrawnWhileItPublishes(t, isGivenAgain)
+	}
+}
+
+func testGoAppWithdrawnWhileItPublishes(t *testing.T, isGivenAgain bool) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		program.call("tls.listen", map[string]any{"address": "tls/443/api"}, "").want(t, "publishing", GoAppCodeClosed)
+		return 0
+	})
+	withdrawn := make(chan error, 1)
+	device.network.setPublished(func() {
+		page, err := device.apps.Page(t.Context(), world.key)
+		if err == nil {
+			err = device.apps.Withdraw(t.Context(), world.key, page.Permissions[0].Key)
+		}
+		if err == nil && isGivenAgain {
+			_, err = device.apps.changeGrants(t.Context(), world.key, sha256, func(grants *GoAppGrants) error {
+				again := *page.Permissions[0]
+				again.Audience, again.GrantId, again.AtMillis = TlsPublishAudienceInvited, nil, again.AtMillis+1
+				grants.put(&again)
+				return nil
+			})
+		}
+		withdrawn <- err
+	})
+	device.run()
+	device.answer("tls/443/api", &GoAppAnswer{Access: GoAppAccessAllow, Audience: TlsPublishAudienceMembers, DurationMillis: time.Hour.Milliseconds()})
+	device.decide("tls/443/api", ApprovalStatusApproved)
+	device.awaitState(GoAppStateStopped)
+	if err := <-withdrawn; err != nil {
+		t.Fatal(err)
+	}
+	world.await("the grant's end", func() bool { return device.network.revokedCount() == 1 })
+	if page, err := device.apps.Page(t.Context(), world.key); err != nil || len(page.Permissions) != 0 && len(page.Permissions[0].GrantId) != 0 {
+		t.Errorf("the new permission has the grant of the old one: %v", err)
+	}
+	world.await("the name's end", func() bool {
+		select {
+		case <-device.network.served("tls/443/api").closed:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
+// A run that starts while a permission of its file is being withdrawn has read the permission and ends too, before
+// Withdraw answers.
+func TestGoAppStartedWhileAPermissionIsWithdrawnEnds(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	starts := make(chan struct{}, 2)
+	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		starts <- struct{}{}
+		program.call("evs.write", map[string]any{"path": fmt.Sprintf("notes/%d", world.clock.Now().UnixNano())}, "one")
+		if len(starts) == 2 {
+			<-program.ctx.Done()
+		}
+		return 0
+	})
+	device.run()
+	device.answer("notes", &GoAppAnswer{Access: GoAppAccessReadWrite})
+	device.awaitState(GoAppStateFinished)
+	page, err := device.apps.Page(t.Context(), world.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isWithdrawing, started := atomic.Bool{}, atomic.Bool{}
+	world.store.setLoaded(func(path string) {
+		if path == goAppGrantsPath(sha256) && isWithdrawing.Load() && started.CompareAndSwap(false, true) {
+			device.run()
+		}
+	})
+	isWithdrawing.Store(true)
+	if err := device.apps.Withdraw(t.Context(), world.key, page.Permissions[0].Key); err != nil {
+		t.Fatal(err)
+	}
+	if live := device.apps.live(world.key); live != nil && live.run.ctx.Err() == nil {
+		t.Error("a run goes on under a permission that was withdrawn")
+	}
+	device.awaitState(GoAppStateStopped)
+	if len(starts) != 2 {
+		t.Errorf("%d runs", len(starts))
+	}
+}
+
+// The watch over the vault reads what a file may do while the person allows it something: the new permission stands, and
+// the Go app runs on.
+func TestGoAppAnswerDuringALookAtTheVault(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	sha256 := device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		program.call("evs.write", map[string]any{"path": "notes/a.txt"}, "one").want(t, "writing", 0)
+		<-program.ctx.Done()
+		return 0
+	})
+	device.run()
+	question := device.question("notes")
+	answered, looked := make(chan error, 1), atomic.Bool{}
+	world.store.setLoaded(func(path string) {
+		if path != goAppGrantsPath(sha256) || !looked.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			answered <- device.apps.Answer(t.Context(), world.key, question.Key, question.Digest, &GoAppAnswer{Access: GoAppAccessReadWrite})
+		}()
+		// the answer waits for this look, or else it is through before the look goes on
+		for wait := time.After(testScaled(200 * time.Millisecond)); len(answered) == 0; {
+			select {
+			case <-wait:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	})
+	if err := device.apps.reconcile(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+	world.await("the write", func() bool { return slices.Contains(device.network.recorded(t), "evs.write done") })
+	if view := device.view(); view.State != GoAppStateRunning {
+		t.Errorf("a Go app that the person allowed something is %s", view.State)
+	}
 }
 
 // An act that may have been done isn't done again without a person: its mark outlives the run and the file, taints the
@@ -880,6 +1073,122 @@ func TestGoAppActThatMayHaveBeenDoneAsksThePerson(t *testing.T) {
 	}
 	if got := device.network.recorded(t); !slices.Contains(got, "mail.send uncertain") || !slices.Contains(got, "mail.send done") {
 		t.Errorf("the record has %v", got)
+	}
+}
+
+// A person who is asked about an act is told which one may already have been done, by its time and by whether it is this
+// same act, and their yes settles that one alone, with what they were told of when they let it go.
+func TestGoAppTellsWhichActMayHaveBeenDone(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	const uncertain, noResult = protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN, protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	// when each mail went or was tried, by its text
+	textTimes := map[string][2]time.Time{}
+	runCount := 0
+	send := func(text string, sendErr error, toldText string, isSame bool, evidence protocol.ApprovalEarlierEvidence) {
+		t.Helper()
+		runCount += 1
+		// before this run notes its own, which may be of the same text
+		times := textTimes[toldText]
+		from := len(device.network.toldFrom(0))
+		want := GoAppCode(0)
+		if sendErr != nil {
+			want = GoAppCodeUncertain
+		}
+		device.network.setSendErr(sendErr)
+		device.build(fmt.Sprintf("%s// %d\n", goAppTestSource, runCount), func(program *goAppTestProgram) int {
+			program.call("mail.send", map[string]any{"to": []string{"ada@example.com"}, "text": text}, "").want(t, "mail "+text, want)
+			return 0
+		})
+		world.clock.Advance(time.Minute)
+		began := world.clock.Now()
+		device.run()
+		device.decide("mail to ada@example.com: "+text, ApprovalStatusApproved)
+		device.awaitState(GoAppStateFinished)
+		textTimes[text] = [2]time.Time{began, world.clock.Now()}
+		told := device.network.toldFrom(from)
+		if len(told) != 2 {
+			t.Fatalf("mail %s was presented %d times", text, len(told))
+		}
+		for _, earlier := range told {
+			if toldText == "" {
+				if earlier != nil {
+					t.Errorf("mail %s: the person is told of %+v", text, earlier)
+				}
+				continue
+			}
+			if earlier == nil || earlier.Same != isSame || earlier.Evidence != evidence || earlier.SidecarId != (Id{}) ||
+				earlier.Began.Before(times[0].Truncate(time.Millisecond)) || times[1].Before(earlier.Began) {
+				t.Errorf("mail %s: the person is told of %+v, not of mail %s", text, earlier, toldText)
+			}
+		}
+	}
+	// b was let go by a person who knew of a, so the yes to c settles both
+	send("a", ErrMailSendUncertain, "", false, 0)
+	send("b", ErrMailSendUncertain, "a", false, uncertain)
+	send("c", nil, "b", false, uncertain)
+	send("d", nil, "", false, 0)
+	// the same act comes before a newer one, and leaves that one open
+	send("e", ErrMailSendUncertain, "", false, 0)
+	send("f", ErrMailSendUncertain, "e", false, uncertain)
+	first := textTimes["e"]
+	send("e", nil, "e", true, uncertain)
+	if times := textTimes["e"]; !first[1].Before(times[0]) {
+		t.Fatalf("the test's own times cross: %v, %v", first, times)
+	}
+	send("g", nil, "f", false, uncertain)
+	send("h", nil, "", false, 0)
+
+	// the app closed after an act began: its mark is all that is left
+	acts, err := newGoAppActs(device.local, world.clock, world.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := world.clock.Now()
+	act := &goAppActKind{kind: "mail.send", digest: "another"}
+	if _, err := acts.begin(act, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if open, err := acts.openFor(act); open != nil || err != nil {
+		t.Fatalf("an act on its way is doubted already: %+v %v", open, err)
+	}
+	textTimes["cut off"] = [2]time.Time{began, world.clock.Now()}
+	send("i", nil, "cut off", false, noResult)
+	send("j", nil, "", false, 0)
+}
+
+// The same act asked for again in its own run names the approval that the first one was begun under, so that the gate
+// answers with what became of that one instead of doing it twice.
+func TestGoAppRetryNamesItsApproval(t *testing.T) {
+	world := newGoAppTestWorld(t)
+	device := world.addDevice("laptop", world.host())
+	device.network.setSendErr(ErrMailSendUncertain)
+	device.build(goAppTestSource, func(program *goAppTestProgram) int {
+		for _, want := range []GoAppCode{GoAppCodeUncertain, 0} {
+			program.call("mail.send", map[string]any{"to": []string{"ada@example.com"}, "text": "x"}, "").want(t, "the mail", want)
+		}
+		return 0
+	})
+	device.run()
+	thing := "mail to ada@example.com: x"
+	world.await("the first approval", func() bool { return device.network.approvalOf(thing) != nil })
+	approvalId := *device.network.approvalOf(thing)
+	device.decide(thing, ApprovalStatusApproved)
+	world.await("the second approval", func() bool {
+		next := device.network.approvalOf(thing)
+		return next != nil && *next != approvalId
+	})
+	device.network.setSendErr(nil)
+	device.decide(thing, ApprovalStatusApproved)
+	device.awaitState(GoAppStateFinished)
+	told := device.network.toldFrom(0)
+	if len(told) != 4 || told[0] != nil || told[1] != nil {
+		t.Fatalf("the mails were presented with %+v", told)
+	}
+	for _, earlier := range told[2:] {
+		if earlier == nil || !earlier.Same || earlier.approvalId != approvalId {
+			t.Errorf("the second mail names %+v, not the approval of the first", earlier)
+		}
 	}
 }
 
@@ -1018,6 +1327,7 @@ func TestGoAppPageSaysWhyNothingIsBuiltHere(t *testing.T) {
 	host := world.host()
 	host.Builder = builder
 	device := world.addDevice("browser", host)
+	world.storage.put("notes-api/go.mod", "module notes.example\n", device.id, &EvsPushProvenance{})
 	for _, code := range []string{"", GoAppCannotBuildTools, GoAppCannotBuildEngine} {
 		builder.cannotBuild = code
 		page, err := device.apps.Page(t.Context(), world.key)

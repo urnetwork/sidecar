@@ -660,8 +660,8 @@ CanonicalAction.kind        1 publish, 2 listen, 3 forward, 4 expose, 5 egress_c
                             (SidecarActionKind in §5.4's order, QD-1923. New kinds append.)
 ApprovalRequest.risk        1 normal, 2 high (SidecarRisk; numeric order is the max §5.4 takes)
 ApprovalDecision.decision   1 approve, 2 deny (ApprovalVerdict)
-ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto, 5 standing (ApprovalChannel, which AclRequestRule.evidence
-                            takes too; §16.6)
+ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto, 5 standing, 6 unlock (ApprovalChannel, which
+                            AclRequestRule.evidence takes too; §16.6)
 ReachReceipt.kind           1 listen, 2 publish, 3 forward, 4 route, 5 send, 6 receive, 7 ssh (§16.8's four
                             endpoints, and DESIGN-COMPUTE.md 12.7's SSH sessions, one receipt a session; section 21)
 RetentionPolicy.class       section 8
@@ -669,7 +669,7 @@ zero                        as §6.11's edge codes: no writer sets 0 where this 
                             as unknown
 ```
 
-`CanonicalAction.kind`, `ApprovalRequest.risk` and `ApprovalDecision.decision` and `channel` stay uint32 on the wire, as §16.8 writes them, and `record.proto` declares the four enums whose values they carry, `SidecarActionKind`, `SidecarRisk`, `ApprovalVerdict` and `ApprovalChannel`, each 0 UNSPECIFIED, which no one writes (QD-429). `publish` and `listen` cover tls/ and smtp/ alike, `alias_create` covers burners too (§15.8), and kind 18 is §14.4's TL4 allowance (owner decision 436). Kinds 19 to 29, 31 and 32, and channel 4 `auto` are DESIGN-COMPUTE.md's (section 21), 27, `support_send`, being the support skill's outward kind (owner decision 783), the kinds at `CanonicalAction` version 5 alone and `auto` at `ApprovalDecision` version 3 alone (§16.8's Compute's record primitives). §16.8's `values` row gives the rest: how `audience` and `app_mode` hold acl.proto's values, what an approver, spender or gate refuses, and which kinds `NewCanonicalAction` refuses until their owners name their fields.
+`CanonicalAction.kind`, `ApprovalRequest.risk` and `ApprovalDecision.decision` and `channel` stay uint32 on the wire, as §16.8 writes them, and `record.proto` declares the four enums whose values they carry, `SidecarActionKind`, `SidecarRisk`, `ApprovalVerdict` and `ApprovalChannel`, each 0 UNSPECIFIED, which no one writes (QD-429). `publish` and `listen` cover tls/ and smtp/ alike, `alias_create` covers burners too (§15.8), and kind 18 is §14.4's TL4 allowance (owner decision 436). Kinds 19 to 29, 31 and 32, and channel 4 `auto` are DESIGN-COMPUTE.md's (section 21), 27, `support_send`, being the support skill's outward kind (owner decision 783), the kinds at `CanonicalAction` version 5 alone and `auto` at `ApprovalDecision` version 3 alone (§16.8's Compute's record primitives). Channel 6 `unlock`, the requesting computer's own unlock, is §16.6's (owner decision 1151), at `ApprovalDecision` version 5 alone. §16.8's `values` row gives the rest: how `audience` and `app_mode` hold acl.proto's values, what an approver, spender or gate refuses, and which kinds `NewCanonicalAction` refuses until their owners name their fields.
 
 ### 6.3 The registry
 
@@ -1775,7 +1775,7 @@ T           per-run totals (tokens by model and reported amounts) go to T by def
             keeps in the vault, so P5:845's per-client cost and MK2:688's cost in the ledger hold (section 6.3); a Team
             turns that off with ServiceSettings.record_cost (§7.9's field 8), signed by an Owner or Admin, and every
             member's ur status names the setting; every Team's admins then hold a per-person cost series from the
-            first run; counsel reviews alongside (Q-RECORD-6; owner decisions 302, 1196)
+            first run; counsel reviews alongside (Q-RECORD-6; owner decision 302; owner decision 1196)
 ```
 
 ```text
@@ -1984,6 +1984,9 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	TeamRecordSearchableDays int           // 90 days (§16.8)
 	DepositInterval          time.Duration // 5 min (section 5.3)
 	DepositByteCount         int           // 1 MiB a deposit batch (section 5.4)
+	RefusedEntryCount        int           // 1,024 refused entries a log, kept on the ingester's device (section 5.4)
+	RefusedByteCount         int64         // 64 MiB of them together, a log
+	RefusedAge               time.Duration // 30 days each
 	ReadBodyByteCount        int           // 1 MiB a reader holds whole; past it a body stays in a Blob (D-RECORD-17)
 	ReadBodyWholeByteCount   int           // 2 MiB a kind with no streamed caps check is read whole
 	ReadAgentVersion2ByteCount int         // 8 MiB + 64 KiB a version-2 agent body is read whole (D-RECORD-17)

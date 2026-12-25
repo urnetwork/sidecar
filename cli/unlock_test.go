@@ -2,7 +2,7 @@
 // counts, over a fake of the system's calls, and what LocalAuthentication's errors come to. The dialogs themselves
 // need their system and a person.
 
-package main
+package cli
 
 import (
 	"context"
@@ -115,7 +115,7 @@ func TestUrLaErrorsAreRefusals(t *testing.T) {
 		0: sidecar.PersonUnlockFailed, -999: sidecar.PersonUnlockFailed,
 	} {
 		var refusal *sidecar.PersonUnlockRefusal
-		if err := urLaErrorRefusal(code); !errors.As(err, &refusal) || refusal.Reason != reason {
+		if err := sidecar.PersonUnlockLaError(code); !errors.As(err, &refusal) || refusal.Reason != reason {
 			t.Errorf("LAError %d: %v, want %q", code, err, reason)
 		}
 	}

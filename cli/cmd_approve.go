@@ -31,7 +31,7 @@
 // Every decision here runs under the daemon's presence prompt where the log covers what it signs (§5.6's presence
 // countersignature): a host with no authenticator, or a refused check, signs nothing.
 
-package main
+package cli
 
 import (
 	"context"
@@ -450,12 +450,23 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			fmt.Fprintf(cli.stderr, "ur approve: devices of people you invited can't be listed now: %s\n", joinsErr)
 		}
 		requests, requestsErr := urPendingRequests(ctx, cli)
-		if len(reply.Items) == 0 && len(requests) == 0 {
+		waiting, err := urWaitingDevices(ctx, cli, "")
+		if err != nil {
+			return err
+		}
+		// one whose item is open is listed by it
+		waiting = slices.DeleteFunc(waiting, func(device *sidecar.SidecarWaitingDevice) bool {
+			return slices.ContainsFunc(reply.Items, func(item *urApprovalItem) bool {
+				return item.SidecarId != nil && *item.SidecarId == device.SidecarId
+			})
+		})
+		if len(reply.Items) == 0 && len(requests) == 0 && len(waiting) == 0 {
 			cli.printf("nothing waits for this device's decision\n")
 		}
 		for _, item := range reply.Items {
 			cli.printf("%s  %s%s  %s\n", item.ApprovalId, item.Kind, urApprovalSubject(item), urApprovalDecisions(item))
 		}
+		printUrWaitingDevices(cli, waiting)
 		urPrintRequests(cli, requests)
 		if requestsErr != nil {
 			fmt.Fprintf(cli.stderr, "ur approve: the requests did not list: %s\n", requestsErr)

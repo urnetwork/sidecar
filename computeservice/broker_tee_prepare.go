@@ -36,6 +36,15 @@ type ComputeTeeBrokerSettings struct {
 	PrepareTimeout time.Duration
 	InvokeTimeout  time.Duration
 	SettleTimeout  time.Duration
+	// How often the host looks after the calls whose settlement did not finish, where it alone holds their counts.
+	RecoverInterval time.Duration
+	// How many calls that cost it nothing though they reached the provider one network may make within UnpaidCallWindow,
+	// before it waits for the window's end (computeTeeUnpaid).
+	UnpaidCallMaxCount int
+	UnpaidCallWindow   time.Duration
+	// What an answer costs that the provider itself broke off: false nothing, true what was made of it, as an answer that
+	// the person, the call's deadline or a deployment cut off always does (owner decision 1283).
+	ChargeBrokenOff bool
 }
 
 // Conservative ceilings for an inert broker. None supplies a missing provider deadline or authority.
@@ -59,6 +68,9 @@ func DefaultComputeTeeBrokerSettings() *ComputeTeeBrokerSettings {
 		PrepareTimeout:       10 * time.Second,
 		InvokeTimeout:        5 * time.Minute,
 		SettleTimeout:        10 * time.Second,
+		RecoverInterval:      time.Minute,
+		UnpaidCallMaxCount:   5,
+		UnpaidCallWindow:     time.Minute,
 	}
 }
 
@@ -72,8 +84,11 @@ func (self *ComputeTeeBrokerSettings) Validate() error {
 	case self.IdMaxByteCount <= 0 || self.HeaderMaxByteCount <= 0 || self.EnvelopeMaxByteCount <= 0 ||
 		self.FrameMaxByteCount <= 0 || self.AnswerMaxByteCount <= 0:
 		return fmt.Errorf("compute TEE broker: a byte bound is not positive")
-	case self.UnusedGrantRetention <= 0 || self.ReceiptRetention <= 0 || self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0:
+	case self.UnusedGrantRetention <= 0 || self.ReceiptRetention <= 0 || self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0 ||
+		self.RecoverInterval <= 0:
 		return fmt.Errorf("compute TEE broker: a timeout is not positive")
+	case self.UnpaidCallMaxCount <= 0 || self.UnpaidCallWindow <= 0:
+		return fmt.Errorf("compute TEE broker: the bound on calls that cost nothing is not positive")
 	}
 	return nil
 }
@@ -145,6 +160,29 @@ type computeTeeAdapter interface {
 	invoke(context.Context, computeTeeDispatch, time.Time, ComputeInvoke) (*ComputeInvokeStream, computeTeeDispatch, error)
 }
 
+// An adapter whose account limits what a call may cost, asked once the account's reservation stands.
+type computeTeeSpendAdapter interface {
+	permitSpend(context.Context, computeTeeDispatch) error
+}
+
+// An authority of a provider that says what a call used only in the answer's own stream, which the relay read whole:
+// served gives it those counts for authenticate to answer.
+type computeTeeServedAuthority interface {
+	served(context.Context, computeTeeOperation, ComputeUsage) error
+}
+
+// Reads what a call used out of the answer's clear frames as the relay passes them on. For one answer.
+type computeTeeMeter interface {
+	// One whole frame as the provider sent it: an error where it may not reach the device, since the answer says or holds
+	// more than the call was admitted for (errComputeInferPastLimits) or its text came before any count
+	// (errComputeInferUncounted). Neither happens to an app of ours.
+	frame(frame []byte, maxInput uint64, maxOutput uint64) error
+	// What an answer that was read to its end used, by its last count: false where none came.
+	counted() (ComputeUsage, bool)
+	// What was made of an answer that was cut off (owner decision 1283): false where no count came, and so none of it.
+	made() (ComputeUsage, bool)
+}
+
 // No clear provider nonce or key in a grant. The same nonce text on two instances is distinct.
 type computeTeePick struct {
 	terms     computeTeeTerms
@@ -182,6 +220,16 @@ type computeTeeDispatch struct {
 	instance     string
 	keyHash      [sha256.Size]byte
 	nonceHash    [sha256.Size]byte
+	// The most the call can cost us, as reserved on the account; 0 outside an admitted operation.
+	reserveNanoUsd int64
+}
+
+// The call's cost as K_P's signer judges it: nil for a dispatch no operation reserved.
+func (self computeTeeDispatch) spend() *ComputeHotkeySpend {
+	if self.opKey == (sidecar.Id{}) || self.reserveNanoUsd <= 0 {
+		return nil
+	}
+	return &ComputeHotkeySpend{RequestId: self.opKey, NanoUsd: self.reserveNanoUsd}
 }
 
 // Project only the provider and account binding from the committed grant.
@@ -191,6 +239,7 @@ func (self computeTeeOperation) dispatch() computeTeeDispatch {
 		opKey: self.opKey, lookupId: self.lookupId, account: pick.terms.account,
 		billingScope: pick.terms.billingScope, route: pick.terms.route, instance: pick.instance,
 		keyHash: self.grant.keyHash, nonceHash: pick.nonceHash,
+		reserveNanoUsd: int64(pick.terms.reserveUnits) * pick.terms.nanoUsdPerUnit,
 	}
 }
 
@@ -206,6 +255,7 @@ func (self computeTeeOperation) dispatch() computeTeeDispatch {
 // conflicting or unknown operations. No caller treats an error as a successful confirmation.
 // Recorded reads that immutable decision and its entire admission from durable storage by opKey.
 // It returns no decision for a missing or still undecided operation.
+// Reopen gives the request id of a finished release back, never its nonce, for the device's next instance.
 type computeTeeOperations interface {
 	issue(context.Context, []computeTeeGrant) error
 	consumeAndHold(context.Context, computeTeePick, int64, func(computeTeeGrant, time.Time) bool) (computeTeeOperation, error)
@@ -213,6 +263,7 @@ type computeTeeOperations interface {
 	record(context.Context, computeTeeOperation, computeTeeOutcome) (bool, error)
 	recorded(context.Context, sidecar.Id) (computeTeeOperation, computeTeeOutcome, error)
 	finish(context.Context, computeTeeOperation, computeTeeOutcome) error
+	reopen(context.Context, computeTeeOperation, computeTeeOutcome) error
 }
 
 // The route assembles a broker from verified authorities for a single caller and signed model.

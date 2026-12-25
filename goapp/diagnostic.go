@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // One fault in the source.
@@ -79,7 +80,9 @@ func sourceErrorOfParse(err error) (*SourceError, bool) {
 	return sourceErr, true
 }
 
-var toolPosition = regexp.MustCompile(`^(?:\./)?([^:]+):([0-9]+)(?::([0-9]+))?: (.*)$`)
+var toolPosition = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:\./)?([^:]+):([0-9]+)(?::([0-9]+))?: (.*)$`)
+})
 
 // The compiler's messages: one for each line that begins with a position, with the indented lines after it.
 func parseToolOutput(output string) []*Diagnostic {
@@ -89,7 +92,7 @@ func parseToolOutput(output string) []*Diagnostic {
 		if line == "" {
 			continue
 		}
-		if match := toolPosition.FindStringSubmatch(line); match != nil {
+		if match := toolPosition().FindStringSubmatch(line); match != nil {
 			diagnostic := &Diagnostic{File: match[1], Message: match[4]}
 			diagnostic.Line, _ = strconv.Atoi(match[2])
 			diagnostic.Column, _ = strconv.Atoi(match[3])

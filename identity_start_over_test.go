@@ -283,8 +283,10 @@ type startOverTestAuthority struct {
 	fault atomic.Pointer[error]
 	// what a refresh finds in the log
 	atRefresh atomic.Pointer[func()]
-	// the device whose own log this is, while no other is in it
+	// the device whose own log this is
 	founderId atomic.Pointer[Id]
+	// another device or person uses it too
+	shared atomic.Bool
 	// a server or a cloud computer is in the log
 	tagged atomic.Bool
 	// the log can't say whether one is
@@ -295,9 +297,17 @@ func (self *startOverTestAuthority) hasTaggedDevices() (tagged bool, read bool) 
 	return self.tagged.Load(), !self.taggedUnread.Load()
 }
 
-func (self *startOverTestAuthority) foundedAlone(sidecarId Id) bool {
+func (self *startOverTestAuthority) founded(sidecarId Id) bool {
 	founderId := self.founderId.Load()
 	return founderId != nil && *founderId == sidecarId
+}
+
+func (self *startOverTestAuthority) foundedAlone(sidecarId Id) bool {
+	return self.founded(sidecarId) && !self.shared.Load()
+}
+
+func (self *startOverTestAuthority) usedByOthers(sidecarId Id) bool {
+	return self.shared.Load()
 }
 
 func (self *startOverTestAuthority) Refresh(ctx context.Context) error {

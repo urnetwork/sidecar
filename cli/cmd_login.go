@@ -9,11 +9,12 @@
 // further device is told how it gets in, with the safety number to compare (cmd_status_standing.go). With --invite the
 // person joins a Team by its link, and the device asks to be let in (cmd_login_invite.go).
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/docopt/docopt-go"
 )
@@ -57,7 +58,14 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		return err
 	}
-	enrolled, err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network})
+	params := &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network}
+	if invite != nil {
+		params.Anchor = invite.anchor()
+	}
+	enrolled, err := enrollThroughDaemon(ctx, cli, params)
+	if invite != nil && isUrInviteOfAnotherNetwork(err) {
+		return fmt.Errorf("%w. Tell the person who invited you", errUrInviteNetwork)
+	}
 	if err != nil {
 		return err
 	}
@@ -67,12 +75,11 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	// a further device waits to be let in, and its person compares the number it shows (§5.6's genesis row)
-	showUrLoginStanding(ctx, cli, enrolled.NetworkId)
+	standing := showUrLoginStanding(ctx, cli, enrolled.NetworkId)
 	if invite != nil {
 		cli.printf("The person who invited you lets this device in, once you've both compared its safety number.\n")
 	}
-	// D-CORE-25: an island's first device offers the member's existing recovery code before any new one
-	if err := offerIslandRecoveryBind(ctx, cli); err != nil {
+	if err := offerUrRecoveryCode(ctx, cli, standing); err != nil {
 		return err
 	}
 	if cli.offerPresenceKey != nil {

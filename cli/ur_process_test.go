@@ -4,7 +4,7 @@
 // tests where the environment says so (app_daemon_e2e_test.go, and the sdk's sidecar_daemon_e2e_test.go, whose module
 // may not import sidecartest).
 
-package main
+package cli
 
 import (
 	"context"
@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -48,12 +49,22 @@ const testUrProcessChildVariable = "UR_TEST_PROCESS_CHILD"
 // A file that such a ur and the daemons it starts, which have no stdio, add what they say on stderr to.
 const testUrProcessErrorsVariable = "UR_TEST_PROCESS_ERRORS"
 
+// The pid of the test that such a ur runs for: its daemon reads its callers' ancestry up to it
+// (sidecartest.ProcessesFrom), so that an agent which runs the test is no part of it.
+const testUrProcessTopVariable = "UR_TEST_PROCESS_TOP"
+
+// A named pipe into which the daemon of such a ur puts the environment of a program it starts, ended by a NUL.
+const testUrProcessStartsVariable = "UR_TEST_PROCESS_STARTS"
+
 const testUrClosedAddress = "127.0.0.1:1"
 
 // Runs args as a ur of version: main's own ur, but for the services it reaches, a faster watch of its release, the app's
 // own path, which is wherever a folder named urnetwork holds it, and no service manager.
 func runTestUrProcess(version string, args []string) int {
 	sidecar.Version = version
+	if os.Getenv(testUrProcessAppVariable) != "" {
+		return runTestAppProcess()
+	}
 	if path := os.Getenv(testUrProcessErrorsVariable); path != "" {
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -62,13 +73,37 @@ func runTestUrProcess(version string, args []string) int {
 		defer file.Close()
 		os.Stderr = file
 	}
+	cli := newTestUrProcessCli()
+	ctx, cancel := urSignalContext()
+	defer cancel()
+	if command := os.Getenv(testUrProcessChildVariable); command != "" && slices.Contains(args, "daemon") {
+		go startTestUrChild(ctx, cli, command)
+	}
+	return cli.main(ctx, args)
+}
+
+// Such a process's ur, before it is told what to do.
+func newTestUrProcessCli() *urCli {
 	api := os.Getenv(testUrProcessApiVariable)
 	if api == "" {
 		api = "http://" + testUrClosedAddress
 	}
 	cli := newUrCli()
+	cli.settings.UnitRetryInterval = 50 * time.Millisecond
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error {
 		closed := "http://" + testUrClosedAddress
+		if pid, err := strconv.Atoi(os.Getenv(testUrProcessTopVariable)); err == nil {
+			settings.Ingest.Processes = sidecartest.ProcessesFrom(pid)
+		}
+		if path := os.Getenv(testUrProcessStartsVariable); path != "" {
+			environment, err := exec.Command("env").Output()
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, append(environment, 0), 0o600); err != nil {
+				return err
+			}
+		}
 		settings.ApiUrl, settings.AuthUrl, settings.PlatformUrl = api, api, "ws://"+testUrClosedAddress
 		settings.EvsUrl, settings.GkmUrl, settings.SocketsUrl, settings.DnsUrl = closed, closed, closed, closed
 		return nil
@@ -98,12 +133,7 @@ func runTestUrProcess(version string, args []string) int {
 			}
 		}
 	}
-	ctx, cancel := urSignalContext()
-	defer cancel()
-	if command := os.Getenv(testUrProcessChildVariable); command != "" && slices.Contains(args, "daemon") {
-		go startTestUrChild(ctx, cli, command)
-	}
-	return cli.main(ctx, args)
+	return cli
 }
 
 // Runs command, a shell's, once this process's daemon has the lock.

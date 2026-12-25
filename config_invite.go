@@ -162,6 +162,12 @@ type MemberInviteFragment struct {
 	JoinSecret []byte
 }
 
+// What the link vouches for, for a device that enrolls with it (SidecarEnrollCredential.Anchor): so its first read of the
+// log is held to the link already, and never to what a server shows first.
+func (self *MemberInviteFragment) EnrollAnchor() *SidecarEnrollAnchor {
+	return &SidecarEnrollAnchor{GenesisSha256: bytes.Clone(self.GenesisSha256), HeadVersion: self.PinVersion, HeadChain: bytes.Clone(self.PinChain)}
+}
+
 // Zeroes the join secret.
 func (self *MemberInviteFragment) Erase() {
 	clear(self.JoinSecret)

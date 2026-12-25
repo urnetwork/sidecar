@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Block Wizard (§15.9.2). Only a consented mailbox reader builds a batch,
 // and only a completed decision may affect a receiver or a sender.

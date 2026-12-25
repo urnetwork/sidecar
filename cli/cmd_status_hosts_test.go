@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur status's host report on fixtures: a list of .example hosts, a tls server on the loopback that certifies each by
 // a fixture CA, the probe's dial mapped to that server, and for rung 2 a fake CONNECT proxy that maps the same way.

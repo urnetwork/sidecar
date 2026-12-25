@@ -1,7 +1,7 @@
 // ur login --invite, ur admin members invite and what ur approve reads for them (cmd_login_invite.go,
 // cmd_admin_invite.go, cmd_approve.go). api and the daemon's members methods are stand-ins that keep what they were sent;
 // the daemon's own half is sidecartest's member_invite_daemon_test.go and member_joins_read_test.go.
-package main
+package cli
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -34,7 +35,7 @@ func newTestUrInviteBearer(t *testing.T) string {
 func newTestUrInviter() *sidecar.DaemonMembersInviterReply {
 	fill := func(value byte) []byte { return bytes.Repeat([]byte{value}, 32) }
 	return &sidecar.DaemonMembersInviterReply{
-		GenesisSha256: fill(1), PinVersion: 7, PinChain: fill(2), SidecarId: sidecar.NewId(), IdentityPublicKey: fill(3), NetworkId: sidecar.NewId(),
+		GenesisSha256: fill(1), PinVersion: 7, PinChain: fill(2), SidecarId: sidecar.NewId(), IdentityPublicKey: bytes.Repeat([]byte{3}, bridge.SigningPublicKeySize), NetworkId: sidecar.NewId(),
 	}
 }
 
@@ -106,11 +107,14 @@ func (self *testUrMembers) call(t *testing.T, method string, params any) bool {
 type testUrInvitedTarget struct {
 	testUrDaemonTarget
 	networkId sidecar.Id
+	// what each enrollment vouched for
+	anchors []*sidecar.SidecarEnrollAnchor
 }
 
 func (self *testUrInvitedTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	reply, err := self.testUrDaemonTarget.enroll(ctx, credential, network)
 	if err == nil {
+		self.anchors = append(self.anchors, credential.Anchor)
 		reply.NetworkId, reply.Network = &self.networkId, "team"
 	}
 	return reply, err
@@ -152,6 +156,10 @@ func TestLoginWithAnInviteJoinsTheTeamAndAsksToBeLetIn(t *testing.T) {
 	}
 	if fake.commandCount != 2 || len(target.authKeys) != 1 || target.authKeys[0] != fake.authKey {
 		t.Fatalf("%d commands, %d keys", fake.commandCount, len(target.authKeys))
+	}
+	// the device is held to the link's log before it reads the network's
+	if want := invite.Fragment().EnrollAnchor(); !reflect.DeepEqual(target.anchors, []*sidecar.SidecarEnrollAnchor{want}) {
+		t.Errorf("enrolled under the anchors %+v, not the link's %+v", target.anchors, want)
 	}
 	asked := &sidecar.DaemonMembersJoinAskParams{}
 	if !members.call(t, sidecar.DaemonMethodMembersJoinAsk, asked) || asked.Link != link || asked.MemberId != memberId || asked.Network != networkId.String() {
@@ -319,7 +327,7 @@ func TestAdminInviteThatLetsNobodyInShowsNoLink(t *testing.T) {
 // they can't be read.
 func TestApproveReadsTheInvitedDevicesFirst(t *testing.T) {
 	members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersJoinsRead: &sidecar.DaemonMembersJoinsTakeReply{}}}
-	cli, stdout, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrDaemonTarget{}, members).socketPath)
+	cli, stdout, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrApprovalsTarget{}, members).socketPath)
 	if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk || !members.call(t, sidecar.DaemonMethodMembersJoinsRead, &struct{}{}) ||
 		!strings.Contains(stdout.String(), "nothing waits") || strings.Contains(stderr.String(), "invited") {
 		t.Fatalf("exit %d, %d calls: %q %q", code, len(members.calls), stdout, stderr)

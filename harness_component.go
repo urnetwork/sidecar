@@ -386,6 +386,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		RunBudgets:   sources.RunBudgets,
 		Foreground:   sources.Foreground,
 		Support:      support,
+		Tune:         sidecar.harnessTuneHandler,
 		Network:      &harnessSidecarNetwork{sidecar: sidecar},
 		Observer:     observer,
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {

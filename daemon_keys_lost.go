@@ -21,14 +21,15 @@ import (
 	"errors"
 )
 
-// keychain.recover, keychain.start_over and keychain.start_over.take_back for this daemon's networks. reopen hosts another
-// Sidecar for a network in the place of one that closed.
+// keychain.recover, keychain.start_over with its admission, and keychain.start_over.take_back for this daemon's networks.
+// reopen hosts another Sidecar for a network in the place of one that closed.
 func (self *Daemon) KeysLostMethods(reopen func(networkId Id) (*Sidecar, error)) []*DaemonMethod {
 	takeBack := func(ctx context.Context, call *DaemonCall) (any, error) {
 		return self.keychainTakeBack(ctx, call, reopen)
 	}
 	return []*DaemonMethod{
 		{Name: DaemonMethodKeychainRecover, Network: true, Confirm: true, Handler: daemonKeychainRecover},
+		{Name: DaemonMethodKeychainStartOverAdmission, Network: true, Handler: daemonKeychainStartOverAdmission},
 		{Name: DaemonMethodKeychainStartOver, Network: true, Confirm: true, Handler: daemonKeychainStartOver},
 		{Name: DaemonMethodKeychainTakeBack, Network: true, Confirm: true, Handler: takeBack},
 	}
@@ -69,6 +70,49 @@ func daemonKeychainRecover(ctx context.Context, call *DaemonCall) (any, error) {
 	return &DaemonKeychainRecoverReply{State: string(call.Sidecar.Status().State)}, nil
 }
 
+// What is lost here, and who lets the new device in. It changes nothing. A Go string cannot be cleared, so the call's copy
+// of the token stays until collected.
+func daemonKeychainStartOverAdmission(ctx context.Context, call *DaemonCall) (any, error) {
+	defer clear(call.Params)
+	params := &DaemonKeychainStartOverAdmissionParams{}
+	defer func() { clear(params.ByJwt) }()
+	if err := harnessDaemonParams(call, params); err != nil {
+		// the decoder's error can quote what it read
+		return nil, errors.New("keychain.start_over.admission takes the token of the app's own device client")
+	}
+	memberId, err := daemonKeysLostMember(call, &params.DaemonRecoveryScope)
+	if err != nil {
+		return nil, err
+	}
+	lost, isLost := call.Sidecar.LostKeys()
+	if !isLost {
+		return nil, ErrSidecarStartOverNothingLost
+	}
+	reply := &DaemonKeychainStartOverAdmissionReply{Lost: DaemonLostKeys{
+		SidecarId: lost.SidecarId, RecoveryCopy: lost.RecoveryCopy, PassOpens: lost.PassOpens,
+		OtherNetworkCount: lost.OtherNetworkCount, OtherPass: lost.OtherPass, NextTryInMillis: lost.NextTryIn.Milliseconds(),
+	}}
+	if len(params.ByJwt) == 0 {
+		return reply, nil
+	}
+	byJwt := string(params.ByJwt)
+	networkId, _, ok := sidecarJwtClient(byJwt)
+	if !ok {
+		return nil, ErrSidecarOtherMember
+	}
+	admission, err := call.Sidecar.StartOverAdmission(ctx, networkId, byJwt, memberId)
+	for _, refusal := range []error{ErrSidecarOtherMember, ErrSidecarClosed, ErrSidecarStoreFailed, ErrSidecarStartOverNothingLost} {
+		if errors.Is(err, refusal) {
+			return nil, refusal
+		}
+	}
+	if err != nil {
+		call.Sidecar.log.Infof("[identity]the server didn't say who lets a new device in: %s", err)
+	}
+	reply.Admission = newDaemonDeviceAdmission(admission)
+	return reply, nil
+}
+
 // Retires this computer's lost device. A call whose session ended before the first write changes nothing.
 func daemonKeychainStartOver(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &DaemonKeychainStartOverParams{}
@@ -94,16 +138,20 @@ func (self *Daemon) keychainTakeBack(ctx context.Context, call *DaemonCall, reop
 		clear(params.Words)
 		clear(params.Pass)
 	}()
-	if err := harnessDaemonParams(call, params); err != nil || (len(params.Words) == 0) == (len(params.Pass) == 0) {
+	if err := harnessDaemonParams(call, params); err != nil || len(params.Words) != 0 && len(params.Pass) != 0 ||
+		len(params.Words) == 0 && len(params.Pass) == 0 && params.OldSidecarId == nil {
 		// the decoder's error can quote what it read
-		return nil, errors.New("keychain.start_over.take_back takes the code's 12 words or the pass, one of the two")
+		return nil, errors.New("keychain.start_over.take_back takes the code's 12 words or the pass, one of the two, or the device that needs neither")
 	}
 	memberId, err := daemonKeysLostMember(call, &params.DaemonRecoveryScope)
 	if err != nil {
 		return nil, err
 	}
-	taken, err := call.Sidecar.TakeBackStartOver(ctx, &SidecarKeptDeviceSecret{RecoveryWords: string(params.Words), Passphrase: params.Pass},
-		SidecarSignIn{MemberId: memberId}, SidecarActConfirmed, false)
+	secret := &SidecarKeptDeviceSecret{RecoveryWords: string(params.Words), Passphrase: params.Pass}
+	if params.OldSidecarId != nil {
+		secret.OldSidecarId = *params.OldSidecarId
+	}
+	taken, err := call.Sidecar.TakeBackStartOver(ctx, secret, SidecarSignIn{MemberId: memberId}, SidecarActConfirmed, false)
 	state := ""
 	if call.Sidecar.Closed() {
 		reopened, reopenErr := reopen(call.NetworkId)
@@ -125,7 +173,14 @@ func (self *Sidecar) DaemonKeptDevices() []DaemonKeptDevice {
 	for _, device := range self.KeptDevices() {
 		kept = append(kept, DaemonKeptDevice{
 			SidecarId: device.OldSidecarId, RetainedAtMillis: device.RetainedAtMillis, CodeOpens: device.CodeOpens, PassOpens: device.PassOpens,
+			Opens: device.Opens, SetAside: device.SetAside,
 		})
 	}
 	return kept
+}
+
+// Why none of the kept devices can come back now, by SidecarTakeBackRefusalReason's ids, "" where nothing stands in the way or
+// nothing is kept.
+func (self *Sidecar) DaemonTakeBackState() string {
+	return SidecarTakeBackRefusalReason(self.TakeBackRefusal())
 }

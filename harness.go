@@ -283,6 +283,9 @@ type HarnessArgs struct {
 	// constructs after the Harness. Nil while the release's support switch is off, which leaves the support tools,
 	// their skill and support_update out (§28.21; harness_support.go).
 	Support func() (*SupportClient, error)
+	// What answers the person's other devices for this device's tuning, read at use; nil, or answering nil, for a Harness
+	// whose host runs none (harness_tune.go).
+	Tune func() HarnessTuneHandler
 	// The network the in-process DESIGN tools act on (harness_tool_design.go): on a Sidecar its own, read at each
 	// call. Nil leaves evs_*, search, record_query and record_append out.
 	Network harnessDesignNetwork
@@ -528,6 +531,7 @@ type Harness struct {
 	stamper         *harnessEventStamper
 	subscribers     *harnessSubscribers
 	support         func() (*SupportClient, error)
+	tune            func() HarnessTuneHandler
 	network         harnessDesignNetwork
 	// Member preference for unattended runs, read again at every start and resume.
 	reviewSettings func(context.Context) (*harnessReviewSettings, error)
@@ -576,6 +580,10 @@ type Harness struct {
 	agents           map[Id]*harnessAgent
 	closed           bool
 	closeDone        chan struct{}
+	// the sessions that other devices took, followed until followCtx ends with the Harness (harness_session_moved.go)
+	followCtx    context.Context
+	followCancel context.CancelFunc
+	followers    sync.WaitGroup
 }
 
 // A Harness over args. Its tools are built for it from their registrations.
@@ -628,6 +636,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		workspaceCap:    workspaceCap,
 		observer:        args.Observer,
 		support:         args.Support,
+		tune:            args.Tune,
 		network:         args.Network,
 		openRuns:        args.OpenRuns,
 		left:            args.Left,
@@ -643,6 +652,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		agents:          map[Id]*harnessAgent{},
 		hostSet:         make(chan struct{}),
 	}
+	harness.followCtx, harness.followCancel = context.WithCancel(context.Background())
 	liveCheck, err := NewScrubLiveCheck(args.Redactions, nil, cryptorand.Reader)
 	if err != nil {
 		return nil, err
@@ -896,6 +906,7 @@ func (self *Harness) Close() {
 	}
 	self.stateLock.Unlock()
 	defer close(done)
+	self.followCancel()
 	// after closed is set, so no agent's start listens again
 	self.unlistenSupport()
 	self.threads.close()
@@ -903,6 +914,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.followers.Wait()
 	self.kept.close()
 	if self.leftNetwork() {
 		self.sweepWorkspaces(context.Background())

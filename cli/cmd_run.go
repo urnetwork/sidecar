@@ -1,6 +1,6 @@
 // Local attached tasks (§15.1). A session name is display data. The
 // selection and every answer use the daemon's current opaque identifiers.
-package main
+package cli
 
 import (
 	"context"

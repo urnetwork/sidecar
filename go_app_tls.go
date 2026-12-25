@@ -64,6 +64,28 @@ func (self *goAppRun) stream(id uint64) *goAppStream {
 	return self.idStreams[id]
 }
 
+// Notes the grant that a name of permission's runs under, in the run and in the vault. A permission that was taken back
+// while the name was being published takes the grant with it.
+func (self *goAppRun) noteGrant(ctx context.Context, permission *GoAppPermission, grantId []byte) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// a copy, since a call may be reading the permission that covers it
+		grants := self.grants.clone()
+		if held := grants.permission(permission.Key); held != nil && held.AtMillis == permission.AtMillis {
+			held.GrantId = grantId
+			self.grants = grants
+		}
+	}()
+	if stands, err := self.network.noteGrant(self.sha256, permission, grantId); err != nil {
+		self.log.note("the app couldn't note the grant of " + permission.Name + ": it ends by itself")
+	} else if !stands {
+		if err := self.network.endGrant(context.WithoutCancel(ctx), grantId); err != nil {
+			self.log.note("the app couldn't end the grant of " + permission.Name + " yet: it ends by itself")
+		}
+	}
+}
+
 // Ends a stream, once.
 func (self *goAppRun) closeStream(stream *goAppStream) {
 	held := func() bool {
@@ -146,7 +168,7 @@ func goAppTlsListenCall(ctx context.Context, run *goAppRun, request *goAppReques
 	var listener goAppListener
 	var result *TlsPublishResult
 	// asking twice for one name is one publish, so nothing has to be known of an earlier one
-	err = run.outward(ctx, request, need, nil, func() error {
+	err = run.outward(ctx, request, need, nil, func(*ApprovalEarlierAct) error {
 		var err error
 		listener, result, err = run.network.publish(ctx, settings, func() error {
 			// once it is granted, before the name opens
@@ -160,14 +182,14 @@ func goAppTlsListenCall(ctx context.Context, run *goAppRun, request *goAppReques
 	if err != nil {
 		return nil, nil, goAppTlsError(err)
 	}
+	if permission != nil && 0 < len(result.GrantId) && !slices.Equal(permission.GrantId, result.GrantId) {
+		// before the run may be over, so that whoever withdraws the permission ends the grant too
+		run.noteGrant(ctx, permission, result.GrantId)
+	}
 	stream := &goAppStream{thing: name, listener: listener, result: result}
 	if err := run.addStream(stream); err != nil {
 		listener.Close()
 		return nil, nil, err
-	}
-	if permission != nil && 0 < len(result.GrantId) && !slices.Equal(permission.GrantId, result.GrantId) {
-		// so that withdrawing the permission ends the grant too; a grant that isn't noted ends by itself
-		run.network.noteGrant(run.sha256, permission.Key, result.GrantId)
 	}
 	run.active()
 	run.changed()

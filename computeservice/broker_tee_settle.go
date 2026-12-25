@@ -6,7 +6,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"time"
 
@@ -60,18 +63,63 @@ const (
 	computeTeeReservationReleased = "released"
 )
 
-// A hold belongs to the guarded network and device before the HTTP response is committed.
-func (self computeTeeRequest) ownsRequest(request *ComputeRequest) bool {
-	if request == nil || request.writer == nil || request.Ctx == nil || request.Ctx.Err() != nil {
+// A call that nothing ran for: it never went out, or the provider refused it. Both holds went back.
+type computeTeeRefusal struct {
+	// The provider's status, or a 503 where the broker didn't send the call.
+	status int
+}
+
+// See error.
+func (self *computeTeeRefusal) Error() string {
+	return fmt.Sprintf("%v: %d", errComputeTeeRefused, self.status)
+}
+
+// Every such call is errComputeTeeRefused.
+func (self *computeTeeRefusal) Is(target error) bool {
+	return target == errComputeTeeRefused
+}
+
+// The status some serving stacks answer at capacity with, which net/http does not name.
+const computeTeeStatusOverloaded = 529
+
+// Whether a provider's status says that it refused the call before it ran: every 4xx, and the two of a full instance.
+// Any other failure may have come after the call ran.
+func computeTeeRefusedStatus(status int) bool {
+	return 400 <= status && status < 500 || status == http.StatusServiceUnavailable || status == computeTeeStatusOverloaded
+}
+
+// The status the device is told: the provider's, but a 503 for one about URnetwork's own account there, which the
+// person can do nothing about.
+func (self *computeTeeRefusal) deviceStatus() int {
+	switch self.status {
+	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusProxyAuthRequired:
+		return http.StatusServiceUnavailable
+	}
+	return self.status
+}
+
+// Whether request is the guarded network's and device's.
+func (self computeTeeRequest) names(request *ComputeRequest) bool {
+	if request == nil || request.writer == nil || request.Ctx == nil {
 		return false
 	}
 	caller := request.Caller
 	return caller != nil && caller.NetworkId == self.networkId && caller.SidecarId == self.sidecarId
 }
 
+// A hold belongs to the guarded network and device before the HTTP response is committed.
+func (self computeTeeRequest) ownsRequest(request *ComputeRequest) bool {
+	return self.names(request) && request.Ctx.Err() == nil
+}
+
 // A stream must still carry the exact guarded request whose two holds were confirmed.
 func (self computeTeeRequest) owns(stream *ComputeStream) bool {
-	if stream == nil || !self.ownsRequest(stream.request) || stream.request.stream != stream {
+	return self.carries(stream) && stream.request.Ctx.Err() == nil
+}
+
+// owns for a call that went out: a device that left since still pays for it, so its request need not be live.
+func (self computeTeeRequest) carries(stream *ComputeStream) bool {
+	if stream == nil || !self.names(stream.request) || stream.request.stream != stream {
 		return false
 	}
 	writer, ok := stream.request.writer.ResponseWriter.(*computeInferWriter)
@@ -121,13 +169,24 @@ func (self *computeTeeBroker) consume(ctx context.Context, pick computeTeePick) 
 
 // A failure here precedes any possible provider execution. Allow bounded cleanup even when the
 // device canceled. An unresolved account or ledger write remains visible for reconciliation.
+// Once both holds are back the request id is too, so that the device can go to its next instance with it. A failed
+// reopen leaves the request spent, which refuses that next call and loses nothing else.
 func (self *computeTeeBroker) beforeSend(ctx context.Context, op computeTeeOperation, accountHeld bool) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.SettleTimeout)
 	defer cancel()
 	if self.release(ctx, op, accountHeld) != nil {
 		return errComputeTeePending
 	}
+	_ = self.operations.reopen(ctx, op, computeTeeOutcome{release: true, accountHeld: accountHeld})
 	return errComputeTeeRefused
+}
+
+// beforeSend for a dispatched call that nothing ran for: the refusal the device is told, once both holds are back.
+func (self *computeTeeBroker) refuse(ctx context.Context, op computeTeeOperation, status int) error {
+	if err := self.beforeSend(ctx, op, true); err != errComputeTeeRefused {
+		return err
+	}
+	return &computeTeeRefusal{status: status}
 }
 
 // Persist the release decision before touching either balance. A conflicting terminal decision,
@@ -248,23 +307,35 @@ func (self *computeTeeBroker) admitInvocation(ctx context.Context, request compu
 	if ctx.Err() != nil || !pick.valid(op.grant, self.now()) || !request.ownsRequest(guarded) {
 		return nil, nil, self.beforeSend(ctx, op, false)
 	}
-	if refused := self.account.admit(ctx, op.opKey, terms.reserveUnits); refused != nil {
-		if refused.Code != ComputeRefusalCapacity {
+	if refused := self.account.admit(ctx, request.networkId, op.opKey, terms.reserveUnits); refused != nil {
+		if refused.Code != ComputeRefusalCapacity && refused.Code != ComputeRefusalHeld {
 			return nil, nil, errComputeTeePending
 		}
 		if err := self.beforeSend(ctx, op, false); err != errComputeTeeRefused {
 			return nil, nil, err
+		}
+		if refused.Code == ComputeRefusalHeld {
+			return nil, refused, errComputeTeeRefused
 		}
 		return nil, self.capacity(), errComputeTeeRefused
 	}
 	if refusal := guarded.Engine().paymentPause(ctx); refusal != nil {
 		return nil, refusal, self.beforeSend(ctx, op, true)
 	}
+	if limited, ok := self.adapter.(computeTeeSpendAdapter); ok {
+		if err := limited.permitSpend(ctx, op.dispatch()); err != nil {
+			guarded.Engine().log.Warningf("[compute] a Chutes call was refused before it was sent, at no charge: %v", err)
+			return nil, self.capacity(), self.beforeSend(ctx, op, true)
+		}
+	}
 	return &computeTeeInvocation{request: guarded, op: op, call: call}, nil, nil
 }
 
 // The sole dispatch point. No alternative provider is consulted. After handoff even a transport
 // error can mean the call ran. Recheck identity, deadlines and the stop after any blocking admission.
+// From the send on, the provider runs the call and is paid for it whether the device stays or not, so what follows
+// the send takes no notice of a device that left: the answer is read on where it alone says what the call used, until
+// the same deadline or the engine's end, and the call is settled by what was made (owner decision 1283).
 func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeInvocation, stream *ComputeStream) (*computeTeeCharge, error) {
 	op, call := admitted.op, admitted.call
 	pick := op.grant.pick
@@ -278,25 +349,35 @@ func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeIn
 	}
 	deadline := self.sendUntil(ctx, terms, op.grant.expires)
 	if deadline.IsZero() || admitted.request.Engine().paymentPause(ctx) != nil || !pick.valid(op.grant, self.now()) || !request.owns(stream) {
-		return nil, self.beforeSend(ctx, op, true)
+		return nil, self.refuse(ctx, op, http.StatusServiceUnavailable)
 	}
 	select {
 	case <-stream.closed:
-		return nil, self.beforeSend(ctx, op, true)
+		return nil, self.refuse(ctx, op, http.StatusServiceUnavailable)
 	case <-stream.Done():
-		return nil, self.beforeSend(ctx, op, true)
+		return nil, self.refuse(ctx, op, http.StatusServiceUnavailable)
 	case <-ctx.Done():
-		return nil, self.beforeSend(ctx, op, true)
+		return nil, self.refuse(ctx, op, http.StatusServiceUnavailable)
 	default:
 	}
+	ctx, cancel := self.sent(ctx, admitted.request.Engine())
+	defer cancel()
 	dispatch := op.dispatch()
 	reply, submitted, err := self.adapter.invoke(ctx, dispatch, deadline, call)
-	// An explicit refusal before submission leaves both holds with the broker. A transport
-	// error or an inconsistent dispatch receipt always requires reconciliation.
-	if err == errComputeTeeRefused && submitted == (computeTeeDispatch{}) && reply == nil {
-		return nil, self.beforeSend(ctx, op, true)
+	// An explicit refusal, before submission or as the provider's own answer, leaves both holds with the broker. A
+	// transport error or an inconsistent dispatch receipt always requires reconciliation.
+	if errors.Is(err, errComputeTeeRefused) && submitted == (computeTeeDispatch{}) && reply == nil {
+		status := http.StatusServiceUnavailable
+		var refusal *computeTeeRefusal
+		if errors.As(err, &refusal) {
+			status = refusal.status
+			admitted.request.Engine().log.Warningf("[compute] Chutes refused a call, at no charge: %v", err)
+		} else {
+			admitted.request.Engine().log.Warningf("[compute] a Chutes call was refused before it was sent, at no charge: %v", err)
+		}
+		return nil, self.refuse(ctx, op, status)
 	}
-	if err != nil || submitted != dispatch || !request.owns(stream) || reply == nil || reply.Body == nil ||
+	if err != nil || submitted != dispatch || !request.carries(stream) || reply == nil || reply.Body == nil ||
 		!computePrepareTokenValid(reply.RequestId, self.settings.IdMaxByteCount) {
 		if reply != nil && reply.Body != nil {
 			reply.Body.Close()
@@ -304,7 +385,17 @@ func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeIn
 		return nil, errComputeTeePending
 	}
 	answer := &computeTeeAnswer{ReadCloser: reply.Body, remaining: self.settings.AnswerMaxByteCount}
-	if call.Stream {
+	if reply.meter != nil {
+		cut := relayComputeInferMetered(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount, reply.meter,
+			uint64(terms.contextWindow), uint64(terms.maxOutput))
+		// the read may have taken the whole deadline, so the settlement has its own
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*self.settings.SettleTimeout)
+		defer cancel()
+		if err := self.relayed(ctx, op, reply, cut, admitted.request.Engine()); err != nil {
+			return nil, err
+		}
+		return self.settle(ctx, op, reply.RequestId)
+	} else if call.Stream {
 		if relayComputeInferBody(ctx, stream, answer, computeInferChutesSseLf, self.settings.FrameMaxByteCount) != nil || !answer.read {
 			return nil, errComputeTeePending
 		}
@@ -312,6 +403,78 @@ func (self *computeTeeBroker) invoke(ctx context.Context, admitted *computeTeeIn
 		return nil, errComputeTeePending
 	}
 	return self.settle(ctx, op, reply.RequestId)
+}
+
+// ctx without the request's own end, under its deadline, and ended with every request when the engine's drain is over,
+// so that a deployment too leaves time to settle by what was made.
+func (self *computeTeeBroker) sent(ctx context.Context, engine *ComputeEngine) (context.Context, context.CancelFunc) {
+	var cancel context.CancelFunc
+	if until, ok := ctx.Deadline(); ok {
+		ctx, cancel = context.WithDeadline(context.WithoutCancel(ctx), until)
+	} else {
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), self.settings.InvokeTimeout)
+	}
+	if engine.endCtx == nil {
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(engine.endCtx, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// Gives the authority what an answer that alone says it used, read as far as cut says: the last count of an answer read
+// to its end, and of one that was cut off what was made of it (owner decision 1283), whether the person, the deadline, a
+// limit or a deployment ended it, so that cutting answers off is never cheaper than reading them. The counts are held to
+// the admitted limits, past which the relay ends the answer, so nobody pays more than the hold they saw. Nothing is
+// charged for an answer without a count, of which the device got nothing either, nor, unless ChargeBrokenOff says so,
+// for one the provider broke off: both holds go back at once. That isn't told as a refusal, since the call may have run,
+// so nothing repeats it by itself (owner decision 1246). An error leaves nothing to settle.
+func (self *computeTeeBroker) relayed(ctx context.Context, op computeTeeOperation, reply *ComputeInvokeStream, cut error, engine *ComputeEngine) error {
+	log := engine.log
+	authority, ok := self.authority.(computeTeeServedAuthority)
+	if !ok {
+		log.Warningf("[compute] nothing here settles a Chutes call by its answer: %s", op.opKey)
+		return errComputeTeePending
+	}
+	usage, counted := reply.meter.counted()
+	if cut != nil {
+		usage, counted = reply.meter.made()
+	}
+	brokenOff := errors.Is(cut, errComputeInferBrokenOff) && !self.settings.ChargeBrokenOff
+	if !counted || brokenOff {
+		switch {
+		case errors.Is(cut, errComputeInferUncounted):
+			// Chutes writes a count before every piece: its form changed, or an app asked for an answer that hides its count
+			engine.alarm("chutes_usage", "a Chutes answer came without a count, so none of it went on and it costs nothing: %s", op.opKey)
+		case counted:
+			log.Warningf("[compute] Chutes broke an answer off, so it costs nothing: %s: %v", op.opKey, cut)
+		default:
+			log.Warningf("[compute] nothing came of a Chutes answer, so it costs nothing: %s: %v", op.opKey, cut)
+		}
+		engine.teeUnpaid.note(op.grant.pick.terms.request.networkId, self.now(), self.settings.UnpaidCallWindow)
+		if self.release(ctx, op, true) != nil {
+			return errComputeTeePending
+		}
+		return errComputeTeeUnserved
+	}
+	if cut != nil {
+		log.Warningf("[compute] a Chutes answer was cut off, so it costs what was made of it: %s: %v", op.opKey, cut)
+	}
+	terms := op.grant.pick.terms
+	if uint64(terms.contextWindow) < usage.InputTokens || uint64(terms.maxOutput) < usage.OutputTokens {
+		log.Warningf("[compute] a Chutes call used more than its model's limits, so it is settled at them: %s", op.opKey)
+		usage.InputTokens, usage.OutputTokens = min(usage.InputTokens, uint64(terms.contextWindow)), min(usage.OutputTokens, uint64(terms.maxOutput))
+		usage.CachedInputTokens = min(usage.CachedInputTokens, usage.InputTokens)
+		usage.ReasoningTokens = min(usage.ReasoningTokens, usage.OutputTokens)
+	}
+	usage.RequestId, usage.ModelId = reply.RequestId, terms.route.modelId
+	if err := authority.served(ctx, op, usage); err != nil {
+		log.Warningf("[compute] a Chutes call stays open: %s: %v", op.opKey, err)
+		return errComputeTeePending
+	}
+	return nil
 }
 
 // Source the actual charge only from the authenticated lookup. The stream's request id is an

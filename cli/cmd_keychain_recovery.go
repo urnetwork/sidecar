@@ -13,7 +13,7 @@
 // rebind's signer, last (g0-recheck-2-compromise-rebind-backups #1): each is revoked with ur devices revoke
 // --compromise, which is CORE-M3-04's.
 
-package main
+package cli
 
 import (
 	"context"
@@ -65,8 +65,12 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	fmt.Fprintf(tty, "This replaces your recovery code for this network. The old code will admit no new device and open nothing new.\n"+
-		"Where a compromise revocation voided your code, you have none in effect until this one lands.\n%s\n", sidecar.RecoveryBackupRule)
+	if urHasNoRecoveryCode(ctx, cli) {
+		fmt.Fprintf(tty, "This makes your recovery code for this network: 12 words that let you back in when you have no device left.\n%s\n", sidecar.RecoveryBackupRule)
+	} else {
+		fmt.Fprintf(tty, "This replaces your recovery code for this network. The old code will admit no new device and open nothing new.\n"+
+			"Where a compromise revocation voided your code, you have none in effect until this one lands.\n%s\n", sidecar.RecoveryBackupRule)
+	}
 	if compromise {
 		fmt.Fprintf(tty, "As a compromise rotation, every repo you read re-keys at its next rotation, and you should then revoke each device the old code's holder may have reached.\n")
 	}
@@ -79,7 +83,21 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 		cli.printf("nothing changed\n")
 		return nil
 	}
+	return drawUrRecoveryCode(ctx, cli, anchor, compromise)
+}
 
+// Whether the daemon's only network says that its person has no recovery code. False where it doesn't say.
+func urHasNoRecoveryCode(ctx context.Context, cli *urCli) bool {
+	status := &urStatusReply{}
+	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil || len(status.Networks) != 1 {
+		return false
+	}
+	standing := status.Networks[0].Standing
+	return standing != nil && standing.NoCode
+}
+
+// Draws a code after its person's yes, has the daemon bind it, and shows its words once, on the terminal.
+func drawUrRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonRecoveryAnchorReply, compromise bool) error {
 	code, err := sidecar.NewRecoveryCode(rand.Reader)
 	if err != nil {
 		return err
@@ -110,7 +128,7 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 		return err
 	}
 
-	tty, err = cli.openTty()
+	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
@@ -206,33 +224,55 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.D
 	return nil
 }
 
-// D-CORE-25's offer at ur login, before any new code: where the daemon says this device is an island's first and its
-// member has no binding there, asks on /dev/tty whether to bind the member's existing code. A daemon that does not
-// answer the anchor yet (no Genesis anchored) offers nothing; ur keychain recovery-bind runs it later.
-func offerIslandRecoveryBind(ctx context.Context, cli *urCli) error {
+// ur login's offer of a recovery code to a person who has none here, on /dev/tty: first to bind the one they have
+// (D-CORE-25), then to draw a new one, as the apps' first page does. standing is showUrLoginStanding's. A daemon that does
+// not answer the anchor yet (no Genesis anchored) offers nothing, and ur status names the command. The login stands
+// whatever comes of it.
+func offerUrRecoveryCode(ctx context.Context, cli *urCli, standing *urNetworkStanding) error {
 	anchor := &sidecar.DaemonRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil || !anchor.OfferIslandBind {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil {
+		return nil
+	}
+	none := standing != nil && standing.NoCode
+	if !none && !anchor.OfferIslandBind {
 		return nil
 	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return nil
 	}
-	fmt.Fprintf(tty, "This device keeps its own store for this network, whose log holds no recovery code of yours.\n"+
-		"If you already have this network's 12-word recovery code, bind it here so one code serves every device.\n")
-	tty.Close()
-	confirmed, err := confirmOnTty(cli, "bind your existing recovery code?")
-	if err != nil || !confirmed {
-		cli.printf("no recovery code bound here: ur keychain recovery-bind binds an existing one, ur keychain recovery-rotate makes a new one\n")
-		return nil
+	defer tty.Close()
+	if anchor.OfferIslandBind {
+		fmt.Fprintf(tty, "This device keeps its own store for this network, whose log holds no recovery code of yours.\n"+
+			"If you already have this network's 12-word recovery code, bind it here so one code serves every device.\n")
+		confirmed, err := confirmOnTty(cli, "bind your existing recovery code?")
+		if err == nil && confirmed {
+			err = bindExistingRecoveryCode(ctx, cli, anchor)
+			if refused := (*urRecoveryUnlockError)(nil); errors.As(err, &refused) {
+				// the login stands without a code
+				cli.printf("%s\n", refused)
+				return nil
+			}
+			return err
+		}
+		if err != nil || !none {
+			cli.printf("no recovery code bound here: ur keychain recovery-bind binds an existing one, ur keychain recovery-rotate makes a new one\n")
+			return nil
+		}
 	}
-	err = bindExistingRecoveryCode(ctx, cli, anchor)
-	if refused := (*urRecoveryUnlockError)(nil); errors.As(err, &refused) {
-		// the login stands without a code
-		cli.printf("%s\n", refused)
-		return nil
+	fmt.Fprintf(tty, "%s.\n", strings.ToUpper(urNoRecoveryCodeWords[:1])+urNoRecoveryCodeWords[1:])
+	if standing.OwnStore {
+		fmt.Fprintf(tty, "%s\n", urOwnStoreCodeWords)
 	}
-	return err
+	confirmed, err := confirmOnTty(cli, "get your 12 words now?")
+	if err == nil && confirmed {
+		if err = drawUrRecoveryCode(ctx, cli, anchor, false); err == nil {
+			return nil
+		}
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(err.Error()))
+	}
+	cli.printf("you have no 12 words yet: ur keychain recovery-rotate makes them\n")
+	return ctx.Err()
 }
 
 // A binding that nobody unlocked this computer for: nothing was signed, and no code counts that did not before.

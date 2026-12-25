@@ -12,7 +12,7 @@
 // person and the live management target independently. Local runs keep the same rule as other program acts. The program's own words
 // (its prompts, its agents' names) print sanitized, and --json prints terminal-safe JSON.
 
-package main
+package cli
 
 import (
 	"context"

@@ -173,6 +173,9 @@ type ComputeEngine struct {
 	endCtx    context.Context
 	endCancel context.CancelFunc
 
+	// the networks whose calls on a TEE provider cost nothing lately
+	teeUnpaid computeTeeUnpaid
+
 	host            *sidecar.ServiceHost
 	settings        *ComputeEngineSettings
 	deps            *ComputeEngineDeps

@@ -2,13 +2,14 @@
 // device's sender does not run where it does not, a test binary's refusal of the public resolvers included, and that it
 // sends where it runs; a reply from a daemon that says nothing of a sender prints no sender line.
 
-package main
+package cli
 
 import (
 	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -55,6 +56,22 @@ func TestUrMailStatusPrintsTheSender(t *testing.T) {
 	}
 }
 
+// Where ur has no prover, ur mail status says in plain words that this version sends nothing outside the network, before
+// the day from which the network may, and so does ur mail's help; once a release pins the key set, neither does.
+func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
+	status := &sidecar.MailClientStatus{Enabled: true, Sender: sidecar.MailClientSenderStatus{Problem: "synthetic reason of a developer", NoProver: true},
+		Standing: &sidecar.AbuseStatus{Standing: sidecar.AbuseStandingProbation, Verified: true}}
+	lines := formatUrMailStatus(urMailStatusReplyOf(status), "")
+	sender := slices.Index(lines, "sender:     not sending: "+urMailNoProver)
+	internet := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "internet: ") })
+	if sender < 0 || internet < sender || strings.Contains(strings.Join(lines, "\n"), "synthetic reason") {
+		t.Errorf("the lines %q", lines)
+	}
+	if !strings.Contains(urMailExamplesText(false), urMailNoProver) || strings.Contains(urMailExamplesText(true), urMailNoProver) {
+		t.Error("the help doesn't follow the prover")
+	}
+}
+
 // The daemon's reply carries the sender's part as Status gave it, and a reply with none, a daemon's from before the
 // part, prints no sender line rather than a sender that does not run.
 func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
@@ -69,5 +86,38 @@ func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
 		if strings.HasPrefix(line, "sender:") {
 			t.Errorf("a reply with no sender part printed %q", line)
 		}
+	}
+}
+
+// Where the trash is not emptied, ur mail status says since when, why and what to do, and how many messages could not be
+// erased whole; a trash that is emptied has no line.
+func TestUrMailStatusTellsATrashThatIsNotEmptied(t *testing.T) {
+	since := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	lines := func(trash *sidecar.MailTrashStatus) []string {
+		return slices.DeleteFunc(formatUrMailStatus(urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Trash: trash}), ""), func(line string) bool {
+			return !strings.HasPrefix(line, "trash:")
+		})
+	}
+	if told := lines(nil); len(told) != 0 {
+		t.Errorf("a trash that is emptied: %q", told)
+	}
+	start := "trash:      not emptied since " + urMailTime(uint64(since.UnixMilli())) + ": "
+	seen := map[string]bool{}
+	for _, left := range []string{
+		sidecar.MailTrashLeftClock, sidecar.MailTrashLeftOffline, sidecar.MailTrashLeftBusy, sidecar.MailTrashLeftQueued,
+		sidecar.MailTrashLeftUnreadable, sidecar.MailTrashLeftFailed,
+	} {
+		told := lines(&sidecar.MailTrashStatus{Left: left, SinceTime: since})
+		if len(told) != 1 || !strings.HasPrefix(told[0], start) || seen[told[0]] {
+			t.Errorf("%s: %q", left, told)
+			continue
+		}
+		seen[told[0]] = true
+	}
+	if told := lines(&sidecar.MailTrashStatus{UnerasedCount: 1}); !slices.Equal(told, []string{"trash:      1 deleted message couldn't be erased completely. It is tried again every day"}) {
+		t.Errorf("one message left: %q", told)
+	}
+	if told := lines(&sidecar.MailTrashStatus{Left: sidecar.MailTrashLeftClock, SinceTime: since, UnerasedCount: 3}); len(told) != 2 || !strings.Contains(told[1], "3 deleted messages") {
+		t.Errorf("a clock ahead and three messages left: %q", told)
 	}
 }

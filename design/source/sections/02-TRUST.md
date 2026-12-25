@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v97; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v99; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -635,6 +635,12 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v97, updated 2026-12-24 for a Team's invites. api-3 names who made an invitation and, once it is accepted, the person,
 # the membership and the number of keys it gave, so the same person can ask again after a lost answer. In the server, not
 # joined yet.
+# v98, updated 2026-12-24 for the files of the models that run on a device (owner decision 1278). compute-12: they stand
+# in config as a dated version, and the api serves them from there. The object family in the blob store and the taskworker's
+# job go. The code still has both.
+# v99, updated 2026-12-25 for what a preservation hold keeps of a repo whose copy on our servers is removed (owner decision
+# 1284). evs-19 gains held/, where such objects stand until no hold covers the repo, and evs-1 how far the removal has
+# come. Moving a network's storage home isn't switched on, so held/ is empty.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -854,7 +860,7 @@ sock-5:
 evs-1:
   service: evs; gkm reads it
   store: repo/<repo> (metadata cluster)
-  sees: repo_id; kind (general, record, config, team_record, mailcfg, vault, mailbox, secret; directory, one per team network; agents, one a member, and agent, one an agent, DESIGN-COMPUTE §20.4; listeners, one a network, §26.6); owner member of an owner-bound kind; state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id; arriving, moving and moved, a migration's, each with the migration's id, and moved with its destination's mode, hosted, network or island, which every route's 409 MOVED names; owner decision 816); object format (1, or 2 from a repo's first push carrying a format-2 value, such as a versionless file or a DROP; §11.6); sealed display name; its network, from the projection, stored at creation and never changed, kept in the shredded tombstone (§11.12); a hidden cross-log arrival's source Genesis hash and pending witness replacement; a merged repo's carried generation floor (§10.5); the whole arrival witness registration revision and the frozen source's ordered GroupForm inventory; the activation identity, source Genesis, signed GroupForm and ref proof digests of an active cross-log arrival; the random identity of the protected source cut during moving and in its moved tombstone (§11.13.1)
+  sees: repo_id; kind (general, record, config, team_record, mailcfg, vault, mailbox, secret; directory, one per team network; agents, one a member, and agent, one an agent, DESIGN-COMPUTE §20.4; listeners, one a network, §26.6); owner member of an owner-bound kind; state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id; arriving, moving and moved, a migration's, each with the migration's id, and moved with its destination's mode, hosted, network or island, which every route's 409 MOVED names; owner decision 816); whether the removal of a moved repo's history has begun and ended (§11.12); object format (1, or 2 from a repo's first push carrying a format-2 value, such as a versionless file or a DROP; §11.6); sealed display name; its network, from the projection, stored at creation and never changed, kept in the shredded tombstone (§11.12); a hidden cross-log arrival's source Genesis hash and pending witness replacement; a merged repo's carried generation floor (§10.5); the whole arrival witness registration revision and the frozen source's ordered GroupForm inventory; the activation identity, source Genesis, signed GroupForm and ref proof digests of an active cross-log arrival; the random identity of the protected source cut during moving and in its moved tombstone (§11.13.1)
   why: lifecycle, kind rules, the lifecycle check every push reads, deletion and restore (owner decision 82)
   ttl: "the repo's life; a deleted repo, a repo of a network newer than both dumps at a Postgres restore included (§19.10), is shredded after 7 d, or at once with now, under a preservation hold too: slot/, then its gkm objects, {gka_} acks and recovery wraps, then every other object (a hold defers only this step, over unreadable ciphertext that evacuation still moves from shared batches into packs and parcels), none of which a fold, evacuation or gkm write that began earlier re-creates; then repo/<repo> becomes a shredded tombstone for the network's life (owner decision 133; §11.12); a repo a migration moves out is freed by the same phases once its destination verifies it, its repo/<repo> kept as a moved tombstone for the store's life (owner decision 816)"
   owner: §11.8
@@ -978,11 +984,11 @@ evs-18:
   ttl: 20 min after its last write; after a site loss api re-creates live ones from its tombstones (§19.10)
   owner: §7.8
 evs-19:
-  service: api writes; evs, gkm and taskworker read
-  store: hold/<network_id>/<case_id>/_ (the first metadata cluster)
-  sees: preservation holds mirrored from abuse_legal_hold (network, kind, scope, case id, place_time and expiry), as unsigned UTF-8 JSON (§21.9), a scope being the network or 1 to 16 repo ids, each covering that repo's objects on every cluster and its gkm group (owner decision 527)
-  why: the server's TTL sweeps, retention, GC and gkm's reconciler skip held networks' in-scope objects, and evacuation moves their batch records, a shredding repo's included, into packs and parcels that nothing deletes while the hold stands; user-initiated shredding (--now, the 7-day timer, slot erasure) always proceeds, and the versionless purge keeps in-scope content that existed at placement while purging content created since (owner decision 133); a drop is no user-initiated shredding, and holds keep its deletions waiting, silently (owner decision 184; §21.9)
-  ttl: "its kind's deadline: 90 d, renewable once, or 1 year for a §2258A report (api-14)"
+  service: api writes hold/; evs, gkm and taskworker read it; taskworker writes held/
+  store: hold/<network_id>/<case_id>/_ (the first metadata cluster); held/<repo>/<removal>/<name> (segment cluster)
+  sees: preservation holds mirrored from abuse_legal_hold (network, kind, scope, case id, place_time and expiry), as unsigned UTF-8 JSON (§21.9), a scope being the network or 1 to 16 repo ids, each covering that repo's objects on every cluster and its gkm group (owner decision 527); and in held/, byte for byte and under the same names, the ciphertext a hold covers of a repo whose copy here is removed, with the repo's id and the migration's or deletion's, never a key
+  why: the server's TTL sweeps, retention, GC and gkm's reconciler skip held networks' in-scope objects, and evacuation moves their batch records, a shredding repo's included, into packs and parcels that nothing deletes while the hold stands; user-initiated shredding (--now, the 7-day timer, slot erasure) always proceeds, and the versionless purge keeps in-scope content that existed at placement while purging content created since (owner decision 133); a drop is no user-initiated shredding, and holds keep its deletions waiting, silently (owner decision 184; §21.9); a moved repo's removal waits for no hold, so that the repo can come back, and copies what one covers into held/ (§11.12)
+  ttl: "its kind's deadline: 90 d, renewable once, or 1 year for a §2258A report (api-14); held/ until no hold covers the repo"
   owner: §21.9
 evs-20:
   withdrawn: no upload markers; evs MACs a receipt the client returns with its push (evs-4; §11.13)
@@ -1483,12 +1489,12 @@ compute-11:
   ttl: the hourly counts 400 days; no report kept
   owner: DESIGN-COMPUTE §14.6 (§21.8)
 compute-12:
-  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n}) and taskworker (compute_model_mirror)
-  store: server's blob store, the object family compute-models/<sha256>/, its index at index, each chunk at chunks/<n> and the file's state (copied, indexed, served) at state, written last; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix
+  service: api (the model routes, GET api/compute/models/{sha256}/index and GET api/compute/models/{sha256}/chunks/{n})
+  store: config, which every api host carries, as a dated version all/models/<version>/, each file whole, with manifest.json, which gives each file's size, its SHA-256 and its index's SHA-256, and LICENSE; the routes' per-address limit on api-3's {address_<hash>} histories, under the routes' own key prefix
   sees: "public model files and their chunk indexes, by SHA-256: no member, network, token or download history"
-  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3, §14.5; owner decision 795)
+  why: CO-49's downloads, each local model file from the api in chunks a device checks one by one against the index the signed manifest pins (DESIGN-COMPUTE §6.5, §14.3; owner decisions 795 and 1278)
   ttl: while a supported release's manifest names the file
-  owner: DESIGN-COMPUTE §14.6 (§6.5, §14.5)
+  owner: DESIGN-COMPUTE §14.6 (§6.5)
 support-1:
   service: the feedback service, its own process in the server repo deployed by warp (QD-1690), its triage routes and sidecarctl support over them (QD-1691), FB's (sidecar/FEEDBACK-SYSTEM.md, FB's G1), under FB's G4, which may narrow this row
   store: FB's entries, their events and attachments (FB section 10.4) in server's Postgres under a migration group of its own, MG-F1, as feedback_entry, feedback_event, feedback_thread, feedback_attachment, feedback_coalesced_ref, feedback_blob_cleanup and feedback_pause, the attachments' bytes in the minio bucket ops names; Redis {fbread_<client_id>}, a token's reads in a minute, and {fbstream_<sidecar_id>}, the one event stream a sidecar holds

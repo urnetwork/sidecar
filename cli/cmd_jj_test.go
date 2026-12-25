@@ -1,6 +1,6 @@
 //go:build !windows
 
-package main
+package cli
 
 // ur jj setup and ur mount add --jj (DESIGN-THIRD-PASS.md 52.3): the network a repo's ur:// remote names and the label
 // asked for reach evs.jj.identity, jj's own repo config takes the answer, --json prints it whole, and automatic

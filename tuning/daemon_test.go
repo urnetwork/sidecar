@@ -184,7 +184,7 @@ func TestServiceTakesOnlyAPersonsActs(t *testing.T) {
 // file, and not by asking for the file with the name.
 func TestServiceKeepsTheOwnNameFromAnAgent(t *testing.T) {
 	world := newTestWorld(t, testMediumIsBetter)
-	world.models.entry.Kind, world.models.entry.Provider, world.models.entry.Model = "key", "workkey", "acme-llama"
+	world.models.entry = testKeyEntry("workkey", "acme-llama", testPrice(1, .1, 1.25, 5))
 	service := &testService{t: t, target: &sidecar.Sidecar{}, service: NewService(&ServiceArgs{})}
 	service.service.tuners[service.target] = world.tuner
 	started, err := world.tuner.Start(t.Context(), "workkey-acme-llama", Limit{NanoUsd: 100_000_000_000})

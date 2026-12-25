@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T) {
@@ -298,10 +299,24 @@ func bindGkmMovedRecoveryMember(t *testing.T, world *gkmFlowWorld, device *gkmFl
 // Installs a cross-log carry from a signer and auth pin unknown to the destination.
 func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sidecar.GkmAuthView, driver *gkmFlowDevice, destinationNamed bool, recipients ...*gkmFlowDevice) (*gkmWorldGeneration, sidecar.Id) {
 	t.Helper()
-	repoId, groupId := destination.repoId, destination.groupId
+	return stageMovedGkmGroupFrom(t, newGkmMovedSource(t, destination), destination, destView, driver, destinationNamed, recipients...)
+}
 
+// A world of another log that holds destination's repo, at no state yet.
+func newGkmMovedSource(t *testing.T, destination *gkmFlowWorld) *gkmWorld {
+	t.Helper()
 	source := newGkmWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	source.repoId, source.repo.RepoId = repoId, repoId.Bytes()
+	source.log = sidecartest.NewFakeGkmAuthLogOf(gkmMovedSourceGenesis)
+	source.repoId, source.repo.RepoId = destination.repoId, destination.repoId.Bytes()
+	return source
+}
+
+const gkmMovedSourceGenesis = "first writer's source Genesis"
+
+// stageMovedGkmGroup from a source the test made.
+func stageMovedGkmGroupFrom(t *testing.T, source *gkmWorld, destination *gkmFlowWorld, destView sidecar.GkmAuthView, driver *gkmFlowDevice, destinationNamed bool, recipients ...*gkmFlowDevice) (*gkmWorldGeneration, sidecar.Id) {
+	t.Helper()
+	repoId, groupId := destination.repoId, destination.groupId
 	previousGroupId := source.groupId
 	if destinationNamed {
 		// The source can itself have carried earlier groups. Give one earlier source generation the destination id.
@@ -326,7 +341,7 @@ func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sideca
 		t.Fatal(err)
 	}
 	move := &sidecar.GkmMovedLadder{
-		MigrationId: sidecar.NewId(), SourceGenesis: sha256.Sum256([]byte("first writer's source Genesis")),
+		MigrationId: sidecar.NewId(), SourceGenesis: sha256.Sum256([]byte(gkmMovedSourceGenesis)),
 		Digest: fold.Digest(), Cause: sidecar.GkmCauseRemove,
 	}
 	body, err := proto.Marshal(&protocol.GroupForm{

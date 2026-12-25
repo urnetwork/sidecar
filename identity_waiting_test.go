@@ -17,9 +17,11 @@ func TestADeviceWaitsOnlyWhereTheWholeLogDoesNotNameIt(t *testing.T) {
 	api.SetByJwt(testMemberClientJwt(net.networkId, net.ownerMemberId, nil))
 	client := &ConfigClient{}
 	device := &Sidecar{
-		identity:   &SidecarIdentity{SidecarId: added.sidecarId, NetworkId: net.networkId},
-		lifecycle:  sidecarLifecycle{state: SidecarStateOnline, generation: 1},
-		sidecarApi: api,
+		identity:       &SidecarIdentity{SidecarId: added.sidecarId, NetworkId: net.networkId},
+		lifecycle:      sidecarLifecycle{state: SidecarStateOnline, generation: 1},
+		sidecarApi:     api,
+		log:            NewNoopLogger(),
+		eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
 	}
 	device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
 	told := 0
@@ -74,7 +76,7 @@ func TestOnlyADeviceThatIsInSaysWhichDevicesAreNamed(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	joining, client := &Sidecar{}, &ConfigClient{}
 	client.unconfirmedTip.Store(net.log.State())
-	joining.configFollower.Store(&SidecarConfigFollower{client: client})
+	joining.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
 	if named, known := joining.NamesDevice(net.owner.sidecarId); named || known {
 		t.Fatalf("a joining device names the owner's: %t %t", named, known)
 	}
@@ -120,7 +122,7 @@ func TestAWaitingDeviceSaysWhoEndsTheWindow(t *testing.T) {
 	world := newRecoverTestWorld(t, true)
 	filed := world.mustRecover(SidecarRecoveryPending)
 	client := &ConfigClient{}
-	world.sidecar.configFollower.Store(&SidecarConfigFollower{client: client})
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})
 	client.unconfirmedTip.Store(world.net.log.State())
 	for _, test := range []struct {
 		limits    *QuotaLimits

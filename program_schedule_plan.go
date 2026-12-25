@@ -44,6 +44,9 @@ func checkScheduledPlanCopy(ctx context.Context, model ProgramScheduledModel, pr
 		if scheduledPlanError(model.Model, err) == ErrScheduledPlanLimit {
 			return ErrScheduledPlanLimit
 		}
+		if programScheduleModelAway(err) {
+			return ErrScheduledModelAway
+		}
 		return ErrScheduledPlanEnded
 	}
 	opened, err := store.Open(ctx, provider)
@@ -86,6 +89,9 @@ func checkScheduledKeyCopy(ctx context.Context, model ProgramScheduledModel, che
 		return ErrScheduledKeyUnbounded
 	}
 	if err := check(ctx, &InferRequest{Model: model.Model}); err != nil {
+		if programScheduleModelAway(err) {
+			return ErrScheduledModelAway
+		}
 		if stop := scheduledKeyError(err); stop != nil {
 			return stop
 		}

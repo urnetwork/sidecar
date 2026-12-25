@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -259,6 +259,53 @@ func TestUrProgramSaysWhyItIsOff(t *testing.T) {
 		if !strings.Contains(text, c.want) || strings.Contains(text, "next ") != c.next {
 			t.Errorf("a row of state %q with a schedule of state %q: %q", c.row.State, c.row.Schedule.State, text)
 		}
+	}
+}
+
+// A schedule that waits for the person says why, in words, with the whole command that goes on, and one that goes on says
+// what became of its last run. No text of a record acts on the terminal or leaves its quotes.
+func TestUrProgramSaysWhatAScheduleWaitsFor(t *testing.T) {
+	id, runner := sidecar.NewId(), sidecar.NewId()
+	last := time.Date(2026, 12, 20, 7, 0, 0, 0, time.UTC)
+	note := func(schedule sidecar.ProgramListSchedule) string {
+		schedule.Trigger, schedule.Zone, schedule.Runner, schedule.LastTime = "daily 07:00", "America/Chicago", runner.String(), last
+		row := &sidecar.ProgramListRow{Id: id, Name: "Digest", Trusted: true, Schedule: &schedule}
+		if text := urProgramRowText(row); schedule.Paused && !strings.Contains(text, "  paused") || schedule.WaitsOn != "" && strings.Contains(text, schedule.WaitsOn) {
+			t.Errorf("the row of %+v: %q", schedule, text)
+		}
+		return urProgramScheduleNote(row)
+	}
+	again := "ur program schedule " + id.String() + " 'daily 07:00' --zone='America/Chicago' --runner='" + runner.String() + "'"
+	seen := map[string]bool{}
+	for reason, want := range map[string]string{
+		sidecar.ProgramScheduleReasonApproval: "your approval no longer covers", sidecar.ProgramScheduleReasonModel: "AI model can't be used",
+		sidecar.ProgramScheduleReasonBudget: "--month-nano-usd", sidecar.ProgramScheduleReasonBalance: "ur compute buy",
+		sidecar.ProgramScheduleReasonProgram: "can't start as it is", "a reason of a later version": "Paused. ", "": "Paused. ",
+	} {
+		text := note(sidecar.ProgramListSchedule{State: sidecar.ProgramStatePaused, Paused: true, WaitsOn: reason})
+		if !strings.HasPrefix(text, "Paused") || !strings.Contains(text, want) || !strings.HasSuffix(text, ": "+again) || want != "Paused. " && seen[text] {
+			t.Errorf("waiting on %q: %q", reason, text)
+		}
+		seen[text] = true
+	}
+	for _, c := range []struct {
+		schedule sidecar.ProgramListSchedule
+		want     string
+	}{
+		{schedule: sidecar.ProgramListSchedule{LastReason: sidecar.ProgramScheduleReasonProvider}, want: "The run due 2026-12-20 07:00Z failed: the AI model couldn't be reached."},
+		{schedule: sidecar.ProgramListSchedule{LastReason: sidecar.ProgramScheduleReasonUnanswered}, want: "The run due 2026-12-20 07:00Z was stopped"},
+		{schedule: sidecar.ProgramListSchedule{LastReason: "a reason of a later version"}, want: "The run due 2026-12-20 07:00Z ended before it was done."},
+		{schedule: sidecar.ProgramListSchedule{LastOutcome: sidecar.ProgramScheduleSkippedBusy}, want: "The run due 2026-12-20 07:00Z was skipped"},
+		{schedule: sidecar.ProgramListSchedule{LastOutcome: sidecar.ProgramScheduleCompleted}},
+		{schedule: sidecar.ProgramListSchedule{State: sidecar.ProgramStateOff, Paused: true}},
+	} {
+		if text := note(c.schedule); !strings.HasPrefix(text, c.want) || (c.want == "") != (text == "") {
+			t.Errorf("%+v: %q", c.schedule, text)
+		}
+	}
+	hostile := urProgramScheduleAgain(id, &sidecar.ProgramListSchedule{Trigger: "daily 07:00'; rm -r ~ \x1b[2J"})
+	if strings.ContainsRune(hostile, '\x1b') || !strings.Contains(hostile, `'daily 07:00'\''; rm -r ~`) {
+		t.Errorf("a hostile trigger: %q", hostile)
 	}
 }
 

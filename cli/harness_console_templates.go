@@ -1,6 +1,6 @@
 // An attended template browser for the controlling terminal. Its repository,
 // template choice and confirmation are isolated from the model and history.
-package main
+package cli
 
 import (
 	"context"

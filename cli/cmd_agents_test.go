@@ -4,7 +4,7 @@
 // confirmed on a yes, nothing on a no, and unconfirmed where no terminal answers, for the daemon to decide; inbox and ls
 // withhold untrusted text off a terminal and ask for it on one; the text printed is safe.
 
-package main
+package cli
 
 import (
 	"context"

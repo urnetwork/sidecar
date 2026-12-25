@@ -65,7 +65,9 @@ type ConfigLogSettings struct {
 	// runs, a push's or a delivery's. 8. Non-positive keeps none.
 	StateAtCacheCount int
 	// §16.6's spend check, which each decision a GrantActivate carries must pass at every reader and at api (ACL-M2-07).
-	// Nil refuses every decision, so no GrantActivate takes effect until MCP-M3-03's check is installed here.
+	// The default is NewSpendCheck's on every leg that builds it, so no verifier of ours has to remember it. Nil, as on
+	// the ios_extension leg, refuses every decision and holds no verdict on it: the grant waits for the next base, whose
+	// tail_verdicts say what it came to, as a new device takes them (applyEntry).
 	AclSpendCheck AclSpendCheck
 	// What judges a bridge route's or map's sealed body where its entry lands, and checks a base's bridge ledger
 	// (bridge_ledger.go, DESIGN-DETAILS 12.2.3). Nil at every keyless verifier, which judges no body and checks no
@@ -99,6 +101,7 @@ func DefaultConfigLogSettings() *ConfigLogSettings {
 		Recovery:                  DefaultConfigRecoverySettings(),
 		DelegationMaxLifetime:     90 * 24 * time.Hour,
 		AclPrefix:                 DefaultAclPrefixSettings(),
+		AclSpendCheck:             defaultAclSpendCheck(),
 	}
 }
 
@@ -282,6 +285,11 @@ func (self *ConfigState) NetworkId() Id {
 // The network's Genesis, whose owner_sidecar_id signed it (§8.5's genesis clause). The caller must not change it.
 func (self *ConfigState) Genesis() *bridge.Genesis {
 	return self.genesis
+}
+
+// A_0, the SHA-256 of the network's Signed Genesis: which log this is a state of.
+func (self *ConfigState) GenesisSha256() []byte {
+	return bytes.Clone(self.genesisChain[:])
 }
 
 // (n, A_n).

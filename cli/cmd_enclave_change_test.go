@@ -1,6 +1,6 @@
 // The local daemon's stop and remove controls over synthetic cards.
 
-package main
+package cli
 
 import (
 	"context"

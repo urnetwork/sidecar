@@ -93,7 +93,11 @@ func (self *providerKeyPath) Infer(ctx context.Context, call *InferCall, emit In
 		return nil
 	}
 	failed := providerKeyInferError(err, checked.Name, checked.Entry.Key.Name, self.clock.Now())
-	failed.unspent = unspent
+	failed.unspent, failed.taken = unspent, !unspent
+	if answered := (*ProviderKeyError)(nil); errors.As(err, &answered) && inferStatusFailedInside(answered.Status) {
+		// the key's month counts nothing for it, but no provider's answer of this kind says that it wasn't charged
+		failed.taken = true
+	}
 	return failed
 }
 
@@ -218,7 +222,7 @@ func (self *providerKeyPathRequest) send(ctx context.Context) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return watch.judged(ctx, readProviderKeyRefusal(watch.ctx, response, made.definition.Id, opened.Key(), settings))
+		return readProviderKeyRefusal(ctx, watch, response, made.definition.Id, opened.Key(), settings)
 	}
 	self.streamed, self.spent = true, true
 	var usage *InferUsage
@@ -251,10 +255,10 @@ func (self *providerKeyPathRequest) count(usage *InferUsage, costNanoUsd int64) 
 	self.emit(&InferEvent{Kind: InferEventUsage, Usage: &counted})
 }
 
-// What an answer that is no stream says, its words cleaned of key, or why it couldn't be read whole.
-func readProviderKeyRefusal(ctx context.Context, response *http.Response, provider string, key []byte, settings *ProviderKeySettings) error {
-	// an error's body past the bound is an error without words
-	content, err := readProviderKeyBody(ctx, response, settings.CheckErrorMaxByteCount)
+// What an answer that is no stream says, its words cleaned of key. Its status alone says it where the words are too long,
+// are cut off or take too long, since that status decides whether the call may have been charged.
+func readProviderKeyRefusal(ctx context.Context, watch *providerKeyWatch, response *http.Response, provider string, key []byte, settings *ProviderKeySettings) error {
+	content, err := readProviderKeyBody(watch.ctx, response, settings.CheckErrorMaxByteCount)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -321,12 +325,17 @@ func (self *providerKeyWatch) stop() {
 // err as the caller hears it: a wait that took too long is the provider's failure, not the caller's end. ctx is the
 // caller's.
 func (self *providerKeyWatch) judged(ctx context.Context, err error) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.late && ctx.Err() == nil && self.ctx.Err() != nil {
+	if self.tookTooLong(ctx) {
 		return fmt.Errorf("%w: it took too long", ErrProviderKeyUnreachable)
 	}
 	return err
+}
+
+// Whether a wait that took too long ended the request, and not its caller, whose context ctx is.
+func (self *providerKeyWatch) tookTooLong(ctx context.Context) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.late && ctx.Err() == nil && self.ctx.Err() != nil
 }
 
 // An answer whose every piece gives the next one timeout again. Not safe for concurrent use.

@@ -66,6 +66,7 @@ func TestAnAskingDeviceAnchorsToItsLink(t *testing.T) {
 		t.Fatalf("anchored before it asked: %v", err)
 	}
 	link := world.invite(bridge.MemberRole_MEMBER_ROLE_MEMBER, 24*time.Hour)
+	pin := testParseInvite(t, link).Fragment().EnrollAnchor()
 	if err := phone.AskToJoin(world.admission.Context(), testParseInvite(t, link), sidecar.NewId(), true); !errors.Is(err, sidecar.ErrMemberInviteJoinEphemeral) {
 		t.Errorf("an ephemeral device: %v", err)
 	}
@@ -74,8 +75,14 @@ func TestAnAskingDeviceAnchorsToItsLink(t *testing.T) {
 	}
 	world.ask(phone, link, sidecar.NewId())
 	genesisChain := world.admission.GenesisChain()
-	if anchor, err := phone.Anchor(); err != nil || !bytes.Equal(anchor.GenesisSha256, genesisChain[:]) {
-		t.Errorf("the anchor: %+v, %v", anchor, err)
+	anchor, err := phone.Anchor()
+	if err != nil || !bytes.Equal(anchor.GenesisSha256, genesisChain[:]) || anchor.Source != sidecar.SidecarAnchorInvite ||
+		pin.HeadVersion == 0 || anchor.Head.GetVersion() != pin.HeadVersion || !bytes.Equal(anchor.Head.GetChain(), pin.HeadChain) {
+		t.Fatalf("the anchor: %+v, %v", anchor, err)
+	}
+	// a log from before the link was made, as from before a removal
+	if err := anchor.Check(genesisChain[:], &bridge.AuthPin{Version: pin.HeadVersion - 1, Chain: pin.HeadChain}); !errors.Is(err, sidecar.ErrSidecarAnchorMismatch) {
+		t.Errorf("an older log: %v", err)
 	}
 	if err := phone.TrustFirstUse(bytes.Repeat([]byte{1}, len(genesisChain))); !errors.Is(err, sidecar.ErrSidecarAnchorMismatch) {
 		t.Errorf("another genesis afterwards: %v", err)

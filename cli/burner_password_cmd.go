@@ -8,7 +8,7 @@
 // <login> is a login's id, address, user name or title, and must name one login. The value goes to the terminal alone,
 // never to stdout, so no script or pipe takes it, and with no terminal nothing is asked.
 
-package main
+package cli
 
 import (
 	"context"
@@ -42,6 +42,8 @@ var urUnlockReasonWords = map[sidecar.PersonUnlockReason]string{
 	sidecar.PersonUnlockOtherAsked:   "another program asked for a login at the same moment, so ur showed nothing to either",
 	sidecar.PersonUnlockStillOpen:    "an earlier prompt is still on the screen: close it, then try again",
 	sidecar.PersonUnlockTooMany:      "too many prompts in a short time: wait a few minutes",
+	sidecar.PersonUnlockNoKey:        "your key didn't answer: plug it in, then try again",
+	sidecar.PersonUnlockKeyLocked:    "your key takes no more tries: unlock it, or approve this on another device",
 	sidecar.PersonUnlockEnded:        "ur was locked or signed out meanwhile",
 	sidecar.PersonUnlockChanged:      "the login changed while you were asked: try again",
 	sidecar.PersonUnlockNoDisplay:    "ur daemon has no screen to ask on: sign in at the computer itself",

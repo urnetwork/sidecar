@@ -44,6 +44,9 @@ type InAppDaemonArgs struct {
 	// The ur that is installed on this computer, "" for none. Git's hooks and the harnesses' settings name it, since
 	// this process's own program is the app and must never be started as ur.
 	UrPath func() string
+	// The folder of what the app ships for the daemon: ur-engine, which runs local models, and go-apps, which builds Go
+	// apps. "" for the running program's own.
+	HelperDirectory string
 	// The window that the system's own password prompt belongs to, 0 for none: Windows' HWND.
 	PromptWindow func() uint64
 }
@@ -52,6 +55,9 @@ type InAppDaemonArgs struct {
 type InAppDaemon interface {
 	// Whether it has work that ending it would cut: an agent's turn, a model's download, a storage move or export.
 	Busy() bool
+	// Whether ending it now loses an enclave that is being made in the person's own cloud (Daemon.EndingLosesEnclave):
+	// the one thing an app asks about before it quits (owner decision 1260).
+	LosesEnclave() bool
 	// Takes on no new work from now on and brings what runs to a point it can go on from, within the bound that ctx
 	// has. Close is still to come.
 	Drain(ctx context.Context)

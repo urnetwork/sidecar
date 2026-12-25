@@ -16,7 +16,7 @@
 // A list signed for another product of ours cannot stand in for one of ur's: only ur's lists its archives and its
 // ur-release.json, whose exact bytes the check holds to it.
 
-package main
+package cli
 
 import (
 	"context"

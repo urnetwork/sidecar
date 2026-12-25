@@ -26,7 +26,7 @@
 // generation's gkm hints to the intake and ends them with the Sidecar.
 //
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur models (cmd_models.go; INFER-M11-08): the list with its labels, efforts, file states and disclosure lines, its
 // filters reaching the daemon, an unsigned name between the markers; a pull followed by chunks done, resumed where a cut
@@ -564,5 +564,21 @@ func TestUrGatewayOffersKeyModels(t *testing.T) {
 	}
 	if hint := urGatewayKeyHint("opencode", name); !strings.Contains(hint, "opencode can't use your own provider keys.") || urGatewayKeyHint("codex", "grok-plain-high") != "" {
 		t.Errorf("the hints: %q", hint)
+	}
+}
+
+// A person without a model reads why and the command for each way to one, and no error's words.
+func TestModelsListSaysTheWaysOutWithoutAModel(t *testing.T) {
+	lines := strings.Join(urModelsListingLines(&sidecar.InferModelsListing{RemoteUnavailable: "it is unavailable", NoModel: &sidecar.InferNoModel{Why: sidecar.InferNoModelNoneYet,
+		Ways: []*sidecar.InferNoModelWay{{Way: sidecar.InferNoModelWayDownload, Model: "local-small", ByteCount: 3_000_000_000},
+			{Way: sidecar.InferNoModelWayPlans}, {Way: sidecar.InferNoModelWayComputer}}}}), "\n")
+	for _, want := range []string{"URnetwork has no models of its own to offer yet.", "ur models pull local-small\n", "ur plan connect chatgpt",
+		"ur provider-key add <provider>", "ur harness ls"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("the list leaves out %q:\n%s", want, lines)
+		}
+	}
+	if strings.Contains(lines, "unavailable") || strings.Contains(lines, "no model is offered") {
+		t.Errorf("the list speaks of an error:\n%s", lines)
 	}
 }

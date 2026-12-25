@@ -38,6 +38,8 @@
 // answers the record or its refusal; storage.migrations names why the holder's are missing where it did not answer
 // (holder_error). A whole move's start is refused at once, here or on the holder (storage_migrate_whole.go).
 //
+// A person who has no other device left restores an export by daemon_storage_restore.go's methods.
+//
 // Incomplete: storage.import registers nothing as a migration source. The engine reads its sources as a store's evs
 // clients, which an export is not (storage_import.go's incomplete), so the call answers the check and then
 // STORAGE_REFUSED, and the bar does not rise for an import. A raised clash's retry or skip, a review's approval and a
@@ -266,7 +268,7 @@ type DaemonStorageImportReply struct {
 	Refusal *DaemonStorageRefusal     `json:"refusal,omitempty"`
 }
 
-// The storage jobs a daemon runs: each network's export, and each migration's act. Safe for concurrent use.
+// The storage jobs a daemon runs: each network's export and restore, and each migration's act. Safe for concurrent use.
 type daemonStorageJobs struct {
 	// The daemon's context: its end stops every job, as a kill would.
 	ctx context.Context
@@ -280,6 +282,8 @@ type daemonStorageJobs struct {
 	stateLock  sync.Mutex
 	exports    map[Id]*daemonStorageExportJob
 	migrations map[Id]*daemonStorageMigrationJob
+	// the checks and restores of an export under way (daemon_storage_restore.go)
+	restoreCount int
 	// the jobs' goroutines, which wait joins
 	group sync.WaitGroup
 }
@@ -349,6 +353,9 @@ func (self *Daemon) storageJobsActive() bool {
 func (self *daemonStorageJobs) active() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if 0 < self.restoreCount {
+		return true
+	}
 	for _, job := range self.exports {
 		if job.wire.State == DaemonStorageExportRunning {
 			return true

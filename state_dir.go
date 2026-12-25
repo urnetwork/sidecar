@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 )
 
 // The name of an instance when neither --instance nor UR_INSTANCE gives one (§5.9).
@@ -30,6 +32,23 @@ const (
 	keychainWrapName    = "keychain.wrap"
 	keychainRecordsName = "keychain.ur"
 )
+
+// A place under store/ for one store of networkId's own: <network_id> for the first, <network_id>-<sidecar_id> for one that
+// a later device started beside it (SidecarNetworkRecord.StorePlaceId). An erase of the network takes each by its prefix.
+func storePlaceName(networkId Id, placeId Id) string {
+	if placeId == (Id{}) {
+		return networkId.String()
+	}
+	return networkId.String() + "-" + placeId.String()
+}
+
+// Which of names, directories under store/, are networkId's and not at inUse's places.
+func networkStoreNamesOf(names []string, networkId Id, inUse []Id) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return name != networkId.String() && !strings.HasPrefix(name, networkId.String()+"-") ||
+			slices.ContainsFunc(inUse, func(placeId Id) bool { return name == storePlaceName(networkId, placeId) })
+	})
+}
 
 // Inside net/<network_id>: the scratch directory, files no restart reads, a blob's chunks and a
 // push's parts in flight among them (state_store.go's scratch stores). They are sealed as any file
@@ -116,8 +135,21 @@ func SidecarStateDirectory(instance string) (string, error) {
 	if !isSidecarInstanceName(instance) {
 		return "", errInvalidInstanceName
 	}
-	return sidecarStateDirectoryFor(instance, runtime.GOOS, os.Getenv, os.UserHomeDir)
+	return sidecarStateDirectoryFor(instance, runtime.GOOS, stateEnvironment, os.UserHomeDir)
 }
+
+// os.Getenv, with a Flatpak's name only in its sandbox: a shell that a Flatpak started outside of it may carry the name.
+func stateEnvironment(name string) string {
+	if name == flatpakIdEnvironmentName {
+		if _, err := os.Stat("/.flatpak-info"); err != nil {
+			return ""
+		}
+	}
+	return os.Getenv(name)
+}
+
+// The application's name in a Flatpak's sandbox.
+const flatpakIdEnvironmentName = "FLATPAK_ID"
 
 // The rule itself, so each platform's row is testable anywhere. getEnvironment and getHome are os's.
 func sidecarStateDirectoryFor(instance string, goos string, getEnvironment func(string) string,
@@ -142,6 +174,10 @@ func sidecarStateDirectoryFor(instance string, goos string, getEnvironment func(
 		home, err := getHome()
 		if err != nil {
 			return "", err
+		}
+		// Flatpak before 1.13 names no state folder, and anything else that the sandbox writes below home is gone at its end
+		if id := getEnvironment(flatpakIdEnvironmentName); id != "" && filepath.IsLocal(id) {
+			home = filepath.Join(home, ".var", "app", id)
 		}
 		base = filepath.Join(home, ".local", "state")
 	}

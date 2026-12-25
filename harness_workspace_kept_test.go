@@ -519,6 +519,13 @@ func TestHarnessWorkspaceUnsaved(t *testing.T) {
 			testGitShell(t, "", dir, "update-ref", "refs/stash-old", "HEAD")
 			testGitShell(t, "", dir, "checkout", "-q", "main")
 		}},
+		{"one whose ref only begins like those of a store", true, func(root string) {
+			dir := clone(root, "app")
+			testGitShell(t, "", dir, "checkout", "-q", "--detach")
+			testGitShell(t, before, dir, "commit", "-q", "--allow-empty", "-m", "Set aside")
+			testGitShell(t, "", dir, "update-ref", "refs/ur/aside", "HEAD")
+			testGitShell(t, "", dir, "checkout", "-q", "main")
+		}},
 		{"one that jj keeps of a change it dropped", false, func(root string) {
 			dir := clone(root, "app")
 			testGitShell(t, "", dir, "checkout", "-q", "--detach")
@@ -611,6 +618,15 @@ func TestHarnessFolderKeepsWhenItWasMade(t *testing.T) {
 		}
 		lock.mark.MadeMs = 1_600_000_000_000
 	})
+	// a process that ended while it wrote a shorter mark over a longer one leaves the end of that
+	lockPath := filepath.Join(starts.parent, name+harnessWorkspaceLockSuffix)
+	mark, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, append(mark, `"kept_ms":1}`...), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	take(func(lock *harnessFolderLock) {
 		if lock.madeSeconds() != 1_600_000_000 {
 			t.Errorf("made at %d after it was taken back", lock.madeSeconds())
