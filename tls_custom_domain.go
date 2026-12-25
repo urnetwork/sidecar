@@ -348,6 +348,21 @@ func (self *TlsCustomKeyFile) numberedFor(account *TlsCustomAccount) *TlsCustomK
 	return &numbered
 }
 
+// Whether the file holds the next key account's row records, as its next one or, after a change's last write, as its own.
+func (self *TlsCustomKeyFile) holdsRecordedNext(account *TlsCustomAccount) bool {
+	if len(account.NextKeyThumbprint) == 0 || self.AccountUri != account.AccountUri {
+		return false
+	}
+	ders := [][]byte{self.Key}
+	if self.Next != nil {
+		ders = append(ders, self.Next.Key)
+	}
+	return slices.ContainsFunc(ders, func(der []byte) bool {
+		key, err := tlsCustomParseKey(der)
+		return err == nil && bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), account.NextKeyThumbprint)
+	})
+}
+
 // The desktop's own verified view (§8, the config projection): never a server's answer.
 type TlsCustomDevices interface {
 	// The identity key the projection admits sidecarId under in this network, and whether that sidecar holds an
@@ -533,7 +548,9 @@ func (self *TlsCustomDomainOrderer) wait(ctx context.Context, timeout time.Durat
 }
 
 // The account's key from the key file this desktop reads, from the account's repo or its local copy, checked
-// against the row (17.2.3); the local copy is replaced after each read that passes.
+// against the row (17.2.3); the local copy is replaced after each read that passes. The copy goes first where it holds
+// the next key the row records and no repo's file does: a repo put back to a day before the change still holds the
+// current key, and the CA may take the next one alone by now, which nothing else on our side holds.
 func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *TlsCustomAccount) (*TlsCustomKeyFile, *ecdsa.PrivateKey, uint64, error) {
 	candidates := [][]byte{}
 	// what the repo the row names holds
@@ -549,9 +566,17 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 			}
 		}
 	}
-	repoCount := len(candidates)
+	holdsNext := func(data []byte) bool {
+		file, err := ParseTlsCustomKeyFile(data, account.Domain)
+		return err == nil && file.holdsRecordedNext(account)
+	}
+	// where this desktop's copy stands among them, past the last where it has none
+	copyIndex := len(candidates)
 	if local := self.deps.Keys.LocalKeyFile(account.Domain); local != nil {
-		candidates = append(candidates, local)
+		if holdsNext(local) && !slices.ContainsFunc(candidates, holdsNext) {
+			copyIndex = 0
+		}
+		candidates = slices.Insert(candidates, copyIndex, local)
 	}
 	for index, data := range candidates {
 		file, err := ParseTlsCustomKeyFile(data, account.Domain)
@@ -580,8 +605,8 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 			file, keySeq, data = numbered, numbered.KeySeq, mustMarshalTlsCustomKeyFile(numbered)
 		}
 		self.deps.Keys.SetLocalKeyFile(account.Domain, data)
-		if standing != nil && repoCount <= index {
-			// the repo's file gives no key of the account, and this desktop's copy does
+		if standing != nil && index == copyIndex {
+			// the repo's file gives no key of the account, or not the next one, and this desktop's copy does
 			self.restoreKeyFile(ctx, account, standing, key, data)
 		}
 		return file, key, keySeq, nil
@@ -1859,6 +1884,9 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 				}
 				return nil
 			}
+			if err := self.stageAgain(ctx, account, file); err != nil {
+				return err
+			}
 			return self.rollChange(ctx, hold, account, accountOp, currentKey, nextKey, account.NextKeyRepoId, file.ShrunkAt)
 		}
 	}
@@ -1926,6 +1954,26 @@ func (self *TlsCustomDomainOrderer) stagedNextKey(ctx context.Context, account *
 		return nil, err
 	}
 	return nextKey, self.deps.Keys.SetLocalKeyFile(account.Domain, data)
+}
+
+// Has the repo the row names for the next key hold it before the CA is asked to require it. R3 put it there, and a repo
+// put back to an earlier day since holds it no more: file, which this desktop read the change from, is written to it
+// again. A repo that does not read, and a file this build does not know, are the error, as for a new key (stagedNextKey).
+func (self *TlsCustomDomainOrderer) stageAgain(ctx context.Context, account *TlsCustomAccount, file *TlsCustomKeyFile) error {
+	data, err := self.deps.Keys.ReadKeyFile(ctx, account.NextKeyRepoId, account.Domain)
+	switch {
+	case err == nil:
+		standing, err := ParseTlsCustomKeyFile(data, account.Domain)
+		if err != nil {
+			return err
+		}
+		if standing.holdsRecordedNext(account) {
+			return nil
+		}
+	case !errors.Is(err, ErrTlsCustomKeyFileAbsent):
+		return fmt.Errorf("the secret repo the next key stands in does not read: %w", err)
+	}
+	return self.writeKeyFile(ctx, account.NextKeyRepoId, file)
 }
 
 // R5 to R7: the CA asked to require K', then the file at s + 1, then the row.
