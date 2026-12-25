@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -162,7 +163,9 @@ func TestErasingADeletedNetworkTakesAllOfItAndNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.assertOwn(t, false)
-	if paths := world.api.requestedPaths()[asked:]; len(paths) != 0 {
+	// the device's own sync may have asked once more before the erase ended it
+	paths := slices.DeleteFunc(slices.Clone(world.api.requestedPaths()[asked:]), func(path string) bool { return strings.HasPrefix(path, "/sidecar/sync/") })
+	if len(paths) != 0 {
 		t.Errorf("the erase asked api: %q", paths)
 	}
 	calls := world.store.awaitCalls(t, 2)

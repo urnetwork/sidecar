@@ -380,6 +380,20 @@ func (self *takeBackTestWorld) installOwnLog(t *testing.T, sidecarId Id) *startO
 	return authority
 }
 
+// installOwnLog for the device before the start over, whose log names its member's recovery code: a device keeps no copy of
+// its keys for a code that its log doesn't name.
+func (self *takeBackTestWorld) installOldLog(t *testing.T) {
+	t.Helper()
+	recoveryKeys := testRecoveryKeys(t, takeBackTestCodeFill)
+	defer recoveryKeys.Erase()
+	if err := self.sidecar.keepRecoveryPublicKey(recoveryKeys.KeySha256(), recoveryKeys.XwingPublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	authority := self.installOwnLog(t, self.oldSidecarId)
+	authority.binding.Store(&bridge.RecoveryBindingRow{KeySha256: recoveryKeys.KeySha256()})
+	authority.admit(self.oldSidecarId, 0)
+}
+
 // On Community a device that logs in starts a log of its own, which names it from the first entry. Nobody let it in, so the
 // old device's files stay and it comes back, while nobody else uses that log. On a hosted store the log is the network's
 // one, and a device that started it is not taken out of it. A storage beside the old one's leaves that one where it is,
@@ -465,7 +479,7 @@ func TestGoingBackAndForthLosesNothing(t *testing.T) {
 				}
 			}
 			world.awaitDevice(t, world.oldSidecarId)
-			world.installOwnLog(t, world.oldSidecarId)
+			world.installOldLog(t)
 
 			_, err := world.sidecar.TakeBackStartOver(t.Context(), to(newSidecarId), SidecarSignIn{MemberId: NewId()}, SidecarActConfirmed, false)
 			requireError(t, err, ErrSidecarOtherMember)
