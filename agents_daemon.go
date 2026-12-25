@@ -22,7 +22,8 @@
 //	agents.graph  the agent graph (agents_graph.go), with untrusted as agents.list's
 //	agents.watch  a long poll of the person's view (agents_person.go): the messages after the caller's cursor, and
 //	              whether the cards, statuses or summaries changed, waiting up to SkillSettings.DaemonWatchWait; one
-//	              person's watch a network runs while any caller polls, closed once none has for twice that wait
+//	              person's watch a network runs while any caller polls, closed once none has for twice that wait. A
+//	              cursor of an earlier watch, as of the daemon before a restart, answers a gap at once
 //
 // A caller the daemon cannot read the ancestry of is under a harness, the closed reading. ur native-host relays none of
 // these.
@@ -128,7 +129,8 @@ type DaemonAgentsWatchReply struct {
 	Cursor string `json:"cursor"`
 	// The cards, statuses or summaries changed since the cursor: read the list and the graph again.
 	Changed bool `json:"changed,omitempty"`
-	// Messages past the cursor that the daemon no longer holds: read the inbox again.
+	// Messages past the cursor that the daemon no longer holds, or a cursor of an earlier watch, as of the daemon before
+	// a restart, past which nobody knows what came: read the inbox again. What the watch of now told follows whole.
 	Gap bool `json:"gap,omitempty"`
 	// Untrusted writers' messages whose text was withheld.
 	Withheld int `json:"withheld,omitempty"`
@@ -398,6 +400,9 @@ type daemonAgentsHubWatch struct {
 	startErr    error
 	startCancel context.CancelFunc
 
+	// the number this watch began at, past those of the network's earlier watches (daemonAgentsWatchStart)
+	start uint64
+
 	stateLock sync.Mutex
 	// the number of the newest message told, and the held ones, oldest first
 	seq      uint64
@@ -437,6 +442,21 @@ type daemonAgentsHubMessage struct {
 	taints bool
 }
 
+// One client's watch that has told nothing yet and is not ready, begun now.
+func newDaemonAgentsHubWatch(client *AgentsClient) *daemonAgentsHubWatch {
+	now := client.clock.Now()
+	start := daemonAgentsWatchStart(now)
+	return &daemonAgentsHubWatch{client: client, ready: make(chan struct{}), start: start, seq: start, changedSeq: start,
+		updated: make(chan struct{}), waiting: map[*daemonAgentsWatchPoll]struct{}{}, lastUsed: now}
+}
+
+// The number a watch begun at now counts from: the time in microseconds, which no watch's messages outrun. A daemon that
+// restarts and a watch that closed because nobody polled count on from there, so the cursor a caller still holds is
+// known for an earlier watch's and does not hide as many of the new one's messages as the earlier one had told.
+func daemonAgentsWatchStart(now time.Time) uint64 {
+	return uint64(max(now.UnixMicro(), 0))
+}
+
 // Holds one startup or running watch per client. Registration only reserves the slot under the hub lock.
 func (self *daemonAgentsHub) watchOf(client *AgentsClient, poll *daemonAgentsWatchPoll) *daemonAgentsHubWatch {
 	self.stateLock.Lock()
@@ -448,8 +468,9 @@ func (self *daemonAgentsHub) watchOf(client *AgentsClient, poll *daemonAgentsWat
 		return watch
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	watch := &daemonAgentsHubWatch{client: client, ready: make(chan struct{}), startCancel: cancel,
-		updated: make(chan struct{}), waiting: map[*daemonAgentsWatchPoll]struct{}{poll: {}}, lastUsed: client.clock.Now()}
+	watch := newDaemonAgentsHubWatch(client)
+	watch.startCancel = cancel
+	watch.waiting[poll] = struct{}{}
 	self.watches[client] = watch
 	self.stateLock.Unlock()
 	go self.startWatch(ctx, cancel, watch)
@@ -521,12 +542,26 @@ func (self *daemonAgentsHubWatch) changed() {
 	self.updated = make(chan struct{})
 }
 
+// A first call's answer: the cursor alone.
+func (self *daemonAgentsHubWatch) begin() *DaemonAgentsWatchReply {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &DaemonAgentsWatchReply{Messages: []*DaemonAgentsWatchMessage{}, Cursor: strconv.FormatUint(self.seq, 10)}
+}
+
 // The answer for cursor now, and the channel the next change closes; empty where nothing is past the cursor.
 func (self *daemonAgentsHubWatch) answer(cursor uint64, include bool) (*DaemonAgentsWatchReply, <-chan struct{}) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	reply := &DaemonAgentsWatchReply{Messages: []*DaemonAgentsWatchMessage{}, Cursor: strconv.FormatUint(self.seq, 10)}
-	reply.Changed = cursor < self.changedSeq
+	if cursor < self.start || self.seq < cursor {
+		// an earlier watch's cursor: the view may have changed since, and all that this watch told is new to the caller
+		cursor = self.start
+		reply.Changed, reply.Gap = true, true
+	}
+	if cursor < self.changedSeq {
+		reply.Changed = true
+	}
 	if 0 < len(self.messages) && cursor+1 < self.messages[0].seq && cursor < self.seq {
 		reply.Gap = true
 	}
@@ -585,9 +620,7 @@ func (self *daemonAgentsHub) wait(ctx context.Context, client *AgentsClient, ses
 		}
 	}
 	if cursorText == "" {
-		reply, _ := watch.answer(^uint64(0)>>1, include)
-		reply.Changed, reply.Gap = false, false
-		return reply, nil
+		return watch.begin(), nil
 	}
 	reply, updated := watch.answer(cursor, include)
 	if 0 < len(reply.Messages) || reply.Changed || reply.Gap || client.settings.DaemonWatchWait <= 0 {

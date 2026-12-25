@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 )
 
 type testDaemonAgentsSnapshotRepo struct {
@@ -202,5 +203,55 @@ func TestDaemonAgentsWatchStartupRefusesDisconnectedPoll(t *testing.T) {
 	seen := &agentsStoreTaken{client: env.reader}
 	if got, err := seen.Taken(agentsPersonSeenName, threadId, messageId); err != nil || got {
 		t.Fatalf("the disconnected daemon startup consumed the unread message: %t, %v", got, err)
+	}
+}
+
+// The daemon restarts while an app keeps the cursor of the watch that ended, or of one an older daemon counted from
+// zero: its next poll answers a gap, so the app reads its views again, and hides nothing that the new watch told, as
+// the messages that came while no daemon ran. From there on the cursor is the new watch's own.
+func TestDaemonAgentsWatchTellsAllPastAnEarlierWatch(t *testing.T) {
+	env := newTestAgentsPersonStateEnv(t)
+	begin := func() (*daemonAgentsHub, *daemonAgentsHubWatch) {
+		watch := newDaemonAgentsHubWatch(env.reader)
+		close(watch.ready)
+		hub := newDaemonAgentsHub()
+		hub.watches[env.reader] = watch
+		return hub, watch
+	}
+	poll := func(hub *daemonAgentsHub, cursor string) *DaemonAgentsWatchReply {
+		t.Helper()
+		reply, err := hub.wait(env.ctx, env.reader, nil, cursor, true)
+		if err != nil {
+			t.Fatalf("a poll from cursor %s: %v", cursor, err)
+		}
+		return reply
+	}
+	tell := func(watch *daemonAgentsHubWatch, subjects ...string) {
+		for _, subject := range subjects {
+			watch.told(&AgentThreadMessage{Trust: AgentMessageTrustPerson, Subject: subject}, nil)
+		}
+	}
+
+	earlierHub, earlier := begin()
+	first := poll(earlierHub, "")
+	tell(earlier, "one", "two", "three")
+	before := poll(earlierHub, first.Cursor)
+	if len(first.Messages) != 0 || len(before.Messages) != 3 || before.Gap || before.Changed {
+		t.Fatalf("the earlier watch: %+v, then %+v", first, before)
+	}
+
+	for _, cursor := range []string{before.Cursor, "3", "0"} {
+		env.world.timers.Advance(time.Second)
+		hub, watch := begin()
+		tell(watch, "four", "five")
+		reply := poll(hub, cursor)
+		if len(reply.Messages) != 2 || reply.Messages[0].Message.Subject != "four" || !reply.Gap || !reply.Changed {
+			t.Errorf("the first poll after the restart, from cursor %s: %+v", cursor, reply)
+			continue
+		}
+		tell(watch, "six")
+		if reply = poll(hub, reply.Cursor); len(reply.Messages) != 1 || reply.Messages[0].Message.Subject != "six" || reply.Gap || reply.Changed {
+			t.Errorf("the next poll, once from cursor %s: %+v", cursor, reply)
+		}
 	}
 }
