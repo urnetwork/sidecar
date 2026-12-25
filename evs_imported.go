@@ -117,6 +117,8 @@ type EvsImportLoss struct {
 	// The version this device had verified, and the one the export held, 0 for none.
 	FromVersion uint64 `json:"from_version"`
 	Version     uint64 `json:"version,omitempty"`
+	// Whether a mount kept the tip the ref had, which KeptCount counts then (evs_local_imported.go).
+	TipKept bool `json:"tip_kept,omitempty"`
 }
 
 // A copy the caller may change.

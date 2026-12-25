@@ -54,7 +54,7 @@ func (self *EvsGitSyncEngine) restartPastImport(ctx context.Context, ref *EvsGit
 		if err := self.mount.updateRefs(ctx, []string{"update " + evsLocalKeptRef(losses[at].taken.MigrationId, ref.RefId) + " " + stored.Tip.String()}); err != nil {
 			return nil, err
 		}
-		if err := self.client.writeQueue().keepGitAside(self.mount.RepoId, stored, losses[at].taken); err != nil {
+		if err := self.client.writeQueue().keepGitAside(self.mount.RepoId, stored, losses[at]); err != nil {
 			return nil, err
 		}
 	}
@@ -106,26 +106,28 @@ func (self *evsLocalState) emptyRef(ref *EvsGitRef) error {
 	return self.writeBorn(ref.RefId, map[string]uint64{})
 }
 
-// Keeps the tip a mount's ref had as a git push set aside, once an import (evs_local_imported.go).
-func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, taken *EvsImportTaken) error {
-	kept, err := func() (bool, error) {
+// Keeps the tip a mount's ref had as a git push set aside, once an import (evs_local_imported.go), and counts it with
+// what the import kept, once too: a stop between the two leaves the count to the next replay.
+func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, lost *evsImportLost) error {
+	taken, loss := lost.taken, lost.loss
+	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
 		if err := self.loadWithLock(); err != nil {
-			return false, err
+			return err
 		}
 		store, err := self.store()
 		if err != nil {
-			return false, err
+			return err
 		}
 		records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
 			return record.RepoId == repoId && record.Kept != nil && record.Kept.MigrationId == taken.MigrationId && record.Git != nil && record.Git.RefId == ref.RefId
 		})
 		if err != nil || 0 < len(records) {
-			return false, err
+			return err
 		}
 		if err := self.keyWithLock(store); err != nil {
-			return false, err
+			return err
 		}
 		seq, queueId := self.nextWithLock()
 		record := &evsQueueRecord{
@@ -138,11 +140,12 @@ func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, taken *EvsImportTa
 			record.RepoName = named(repoId)
 		}
 		_, err = self.stageWithLock(store, record, nil, nil)
-		return err == nil, err
+		return err
 	}()
-	if err != nil || !kept {
+	if err != nil || loss.TipKept {
 		return err
 	}
+	loss.TipKept = true
 	taken.KeptCount += 1
 	return self.client.pins.keepImport(repoId, taken)
 }

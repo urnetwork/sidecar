@@ -173,3 +173,42 @@ func TestEvsLocalSyncGoesOnPastTwoImports(t *testing.T) {
 		t.Errorf("two imports alarmed: %+v", alarms)
 	}
 }
+
+// A stop after a tip is kept aside and before the import counts it leaves the count to the next replay, which keeps the
+// tip no second time.
+func TestEvsLocalSyncCountsATipKeptBeforeAStop(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	world := publisher.writer.world
+	c1 := publisher.commit(map[string]string{"plan.md": "plan one\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	c2 := publisher.commit(map[string]string{"plan.md": "plan after the export\n"}, c1)
+	if _, err := publisher.publish("main", &c2); err != nil {
+		t.Fatal(err)
+	}
+	device := newEvsTestDevice(t, publisher, "device b")
+	device.replay("main")
+	before := device.ref("main")
+	world.restore(export)
+	taken := evsLocalImportedTestTake(t, device, "main", "migration", version+1, version, chain)
+	pins := device.test.client.pins
+	for range 2 {
+		device.replay("main")
+		if imports, err := pins.Imports(world.repoId); err != nil || imports[0].KeptCount != 1 {
+			t.Fatalf("what the import says is kept: %+v %v", imports, err)
+		}
+		// as the stop leaves it
+		if err := pins.keepImport(world.repoId, taken); err != nil {
+			t.Fatal(err)
+		}
+		if err := device.engine.state.writeGitRef(before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if records, _, err := device.test.client.writeQueue().aside(); err != nil || len(records) != 1 {
+		t.Errorf("the git pushes set aside: %+v %v", records, err)
+	}
+}
