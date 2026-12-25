@@ -21531,7 +21531,10 @@ spend       Sidecar.Authorize with a decision (§5.4):
      expired past not_after, or, for a server-gated use, past not_after - 60 s (§8.6's skew), so a prompt
      presentation meets the gate's clock; and, retryably, with EVS_HOLDER_OFFLINE, while the holder of a
      Community store that the use's effect needs (an evs push, the outbox's and an alias record's among
-     them, or a log statement) is unreachable, so no use is spent waiting for it (owner decision 816)
+     them, or a log statement) is unreachable, so no use is spent waiting for it (owner decision 816); and
+     a Harness call whose request a private input of the person's still has to fill (DESIGN-COMPUTE §37.15)
+     asks for it now, with nothing reserved, and is made again with the answer: steps 1 to 3 then run anew,
+     and a call the person declines there used no approval
   4  append Reserve{use_index = the count}, fsync               <- linearization point, local effects
   5  run the component with effect_key; each is idempotent per key, and Lookup(effect_key) finds its effect:
        outbox   o/<h>/<effect_key>, created only if absent (§15.10)

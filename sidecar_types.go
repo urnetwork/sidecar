@@ -404,6 +404,19 @@ type SidecarEffectHolder interface {
 	HolderAway() error
 }
 
+// An effect that a private input of the person's own fills (DESIGN-COMPUTE §37.15). The call that waits for that input
+// did nothing yet and is made again with it, so it is asked for once an approval can be spent on the effect and before
+// the use is reserved. Asked for in Run, the wait would end the use not_done, which AU4 answers to the call made again,
+// and what the person typed would never be sent.
+type SidecarAskingEffect interface {
+	SidecarEffect
+	// Whether something is still to be asked before the effect runs. False once Ask answered nil.
+	Asks(ctx context.Context) bool
+	// Asks for it, holding none of the gate's locks. An error, that the call waits among them, is the call's own and
+	// spends nothing.
+	Ask(ctx context.Context) error
+}
+
 // An effect whose result a person may end, as bridge_close withdraws an exposure's rule. A use answers a call of the
 // same action again with its outcome (AU4) only while what it filed stands: a call after its end is a new act, which
 // takes a decision of its own. An exposure is one, and a mail address, whose record may be removed and asked for again;
