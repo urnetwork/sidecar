@@ -351,7 +351,7 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 		return self.authority != nil && self.authority.MayChangeRecord(signerSidecarId, record.mailboxRepoId)
 	}
 	mayEnd := func(signerSidecarId Id, record *mailConfigRecord) bool {
-		return self.mayEndAdmin(name, signerSidecarId, record)
+		return self.mayEndAdmin(name, signerSidecarId, record.creatorSidecarId)
 	}
 	read := func(version *mailConfigVersion) (*mailConfigRecord, []byte, error) {
 		content, err := self.store.ReadVersion(ctx, name.path, version.Version, max(self.settings.RecordMaxByteCount, 1))
