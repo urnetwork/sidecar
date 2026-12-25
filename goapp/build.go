@@ -573,7 +573,8 @@ func (self *appBuilder) godebugDefault(main *sourcePackage) (string, error) {
 }
 
 // The areas of sidecar a file can use, which its import list says and nothing else can (§58.5): ur.evs, ur.tls and so
-// on, sorted, without the runtime's own ur.rt. Read from the file's bytes, so it holds for a file from anywhere.
+// on, sorted, without what every Go app has, the runtime's ur.rt and the pipe's ur.pipe. Read from the file's bytes, so it
+// holds for a file from anywhere.
 func AppAreas(file []byte) ([]string, error) {
 	imports, err := wasmImports(file)
 	if err != nil {
@@ -581,7 +582,7 @@ func AppAreas(file []byte) ([]string, error) {
 	}
 	areas := []string{}
 	for _, wasmImport := range imports {
-		if strings.HasPrefix(wasmImport.Module, "ur.") && wasmImport.Module != "ur.rt" {
+		if strings.HasPrefix(wasmImport.Module, "ur.") && wasmImport.Module != "ur.rt" && wasmImport.Module != "ur.pipe" {
 			areas = append(areas, wasmImport.Module)
 		}
 	}

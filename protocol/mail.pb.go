@@ -1,5 +1,3 @@
-//go:build !ios_extension
-
 // What mxedge tells a receiver about a sender (§15.4), the evidence a receiver seals at reception (§15.5), the
 // deposit that carries both (§15.7), and the files of a mailbox and of mailcfg (§15.7, §15.8).
 //
@@ -755,6 +753,7 @@ const (
 	MailOutcomeKind_MAIL_OUTCOME_TLS_REFUSED      MailOutcomeKind = 6
 	MailOutcomeKind_MAIL_OUTCOME_FAILED           MailOutcomeKind = 7
 	MailOutcomeKind_MAIL_OUTCOME_CANCELLED        MailOutcomeKind = 8 // a person took it back while it waited, before a prover host started it
+	MailOutcomeKind_MAIL_OUTCOME_UNCONFIRMED      MailOutcomeKind = 9 // the MX had the whole message and its answer never came: it may have taken it
 )
 
 // Enum value maps for MailOutcomeKind.
@@ -769,6 +768,7 @@ var (
 		6: "MAIL_OUTCOME_TLS_REFUSED",
 		7: "MAIL_OUTCOME_FAILED",
 		8: "MAIL_OUTCOME_CANCELLED",
+		9: "MAIL_OUTCOME_UNCONFIRMED",
 	}
 	MailOutcomeKind_value = map[string]int32{
 		"MAIL_OUTCOME_KIND_UNSPECIFIED": 0,
@@ -780,6 +780,7 @@ var (
 		"MAIL_OUTCOME_TLS_REFUSED":      6,
 		"MAIL_OUTCOME_FAILED":           7,
 		"MAIL_OUTCOME_CANCELLED":        8,
+		"MAIL_OUTCOME_UNCONFIRMED":      9,
 	}
 )
 
@@ -3343,8 +3344,12 @@ type MailRecipientProgress struct {
 	EnvelopeSha256 []byte                 `protobuf:"bytes,2,opt,name=envelope_sha256,json=envelopeSha256,proto3" json:"envelope_sha256,omitempty"` // binds the ordinals to this immutable send and its ordered recipient domain
 	Delivered      []uint32               `protobuf:"varint,3,rep,packed,name=delivered,proto3" json:"delivered,omitempty"`                         // recipient ordinals after final message acceptance
 	Refused        []uint32               `protobuf:"varint,4,rep,packed,name=refused,proto3" json:"refused,omitempty"`                             // recipient ordinals after a permanent refusal
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	OfferSendId    []byte                 `protobuf:"bytes,5,opt,name=offer_send_id,json=offerSendId,proto3" json:"offer_send_id,omitempty"`        // the connection that last gave an MX the whole message, written just before its last
+	//   record goes; empty before any did
+	OfferAnswered bool   `protobuf:"varint,6,opt,name=offer_answered,json=offerAnswered,proto3" json:"offer_answered,omitempty"` // that MX answered it, so what it did is known
+	SidecarId     []byte `protobuf:"bytes,7,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`              // the device whose attempt this is, which alone starts it again before the takeover time
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MailRecipientProgress) Reset() {
@@ -3401,6 +3406,27 @@ func (x *MailRecipientProgress) GetDelivered() []uint32 {
 func (x *MailRecipientProgress) GetRefused() []uint32 {
 	if x != nil {
 		return x.Refused
+	}
+	return nil
+}
+
+func (x *MailRecipientProgress) GetOfferSendId() []byte {
+	if x != nil {
+		return x.OfferSendId
+	}
+	return nil
+}
+
+func (x *MailRecipientProgress) GetOfferAnswered() bool {
+	if x != nil {
+		return x.OfferAnswered
+	}
+	return false
+}
+
+func (x *MailRecipientProgress) GetSidecarId() []byte {
+	if x != nil {
+		return x.SidecarId
 	}
 	return nil
 }
@@ -3927,12 +3953,16 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\x11MailOutcomeRecord\x12:\n" +
 	"\boutcomes\x18\x01 \x03(\v2\x1e.urnetwork.sidecar.MailOutcomeR\boutcomes\x12\x17\n" +
 	"\asend_id\x18\x02 \x01(\fR\x06sendId\x12W\n" +
-	"\x12recipient_progress\x18\x03 \x03(\v2(.urnetwork.sidecar.MailRecipientProgressR\x11recipientProgress\"\x90\x01\n" +
+	"\x12recipient_progress\x18\x03 \x03(\v2(.urnetwork.sidecar.MailRecipientProgressR\x11recipientProgress\"\xfa\x01\n" +
 	"\x15MailRecipientProgress\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12'\n" +
 	"\x0fenvelope_sha256\x18\x02 \x01(\fR\x0eenvelopeSha256\x12\x1c\n" +
 	"\tdelivered\x18\x03 \x03(\rR\tdelivered\x12\x18\n" +
-	"\arefused\x18\x04 \x03(\rR\arefused\"\x8b\x03\n" +
+	"\arefused\x18\x04 \x03(\rR\arefused\x12\"\n" +
+	"\roffer_send_id\x18\x05 \x01(\fR\vofferSendId\x12%\n" +
+	"\x0eoffer_answered\x18\x06 \x01(\bR\rofferAnswered\x12\x1d\n" +
+	"\n" +
+	"sidecar_id\x18\a \x01(\fR\tsidecarId\"\x8b\x03\n" +
 	"\x10MailProverRecord\x121\n" +
 	"\x15smtp_data_proof_bytes\x18\x01 \x01(\x04R\x12smtpDataProofBytes\x12'\n" +
 	"\x10data_bytes_per_s\x18\x02 \x01(\x04R\rdataBytesPerS\x12&\n" +
@@ -4034,7 +4064,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\fMailSendMode\x12\x1e\n" +
 	"\x1aMAIL_SEND_MODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eMAIL_SEND_BDAT\x10\x01\x12\x12\n" +
-	"\x0eMAIL_SEND_DATA\x10\x02*\x88\x02\n" +
+	"\x0eMAIL_SEND_DATA\x10\x02*\xa6\x02\n" +
 	"\x0fMailOutcomeKind\x12!\n" +
 	"\x1dMAIL_OUTCOME_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11MAIL_OUTCOME_SENT\x10\x01\x12\x17\n" +
@@ -4044,7 +4074,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\x14MAIL_OUTCOME_REFUSED\x10\x05\x12\x1c\n" +
 	"\x18MAIL_OUTCOME_TLS_REFUSED\x10\x06\x12\x17\n" +
 	"\x13MAIL_OUTCOME_FAILED\x10\a\x12\x1a\n" +
-	"\x16MAIL_OUTCOME_CANCELLED\x10\bB'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
+	"\x16MAIL_OUTCOME_CANCELLED\x10\b\x12\x1c\n" +
+	"\x18MAIL_OUTCOME_UNCONFIRMED\x10\tB'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
 
 var (
 	file_protocol_mail_proto_rawDescOnce sync.Once

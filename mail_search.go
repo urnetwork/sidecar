@@ -406,17 +406,20 @@ type MailFindSettings struct {
 	SnippetByteCount int
 }
 
+// The search settings used when none are set.
 func DefaultMailFindSettings() *MailFindSettings {
 	return &MailFindSettings{
 		MaxCount: 200, Timeout: 15 * time.Second, TextMaxByteCount: 512, RepoMaxCount: 256, KeptTextMaxByteCount: 256 * 1024, SnippetByteCount: 160,
 	}
 }
 
+// Whether the settings exist and every limit is positive.
 func (self *MailFindSettings) valid() bool {
 	return self != nil && 0 < self.MaxCount && 0 < self.Timeout && 0 < self.TextMaxByteCount && 0 < self.RepoMaxCount &&
 		0 < self.KeptTextMaxByteCount && 0 < self.SnippetByteCount
 }
 
+// The search settings, or the defaults when none are set.
 func (self *MailClient) findSettings() *MailFindSettings {
 	if self.settings.Find == nil {
 		return DefaultMailFindSettings()

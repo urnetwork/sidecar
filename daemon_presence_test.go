@@ -81,7 +81,7 @@ func (self *testPresenceProvider) Assert(ctx context.Context, keyId []byte, mess
 	if !ok {
 		return nil, errors.New("no such key")
 	}
-	if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+	if key.webAuthn() {
 		evidence, signature := key.assert(self.t, testGoodPresenceAssertion(), message)
 		evidence.KeyId = bytes.Clone(keyId)
 		evidence.Signature = signature
@@ -192,7 +192,11 @@ func (self *testPresenceWorld) liveKey(sidecarId Id) []byte {
 // A first key registers on a confirmation alone: its KeyRegister names the member, carries the key's own proof over
 // the bytes the identity key signed, and no countersignature, since no live key covered the act.
 func TestFirstKeyOnTtyOnly(t *testing.T) {
-	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256} {
+	for _, alg := range []bridge.KeyAlg{
+		bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
+	} {
 		world := newTestPresenceWorld(t, alg)
 		key, err := world.sidecar.RegisterPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil)
 		if err != nil {

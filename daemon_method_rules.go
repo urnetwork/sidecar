@@ -125,26 +125,32 @@ func daemonCallGuardOf(daemon *Daemon, hello *DaemonHello) daemonCallGuard {
 // The guard of a build that links none: every caller counts as an agent's, and nothing can be opened or tainted for it.
 type daemonNoGuard struct{}
 
+// No content is admitted without a guard.
 func (self daemonNoGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
 	return ErrDaemonMethodUnruled
 }
 
+// Nothing can be tainted without a guard.
 func (self daemonNoGuard) taintContent(ctx context.Context) error {
 	return ErrDaemonMethodUnruled
 }
 
+// Nothing is tainted without a guard.
 func (self daemonNoGuard) contentTainted() bool {
 	return false
 }
 
+// Taken as tainted and of limited use.
 func (self daemonNoGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
 	return true, true
 }
 
+// Every caller counts as a harness.
 func (self daemonNoGuard) harness(ctx context.Context) bool {
 	return true
 }
 
+// Nothing can be marked private without a guard.
 func (self daemonNoGuard) markPrivate(ctx context.Context) error {
 	return ErrDaemonMethodUnruled
 }
@@ -299,6 +305,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.standing":        methodContent | methodPersonOnly | methodAsksAncestry,
 	"approvals.take_back":       methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"approvals.unlock":          methodAsksAncestry | methodUnlock | methodConfirm,
+	"approvals.unlock.policy":   methodPlain,
+	"approvals.unlock.set":      methodConfirm,
 	"areas":                     methodPlain,
 	"bridge.accept_invite":      methodConfirm,
 	"bridge.activate":           methodConfirm,
@@ -861,6 +869,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.restore.check":                   methodConfirm,
 	"storage.restore.continue":                methodConfirm,
 	"storage.restore.give_up":                 methodConfirm,
+	"storage.restore.let_go":                  methodConfirm,
 	"storage.restore.start":                   methodConfirm,
 	"storage.restore.start_new":               methodConfirm,
 	"storage.restore.status":                  methodPlain,
@@ -894,6 +903,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"support.watch":                           methodContent | methodTaints,
 	"team.access":                             methodContent | methodPersonOnly,
 	"team.access.check":                       methodContent | methodPersonOnly,
+	"team.access.edit.plan":                   methodContent | methodPersonOnly,
+	"team.access.edit.save":                   methodAsksAncestry | methodConfirm,
 	"team.access.sessions.plan":               methodContent | methodPersonOnly,
 	"team.access.sessions.save":               methodAsksAncestry | methodConfirm,
 	"team.read.roles":                         methodPlain,

@@ -206,10 +206,12 @@ func (self *vaultFileWalk) isAtUnder(version *EvsHistoryVersion) bool {
 	return self.under != nil && version.Version == self.under.newest.Version && version.PushId == self.under.newest.PushId
 }
 
+// Whether a version counts: not ignored, and signed by a device that counts.
 func (self *vaultFileJudge) isCounted(version *EvsHistoryVersion) bool {
 	return !version.Ignored && self.counts(version.SignerSidecarId)
 }
 
+// Whether what a writer's passed over versions say still adds in.
 func (self *vaultFileJudge) isFolded(sidecarId Id) bool {
 	return self.folds != nil && self.folds(sidecarId)
 }
