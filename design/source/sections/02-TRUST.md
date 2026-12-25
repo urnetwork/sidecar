@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v98; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v99; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -638,6 +638,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v98, updated 2026-12-24 for the files of the models that run on a device (owner decision 1278). compute-12: they stand
 # in config as a dated version, and the api serves them from there. The object family in the blob store and the taskworker's
 # job go. The code still has both.
+# v99, updated 2026-12-25 for what a preservation hold keeps of a repo whose copy on our servers is removed (owner decision
+# 1284). evs-19 gains held/, where such objects stand until no hold covers the repo, and evs-1 how far the removal has
+# come. Moving a network's storage home isn't switched on, so held/ is empty.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
