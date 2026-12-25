@@ -35,6 +35,11 @@ func TestProgramTemplateLintReaders(t *testing.T) {
 		{name: "deny cut short", reader: "cargo-deny", exit: 2, output: banned + "\n", broken: true},
 		{name: "sarif", reader: "sarif", exit: 1, output: sarif, want: []string{"detekt.style.MagicNumber src/User.kt:3 warning suppressions=0"}},
 		{name: "a killed run", reader: "tsc", exit: 137, broken: true},
+		{name: "a formatter's list", reader: "format-diff", exit: 1, output: "src/a.ts\nsrc/b.ts\n", want: []string{"src/a.ts", "src/b.ts"}},
+		{name: "a formatter's diff", reader: "format-diff", exit: 1, output: "--- app/a.py\t2026-01-01 00:00:00.000000+00:00\n+++ app/a.py\t2026-01-01 00:00:09.000000+00:00\n@@ -1 +1 @@\n-x = {  }\n+x = {}\n@@ -4,2 +4,2 @@\n y = 1\n---- a.py\n+-- a.py\n--- app/b.py\n+++ app/b.py\n@@ -1 +1 @@\n-z=1\n+z = 1\n",
+			want: []string{"app/a.py", "app/b.py"}},
+		{name: "a formatted tree", reader: "format-diff"},
+		{name: "a formatter that stopped", reader: "format-diff", exit: 123, broken: true},
 	} {
 		findings, err := templateReadCheck(check.reader, []byte(check.output), check.exit)
 		if check.broken != errors.Is(err, errTemplateReport) || !slices.Equal(findings, check.want) {

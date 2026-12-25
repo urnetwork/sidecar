@@ -383,6 +383,12 @@ func TestEvsLocalServeNamesAFullDisk(t *testing.T) {
 			t.Errorf("%v reads as %q", err, words)
 		}
 	}
+	// two histories shown, by whichever check found it and with whatever it is joined to, are no passing failure
+	for _, found := range []error{ErrEvsPinLower, ErrEvsPinFork, ErrEvsChainBroken, ErrEvsHeadForked} {
+		if words := evsGitReadRefusal(errors.Join(context.Canceled, fmt.Errorf("main: %w", found))); !strings.Contains(words, "another history of the repo") {
+			t.Errorf("%v reads as %q", found, words)
+		}
+	}
 	// what is missing stays a failure of the store, never a file that is not there
 	if err := storeFault(syscall.ENOENT); errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a store's missing directory reads as an absent file: %v", err)

@@ -283,6 +283,8 @@ type DirectoryAccessRequests struct {
 	breached map[string]uint64
 	// requests an alarm or an event was raised for, by its kind
 	raised map[string]bool
+	// requests whose approval's statement could not be filed at its last try, other than one signed whose post goes again
+	unfiled map[Id]bool
 	// prefix or path -> its lease's release
 	leases map[string]func()
 	filed  []*directoryRequestFiling
@@ -300,6 +302,7 @@ func (self *DirectoryClient) Requests() *DirectoryAccessRequests {
 			accepted: map[string]*directoryNoticeAccepted{},
 			breached: map[string]uint64{},
 			raised:   map[string]bool{},
+			unfiled:  map[Id]bool{},
 			leases:   map[string]func(){},
 		}
 	}).(*DirectoryAccessRequests)

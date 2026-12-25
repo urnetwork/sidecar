@@ -68,6 +68,22 @@ func templateUncovered(reader string, data []byte) bool {
 	return err == nil && slices.ContainsFunc(mutants, func(mutant templateMutant) bool { return mutant.Status == "uncovered" })
 }
 
+// The files a formatter would change, each once: the list it prints, or the names its diff is of. The lines of a diff are
+// no findings of their own, and Black writes the time of its run beside each name, so no two runs would print one alike.
+func templateFormatFindings(data []byte) []string {
+	changes, err := templateDiffFindings(data)
+	if err != nil || len(changes) == 0 {
+		return templateTextFindings(data)
+	}
+	var files []string
+	for _, change := range changes {
+		if file, _, _ := strings.Cut(change, "\n"); !slices.Contains(files, file) {
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
 // Each line that says anything.
 func templateTextFindings(data []byte) []string {
 	var findings []string

@@ -86,7 +86,7 @@ func TestEvsReadAsksAgainWhereItsAnswerIsCut(t *testing.T) {
 		client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
 		store := &evsTestCutStore{reply: reply, cuts: test.cuts}
 		client.http.transport = store
-		budget := NewBlobBudget(1 << 20)
+		budget := NewBlobBudget(1024 * 1024)
 		read, objects, err := client.postReadWithin(t.Context(), evsTestId("repo"), &protocol.EvsReadRequest{RefId: refId.Bytes()}, budget)
 		if store.count != test.count {
 			t.Errorf("%s: %d requests, want %d", test.name, store.count, test.count)
@@ -103,7 +103,7 @@ func TestEvsReadAsksAgainWhereItsAnswerIsCut(t *testing.T) {
 			}
 			objects.close()
 		}
-		if left := budget.left.Load(); left != 1<<20 {
+		if left := budget.left.Load(); left != 1024*1024 {
 			t.Errorf("%s: %d bytes of the read's budget left", test.name, left)
 		}
 	}

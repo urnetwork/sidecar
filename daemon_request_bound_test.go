@@ -121,6 +121,27 @@ func TestRequestBoundEndsWithItsRequest(t *testing.T) {
 	}
 }
 
+// A wait with an end of its own, as a save's whose base is held, stands the bound of the request it is asked in still, and
+// asks nothing of a context with no bounded request.
+func TestRequestBoundStandsStillForAPausedRequest(t *testing.T) {
+	clock := newPresenceActTestClock()
+	expired := 0
+	bound := newDaemonRequestBound(clock, 30*time.Second, func() { expired += 1 })
+	defer bound.end()
+	resume := pauseRequest(withDaemonRequestBound(context.Background(), bound))
+	clock.advance(time.Hour)
+	if expired != 0 {
+		t.Fatal("the bound expired while its request was paused")
+	}
+	resume()
+	clock.advance(30 * time.Second)
+	if expired != 1 {
+		t.Fatalf("the bound expired %d times once its work's time passed", expired)
+	}
+	pauseRequest(context.Background())()
+	pauseRequest(withDaemonRequestBound(context.Background(), nil))()
+}
+
 // runBounded's handler waiting on a person is outside the bound: its context stays live however long the person takes,
 // and once the wait ended its own work is timed out at the bound.
 func TestRunBoundedLeavesThePersonsWaitOut(t *testing.T) {

@@ -403,7 +403,7 @@ func (self *EvsRepo) fileEraseReadTarget(ctx context.Context, refName []byte, pa
 				target.keys = append(target.keys, &EvsErasedKey{SlotId: slotId, KeyIndex: evsChainSlotKeyIndex})
 			}
 		}
-		if standing || 0 < len(version.SlotIds) {
+		if standing || target.route != EvsFileEraseHistory {
 			// a slot may hold its key until a drop's job or a purge deletes it
 			gone = false
 		}

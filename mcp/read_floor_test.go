@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -80,6 +81,25 @@ func TestMcpReadFloorOnAGatewayHarness(t *testing.T) {
 	testEnvelopeOf(t, read())
 	env.claude.Exit()
 	wantMcpError(t, read(), McpCodeRefused, "model_refused")
+}
+
+// DESIGN §8.5: a computer that only an Admin let in cannot read its person's model settings. Its agent and its
+// person's ur status both name the approval it waits for, never a try again in a moment, and the read goes once it came.
+func TestMcpReadFloorNamesTheApprovalTheDeviceWaitsFor(t *testing.T) {
+	const version = "2025-06-18"
+	env := newTestToolEnv(t)
+	conn := env.conn(version)
+	harness := env.claude.Process().Identity
+	env.tools.setReadFloor("", harness, sidecar.NewId(), fmt.Errorf("the models key: %w", sidecar.ErrDeviceUnconsented))
+	response := env.callTool(conn, version, "test_read", testToolIn{Text: "private result"})
+	wantMcpError(t, response, McpCodeRefused, "has not confirmed it as theirs: they approve it under Approvals")
+	lines := env.server.ReadRefusals(context.Background(), env.networkId)
+	if len(lines) != 1 || !strings.Contains(lines[0], "claude relay") || !strings.Contains(lines[0], "ur approve") ||
+		strings.Contains(lines[0], "Try again") || strings.Contains(lines[0], "private result") {
+		t.Fatalf("ur status names %v", lines)
+	}
+	env.tools.setReadFloor("", harness, sidecar.NewId(), nil)
+	testEnvelopeOf(t, env.callTool(conn, version, "test_read", testToolIn{Text: "result"}))
 }
 
 // A valid initial observation lets the tool run. Replacing the grant before it returns cannot forward the body.

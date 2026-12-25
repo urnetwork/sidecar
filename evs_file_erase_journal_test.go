@@ -191,6 +191,11 @@ func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
 		t.Fatalf("the other device's erasure: %v, %d drops", err, len(capture.drops(t)))
 	}
 	journal.hold(records[0])
+	select {
+	case <-journal.wake:
+		// a person's act above left the loop a pass of its own, which is not the one tested
+	default:
+	}
 
 	clock := &evsSubscribeLoopClock{evsTestClock: writer.test.clock, armed: make(chan time.Duration, 64), fire: make(chan time.Time)}
 	client.clock = clock

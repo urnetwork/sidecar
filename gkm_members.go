@@ -350,20 +350,24 @@ func (self *GkmGroupClient) RunPending(ctx context.Context, repoId Id) error {
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
-	return manager.runPendingInFlow(ctx)
+	return manager.runPendingInFlow(ctx, false)
 }
 
 // RunPending with the group's flow held. Each pass is one of PendingPassCount: one that loses its epoch to another's
 // commit (KF6), or whose commit a newer generation outran at gkm (QD-956), leaves the next to commit what remains.
-func (self *gkmGroupManager) runPendingInFlow(ctx context.Context) error {
+// taken says that this flow took gkm's generations just before, as every write does: the first pass then asks for none,
+// and one that landed since shows as it does where it lands during a pass, by gkm's refusal of the commit or the claim.
+func (self *gkmGroupManager) runPendingInFlow(ctx context.Context, taken bool) error {
 	client := self.client
 	if client.args.Mls == nil {
 		state, err := client.currentState()
 		if err != nil {
 			return err
 		}
-		if err := self.takeGenerationsInFlow(ctx, state); err != nil {
-			return err
+		if !taken {
+			if err := self.takeGenerationsInFlow(ctx, state); err != nil {
+				return err
+			}
 		}
 		cause, due, err := self.rotationDueInFlow(state)
 		if err != nil || !due {
@@ -387,8 +391,10 @@ func (self *gkmGroupManager) runPendingInFlow(ctx context.Context) error {
 		}
 		// gkm's newest generation before any commit (QD-956): a rotation that committed nothing reaches a leaf by no
 		// epoch, and gkm refuses a header below gen/'s newest, so it is taken here as a sync takes it
-		if err := self.refreshGenerationsInFlow(ctx, state); err != nil && !errors.Is(err, ErrGkmKeyMissing) {
-			return err
+		if !taken || 0 < passCount {
+			if err := self.refreshGenerationsInFlow(ctx, state); err != nil && !errors.Is(err, ErrGkmKeyMissing) {
+				return err
+			}
 		}
 		if _, err := self.catchUpInFlow(ctx, state); err != nil {
 			return err

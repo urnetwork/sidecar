@@ -1318,6 +1318,51 @@ func TestComputeRaiseBudgetFilesKind21(t *testing.T) {
 	}
 }
 
+// A host whose one gateway grant's calls are charged to agentId.
+type testGrantComputeHost struct {
+	*testComputeHost
+	grantId Id
+	agentId Id
+}
+
+// See computeGrantAgents.
+func (self *testGrantComputeHost) gatewayGrantAgentId(grantId Id) (Id, error) {
+	if grantId != self.grantId {
+		return Id{}, errors.New("no such grant")
+	}
+	return self.agentId, nil
+}
+
+// A gateway grant's raise names its agent in the clear field the broker reads, whose budgets the broker then lifts, and
+// the grant in the sealed detail alone. One of a grant that does not stand is never filed (QD-1436).
+func TestGrantRaiseNamesItsAgent(t *testing.T) {
+	registered := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
+	computeBudgetRaiseEffectSource = func(client *ComputeClient, action *StoredCanonicalAction) SidecarEffect {
+		return &testComputeEffect{}
+	}
+	host := &testGrantComputeHost{testComputeHost: newTestComputeHost(t, testComputeApi(nil)), grantId: NewId(), agentId: NewId()}
+	client, err := NewComputeClient(&ComputeClientArgs{Host: host, manual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	args := &ComputeBudgetRaiseArgs{GrantId: &host.grantId, Period: "day", AmountNanoUsd: 2, CurrentNanoUsd: 1}
+	stored, _, err := client.BudgetRaiseAction(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored.Action.GetBudget().GetAgentId(), host.agentId.Bytes()) || len(stored.Action.GetSealedDetail()) == 0 ||
+		bytes.Contains(stored.Bytes, host.grantId.Bytes()) {
+		t.Fatalf("the grant's raise is %+v", stored.Action)
+	}
+	unknown := NewId()
+	args.GrantId = &unknown
+	if _, err := client.RaiseBudget(t.Context(), args); !errors.Is(err, ErrComputeBudgetRaiseInvalid) || len(host.authorized()) != 0 {
+		t.Fatalf("a raise of a grant that does not stand: %v, %d filed", err, len(host.authorized()))
+	}
+}
+
 // An effect a test hands the gate: it records nothing and is never run here, since the test's gate runs none.
 type testComputeEffect struct{}
 

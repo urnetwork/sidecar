@@ -220,7 +220,7 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 					self.sidecar.log.Warningf("[config]the MemberRevoke of %s may lose something: %s", memberId, inbox.Notice())
 				}
 			}
-			if err := self.sidecar.signMovedAgainBefore(ctx, state, plan.DeviceIds); err != nil {
+			if err := self.sidecar.signMovedAgainBefore(ctx, state, state.movedRemoval(plan.DeviceIds, &memberId)); err != nil {
 				self.sidecar.log.Warningf("[config]the MemberRevoke of %s goes before what they moved in is signed for: %v", memberId, err)
 			}
 		}

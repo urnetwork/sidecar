@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -11,7 +13,7 @@ import (
 )
 
 // A device that joins its network's own store publishes on over the follower that stands then (REC-2 on a NAS's store).
-// The one it had is closed, and a service that kept it refused every publish until the daemon was started again.
+// The one it had is closed, and a service that keeps it refuses every publish until the daemon is started again.
 func TestDesktopTlsPublishesOverTheFollowerThatReplacedItsOwn(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
@@ -54,4 +56,39 @@ func TestDesktopTlsPublishesOverTheFollowerThatReplacedItsOwn(t *testing.T) {
 		t.Fatal("the TLS service still follows the closed follower")
 	}
 	awaitChecked("over the follower that replaced the first")
+}
+
+// Hands the warnings over as they come.
+type testDesktopTlsLog struct {
+	sidecar.Logger
+	warned chan string
+}
+
+func (self *testDesktopTlsLog) Warningf(format string, args ...any) {
+	self.warned <- fmt.Sprintf(format, args...)
+}
+
+// A serve that panics is said and leaves the daemon: the service goes on to the follower that comes next, and ends as it
+// is closed.
+func TestDesktopTlsServeThatPanicsLeavesTheDaemon(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	log := &testDesktopTlsLog{Logger: sidecar.NewNoopLogger(), warned: make(chan string, 1)}
+	// no follower stands, which a serve does not expect
+	service := &urDesktopTls{network: &urDaemonNetwork{}, cancel: cancel, done: make(chan struct{}), replaced: make(chan struct{})}
+	go service.run(ctx, log)
+	awaitWarning := func(when string) {
+		t.Helper()
+		select {
+		case warning := <-log.warned:
+			if !strings.Contains(warning, "TLS is not served") {
+				t.Fatalf("%s: %q", when, warning)
+			}
+		case <-time.After(urTestTimeout):
+			t.Fatalf("%s: nothing was said", when)
+		}
+	}
+	awaitWarning("a serve that panicked")
+	service.follow(&sidecar.SidecarConfigFollower{})
+	awaitWarning("the serve over the follower after it")
+	service.Close()
 }

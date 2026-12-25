@@ -255,6 +255,11 @@ func FoldAclRepos(repos []*protocol.AclRepo, entries []AclAccessLogEntry) ([]*pr
 			if deletion == nil || !bytes.Equal(deletion.GetDeletionId(), body.GetDeletionId()) || deletion.GetNow() || deletion.GetRestoredAt() != 0 {
 				return nil, ErrAclAccessLogFold
 			}
+			if AclRepoIsTeamInbox(repo) && aclTeamInboxStands(next) {
+				// a restore beside a standing Team inbox, which no check takes, folds to nothing, as a second one's
+				// creation does
+				return nil, ErrAclAccessLogFold
+			}
 			deletion.RestoredAt = at
 		case *protocol.RepoVersioning:
 			repo, err := repoForWrite(body.GetRepoId())

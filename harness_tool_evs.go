@@ -138,6 +138,7 @@ var (
 	errHarnessEvsCollected   = errors.New("this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version")
 	errHarnessEvsDropped     = errors.New("EVS_DROPPED: this version's history was dropped, so nothing of it is read")
 	errHarnessEvsSecret      = errors.New("the content holds what reads as a secret, which a shared repo never takes: write it to your vault, or leave it out")
+	errHarnessEvsUnchecked   = errors.New("your person's redaction list cannot be read now, so nothing is written to a shared repo: tell them, and write it to your vault meanwhile")
 	errHarnessEvsTooLarge    = errors.New("the file is past what a read in the Harness holds: the person can read it with ur evs in their own terminal")
 	errHarnessEvsOutward     = errors.New("this write is outward and could not go through the gate")
 	errHarnessEvsUncertain   = errors.New("the write's outcome is not known yet: send the same call again")
@@ -950,6 +951,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	if !utf8.ValidString(text) {
 		out.Encoding = "base64"
 		text = base64.StdEncoding.EncodeToString(content.buffer.Bytes())
+		result.Encoded(content.buffer.Bytes())
 	}
 	if info.Provenance.MarksLimitedUse() {
 		// a version a marked run wrote: this run takes the mark, write-ahead, before these bytes are in the result, so the
@@ -1052,7 +1054,11 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 	if shared && !remove {
 		// a git ref's message reaches everyone the files do
 		for _, text := range [][]byte{plan.content, []byte(plan.message)} {
-			if matches, err := network.ScanSharedWrite(text); err != nil || 0 < len(matches) {
+			matches, err := network.ScanSharedWrite(text)
+			if err != nil {
+				return nil, errHarnessEvsUnchecked
+			}
+			if 0 < len(matches) {
 				return nil, errHarnessEvsSecret
 			}
 		}

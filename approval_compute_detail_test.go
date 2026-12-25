@@ -241,7 +241,7 @@ func TestVersion5SealedDetailOpensBesideItsOwnClearFieldsAlone(t *testing.T) {
 }
 
 // A detail is held to its action: kind 19's names its enclave and a role and no grant; kind 21's names no enclave, role
-// or harness, and a grant only where field 43 names no agent; no field this build cannot name.
+// or harness, and a grant alone, as before QD-1436, or beside its agent in field 43; no field this build cannot name.
 func TestVersion5SealedDetailHeldToItsAction(t *testing.T) {
 	create := testComputeActions(t)[SidecarActionEnclaveCreate]
 	raise := testComputeActions(t)[SidecarActionComputeBudgetRaise]
@@ -262,7 +262,7 @@ func TestVersion5SealedDetailHeldToItsAction(t *testing.T) {
 		"a create naming a grant":        {action: create, detail: &protocol.CanonicalActionDetail5{Name: "builder", Role: 1, GrantId: testComputeId(1)}},
 		"an agent's raise":               {action: raise, detail: &protocol.CanonicalActionDetail5{}, ok: true},
 		"a grant's raise":                {action: grantRaise, detail: &protocol.CanonicalActionDetail5{GrantId: testComputeId(1)}, ok: true},
-		"a raise naming both":            {action: raise, detail: &protocol.CanonicalActionDetail5{GrantId: testComputeId(1)}},
+		"a grant's with its agent":       {action: raise, detail: &protocol.CanonicalActionDetail5{GrantId: testComputeId(1)}, ok: true},
 		"a raise naming an enclave":      {action: raise, detail: &protocol.CanonicalActionDetail5{Name: "builder"}},
 		"a raise naming a harness":       {action: raise, detail: &protocol.CanonicalActionDetail5{Harness: "ur"}},
 		"a field this build cannot name": {action: create, detail: unknown},
