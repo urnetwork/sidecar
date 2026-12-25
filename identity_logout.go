@@ -78,7 +78,7 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		self.postReplacedRemovesBeforeWipe(ctx, secrets)
 	}
 	if record != nil && self.clientLive() {
-		self.holdForSignOut(*networkId, secrets, record.identity)
+		defer self.holdForSignOut(*networkId, secrets, record.identity)()
 		// the sign-out lands before the client goes, and it needs that client's token to post
 		removed, err := self.signOut(ctx, record.identity)
 		if err != nil {
@@ -154,24 +154,44 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	return nil
 }
 
-// Has the Sidecar hold what signs and posts its sign-out, the keychain's identity and that client's token, where it holds
-// no identity: the run loop takes it away at each pass in which a pending binding does not finish, which can be every one
-// for as long as api takes no bind. Where the sign-out does not land, the identity stays until the loop's next pass, and the
-// token until the next generation brings its own. A network restored from another machine's copy signs nothing: the
-// sidecar it names lives there. Called with enrollLock held, under which that pass takes the identity away.
-func (self *Sidecar) holdForSignOut(networkId Id, secrets SidecarSecrets, identity *SidecarIdentity) {
-	if self.currentIdentity() != nil || self.instance.networkRestored(&networkId) || !self.setIdentityOf(networkId, secrets, identity) {
-		return
+// Has the Sidecar hold what signs and posts its sign-out, the keychain's identity and that client's token. It holds no
+// identity where a pending binding does not finish: the run loop takes it away at each such pass, which can be every one
+// for as long as api takes no bind. It holds no token where no client runs, that one included and one that does not start,
+// as over a damaged subprotocol store. The answer ends the hold with the logout. Where the sign-out does not land, the
+// identity stays until the loop's next pass, and the token until the next generation brings its own. A network restored
+// from another machine's copy signs nothing: the sidecar it names lives there. Called with enrollLock held, under which
+// that pass takes the identity away.
+func (self *Sidecar) holdForSignOut(networkId Id, secrets SidecarSecrets, identity *SidecarIdentity) func() {
+	none := func() {}
+	if self.instance.networkRestored(&networkId) || self.currentIdentity() == nil && !self.setIdentityOf(networkId, secrets, identity) {
+		return none
 	}
 	if self.sidecarApi.currentByJwt() != "" {
-		return
+		return none
 	}
 	byJwt, err := loadSidecarByJwt(secrets)
 	if err != nil {
 		self.log.Infof("[identity]no client token to post a sign-out with: %s", err)
-		return
+		return none
 	}
+	hold := func(signingOut bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.signingOut = signingOut
+	}
+	hold(true)
 	self.sidecarApi.SetByJwt(byJwt)
+	return func() {
+		hold(false)
+		self.wake()
+	}
+}
+
+// Whether a logout posts with a token it installed itself, no client running.
+func (self *Sidecar) isSigningOut() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.signingOut
 }
 
 // Wipes the network a logout took away from the Sidecar, once nothing of it runs: the run loop ends the generation, and

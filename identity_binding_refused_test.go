@@ -515,24 +515,6 @@ func (self *testEnrollWorld) startWithPendingPairing(t *testing.T, settings *Sid
 	return childId
 }
 
-// Starts the device again on its files with settings and transport, nil for the world's api.
-func (self *testEnrollWorld) startAgain(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) {
-	t.Helper()
-	if err := self.sidecar.CloseAndWait(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	self.instance.Close()
-	self.instance = newInstanceOn(t, self.backend, newFakeKeyStore())
-	self.sidecar = newTestRunningSidecar(t, self.instance, &self.api.networkId, settings)
-	if transport == nil {
-		transport = self.api
-	}
-	self.sidecar.sidecarApi.setTransport(transport)
-	if err := self.instance.Unlock(testPass); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // An api that never answers a bind, until its request ends.
 type testHangingBinds struct {
 	http.RoundTripper

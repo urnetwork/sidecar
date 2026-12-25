@@ -208,6 +208,10 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	self.instance.finishStartOverReceipt(*networkId, secrets)
+	if self.isSigningOut() {
+		// the logout wakes the loop as it ends
+		return
+	}
 	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
 		if self.runningGeneration() == nil {
 			self.publishPausedEnrollment(identity.Generation)

@@ -8,7 +8,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 )
 
 // A platform that opens no client until release is closed, and closes opening once it is asked for one.
@@ -107,5 +109,43 @@ func TestALateKeychainReadBringsNoSignedOutIdentityBack(t *testing.T) {
 	}
 	if world.sidecar.setIdentityOf(identity.NetworkId, secrets, identity) || world.sidecar.Identity() != nil {
 		t.Error("a read that ended after the logout put the signed-out identity back")
+	}
+}
+
+// A platform that opens no client.
+type testShutPlatform struct {
+	*testSidecarPlatform
+}
+
+func (testShutPlatform) OpenClient(context.Context, *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
+	return nil, errors.New("synthetic: no client opens")
+}
+
+// A device whose client does not start, as over a damaged subprotocol store, holds its identity and no token. Its logout
+// posts the sign-out with the token of its keychain, where each one was told to try again once api answers.
+func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	identity := world.sidecar.currentIdentity()
+	world.startAgain(t, testSidecarSettings(testShutPlatform{newTestSidecarPlatform()}), nil)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if err := world.sidecar.awaitPassEnded(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if world.sidecar.currentIdentity() == nil || world.sidecar.runningGeneration() != nil || world.sidecar.sidecarApi.currentByJwt() != "" {
+		t.Fatal("the fixture's client started")
+	}
+	installTestRevocationAuthority(t, world.sidecar, identity.SidecarId, testAdmissionRow(identity.SidecarId, 0))
+	if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if count, removed := world.api.deltaPostCount(), world.api.removedSoFar(); count != 1 || !slices.Equal(removed, []Id{identity.ClientId}) {
+		t.Errorf("%d statements posted, removed %v, want one and the client %s", count, removed, identity.ClientId)
+	}
+	if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 {
+		t.Errorf("the logout left %d network files", len(files))
 	}
 }

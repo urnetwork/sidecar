@@ -408,6 +408,24 @@ func newTestEnrollWorldOn(t *testing.T, backend SidecarStoreBackend) *testEnroll
 	return world
 }
 
+// Starts the device again on its files with settings and transport, nil for the world's api.
+func (self *testEnrollWorld) startAgain(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) {
+	t.Helper()
+	if err := self.sidecar.CloseAndWait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	self.instance.Close()
+	self.instance = newInstanceOn(t, self.backend, newFakeKeyStore())
+	self.sidecar = newTestRunningSidecar(t, self.instance, &self.api.networkId, settings)
+	if transport == nil {
+		transport = self.api
+	}
+	self.sidecar.sidecarApi.setTransport(transport)
+	if err := self.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An enrollment with a plain auth key.
 func (self *testEnrollWorld) enroll(ctx context.Context) error {
 	return self.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()})
