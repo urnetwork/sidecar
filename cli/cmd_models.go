@@ -14,6 +14,9 @@
 //	    daemon, so an interrupt stops the watching, not the pull
 //	ur models remove <name>
 //	    a local model's files, every state of them
+//	ur models tiers [--json], ur models tiers accept, ur models tiers (on | off) <tier>
+//	    who can read the person's work: the page of the privacy tiers, its acceptance and its switches
+//	    (cmd_models_tiers.go)
 //	ur models settings [--json]
 //	    the person's models key (§16.4); in text, then where this device's remote model calls may leave from, each
 //	    choice with what the company would see and why one is refused here (models.egresses, DESIGN-COMPUTE §30.8),
@@ -58,6 +61,7 @@ const urModelsUsage = "  ur models [--local | --tee | --provider=<p> | --harness
 	"  ur models set --task=<type> --pick=<id> [--network=<net>]\n" +
 	"  ur models pull <name> [--network=<net>]\n" +
 	"  ur models remove <name> [--network=<net>]\n" +
+	urModelTiersUsage + "\n" +
 	"  ur models settings [--json] [--network=<net>]\n" +
 	"  ur models set [--default=<name>] [--any-seller=<name>] [--residency=<rule>] [--tee-only=<on_off>] [--sign-in-mail=<mode>] [--mcp-mail=<on_off>] [--allow=<glob>...] [--alternate=<model_entries>] [--network=<net>]\n" +
 	"  ur models set --harness=<h> --tier=<t> <name> [--network=<net>]\n" +
@@ -258,6 +262,8 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		cli.printf("removed %s's files from this device\n", sidecar.HarnessSanitizeLine(name))
 		return nil
+	case urOptionBool(options, "tiers"):
+		return runUrModelTiers(ctx, cli, network, options, jsonOut)
 	case urOptionBool(options, "settings"):
 		return runUrModelsSettings(ctx, cli, network, jsonOut)
 	case urOptionBool(options, "set"):
@@ -297,8 +303,14 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				}
 			}
 		}
-		if err := printUrPicker(cli, listing.Picker, id, jsonOut); err != nil || jsonOut || id == "" {
+		if err := printUrPicker(cli, listing.Picker, id, jsonOut); err != nil || jsonOut {
 			return err
+		}
+		if id == "" {
+			for _, line := range urModelsUnderLines(listing) {
+				cli.printf("%s\n", line)
+			}
+			return nil
 		}
 		for _, entry := range listing.Entries {
 			if entry.Name == id && entry.Tuned != nil {
@@ -406,6 +418,10 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			}
 			parts = []string{urModelsName(choice.Display(), false), urModelsName(strings.Join(efforts, "|"), false), urModelsName(choice.Path, false), state}
 		}
+		if tier := urModelTierWords(entry.Tier); tier != "" {
+			// after the name, as every pill stands
+			parts = slices.Insert(parts, 1, tier)
+		}
 		if entry.Remote != nil && entry.Remote.ServingCodeUnmeasured {
 			// AP's limit (§4.3, §4.5): the TEE's evidence covers the provider's base image, not the serving code
 			// that reads a request
@@ -459,11 +475,28 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 	if len(listing.Entries) == 0 {
 		lines = append(lines, "no model is offered here")
 	}
+	lines = append(lines, urModelsUnderLines(listing)...)
 	if listing.LocalUnavailable != "" {
 		lines = append(lines, "no local model: "+sidecar.HarnessSanitizeLine(listing.LocalUnavailable))
 	}
 	if listing.RemoteUnavailable != "" {
 		lines = append(lines, "no remote model: "+sidecar.HarnessSanitizeLine(listing.RemoteUnavailable))
+	}
+	return lines
+}
+
+// What stands under the models: web search, which is a provider like any other, and the tiers that are off.
+func urModelsUnderLines(listing *sidecar.InferModelsListing) []string {
+	lines := []string{}
+	for _, search := range listing.Search {
+		parts := []string{"web search", sidecar.HarnessSanitizeLine(search.Name)}
+		if tier := urModelTierWords(search.Tier); tier != "" {
+			parts = append(parts, tier)
+		}
+		lines = append(lines, strings.Join(parts, "  "))
+	}
+	if line := urModelTiersOffLine(listing.TiersOff); line != "" {
+		lines = append(lines, line)
 	}
 	return lines
 }
@@ -559,6 +592,15 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 	}
 	if len(settings.Residency) > 0 {
 		lines = append(lines, "Residency "+sidecar.HarnessSanitizeLine(string(settings.Residency)))
+	}
+	tiers := []string{}
+	for _, tier := range settings.Tiers {
+		if words := urModelTierWords(tier); words != "" && (settings.NetworkTiers == nil || slices.Contains(settings.NetworkTiers, tier)) {
+			tiers = append(tiers, words)
+		}
+	}
+	if 0 < len(tiers) {
+		lines = append(lines, "privacy tiers on: "+strings.Join(tiers, ", "))
 	}
 	teeOnly := "off"
 	if settings.TeeOnly {
