@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -54,10 +55,16 @@ type EvsComponent struct {
 	removeStatus func()
 
 	stateLock sync.Mutex
-	// the running generation's env, nil between generations
-	env                 *SidecarEnv
+	// the running generation, nil between generations
+	attachment          *evsComponentAttachment
 	removeEffectLookups func()
 	closed              bool
+}
+
+// One generation the component follows, and how many of its notices stand in its queue, taken and not yet run.
+type evsComponentAttachment struct {
+	env         *SidecarEnv
+	queuedCount atomic.Int64
 }
 
 // The component of client, which AddComponent or NewSidecar attaches. A client the composition did not enable the
@@ -146,16 +153,18 @@ func (self *Sidecar) EvsClient() *EvsClient {
 }
 
 // Follows one generation: subscribes to its push feed's evs: family, whose hints its queue carries until env.Ctx
-// ends. A generation whose dispatcher has no push client yet attaches without hints.
+// ends, and which first tells of each repo it saw move before this ran. A generation whose dispatcher has no push
+// client yet attaches without hints.
 func (self *EvsComponent) Attach(env *SidecarEnv) error {
+	attachment := &evsComponentAttachment{env: env}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.env = env
+		self.attachment = attachment
 	}()
 	remove := func() {}
 	if env.Subprotocol != nil {
-		if unsubscribe, err := env.Subprotocol.Subscribe(PushTopicEvsPrefix, func(notice PushNotice) {
+		if unsubscribe, err := env.Subprotocol.subscribeCaughtUp(PushTopicEvsPrefix, func(notice PushNotice) {
 			switch {
 			case notice.Kind == uint32(protocol.MessageType_EVS_HEAD_CHANGED) && 0 < len(notice.Hint):
 				self.ReceiveHint(notice.Topic, notice.Version, notice.Hint)
@@ -201,10 +210,14 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go func() {
 		<-env.Ctx.Done()
 		remove()
+		if 0 < attachment.queuedCount.Load() {
+			// a queue drops what still stands in it as its generation ends
+			self.client.NoteIncompleteReset()
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.env == env {
-			self.env = nil
+		if self.attachment == attachment {
+			self.attachment = nil
 		}
 	}()
 	return nil
@@ -216,7 +229,7 @@ func (self *EvsComponent) Close() {
 	removeEffectLookups := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.env = nil
+		self.attachment = nil
 		self.closed = true
 		remove := self.removeEffectLookups
 		self.removeEffectLookups = nil
@@ -242,22 +255,41 @@ func (self *EvsComponent) receiveResync(topic string, version uint64) bool {
 	if err != nil || repoId.String() != idText {
 		return false
 	}
-	env := func() *SidecarEnv {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.env
-	}()
-	if env == nil {
-		return false
-	}
-	return env.Enqueue(0, func(ctx context.Context) {
+	return self.enqueueNotice(0, func() {
 		self.client.ReceiveResync(repoId, version)
 	})
 }
 
+// Hands run, one notice's work, to the running generation's queue without waiting, false when there is none or the
+// queue refuses it. The push client keeps a version as applied once it gave the notice, so no later page names what a
+// queue dropped: the subscriptions then read every repo, as after a reset that did not complete.
+func (self *EvsComponent) enqueueNotice(byteCount int, run func()) bool {
+	attachment := func() *evsComponentAttachment {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.attachment
+	}()
+	if attachment == nil {
+		self.client.NoteIncompleteReset()
+		return false
+	}
+	attachment.queuedCount.Add(1)
+	taken := attachment.env.Enqueue(byteCount, func(ctx context.Context) {
+		run()
+		attachment.queuedCount.Add(-1)
+	})
+	if !taken {
+		attachment.queuedCount.Add(-1)
+	}
+	if !taken || attachment.env.Ctx.Err() != nil {
+		self.client.NoteIncompleteReset()
+	}
+	return taken
+}
+
 // A hint on evs:<repo_id>: topic, PushHint.version and its delta. Hands it to the running generation's queue without
 // waiting, false when there is none, the topic is not an evs repo's, or the queue is full, in which case it is dropped
-// and counted there: a hint is a prompt, and the hourly resync covers a lost one (§11.10's gap row).
+// and counted there, and every subscribed repo is read (enqueueNotice; §11.10's gap row).
 func (self *EvsComponent) ReceiveHint(topic string, version uint64, delta []byte) bool {
 	idText, found := strings.CutPrefix(topic, PushTopicEvsPrefix)
 	if !found {
@@ -267,16 +299,8 @@ func (self *EvsComponent) ReceiveHint(topic string, version uint64, delta []byte
 	if err != nil || repoId.String() != idText {
 		return false
 	}
-	env := func() *SidecarEnv {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.env
-	}()
-	if env == nil {
-		return false
-	}
 	deltaCopy := append([]byte{}, delta...)
-	return env.Enqueue(len(deltaCopy), func(ctx context.Context) {
+	return self.enqueueNotice(len(deltaCopy), func() {
 		self.client.ReceiveHint(repoId, version, deltaCopy)
 		self.askMapper(repoId, deltaCopy)
 	})
