@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 )
@@ -232,6 +233,31 @@ func (self *harnessViewLog) keptAfter(agentId Id) uint64 {
 		return ring.journal.keptAfter()
 	}
 	return 0
+}
+
+// The seq before the agent's newest start or settling that is kept, whether it works since, and whether one is kept.
+func (self *harnessViewLog) workAfter(agentId Id) (before uint64, works bool, kept bool) {
+	events := func() []harnessEventJournalEntry {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if ring, ok := self.agentRings[agentId]; ok {
+			return slices.Clone(ring.journal.events)
+		}
+		return nil
+	}()
+	for _, event := range slices.Backward(events) {
+		var envelope struct {
+			Type HarnessEventType `json:"type"`
+		}
+		if json.Unmarshal(event.json, &envelope) != nil {
+			continue
+		}
+		switch envelope.Type {
+		case HarnessEventAgentStart, HarnessEventAgentSettled:
+			return event.seq - 1, envelope.Type == HarnessEventAgentStart, true
+		}
+	}
+	return 0, false, false
 }
 
 // Marks the person attached to the run for the life of session, the done channel of the view's session, once for each

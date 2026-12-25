@@ -71,7 +71,8 @@ func (self *HarnessUiBroker) relayedSince(agentId Id, after uint64) (uint64, boo
 // Without a cursor of the caller's it is the newest event, or the one before
 // the oldest dialog that still waits: nothing else would show the person who
 // attaches now what the agent waits for. So with a cursor the log no longer
-// reaches.
+// reaches, where it is also the one before the agent came to rest: a view that
+// took it to be working would have the person's next line wait in its queue.
 func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCommand) error {
 	refuse := func() error {
 		return self.codec.WriteResponse(NewHarnessRpcFailure(cmd.Id, cmd.Type, harnessRpcManageRefusal))
@@ -100,6 +101,10 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 		from, lost, follows := view.resume(id, after, self.harness.stamper.seqOf(id))
 		if lost && follows {
 			from = asked(id, from)
+			// a status watch takes nothing else, and one that takes everything is spared what a working agent did
+			if before, works, kept := view.workAfter(id); kept && (!works || opts.Level == "status") {
+				from = min(before, from)
+			}
 		}
 		if follows {
 			next[id] = from
