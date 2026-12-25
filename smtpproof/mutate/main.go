@@ -1,5 +1,5 @@
 // Measures what smtpproof's tests would notice. It takes one thing at a time out of the circuits, the edge's
-// gate and what they rest on, a constraint, a refusal, one alternative of a refusal, a bound, a public value
+// gate and what they rest on, a constraint, a refusal, one alternative of a refusal, a bound, a public bit
 // or an update of the gate's state, runs the tests that come to that place, and lists what no test missed.
 // testdata/mutations/table.md is the other half: there a witness is broken and each check must refuse it.
 //
@@ -46,7 +46,7 @@ import (
 )
 
 // Tests that hold a circuit to a digest, a size or a cost, or the documents to the code.
-var fingerprintTests = regexp.MustCompile(`^(TestShapeDigestsAreThisBuilds|TestABuildWhoseTableNamesAnotherDigestRefusesTheShape|TestProductionShapesFillOneDomain|TestSpecMdNamesEveryProductionShape|.*(Sizes|Cost|Costs|Budget)(Are|Is)?(SpecMds?)?|TestCompressGadgetMatchesTheReferenceAndItsBudget)$`)
+var fingerprintTests = regexp.MustCompile(`^(TestCircuitSetDigestIsPinned|TestPartCircuitCostsOfARealSend|TestPartBitBoundHoldsOverRealParts|Test.*VectorsReproduce)$`)
 
 type mutateSettings struct {
 	// Tests that took less than this together run in one process, and a slower one alone.
@@ -507,15 +507,13 @@ func inOrder(mutants []*mutant) {
 			rank = 0
 		case mutant.Group == "TLS parsing" || mutant.Group == "proof system":
 			rank = 1
-		case mutant.Group == "circuit" || mutant.Group == "part circuits" || mutant.Group == "F2 gadgets":
+		case mutant.Group == "part circuits" || mutant.Group == "F2 gadgets":
 			first := mutant.File + " " + mutant.Function + " " + mutant.Kind
 			rank = 3
 			if !seen[first] {
 				rank = 2
 			}
 			seen[first] = true
-		case mutant.Group == "key set":
-			rank = 4
 		}
 		ranks[mutant.Id] = rank
 	}
@@ -629,7 +627,7 @@ func (self *measurement) report(mutants []*mutant, only string, unfinished bool)
 		fmt.Fprintf(&out, "\nLeft out, since each takes longer than one run may: %s. What only they would notice stands below as not noticed.\n", strings.Join(self.aside, ", "))
 	}
 	out.WriteString("\n| Part | Taken away | Mutations | Noticed | By a digest or size alone | Not noticed | No test comes there | Not measured |\n|---|---|---|---|---|---|---|---|\n")
-	kinds := []string{kindAssert, kindWire, kindTerm, kindConstant, kindPublic, kindRefusal, kindPassedOn, kindAlternative, kindBound, kindState, kindTranscript, kindCall}
+	kinds := []string{kindAssert, kindWire, kindTerm, kindConstant, kindRefusal, kindPassedOn, kindAlternative, kindBound, kindState, kindTranscript, kindCall}
 	total := make([]int, 6)
 	row := func(name string, kind string, counts []int) {
 		fmt.Fprintf(&out, "| %s | %s | %d | %d | %d | %d | %d | %d |\n", name, kind, counts[0], counts[1], counts[2], counts[3], counts[4], counts[5])

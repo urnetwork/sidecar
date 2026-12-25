@@ -21,7 +21,7 @@ type rule struct {
 	text    string
 	// Tests over the plain relation, the prover's own check and the circuits' reference.
 	relation []string
-	// Tests over a circuit: the F2 part circuits, or a compiled one on gnark's solver while Groth16 stays.
+	// Tests over a part's circuit.
 	circuit []string
 	// Tests that make a real proof, or verify one.
 	proof []string
@@ -50,7 +50,7 @@ var rules = []*rule{
 	{
 		section: "1", text: "exactly `recipient_count` recipients, all at `recipient_domain`",
 		relation: []string{"TestZ4RefusesEveryWrongCommand", "TestZ4RefusesAWrongRecipientCount", "TestZ4RefusesAnEnvelopeWithNoRecipient"},
-		circuit:  []string{"TestRecordCircuitAgreesWithTheRelation", "TestEnvelopeCircuitChecksTheEnvelope", "TestPartCircuitChecksALocalPartsOctets", "TestEnvelopeCircuitAcceptsOneTenAndElevenRecipients"},
+		circuit:  []string{"TestRecordCircuitAgreesWithTheRelation", "TestEnvelopeCircuitChecksTheEnvelope", "TestPartCircuitChecksALocalPartsOctets", "TestEnvelopeCircuitAcceptsOneTenAndSixtyThreeRecipients"},
 		proof:    []string{"TestForgedMessagesFailUnderRealProofs"},
 		edge:     []string{"TestGateStep8HoldsRolesKindsAndK", "TestAHugeDeclaredRecipientCountCostsNothing", "TestRecordTemplatesHoldALocalPartOfOneToSixtyFourOctets"},
 	},
@@ -64,7 +64,7 @@ var rules = []*rule{
 	{
 		section: "1", text: "a From in `header_from_domain`",
 		relation: []string{"TestZ5RefusesEverySmuggledHeader", "TestCustomDomainHeaderBlockSatisfiesZ5UnderItsOwnDomain", "FuzzCheckHeaderBlock"},
-		circuit:  []string{"TestMessageCircuitAgreesWithTheRelationOnHeaders", "TestMessageCircuitRefusesAnyPositionsForAHostileFrom", "TestHeaderCircuitAgreesWithTheRelation"},
+		circuit:  []string{"TestMessageCircuitAgreesWithTheRelationOnHeaders", "TestMessageCircuitRefusesAHostileFrom", "TestHeaderCircuitAgreesWithTheRelation"},
 		proof:    []string{"TestForgedMessagesFailUnderRealProofs"},
 		edge:     []string{"TestHeaderCircuitTheGateAndTheCheckerRefuseAlike", "TestFs31MaliciousSender"},
 	},
@@ -96,20 +96,20 @@ var rules = []*rule{
 	},
 	{
 		section: "1", text: "the edge learns nothing about the keys, the plaintext",
-		relation: []string{"TestCommitBlindsAreFresh"},
-		proof:    []string{"TestVerifySetupRefusesWhatIsNotTheCeremony"},
-		edge:     []string{"TestE2DoesNotKeepTheSecret", "TestHooksSeeWhatTheEdgeHolds", "TestHooksSeeEveryCommitBlind", "TestReplyCutsFallAtRepliesEnds", "TestHeaderSplitCutsByLengthAlone", "TestEnvelopeGroupsAreAFunctionOfPublicValues"},
+		relation: []string{"TestHashCommitmentsAreFreshAndKeptApart"},
+		proof:    []string{"TestTheSameMailProvenTwiceUnderRealProofs"},
+		edge:     []string{"TestE2DoesNotKeepTheSecret", "TestHooksSeeWhatTheEdgeHolds", "TestHooksSeeEveryCommitBlind", "TestReplyCutsFallAtRepliesEnds", "TestHeaderCutsCoverTheBlock", "TestTheNewPlannersGroupsAreAFunctionOfPublicValues"},
 	},
 	{
 		section: "8", text: "Key substitution: one ciphertext",
 		relation: []string{"TestZ1RefusesKeySubstitution", "TestZ1RefusesASubstitutedIv", "TestZ1RefusesASubstitutedServerKey", "TestZ1RefusesAnUnrelatedSecret", "TestZ1BindsTheHandshakeInputs", "TestZ2RefusesAClaimedPlaintextTheCiphertextDoesNotHold"},
 		circuit:  []string{"TestZ1CircuitDerivesARealConnectionsKeys", "TestZ1CircuitIn12DerivesARealConnectionsKeys", "TestZ1CircuitIn12CoversEveryTailLength", "TestZ1CircuitRefusesTheKeyThatOpensARecordBenignly", "TestMutatedWitnessZ1", "TestMutatedWitnessZ2"},
-		proof:    []string{"TestGroth16ProofOfARealEhlo", "TestGroth16RefusesEachPublicInputOneBitOff", "TestEveryPublicInputCountsUnderRealProofs", "TestMutatedWitnessesFailUnderRealProofs"},
+		proof:    []string{"TestPartProofsVerifyFromTheStatementBytes", "TestEveryPublicInputCountsUnderRealProofs", "TestMutatedWitnessesFailUnderRealProofs"},
 		edge:     []string{"TestFs31MaliciousSender"},
 	},
 	{
 		section: "8", text: "Key substitution between parts",
-		circuit: []string{"TestKeyPartBindsBothDirections", "TestLaterPartOpensTheKeyPartsCommitment", "TestMutatedWitnessZ1"},
+		circuit: []string{"TestKeyPartBindsBothDirections", "TestLaterPartOpensTheKeyPartsCommitment", "TestPartCircuitRefusesAnotherConnectionsKeys", "TestMutatedWitnessZ1"},
 		proof:   []string{"TestMutatedWitnessesFailUnderRealProofs"},
 		edge:    []string{"TestGateSuppliesTheKeyCommitment", "TestGateStep4HoldsTheKeyPartToEhloAndCToItAlone", "TestFs31PartsBoundToOneKeyPart"},
 	},
@@ -148,7 +148,7 @@ var rules = []*rule{
 	{
 		section: "8", text: "Smuggled headers, a second From",
 		relation: []string{"TestZ5RefusesEverySmuggledHeader", "FuzzCheckHeaderBlock"},
-		circuit:  []string{"TestMessageCircuitAgreesWithTheRelationOnHeaders", "TestHeaderCircuitAgreesWithTheRelation", "TestHeaderCircuitAgreesWithTheRelationInDataMode", "TestMessageCircuitRefusesAnyPositionsForAHostileFrom", "TestMutatedWitnessZ5"},
+		circuit:  []string{"TestMessageCircuitAgreesWithTheRelationOnHeaders", "TestHeaderCircuitAgreesWithTheRelation", "TestHeaderCircuitAgreesWithTheRelationInDataMode", "TestMessageCircuitRefusesAHostileFrom", "TestMutatedWitnessZ5"},
 		proof:    []string{"TestForgedMessagesFailUnderRealProofs"},
 		edge:     []string{"TestHeaderCircuitTheGateAndTheCheckerRefuseAlike", "TestFs31MaliciousSender"},
 	},
@@ -161,7 +161,7 @@ var rules = []*rule{
 	},
 	{
 		section: "8", text: "A header or body record scanned from a forged state",
-		circuit: []string{"TestMutatedWitnessZ5", "TestMutatedWitnessZ6"},
+		circuit: []string{"TestPartCircuitRefusesAForgedCarry", "TestMutatedWitnessZ5", "TestMutatedWitnessZ6"},
 		proof:   []string{"TestMutatedWitnessesFailUnderRealProofs"},
 		edge:    []string{"TestGateSuppliesTheCarry", "TestGateStep11HoldsTheCarry", "TestFs31PartsBoundToOneKeyPart"},
 	},
@@ -248,59 +248,48 @@ var rules = []*rule{
 	},
 }
 
-// What a test file is about. A changed circuit keeps the statement, so the first two must pass as they are; a
-// changed proof system keeps the first alone. The third is written again with the circuits, by
-// SMTPPROOF_WRITE_VECTORS and its like or by hand from the measured sizes.
+// What a test file is about. A changed circuit keeps the statement, so the first two must pass as they are; a changed
+// proof system keeps the first alone. The third is written again with the circuits, by SMTPPROOF_WRITE_VECTORS and its
+// like or by hand from the measured sizes.
 const (
 	aboutStatement = "the statement and the edge"
 	aboutCircuit   = "the circuits against the relation"
 	aboutNumbers   = "sizes, digests and vectors of these circuits"
-	aboutNewProof  = "the new proof: its circuits, its prover and its check"
-	aboutGroth16   = "Groth16: keys, transcripts, loading and timing"
+	aboutProof     = "the proof: its prover, its check and what it costs"
 )
 
 var testFiles = map[string]string{
 	"adversary_test.go": aboutStatement, "assemble_relation_test.go": aboutStatement, "checker_agreement_test.go": aboutStatement,
-	"commit_test.go": aboutStatement, "custom_domain_relation_test.go": aboutStatement, "edge_fuzz_test.go": aboutStatement,
-	"edge_gate_test.go": aboutStatement, "edge_handshake_test.go": aboutStatement, "edge_test.go": aboutStatement,
-	"fs31_engine_test.go": aboutStatement, "fs31_guard_test.go": aboutStatement, "fs31_test.go": aboutStatement, "fuzz_test.go": aboutStatement,
-	"mutate_circuit_test.go": aboutStatement, "mutate_edge_test.go": aboutStatement, "mutate_test.go": aboutStatement,
-	"mx_fixture_test.go": aboutStatement, "part_bdat_test.go": aboutStatement, "part_data_test.go": aboutStatement,
-	"probe_test.go": aboutStatement, "prover_mail_records_test.go": aboutStatement, "prover_plan_test.go": aboutStatement,
-	"relation_test.go": aboutStatement, "session_test.go": aboutStatement, "settings_test.go": aboutStatement,
+	"custom_domain_relation_test.go": aboutStatement, "edge_fuzz_test.go": aboutStatement, "edge_gate_test.go": aboutStatement,
+	"edge_handshake_test.go": aboutStatement, "edge_test.go": aboutStatement, "forged_proof_test.go": aboutStatement,
+	"fs31_engine_test.go": aboutStatement, "fs31_guard_test.go": aboutStatement, "fs31_rows_test.go": aboutStatement,
+	"fs31_test.go": aboutStatement, "fuzz_test.go": aboutStatement, "honest_mail_test.go": aboutStatement, "main_test.go": aboutStatement,
+	"module_test.go": aboutStatement, "mutate_circuit_test.go": aboutStatement, "mutate_edge_test.go": aboutStatement,
+	"mutate_test.go": aboutStatement, "mx_fixture_test.go": aboutStatement, "part_bdat_test.go": aboutStatement,
+	"part_data_test.go": aboutStatement, "probe_test.go": aboutStatement, "prover_mail_records_test.go": aboutStatement,
+	"prover_plan_test.go": aboutStatement, "relation_test.go": aboutStatement, "send_world_test.go": aboutStatement,
+	"session_test.go": aboutStatement, "settings_test.go": aboutStatement, "sha256_state_test.go": aboutStatement,
 	"testhook_enabled_test.go": aboutStatement, "testhook_test.go": aboutStatement, "tls_client_test.go": aboutStatement,
-	"tls_fuzz_test.go": aboutStatement, "tls_vectors_test.go": aboutStatement, "honest_mail_test.go": aboutStatement,
-	// what the attacks ask holds for any proof system; the harness holds Groth16's and the new proof's bindings
-	"forged_proof_test.go": aboutStatement, "real_proof_export_test.go": aboutGroth16, "throwaway_keys_test.go": aboutGroth16,
-	"measure_shape_test.go": aboutGroth16, "fs31_rows_test.go": aboutStatement,
+	"tls_fuzz_test.go": aboutStatement, "tls_vectors_test.go": aboutStatement,
 
-	"backend_test.go": aboutCircuit, "private_wires_test.go": aboutCircuit, "circuit_agreement_test.go": aboutCircuit, "circuit_commit_test.go": aboutCircuit,
-	"circuit_headers_test.go": aboutCircuit, "circuit_records_test.go": aboutCircuit, "circuit_replies_test.go": aboutCircuit,
-	"circuit_scan_test.go": aboutCircuit, "circuit_test.go": aboutCircuit, "circuit_vectors_test.go": aboutCircuit,
+	"circuit_agreement_test.go": aboutCircuit, "circuit_headers_test.go": aboutCircuit, "circuit_records_test.go": aboutCircuit,
+	"circuit_replies_test.go": aboutCircuit, "circuit_scan_test.go": aboutCircuit, "part_circuit_rules_test.go": aboutCircuit,
+	"part_circuit_test.go": aboutCircuit, "part_keys_test.go": aboutCircuit, "part_lies_test.go": aboutCircuit,
 
-	"circuit_sizes_test.go": aboutNumbers, "spec_test.go": aboutNumbers,
+	"part_reference_test.go": aboutNumbers, "spec_test.go": aboutNumbers,
 
-	"part_backend_test.go": aboutGroth16, "prover_load_test.go": aboutGroth16, "prover_measure_test.go": aboutGroth16,
-	"part_check_test.go": aboutNewProof, "part_circuit_test.go": aboutNewProof, "part_vole_test.go": aboutNewProof,
-	"prover_f2_send_test.go": aboutNewProof, "prover_f2_test.go": aboutNewProof, "measure_vole_test.go": aboutNewProof,
-	"part_reference_test.go": aboutNumbers, "main_test.go": aboutStatement, "send_world_test.go": aboutStatement,
-
-	"setup_cache_test.go": aboutGroth16, "setup_fetch_test.go": aboutGroth16, "setup_test.go": aboutGroth16,
+	"measure_vole_test.go": aboutProof, "part_check_test.go": aboutProof, "part_vole_test.go": aboutProof,
+	"proof_version_test.go": aboutProof, "prover_f2_plan_test.go": aboutProof, "prover_f2_send_test.go": aboutProof,
+	"prover_f2_test.go": aboutProof, "prover_measure_test.go": aboutProof, "real_proof_export_test.go": aboutProof,
 }
 
 // Tests that are about something else than the rest of their file.
 var testExceptions = map[string]string{
-	"TestGroth16ProofOfARealEhlo": aboutGroth16, "TestDecodeProofRefusesWhatGnarkWouldAllocateFor": aboutGroth16,
-	"TestVerifiedSetupGivesKeysThatProve": aboutGroth16, "TestVerifySetupRefusesWhatIsNotTheCeremony": aboutGroth16,
-	"TestSetupRefusesACircuitWithACommitment": aboutGroth16, "TestCircuitsUseNoCommitments": aboutGroth16,
-	"TestMeasureShapes": aboutGroth16, "TestMeasureWholeSend": aboutGroth16, "TestMeasureProveOnly": aboutGroth16,
-	"TestNewProverAndVerifierRefuseEveryPartUntilKeysLoad":    aboutGroth16,
 	"TestVerifierRefusesAPreambleATemplateCouldCarryMoreThan": aboutStatement,
-	"TestProductionShapesHoldTheSpeedGatesSends":              aboutNumbers, "TestProductionShapesHoldAnEhloReplyWrittenALinePerRecord": aboutNumbers,
-	"TestHeaderScanCostIsSpecMds": aboutNumbers, "TestRecordPoolCostIsSpecMds": aboutNumbers, "TestReplyScanCostIsSpecMds": aboutNumbers,
-	"TestSpecMdNamesEveryProductionShape": aboutNumbers, "TestCompressGadgetMatchesTheReferenceAndItsBudget": aboutNumbers,
-	"TestProofSettingsHoldTheElevenShapes": aboutNumbers, "TestEveryPublicWireIsConstrained": aboutCircuit,
-	"TestSpecNamesEveryCheck": aboutStatement, "TestSpecHeaderRecordsOutlastEveryLiteral": aboutStatement,
+	"TestTheSpeedGatesSendsStayUnderTheEdgesLimit":            aboutNumbers,
+	"TestPartCircuitCostsOfARealSend":                         aboutNumbers,
+	"TestSpecNamesEveryCheck":                                 aboutStatement,
+	"TestSpecHeaderRecordsOutlastEveryLiteral":                aboutStatement,
 }
 
 var testFunction = regexp.MustCompile(`(?m)^func ((?:Test|Fuzz)[A-Za-z0-9_]*)\(`)
@@ -467,7 +456,7 @@ func (self *measurement) rulesReport() (string, error) {
 	fmt.Fprintf(&out, "\nOf %d rules, %d have a test over the relation, %d over a circuit, %d with a real proof and %d through the edge.\n",
 		len(rules), counts["relation"], counts["circuit"], counts["real proof"], counts["edge"])
 	out.WriteString("\n# Every test by what it is about\n")
-	for _, about := range []string{aboutStatement, aboutCircuit, aboutNewProof, aboutNumbers, aboutGroth16} {
+	for _, about := range []string{aboutStatement, aboutCircuit, aboutProof, aboutNumbers} {
 		names := []string{}
 		for name, file := range tests {
 			if aboutTest(name, file) == about {

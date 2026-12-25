@@ -105,7 +105,7 @@ func TestPartCircuitsRefuseALieAnywhere(t *testing.T) {
 				if !ExportProofPartTakes(t, part-1) {
 					continue
 				}
-				statement, witness := testClonePart(honest, one.capture.witnesses[i])
+				statement, witness := testCloneProven(honest, one.capture.witnesses[i])
 				circuit := newF2PartCircuit(statement)
 				evaluator := f2.NewEvaluator()
 				circuit.define(evaluator, witness)

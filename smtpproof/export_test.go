@@ -7,7 +7,6 @@ package smtpproof
 import (
 	"context"
 	"errors"
-	"math/big"
 	"slices"
 	"testing"
 

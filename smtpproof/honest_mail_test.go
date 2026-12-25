@@ -442,9 +442,10 @@ func TestHonestMailOfEverySizeUnderRealProofs(t *testing.T) {
 				if parts == 0 {
 					parts, octetsOfProofs = counted.proofs, counted.bytes
 				}
-				// the count's own digits are all that differs
-				if counted.proofs != parts || counted.bytes < octetsOfProofs || octetsOfProofs+octetsOfProofs/50 < counted.bytes {
-					t.Errorf("%s: BDAT of %d octets takes %d parts and %d octets of proofs, the smallest %d and %d", place, octets, counted.proofs, counted.bytes, parts, octetsOfProofs)
+				// the count's own digits differ, and an addition's gates follow the bits of what is public in it, as a
+				// transcript's hash is
+				if difference := counted.bytes - octetsOfProofs; counted.proofs != parts || max(difference, -difference) > octetsOfProofs/50 {
+					t.Errorf("%s: BDAT of %d octets takes %d parts and %d octets of proofs, the smallest message %d and %d", place, octets, counted.proofs, counted.bytes, parts, octetsOfProofs)
 				}
 			}
 		})
@@ -456,7 +457,7 @@ func TestHonestMailOfEverySizeUnderRealProofs(t *testing.T) {
 func TestTheSameMailProvenTwiceUnderRealProofs(t *testing.T) {
 	proofs := testVoleProofs()
 	for i, leg := range testTlsLegs() {
-		capture := exportLinesCapture(t, i, i == 1, 0, true)
+		capture := ExportCapture(t, i, i == 1)
 		first := ExportProveHonest(t, leg.name, capture).ordered()
 		second := ExportProveHonest(t, leg.name+" again", capture).ordered()
 		if len(first) == 0 || len(first) != len(second) {
