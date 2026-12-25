@@ -380,7 +380,7 @@ func (self *Sidecar) CosignTeamProposal(ctx context.Context, proposalId string, 
 		case proposal.Digest != digest:
 			return nil, ErrSidecarApprovalChanged
 		}
-		if _, err := self.checkTeamAddresses(proposal.gaining(), addresses); err != nil {
+		if _, err := self.checkTeamAddresses(proposal.Gaining, addresses); err != nil {
 			return nil, err
 		}
 		return proposal, nil
