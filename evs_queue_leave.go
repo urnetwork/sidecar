@@ -30,7 +30,8 @@
 //	stays    everything else the queue holds for the store left: a tag, a change of a mailbox or another repo the network
 //	         makes one of, a deposit and a record entry, which is signed for a log the island does not have. They wait,
 //	         are listed and written out for the person (storage_left.go), and are delivered should that store be the
-//	         network's again and take this device back. The names of their repos stay noted as long as they do
+//	         network's again and take this device back, each held to what the changes before it that came here were held
+//	         to, for that store never had those. The names of their repos stay noted as long as they do
 //	rest     a file of such a repo that the device only read stays with the store left
 
 package sidecar
@@ -546,7 +547,7 @@ func (self *evsQueue) applyLeft(ctx context.Context, store SidecarStore, genesis
 		return err
 	}
 	// no path versions: they are the island's, and the index is the store's it left
-	record.State, record.PathVersions = EvsQueueCommitted, nil
+	record.State, record.OnIsland, record.PathVersions = EvsQueueCommitted, true, nil
 	return self.end(record)
 }
 

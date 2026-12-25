@@ -184,3 +184,40 @@ func TestEvsQueueBasesNoWriteOnWhatItBroughtOntoTheIslandOnce(t *testing.T) {
 	device.requireCommitted(t, change)
 	device.requireRead(t, "notes.txt", []byte("a line made away"))
 }
+
+// The store left takes the device back when some of its changes had gone onto the island and later ones had not. It never
+// had the ones that went, so each later one is held to what those were held to, and is judged there by that alone.
+func TestEvsQueueDeliversWhatFollowedAChangeTheIslandTook(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	base := uint64(7)
+	device.waits(t, "notes.txt", []byte("the first"))
+	device.waits(t, "notes.txt", []byte("the second"))
+	device.count += 1
+	device.queue(t, "based.txt", []byte("the first"), device.count, func(args *EvsWriteArgs) { args.IfBaseVersion = &base })
+	notes := device.waits(t, "notes.txt", []byte("the third"))
+	based := device.waits(t, "based.txt", []byte("the second"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.take(t, "left.apply", 4)
+	device.start(t)
+	records, _, err := device.test.client.writeQueue().leftBehind(device.own, false)
+	if err != nil || len(records) != 2 || records[0].QueueId != notes || records[1].QueueId != based {
+		t.Fatalf("%d changes still wait, %v", len(records), err)
+	}
+	if write := records[0].Writes[0]; write.After != nil || write.IfVersion != nil || write.IfBaseVersion != nil {
+		t.Errorf("the change of a file this device never read is held to %+v", write)
+	}
+	if write := records[1].Writes[0]; write.After != nil || write.IfVersion != nil || write.IfBaseVersion == nil || *write.IfBaseVersion != base {
+		t.Errorf("the change after one made on version %d is held to %+v", base, write)
+	}
+
+	// the world's repo stands in for the store left's, which holds no version 7 of the second file
+	device.hold(t)
+	device.holder.comeBack()
+	device.deliverAll(t, 4, false)
+	device.requireCommitted(t, notes)
+	device.requireRead(t, "notes.txt", []byte("the third"))
+	if entry := device.entry(t, based); entry.State != EvsQueueConflict || entry.Code == EvsQueueCodeBase {
+		t.Errorf("the change after one made on version %d ended %s %s", base, entry.State, entry.Code)
+	}
+}
