@@ -880,6 +880,23 @@ func (self *Sidecar) FileMemberVaultConfirmed(ctx context.Context) error {
 	return models.fileVault(ctx, models.confirmedStatements())
 }
 
+// Whether the member of this device has no vault yet and the device may file one, but not without their yes: what
+// ur harness asks before a first session, whose claim is written there. False wherever it can't be told, since the
+// session's own start then says what is wrong.
+func (self *Sidecar) MemberVaultWantsConfirmation() (bool, error) {
+	models, err := self.models()
+	if err != nil {
+		return false, err
+	}
+	authority, ok := self.authority().(*ConfigAuthority)
+	client, identity := self.EvsClient(), self.Identity()
+	if !ok || client == nil || identity == nil {
+		return false, nil
+	}
+	return client.args.FileStatement == nil &&
+		recordVaultMayFile(NewRecordAuthView(authority.client.State()), models, identity.SidecarId), nil
+}
+
 // RecordVaultAuthority: a consented device of the member that is not read_only, which approval-capable says.
 func (self *sidecarModels) VaultCreator(sidecarId Id, memberId Id) bool {
 	authority, err := self.authority()

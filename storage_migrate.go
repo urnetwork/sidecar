@@ -329,7 +329,7 @@ type SidecarMigration struct {
 	Destination  *StorageStoreRef         `json:"destination,omitempty"`
 	Repos        []*SidecarMigrationRepo  `json:"repos"`
 	Clashes      []*SidecarMigrationClash `json:"clashes,omitempty"`
-	// The inventory's totals, the destination's room (-1 unknown), and its estimate.
+	// The inventory's totals, the destination's room (-1 unknown), and the time left (storage_migrate_estimate.go).
 	ByteCount     int64         `json:"byte_count"`
 	RoomByteCount int64         `json:"room_byte_count"`
 	Estimate      time.Duration `json:"estimate"`
@@ -1480,6 +1480,7 @@ type storageMigrationRun struct {
 	whole       *StorageMigrationWholeAccess
 	keys        *StorageMigrateKeys
 	listeners   *storageMigrationListenerStores
+	pace        storageMigratePace
 }
 
 // Opens the clients for the stores named by a saved migration.
@@ -1896,15 +1897,18 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 	if route == storageMigrateRouteSkip {
 		// the answer's effect: left where it is, never cut over, never freed
 		repo.Step = SidecarMigrationStepSkipped
+		self.migration.Estimate = self.timeLeft()
 		return self.save()
 	}
 	if !repo.Admin {
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 	}
+	var copyStarted time.Time
 	for !repo.Finished() {
 		if repo.Step == SidecarMigrationStepPlaced {
 			// the copy rounds are next (storage_migrate_hook.go)
 			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
+			copyStarted = self.engine.args.Clock()
 		}
 		// judged at each step: a same-id repo's refork may find the destination's history now holds the source's
 		next, err := self.repoStep(ctx, repo, self.routeOf(repo))
@@ -1926,6 +1930,11 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 			return err
 		}
 		repo.Step = next
+		if next == SidecarMigrationStepFinal && !copyStarted.IsZero() {
+			// a copy an earlier run began shows no rate
+			self.pace.copied(repo.ByteCount, self.engine.args.Clock().Sub(copyStarted))
+		}
+		self.migration.Estimate = self.timeLeft()
 		if next == SidecarMigrationStepMerged && repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
 			repo.ListenerMergeApplied = true
 		}

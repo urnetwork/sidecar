@@ -1499,10 +1499,6 @@ func (self *harnessAgent) queuedTextWithLock(origin *HarnessOrigin, text string)
 
 // Takes the steering queue.
 func (self *harnessAgent) takeSteering() []*harnessQueued {
-	// what the jobs did whose results the agent took itself, before its next answer is checked against it
-	for _, result := range self.jobs.takeHanded() {
-		self.recordOutcome(result)
-	}
 	taken := func() []*harnessQueued {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1514,8 +1510,7 @@ func (self *harnessAgent) takeSteering() []*harnessQueued {
 		steering, followUps := self.queues()
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
 	}
-	// a job's notice whose result the agent took itself would only tell it again
-	return slices.DeleteFunc(taken, func(item *harnessQueued) bool { return self.jobs.handed(item.job) })
+	return taken
 }
 
 // Takes the follow-up queue.
