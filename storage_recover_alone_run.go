@@ -103,7 +103,7 @@ type StorageRestoreAloneRun struct {
 	running *storageRestoreAloneRunning
 	state   StorageRestoreAloneRunState
 	// the export of state.Export
-	offer  *StorageImportOffer
+	offer  StorageAloneOffer
 	toldAt time.Time
 }
 
@@ -222,18 +222,18 @@ func (self *StorageRestoreAloneRun) GiveUp(ctx context.Context, origin SidecarAc
 	if err := self.sidecar.StorageRestoreAloneGiveUp(ctx, origin); err != nil {
 		return err
 	}
-	self.gaveUp()
+	self.gaveUp(ctx)
 	return nil
 }
 
 // The checked export needs its whole room again, and what refused it for the stopped restore's sake is over.
-func (self *StorageRestoreAloneRun) gaveUp() {
+func (self *StorageRestoreAloneRun) gaveUp(ctx context.Context) {
 	self.stateLock.Lock()
 	offer, export := self.offer, self.state.Export
 	self.stateLock.Unlock()
 	if offer != nil {
 		renewed := *export
-		if room, err := self.sidecar.storageRestoreAloneRoom(offer, 0); err == nil {
+		if room, err := self.sidecar.storageRestoreAloneRoom(ctx, offer, 0); err == nil {
 			renewed.Room = room
 		}
 		export = &renewed
@@ -253,7 +253,7 @@ func (self *StorageRestoreAloneRun) Check(folder StorageFolder, origin SidecarAc
 		return err
 	}
 	return self.begin(StorageRestoreAloneActCheck, StorageRestoreAloneRunState{Act: StorageRestoreAloneActCheck}, func(ctx context.Context, running *storageRestoreAloneRunning) error {
-		offer, err := self.sidecar.storageImport(ctx, folder, origin, self.progressOf(running))
+		offer, err := self.sidecar.checkStorageExport(ctx, folder, origin, self.progressOf(running))
 		if err != nil {
 			return err
 		}
@@ -262,7 +262,7 @@ func (self *StorageRestoreAloneRun) Check(folder StorageFolder, origin SidecarAc
 		defer self.stateLock.Unlock()
 		if ctx.Err() != nil || export == nil {
 			// nobody waits for it any more
-			offer.Reader.Close()
+			offer.Close()
 			return ErrStorageExportInvalid
 		}
 		self.offer, self.state.Export = offer, export
@@ -271,16 +271,13 @@ func (self *StorageRestoreAloneRun) Check(folder StorageFolder, origin SidecarAc
 }
 
 // Nil for an export not checked whole. A disk that doesn't say its room is no reason to refuse one: the restore looks again.
-func (self *StorageRestoreAloneRun) exportOf(ctx context.Context, offer *StorageImportOffer) *StorageRestoreAloneExport {
-	summary := offer.AloneSummary()
-	if summary == nil {
+func (self *StorageRestoreAloneRun) exportOf(ctx context.Context, offer StorageAloneOffer) *StorageRestoreAloneExport {
+	checked := offer.Export()
+	if checked == nil {
 		return nil
 	}
-	exportId, err := IdFromBytes(offer.Reader.Manifest().GetExportId())
-	if err != nil {
-		return nil
-	}
-	export := &StorageRestoreAloneExport{ExportId: exportId, Summary: summary, ByteCount: offer.Reader.ByteCount()}
+	export := &StorageRestoreAloneExport{ExportId: checked.ExportId, Summary: checked.Summary, ByteCount: checked.ByteCount}
+	var err error
 	if export.Room, err = self.roomOf(ctx, offer); err != nil {
 		export.Room = &StorageRestoreAloneRoom{NeedByteCount: export.ByteCount, FreeByteCount: -1}
 	}
@@ -289,7 +286,7 @@ func (self *StorageRestoreAloneRun) exportOf(ctx context.Context, offer *Storage
 }
 
 // The room that the restore needs and the room free, counting what a stopped restore already wrote.
-func (self *StorageRestoreAloneRun) roomOf(ctx context.Context, offer *StorageImportOffer) (*StorageRestoreAloneRoom, error) {
+func (self *StorageRestoreAloneRun) roomOf(ctx context.Context, offer StorageAloneOffer) (*StorageRestoreAloneRoom, error) {
 	writtenByteCount := int64(0)
 	switch unfinished, err := self.stopped(ctx); {
 	case err == nil:
@@ -297,7 +294,7 @@ func (self *StorageRestoreAloneRun) roomOf(ctx context.Context, offer *StorageIm
 	case !errors.Is(err, ErrStorageRecoveryAbsent):
 		return nil, err
 	}
-	return self.sidecar.storageRestoreAloneRoom(offer, writtenByteCount)
+	return self.sidecar.storageRestoreAloneRoom(ctx, offer, writtenByteCount)
 }
 
 // Restores the export that was checked last, by the person's 12 words: see StorageRestoreAlone. It goes on after this
@@ -334,7 +331,7 @@ func (self *StorageRestoreAloneRun) RestoreExport(ctx context.Context, exportId 
 		}
 		defer release()
 		self.unfinished = nil
-		offer.Progress = self.progressOf(running)
+		offer.SetProgress(self.progressOf(running))
 		_, err = self.sidecar.StorageRestoreAlone(ctx, offer, code, origin)
 		if err == nil || errors.Is(err, ErrStorageRecoverUnfiled) {
 			// restored: the words alone go on from here
@@ -371,7 +368,7 @@ func (self *StorageRestoreAloneRun) begin(act StorageRestoreAloneAct, begun Stor
 		cancel()
 		return refusal
 	}
-	var replaced *StorageImportOffer
+	var replaced StorageAloneOffer
 	if act == StorageRestoreAloneActCheck {
 		replaced, self.offer = self.offer, nil
 	}
@@ -382,7 +379,7 @@ func (self *StorageRestoreAloneRun) begin(act StorageRestoreAloneAct, begun Stor
 		previous.cancel()
 	}
 	if replaced != nil {
-		replaced.Reader.Close()
+		replaced.Close()
 	}
 	self.tell()
 	go func() {
@@ -403,14 +400,14 @@ func (self *StorageRestoreAloneRun) begin(act StorageRestoreAloneAct, begun Stor
 			}
 		}
 		running.err = err
-		var left *StorageImportOffer
+		var left StorageAloneOffer
 		if running.letsGo {
 			left, self.offer, self.state.Export = self.offer, nil, nil
 		}
 		close(running.done)
 		self.stateLock.Unlock()
 		if left != nil {
-			left.Reader.Close()
+			left.Close()
 		}
 		self.tell()
 	}()
@@ -490,19 +487,19 @@ func (self *StorageRestoreAloneRun) LetGo() {
 	self.offer, self.state = nil, StorageRestoreAloneRunState{}
 	self.stateLock.Unlock()
 	if offer != nil {
-		offer.Reader.Close()
+		offer.Close()
 	}
 	self.tell()
 }
 
-// Forgets the offer if it is still the current one, and closes its reader.
-func (self *StorageRestoreAloneRun) dropOffer(offer *StorageImportOffer) {
+// Forgets the offer if it is still the current one, and closes it.
+func (self *StorageRestoreAloneRun) dropOffer(offer StorageAloneOffer) {
 	self.stateLock.Lock()
 	if self.offer == offer {
 		self.offer, self.state.Export = nil, nil
 	}
 	self.stateLock.Unlock()
-	offer.Reader.Close()
+	offer.Close()
 }
 
 // Ends what runs or works on the disk, and waits for it. Nothing begins until release. ended says whether anything did.

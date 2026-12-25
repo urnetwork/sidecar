@@ -3,7 +3,7 @@
 // The Sidecar's storage component (§5.4's Storage paragraph, Start and Stop; D-CORE-21's device half; owner decision
 // 816): added on every host (QD-1887), it learns the network's limits and so the device's storage mode, and where the
 // host set SidecarConnectSettings.StorageEngines it holds the store this device holds and serves it through the storage
-// service (storage_service.go).
+// service (storage_service.go), which it knows only by the seam in storage_held.go.
 //
 // Its limits half runs on every host, engines or none: the limits refresh, D-PROTO-25's restricted sessions and the
 // downgrade grace's source, so the tier drives history (T56's store selection, session_cap.go), restricted sessions
@@ -88,6 +88,8 @@ type storageComponent struct {
 	// nil on a host that set none: the limits half alone runs
 	engines SidecarStorageEngines
 	fs      StorageFs
+	// what keeps the stores in the place of engines, nil for this program (storage_held.go)
+	hostKeeper StorageKeeper
 	// an app host's or a browser's role
 	appHost bool
 	// held from the read of the host's report to its effect on the store, so of two reports the newer one stands
@@ -97,9 +99,7 @@ type storageComponent struct {
 
 	stateLock sync.Mutex
 	networkId *Id
-	service   *StorageService
-	// the held store's wakes through api, closed with it (storage_backend_wake.go)
-	wake *StorageWake
+	service   StorageHeld
 	// the store held is the network store
 	network      bool
 	releaseHold  func()
@@ -133,10 +133,11 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 		return nil
 	}
 	component := &storageComponent{
-		sidecar: sidecar,
-		engines: settings.Connect.StorageEngines,
-		fs:      settings.Connect.StorageFs,
-		appHost: sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker || sidecar.foregroundOnly(),
+		sidecar:    sidecar,
+		engines:    settings.Connect.StorageEngines,
+		fs:         settings.Connect.StorageFs,
+		hostKeeper: settings.Connect.StorageKeeper,
+		appHost:    sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker || sidecar.foregroundOnly(),
 
 		restoreRun: newStorageRestoreAloneRun(sidecar),
 	}
@@ -234,9 +235,17 @@ func (self *storageComponent) Close() {
 	self.closeStore()
 }
 
-// Whether this host can hold a store: it set StorageEngines.
+// Whether this host can hold a store: it set StorageEngines, or a StorageKeeper.
 func (self *storageComponent) holdsStores() bool {
-	return self.engines != nil
+	return self.engines != nil || self.hostKeeper != nil
+}
+
+// What keeps this device's stores, nil on a host that holds none.
+func (self *storageComponent) keeper() StorageKeeper {
+	if self.hostKeeper != nil {
+		return self.hostKeeper
+	}
+	return newStorageLocalKeeper(self.sidecar, self.engines, self.fs)
 }
 
 // Ends island pairing's engine with the island it pairs to. A host with no engines held no island, and leaves the
@@ -302,11 +311,11 @@ func (self *storageComponent) closeGrace() {
 }
 
 // The store this device holds, nil for none.
-func (self *storageComponent) Service() *StorageService {
+func (self *storageComponent) held() StorageHeld {
 	self.stateLock.Lock()
 	service := self.service
 	self.stateLock.Unlock()
-	if service != nil && !service.indexerCurrent() {
+	if service != nil && !service.Standing() {
 		return nil
 	}
 	return service
@@ -405,7 +414,8 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 // Opens store/<network_id>/ with the person's cap, holding the instance for the network store. A host with no engines
 // refuses.
 func (self *storageComponent) openStore(networkId Id, network bool) error {
-	if !self.holdsStores() {
+	keeper := self.keeper()
+	if keeper == nil {
 		return errStorageNoEngines
 	}
 	if volume, confined := self.fs.(storageIndexerVolume); confined && (!network || !volume.indexerHolds(networkId)) {
@@ -424,45 +434,9 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
-	stateDirectory := ""
-	if self.fs == nil {
-		stateDirectory = self.sidecar.storageStateDirectory()
-		if stateDirectory == "" {
-			return errStorageNoDisk
-		}
-	}
-	// the engines' Push also asks api to wake the store's sleeping subscribers (storage_backend_wake.go); a store that
-	// does not open, or closes as it opens, keeps no wake
-	engines, wake := self.sidecar.storageWakeEngines(self.engines, &settings)
-	kept := false
-	defer func() {
-		if !kept {
-			wake.Close()
-		}
-	}()
-	service, err := OpenStorageService(&StorageServiceArgs{
-		NetworkId:        networkId,
-		PlaceId:          placeId,
-		Fs:               self.fs,
-		StateDirectory:   stateDirectory,
-		Engines:          engines,
-		Settings:         &settings,
-		AppHost:          self.appHost,
-		Clock:            self.sidecar.clock,
-		Limits:           self.sidecar,
-		verifyPairedJoin: self.sidecar.verifyStoragePairedJoin,
-		HolderId: func() Id {
-			identity := self.sidecar.currentIdentity()
-			if identity == nil {
-				return Id{}
-			}
-			return identity.SidecarId
-		},
-		NetworkStore: func(state *ConfigState) bool {
-			return network
-		},
-		ClientsGone: self.sidecar.sidecarClientsGone,
-		Log:         self.sidecar.log,
+	service, err := keeper.OpenHeld(context.Background(), &StorageHeldArgs{
+		NetworkId: networkId, PlaceId: placeId, Settings: &settings, AppHost: self.appHost, Network: network,
+		Host: storageHeldHost{sidecar: self.sidecar},
 	})
 	if err != nil {
 		return err
@@ -487,7 +461,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 			service.Close()
 			return err
 		}
-	} else if !service.indexerCurrent() {
+	} else if !service.Standing() {
 		service.Close()
 		return ErrStorageStoreUnreachable
 	}
@@ -507,7 +481,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.Full = status.Full
 		// A migration can appear in both sources. Keep the larger count whichever source registered first.
 		state.Migrations = max(state.Migrations, len(status.Migrations))
-		state.HolderReachable, state.HolderRestored = true, service.alone.isOn()
+		waitsFor, err := service.AloneWaitsFor(context.Background())
+		state.HolderReachable, state.HolderRestored = true, err == nil && waitsFor != nil
 	})
 	self.stateLock.Lock()
 	if self.closed || self.restoring || self.networkId == nil || *self.networkId != networkId {
@@ -520,7 +495,6 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		return service.Close()
 	}
 	self.service = service
-	self.wake, kept = wake, true
 	self.network = network
 	self.releaseHold = releaseHold
 	self.removeSource = removeSource
@@ -537,13 +511,11 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 func (self *storageComponent) closeStore() {
 	self.stateLock.Lock()
 	service := self.service
-	wake := self.wake
 	releaseHold := self.releaseHold
 	removeSource := self.removeSource
 	closeDriver := self.closeDriver
 	pairingListener := self.pairingListener
 	self.service = nil
-	self.wake = nil
 	self.network = false
 	self.releaseHold = nil
 	self.removeSource = nil
@@ -567,8 +539,6 @@ func (self *storageComponent) closeStore() {
 	if err := service.Close(); err != nil {
 		self.sidecar.log.Warningf("[storage]the store closed with an error: %s", err)
 	}
-	// after the service, whose last pushes may still hint
-	wake.Close()
 	if releaseHold != nil {
 		releaseHold()
 	}
@@ -626,7 +596,7 @@ func (self *storageComponent) syncPairingListen(ctx context.Context, networkId I
 
 // Sets the person's cap on the store held, if any: storage.cap's effect at once.
 func (self *storageComponent) setCap(capByteCount int64) error {
-	service := self.Service()
+	service := self.held()
 	if service == nil {
 		return nil
 	}

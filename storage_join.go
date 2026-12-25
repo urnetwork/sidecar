@@ -830,27 +830,23 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 		return true
 	}
 	component.stateLock.Lock()
-	service, network := component.service, component.network
+	service, held := component.service.(storageHeldNetwork)
+	network := component.network
 	component.stateLock.Unlock()
-	if service == nil || !network || service.ctx.Err() != nil {
+	if !held || !network || service.Context().Err() != nil {
 		join.closeNetworkListener()
 		return true
 	}
 
 	listenCtx, cancel := context.WithTimeout(ctx, timeout)
-	stop := context.AfterFunc(service.ctx, cancel)
+	stop := context.AfterFunc(service.Context(), cancel)
 	defer stop()
 	defer cancel()
-	state, err := service.ConfigSequencer().State(listenCtx, service.networkId)
+	state, gate, err := service.networkListenState(listenCtx)
 	identity := self.currentIdentity()
 	now := self.clock.Now()
 	genesis := storageJoinListenGenesis(state, identity, now)
-	if err != nil || genesis == nil || !service.evs.Ready() || !service.gkm.Ready() {
-		join.closeNetworkListener()
-		return false
-	}
-	gate, err := service.classifier.snapshot()
-	if err != nil || !state.OnChain(gate.Pin) || !bytes.Equal(genesis, storageJoinListenGenesis(gate.Config, identity, now)) {
+	if err != nil || genesis == nil || !state.OnChain(gate.Pin) || !bytes.Equal(genesis, storageJoinListenGenesis(gate.Config, identity, now)) {
 		join.closeNetworkListener()
 		return false
 	}
@@ -868,7 +864,7 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 		return false
 	}
 	generation, _, _ := socket.current()
-	if generation == nil || generation.identity == nil || generation.identity.NetworkId != service.networkId ||
+	if generation == nil || generation.identity == nil || generation.identity.NetworkId != service.NetworkId() ||
 		generation.identity.SidecarId != identity.SidecarId ||
 		!bytes.Equal(generation.identity.IdentityPublicKey, identity.IdentityPublicKey) {
 		return false
@@ -880,7 +876,7 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 		return false
 	}
 	join.networkListener = listener
-	join.stopNetworkListener = context.AfterFunc(service.ctx, func() { _ = listener.Close() })
+	join.stopNetworkListener = context.AfterFunc(service.Context(), func() { _ = listener.Close() })
 	return true
 }
 

@@ -91,7 +91,7 @@ func (self *storageComponent) canJoinStoreAt(ctx context.Context, networkId Id, 
 	if !slices.Contains(names, storePlaceName(networkId, placeId)) {
 		return true, nil
 	}
-	service, err := self.openStoreToRead(networkId, placeId)
+	service, err := self.openStoreToRead(ctx, networkId, placeId)
 	switch {
 	case errors.Is(err, ErrStorageHeld):
 		return false, err
@@ -102,10 +102,14 @@ func (self *storageComponent) canJoinStoreAt(ctx context.Context, networkId Id, 
 		self.sidecar.log.Warningf("[storage]the old device's store doesn't open, so this device starts its own: %s", err)
 		return false, nil
 	}
-	if service.alone.isOn() {
+	waitsFor, err := service.AloneWaitsFor(ctx)
+	if err != nil {
+		return false, errors.Join(err, service.Close())
+	}
+	if waitsFor != nil {
 		return true, service.Close()
 	}
-	state, err := service.ConfigSequencer().State(ctx, networkId)
+	state, err := service.LogState(ctx)
 	if err := errors.Join(ctx.Err(), service.Close()); err != nil {
 		return false, err
 	}

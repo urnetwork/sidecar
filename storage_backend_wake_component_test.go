@@ -2,8 +2,7 @@
 
 package sidecar
 
-// A Sidecar's wake for the store it holds (Sidecar.storageWakeEngines, storage_component.go's openStore and
-// closeStore; D-PROTO-24): the store's service opens with engines whose Push asks api, through the Sidecar's own
+// A Sidecar's wake for the store it holds (storageLocalKeeper.OpenHeld; D-PROTO-24): the store's service opens with engines whose Push asks api, through the Sidecar's own
 // SidecarApi on its own token, for a subscriber no open hints stream serves, never for the holder's own sidecar; a
 // Sidecar with no token sends nothing and its wakes wait; and the wake ends with the store, at a lock. On the config
 // tests' clock, which the test moves, and a scripted api. Synthetic values only.
@@ -79,9 +78,7 @@ func newStorageWakeComponentTest(t *testing.T, api *SidecarApi) (*Sidecar, *test
 	if component.Service() == nil {
 		t.Fatal("the network store did not open")
 	}
-	component.stateLock.Lock()
-	wake := component.wake
-	component.stateLock.Unlock()
+	wake := component.Service().wake
 	if wake == nil {
 		t.Fatal("the held store has no wake")
 	}
@@ -142,9 +139,7 @@ func TestStorageComponentWakesASleepingSubscriberThroughTheSidecarsApi(t *testin
 		t.Fatalf("a closed store's wake keeps %d", stats.PendingCount)
 	}
 	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
-	component.stateLock.Lock()
-	reopened := component.wake
-	component.stateLock.Unlock()
+	reopened := component.Service().wake
 	if reopened == nil || reopened == wake {
 		t.Fatal("the store opened again with no wake of its own")
 	}
