@@ -16,7 +16,7 @@ func TestAttachedSearchAdmission(t *testing.T) {
 	network.Providers = []string{"harness:claude"}
 	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{Allow: []string{"harness:*"}}}
 	gate := NewComputeModelGate(network, key, nil)
-	if gate.attachedSelector("harness/claude/private") != nil || gate.attachedSelector("private") != nil {
+	if gate.attachedSelector("harness/claude/as-typed") != nil || gate.attachedSelector("as-typed") != nil {
 		t.Fatal("the explicit provider restriction affected an admitted or unclassified selector")
 	}
 	check := func(model string, want ComputeModelRule, explanation string) {
@@ -25,17 +25,17 @@ func TestAttachedSearchAdmission(t *testing.T) {
 		refusal, typed := errors.AsType[*AttachedModelRefusal](err)
 		proof, classified := errors.AsType[*ComputeModelRefusedError](err)
 		if !typed || !classified || !errors.Is(err, ErrComputeModelRefused) || proof.Rule != want ||
-			!strings.HasPrefix(refusal.Error(), "model_refused: "+explanation) || strings.Contains(refusal.Error(), "private") {
+			!strings.HasPrefix(refusal.Error(), "model_refused: "+explanation) || strings.Contains(refusal.Error(), "as-typed") {
 			t.Fatalf("unexpected refusal %v", err)
 		}
 	}
-	check("harness/codex/private", ComputeModelRuleProvider, "Your team doesn't allow Codex")
+	check("harness/codex/as-typed", ComputeModelRuleProvider, "Your team doesn't allow Codex")
 	key.Key.TeeOnly = true
-	for _, model := range []string{"", "private", "harness/unknown/private", "harness/codex/private"} {
+	for _, model := range []string{"", "as-typed", "harness/unknown/as-typed", "harness/codex/as-typed"} {
 		check(model, ComputeModelRuleTier, "Not private is off")
 	}
 	network.Floor = ComputeLabelAp
-	check("harness/codex/private", ComputeModelRuleFloor, "Your team allows models in a TEE or on your device")
+	check("harness/codex/as-typed", ComputeModelRuleFloor, "Your team allows models in a TEE or on your device")
 }
 
 // A displayed offer gives no continuing authority. If either control
