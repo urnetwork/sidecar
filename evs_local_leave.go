@@ -5,11 +5,12 @@
 // `ur evs import` brings any repository in (evs_local_import.go), with every commit under its own oid.
 //
 //	branch   main first, then each other branch with a push waiting, at the tip its mount has: one import a branch,
-//	         which a stop resumes. A branch the island's repo has at that tip is done, one the last push deleted has
-//	         nothing to bring
-//	stays    a branch the import refuses for good (ErrEvsImportRefused, a step past a push's bounds, git-lfs objects
-//	         neither this device nor the island holds) and one whose history this mount no longer holds whole: the
-//	         pushes of its repo wait on, and are written out for the person (storage_left.go)
+//	         which a stop resumes. A branch the island's repo has at that tip, or that went on from there while another
+//	         branch waited, is done, one the last push deleted has nothing to bring
+//	stays    a branch the import refuses for good (ErrEvsImportRefused, as where the island's branch went another way or
+//	         keeps files, a step past a push's bounds, git-lfs objects past the store's bound or that neither this device,
+//	         the checkout its mount names included, nor the island holds) and one whose history this mount no longer holds
+//	         whole: the pushes of its repo wait on, and are written out for the person (storage_left.go)
 //	later    a full disk, a git command its time bound or the system ended, and any other failure of git while the
 //	         branch's history is whole here, say nothing of the branch, nor does a mount its record names that this
 //	         start has not opened: the next pass goes on from there
@@ -23,7 +24,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // Brings the branches records push, all of one repo, into islandRepoId and ends them. errEvsQueueGitStays where one
@@ -87,26 +92,41 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 	if err != nil || tip == nil {
 		return err
 	}
-	has, err := to.gitTipStands(ctx, branch, *tip)
-	if err != nil || has {
+	// what the import had begun goes, and what it brought stays as the branch it is
+	abandon := func() error {
+		_, err := to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch, Abandon: true})
+		if errors.Is(err, ErrEvsImportRefused) {
+			// none is begun
+			return nil
+		}
 		return err
 	}
-	_, err = to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch})
+	has, err := to.gitTipStands(ctx, branch, *tip)
+	if err != nil {
+		return err
+	}
+	if has {
+		return abandon()
+	}
+	args := &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch}
+	if self.Dir != "" {
+		args.LfsDirs = []string{self.Dir}
+	}
+	_, err = to.Import(ctx, args)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	stays := errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || errors.Is(err, ErrEvsLfsObjectsMissing)
+	stays := errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsImportStepBound) || errors.Is(err, ErrEvsLfsObjectsMissing) ||
+		errors.Is(err, ErrEvsFileTooLarge)
 	if !stays && evsGitRefused(err) {
-		damaged, checkErr := self.damaged(ctx)
+		damaged, checkErr := self.damaged(ctx, name, *tip)
 		if checkErr != nil {
 			return errors.Join(err, checkErr)
 		}
 		stays = damaged
 	}
 	if stays {
-		// what the import had begun goes, and what it brought stays as the branch it is
-		if _, abandonErr := to.Import(ctx, &EvsImportArgs{Dir: self.BareDir, Ref: name, Target: branch, Abandon: true}); abandonErr != nil &&
-			!errors.Is(abandonErr, ErrEvsImportRefused) {
+		if abandonErr := abandon(); abandonErr != nil {
 			return errors.Join(err, abandonErr)
 		}
 		return fmt.Errorf("%w: %w", errEvsQueueGitStays, err)
@@ -114,20 +134,70 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 	return err
 }
 
-// Whether git finds an object of the bare repository missing or broken. git ends with the same code where the system
-// ended a program of its own, or a file may not be opened just now, as where it cannot read a history, so its refusal
-// is the branch's only where this holds.
-func (self *EvsLocalRepo) damaged(ctx context.Context) (bool, error) {
-	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{
-		Dir: self.BareDir, Args: []string{"fsck", "--no-dangling", "--progress"}, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
-	})
-	if evsGitRefused(err) {
-		return true, nil
+// git fsck ends with a set of what it found, by bit. This one is an object that is missing or does not read, though what
+// it was asked about needs it. The others name an odd commit of a time before git checked them, a pack, a ref or an index
+// of git's own, none of which says that the branch cannot be read, and not every git gives them the same bits.
+const evsGitFsckUnreadable = 2
+
+// The first exit code that is no such set: git gave up, or something else answered in its place.
+const evsGitFsckEnd = 64
+
+// Whether the history of tip, the branch name's, is not whole in the bare repository: git finds an object it needs
+// missing or broken. git ends a fetch with the same code where the system ended a program of its own, or a file may not
+// be opened just now, so its refusal is the branch's only where this holds.
+func (self *EvsLocalRepo) damaged(ctx context.Context, name string, tip EvsGitOid) (bool, error) {
+	// a gc takes packs away while git reads them
+	release, err := self.locks.LockUpkeepShared(ctx)
+	if err != nil {
+		return false, err
 	}
-	return false, err
+	defer release()
+	_, err = self.git.RunWith(ctx, &EvsGitRunArgs{
+		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
+		Args: []string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "fsck", "--no-dangling", "--progress", tip.String()},
+	})
+	if !evsGitRefused(err) {
+		return false, err
+	}
+	if code, _ := EvsGitExitCode(err); evsGitFsckEnd <= code {
+		// as at a tip that does not read, and for want of memory
+		if _, err := self.localRef(ctx, name); err != nil {
+			return false, err
+		}
+		if _, err := self.Git(ctx, "cat-file", "commit", tip.String()); !evsGitRefused(err) {
+			return false, err
+		}
+	} else if code&evsGitFsckUnreadable == 0 {
+		return false, nil
+	}
+	if err := self.openObjectFiles(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
-// Whether this repo's mount has replayed branch to tip.
+// Opens each file of the bare repository's objects. git calls an object missing whose file it may not open, one that
+// another user's git wrote, say.
+func (self *EvsLocalRepo) openObjectFiles() error {
+	err := filepath.WalkDir(filepath.Join(self.BareDir, "objects"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		return file.Close()
+	})
+	var pathError *fs.PathError
+	if errors.As(err, &pathError) {
+		// no path in an error (I-13)
+		return fmt.Errorf("%w: a file of its objects does not open: %w", ErrEvsGitFailed, pathError.Err)
+	}
+	return err
+}
+
+// Whether this repo's mount has replayed branch to tip or past it.
 func (self *EvsRepo) gitTipStands(ctx context.Context, branch []byte, tip EvsGitOid) (bool, error) {
 	mounts := func() *EvsMounts {
 		self.client.stateLock.Lock()
@@ -153,7 +223,23 @@ func (self *EvsRepo) gitTipStands(ctx context.Context, branch []byte, tip EvsGit
 	if err != nil || state.Tip == nil {
 		return false, err
 	}
-	return *state.Tip == tip, nil
+	if *state.Tip == tip {
+		return true, nil
+	}
+	mount, ok := mounts.Get(self.repoId)
+	if !ok {
+		return false, nil
+	}
+	return mount.wentOnFrom(ctx, tip, *state.Tip)
+}
+
+// Whether the bare repository holds commit and tip reaches it.
+func (self *EvsLocalRepo) wentOnFrom(ctx context.Context, commit EvsGitOid, tip EvsGitOid) (bool, error) {
+	out, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, Args: []string{"cat-file", "--batch-check"}, Input: strings.NewReader(commit.String() + "\n")})
+	if err != nil || !bytes.HasPrefix(out, []byte(commit.String()+" "+evsGitCommitKind+" ")) {
+		return false, err
+	}
+	return self.reachedBy(ctx, commit, []EvsGitOid{tip})
 }
 
 // Finishes a push that a stop cut off between its reservation and its acceptance, as delivery does.

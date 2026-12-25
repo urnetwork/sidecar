@@ -294,15 +294,14 @@ func (self *ConfigAuthority) Cascade(targetId Id, sinceN uint64) ([]DeviceRevoke
 	return plan.Items(), nil
 }
 
-// The first retained entry timed at or after lostAt, and its time; false when none is.
+// The first retained entry timed at or after lostAt, and its time; false when none is. It waits for no follow: a person
+// reports a stolen device while the log's holder is away too.
 func (self *ConfigAuthority) ProposedSince(lostAt time.Time) (uint64, time.Time, bool) {
-	self.client.followLock.Lock()
-	defer self.client.followLock.Unlock()
 	log := self.client.configLog.Load()
 	if log == nil {
 		return 0, time.Time{}, false
 	}
-	for _, kept := range log.kept {
+	for _, kept := range log.keptEntries() {
 		if lostAt.UnixMilli() <= kept.entry.GetTimeMs() {
 			return kept.n, time.UnixMilli(kept.entry.GetTimeMs()), true
 		}
