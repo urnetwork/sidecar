@@ -14,7 +14,8 @@ const (
 	// How often a store reads on where its log went, beside each entry its own device applies.
 	storageHostedLogFollowInterval = time.Minute
 	// The first wait after a question or a read that failed, doubled each time: up to storageHostedLogFollowInterval for
-	// a read, since the store serves this device alone meanwhile, and up to an hour for the question.
+	// a read, since the store serves this device alone meanwhile, and up to an hour for the question and for a log that
+	// disagrees, which is read whole each time.
 	storageHostedLogRetryInterval    = 5 * time.Second
 	storageHostedLogAskRetryInterval = time.Hour
 )
@@ -54,8 +55,10 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 		if away {
 			watch()
 			err = self.readHostedLog(ctx, service)
-		} else {
-			err = service.ConfigSequencer().AskHosted(ctx, service.networkId)
+		}
+		if !away || errors.Is(err, ErrConfigHandoffNotStarted) {
+			// or taken back, or its going could not be written down
+			err = service.AskHostedLog(ctx)
 			away = service.logAtHosted.Load()
 			if away && err == nil {
 				continue
@@ -79,7 +82,7 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 				self.sidecar.log.Infof("[storage]the hosted log was not read on: %s", err)
 			}
 			limit := storageHostedLogAskRetryInterval
-			if away {
+			if away && !errors.Is(err, ErrConfigHandoffLog) && fork == nil {
 				limit = storageHostedLogFollowInterval
 			}
 			retry = min(retry, limit)

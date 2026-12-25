@@ -40,10 +40,10 @@ type hostedServiceWorld struct {
 	genesis []byte
 }
 
-func newHostedServiceWorld(t *testing.T) *hostedServiceWorld {
+func newHostedServiceWorld(t *testing.T, changes ...func(args *sidecar.StorageServiceArgs)) *hostedServiceWorld {
 	t.Helper()
 	source := &storageServiceGateSource{}
-	world, service, engines, log := openStorageServiceGateWorld(t, source)
+	world, service, engines, log := openStorageServiceGateWorld(t, source, changes...)
 	self := &hostedServiceWorld{t: t, world: world, service: service, engines: engines, source: source, log: log, moveId: sidecar.NewId()}
 	if err := log.Start(sidecartest.ConfigSequencerAdmission{Core: service.ConfigSequencer()}); err != nil {
 		t.Fatal(err)
@@ -310,5 +310,36 @@ func TestStorageUpgradeOldDiskAsksBeforeItServesOn(t *testing.T) {
 	peer := &sidecar.StoragePeer{NetworkId: world.networkId, ClientId: sidecar.NewId(), SidecarId: sidecar.NewId()}
 	if status, _ := storageServiceTestDo(t, storageServiceTestClient(service, peer), "GET", "/evs/v1/what", nil, nil); status == http.StatusOK {
 		t.Fatal("a store that hasn't read where its log went serves another device")
+	}
+}
+
+// The log is at the hosted store and this disk, brought back from a backup, is too full to write that down: it serves no
+// other device, however often it asks, until it can.
+func TestStorageUpgradeUnwrittenMarkKeepsOthersOut(t *testing.T) {
+	answer, answerErr := sidecar.ConfigHostedLog{}, errors.New("no connection")
+	world := newHostedServiceWorld(t, func(args *sidecar.StorageServiceArgs) {
+		args.HostedLog = func(context.Context, []byte) (sidecar.ConfigHostedLog, error) { return answer, answerErr }
+	})
+	world.served("before the answer", world.peers[1], http.StatusOK)
+	answer, answerErr = sidecar.ConfigHostedLog{State: sidecar.ConfigHostedLogHeld, MigrationId: world.moveId}, nil
+	disk := world.world.disk
+	disk.SetDiskByteCount(disk.ByteCount())
+	for range 2 {
+		if err := world.service.AskHostedLog(t.Context()); err == nil {
+			t.Fatal("the mark was written on a full disk")
+		}
+		world.served("after the question", world.peers[1], http.StatusServiceUnavailable)
+		if err := world.follow(t.Context(), world.atHosted(), world.log.Header().GetAt()); !errors.Is(err, sidecar.ErrConfigHandoffNotStarted) {
+			t.Fatalf("a read without the mark: %v", err)
+		}
+		world.served("after the read", world.peers[1], http.StatusServiceUnavailable)
+		world.served("this device", world.world.ownPeer(), http.StatusOK)
+	}
+	disk.SetDiskByteCount(0)
+	if err := world.service.AskHostedLog(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if id, moved, err := world.service.HostedLogMove(t.Context()); err != nil || !moved || id != world.moveId {
+		t.Fatalf("where the log went: %s %t %v", id, moved, err)
 	}
 }

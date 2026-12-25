@@ -4,7 +4,7 @@
 //	go run ./cmd/gotoolchain copy -out <folder>    the source of go-tool: Go's compiler and linker, the wasm backend alone
 //	go run ./cmd/gotoolchain build -out <folder>   that source built natively and as wasm, the standard library with the
 //	                                               ur package, manifest.json and Go's license
-//	go run ./cmd/gotoolchain embed -toolchain <folder> -into cli/ur/gotool -out <folder>
+//	go run ./cmd/gotoolchain embed -toolchain <folder> -into cli/gotool -out <folder>
 //	                                               the overlay that a release's ur is built with, which puts that source
 //	                                               and the library inside it (embed.go)
 //	go run ./cmd/gotoolchain sum -out <file>       writes toolchain.sum anew, for a new Go release or a changed patch

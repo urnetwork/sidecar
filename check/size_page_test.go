@@ -138,6 +138,32 @@ func (self *checkSettings) sidecarPageSizeFindings(size *sidecarPageSize) []stri
 	return findings
 }
 
+// A program that ur.io loads beside the page Worker's main once it needs it (§18.10): the key origin's loader starts it, and
+// sdk's js/Makefile builds it as it builds the main.
+type sidecarPageProgram struct {
+	// the file that the key origin serves
+	name string
+	// its main's package as sdk's js module names it, and its build's tags
+	pattern string
+	tags    string
+	// what it weighed when it was cut from the main, packed. Its gate is that plus sidecarPageGateMarginPercent
+	measuredByteCount int64
+}
+
+// Such a program's gate, and a browser's limit on its segments.
+func (self *checkSettings) sidecarPageProgramFindings(program *sidecarPageProgram, size *sidecarPageSize) []string {
+	findings := []string{}
+	if gate := pageLegGateByteCount(program.measuredByteCount, self.sidecarPageGateMarginPercent); size.byteCount > gate {
+		findings = append(findings, findingf("%s is %d B packed, over its %d B gate, its measured size plus %d%% (§18.10): look for what it links that isn't its own, as a package's init does",
+			program.name, size.byteCount, gate, self.sidecarPageGateMarginPercent))
+	}
+	if size.segmentCount > self.sidecarPageMaxSegmentCount {
+		findings = append(findings, findingf("%s has %d data segments, and a browser refuses a program with more than %d (§18.10)",
+			program.name, size.segmentCount, self.sidecarPageMaxSegmentCount))
+	}
+	return findings
+}
+
 // How many segments the data section of a wasm module has, as a browser counts them.
 func wasmDataSegmentCount(module []byte) (int, error) {
 	const header, dataSectionId = "\x00asm\x01\x00\x00\x00", 11
@@ -191,12 +217,18 @@ func (self *repository) buildSidecarPageMain(t testing.TB, linkerFlags string, o
 // The page Worker's main, stripped and packed as sdk's make build_sidecar_page_wasm does, as its gate reads it.
 func (self *repository) measureSidecarPage(t testing.TB, overlay string) *sidecarPageSize {
 	t.Helper()
+	return self.measureSidecarPageProgram(t, sidecarPageMainPattern, sidecarPageTag, overlay)
+}
+
+// The main at pattern with its tags, stripped and packed.
+func (self *repository) measureSidecarPageProgram(t testing.TB, pattern string, tags string, overlay string) *sidecarPageSize {
+	t.Helper()
 	packedPath := filepath.Join(t.TempDir(), "sidecar.wasm")
 	arguments := []string{"run", sidecarPagePackPattern, "build", "-o", packedPath}
 	if overlay != "" {
 		arguments = append(arguments, "-overlay", overlay)
 	}
-	arguments = append(arguments, "--", "-tags="+sidecarPageTag, "-trimpath", "-ldflags="+self.settings.sidecarPageLinkerFlags, sidecarPageMainPattern)
+	arguments = append(arguments, "--", "-tags="+tags, "-trimpath", "-ldflags="+self.settings.sidecarPageLinkerFlags, pattern)
 	output, err := runGo(self.siblingPath(sidecarPageMainModule), goEnvironment(), arguments...)
 	if err != nil {
 		t.Fatal(err)
@@ -265,6 +297,22 @@ func TestSizeFailsOnSidecarPageOverItsGate(t *testing.T) {
 	}
 	if gate := pageLegGateByteCount(1001, 10); gate != 1102 {
 		t.Errorf("1001 B plus 10%%, rounded up, is %d B", gate)
+	}
+}
+
+// The same for the programs beside it: each is held to its own measured size, and the finding names its file.
+func TestSizeFailsOnAPageProgramOverItsGate(t *testing.T) {
+	settings := defaultCheckSettings()
+	for _, program := range settings.sidecarPagePrograms {
+		gate := pageLegGateByteCount(program.measuredByteCount, settings.sidecarPageGateMarginPercent)
+		if program.measuredByteCount <= 0 || settings.sidecarPageMaxByteCount <= gate {
+			t.Errorf("%s: a measured size of %d B is no reason for a program beside the main", program.name, program.measuredByteCount)
+		}
+		wantFindings(t, settings.sidecarPageProgramFindings(program, &sidecarPageSize{byteCount: gate, segmentCount: settings.sidecarPageMaxSegmentCount}))
+		wantFindings(t, settings.sidecarPageProgramFindings(program, &sidecarPageSize{byteCount: gate + 1}),
+			fmt.Sprintf("%s is %d B packed, over its %d B gate", program.name, gate+1, gate))
+		wantFindings(t, settings.sidecarPageProgramFindings(program, &sidecarPageSize{segmentCount: settings.sidecarPageMaxSegmentCount + 1}),
+			fmt.Sprintf("%s has %d data segments", program.name, settings.sidecarPageMaxSegmentCount+1))
 	}
 }
 

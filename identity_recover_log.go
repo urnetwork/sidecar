@@ -69,11 +69,11 @@ func (self *codeRecoveryAuthority) PendingProposal(proposalId []byte) *bridge.Pr
 }
 
 // Who may stop the proposal and whether it needs nobody else, by the recovery log.
-func (self *codeRecoveryAuthority) RecoveryRule(proposalId []byte) (stopBy string, alone bool) {
+func (self *codeRecoveryAuthority) RecoveryRule(proposalId []byte) SidecarRecoveryRule {
 	if log := self.log(); log != nil {
 		return log.State().RecoveryRule(proposalId)
 	}
-	return "", false
+	return SidecarRecoveryRule{}
 }
 
 // Why a filed admission can no longer take effect, once the log was read to its end.

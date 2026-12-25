@@ -368,7 +368,8 @@ func (self *Sidecar) settleRevokeAnswers(ctx context.Context) bool {
 		if err != nil {
 			self.log.Warningf("[identity]what was to be kept of removed device %s: %s", deviceId, err)
 		}
-		isOpen = isOpen || isLeft
+		// one that failed is looked at again: the page says that it is being saved until then
+		isOpen = isOpen || isLeft || err != nil
 	}
 	return isOpen
 }

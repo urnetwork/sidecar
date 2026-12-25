@@ -22,6 +22,9 @@ func storageLogNotAtHosted(err error) bool {
 	return errors.As(err, &apiError) && apiError.Status == 409 && apiError.Code == storageLogLocalCode
 }
 
+// The store has not read the hosted log lately, so it serves its own device alone.
+var errStorageHostedLogStale = errors.New("the store has not read the network's log lately")
+
 // The hosted store's answer about the log, for the sequencer's Hosted hook, noted where the log is there.
 func (self *StorageService) hostedLogAnswer(ask func(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error)) func(context.Context, Id, [sha256.Size]byte) (ConfigHostedLog, error) {
 	if ask == nil {
@@ -37,8 +40,9 @@ func (self *StorageService) hostedLogAnswer(ask func(ctx context.Context, genesi
 }
 
 func (self *StorageService) noteLogAtHosted() {
-	self.logAtHosted.Store(true)
-	self.wakeHosted()
+	if !self.logAtHosted.Swap(true) {
+		self.wakeHosted()
+	}
 }
 
 // Has the store ask or read at the hosted store now.
@@ -58,9 +62,26 @@ func (self *StorageService) HostedLogMove(ctx context.Context) (Id, bool, error)
 	return moved.MigrationId, true, nil
 }
 
+// Asks where the store's log is (ConfigSequencer.AskHosted). The store judges by its own log again only where the
+// answer is that it is here: a question that failed, or whose answer could not be written down, changes nothing.
+func (self *StorageService) AskHostedLog(ctx context.Context) error {
+	if err := self.sequencer.AskHosted(ctx, self.networkId); err != nil {
+		return err
+	}
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
+	_, moved, err := self.HostedLogMove(ctx)
+	if err == nil && !moved {
+		self.logAtHosted.Store(false)
+	}
+	return err
+}
+
 // Stops the store's log at tip for the hosted store (ConfigSequencer.StopForHosted). The store goes on serving its
 // repos.
 func (self *StorageService) StopLogForHosted(ctx context.Context, sourceId Id, migrationId Id, tip *bridge.AuthPin) error {
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
 	if err := self.sequencer.StopForHosted(ctx, self.networkId, sourceId, migrationId, tip); err != nil {
 		return err
 	}
@@ -75,6 +96,8 @@ func (self *StorageService) StopLogForHosted(ctx context.Context, sourceId Id, m
 
 // Lets the store's log go on after api ended the reservation it stopped for (ConfigSequencer.TakeBackFromHosted).
 func (self *StorageService) TakeBackLog(ctx context.Context, migrationId Id) error {
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
 	if err := self.sequencer.TakeBackFromHosted(ctx, self.networkId, migrationId); err != nil {
 		return err
 	}

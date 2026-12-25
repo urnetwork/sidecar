@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,8 +83,9 @@ func testOnlyItsSignersFileAHeadsRecord(t *testing.T, role bridge.MemberRole, ve
 	}
 }
 
-// A writer asked to save a record by a signer readers refuse pushes no head, whatever built the edit; the same record
-// by a signer who may lands after it, and a later writer carries it although its own device could not sign it.
+// A writer asked to save a record by a signer readers refuse pushes no head, whatever built the edit, nor one by a signer
+// who may that its own member may not change; that signer's own writer lands it, and a later writer carries it although
+// its own device could not sign it.
 func TestAWriterPushesNoRecordReadersRefuse(t *testing.T) {
 	world := newTestAclSaveWorld(t)
 	devices := world.roleDevices()
@@ -118,7 +120,15 @@ func TestAWriterPushesNoRecordReadersRefuse(t *testing.T) {
 			t.Errorf("%s moved the head from %d to %d", c.name, version, after)
 		}
 	}
-	if err := file(itWriter, networkDevice, sidecar.ConfigHeadVersioningRulesPath, bridge.SignedType_SIGNED_VERSIONING_RULES, rules); err != nil {
+	_, version := world.head()
+	if err := file(itWriter, networkDevice, sidecar.ConfigHeadVersioningRulesPath, bridge.SignedType_SIGNED_VERSIONING_RULES, rules); !errors.Is(err, sidecar.ErrConfigBaseChange) || errors.Is(err, sidecar.ErrConfigBaseLeft) {
+		t.Errorf("a Network admin's versioning rules, filed by an IT admin's writer: %v", err)
+	}
+	if _, after := world.head(); after != version {
+		t.Errorf("an IT admin's writer moved the head from %d to %d", version, after)
+	}
+	networkWriter := world.writer(networkDevice, world.client, nil, 0.5, nil)
+	if err := file(networkWriter, networkDevice, sidecar.ConfigHeadVersioningRulesPath, bridge.SignedType_SIGNED_VERSIONING_RULES, rules); err != nil {
 		t.Fatalf("a Network admin's versioning rules: %v", err)
 	}
 	if _, err := world.admitMember("a later member"); err != nil {
@@ -210,8 +220,7 @@ func TestAnEditStartsFromTheRecordsInForce(t *testing.T) {
 	inForce(second)
 }
 
-// A network with an IT admin, and in the config repo a head no base names yet, which holds settings with self_admit off
-// that the IT admin's device signed, as a changed build pushes one.
+// A network with an IT admin, whose device pushes heads that no base names, as a changed build does.
 type testLeftOutWorld struct {
 	*configFollowWorld
 	network *sidecartest.AdmissionNet
@@ -220,10 +229,30 @@ type testLeftOutWorld struct {
 	client     *sidecar.ConfigClient
 	itDevice   *sidecartest.AdmissionDevice
 	itMemberId sidecar.Id
-	pushed     uint64
+	// the version it pushed last
+	pushed uint64
 }
 
+// The world with a pushed head which holds settings with self_admit off that the IT admin's device signed.
 func newTestLeftOutWorld(t *testing.T) *testLeftOutWorld {
+	t.Helper()
+	world := newTestItAdminWorld(t)
+	world.push(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		// the network's settings with self_admit off, which keep its features: api would refuse a base that clears one
+		settings := &protocol.ServiceSettings{}
+		if held, _, err := head.ServiceSettings(); err != nil {
+			return nil, err
+		} else if held != nil {
+			settings = proto.Clone(held).(*protocol.ServiceSettings)
+		}
+		settings.AuthFeatures |= world.client.State().Settings().GetAuthFeatures()
+		settings.SelfAdmit = protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF
+		return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, world.network.Sign(world.itDevice, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings))
+	})
+	return world
+}
+
+func newTestItAdminWorld(t *testing.T) *testLeftOutWorld {
 	t.Helper()
 	world := newTestCarryFollowWorld(t)
 	network := world.networks[0]
@@ -237,40 +266,46 @@ func newTestLeftOutWorld(t *testing.T) *testLeftOutWorld {
 	itDevice := network.Device("the IT admin's laptop", itMemberId)
 	network.AdmitDevice(owner, itDevice, 0)
 	world.standing(running, network)
+	return &testLeftOutWorld{configFollowWorld: world, network: network, running: running, client: client, itDevice: itDevice, itMemberId: itMemberId}
+}
 
-	ref := network.Heads().For(itDevice.SidecarId, itDevice.Key)
-	head, version, _, err := ref.CurrentConfigHead(world.ctx)
+// Pushes the head edit makes of the ref's newest by the IT admin's device.
+func (self *testLeftOutWorld) push(edit func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error)) {
+	self.t.Helper()
+	self.pushed = testPushHead(self.t, self.ctx, self.network.Heads().For(self.itDevice.SidecarId, self.itDevice.Key), edit)
+}
+
+// Pushes the head edit makes of ref's newest, and publishes no base. Answers its version.
+func testPushHead(t *testing.T, ctx context.Context, ref sidecar.ConfigHeadRef, edit func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error)) uint64 {
+	t.Helper()
+	head, version, _, err := ref.CurrentConfigHead(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the network's settings with self_admit off, which keep its features: api would refuse a base that clears one
-	settings := &protocol.ServiceSettings{}
-	if held, _, err := head.ServiceSettings(); err != nil {
-		t.Fatal(err)
-	} else if held != nil {
-		settings = proto.Clone(held).(*protocol.ServiceSettings)
-	}
-	settings.AuthFeatures |= client.State().Settings().GetAuthFeatures()
-	settings.SelfAdmit = protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF
-	record := network.Sign(itDevice, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings)
-	if head, err = head.WithFile(sidecar.ConfigHeadServiceSettingsPath, record); err != nil {
+	if head, err = edit(head); err != nil {
 		t.Fatal(err)
 	}
-	push, err := ref.PrepareConfigHead(world.ctx, head, version)
+	push, err := ref.PrepareConfigHead(ctx, head, version)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ref.CommitConfigHead(world.ctx, push); err != nil {
+	if err := ref.CommitConfigHead(ctx, push); err != nil {
 		t.Fatal(err)
 	}
-	return &testLeftOutWorld{configFollowWorld: world, network: network, running: running, client: client, itDevice: itDevice,
-		itMemberId: itMemberId, pushed: push.Version}
+	return push.Version
 }
 
 // Whether records are the IT admin's settings alone.
 func (self *testLeftOutWorld) names(records []*sidecar.ConfigLeftOutRecord) bool {
-	return len(records) == 1 && records[0].Record == sidecar.ConfigHeadServiceSettingsPath && records[0].ConfigVersion == self.pushed &&
-		records[0].SignerId == self.itDevice.SidecarId && records[0].MemberId != nil && *records[0].MemberId == self.itMemberId
+	return self.namesEach(records, sidecar.ConfigHeadServiceSettingsPath)
+}
+
+// Whether records are those the IT admin's device pushed last, in this order.
+func (self *testLeftOutWorld) namesEach(records []*sidecar.ConfigLeftOutRecord, paths ...string) bool {
+	return slices.EqualFunc(records, paths, func(record *sidecar.ConfigLeftOutRecord, path string) bool {
+		return record.Record == path && record.ConfigVersion == self.pushed && record.SignerId == self.itDevice.SidecarId &&
+			record.MemberId != nil && *record.MemberId == self.itMemberId
+	})
 }
 
 // The person whose save left another device's record out is told which and whose it was, and the change audit names it
