@@ -35,7 +35,8 @@
 // (store true and previous_response_id answer 400 unsupported_parameter, Q-CTXH-9), streaming and not. Its stream is
 // response.created and response.in_progress, then each output item's lifecycle (output_item.added, its parts' added,
 // deltas and done, output_item.done carrying the whole item), and a terminal response.completed with the response's id
-// and integer usage, or response.failed with error.code; reasoning is a reasoning item's summary text, its
+// and integer usage, response.incomplete where the provider said the answer reached its output limit, or response.failed
+// with error.code; reasoning is a reasoning item's summary text, its
 // encrypted_content the gateway's own blob naming the session node that recorded it, where the request's include asks.
 //
 // Safe for concurrent use: stateLock guards the recorder, the drain and the count of calls running.
@@ -75,6 +76,7 @@ const (
 	gatewayResponsesObject           = "response"
 	gatewayResponsesStatusInProgress = "in_progress"
 	gatewayResponsesStatusCompleted  = "completed"
+	gatewayResponsesStatusIncomplete = "incomplete"
 	gatewayResponsesStatusFailed     = "failed"
 )
 
@@ -1015,13 +1017,17 @@ func (self *gatewayResponsesProducer) response(status string, output []any, usag
 	if output == nil {
 		output = []any{}
 	}
+	var incomplete any
+	if status == gatewayResponsesStatusIncomplete {
+		incomplete = gatewayJsonObject{{Key: "reason", Value: planCutByOutput}}
+	}
 	return gatewayJsonObject{
 		{Key: "id", Value: run.responseId},
 		{Key: "object", Value: gatewayResponsesObject},
 		{Key: "created_at", Value: run.createdAt.Unix()},
 		{Key: "status", Value: status},
 		{Key: "error", Value: failure},
-		{Key: "incomplete_details", Value: nil},
+		{Key: "incomplete_details", Value: incomplete},
 		{Key: "model", Value: run.prepared.request.Model},
 		{Key: "output", Value: output},
 		{Key: "parallel_tool_calls", Value: true},
@@ -1374,7 +1380,11 @@ func (self *gatewayResponsesProducer) complete(ctx context.Context) ([][]byte, e
 		}
 		frames = append(frames, done...)
 	}
-	response := self.response(gatewayResponsesStatusCompleted, self.output, self.usageObject(), nil)
+	status := gatewayResponsesStatusCompleted
+	if self.used != nil && self.used.outputCut {
+		status = gatewayResponsesStatusIncomplete
+	}
+	response := self.response(status, self.output, self.usageObject(), nil)
 	if !self.streaming() {
 		encoded, err := response.MarshalJSON()
 		if err != nil {
@@ -1382,7 +1392,7 @@ func (self *gatewayResponsesProducer) complete(ctx context.Context) ([][]byte, e
 		}
 		return [][]byte{encoded}, nil
 	}
-	return append(frames, self.frame("response.completed", gatewayJsonMember{Key: "response", Value: response})), nil
+	return append(frames, self.frame("response."+status, gatewayJsonMember{Key: "response", Value: response})), nil
 }
 
 // See gatewayProducer: response.failed, its output the items completed, its error's code one Codex does not retry once
