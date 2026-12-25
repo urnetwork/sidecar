@@ -215,6 +215,31 @@ func TestAnothersUnfinishedDirectoryHoldsUpNoTeamRecord(t *testing.T) {
 	}
 }
 
+// A team record deleted as another admin's device is about to finish it is not finished, nor taken for it: once the Team
+// restores it, that device goes on with it.
+func TestARecordDeletedBeforeItIsFinishedIsFinishedOnceRestored(t *testing.T) {
+	team := newTestConfigTeam(t)
+	newTestTeamRepoDevice(t, team.testConfigNet, team.owner, newEvsTestStore(t)).filer.pass(t.Context(), quotaTierTeam)
+	recordId := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD).GetRepoId()
+	admin := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
+	admin.unfinished = true
+	admin.requirePass(t, "the first look", quotaTierTeam, time.Minute, nil, nil)
+	admin.clock.Advance(time.Minute)
+	stands, deletionId := admin.filer.stands, NewId().Bytes()
+	admin.filer.stands = func(ctx context.Context, repoId Id) (bool, error) {
+		if repoId == Id(recordId) {
+			team.mustPost(team.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: team.header(), RepoId: recordId, DeletionId: deletionId})
+		}
+		return stands(ctx, repoId)
+	}
+	admin.requirePass(t, "the record deleted meanwhile", quotaTierTeam, 0, nil, testTeamRepoKinds[:1])
+	admin.filer.stands = stands
+	admin.requirePass(t, "the record deleted", quotaTierTeam, 0, nil, testTeamRepoKinds[:1])
+	team.mustPost(team.owner, bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{Header: team.header(), RepoId: recordId, DeletionId: deletionId})
+	admin.requirePass(t, "the record restored", quotaTierTeam, 0, nil, testTeamRepoKinds)
+	team.everyReaderAgrees()
+}
+
 // evs not answering is no word that a repo was left: the look goes again after the wait, and creates nothing.
 func TestALookThatFailsFinishesNothing(t *testing.T) {
 	team := newTestConfigTeam(t)

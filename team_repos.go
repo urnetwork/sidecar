@@ -365,7 +365,8 @@ func (self *teamRepoFiler) file(ctx context.Context, sidecarId Id, due bool) err
 		if err != nil {
 			return errors.Join(anothersErr, err)
 		}
-		if another || self.unfinished(self.state(), sidecarId, kind) {
+		// one deleted since the look, or no longer this device's to administer, was not finished
+		if result.Active {
 			if err := self.keepActive(result.RepoId); err != nil {
 				return err
 			}
