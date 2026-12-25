@@ -1,7 +1,7 @@
 // ur record retention (RECORD.md section 8; RECORD-M6-03).
 //
-//	ur record retention show [--log=<log>]
-//	ur record retention set --log=<log> --class=<class> --keep=<days> [--searchable=<days>] [--archive]
+//	ur record retention show [--log=<log>] [--network=<network>]
+//	ur record retention set --log=<log> --class=<class> --keep=<days> [--searchable=<days>] [--archive] [--network=<network>]
 //
 // show prints each class's policy in a log, the vault by default: the newest retention entry a log admin signed, or
 // the log's default. set is a log admin's act, in a vault its owner's consented device: a policy that shortens a
@@ -34,8 +34,8 @@ func init() {
 	registerUrRecordPart(&urRecordPart{
 		word: "retention",
 		usage: []string{
-			"  ur record retention show [--log=<log>]",
-			"  ur record retention set --log=<log> --class=<class> --keep=<days> [--searchable=<days>] [--archive]",
+			"  ur record retention show [--log=<log>] [--network=<network>]",
+			"  ur record retention set --log=<log> --class=<class> --keep=<days> [--searchable=<days>] [--archive] [--network=<network>]",
 		},
 		run: runUrRecordRetention,
 	})
@@ -44,6 +44,8 @@ func init() {
 
 // What the retention methods take: the log alone for show.
 type urRecordRetentionParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network        string `json:"network,omitempty"`
 	Log            string `json:"log"`
 	Class          string `json:"class,omitempty"`
 	KeepDays       uint32 `json:"keep_days,omitempty"`
@@ -108,7 +110,7 @@ func urRecordRetentionPolicyOf(policy *sidecar.RecordRetentionPolicy) *urRecordR
 
 // The hosted record's retention and the log params names, read to its head.
 func (self *urDaemonNetwork) recordRetention(ctx context.Context, params *urRecordRetentionParams) (*sidecar.Sidecar, *sidecar.RecordRetention, sidecar.Id, error) {
-	running, record, err := self.standingRecord(ctx)
+	running, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, nil, sidecar.Id{}, err
 	}
@@ -273,7 +275,7 @@ func parseUrRecordRetentionDays(options docopt.Opts, key string) (uint32, error)
 
 // show prints; set says what it will do, asks on the terminal, then has the daemon sign.
 func runUrRecordRetention(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urRecordRetentionParams{Log: urOptionString(options, "--log")}
+	params := &urRecordRetentionParams{Network: urOptionString(options, "--network"), Log: urOptionString(options, "--log")}
 	if urOptionBool(options, "show") {
 		reply := &urRecordRetentionReply{}
 		if err := cli.callDaemon(ctx, urMethodRecordRetentionShow, params, false, reply); err != nil {

@@ -28,7 +28,7 @@ func init() {
 	})
 	registerUrCommand(&urCommand{
 		name:    "keychain",
-		usage:   "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise]\n  ur keychain recovery-bind",
+		usage:   "  ur keychain pass\n  ur keychain rotate\n  ur keychain recovery-rotate [--compromise] [--network=<network>]\n  ur keychain recovery-bind [--network=<network>]",
 		summary: "change the keychain's pass, rotate its keys, replace the recovery code, or bind an existing one",
 		run:     runUrKeychain,
 	})

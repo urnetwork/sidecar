@@ -34,15 +34,14 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminDelegationMethods)
 }
 
-// What the delegations methods act on.
+// What the delegations methods act on, of the network a call names (namedSidecar).
 type urAdminDelegationsTarget interface {
-	delegationStates() ([]*sidecar.DelegationState, error)
-	// of the network a call names (namedSidecar)
+	delegationStates(network string) ([]*sidecar.DelegationState, error)
 	revokeDelegation(ctx context.Context, network string, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error
 }
 
-func (self *urDaemonNetwork) delegationStates() ([]*sidecar.DelegationState, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) delegationStates(network string) ([]*sidecar.DelegationState, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +99,11 @@ func urAdminDelegationMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodAdminDelegations,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				states, err := delegations.delegationStates()
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				states, err := delegations.delegationStates(params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -181,8 +184,9 @@ func urDelegationLine(item *urDelegationItem) string {
 
 // ur admin delegations: the list, or a revoke confirmed on the terminal.
 func runUrAdminDelegations(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
 	reply := &urDelegationsReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminDelegations, nil, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodAdminDelegations, &urNetworkParams{Network: network}, false, reply); err != nil {
 		return err
 	}
 	if !urOptionBool(options, "revoke") {
@@ -195,7 +199,7 @@ func runUrAdminDelegations(ctx context.Context, cli *urCli, options docopt.Opts)
 		return nil
 	}
 	delegationId, _ := options.String("<delegation_id>")
-	params := &urDelegationRevokeParams{DelegationId: strings.ToLower(delegationId), Leaked: urOptionBool(options, "--leaked")}
+	params := &urDelegationRevokeParams{Network: network, DelegationId: strings.ToLower(delegationId), Leaked: urOptionBool(options, "--leaked")}
 	since, _ := options.String("--since")
 	var item *urDelegationItem
 	for _, candidate := range reply.Items {

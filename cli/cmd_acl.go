@@ -49,10 +49,10 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "acl",
 		usage: strings.Join([]string{
-			"  ur acl show",
-			"  ur acl test <file>",
-			"  ur acl push <file>",
-			"  ur acl log",
+			"  ur acl show [--network=<network>]",
+			"  ur acl test <file> [--network=<network>]",
+			"  ur acl push <file> [--network=<network>]",
+			"  ur acl log [--network=<network>]",
 		}, "\n"),
 		summary: "the network's access policy: show it to edit, run its tests, save it on a config writer, and its change audit",
 		run:     runUrAcl,
@@ -65,7 +65,7 @@ type urAclTarget interface {
 	testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte) (*sidecar.AclPolicyTestReport, error)
 	planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error)
 	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error)
-	aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error)
+	aclLog(hello *sidecar.DaemonHello, network string) ([]sidecar.AclLogEntry, error)
 }
 
 func (self *urDaemonNetwork) aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error) {
@@ -125,8 +125,8 @@ func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.D
 	return running.SaveAclPolicyWithSubjects(ctx, source, digest, sidecar.SidecarActConfirmed, self.aclSubjects(members))
 }
 
-func (self *urDaemonNetwork) aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error) {
-	running, err := self.aclNetwork(hello, "")
+func (self *urDaemonNetwork) aclLog(hello *sidecar.DaemonHello, network string) ([]sidecar.AclLogEntry, error) {
+	running, err := self.aclNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,11 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodAclLog,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				entries, err := acl.aclLog(call.Hello)
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				entries, err := acl.aclLog(call.Hello, params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -242,15 +246,16 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // Runs the part the first word names.
 func runUrAcl(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
 	switch {
 	case urOptionBool(options, "show"):
-		return runUrAclShow(ctx, cli)
+		return runUrAclShow(ctx, cli, network)
 	case urOptionBool(options, "test"):
-		return runUrAclTest(ctx, cli, urOptionString(options, "<file>"))
+		return runUrAclTest(ctx, cli, network, urOptionString(options, "<file>"))
 	case urOptionBool(options, "push"):
-		return runUrAclPush(ctx, cli, urOptionString(options, "<file>"))
+		return runUrAclPush(ctx, cli, network, urOptionString(options, "<file>"))
 	case urOptionBool(options, "log"):
-		return runUrAclLog(ctx, cli)
+		return runUrAclLog(ctx, cli, network)
 	}
 	return errors.New("ur acl takes show, test, push or log")
 }
@@ -322,7 +327,7 @@ func (self *urCli) printAclTests(source []byte, reply *urAclTestReply) error {
 }
 
 // ur acl test: the daemon's run where one answers, else the document's own.
-func runUrAclTest(ctx context.Context, cli *urCli, path string) error {
+func runUrAclTest(ctx context.Context, cli *urCli, network string, path string) error {
 	source, err := cli.readAclPolicy(path)
 	if err != nil {
 		return err
@@ -332,7 +337,7 @@ func runUrAclTest(ctx context.Context, cli *urCli, path string) error {
 		callCtx, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
 		defer cancel()
 		reply := &urAclTestReply{}
-		if err := client.Call(callCtx, urMethodAclTest, &urAclParams{Source: string(source)}, false, reply); err != nil {
+		if err := client.Call(callCtx, urMethodAclTest, &urAclParams{Network: network, Source: string(source)}, false, reply); err != nil {
 			return err
 		}
 		return cli.printAclTests(source, reply)
@@ -388,7 +393,7 @@ func (self *urCli) printAclPlan(reply *sidecar.AclSavePreviewAnswer) {
 }
 
 // ur acl push: a person on a terminal, a config writer's preview, a yes, then the save of exactly that preview.
-func runUrAclPush(ctx context.Context, cli *urCli, path string) error {
+func runUrAclPush(ctx context.Context, cli *urCli, network string, path string) error {
 	source, err := cli.readAclPolicy(path)
 	if errors.Is(err, sidecar.ErrAclPolicyInvalid) {
 		return fmt.Errorf("nothing saved: %w; correct %s and push it again", err, path)
@@ -403,7 +408,7 @@ func runUrAclPush(ctx context.Context, cli *urCli, path string) error {
 	}
 	tty.Close()
 	plan := &urAclPlanReply{}
-	params := &urAclParams{Source: string(source)}
+	params := &urAclParams{Network: network, Source: string(source)}
 	if err := cli.callDaemon(ctx, urMethodAclPushPlan, params, false, plan); err != nil {
 		return err
 	}
@@ -531,9 +536,9 @@ func (self *urCli) aclMemberProposals(ctx context.Context, emails []string) (map
 }
 
 // ur acl show: the document a person edits, alone on stdout, and on stderr what it is.
-func runUrAclShow(ctx context.Context, cli *urCli) error {
+func runUrAclShow(ctx context.Context, cli *urCli, network string) error {
 	document := &sidecar.AclPolicyDocument{}
-	if err := cli.callDaemon(ctx, urMethodAclShow, nil, false, document); err != nil {
+	if err := cli.callDaemon(ctx, urMethodAclShow, &urAclParams{Network: network}, false, document); err != nil {
 		return err
 	}
 	switch {
@@ -549,9 +554,9 @@ func runUrAclShow(ctx context.Context, cli *urCli) error {
 }
 
 // ur acl log: the change audit.
-func runUrAclLog(ctx context.Context, cli *urCli) error {
+func runUrAclLog(ctx context.Context, cli *urCli, network string) error {
 	reply := &urAclLogReply{}
-	if err := cli.callDaemon(ctx, urMethodAclLog, nil, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodAclLog, &urNetworkParams{Network: network}, false, reply); err != nil {
 		return err
 	}
 	if len(reply.Entries) == 0 {

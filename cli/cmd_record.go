@@ -10,6 +10,9 @@
 //	ur record erase      a log admin's erasure of entries by key destruction (cmd_record_erase.go)
 //	ur record attest     a person's statement about named commits          (cmd_record_attest.go)
 //
+// Each but verify, which asks no daemon, takes --network, the daemon's network where it hosts several: one that names
+// none is then refused with the networks to choose from (standingRecordOf).
+//
 // None of it is an MCP tool. A part that discloses, opens, exports or erases bodies runs only from a command a person
 // confirmed on the terminal, and its daemon method refuses a caller with a harness process among its ancestors.
 

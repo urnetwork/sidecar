@@ -37,14 +37,14 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urKeychainRecoveryMethods)
 }
 
-// What the recovery methods act on: a daemon target that runs a Sidecar.
+// What the recovery methods act on: a daemon target that runs a Sidecar. network is the one a call names (namedSidecar).
 type urKeychainRecoveryTarget interface {
-	recoveryAnchor() (sidecar.Id, []byte, error)
-	bindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error)
+	recoveryAnchor(network string) (sidecar.Id, []byte, error)
+	bindRecovery(ctx context.Context, network string, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error)
 }
 
-func (self *urDaemonNetwork) recoveryAnchor() (sidecar.Id, []byte, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) recoveryAnchor(network string) (sidecar.Id, []byte, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return sidecar.Id{}, nil, err
 	}
@@ -53,8 +53,8 @@ func (self *urDaemonNetwork) recoveryAnchor() (sidecar.Id, []byte, error) {
 
 // A confirmed control call, the person having answered on /dev/tty. The daemon's presence prompt is §16's, so a
 // binding the log covers is refused until it lands, never signed without the check.
-func (self *urDaemonNetwork) bindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) bindRecovery(ctx context.Context, network string, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -76,11 +76,11 @@ type urRecoveryAnchorReply struct {
 
 // A daemon target that answers D-CORE-25's offer; one that does not offers nothing.
 type urIslandRecoveryTarget interface {
-	islandRecoveryBindOffer() (bool, error)
+	islandRecoveryBindOffer(network string) (bool, error)
 }
 
-func (self *urDaemonNetwork) islandRecoveryBindOffer() (bool, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) islandRecoveryBindOffer(network string) (bool, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return false, err
 	}
@@ -89,6 +89,8 @@ func (self *urDaemonNetwork) islandRecoveryBindOffer() (bool, error) {
 
 // keychain.recovery_bind's params: a binding's public half.
 type urRecoveryBindParams struct {
+	// The daemon's network, where it hosts several, whose anchor GenesisSig signs. Empty for the only one hosted.
+	Network          string `json:"network,omitempty"`
 	SigningPublicKey []byte `json:"signing_public_key"`
 	XwingPublicKey   []byte `json:"xwing_public_key"`
 	GenesisSig       []byte `json:"genesis_sig"`
@@ -123,14 +125,18 @@ func urKeychainRecoveryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodKeychainRecoveryAnchor,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				networkId, genesisSha256, err := recovery.recoveryAnchor()
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				networkId, genesisSha256, err := recovery.recoveryAnchor(params.Network)
 				if err != nil {
 					return nil, err
 				}
 				reply := &urRecoveryAnchorReply{NetworkId: networkId, GenesisSha256: genesisSha256}
 				if island, ok := target.(urIslandRecoveryTarget); ok {
 					// an offer that cannot be judged now is no offer: the person can run ur keychain recovery-bind later
-					reply.OfferIslandBind, _ = island.islandRecoveryBindOffer()
+					reply.OfferIslandBind, _ = island.islandRecoveryBindOffer(params.Network)
 				}
 				return reply, nil
 			},
@@ -143,7 +149,7 @@ func urKeychainRecoveryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || len(params.SigningPublicKey) == 0 {
 					return nil, errors.New("a recovery binding takes its two public keys and its genesis signature")
 				}
-				rotation, err := recovery.bindRecovery(ctx, &sidecar.RecoveryBinding{
+				rotation, err := recovery.bindRecovery(ctx, params.Network, &sidecar.RecoveryBinding{
 					SigningPublicKey: params.SigningPublicKey,
 					XwingPublicKey:   params.XwingPublicKey,
 					GenesisSig:       params.GenesisSig,
@@ -173,8 +179,9 @@ func urKeychainRecoveryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // Draws the code, has the daemon sign its binding on a yes, and shows the words on the terminal.
 func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	compromise, _ := options.Bool("--compromise")
+	network := urOptionString(options, "--network")
 	anchor := &urRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, nil, false, anchor); err != nil {
+	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, &urNetworkParams{Network: network}, false, anchor); err != nil {
 		return err
 	}
 	tty, err := cli.openTty()
@@ -211,6 +218,7 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	}
 	genesisSig, err := keys.SignGenesis(anchor.NetworkId, anchor.GenesisSha256)
 	params := &urRecoveryBindParams{
+		Network:          network,
 		SigningPublicKey: keys.SigningPublicKey(),
 		XwingPublicKey:   keys.XwingPublicKey(),
 		GenesisSig:       genesisSig,
@@ -245,7 +253,7 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	case len(reply.ProposalId) != 0:
 		fmt.Fprintf(tty, "The binding waits for another admin's cosign: ur approve %x on their device.%s it completes.\n", reply.ProposalId, keep)
 		proposalId := hex.EncodeToString(reply.ProposalId)
-		if waits := urOwnProposal(ctx, cli, "", func(item *urApprovalItem) bool { return item.ProposalId == proposalId }); waits != nil {
+		if waits := urOwnProposal(ctx, cli, network, func(item *urApprovalItem) bool { return item.ProposalId == proposalId }); waits != nil {
 			fmt.Fprintln(tty, sidecar.HarnessSanitizeLine(waits.Text))
 		}
 	case reply.Pending:
@@ -279,15 +287,17 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 // only the public keys and that signature (keychain.recovery_bind, a Confirm method), which signs the island's
 // RecoveryBind. No word is ever shown or sent, so one code serves every island of the network.
 func runUrKeychainRecoveryBind(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
 	anchor := &urRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, nil, false, anchor); err != nil {
+	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, &urNetworkParams{Network: network}, false, anchor); err != nil {
 		return err
 	}
-	return bindExistingRecoveryCode(ctx, cli, anchor)
+	return bindExistingRecoveryCode(ctx, cli, network, anchor)
 }
 
-// Reads the code, signs the anchor's genesis_sig with its keys and has the daemon sign the binding.
-func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *urRecoveryAnchorReply) error {
+// Reads the code, signs the anchor's genesis_sig with its keys and has the daemon sign the binding, in the network the
+// anchor was read of.
+func bindExistingRecoveryCode(ctx context.Context, cli *urCli, network string, anchor *urRecoveryAnchorReply) error {
 	text, err := readRecoveryCodeFromTty(cli)
 	if err != nil {
 		return err
@@ -303,6 +313,7 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *urRecover
 	}
 	genesisSig, err := keys.SignGenesis(anchor.NetworkId, anchor.GenesisSha256)
 	params := &urRecoveryBindParams{
+		Network:          network,
 		SigningPublicKey: keys.SigningPublicKey(),
 		XwingPublicKey:   keys.XwingPublicKey(),
 		GenesisSig:       genesisSig,
@@ -318,7 +329,7 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *urRecover
 	switch {
 	case len(reply.ProposalId) != 0:
 		cli.printf("recovery code binding waits for a cosign: ur approve %x\n", reply.ProposalId)
-		urPrintProposalWaits(ctx, cli, "", hex.EncodeToString(reply.ProposalId))
+		urPrintProposalWaits(ctx, cli, network, hex.EncodeToString(reply.ProposalId))
 	case reply.Pending || reply.RewrapPending:
 		cli.printf("recovery code bound, pending\n")
 	default:
@@ -347,5 +358,5 @@ func offerIslandRecoveryBind(ctx context.Context, cli *urCli) error {
 		cli.printf("no recovery code bound here: ur keychain recovery-bind binds an existing one, ur keychain recovery-rotate makes a new one\n")
 		return nil
 	}
-	return bindExistingRecoveryCode(ctx, cli, anchor)
+	return bindExistingRecoveryCode(ctx, cli, "", anchor)
 }
