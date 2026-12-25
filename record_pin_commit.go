@@ -189,3 +189,30 @@ func (self *recordPinHost) pin(ctx context.Context, reader *RecordReader, log *r
 	cleanup = self.drop(previous.rows)
 	return nil
 }
+
+// Puts pins in the place of every one the log's index holds, which no raise does: how pins fall to where a signed loss
+// left the log (record_reader_loss.go).
+func (self *recordPinHost) replace(ctx context.Context, reader *RecordReader, log *recordReadLog, pins *recordPins) error {
+	if err := self.enter(); err != nil {
+		return err
+	}
+	defer self.leave()
+	candidate, err := self.build(ctx, reader.sidecarId, recordMapPinSource(pins))
+	if err != nil {
+		return err
+	}
+	self.keep(candidate.index.rows)
+	if err := candidate.index.write(ctx, reader.chain.store, log.logId); err != nil {
+		return recordMergeCloseError(err, self.drop(candidate.index.rows))
+	}
+	previous := log.pinIndex
+	func() {
+		reader.stateLock.Lock()
+		defer reader.stateLock.Unlock()
+		log.pinIndex, log.pins = candidate.index, candidate.summary
+	}()
+	if err := self.drop(previous.rows); err != nil {
+		reader.log.Warningf("[record]obsolete pin scratch was not removed: %s", err)
+	}
+	return nil
+}
