@@ -127,6 +127,9 @@ type AgentsClient struct {
 	// Held by the registration that reads a child's parent through parentCards (parentRepo).
 	parentCardsToken chan struct{}
 	parentCards      *agentCardsKept
+	// Held by the status write that reads its agent's card through statusCards (statusCard).
+	statusCardsToken chan struct{}
+	statusCards      *agentCardsKept
 }
 
 // A client over args: Self, Authority and Repo are required.
@@ -146,8 +149,10 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 		clock = RealClock{}
 	}
 	client := &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
-		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1)}
-	client.parentCards = newAgentCardsKept(client)
+		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1),
+		statusCardsToken: make(chan struct{}, 1)}
+	client.parentCards, client.statusCards = newAgentCardsKept(client), newAgentCardsKept(client)
+	client.statusCards.lasting = true
 	return client, nil
 }
 
