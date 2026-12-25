@@ -16,9 +16,10 @@
 // Within a month the order is time, newest first, then id as bytes, highest first (MAIL-FORMAT.md). A message id
 // has one entry: of two, the view keeps the mailbox's own over a group's, then the first in segment order, so a group
 // cannot shadow a mailbox's message and a writer's lost answer cannot show a message twice. An entry whose time is not
-// its segment's month, a record that does not parse, a reference that does not match its path, and an op that breaks
-// MAIL-FORMAT.md are passed over and counted in Unreadable, never shown and never an error: they are what a broken or
-// hostile writer leaves, and one must not hide the rest.
+// its segment's month, a record that does not parse, a reference that does not match its path, an op that breaks
+// MAIL-FORMAT.md, and a segment or a reference that does not open (mailStoreUnopened) are passed over and counted in
+// Unreadable, never shown and never an error: they are what a broken or hostile writer leaves, and one must not hide the
+// rest.
 //
 // Away from the store's holder (§11.11's list row; D-EVS-76) a view a person reads (PassAway) lists what this device
 // read: an i/ or f/ segment or a reference that a listing shows and the cache cannot give, one another device wrote as
@@ -700,7 +701,7 @@ func (self *MailView) readKeys(ctx context.Context, viewMonth *mailViewMonth, st
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if errors.Is(err, ErrMailStoreTooLarge) || self.passAway(viewMonth, err) {
+		if mailStoreUnopened(err) || self.passAway(viewMonth, err) {
 			viewMonth.unreadable += 1
 			continue
 		}
@@ -793,7 +794,7 @@ func (self *MailView) readReferences(ctx context.Context, viewMonth *mailViewMon
 			if errors.Is(err, ErrEvsPathAbsent) {
 				continue
 			}
-			if errors.Is(err, ErrMailStoreTooLarge) || self.passAway(viewMonth, err) {
+			if mailStoreUnopened(err) || self.passAway(viewMonth, err) {
 				viewMonth.unreadable += 1
 				continue
 			}
@@ -823,7 +824,7 @@ func (self *MailView) readOps(ctx context.Context, viewMonth *mailViewMonth, sto
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if errors.Is(err, ErrMailStoreTooLarge) || self.passAway(viewMonth, err) {
+		if mailStoreUnopened(err) || self.passAway(viewMonth, err) {
 			viewMonth.unreadable += 1
 			continue
 		}
@@ -947,7 +948,7 @@ func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key
 		}
 	}
 	content, _, err := store.Read(ctx, MailIndexPath(viewMonth.month, uint64(key.segment)), mailIndexSegmentReadMaxByteCount)
-	if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) || (err != nil && key.source != 0) {
+	if errors.Is(err, ErrEvsPathAbsent) || mailStoreUnopened(err) || (err != nil && key.source != 0) {
 		return &mailViewSegment{}, nil
 	}
 	if err != nil {
