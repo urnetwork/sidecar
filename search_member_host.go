@@ -286,8 +286,8 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 			// listed so that the person learns why it is missing, and nothing of it is read
 			repo.ConsentPending = true
 			repo.valid = func() bool {
-				current := self.state()
-				return current != nil && bytes.Equal(current.Pin().Chain, state.Pin().Chain)
+				current, _ := self.currentRepo(id)
+				return current != nil && memberSearchConsentPending(current, self.record.writer.sidecarId, current.Repo(id))
 			}
 			repos = append(repos, repo)
 			continue
@@ -297,15 +297,8 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 		}
 		repos = append(repos, repo)
 		repo.valid = func() bool {
-			current := self.state()
-			if current == nil || !bytes.Equal(current.Pin().Chain, state.Pin().Chain) {
-				return false
-			}
-			live := acl.EvsAccess(subject, id, AclTokenAudienceEvs, self.host.running.clock.Now()).Rights
-			if repo.Readable {
-				return live.Has(AclEvsRead)
-			}
-			return live.Has(AclEvsDeposit)
+			current, held := self.currentRepo(id)
+			return current != nil && memberSearchRepoStands(row, rights, current.Repo(id), held)
 		}
 		if !repo.Readable || indexRepoExcluded(repo.Kind) {
 			continue
@@ -373,6 +366,37 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 	}
 	self.followLock.Unlock()
 	return repos, nil
+}
+
+// The config's access rows as they stand now, and this device's rights to the repo there; nil where this device answers
+// no search.
+func (self *memberSearchSource) currentRepo(id Id) (*AclState, AclEvsRights) {
+	state := self.state()
+	if state == nil {
+		return nil, 0
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, 0
+	}
+	return acl, acl.EvsAccess(AclSidecarSubject(self.record.writer.sidecarId), id, AclTokenAudienceEvs, self.host.running.clock.Now()).Rights
+}
+
+// Whether a repo still stands as a search opened it. This device reads it as before, or may only leave things there as
+// before; it owes the owner receipts now if it did then; and the row has no more path rules than then, since rows only
+// ever gain them. A config entry about anything else ends no search (D-MCP-25), as one lands whenever a device is
+// admitted, a repo is made or an indexer is chosen.
+func memberSearchRepoStands(opened *protocol.AclRepo, openedRights AclEvsRights, current *protocol.AclRepo, rights AclEvsRights) bool {
+	if current == nil || len(current.GetPrefixRules()) != len(opened.GetPrefixRules()) {
+		return false
+	}
+	if rights.Has(AclEvsRead) != openedRights.Has(AclEvsRead) {
+		return false
+	}
+	if !openedRights.Has(AclEvsRead) {
+		return rights.Has(AclEvsDeposit)
+	}
+	return !aclRepoKindOwnerBound(opened.GetKind()) || rights.Has(AclEvsWrite) == openedRights.Has(AclEvsWrite)
 }
 
 // Whether repo is bound to the member this device was admitted for, who has not consented to the device yet: another
