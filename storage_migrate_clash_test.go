@@ -1201,6 +1201,33 @@ func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
 	}
 }
 
+// One holder's stores of two Geneses are two, whichever of them is the network's: what an export brought back to the
+// device that holds the network's store moves into that store. Under one Genesis, or one that is not known, they may be one
+// service, and nothing is cut there.
+func TestStorageMigrateTakesTwoStoresOfOneHolder(t *testing.T) {
+	holder := evsTestId("the holder of both")
+	first, second := evsTestBytes("the first Genesis", 32), evsTestBytes("the second Genesis", 32)
+	for _, modes := range [][2]StorageMode{
+		{StorageModeIsland, StorageModeIsland}, {StorageModeIsland, StorageModeNetwork}, {StorageModeNetwork, StorageModeIsland},
+	} {
+		for _, c := range []struct {
+			source, destination []byte
+			two                 bool
+		}{
+			{source: first, destination: second, two: true},
+			{source: first, destination: first},
+			{source: first},
+			{destination: second},
+		} {
+			err := storageMigrateCheckHolders(StorageStoreRef{Mode: modes[0], HolderId: &holder, GenesisSha256: c.source},
+				StorageStoreRef{Mode: modes[1], HolderId: &holder, GenesisSha256: c.destination})
+			if c.two && err != nil || !c.two && !errors.Is(err, ErrStorageMigrationIncomplete) {
+				t.Errorf("%s into %s, two stores %t: %v", modes[0], modes[1], c.two, err)
+			}
+		}
+	}
+}
+
 // A mode change on one holder is a refresh. Even a previously saved prefix cannot run a cut on the shared service.
 func TestStorageMigrateClashRejectsSameHolderAcrossModes(t *testing.T) {
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeNetwork} {
