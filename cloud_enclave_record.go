@@ -118,12 +118,23 @@ func (self *CloudWizard) recordEnclaveStop(ctx context.Context, stack *CloudStac
 	}
 }
 
-// Records the person's removal of an enclave, which nothing but its entry is about to name, as removed writes it.
-func (self *CloudWizard) recordEnclaveRemoval(ctx context.Context, removed func(recorder *EnclaveRecorder) error) {
+// Records the person's removal of an enclave, which nothing but its entry is about to name, as removed writes it, once
+// however often a delete that failed later on is run again.
+func (self *CloudWizard) recordEnclaveRemoval(ctx context.Context, enclaveId Id, removed func(recorder *EnclaveRecorder) error) {
 	err := func() error {
 		record, err := self.enclaveRecord()
 		if err != nil {
 			return err
+		}
+		selfId, err := self.network.cloudWizardSidecarId()
+		if err != nil {
+			return err
+		}
+		// this device's own entry alone: one an enclave's agent wrote ends no enclave. A record that does not read here
+		// takes a second entry rather than none
+		if entries, err := record.Entries(ctx); err == nil &&
+			slices.Contains(enclaveRecordedRemovals(entries, func(writer Id) bool { return writer == selfId }), enclaveId) {
+			return nil
 		}
 		return removed(record.Recorder)
 	}()

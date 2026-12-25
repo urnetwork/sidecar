@@ -167,13 +167,13 @@ func (self *CloudWizard) removeEnclaveSettings(ctx context.Context, record *Clou
 			// deleted while its first guest's admission waits: another person's cosign may still admit it, and once the
 			// stack's record is gone nothing else names it
 			target := EnclaveLifecycleTarget{EnclaveId: *record.EnclaveId, SidecarId: *record.SidecarId, Incarnation: record.incarnation()}
-			self.recordEnclaveRemoval(ctx, func(recorder *EnclaveRecorder) error {
+			self.recordEnclaveRemoval(ctx, *record.EnclaveId, func(recorder *EnclaveRecorder) error {
 				return recorder.RemovedUnadmitted(ctx, target, cloudEnclaveRole(record.Kind), record.Cloud)
 			})
 		}
 		return nil
 	}
-	self.recordEnclaveRemoval(ctx, func(recorder *EnclaveRecorder) error {
+	self.recordEnclaveRemoval(ctx, *record.EnclaveId, func(recorder *EnclaveRecorder) error {
 		target, _, err := enclaveRemovalSubject(read.File, self.args.EnclaveFiles.settings)
 		if err != nil {
 			return err

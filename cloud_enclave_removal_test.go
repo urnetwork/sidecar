@@ -63,3 +63,31 @@ func TestCloudEnclaveAdmittedAfterItsDeleteIsRevoked(t *testing.T) {
 		}
 	}
 }
+
+// A delete that failed after it had recorded the enclave's removal is run again, by the same wizard or a restarted
+// daemon's, and the member's record keeps the one entry. An entry that an agent in an enclave wrote is none of the
+// person's.
+func TestCloudEnclaveRemovalIsRecordedOnce(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	created, err := world.currentWizard().Create(t.Context(), &testCloudEnclaveCreateParams(CloudKindAgentsEnclave).CloudCreateParams)
+	if err != nil || created.Pending != "admission" {
+		t.Fatalf("the create: %+v, %v", created, err)
+	}
+	remove := func(when string, want int) {
+		t.Helper()
+		if err := world.currentWizard().removeEnclaveSettings(t.Context(), created.Record); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if recorded := world.recorded(t); len(recorded) != want || recorded[want-1].GetEvent() != enclaveRecordRemove {
+			t.Fatalf("%s the record holds %v, want %d entries", when, recorded, want)
+		}
+	}
+	remove("at the first delete", 1)
+	world.stateLock.Lock()
+	world.entries[0].Header.Header.WriterSidecarId = testConfigId("an agent in an enclave").Bytes()
+	world.stateLock.Unlock()
+	remove("beside an agent's entry", 2)
+	remove("at the delete run again", 2)
+	world.rebuild(t)
+	remove("after the daemon started again", 2)
+}
