@@ -36,7 +36,7 @@ const (
 	windowsWebauthnSha256                      = "SHA-256"
 
 	// How long a prompt waits for the person where the caller sets no earlier end.
-	windowsWebauthnPromptTimeout = 2 * time.Minute
+	windowsWebauthnPromptTimeout = urPresencePromptTimeout
 	// A cancellation that comes before the prompt stands ends nothing, so it is repeated until the call returns.
 	windowsWebauthnCancelInterval = 500 * time.Millisecond
 )
