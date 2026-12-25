@@ -154,6 +154,12 @@ func (self *InferError) Error() string {
 	return fmt.Sprintf("inference %s: %s: %s", self.Code, self.Model, self.Message)
 }
 
+// Error under every verb and flag. Where a verb doesn't fit an unexported field, fmt writes the struct around it without
+// asking any method, the provider's words with it.
+func (self InferError) Format(state fmt.State, verb rune) {
+	_, _ = io.WriteString(state, self.Error())
+}
+
 // errors.Is matches another *InferError of the same code, whatever its other fields: errors.Is(err,
 // &InferError{Code: InferErrorCanceled}).
 func (self *InferError) Is(target error) bool {

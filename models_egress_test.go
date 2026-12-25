@@ -530,6 +530,7 @@ func TestModelEgressNoToolOrMcpWrites(t *testing.T) {
 		"harness_alternate.go":          {"SetModelsKey", "rememberAlternate"},
 		"models_key.go":                 {"SetHarnessModelsKey"},
 		"cli/cmd_models.go":             {"DaemonMethodModelsSet"},
+		"cli/cmd_models_tiers.go":       {"DaemonMethodModelsSet"},
 		"cli/cmd_gateway_install.go":    {"DaemonMethodModelsSet"},
 	}
 	scanned, reached := 0, map[string]bool{}

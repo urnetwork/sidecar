@@ -240,6 +240,7 @@ func (self *FakeComputePolicy) newKeys() (*FakePolicyKeys, error) {
 	if err != nil {
 		return nil, err
 	}
+	builder.MlDsa87Context = sidecar.ComputePolicyBuilderContext
 	otherRelease, err := self.key("other release")
 	if err != nil {
 		return nil, err

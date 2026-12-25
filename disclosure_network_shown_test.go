@@ -69,6 +69,8 @@ func newTestNetworkDisclosureReview(t *testing.T, document bool) *testNetworkDis
 			Head: head, Version: base.GetConfigVersion(), Chain: [sha256.Size]byte(base.GetConfigHeadSha256()), SupportsExactHead: true,
 		},
 	}
+	ref.versionHeads = map[uint64]*ConfigHead{ref.tip.Version: head}
+	client.args.Heads = ref
 	transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
 		publish := &sidecarConfigProjectionPublishWire{}
 		if err := json.Unmarshal(body, publish); err != nil {
@@ -245,13 +247,15 @@ func (self *testNetworkDisclosureReview) assertRecorded(shown ComputeDisclosureS
 
 // A config ref that emulates preparing and admitting the exact native guarded push in process.
 type testNetworkDisclosureReviewRef struct {
-	t          *testing.T
-	core       *Sidecar
-	client     *ConfigClient
-	tip        ConfigHeadTip
-	beforeSend func()
-	committed  *ConfigHeadPush
-	prepared   int
+	t      *testing.T
+	core   *Sidecar
+	client *ConfigClient
+	tip    ConfigHeadTip
+	// the heads this ref has held, by version
+	versionHeads map[uint64]*ConfigHead
+	beforeSend   func()
+	committed    *ConfigHeadPush
+	prepared     int
 }
 
 // The reference changes only when a guarded commit is admitted.
@@ -318,7 +322,17 @@ func (self *testNetworkDisclosureReviewRef) CommitConfigHead(ctx context.Context
 	}
 	self.committed = push
 	self.tip.Head, self.tip.Version, self.tip.Chain = push.Head, push.Version, push.Chain
+	self.versionHeads[push.Version] = push.Head
 	return nil
+}
+
+// The head of a version that this ref has held.
+func (self *testNetworkDisclosureReviewRef) ReadConfigHead(_ context.Context, version uint64, _ []byte) (*ConfigHead, error) {
+	head := self.versionHeads[version]
+	if head == nil {
+		return nil, ErrConfigHeadUnavailable
+	}
+	return head, nil
 }
 
 // Returns the only pending push this fixture can publish.
