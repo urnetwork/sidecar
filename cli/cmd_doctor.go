@@ -173,7 +173,7 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 					failed = true
 				}
 			}
-			fmt.Fprintf(cli.stdout, "  %s %s\n", mark, sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(finding.message)))
+			cli.printf("  %s %s\n", mark, sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(finding.message)))
 			if finding.apply != nil {
 				pending = append(pending, finding)
 			}
@@ -191,11 +191,11 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 	if len(commands) > 0 {
 		fmt.Fprintln(cli.stdout, "\nFor you to run, since ur doctor never runs sudo")
 		for _, command := range commands {
-			fmt.Fprintf(cli.stdout, "  sudo %s\n", sidecar.HarnessSanitizeLine(command))
+			cli.printf("  sudo %s\n", sidecar.HarnessSanitizeLine(command))
 		}
 	}
 	if len(pending)+len(commands) > 0 {
-		fmt.Fprintf(cli.stdout, "\n%s\n", urDoctorCount(len(pending), len(commands)))
+		cli.printf("\n%s\n", urDoctorCount(len(pending), len(commands)))
 	}
 	if len(pending) > 0 {
 		ok := false
@@ -219,9 +219,9 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 				}
 				if err := item.apply(ctx); err != nil {
 					failed = true
-					fmt.Fprintf(cli.stdout, "  ✗ %s. Fix failed. %s\n", sidecar.HarnessSanitizeLine(item.message), sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(err.Error())))
+					cli.printf("  ✗ %s. Fix failed. %s\n", sidecar.HarnessSanitizeLine(item.message), sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(err.Error())))
 				} else {
-					fmt.Fprintf(cli.stdout, "  ✓ Fixed %s\n", sidecar.HarnessSanitizeLine(item.message))
+					cli.printf("  ✓ Fixed %s\n", sidecar.HarnessSanitizeLine(item.message))
 				}
 			}
 		}

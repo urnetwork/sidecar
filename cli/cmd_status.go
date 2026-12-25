@@ -63,7 +63,7 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	// §18.9's probes run whether or not a daemon answered, since a host out of reach is often why none did
 	list, err := cli.hostList()
 	if err != nil {
-		fmt.Fprintf(cli.stdout, "hosts:      not probed: %s\n", err)
+		cli.printf("hosts:      not probed: %s\n", err)
 	} else {
 		report := cli.reportHosts(ctx, list)
 		printUrHostReport(cli, report)
@@ -80,27 +80,26 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 
 // The reply, as a person reads it.
 func printUrStatus(cli *urCli, reply *urStatusReply) {
-	out := cli.stdout
-	fmt.Fprintf(out, "instance:   %s\n", reply.Instance)
+	cli.printf("instance:   %s\n", reply.Instance)
 	if reply.Version != "" {
-		fmt.Fprintf(out, "version:    %s\n", urUpdateReleaseName(reply.Version))
+		cli.printf("version:    %s\n", urUpdateReleaseName(reply.Version))
 	}
 	if reply.NoSidecar != "" {
-		fmt.Fprintf(out, "sidecar:    none: %s\n", reply.NoSidecar)
+		cli.printf("sidecar:    none: %s\n", reply.NoSidecar)
 	} else {
 		state := reply.State
 		if reply.Reason != "" {
 			state += " (" + reply.Reason + ")"
 		}
-		fmt.Fprintf(out, "state:      %s\n", state)
-		fmt.Fprintf(out, "generation: %d\n", reply.Generation)
+		cli.printf("state:      %s\n", state)
+		cli.printf("generation: %d\n", reply.Generation)
 	}
 	for _, network := range reply.Networks {
 		state := network.State
 		if network.Reason != "" {
 			state += " (" + network.Reason + ")"
 		}
-		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
+		cli.printf("network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkSecureUpdate(cli, &network)
 		printUrNetworkRecordHolds(cli, &network)
@@ -111,11 +110,11 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		if listener.LanExposed {
 			exposure = "LAN-exposed"
 		}
-		fmt.Fprintf(out, "listening:  %s on %s (%s)\n", listener.Service, strings.Join(listener.Addresses, ", "), exposure)
+		cli.printf("listening:  %s on %s (%s)\n", listener.Service, strings.Join(listener.Addresses, ", "), exposure)
 	}
 	if 0 < reply.Sockets || 0 < reply.LiveShares {
 		// a share is served only while this daemon runs (§9.9), so the person learns why it stays up
-		fmt.Fprintf(out, "sockets:    %d held, %d live shares; the daemon stays up while any is\n", reply.Sockets, reply.LiveShares)
+		cli.printf("sockets:    %d held, %d live shares; the daemon stays up while any is\n", reply.Sockets, reply.LiveShares)
 	}
 	keyStore := reply.KeyStore
 	if keyStore == string(osKeyStoreKeyFile) {
@@ -126,15 +125,15 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	} else if reply.KeyStoreRefusal != "" {
 		keyStore += " (" + urKeyStoreRefusalText(reply.KeyStoreRefusal) + ")"
 	}
-	fmt.Fprintf(out, "key store:  %s\n", keyStore)
+	cli.printf("key store:  %s\n", keyStore)
 	if reply.ClockSkew != nil {
 		// the clock named as the cause, in the apps' approved words (DESIGN-MCP.md §51.27)
 		for _, message := range sidecar.DeviceClockMessages(*reply.ClockSkew, runtime.GOOS) {
-			fmt.Fprintf(out, "clock:      %s\n", message)
+			cli.printf("clock:      %s\n", message)
 		}
 	}
 	if 0 < len(reply.CredentialStores) {
-		fmt.Fprintf(out, "warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
+		cli.printf("warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
 			strings.Join(reply.CredentialStores, " and "))
 	}
 	if reply.Stats != nil {
@@ -153,14 +152,14 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 	if 0 < share.UnreadRepoCount {
 		line += fmt.Sprintf(", %d of them unread", share.UnreadRepoCount)
 	}
-	fmt.Fprintf(cli.stdout, "%s, read %s\n", line, share.ReadAt.UTC().Format(time.RFC3339))
+	cli.printf("%s, read %s\n", line, share.ReadAt.UTC().Format(time.RFC3339))
 }
 
 // Core's raised secure floor past this release (§6.4), under the network line: what the person does about it, and
 // nothing while none is asserted.
 func printUrNetworkSecureUpdate(cli *urCli, network *urNetworkStatus) {
 	if network.SecureUpdateDue {
-		fmt.Fprintf(cli.stdout, "  update:   URnetwork asks for a newer ur than this one, for security; run ur update\n")
+		cli.printf("  update:   URnetwork asks for a newer ur than this one, for security; run ur update\n")
 	}
 }
 
@@ -168,7 +167,7 @@ func printUrNetworkSecureUpdate(cli *urCli, network *urNetworkStatus) {
 // reason here: nothing while they go.
 func printUrNetworkRecordHolds(cli *urCli, network *urNetworkStatus) {
 	for _, hold := range network.RecordHolds {
-		fmt.Fprintf(cli.stdout, "  record:   %s\n", hold.String())
+		cli.printf("  record:   %s\n", hold.String())
 	}
 }
 
@@ -177,29 +176,29 @@ func printUrNetworkRecordHolds(cli *urCli, network *urNetworkStatus) {
 func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	switch {
 	case network.Config == "":
-		fmt.Fprintf(cli.stdout, "  config:   not followed, so nothing on the network is admitted\n")
+		cli.printf("  config:   not followed, so nothing on the network is admitted\n")
 	case network.ConfigHeldAt != 0:
-		fmt.Fprintf(cli.stdout, "  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
+		cli.printf("  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
 			network.ConfigHeldAt, network.ConfigLacks)
 	case network.RecoveryRefusedAt != 0:
 		recovered := "what it changed is undone"
 		if network.RecoveredSidecarId != nil {
 			recovered = fmt.Sprintf("device %s is revoked as compromised; ur approve lists it", *network.RecoveredSidecarId)
 		}
-		fmt.Fprintf(cli.stdout, "  config:   stopped before position %d: a recovery you vetoed, or another admin did, took effect there, and this device follows the network no further until %s\n",
+		cli.printf("  config:   stopped before position %d: a recovery you vetoed, or another admin did, took effect there, and this device follows the network no further until %s\n",
 			network.RecoveryRefusedAt, recovered)
 	case network.Config == string(sidecar.SidecarConfigFollowerStanding):
-		fmt.Fprintf(cli.stdout, "  config:   followed, at position %d\n", network.ConfigPin)
+		cli.printf("  config:   followed, at position %d\n", network.ConfigPin)
 	case network.ConfigReason != "":
-		fmt.Fprintf(cli.stdout, "  config:   %s: %s\n", network.Config, network.ConfigReason)
+		cli.printf("  config:   %s: %s\n", network.Config, network.ConfigReason)
 	default:
-		fmt.Fprintf(cli.stdout, "  config:   %s\n", network.Config)
+		cli.printf("  config:   %s\n", network.Config)
 	}
 	if network.ApproveSafetyNumber != "" {
-		fmt.Fprintf(cli.stdout, "  approval: %s\n", urApproveOwnDeviceNotice(network.ApproveSafetyNumber))
+		cli.printf("  approval: %s\n", urApproveOwnDeviceNotice(network.ApproveSafetyNumber))
 	}
 	if network.SocketKeyOverdueSinceMs != 0 {
-		fmt.Fprintf(cli.stdout, "  key:      %s\n", sidecar.SocketKeyOverdueNotice(time.UnixMilli(network.SocketKeyOverdueSinceMs)))
+		cli.printf("  key:      %s\n", sidecar.SocketKeyOverdueNotice(time.UnixMilli(network.SocketKeyOverdueSinceMs)))
 	}
 }
 
@@ -305,6 +304,6 @@ func printUrStatusPrefix(ctx context.Context, cli *urCli) {
 		return
 	}
 	for _, line := range reply.Lines {
-		fmt.Fprintf(cli.stdout, "%s\n", line)
+		cli.printf("%s\n", line)
 	}
 }

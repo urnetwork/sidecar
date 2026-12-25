@@ -584,14 +584,14 @@ func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return fmt.Errorf("%w\nThe key of the agent's wallet %s is kept in %s: run ur signup --agent again to go on with it",
 			err, wallet.WalletAddress, walletPlace)
 	}
-	fmt.Fprintf(cli.stdout, "network: %s (%s), agent only: no person needed\n", result.NetworkName, result.NetworkId)
-	fmt.Fprintf(cli.stdout, "wallet: %s, its key in %s\n", result.WalletAddress, walletPlace)
-	fmt.Fprintf(cli.stdout, "agent key: %s, in %s\n", result.ApiKeyId, keyPath)
+	cli.printf("network: %s (%s), agent only: no person needed\n", result.NetworkName, result.NetworkId)
+	cli.printf("wallet: %s, its key in %s\n", result.WalletAddress, walletPlace)
+	cli.printf("agent key: %s, in %s\n", result.ApiKeyId, keyPath)
 	if result.Transaction != "" {
-		fmt.Fprintf(cli.stdout, "bought %s, settlement %s\n", args.BuySkuId, result.Transaction)
+		cli.printf("bought %s, settlement %s\n", args.BuySkuId, result.Transaction)
 	}
 	if result.Resumed && args.BuySkuId != "" {
-		fmt.Fprintf(cli.stdout, "%s: an earlier run had made the network, so this run sent no payment; if that run's payment settled, its purchase is on the network, and if not, the agent key buys it at %s/x402/agent/%s\n",
+		cli.printf("%s: an earlier run had made the network, so this run sent no payment; if that run's payment settled, its purchase is on the network, and if not, the agent key buys it at %s/x402/agent/%s\n",
 			args.BuySkuId, strings.TrimRight(args.ApiUrl, "/"), args.BuySkuId)
 	}
 	return nil
