@@ -110,6 +110,10 @@ type BridgeDiscoveryArgs struct {
 	Viewing func() bool
 	// Takes the whole view at each change, on the component's goroutine; it must not block. Nil drops it.
 	OnView func(view []*BridgeDiscoveryViewInstance)
+	// Hears that the instances the gatherer finds on this machine's own links came or went, on the gatherer's
+	// goroutine, so the advertising proxy's names rule reads them at once (Q-BRIDGE-11); it must not block. Nil tells
+	// no one.
+	OnLocalNames func()
 	// The filings a share makes (bridge_discovery_share.go): nil refuses every share.
 	Filer BridgeDiscoveryFiler
 	// What the platform's advertising proxy holds, for ur bridge devices; nil shows none.
@@ -162,6 +166,8 @@ type BridgeDiscoveryComponent struct {
 	stateErr error
 	store    SidecarStore
 	gathered []*BridgeDiscoveryGathered
+	// what of gathered the names rule reads, as OnLocalNames last told it
+	localNames string
 	// until when a watch served, and the person's own view, keep the gatherer running; whether it runs
 	watchDemandEnd time.Time
 	viewDemandEnd  time.Time
@@ -420,6 +426,7 @@ func (self *BridgeDiscoveryComponent) run() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
 				self.gathered = nil
+				self.localNames = ""
 			}()
 		}
 
@@ -487,7 +494,21 @@ func bridgeDiscoveryEarlier(a time.Time, b time.Time) time.Time {
 	return a
 }
 
-// The gatherer's report, which keeps each snapshot while gatherCtx stands and wakes run.
+// What the names rule reads of what the gatherer holds: each instance's name and type and its target's label, but for
+// this machine's own registrations.
+func bridgeDiscoveryLocalNames(gathered []*BridgeDiscoveryGathered) string {
+	names := []string{}
+	for _, item := range gathered {
+		if !item.LocalOnly {
+			names = append(names, strings.ToLower(item.Service)+"\x00"+strings.ToLower(item.Name)+"\x00"+BridgeDiscoveryHostLabel(item.HostName))
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(slices.Compact(names), "\x01")
+}
+
+// The gatherer's report, which keeps each snapshot while gatherCtx stands and wakes run, and tells OnLocalNames where
+// the instances it holds moved.
 func (self *BridgeDiscoveryComponent) gatheredReport(gatherCtx context.Context) func(gathered []*BridgeDiscoveryGathered) {
 	return func(gathered []*BridgeDiscoveryGathered) {
 		if gatherCtx.Err() != nil {
@@ -500,10 +521,19 @@ func (self *BridgeDiscoveryComponent) gatheredReport(gatherCtx context.Context) 
 				snapshot = append(snapshot, &held)
 			}
 		}
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.gathered = snapshot
-		self.pokeWithLock()
+		names := bridgeDiscoveryLocalNames(snapshot)
+		changed := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.gathered = snapshot
+			self.pokeWithLock()
+			changed := self.localNames != names
+			self.localNames = names
+			return changed
+		}()
+		if changed && self.args.OnLocalNames != nil {
+			self.args.OnLocalNames()
+		}
 	}
 }
 
@@ -845,6 +875,11 @@ func (self *BridgeDiscoveryComponent) rebuildView() time.Time {
 		self.redeliverView = false
 		if !redeliver && bridgeDiscoveryViewEqual(self.view, view) {
 			return false
+		}
+		if (len(self.view) == 0) != (len(view) == 0) {
+			// the host loop runs the gatherer while the view holds an instance, for the names rule: from now, not from
+			// the next upkeep
+			self.pokeWithLock()
 		}
 		self.view = view
 		return true
