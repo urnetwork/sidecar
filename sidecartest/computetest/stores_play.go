@@ -397,6 +397,9 @@ type FakePlayPurchase struct {
 	BasePlanId string
 	// The storefront whose country the purchase is billed in, by its code; empty takes the settings' region.
 	Storefront string
+	// A replacement's mode is Play's CHARGE_PRORATED_PRICE: it is charged the difference up to the replaced plan's
+	// billing date, which it keeps, and the replaced plan expires now. Without it a period of its own begins.
+	KeepsBillingDate bool
 }
 
 // The person buys a consumable: its token and order id, unconsumed and unacknowledged, and ONE_TIME_PRODUCT_PURCHASED
@@ -621,7 +624,11 @@ func (self *FakePlay) Replace(token string, purchase *FakePlayPurchase) (string,
 	if replacement.Storefront == "" {
 		replacement.Storefront = old.storefront
 	}
-	return self.subscribeWithLock(&replacement, old.token)
+	replacementToken, err := self.subscribeWithLock(&replacement, old.token)
+	if err == nil && purchase.KeepsBillingDate {
+		self.subscriptionWithLock(replacementToken).expiryTime, old.expiryTime = old.expiryTime, self.clock.Now()
+	}
+	return replacementToken, err
 }
 
 // The subscription's renewal fails to bill: Play's billing retry, the subscription in its grace period, or on hold where
