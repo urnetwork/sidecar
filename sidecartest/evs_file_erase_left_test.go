@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/evsservice"
 )
 
 // The label w names m's sidecar from now on, which administers the repo in w's place: w's device has lost its right, and
@@ -167,5 +168,43 @@ func TestEvsFileEraseTakesUpNoNoteOfAnotherIdEndToEnd(t *testing.T) {
 	keys, err = w.repo.SlotKeysOf(world.ctx, nil, []string{path})
 	if err != nil || len(keys) != 1 || world.slotKeyCount(keys[0].SlotId) == 0 {
 		t.Fatalf("the removed file's keys are gone: %v, %v", keys, err)
+	}
+}
+
+// An erasure's later ERASEs destroy the old keys of the index files that held the file. One whose slot evs could not
+// rewrite after the commit leaves such a key: the erasure's next try names it to evs again, as it does the file's own.
+func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	for _, complete := range []bool{false, true} {
+		t.Logf("Case the last ERASE complete: %t", complete)
+		world := newFileEraseWorld(t)
+		w, v := world.format2Device("w"), world.format2Device("v")
+		if _, err := w.write(path, []byte("secret")); err != nil {
+			t.Fatal(err)
+		}
+		// stands for an index file's old version
+		if _, err := w.write("team/index.bin", []byte("postings")); err != nil {
+			t.Fatal(err)
+		}
+		keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{"team/index.bin"})
+		if err != nil || len(keys) != 1 {
+			t.Fatalf("%d keys: %v", len(keys), err)
+		}
+		w.eraseFileCutOff(path)
+		if _, err := world.host.Blobs.Faults().Add(&FaultPlan{
+			Op: FaultOpPut, KeyPrefix: evsservice.SlotKey(world.repoId, keys[0].SlotId), Result: FailBeforeApply, Repeat: -1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		erasureId := v.onlyErasure().ErasureId
+		if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: complete}); err == nil || world.slotKeyCount(keys[0].SlotId) == 0 {
+			t.Fatalf("an ERASE whose slot was not rewritten: %v", err)
+		}
+		world.host.Blobs.Faults().Clear()
+		world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+		if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || 0 < world.slotKeyCount(keys[0].SlotId) {
+			t.Errorf("the next try: due %s, %v, %d keys left", next, err, world.slotKeyCount(keys[0].SlotId))
+		}
+		v.requireErased("after the next try", 1)
 	}
 }

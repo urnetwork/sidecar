@@ -638,6 +638,8 @@ func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarg
 type evsFileEraseCommitted struct {
 	// Its first ERASE, which names every key it destroys of its file, nil while none committed.
 	erase *EvsErasure
+	// Each ERASE of it that destroys keys, oldest first: that one, then its index files'.
+	erases []*EvsErasure
 	// Its newest ERASE says complete.
 	complete bool
 	// The keys other erasures' ERASEs named.
@@ -678,9 +680,12 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 		if applies {
 			committed.complete = complete
 		}
-		if committed.erase == nil && !erasure.Completion {
-			committed.erase = erasure
+		if !erasure.Completion {
+			committed.erases = append(committed.erases, erasure)
 		}
+	}
+	if 0 < len(committed.erases) {
+		committed.erase = committed.erases[0]
 	}
 	for _, id := range order {
 		if !ended[id] {
@@ -691,13 +696,23 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 }
 
 // Ends an erasure whose ERASE committed, reading nothing of its path. evs rewrites the slots after the commit, so an
-// ERASE whose answer never came may have left a key in one: its keys are named to evs again first, which finishes the slot
-// or answers that nothing is left. Only then may the erasure be said to be complete, so that ERASE says no more than the
-// newest does, and what follows completes it.
+// ERASE whose answer never came may have left a key in one, of the file or of an index file that held it: each one's keys
+// are named to evs again first, which finishes the slot or answers that nothing is left. Only then may the erasure be said
+// to be complete, so that ERASE says no more than the newest does, and what follows completes it.
 func (self *EvsRepo) fileEraseCarryOn(ctx context.Context, target *evsFileEraseTarget, erasureId Id, committed *evsFileEraseCommitted) (*EvsFileErased, error) {
 	note := committed.erase.Note
-	if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: committed.erase.Keys, Complete: committed.complete, Note: note}); err != nil {
-		return nil, err
+	named := map[EvsErasedKey]bool{}
+	for _, erase := range committed.erases {
+		keys := slices.DeleteFunc(slices.Clone(erase.Keys), func(key *EvsErasedKey) bool { return named[*key] })
+		if len(keys) == 0 {
+			continue
+		}
+		for _, key := range keys {
+			named[*key] = true
+		}
+		if _, err := self.Erase(ctx, &EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: committed.complete, Note: note}); err != nil {
+			return nil, err
+		}
 	}
 	if committed.complete {
 		return &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}, nil
