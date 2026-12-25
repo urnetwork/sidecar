@@ -5,9 +5,9 @@
 // answer between composing and landing writes the same file again and never a second one. One file a message,
 // outbox/<id>.json in the agents directory of the device's sealed store (AgentsClientArgs.Store), holding the repo it
 // goes to, its bytes and the push's agent and tainted bit, so a retry after a restart seals what the first try would
-// have. At most SkillSettings.OutboxMaxCount wait; past it a send is refused until some land. Nothing is created in the
-// store until a message is composed, so a locked or failed sidecar's state directory stays empty. A message to another
-// member's agent also names the repo it is deposited into (agents_deposit.go): it is deposited first, the entry then
+// have (agents_outbox_send.go sends them). At most SkillSettings.OutboxMaxCount wait; past it a send is refused until
+// some land. Nothing is created in the store until a message is composed, so a locked or failed sidecar's state
+// directory stays empty. A message to another member's agent also names the repo it is deposited into (agents_deposit.go): it is deposited first, the entry then
 // rewritten without it, and its copy written; a flush deposits again an entry still naming one, a second deposit of the
 // same bytes settling as landed at the recipient's ingest.
 //
@@ -25,10 +25,12 @@ import (
 	"time"
 )
 
-// The outbox's directory in the agents store, and an entry's suffix.
+// The outbox's directory in the agents store, and its entries' suffixes.
 const (
 	agentsOutboxDirectory  = "outbox"
 	agentsOutboxFileSuffix = ".json"
+	// a message that went out from the outbox itself (agents_outbox_send.go)
+	agentsOutboxSentSuffix = ".sent"
 )
 
 var (
@@ -83,12 +85,24 @@ func (self *AgentsClient) outboxPutDeposit(repoId Id, depositRepoId Id, message 
 	if err != nil {
 		return err
 	}
-	standing := false
+	standing, count := false, 0
 	for _, entry := range entries {
 		standing = standing || entry.Name == name
+		if strings.HasSuffix(entry.Name, agentsOutboxFileSuffix) {
+			count += 1
+		}
 	}
-	if !standing && self.settings.OutboxMaxCount <= len(entries) {
+	if !standing && self.settings.OutboxMaxCount <= count {
 		return ErrAgentsOutboxFull
+	}
+	return self.outboxWrite(name, repoId, depositRepoId, data, agentId, tainted)
+}
+
+// Writes the entry at name, over one that stands there.
+func (self *AgentsClient) outboxWrite(name string, repoId Id, depositRepoId Id, data []byte, agentId *Id, tainted bool) error {
+	store, err := self.outbox()
+	if err != nil {
+		return err
 	}
 	entry := &agentsOutboxEntry{RepoId: agentCardIdText(repoId), Message: data, Tainted: tainted, ComposedMs: self.clock.Now().UnixMilli()}
 	if depositRepoId != (Id{}) {
@@ -147,86 +161,65 @@ func (self *AgentsClient) outboxList() ([]*agentsOutboxMessage, error) {
 		if !strings.HasSuffix(entry.Name, agentsOutboxFileSuffix) {
 			continue
 		}
-		reader, err := store.Open(entry.Name)
-		if errors.Is(err, ErrSidecarStoreAbsent) {
-			continue
-		}
+		message, err := self.outboxEntry(store, entry.Name)
 		if err != nil {
 			return nil, err
 		}
-		data, err := io.ReadAll(reader)
-		reader.Close()
-		if err != nil {
-			return nil, err
-		}
-		stored := &agentsOutboxEntry{}
-		if json.Unmarshal(data, stored) != nil {
-			continue
-		}
-		repoId, err := parseAgentCardId(stored.RepoId, "repo", false)
-		if err != nil {
-			continue
-		}
-		message, err := ParseAgentMessage(stored.Message, self.settings)
-		if err != nil {
-			continue
-		}
-		waiting = append(waiting, &agentsOutboxMessage{repoId: repoId, message: message, data: stored.Message,
-			tainted: stored.Tainted, composed: time.UnixMilli(stored.ComposedMs).UTC()})
-		if stored.DepositRepoId != "" {
-			depositRepoId, err := parseAgentCardId(stored.DepositRepoId, "deposit_repo", false)
-			if err != nil {
-				// an entry that does not read is left, never sent
-				waiting = waiting[:len(waiting)-1]
-				continue
-			}
-			waiting[len(waiting)-1].depositRepoId = depositRepoId
-		}
-		if stored.AgentId != "" {
-			if agentId, err := parseAgentCardId(stored.AgentId, "agent_id", false); err == nil {
-				waiting[len(waiting)-1].agentId = &agentId
-			}
+		if message != nil {
+			waiting = append(waiting, message)
 		}
 	}
 	return waiting, nil
 }
 
-// Writes every message the outbox still holds, as a restart's first act: each lands once, a lost answer's included,
-// and leaves the outbox. Answers the messages that landed; one that fails stays for the next flush.
-func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, error) {
-	waiting, err := self.outboxList()
+// The waiting message of that id, nil where the outbox holds none that reads.
+func (self *AgentsClient) outboxRead(id AgentMessageId) (*agentsOutboxMessage, error) {
+	store, err := self.outbox()
 	if err != nil {
 		return nil, err
 	}
-	landed := []*AgentMessage{}
-	var firstErr error
-	for _, entry := range waiting {
-		repo := self.args.Repo(entry.repoId)
-		if repo == nil {
-			continue
-		}
-		if entry.depositRepoId != (Id{}) {
-			// deposited again: a second deposit of the same bytes settles as landed at the recipient's ingest
-			err := self.depositMessage(ctx, entry.depositRepoId, entry.data)
-			if err == nil {
-				err = self.outboxDeposited(entry.repoId, entry.message, entry.data, entry.agentId, entry.tainted)
-			}
-			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-		}
-		if _, err := self.landMessage(ctx, entry.repoId, repo, entry.message, entry.data, entry.agentId, entry.tainted); err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		landed = append(landed, entry.message)
+	return self.outboxEntry(store, id.String()+agentsOutboxFileSuffix)
+}
+
+// The entry at name, nil where none stands or it does not read: it is left, never sent.
+func (self *AgentsClient) outboxEntry(store SidecarStore, name string) (*agentsOutboxMessage, error) {
+	reader, err := store.Open(name)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
 	}
-	return landed, firstErr
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		return nil, err
+	}
+	stored := &agentsOutboxEntry{}
+	if json.Unmarshal(data, stored) != nil {
+		return nil, nil
+	}
+	repoId, err := parseAgentCardId(stored.RepoId, "repo", false)
+	if err != nil {
+		return nil, nil
+	}
+	message, err := ParseAgentMessage(stored.Message, self.settings)
+	if err != nil {
+		return nil, nil
+	}
+	entry := &agentsOutboxMessage{repoId: repoId, message: message, data: stored.Message, tainted: stored.Tainted,
+		composed: time.UnixMilli(stored.ComposedMs).UTC()}
+	if stored.DepositRepoId != "" {
+		if entry.depositRepoId, err = parseAgentCardId(stored.DepositRepoId, "deposit_repo", false); err != nil {
+			return nil, nil
+		}
+	}
+	if stored.AgentId != "" {
+		if agentId, err := parseAgentCardId(stored.AgentId, "agent_id", false); err == nil {
+			entry.agentId = &agentId
+		}
+	}
+	return entry, nil
 }
 
 // Lands the message of that id where a send that failed left it here, its bytes as they were composed, so a first write

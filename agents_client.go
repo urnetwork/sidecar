@@ -127,6 +127,8 @@ type AgentsClient struct {
 	// Held by the registration that reads a child's parent through parentCards (parentRepo).
 	parentCardsToken chan struct{}
 	parentCards      *agentCardsKept
+	// What sends the outbox by itself (agents_outbox_send.go). Protected by stateLock.
+	passes agentsOutboxPasses
 }
 
 // A client over args: Self, Authority and Repo are required.
@@ -153,7 +155,7 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 
 // Registers the client on every Sidecar of a compute leg.
 func init() {
-	registerComputeComponent(agentsComponentName, newSidecarAgents, nil)
+	registerComputeComponent(agentsComponentName, newSidecarAgents, (*AgentsClient).closeOutbox)
 }
 
 // The client on sidecar: its evs client, verified state, keychain's agent registrations and config names, each read
