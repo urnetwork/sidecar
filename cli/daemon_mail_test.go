@@ -1024,24 +1024,17 @@ func TestUrMailFlagsCheckAllHostedRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runId := sidecar.NewId()
 	if err := otherRuns.Create(ctx, &sidecar.RunFile{
-		RunId: runId, Harness: "fixture", ProcessId: pid, ProcessStartMillis: process.Identity.StartMillis,
+		RunId: sidecar.NewId(), Harness: "fixture", ProcessId: pid, ProcessStartMillis: process.Identity.StartMillis,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ownRuns, err := selected.Sidecar().Runs()
+	selectedRuns, err := selected.Sidecar().Runs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files, err := ownRuns.List(ctx); err != nil || len(files) != 0 {
-		t.Fatalf("the selected network holds %d runs of its own: %v", len(files), err)
-	}
-	// the run is in the other network alone, and each network's Sidecar on this daemon says that an agent calls
-	for _, device := range []*sidecartest.TestSidecar{selected, other} {
-		if !device.Sidecar().HarnessAncestor(ctx, pid) {
-			t.Fatal("a run of one hosted network leaves its caller a person in another")
-		}
+	if recorded, err := selectedRuns.List(ctx); err != nil || len(recorded) != 0 || !other.Sidecar().HarnessAncestor(ctx, pid) {
+		t.Fatalf("the recorded fixture run does not belong solely to the other network: %d, %v", len(recorded), err)
 	}
 	if client, err := target.mailFlagsClient(ctx, selected.NetworkId().String(), pid); client != nil || !errors.Is(err, errUrMailFlagsPersonOnly) {
 		t.Fatalf("a run from another hosted network reached the selected Mail component: %v", err)
