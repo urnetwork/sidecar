@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The retirement of ended agents' cards that a Sidecar runs by itself (agents_retire.go, DESIGN-COMPUTE §20.5): what is
-// retired and what is not, a card that fails beside others, an agent that runs again meanwhile, and a wrong clock.
+// retired and what is not, a card that fails beside others or that a list has no room for, an agent that runs again
+// meanwhile, and a wrong clock.
 
 package sidecar
 
@@ -195,6 +196,49 @@ func TestWrongClockRetiresNoIdleAgent(t *testing.T) {
 	}
 	if names := world.standingNames(laptop); len(names) != 0 {
 		t.Fatalf("a device whose clock is right left %q", names)
+	}
+}
+
+// A card that its store never gives holds up no other's retirement, though the passes are too far apart to say that it
+// failed all the while; the pass says that it failed.
+func TestRetirementPastACardNotRead(t *testing.T) {
+	world := newTestAgentRetireWorld(t)
+	laptop := world.client(world.laptop)
+	world.registerAll(laptop, "a-lost", "b-gone", "c-revoked")
+	refuseTestAgentCard(laptop, "a-lost")
+	world.revoked[world.agentIds[world.laptop]["c-revoked"]] = true
+	for range 2 {
+		world.timers.Sleep(world.settings.RetireCheckInterval)
+		if err := laptop.retireEnded(world.ctx); err == nil {
+			t.Fatal("a pass that did not read a card says nothing of it")
+		}
+	}
+	if names := world.standingNames(world.client(world.phone)); !slices.Equal(names, []string{"a-lost"}) {
+		t.Fatalf("beside a card that is not read stand %q", names)
+	}
+}
+
+// Retired cards keep their place in the repo, so the agents a member runs after a list's worth of them retire all the same.
+func TestRetirementPastAListsLength(t *testing.T) {
+	world := newTestAgentRetireWorld(t)
+	laptop := world.client(world.laptop)
+	world.registerAll(laptop, "a-retired", "b-revoked", "c-gone")
+	if _, err := laptop.Retire(world.ctx, "a-retired"); err != nil {
+		t.Fatal(err)
+	}
+	shown := world.settings.CardListMaxCount
+	world.settings.CardListMaxCount = 1
+	world.revoked[world.agentIds[world.laptop]["b-revoked"]] = true
+	if retired, err := laptop.RetireRevoked(world.ctx); err != nil || !slices.Equal(retired, []AgentName{"b-revoked"}) {
+		t.Errorf("of the revoked, retired %q: %v", retired, err)
+	}
+	world.timers.Sleep(world.settings.RetireAfterIdle)
+	if retired, err := laptop.RetireIdle(world.ctx); err != nil || !slices.Contains(retired, "c-gone") {
+		t.Errorf("of the idle, retired %q: %v", retired, err)
+	}
+	world.settings.CardListMaxCount = shown
+	if names := world.standingNames(laptop); len(names) != 0 {
+		t.Errorf("past a list's length stand %q", names)
 	}
 }
 

@@ -878,45 +878,33 @@ func (self *AgentsClient) idle(ctx context.Context, place *agentsPlace, read *Ag
 }
 
 // Retires every card this sidecar's agents hold whose subkey AgentRevoke tombstoned here (§20.5: read from the agent's
-// record), answering the names retired. One card's failure holds none of the others: the error is the first.
+// record), answering the names retired, as retireEach does.
 func (self *AgentsClient) RetireRevoked(ctx context.Context) ([]AgentName, error) {
 	if self.args.AgentRevoked == nil {
 		return nil, nil
 	}
-	views, err := self.Cards(ctx, false)
+	place, err := self.placeWithRepo()
 	if err != nil {
 		return nil, err
 	}
-	sidecarId, err := self.args.Self()
-	if err != nil {
-		return nil, err
-	}
-	retired := []AgentName{}
-	var firstErr error
-	for _, view := range views {
-		card := view.Card
-		if card.Person() || card.SidecarId != sidecarId {
-			continue
+	return self.retireEach(ctx, place, func(read *AgentCardRead) error {
+		if read.Card.SidecarId != place.sidecarId {
+			return errAgentCardLive
 		}
-		if ctx.Err() != nil {
-			return retired, ctx.Err()
+		revoked, err := self.args.AgentRevoked(read.Card.AgentId)
+		if err != nil {
+			return err
 		}
-		revoked, err := self.args.AgentRevoked(card.AgentId)
-		if err == nil && revoked {
-			if _, err = self.Retire(ctx, card.Name); err == nil {
-				retired = append(retired, card.Name)
-			}
+		if !revoked {
+			return errAgentCardLive
 		}
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return retired, firstErr
+		_, err = self.Retire(ctx, read.Card.Name)
+		return err
+	})
 }
 
 // Retires every card idle past SkillSettings.RetireAfterIdle, from any untagged consented device of the member
-// (§20.5), answering the names retired; the person's me card is the member's and never idles out. One card's failure holds
-// none of the others: the error is the first.
+// (§20.5), answering the names retired, as retireEach does; the person's me card is the member's and never idles out.
 func (self *AgentsClient) RetireIdle(ctx context.Context) ([]AgentName, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
@@ -925,34 +913,53 @@ func (self *AgentsClient) RetireIdle(ctx context.Context) ([]AgentName, error) {
 	if !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
 		return nil, ErrAgentsNotWriter
 	}
-	views, err := self.Cards(ctx, false)
+	return self.retireEach(ctx, place, func(read *AgentCardRead) error {
+		idle, err := self.idle(ctx, place, read)
+		if err != nil {
+			return err
+		}
+		if !idle {
+			return errAgentCardLive
+		}
+		_, err = self.retireAt(ctx, place, read.Card.Name, self.stillIdle(ctx, place))
+		return err
+	})
+}
+
+// Has retire judge each agent's card that stands, past what a list shows, answering the names it retired: retired cards
+// keep their place in the repo, so a member's later agents are past it for good. retire answers errAgentCardLive for a
+// card it leaves. One card's failure, its read's included, holds none of the others, however long the store does not
+// give it: the error is the first. A withheld card is no reader's, and none is retired there.
+func (self *AgentsClient) retireEach(ctx context.Context, place *agentsPlace, retire func(read *AgentCardRead) error) ([]AgentName, error) {
+	names, err := self.allCardNames(ctx, place)
 	if err != nil {
 		return nil, err
 	}
 	retired := []AgentName{}
 	var firstErr error
-	for _, view := range views {
+	for _, name := range names {
 		if ctx.Err() != nil {
 			return retired, ctx.Err()
 		}
-		if view.Card.Person() {
-			continue
-		}
-		idle, err := self.idle(ctx, place, view.AgentCardRead)
-		if err == nil && idle {
-			if _, err = self.retireAt(ctx, place, view.Card.Name, self.stillIdle(ctx, place)); err == nil {
-				retired = append(retired, view.Card.Name)
+		read, err := self.readCard(ctx, place, name)
+		if err == nil {
+			if read.Card == nil || read.Card.Person() || read.Card.IsRetired() {
+				continue
+			}
+			if err = retire(read); err == nil {
+				retired = append(retired, name)
+				continue
 			}
 		}
-		if err != nil && !errors.Is(err, errAgentCardLive) && firstErr == nil {
+		if !errors.Is(err, errAgentCardLive) && !errors.Is(err, ErrAgentCardWithheld) && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return retired, firstErr
 }
 
-// The card was written, or its agent heard from, since it was found idle.
-var errAgentCardLive = errors.New("agents: the card's agent runs again")
+// A retirement leaves the card: its agent has not ended, or was heard from since it was found idle.
+var errAgentCardLive = errors.New("agents: the card's agent has not ended")
 
 // What lets a retirement for idleness through: the card as it reads now is idle still, also on the device that writes it,
 // whose agent may have started again meanwhile.
