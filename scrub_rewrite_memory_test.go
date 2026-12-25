@@ -116,6 +116,7 @@ type testScrubMemoryWorld struct {
 	maskErr error
 }
 
+// A member's list of hidden words, and the vault that a scrub reads its memory from.
 func newTestScrubMemoryWorld(t *testing.T) *testScrubMemoryWorld {
 	t.Helper()
 	config := newTestMemberConfigWorld(t)

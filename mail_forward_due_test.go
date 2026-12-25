@@ -183,6 +183,36 @@ func TestMailForwardDueIsJudgedAsItWasFiled(t *testing.T) {
 	}
 }
 
+// A device whose clock ran a year ahead as a message was kept due, and was set right since, tries it at its next pass and
+// lets it go DueLifetime after that: neither its wait nor its end lies in the year ahead.
+func TestMailForwardDueOutlivesAClockSetBack(t *testing.T) {
+	world, label, clock, args := newTestMailForwardDueWorld(t)
+	burner := "shop@" + label + ".acme.root.example"
+	settings := world.client.forwardSettings()
+	signer := newTestMailOutboxSigner(world.device)
+	const ahead = 365 * 24 * time.Hour
+	entries := len(testMailSendOutbox(t, world))
+	clock.Advance(ahead)
+	args.filing(testMailForwardIngested(t, world, burner, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, ""))
+	args.filing(testMailForwardIngested(t, world, burner, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, ""))
+	clock.Advance(-ahead)
+	if settled, err := world.client.passForwardDue(t.Context()); err != nil || settled != 2 || len(testMailSendOutbox(t, world)) != entries+2 {
+		t.Fatalf("a pass on the clock set right: %d settled, %v", settled, err)
+	}
+
+	testMailSendBindOutbox(world, signer, testMailOutboxStanding(AbuseStandingProbation, true))
+	clock.Advance(ahead)
+	args.filing(testMailForwardIngested(t, world, burner, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, ""))
+	clock.Advance(-ahead)
+	if _, err := world.client.passForwardDue(t.Context()); !errors.Is(err, ErrMailOutboxStanding) || testMailForwardDueCount(t, world.client) != 1 {
+		t.Fatalf("a try the standing refuses: %v, %d due", err, testMailForwardDueCount(t, world.client))
+	}
+	clock.Advance(settings.DueLifetime)
+	if _, err := world.client.passForwardDue(t.Context()); err != nil || testMailForwardDueCount(t, world.client) != 0 {
+		t.Fatalf("past its time: %v, %d due", err, testMailForwardDueCount(t, world.client))
+	}
+}
+
 // What is due ends: a message no push filed after DueAbsentTimeout, and one no try could decide after DueLifetime, late
 // news being sent to nobody. Mail to a name alias is never due, and a file that does not decode goes.
 func TestMailForwardDueEnds(t *testing.T) {

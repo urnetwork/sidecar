@@ -35,6 +35,7 @@ type threadContainerFinishWorld struct {
 	noPush bool
 }
 
+// That world, the branch cloned into the enclave and worked on.
 func newThreadContainerFinishWorld(t *testing.T) *threadContainerFinishWorld {
 	t.Helper()
 	world, writer, person := newGitWorld(t)
@@ -99,6 +100,7 @@ func (self *threadContainerFinishWorld) git(t *testing.T, args ...string) string
 	return result.Stdout
 }
 
+// Writes a file into the enclave's checkout.
 func (self *threadContainerFinishWorld) write(t *testing.T, name string, content string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(self.work, name), []byte(content), 0o644); err != nil {
@@ -115,6 +117,7 @@ func (self *threadContainerFinishWorld) branch(t *testing.T) {
 	self.git(t, "commit", "-m", "fix the cache")
 }
 
+// The person's device's runner, the addresses it was named kept.
 func (self *threadContainerFinishWorld) runner() sidecar.ThreadFinishRunner {
 	return self.threads.Runner(self.access, self.person.ClientId, func(address string) error {
 		self.named = append(self.named, address)

@@ -14,6 +14,8 @@
 //	sign     the held boundary's ref, head, migration and source Genesis, with this device's newest pin, sent alone
 //	         through POST .../migrate, which evs takes from that repo admin alone (evsservice's migrate_moved_again.go)
 //	admin    a device that is no repo admin yet and that §8.8 lets add itself files its own RepoAdmin{add} first
+//	vault    a vault merged into another of its member's has no ref of its own to sign for: its entries stand in a merge
+//	         stream, which the record looks at and vouches for beside these (evsMovedRecords)
 //
 // A device administers a repo by its row there or by the network's policy, and either vouches alike: both are asked with
 // EvsAdminAtPin, at the EvsMoved's pin or in the newest state. Nothing here changes what a reader takes, and a device that could not sign a move into the repo now signs none.
@@ -57,6 +59,8 @@ type EvsMovedOwed struct {
 	boundary *EvsMovedBoundary
 	// a look shows a ref whose signer stands too
 	owed bool
+	// signs for a merge stream of the record's at auth, which no route of evs's takes; nil for a ref a merge moved
+	vouch func(ctx context.Context, auth *bridge.AuthPin) error
 }
 
 // The signer of a Signed EvsMoved, unverified.
@@ -79,10 +83,21 @@ func EvsRepoAdminStands(state GkmAuthView, repoId Id, sidecarId Id) bool {
 	return err == nil && admin
 }
 
+// The record's part for a vault others of its member's were merged into (record_merge_vouch.go), whose history stands on
+// the EvsMoved in each merge stream.
+type evsMovedRecords interface {
+	// Who stands for each closed merge stream of the repo, and those for which nobody does once leavingIds are gone.
+	lookMergedStreams(ctx context.Context, repoId Id, leavingIds []Id) (signerIds []Id, owed []*EvsMovedOwed, err error)
+}
+
 // What one look at a repo's merged refs found.
 type evsMovedLook struct {
 	// Whether a merge made the repo, or a whole move of a merged one.
 	merged bool
+	// Whether the repo is a vault, into which another may be merged at any time.
+	vault bool
+	// The record's streams are not bound here yet, so a later look has to ask for them.
+	unbound bool
 	// Who signed the EvsMoved of each merged ref, whether or not it is owed.
 	signerIds []Id
 	owed      []*EvsMovedOwed
@@ -90,7 +105,7 @@ type evsMovedLook struct {
 
 // The merged refs of the repo whose EvsMoved is owed: signed by one of leavingIds, or by a device that stands as no repo
 // admin now. Each has its proof looked for, Err naming what is missing. None for a repo no merge made, which costs one
-// call.
+// call; a vault's merge streams are looked at whatever made it.
 func (self *EvsRepo) MovedOwed(ctx context.Context, leavingIds []Id) ([]*EvsMovedOwed, error) {
 	look, err := self.lookMoved(ctx, leavingIds)
 	if err != nil {
@@ -130,17 +145,41 @@ func (self *EvsRepo) lookMoved(ctx context.Context, leavingIds []Id) (*evsMovedL
 		return nil, ErrEvsMovedNotActive
 	}
 	// every merge carries its keys' floor, and so does a whole move of a merged repo
-	look := &evsMovedLook{merged: repo.GetMovedGkmFloor() != 0}
-	if !look.merged {
+	look := &evsMovedLook{merged: repo.GetMovedGkmFloor() != 0, vault: repo.GetKind() == protocol.RepoKind_REPO_KIND_VAULT}
+	if look.merged {
+		if err := self.lookMovedRefs(ctx, state, leavingIds, look); err != nil {
+			return nil, err
+		}
+	}
+	if !look.vault {
 		return look, nil
 	}
+	records := self.client.movedAgain.boundRecords()
+	if records == nil {
+		look.unbound = true
+		return look, nil
+	}
+	err = self.movedStep(ctx, func(ctx context.Context) error {
+		signerIds, owed, err := records.lookMergedStreams(ctx, self.repoId, leavingIds)
+		look.signerIds, look.owed = append(look.signerIds, signerIds...), append(look.owed, owed...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return look, nil
+}
+
+// Adds to look the refs a merge moved into the repo.
+func (self *EvsRepo) lookMovedRefs(ctx context.Context, state GkmAuthView, leavingIds []Id, look *evsMovedLook) error {
 	refs := &protocol.EvsRefsReply{}
+	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/refs"
 	if err := self.movedStep(ctx, func(ctx context.Context) error {
 		return self.client.http.callMessage(ctx, &evsCall{
-			route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: path + "/refs", repoId: self.repoId, role: evsScopeRead, retry: true,
+			route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: path, repoId: self.repoId, role: evsScopeRead, retry: true,
 		}, refs)
 	}); err != nil {
-		return nil, err
+		return err
 	}
 	refIds := []Id{}
 	for _, ref := range refs.GetRefs() {
@@ -158,7 +197,7 @@ func (self *EvsRepo) lookMoved(ctx context.Context, leavingIds []Id) (*evsMovedL
 	for i, ref := range shown {
 		switch {
 		case errs[i] != nil:
-			return nil, errs[i]
+			return errs[i]
 		case ref != nil:
 			look.signerIds = append(look.signerIds, ref.SignerId)
 			if ref.owed {
@@ -166,7 +205,7 @@ func (self *EvsRepo) lookMoved(ctx context.Context, leavingIds []Id) (*evsMovedL
 			}
 		}
 	}
-	return look, nil
+	return nil
 }
 
 // The ref as the store shows it, owed where its signer leaves or stands no more, with its proof looked for; nil for one
@@ -323,7 +362,12 @@ func (self *EvsRepo) SignMovedAgain(ctx context.Context, owed []*EvsMovedOwed) e
 	auth := state.Pin()
 	evsMovedEach(len(proven), self.client.settings.MovedAgainParallelCount, func(i int) bool {
 		ref := proven[i]
-		ref.Err = self.movedStep(ctx, func(ctx context.Context) error { return self.signMovedAgain(ctx, auth, ref.boundary) })
+		ref.Err = self.movedStep(ctx, func(ctx context.Context) error {
+			if ref.vouch != nil {
+				return ref.vouch(ctx, auth)
+			}
+			return self.signMovedAgain(ctx, auth, ref.boundary)
+		})
 		return !errors.Is(ref.Err, context.DeadlineExceeded) && ctx.Err() == nil
 	})
 	return ctx.Err()

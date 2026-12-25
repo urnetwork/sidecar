@@ -287,6 +287,7 @@ type harnessCrossingTestTool struct {
 	call *HarnessCall
 }
 
+// Keeps the call; the tool writes, whatever its input.
 func (self *harnessCrossingTestTool) continuationTier(_ context.Context, call *HarnessCall, _ []byte) (string, error) {
 	self.call = call
 	return HarnessToolTierWrite, nil

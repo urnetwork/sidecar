@@ -166,6 +166,7 @@ type testScheduleMovingClock struct {
 	move func()
 }
 
+// The test's move once, then the clock's time.
 func (self *testScheduleMovingClock) Now() time.Time {
 	if move := self.move; move != nil {
 		self.move = nil
@@ -238,6 +239,7 @@ type testScheduleListings struct {
 	within    bool
 }
 
+// Tells between of a listing that is not made within another's.
 func (self *testScheduleListings) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
 	listing := func() int {
 		self.stateLock.Lock()
@@ -298,6 +300,7 @@ type testScheduleCutOffs struct {
 	*testScheduleListings
 }
 
+// Lists a push that is not there yet to the read marked for it.
 func (self *testScheduleCutOffs) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
 	if ctx.Value(testScheduleCutOffKey{}) == nil {
 		return self.testScheduleListings.Streams(ctx, logId)
@@ -311,6 +314,7 @@ func (self *testScheduleCutOffs) Streams(ctx context.Context, logId sidecar.Id) 
 	return heads, err
 }
 
+// Ends the read marked for it.
 func (self *testScheduleCutOffs) ReadStream(ctx context.Context, logId, writerId sidecar.Id, after uint64) ([]*sidecar.RecordStreamVersion, error) {
 	if ctx.Value(testScheduleCutOffKey{}) != nil {
 		return nil, context.Canceled

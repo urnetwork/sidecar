@@ -37,6 +37,7 @@ exist.
 | `merge/vectors.json` | merges' shards and manifests | `TestIndexMergeVectors` |
 | `normalize/vectors.json` | normalizer 1's text and key sets, with the tables they were written under | `TestNormalizationVectors`, `TestLinkedTablesAreNormalizerOne` |
 | `rollup/vectors.json` | roll-ups' all shards, manifests and removals | `TestIndexRollupVectors` |
+| `shard/keys.json` | the keys of the documents that the shard vectors and the merge vectors' joins hold, read and never rewritten | `TestShardVectors`, `TestIndexMergeVectors` |
 | `shard/vectors.json` | bucket and all shards, their doc and tombstone tables | `TestShardVectors` |
 | `slot/vectors.json` | slots, padded and full | `TestSlotVectors` |
 

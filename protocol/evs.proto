@@ -814,6 +814,7 @@ message EvsRefusalReply {               // every answer of evs's but a 200
   EvsQuotaRefusal quota = 8;            // QUOTA_PAYMENT, QUOTA_LIMIT and RESOURCE_EXHAUSTED past a quota (§20.7)
   EvsDepositHead deposit_head = 9;      // BASE_STALE on the caller's own deposit ref, read from the cluster head
   EvsStoreMode moved_to = 10;           // MOVED: the destination's mode, as repo/ names it (11.12's Migration)
+  bool arriving = 11;                   // REPO_KEYING: the move of its whole store brings the repo here (11.12's Migration)
 }
 message EvsQuotaRefusal {               // §20.7's QuotaRefusal
   string limit_key = 1;
