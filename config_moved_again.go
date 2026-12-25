@@ -9,8 +9,78 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// An act that ends repo admins, not signed yet: the removal of devices, or a change of roles, which ends those whom the
+// policy, or a Team record's rule, made admins by their role.
+type configMovedEnd struct {
+	// the devices it removes, none for a change of roles, and the member it removes with them, nil for devices alone
+	removedIds      []Id
+	removedMemberId *Id
+	// the devices of the members whose roles it changes
+	changedIds []Id
+	// who signs and reads once the act stands: the state it is signed at with the roles changed, the removed devices in it
+	after *ConfigState
+}
+
+// The removal of removedIds, and with them of the member removedMemberId, nil for devices alone.
+func (self *ConfigState) movedRemoval(removedIds []Id, removedMemberId *Id) *configMovedEnd {
+	return &configMovedEnd{removedIds: removedIds, removedMemberId: removedMemberId, after: self}
+}
+
+// The change of roles that moves make together.
+func (self *ConfigState) movedRoleChange(moves ...MemberRoleMove) *configMovedEnd {
+	end := &configMovedEnd{after: configCopyState(self)}
+	end.after.members = configCloneMap(self.members)
+	for _, move := range moves {
+		row := self.members[move.MemberId]
+		if row == nil {
+			continue
+		}
+		row = proto.Clone(row).(*bridge.MemberRow)
+		row.Role = move.NewRole
+		end.after.members[move.MemberId] = row
+		end.changedIds = append(end.changedIds, self.standingDeviceIds(move.MemberId)...)
+	}
+	return end
+}
+
+// What an open proposal's removal, or its role changes together, end.
+func (self *ConfigState) movedEndOf(proposal *MemberProposal) *configMovedEnd {
+	if proposal.removes != nil {
+		return self.movedRemoval(self.standingDeviceIds(*proposal.removes), proposal.removes)
+	}
+	return self.movedRoleChange(proposal.Moves...)
+}
+
+// The devices whose word for what was moved into the repo ends with the act, none where no admin of it does: all of
+// the devices it removes, and those that a change of roles leaves no admin.
+func (self *configMovedEnd) leavingIds(state *ConfigState, repoId Id) []Id {
+	if state.movedAdminLeaves(repoId, self.removedIds) {
+		return self.removedIds
+	}
+	leavingIds := []Id{}
+	for _, changedId := range self.changedIds {
+		if EvsRepoAdminStands(state, repoId, changedId) && !EvsRepoAdminStands(self.after, repoId, changedId) {
+			leavingIds = append(leavingIds, changedId)
+		}
+	}
+	return leavingIds
+}
+
+// movedSigners once the act stands.
+func (self *configMovedEnd) signers(repoId Id) []Id {
+	return self.after.movedSigners(repoId, self.removedIds)
+}
+
+// movedReadersStay once the act stands.
+func (self *configMovedEnd) readersStay(repoId Id) bool {
+	return self.after.movedReadersStay(repoId, self.removedIds, self.removedMemberId)
+}
 
 // The repos of this state that stand, in id order.
 func (self *ConfigState) movedRepoIds() []Id {
