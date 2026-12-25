@@ -34,10 +34,14 @@
 //     call's answer read whole within AnswerMaxByteCount as one e2e_buffered event of its unpadded base64url, QD-1832)
 //     and settles from the provider's authenticated usage; then, and only then, the one ur_usage event with the
 //     booked charge (computeInferUsageData).
+//  5. a call that nothing ran for, since the provider refused it (a 4xx, a 503 or a 529) or it never went out, ends
+//     with one ur_refused event in place of an answer, its data the status: both holds are back, and the request id
+//     with them, so the device may send the same request to its next instance under that instance's own grant.
 //
-// A failure once the stream is open ends it with no ur_usage: invoke has released the call where nothing was sent, or
-// left its operation for reconciliation (§9.7), and the device's sealed answer decides what the person sees, with no
-// charge shown. No failure sends the call to another instance, route, model or provider (R-INFER-3).
+// Any other failure once the stream is open ends it with no ur_usage: invoke left its operation for reconciliation
+// (§9.7), and the device's sealed answer decides what the person sees, with no charge shown. No failure here sends the
+// call to another instance, route, model or provider (R-INFER-3). A device that leaves before the end is charged for what
+// was made of the answer, which the provider is paid for (owner decision 1283): the broker reads on for the count.
 //
 // A deployment without a TEE installation answers 503 not_built on both routes. An incomplete
 // installation refuses before any provider send. The service log line carries the call's operation key once invoke booked one, and nothing the
@@ -51,8 +55,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -111,6 +117,15 @@ func (self *computeTeeBroker) capacity() *ComputeRefusal {
 	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: self.account.settings.CapacityRetryAfter}
 }
 
+// The refusal of a call of a network whose last ones cost nothing (computeTeeUnpaid), nil where it need not wait.
+func (self *computeTeeBroker) unpaidBefore(engine *ComputeEngine, networkId sidecar.Id) *ComputeRefusal {
+	wait := engine.teeUnpaid.wait(networkId, self.now(), self.settings.UnpaidCallMaxCount)
+	if wait <= 0 {
+		return nil
+	}
+	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: wait}
+}
+
 // The refusal of a call that has to wait for another of its network's to end (computeChutesUsdcAccount.waits), nil
 // where it need not or the broker does not admit it anyway.
 func (self *computeTeeBroker) waits(ctx context.Context, request computeTeeRequest) *ComputeRefusal {
@@ -163,6 +178,10 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 	}
 	if !broker.policyIs(parsed.GetPolicyVersion()) {
 		request.Refuse(stale)
+		return
+	}
+	if refusal := broker.unpaidBefore(engine, tee.networkId); refusal != nil {
+		request.Refuse(refusal)
 		return
 	}
 	// a call that has to wait for another of its network's is told before its device spends a nonce
@@ -258,6 +277,10 @@ func serveComputeInferTee(request *ComputeRequest) {
 		request.Refuse(broker.capacity())
 		return
 	}
+	if refusal := broker.unpaidBefore(engine, tee.networkId); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
 	ctx, cancel := context.WithTimeout(request.Ctx, broker.settings.InvokeTimeout)
 	defer cancel()
 	admitted, refusal, err := broker.admitInvocation(ctx, tee, header, parsed.GetEnvelope(), request)
@@ -283,6 +306,13 @@ func serveComputeInferTee(request *ComputeRequest) {
 		admitted = nil
 		var err error
 		charge, err = broker.invoke(ctx, attempt, stream)
+		var refusal *computeTeeRefusal
+		if errors.As(err, &refusal) {
+			if computeTeeBodyRefused(refusal.status) {
+				engine.teeUnpaid.note(tee.networkId, broker.now(), broker.settings.UnpaidCallWindow)
+			}
+			return stream.Send(computeInferRefusedEvent, []byte(strconv.Itoa(refusal.deviceStatus())))
+		}
 		if err != nil {
 			return err
 		}

@@ -916,6 +916,8 @@ values:
   # git's own words over SSH to a host the person listed (git_host_transport.go, DESIGN-COMPUTE.md §57)
   "the public half of the person's SSH key, so whose account it is": ext-18
   "the repository's path and whether it was read or pushed": ext-18
+  # the public files of apt.ur.io, which a device reads before any remote work (DESIGN-COMPUTE.md §5.4)
+  "which policy version and which day's ticket it asks for": ext-19
 
 not_keys:
   "urnetwork/evs-merge-activation-witnesses/v1<>": "the hash domain for a merge activation's signed ref witness inventory (§11.13.1)"

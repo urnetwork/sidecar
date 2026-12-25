@@ -152,9 +152,13 @@ type urNetworkStatus struct {
 	Generation int64 `json:"generation,omitempty"`
 	// Its keys are lost here, and the pass set before that opens it (SidecarInstance.PassOpensLostNetworks): unlock takes it.
 	LostPassOpens bool `json:"lost_pass_opens,omitempty"`
-	// Its old devices that a start over kept here and that can still come back, the newest first
-	// (keychain.start_over.take_back).
+	// The devices kept here beside the one in place that can come back, the newest first (keychain.start_over.take_back).
 	KeptDevices []sidecar.DaemonKeptDevice `json:"kept_devices,omitempty"`
+	// Why none of them can come back now: take_back_shared, take_back_machines, take_back_admitted or take_back_unchecked
+	// (Sidecar.DaemonTakeBackState).
+	TakeBackState string `json:"take_back_state,omitempty"`
+	// Which storage this device goes on in after it started over: own, joined, or "" (Sidecar.StorageStart).
+	StorageStart string `json:"storage_start,omitempty"`
 	// The network's config follower (daemon_config.go): standing, waiting, or refused and why, and the log position it
 	// verified. Empty where the daemon runs none.
 	Config       string `json:"config,omitempty"`
@@ -171,6 +175,26 @@ type urNetworkStatus struct {
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
 	// The optional lines of the compute policy that this build ignores, by name (attest_policy_optional.go).
 	PolicyIgnored []string `json:"policy_ignored,omitempty"`
+	// The network's first record and what an app's set-up page asks beside it (setNetworkStart): "" while its log was not
+	// read yet, absent, asked, return or started.
+	NetworkStart string `json:"network_start,omitempty"`
+	// The sidecar_id of the device that started it, where this one anchored on its first use.
+	NetworkStarter string `json:"network_starter,omitempty"`
+	// The hash of the person's recovery code that counts now, in hex; none; or "" while that isn't known here.
+	RecoveryKeyHash string `json:"recovery_key_hash,omitempty"`
+	// Where the first record would go: hosted, own, or "" while the plan isn't known or the store takes no log now.
+	NetworkStartStore string `json:"network_start_store,omitempty"`
+	// What is lost with this device alone: access, store, or "" for nothing known.
+	OnlyDevice string `json:"only_device,omitempty"`
+	// The server refused the first record this device last asked for.
+	NetworkStartRefused bool `json:"network_start_refused,omitempty"`
+	// Where this device stands with the network's log (sidecar.SidecarWaiting): no_first_device, waiting, admitted or
+	// revoked, and "" while that isn't known; who can let it in; and whether a recovery code is its way in.
+	WaitState    string `json:"wait_state,omitempty"`
+	WaitBy       string `json:"wait_by,omitempty"`
+	WaitRecovers bool   `json:"wait_recovers,omitempty"`
+	// It is set up and can't tell yet where it stands.
+	LogUnread bool `json:"log_unread,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -401,7 +425,10 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			// one whose Sidecar has not looked since the keys came back says nothing of them
 			LostPassOpens: status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:   network.Sidecar.DaemonKeptDevices(),
+			TakeBackState: network.Sidecar.DaemonTakeBackState(),
+			StorageStart:  string(network.Sidecar.StorageStart()),
 		}
+		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}
@@ -494,6 +521,9 @@ func (self *urDaemonNetwork) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait,
 	return kind, wait, passOpens
 }
 
+// api takes no network but the listed ones yet (DESIGN.md §7.4; owner decision 326).
+var errUrNotInPreview = errors.New("this network is not in the preview yet")
+
 // An auth key of another member than the enrolled sidecar's. ur logout deletes that person's keys here, so it is named,
 // never done for this one.
 var errUrOtherMember = errors.New("this computer is set up for another person of the network, or under a tag: " +
@@ -555,6 +585,10 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 	if err := target.Enroll(ctx, credential); err != nil {
 		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
 			return nil, errUrOtherMember
+		}
+		var refused *sidecar.SidecarEnrollError
+		if errors.As(err, &refused) && refused.Reason == sidecar.SidecarEnrollPreview {
+			return nil, errUrNotInPreview
 		}
 		var left *sidecar.SidecarEnrollLeftError
 		if first && errors.As(err, &left) {
@@ -929,6 +963,8 @@ func decodeUrParams(call *sidecar.DaemonCall, params any) error {
 
 // A host of one Sidecar: the instance's store for its network, and the key store's wrap of U.
 type urSidecarHost struct {
+	// Where its agents' private questions wait for the person's terminal. Nil in an enclave, which has no person.
+	*sidecar.HumanInputQueue
 	store    sidecar.SidecarStore
 	keyStore sidecar.SidecarKeyStore
 }
@@ -1003,6 +1039,10 @@ func newUrDaemon(ctx context.Context, cli *urCli, unit bool, settings *sidecar.D
 
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
+	// what it starts is the person's, also where an agent's shell started it
+	if err := sidecar.DropAgentMarks(); err != nil {
+		return err
+	}
 	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
 	var signIn *urDaemonSignIn
 	defer func() {
@@ -1291,7 +1331,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			if cli.inApp.refusesSidecars() {
 				return nil, errUrInAppEnding
 			}
-			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
+			running, err := sidecar.NewSidecar(ctx, &urSidecarHost{HumanInputQueue: sidecar.NewHumanInputQueue(daemon.PresencePrompt), store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
 			if err != nil {
 				return nil, err
 			}
@@ -1303,6 +1343,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}, urFileFolderNative)
 			runningLock.Lock()
 			runningSidecars[running] = true
+			tunes.Serve(running)
 			runningLock.Unlock()
 			// an executed drop deletes the restore points' copies of what only its listed versions held (D-CORE-19)
 			if _, err := restorePoints.AddDropHolder(running); err != nil {

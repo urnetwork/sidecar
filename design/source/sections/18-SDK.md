@@ -69,7 +69,7 @@ Phones mirror `mailcfg`, `vault/` and `i/` in full and head-read `m/` (§11.13) 
 | Mail send | fg, outbox | fg, outbox | yes (§14) | outbox |
 | Socket dial | fg | fg | yes | C4 |
 | Listen: mail, sockets, TLS | fg | fg | yes | no |
-| Go apps: build and run (DESIGN-COMPUTE.md §58; not built yet) | fg | fg | yes | no; ur.io's pages build and run them, and never listen |
+| Go apps: build and run (DESIGN-COMPUTE.md §58; not built yet) | fg | fg | yes | no; ur.io's pages build and run them, and never listen; of a Go app's acts ur.io asks for a passkey for two, publishing its address and its daily budget (owner decision 1294) |
 | Approvals, admissions, alarms (18.5) | fg | fg | app or `ur approve` (for other sidecars); presence key | alarms only; on ur.io's pages from M13a, while a page is open, as an app (18.8; owner decision 794) |
 | Forwarding (§17): routes and forwards out / hosting | VPN, links after §22.9 / VPN, after C16 | VPN / VPN, after C16 | the app's VPN component, else `ur tun` / likewise, after C16 on an app's; `ur bridge` | no |
 
@@ -1864,7 +1864,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-8 (proposed).** Adopt 18.10's gates. *Why:* 18.3's iOS headroom and 18.10's wasm sizes.
 
-**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` as `device` evidence for another sidecar's request, after the person confirms at the host, and as `unlock` evidence for one request of the computer's own, after `ur daemon` itself had the person unlock that computer (§16.6; owner decision 1151). *Why:* I-4, I-8; owner decisions 112, 126, 127, 149, 1151.
+**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` as `device` evidence for another sidecar's request, after the person confirms at the host, and as `unlock` evidence for one request of the computer's own, after `ur daemon`, or the app's own core where there is no `ur`, had the person unlock that computer (§16.6; owner decisions 1151, 1269). For the computer's own request that lasts and can be taken back, or for one act where the policy takes no unlock, it signs `presence` evidence with a key held there, after that unlock (owner decisions 1272, 1277, 1288). *Why:* I-4, I-8; owner decisions 112, 126, 127, 149, 1151, 1269, 1272, 1277, 1288.
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* owner decision 88; §2.8 ext-8.
 
@@ -2023,7 +2023,7 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Create or buy a Team | everywhere |
 | Use programs, templates and skills; choose a model, its providers, a mentor or a reviewer | iPhone, Mac, Windows, Linux and ur.io, which only lists programs |
 | Manage a Team, and use Bridge | iPhone, Mac, Windows, Linux and ur.io. On ur.io Bridge first shows devices, what they offer and the rules, and then adds a rule with the person's passkey (owner decision 1165). The Team's page is to have a switch “Members' own keys”, one extra name in the Team's list of allowed providers (DESIGN-COMPUTE.md §16.4), so that providers added later aren't switched off with it (owner decision 1210; not built yet) |
-| Tune a model's settings (DESIGN-COMPUTE.md §55) | computers, and a phone while its app is open; ur.io shows the settings in use, takes them back, and runs none (owner decisions 1207, 1226; in the core, in no released app) |
+| Tune a model's settings (DESIGN-COMPUTE.md §55) | computers, and a phone while its app is open; ur.io shows the settings in use, takes them back, and runs none itself (owner decisions 1207, 1226; in the core, in no released app). From ur.io and every app a tuning on another computer of the person is to be possible (owner decision 1291; DESIGN-COMPUTE.md §55.16; not built to the end yet) |
 | Rent a cloud computer from URnetwork | not on a free network: it keeps its own log, so our server can't check the approval. The page says so and offers the person's own Google Cloud or AWS (owner decision 1213; not built yet) |
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |

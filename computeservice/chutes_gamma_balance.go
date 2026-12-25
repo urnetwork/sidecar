@@ -120,6 +120,10 @@ func (self *ComputeEngine) startChutesBalance() {
 	if !ok || provider.Payment().Method != ComputeProviderPaymentGamma {
 		return
 	}
+	if _, ok := installation.Authority.(ComputeTeeServedAuthority); ok {
+		// what a call used is known in this process alone, so its settlement is finished here
+		go self.runChutesRecovery(self.ctx)
+	}
 	job := &ComputeProviderBalanceJob{
 		Env: self.deps.Env, Providers: self.providers, Config: provider.settings.Gamma,
 		Treasury: DefaultGammaTreasurySettings(), Settings: DefaultComputeProviderBalanceSettings(),
@@ -127,6 +131,21 @@ func (self *ComputeEngine) startChutesBalance() {
 	}
 	self.chutesBalance = job
 	go self.runChutesBalance(self.ctx)
+}
+
+// Looks after the calls whose settlement did not finish, every RecoverInterval. A call whose usage is not known yet stays
+// for the next run, until it is given up (RecoverTeeCharge).
+func (self *ComputeEngine) runChutesRecovery(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-self.clock.After(self.teeBrokerSettings().RecoverInterval):
+		}
+		if err := self.RecoverTeeCharges(ctx); err != nil && ctx.Err() == nil {
+			self.log.V(1).Infof("[compute] some TEE calls are still open: %v", err)
+		}
+	}
 }
 
 // Read once at startup, then at each UTC hour, with no catch-up spending or payment authority.

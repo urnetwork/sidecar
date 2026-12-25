@@ -922,15 +922,21 @@ func (self *Sidecar) aclPlanAtRef(ctx context.Context, source []byte, subjects *
 	if err != nil {
 		return nil, nil, err
 	}
+	plan.standsAt(writer, tip)
+	return writer, plan, nil
+}
+
+// Holds the plan, its digest with it, to the exact main-ref position tip and the records a save there leaves out, saved by
+// writer, nil for a preview alone.
+func (self *AclSavePlan) standsAt(writer *ConfigWriter, tip *ConfigHeadTip) {
 	encoded := binary.BigEndian.AppendUint64([]byte("urnetwork-sidecar-v1/acl-save-exact-head\x00"), tip.Version)
 	encoded = append(encoded, tip.Chain[:]...)
-	encoded = append(encoded, plan.Digest[:]...)
+	encoded = append(encoded, self.Digest[:]...)
 	for _, record := range tip.leftOut {
 		encoded = append(append(encoded, record.Record...), record.SignerId.Bytes()...)
 	}
-	plan.Digest = sha256.Sum256(encoded)
-	plan.PreviewOnly, plan.ref, plan.LeftOut = writer == nil, tip, tip.leftOut
-	return writer, plan, nil
+	self.Digest = sha256.Sum256(encoded)
+	self.PreviewOnly, self.ref, self.LeftOut = writer == nil, tip, tip.leftOut
 }
 
 // Saves a policy as the person confirmed its preview (D-CORE-13): never from MCP, a hook or an unconfirmed call, and

@@ -9,6 +9,7 @@ package computeservice
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,6 +39,9 @@ type ComputeTeeFixture struct {
 	decision    *computeTeeOutcome
 	paid        bool
 	finished    bool
+	// whether the request may be claimed again, since nothing ran for it, and the nonces it spent
+	reopened bool
+	spent    []computeTeePick
 }
 
 // Attach one synthetic Chutes deployment before the engine starts. Supplying no
@@ -145,12 +149,27 @@ func (self *ComputeTeeFixture) issue(ctx context.Context, grants []computeTeeGra
 	return ctx.Err()
 }
 
+// Lets the request be claimed again under a grant it did not spend.
+func (self *ComputeTeeFixture) reopen(ctx context.Context, op computeTeeOperation, outcome computeTeeOutcome) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if op != self.op || !self.finished || self.decision == nil || *self.decision != outcome || !outcome.release {
+		return errComputeTeePending
+	}
+	self.reopened = true
+	return ctx.Err()
+}
+
 // Only one claimant of the matching grant can establish a hold.
 func (self *ComputeTeeFixture) consumeAndHold(ctx context.Context, pick computeTeePick, hold int64, check func(computeTeeGrant, time.Time) bool) (computeTeeOperation, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, grant := range self.grants {
-		if self.op == (computeTeeOperation{}) && grant.pick == pick && check(grant, self.args.Clock.Now()) {
+		if (self.op == (computeTeeOperation{}) || self.reopened) && !slices.Contains(self.spent, pick) && grant.pick == pick &&
+			check(grant, self.args.Clock.Now()) {
+			self.spent = append(self.spent, pick)
+			self.reservation, self.dispatched, self.decision = computeTeeReservation{}, false, nil
+			self.paid, self.finished, self.reopened = false, false, false
 			self.op = computeTeeOperation{grant: grant, opKey: sidecar.NewId(), lookupId: "fixture", holdNanoUsd: hold}
 			return self.op, ctx.Err()
 		}

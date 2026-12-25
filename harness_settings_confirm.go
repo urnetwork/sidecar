@@ -74,7 +74,7 @@ func (self *HarnessModelsKeyRead) toConfirm() ([]*MemberHarnessConfigUnconfirmed
 
 // Waits for the person's settings: true to call again, else the run's end.
 func (self *harnessAgent) settingsChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
-	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return self.awaitSettings(ctx, failure, stop)
 	}

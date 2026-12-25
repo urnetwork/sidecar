@@ -93,7 +93,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 		}
 		if self.run != nil && self.run.schedule != nil {
 			if stop := self.run.schedule.stopPlan(self.currentModel(), failure); stop != nil {
-				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: stop.Error()}
+				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: stop.Error(), cause: stop}
 			}
 		}
 		switch {
@@ -135,7 +135,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			retryTime := self.retryTime(now, 1, failure)
 			if heldCallsSince.Add(self.harness.settings.HeldCallsWait).Before(retryTime) {
 				// a call whose end nobody saw may hold for a day: reported, nothing offered
-				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 			}
 			if !self.waitUntilOn(ctx, retryTime, "K-8", "another call to end") {
 				return nil, self.aborted()
@@ -155,7 +155,7 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 				continue
 			}
 			// held past its retries: reported, nothing offered
-			return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+			return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 		case failure.Code == InferErrorDisclosureRequired && failure.Reason != InferDisclosureReasonDeclined:
 			acknowledged, end := self.askDisclosure(ctx, failure)
 			if end != nil {

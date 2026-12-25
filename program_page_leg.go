@@ -494,7 +494,10 @@ type ProgramPageRunner struct {
 // program_schedule_review's answer: the approval as kind 29's card shows it, with its review id.
 type ProgramPageScheduleReview struct {
 	// The person may confirm narrower terms under the existing approval.
-	Narrows  bool                     `json:"narrows,omitempty"`
+	Narrows bool `json:"narrows,omitempty"`
+	// With Narrows: the terms are the approval's as they are, which is how a person sets a paused schedule going again.
+	Unchanged bool `json:"unchanged,omitempty"`
+
 	ReviewId string                   `json:"review_id"`
 	Expires  time.Time                `json:"expires"`
 	Approval *ProgramStandingApproval `json:"approval"`

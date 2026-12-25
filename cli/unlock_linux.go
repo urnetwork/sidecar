@@ -85,11 +85,12 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 	switch prompt.Purpose {
 	case sidecar.PersonUnlockDeviceLink:
 		name, detail = prompt.Device, prompt.DeviceShortId
-	case sidecar.PersonUnlockApprove, sidecar.PersonUnlockApproveOutside, sidecar.PersonUnlockMailReceive:
+	case sidecar.PersonUnlockApprove, sidecar.PersonUnlockApproveOutside, sidecar.PersonUnlockApproveLasting, sidecar.PersonUnlockApproveLastingOutside,
+		sidecar.PersonUnlockApproveKey, sidecar.PersonUnlockApproveKeyOutside, sidecar.PersonUnlockMailReceive:
 		name, detail = prompt.Act, prompt.Code+" "+prompt.Agent
 	case sidecar.PersonUnlockFirstPass:
 		name, detail = "", ""
-	case sidecar.PersonUnlockRecoveryCode:
+	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart:
 		name, detail = prompt.Network, ""
 	}
 	answer, err := bus.ask(ctx, connection, string(prompt.Purpose), name, detail)

@@ -53,7 +53,7 @@ const (
 	// The most characters of a site, an account or a device's name that a prompt shows.
 	textMaxCount = 80
 	// The most of what a request does, which holds two names at most.
-	actMaxCount = 260
+	actMaxCount = 400
 
 	polkitName      = "org.freedesktop.PolicyKit1"
 	polkitPath      = "/org/freedesktop/PolicyKit1/Authority"
@@ -80,10 +80,11 @@ const (
 // A link to another device of the person. Every other purpose is a saved login's.
 const purposeDeviceLink = "device_link"
 
-// The first pass over all of ur's keys on this computer, and a recovery code of a network.
+// The first pass over all of ur's keys on this computer, a recovery code of a network, and a network's first set-up.
 const (
 	purposeFirstPass    = "first_pass"
 	purposeRecoveryCode = "recovery_code"
+	purposeNetworkStart = "network_start"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -98,12 +99,20 @@ var actions = map[string]string{
 	"approve_outside": "network.ur.unlock.approve-outside",
 	"mail_receive":    "network.ur.unlock.mail-receive",
 
+	"approve_lasting":         "network.ur.unlock.approve-lasting",
+	"approve_lasting_outside": "network.ur.unlock.approve-lasting-outside",
+	"approve_key":             "network.ur.unlock.approve-key",
+	"approve_key_outside":     "network.ur.unlock.approve-key-outside",
+
 	purposeFirstPass:    "network.ur.unlock.first-pass",
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
+	purposeNetworkStart: "network.ur.unlock.network-start",
 }
 
 // The purposes that are a request's.
-var requestPurposes = map[string]bool{"approve": true, "approve_outside": true, "mail_receive": true}
+var requestPurposes = map[string]bool{
+	"approve": true, "approve_outside": true, "approve_lasting": true, "approve_lasting_outside": true, "approve_key": true, "approve_key_outside": true, "mail_receive": true,
+}
 
 // polkit's answer (CheckAuthorization).
 type polkitResult struct {
@@ -135,14 +144,14 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 	}
 	details := map[string]string{"login": login(name, detail)}
 	if purpose == purposeDeviceLink {
-		if clean(name) == "" || detail != "" && !isShortId(detail) {
+		if !says(name) || detail != "" && !isShortId(detail) {
 			return answerFailed, nil
 		}
 		details = map[string]string{"device": device(name, detail)}
 	}
 	if requestPurposes[purpose] {
 		code, agent, _ := strings.Cut(detail, " ")
-		if clean(name) == "" || !isCode(code) {
+		if !says(name) || !isCode(code) {
 			return answerFailed, nil
 		}
 		details = map[string]string{"act": cleanTo(name, actMaxCount), "asker": asker(agent), "code": code}
@@ -153,8 +162,8 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{}
-	case purposeRecoveryCode:
-		if clean(name) == "" || detail != "" {
+	case purposeRecoveryCode, purposeNetworkStart:
+		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}
 		details = map[string]string{"network": quoted(name)}
@@ -266,6 +275,11 @@ func isCode(text string) bool {
 // Whether text is a short id: eight lowercase hexadecimal digits.
 func isShortId(text string) bool {
 	return len(text) == 8 && strings.Trim(text, "0123456789abcdef") == ""
+}
+
+// Whether text has anything a person can read. What clean makes of the rest is question marks, which name nothing.
+func says(text string) bool {
+	return strings.ContainsFunc(text, func(r rune) bool { return r != ' ' && r != unicode.ReplacementChar && unicode.IsPrint(r) })
 }
 
 // text on one line of at most textMaxCount characters. A character that shows nothing, ends the line, turns the

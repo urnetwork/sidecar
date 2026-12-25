@@ -260,5 +260,9 @@ func (local *Sidecar) watchProgramSchedules(ctx context.Context, run func(contex
 			return ctx.Err()
 		},
 	}
+	scheduler.removed = func(id Id) bool {
+		state, _, ok := listenersSidecarState(local)
+		return ok && state.SidecarRow(id).GetRevokedAt() != 0
+	}
 	return scheduler.Watch(ctx, report)
 }

@@ -87,7 +87,7 @@ func (self *testHeldWorld) process(t *testing.T, sidecarId Id) *MemberHarnessCon
 	return store
 }
 
-const testHeldConfig = `{"version":1,"instructions":"Answer in Dutch.","models":{"allow":["local/*"]}}`
+const testHeldConfig = `{"version":1,"instructions":"Answer in Dutch.","models":{"allow":["llama-*"]}}`
 
 func testHeldText(t *testing.T, read *MemberHarnessConfigRead) string {
 	t.Helper()

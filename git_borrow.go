@@ -809,8 +809,14 @@ func (self *GitRepository) settle(ctx context.Context) error {
 		self.objects.admission.add(oid)
 		testHookBarrier("git.settle_removed", "")
 	}
+	before := self.borrow.state.Settled
 	self.borrow.state.Settled = settled
-	return self.writeBorrowState()
+	if err := self.writeBorrowState(); err != nil {
+		// not kept, so not settled: the settle at the command's end tries again, and says so where it can't
+		self.borrow.state.Settled = before
+		return err
+	}
+	return nil
 }
 
 // What one of loose's objects names, a blob's nothing.

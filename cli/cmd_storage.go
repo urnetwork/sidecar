@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,9 +42,9 @@ func init() {
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
-			"  ur storage restore --start-new [--network=<name>]",
+			"  ur storage restore (--cancel | --give-up | --start-new) [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
-			"  ur storage kept [delete <network_id>]",
+			"  ur storage kept [delete <id>]",
 		}, "\n"),
 		summary: "show where the network's content lives, cap, export or restore the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,
@@ -58,9 +59,8 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	daemon := devices.devicesDaemon()
-	// the migration, export and import methods beside them (storage-daemon-migrate)
-	methods := append(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon)...)
-	return append(methods, sidecar.DaemonStorageRestoreMethods(daemon)...)
+	// the migration, export and import methods beside them (storage-daemon-migrate), and the restore's
+	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon))
 }
 
 // Runs the part of ur storage its first word names.

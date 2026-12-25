@@ -134,6 +134,10 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	moving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVING, "m1", 0)
 	moved := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
 	arriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ARRIVING, "m2", 0)
+	begun := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	begun.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	done := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	done.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE
 	cases := []struct {
 		prior, next *protocol.EvsRepoObject
 		ok          bool
@@ -154,6 +158,13 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 		{prior: moving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "m1", 0)},
 		{prior: moved, next: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDING, "deletion")},
 		{prior: moved, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
+		// the frees' beginning and end, and no arrival between them
+		{prior: moved, next: begun, ok: true},
+		{prior: begun, next: done, ok: true},
+		{prior: done, next: begun, ok: true},
+		{prior: begun, next: moved},
+		{prior: begun, next: arriving},
+		{prior: done, next: arriving, ok: true},
 	}
 	for i, c := range cases {
 		err := CheckEvsRepoTransition(c.prior, c.next)
@@ -161,7 +172,7 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 			t.Errorf("case %d, %s to %s: %v", i, c.prior.GetState(), c.next.GetState(), err)
 		}
 	}
-	for _, object := range []*protocol.EvsRepoObject{moving, moved, arriving} {
+	for _, object := range []*protocol.EvsRepoObject{moving, moved, arriving, begun, done} {
 		objectBytes, err := MarshalEvsRepoObject(object)
 		if err != nil {
 			t.Fatalf("%s: %v", object.GetState(), err)
@@ -174,5 +185,10 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	short.MigrationId = short.MigrationId[:8]
 	if _, err := MarshalEvsRepoObject(short); !errors.Is(err, ErrEvsRepoInvalid) {
 		t.Fatalf("a migration id of 8 bytes: %v", err)
+	}
+	freed := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ARRIVING, "m2", 0)
+	freed.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE
+	if _, err := MarshalEvsRepoObject(freed); !errors.Is(err, ErrEvsRepoInvalid) {
+		t.Fatalf("an arrival with frees: %v", err)
 	}
 }

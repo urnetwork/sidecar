@@ -154,8 +154,9 @@ type HarnessTunedRow struct {
 	// The person's device that wrote the row.
 	Device Id `json:"device"`
 
-	// A device the person removed changed the settings last, this row or anything after it.
-	removed bool
+	// Why it doesn't count whatever model it is for: who changed the settings last, this row or anything after it. Empty
+	// for a device of the person.
+	unowned HarnessTunedStale
 }
 
 // Whether the row can be kept at all, whatever model it is for.
@@ -185,14 +186,17 @@ const (
 	HarnessTunedStaleRelease HarnessTunedStale = "release"
 	// A field in it works differently in this Harness.
 	HarnessTunedStaleHarness HarnessTunedStale = "harness"
-	// It was last changed by a device the person removed (owner decision 1135).
+	// It was last changed by a device of the person whose changes don't count now, such as one they removed (owner
+	// decision 1135).
 	HarnessTunedStaleDevice HarnessTunedStale = "device"
+	// The settings were last changed by something else whose changes don't count, such as an agent's enclave.
+	HarnessTunedStaleOther HarnessTunedStale = "other"
 )
 
 // Whether the row still fits the model and this Harness.
 func (self *HarnessTunedRow) stale(entry *InferCatalogEntry) HarnessTunedStale {
-	if self.removed {
-		return HarnessTunedStaleDevice
+	if self.unowned != "" {
+		return self.unowned
 	}
 	if self.Pin != HarnessTunedPin(entry) || self.Settings.Effort != "" && !slices.Contains(entry.Efforts, self.Settings.Effort) {
 		return HarnessTunedStaleModel
@@ -225,6 +229,9 @@ func HarnessTunedPin(entry *InferCatalogEntry) string {
 	}{Kind: entry.Kind, Model: HarnessTunedModel(entry), Id: entry.planModelId()}
 	if entry.Remote != nil {
 		pin.Id, pin.Weights = entry.Remote.ProviderModelId, entry.Remote.Weights
+	}
+	if entry.key != nil {
+		pin.Id = entry.key.modelId
 	}
 	if entry.Local != nil {
 		for _, file := range entry.Local.Files {
@@ -266,7 +273,9 @@ func harnessTunedDigest(value any) string {
 
 // The person's rows by model. A row that doesn't read is left out alone, so a damaged one never changes a run. None
 // counts where a device the person removed wrote the row, or the file after it: that device may have taken the row back,
-// and the release's settings are the ones nobody can have changed. The next change from a device that counts ends that.
+// and the release's settings are the ones nobody can have changed. The same holds for anything else that wrote after it
+// and doesn't count. The next change from a device that counts leaves such rows out of the file (updateFileAt), so a row
+// counts again only once the person sets it again.
 func harnessTunedFromConfig(config *MemberHarnessConfigRead) map[string]*HarnessTunedRow {
 	raw, ok := config.Key(harnessTunedKey)
 	if !ok {
@@ -280,7 +289,14 @@ func harnessTunedFromConfig(config *MemberHarnessConfigRead) map[string]*Harness
 	for model, data := range rows {
 		row := &HarnessTunedRow{}
 		if json.Unmarshal(data, row) == nil && row.valid() {
-			row.removed = 0 < len(config.PassedOver) || config.writer == nil || !config.writer(row.Device)
+			counts := config.writer != nil && config.writer(row.Device)
+			switch {
+			case counts && !config.isPassedOver():
+			case config.isOwnPassedOver, !counts && config.owned != nil && config.owned(row.Device):
+				row.unowned = HarnessTunedStaleDevice
+			default:
+				row.unowned = HarnessTunedStaleOther
+			}
 			tuned[model] = row
 		}
 	}
@@ -414,14 +430,28 @@ func harnessTunedViews(ctx context.Context, router InferRouter, tuned map[string
 // The person's own act: the row for the model from now on, nil for the release's settings again.
 func (self *Sidecar) SetHarnessTuned(ctx context.Context, model string, row *HarnessTunedRow, args *MemberHarnessConfigUpdateArgs) error {
 	if row != nil {
-		entry, err := self.HarnessTunedEntry(ctx, model)
-		if err != nil {
+		if err := self.HarnessTunedFits(ctx, model, row); err != nil {
 			return err
 		}
-		if row.stale(entry) != "" {
-			return fmt.Errorf("%w: they no longer fit this model", ErrHarnessTunedInvalid)
-		}
 	}
+	return self.SetHarnessTunedElsewhere(ctx, model, row, args)
+}
+
+// ErrHarnessTunedInvalid for settings that no longer fit the model as this device's list has it.
+func (self *Sidecar) HarnessTunedFits(ctx context.Context, model string, row *HarnessTunedRow) error {
+	entry, err := self.HarnessTunedEntry(ctx, model)
+	if err != nil {
+		return err
+	}
+	if row.stale(entry) != "" {
+		return fmt.Errorf("%w: they no longer fit this model", ErrHarnessTunedInvalid)
+	}
+	return nil
+}
+
+// SetHarnessTuned for settings that another computer of the person measured, and found to fit there: the model may be
+// one of a key on that computer, which is in no list here.
+func (self *Sidecar) SetHarnessTunedElsewhere(ctx context.Context, model string, row *HarnessTunedRow, args *MemberHarnessConfigUpdateArgs) error {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
 		return err

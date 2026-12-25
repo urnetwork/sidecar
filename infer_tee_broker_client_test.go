@@ -317,6 +317,94 @@ func TestTeeBrokerClientFailsABrokenStream(t *testing.T) {
 	}
 }
 
+// A broker that gives no sign of life ends the call as a broken stream does, with what came of the answer kept: before
+// it opens its stream, and in the middle of one. Its keep-alive is a sign of life, so an answer the provider takes its
+// time over goes on, and so does one whose reader is slow. The caller's own end is told as that.
+func TestTeeBrokerClientEndsASilentStream(t *testing.T) {
+	settings := DefaultInferSettings()
+	tee := *settings.Tee
+	tee.RelayIdleTimeout = 2 * time.Second
+	settings.Tee = &tee
+	const answer = "data: one\n\n"
+	for _, test := range []struct {
+		name string
+		// what the broker does: opens its stream, writes the answer, and keeps alive for how long before it goes silent
+		opens, answers bool
+		alive          time.Duration
+		// whether its stream then ends with the charge, how long the reader waits first, and whether the caller leaves
+		ends   bool
+		reads  time.Duration
+		leaves bool
+	}{
+		{name: "before the stream"},
+		{name: "before the answer", opens: true},
+		{name: "in the answer", opens: true, answers: true},
+		{name: "after keep-alives", opens: true, answers: true, alive: 4 * time.Second},
+		{name: "keep-alives, then the end", opens: true, answers: true, alive: 4 * time.Second, ends: true},
+		{name: "a slow reader", opens: true, answers: true, ends: true, reads: 4 * time.Second},
+		{name: "a caller that leaves", opens: true, answers: true, leaves: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			request := testTeeClientInvoke(true)
+			usage := testTeeUsageEvent(t, testTeeClientUsage(request))
+			over := make(chan struct{})
+			broker := newTestComputeBroker(t, func(index int, seen *testComputeRequest, writer http.ResponseWriter) {
+				if test.opens {
+					testTeeWriteStream(writer, "")
+					writer.(http.Flusher).Flush()
+				}
+				if test.answers {
+					io.WriteString(writer, answer)
+					writer.(http.Flusher).Flush()
+				}
+				for until := time.Now().Add(test.alive); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+					writer.Write(inferTeeKeepAlive)
+					writer.(http.Flusher).Flush()
+				}
+				if test.ends {
+					io.WriteString(writer, usage)
+					return
+				}
+				<-over
+			})
+			// before the server's own close, which waits for its handlers
+			t.Cleanup(func() { close(over) })
+			client := newTestTeeBrokerClient(t, broker, &testComputeCredentials{tokens: []string{"token-1"}}, settings, RealClock{})
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			relayed, err := client.Invoke(ctx, request)
+			if !test.opens {
+				if relayed != nil || !errors.Is(err, errInferTeeRelaySilent) || errors.Is(err, context.Canceled) {
+					t.Fatalf("a silent broker answered %+v, %v", relayed, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer relayed.Body.Close()
+			if test.leaves {
+				leave()
+			}
+			time.Sleep(test.reads)
+			got, err := io.ReadAll(relayed.Body)
+			switch {
+			case test.leaves:
+				if err == nil || errors.Is(err, errInferTeeRelaySilent) {
+					t.Fatalf("a caller that left read %v", err)
+				}
+			case test.ends:
+				if err != nil || string(got) != answer || relayed.Charge() == nil {
+					t.Fatalf("the answer read %q, %v", got, err)
+				}
+			case !errors.Is(err, errInferTeeRelaySilent) || test.answers != (string(got) == answer):
+				t.Fatalf("a stream that went silent read %q, %v", got, err)
+			}
+		})
+	}
+}
+
 // A ur_usage that does not read as the call's is no charge, and the answer still ends cleanly: another request id or
 // catalog version, no charge id, a negative amount, no usage, and data that does not decode.
 func TestTeeBrokerClientTakesNoChargeThatIsNotTheCalls(t *testing.T) {
