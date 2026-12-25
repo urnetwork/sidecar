@@ -1466,7 +1466,9 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              alone, with no limit per file (owner decision 815), its authlog/ store and
              gkm's keys; components, the bridge among them, read through it and build no follower of their
              own, and until the head reader and the network's evs and gkm clients are composed the follower
-             withholds every base
+             withholds every base; it reads the log at its start, at each team hint or resync (§6.8, whose
+             pages stand in for hints where a browser's socket is refused) and hourly, a failed read tried
+             again after a wait that doubles
   STATEMENT  its header, its type's signer rule and 7.9's presence row at S(my.n); apply
   TICK       every reaped id is an ephemeral admission (7.7); every activated proposal meets the window
   my.(n, A) := (e.n, A_n)

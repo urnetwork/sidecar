@@ -13,6 +13,11 @@ func (self *Sidecar) reconcileOpen() {
 	self.leaveForUnenrolled("")
 }
 
+// The forwarding host is told of no foreground (search_foreground.go), and runs no client generation that would ask.
+func (self *Sidecar) SearchForeground() (bool, chan struct{}) {
+	return false, nil
+}
+
 // The forwarding delegation cannot sign another device's admission.
 func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	return ErrSidecarApprovalAuthority
