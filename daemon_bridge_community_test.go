@@ -74,6 +74,7 @@ func TestDaemonForwardingCommunityStepsAHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := &ForwarderCommunityPage{
+		GenesisSha256: []byte("chain"),
 		SignedGenesis: []byte("genesis"), Entries: [][]byte{[]byte("entry-1"), []byte("entry-2")}, Rows: [][]byte{[]byte("rows")},
 		Heads: [][]byte{[]byte("head")}, Gkm: [][]byte{[]byte("rotate")}, GkmGroup: []byte("group"),
 	}
@@ -110,7 +111,8 @@ func TestDaemonForwardingCommunityStepsAHand(t *testing.T) {
 		heard.Wanted == nil || *heard.Wanted != base || heard.NewestGeneration != 3 || heard.PageByteCount != 1<<20 {
 		t.Fatalf("the hand heard %+v", heard)
 	}
-	if second.Run != first.Run || second.Page == nil || !bytes.Equal(second.Page.SignedGenesis, page.SignedGenesis) || !bytes.Equal(second.Page.GkmGroup, page.GkmGroup) ||
+	if second.Run != first.Run || second.Page == nil || !bytes.Equal(second.Page.GenesisSha256, page.GenesisSha256) ||
+		!bytes.Equal(second.Page.SignedGenesis, page.SignedGenesis) || !bytes.Equal(second.Page.GkmGroup, page.GkmGroup) ||
 		!slices.EqualFunc(second.Page.Entries, page.Entries, bytes.Equal) || !slices.EqualFunc(second.Page.Rows, page.Rows, bytes.Equal) ||
 		!slices.EqualFunc(second.Page.Heads, page.Heads, bytes.Equal) || !slices.EqualFunc(second.Page.Gkm, page.Gkm, bytes.Equal) {
 		t.Fatalf("the second step's page: %+v", second.Page)
