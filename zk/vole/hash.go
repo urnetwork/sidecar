@@ -1,6 +1,6 @@
 package vole
 
-// The VOLE check's hash (SECURITY.md section 2), applied to each of the 128 columns and to u. A vector of L bits is read as
+// The VOLE check's hash (SECURITY.md section 3), applied to each of the 128 columns and to u. A vector of L bits is read as
 // 128-bit blocks y_0 .. y_(L/128 - 1), octets little endian. The first n = (L - 256)/128 blocks are hashed under each of
 // two keys s_j as h_j = sum over b below n of y_b·s_j^(n-b): a polynomial with no constant term, so for a non-zero input
 // and any target the hash hits it for at most n of the 2^128 keys (almost uniform, not only almost universal). Block n

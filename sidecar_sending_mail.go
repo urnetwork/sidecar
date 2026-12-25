@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 package sidecar
 
 // Whether ending this process now stops a mail to somebody outside the network that this device itself still has to hand

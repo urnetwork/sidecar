@@ -64,8 +64,10 @@ type urLogoutParams struct {
 
 // ur logout --json's answer.
 type urLogoutReply struct {
-	LoggedOut bool                          `json:"logged_out"`
-	Storage   *sidecar.SidecarLogoutStorage `json:"storage"`
+	LoggedOut bool `json:"logged_out"`
+	// some of the network's data is still on this device, and goes by itself
+	ErasePending bool                          `json:"erase_pending,omitempty"`
+	Storage      *sidecar.SidecarLogoutStorage `json:"storage"`
 }
 
 // A target that can say what a sign-out means for the storage on this device.
@@ -152,7 +154,7 @@ func runUrLogout(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &urLogoutParams{Network: network, DeleteStorage: urOptionBool(options, "--delete-storage"),
 		KeepUnreadableStorage: urOptionBool(options, "--keep-unreadable-storage")}
 	asJson, flagged := urOptionBool(options, "--json"), params.DeleteStorage || params.KeepUnreadableStorage
-	storage := &sidecar.SidecarLogoutStorage{}
+	storage, erasePending := &sidecar.SidecarLogoutStorage{}, false
 	if err := cli.callDaemon(ctx, urMethodLogoutStorage, &urNetworkParams{Network: network}, false, storage); err != nil {
 		return err
 	}
@@ -160,7 +162,7 @@ func runUrLogout(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if !asJson {
 			return err
 		}
-		encoded, encodeErr := urSearchJson(&urLogoutReply{LoggedOut: loggedOut, Storage: storage})
+		encoded, encodeErr := urSearchJson(&urLogoutReply{LoggedOut: loggedOut, ErasePending: erasePending, Storage: storage})
 		if encodeErr == nil {
 			_, encodeErr = cli.stdout.Write(encoded)
 		}
@@ -234,11 +236,16 @@ func runUrLogout(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return answer(false, nil)
 		}
 	}
-	if err := cli.callDaemon(ctx, urMethodLogout, params, true, nil); err != nil {
+	err := cli.callDaemon(ctx, urMethodLogout, params, true, nil)
+	// this device is signed out by then
+	if erasePending = isUrErasePending(err); err != nil && !erasePending {
 		return err
 	}
 	if !asJson {
 		cli.printf("logged out\n")
+	}
+	if erasePending {
+		fmt.Fprintln(cli.stderr, "Some of the network's data is still being erased from this device. If ur ends before that is done, it goes when ur starts again.")
 	}
 	return answer(true, nil)
 }

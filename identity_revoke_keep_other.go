@@ -29,6 +29,10 @@ func (self *Sidecar) dropRevokeAnswer(deviceId Id) {
 func (self *Sidecar) stepRevokeAnswers(ctx context.Context) {
 }
 
+// No answer waits for a removal.
+func (self *Sidecar) noteRevokeEntry(entry *SidecarAuthorityEntry) {
+}
+
 // No removal is still saving files.
 func (self *Sidecar) DeviceRevokesSaving() ([]Id, error) {
 	return nil, nil
