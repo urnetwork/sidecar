@@ -4898,6 +4898,7 @@ type SidecarStatus struct { // Status(): `ur status`, §18.5's GetState and GetS
 	Generation  int64     // the bound client generation (5.5)
 	WitnessedAt time.Time // the newest consistent HeadCheck witness (§6.4); zero: none yet
 	Unverified  [][]byte  // the open UNVERIFIED auth pins (§6.4), as AuthPin bytes; empty: none
+	SecureUpdateDue bool  // core asserts a secure floor past this release's secure_version (§6.4)
 	CtWatchDegraded bool  // §13's CT watch cannot run as it should
 	Lines       []string  // one line a condition, such as an unmirrored log or a waiting erasure, filled by each
 	                      // component through the core's status seam and printed by `ur status` as is; nothing

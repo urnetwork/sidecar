@@ -418,6 +418,7 @@ func (self *Sidecar) Status() SidecarStatus {
 		return status
 	}()
 	self.fillHeadCheckStatus(&status)
+	status.SecureUpdateDue = self.secureUpdateDue()
 	status.ZoneWatchDegraded = self.dns.zoneWatchDegraded()
 	status.CtWatchDegraded = self.tlsCt.degraded()
 	status.IndexShare = self.indexShares.get()

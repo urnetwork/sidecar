@@ -102,6 +102,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkSecureUpdate(cli, &network)
 		printUrNetworkRecordHolds(cli, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}
@@ -153,6 +154,14 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 		line += fmt.Sprintf(", %d of them unread", share.UnreadRepoCount)
 	}
 	fmt.Fprintf(cli.stdout, "%s, read %s\n", line, share.ReadAt.UTC().Format(time.RFC3339))
+}
+
+// Core's raised secure floor past this release (§6.4), under the network line: what the person does about it, and
+// nothing while none is asserted.
+func printUrNetworkSecureUpdate(cli *urCli, network *urNetworkStatus) {
+	if network.SecureUpdateDue {
+		fmt.Fprintf(cli.stdout, "  update:   URnetwork asks for a newer ur than this one, for security; run ur update\n")
+	}
 }
 
 // What keeps this device's record entries back, under the network line, so a request whose card shows nowhere has its
