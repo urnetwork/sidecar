@@ -25,5 +25,22 @@ func TestRecordLogNameWaitsForTheNetworksLog(t *testing.T) {
 		if resolved, err := record.ResolveLog(logId.String()); err != nil || resolved != logId {
 			t.Errorf("a log named by its id: %s, %v", resolved, err)
 		}
+		if err := recordNotReader(record.writer.auth(), logId); !errors.Is(err, ErrRecordNotReader) || !errors.Is(err, ErrRecordLogUnread) {
+			t.Errorf("the read of a log named by its id: %v", err)
+		}
+		projection := &RecordProjection{record: record}
+		for _, name := range []string{"", RecordProjectionLogVault, RecordProjectionLogTeam, RecordProjectionLogDirectory, recordChainIdText(logId)} {
+			if log, err := projection.ResolveLog(name); log != nil || !errors.Is(err, ErrRecordLogUnread) || errors.Is(err, ErrRecordProjectionLog) {
+				t.Errorf("a tool's log %q with no state read: %+v, %v", name, log, err)
+			}
+		}
+		if _, err := projection.ResolveLog("mail"); !errors.Is(err, ErrRecordProjectionLog) || errors.Is(err, ErrRecordLogUnread) {
+			t.Errorf("a tool's log of no known form with no state read: %v", err)
+		}
+		if log, _, err := projection.AppendLog(RecordKindNote); log != nil || !errors.Is(err, ErrRecordLogUnread) || errors.Is(err, ErrRecordProjectionLog) {
+			t.Errorf("the log a tool's note goes to with no state read: %+v, %v", log, err)
+		}
+	}	if err := harnessRecordError(ErrRecordLogUnread); err != errHarnessRecordUnread {
+		t.Errorf("the record tools answer a config not read with %v", err)
 	}
 }

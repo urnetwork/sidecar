@@ -720,7 +720,7 @@ func (self *RecordExport) Export(ctx context.Context, args *RecordExportArgs) (*
 	record := self.record
 	auth := record.writer.auth()
 	if !auth.Reads(args.LogId, record.writer.sidecarId) {
-		return nil, fmt.Errorf("%w: %s", ErrRecordNotReader, args.LogId)
+		return nil, recordNotReader(auth, args.LogId)
 	}
 	if err := record.reader.Sync(ctx, args.LogId); err != nil {
 		return nil, err
@@ -899,7 +899,7 @@ func (self *RecordExport) Follow(ctx context.Context, args *RecordExportArgs, pa
 	record := self.record
 	auth := record.writer.auth()
 	if !auth.Reads(args.LogId, record.writer.sidecarId) {
-		return Id{}, fmt.Errorf("%w: %s", ErrRecordNotReader, args.LogId)
+		return Id{}, recordNotReader(auth, args.LogId)
 	}
 	if err := self.loadJobs(); err != nil {
 		return Id{}, err

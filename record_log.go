@@ -1480,6 +1480,15 @@ const (
 	RecordLogNameVault = "vault"
 )
 
+// ErrRecordNotReader for logId, which auth has this device not read, and ErrRecordLogUnread beside it before the config is
+// read: until then no device is known to read any log.
+func recordNotReader(auth RecordAuthView, logId Id) error {
+	if _, unread := auth.(RecordAuthUnavailable); unread {
+		return fmt.Errorf("%w: %w: %s", ErrRecordNotReader, ErrRecordLogUnread, logId)
+	}
+	return fmt.Errorf("%w: %s", ErrRecordNotReader, logId)
+}
+
 // The log a command names: "team", the team record; "vault", this sidecar's author's vault; or a log's id, dashed or
 // as 32 hex characters. An error for a name this network has no log for, ErrRecordLogUnread for either name before the
 // config is read.

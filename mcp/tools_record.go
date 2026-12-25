@@ -80,6 +80,8 @@ var (
 	errMcpRecordUnavailable = NewMcpError(McpCodeUnavailable, "this daemon holds no record for the network yet: run ur status in your own terminal", true)
 	errMcpRecordLog         = NewMcpError(McpCodeFailedPrecondition,
 		"this sidecar does not read that log: name vault, team, directory or the id of a log it reads", false)
+	errMcpRecordUnread = NewMcpError(McpCodeUnavailable,
+		"this daemon has not read the network's config yet, so it cannot say which logs there are: try again in a moment", true)
 	errMcpRecordCursor   = NewMcpError(McpCodeInvalidArguments, "the cursor is not one this tool gave for that log", false)
 	errMcpRecordArgument = NewMcpError(McpCodeInvalidArguments,
 		"an id is 32 lowercase hex (64 for an action), a time RFC 3339, kind a record kind's name and untrusted withhold or include", false)
@@ -105,6 +107,8 @@ func mcpRecordError(err error) error {
 		return err
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):
 		return errMcpLocked
+	case errors.Is(err, sidecar.ErrRecordLogUnread):
+		return errMcpRecordUnread
 	case errors.Is(err, sidecar.ErrRecordProjectionLog):
 		return errMcpRecordLog
 	case errors.Is(err, sidecar.ErrRecordProjectionCursor):
@@ -223,7 +227,8 @@ func mcpRecordFence(result *McpResult, value any) any {
 }
 
 // The names of the vault and the team record where each resolves for this sidecar and §8 allows read on it, at clock's
-// now; errMcpNotAllowed when none is, errMcpRecordLog when none resolves.
+// now; errMcpNotAllowed when none is, errMcpRecordLog when none resolves, or errMcpRecordUnread before the config is
+// read.
 func mcpRecordAllowedLogs(record McpRecord, clock sidecar.Clock, call *McpCall) ([]string, error) {
 	network, ok := mcpToolNetworkOf(call)
 	if !ok {
@@ -233,6 +238,9 @@ func mcpRecordAllowedLogs(record McpRecord, clock sidecar.Clock, call *McpCall) 
 	resolved := false
 	for _, name := range []string{sidecar.RecordProjectionLogVault, sidecar.RecordProjectionLogTeam} {
 		log, err := record.ResolveLog(name)
+		if errors.Is(err, sidecar.ErrRecordLogUnread) {
+			return nil, errMcpRecordUnread
+		}
 		if err != nil {
 			continue
 		}

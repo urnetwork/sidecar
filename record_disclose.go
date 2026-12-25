@@ -353,7 +353,7 @@ func (self *RecordDisclosure) choose(ctx context.Context, args *RecordDiscloseAr
 	record := self.record
 	auth := record.writer.auth()
 	if !auth.Reads(args.LogId, record.writer.sidecarId) {
-		return "", nil, fmt.Errorf("%w: %s", ErrRecordNotReader, args.LogId)
+		return "", nil, recordNotReader(auth, args.LogId)
 	}
 	if !recordLogVerifiable(auth, args.LogId) {
 		return "", nil, fmt.Errorf("%w: a packet needs a checkpoint, and %s takes no verifiable log", ErrRecordLogUnsupported, args.LogId)

@@ -740,7 +740,7 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	}
 	auth := self.authNow()
 	if !auth.Reads(logId, self.sidecarId) {
-		return fmt.Errorf("%w: %s", ErrRecordNotReader, logId)
+		return recordNotReader(auth, logId)
 	}
 	if self.pinSession != nil {
 		if err := self.pinSession.load(ctx, self, auth, log); err != nil {
@@ -2346,8 +2346,8 @@ func (self *RecordReader) fetchBodies(ctx context.Context, logId Id, selection r
 	if err := self.checkFetch(ctx); err != nil {
 		return 0, err
 	}
-	if !self.authNow().Reads(logId, self.sidecarId) {
-		return 0, fmt.Errorf("%w: %s", ErrRecordNotReader, logId)
+	if auth := self.authNow(); !auth.Reads(logId, self.sidecarId) {
+		return 0, recordNotReader(auth, logId)
 	}
 	if err := self.checkFetch(ctx); err != nil {
 		return 0, err

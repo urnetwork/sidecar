@@ -324,6 +324,7 @@ func TestRecordAppendFilesThroughTheRecord(t *testing.T) {
 		{err: sidecar.ErrDirectoryRunsClaimsOff, code: McpCodeFailedPrecondition, part: "claims is off"},
 		{err: sidecar.ErrDirectoryRunClaimsFull, code: McpCodeFailedPrecondition, part: "four claims"},
 		{err: sidecar.ErrRecordProjectionLog, code: McpCodeFailedPrecondition, part: "does not read"},
+		{err: sidecar.ErrRecordLogUnread, code: McpCodeUnavailable, part: "has not read the network's config yet"},
 		{err: sidecar.ErrSidecarStoreLocked, code: McpCodeFailedPrecondition, part: "ur unlock"},
 	}
 	for _, c := range cases {
