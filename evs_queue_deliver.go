@@ -590,9 +590,9 @@ func (self *evsQueue) deliverDeposit(ctx context.Context, record *evsQueueRecord
 		return err
 	}
 	if record.Deposit != nil {
-		// its request is kept: replayed at the next round, never sealed again, until evs answers it. A refusal of a
-		// replay proves nothing, the original perhaps accepted and consumed past evs's memory of it, and a depositor
-		// reads nothing of its ref (FS-23): past QueueFailureCount it ends uncertain, so the queue goes on
+		// its request is kept: replayed at the next round, and sealed again only once evs settled it (evs_deposit.go). A
+		// depositor reads nothing of its ref (FS-23), so after any other refusal of a replay it stays open whether the
+		// original was accepted: past QueueFailureCount it ends uncertain, so the queue goes on
 		if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil ||
 			errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
 			return err

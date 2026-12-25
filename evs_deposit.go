@@ -28,13 +28,14 @@
 //	          in the write queue, is queued (evs_queue.go; §11.11's queue row, a deposit among them): its body kept in
 //	          the cache, its answer naming its queue_id (EvsDepositResult.Queued), sealed at delivery under the drop
 //	          key then current. A request the try prepared and may have posted goes with it and is replayed, never
-//	          sealed again, until evs answers it, as a caller's saved request is; a caller's own replay
+//	          sealed again until evs settles it, as a caller's saved request is; a caller's own replay
 //	          (EvsDepositArgs.pending) never queues
 //
 // Deposit refs stay at epoch 1 and take no floors, lookups or retoken (evsEpochExempt); the only waits are a
 // deposit's own, ErrGkmWait and BASE_STALE's rebuild. Every read route refuses a deposit-only principal (FS-23), so a
-// depositor never reads, and a queued deposit whose saved request evs no longer answers is uncertain, never sealed
-// again (EVS_QUEUE_UNCERTAIN).
+// depositor never reads. A saved request is sealed again only after a refusal that proves no send of it committed, as
+// TIME_STALE does once its holder was away past its time; one that evs keeps refusing otherwise is uncertain
+// (EVS_QUEUE_UNCERTAIN).
 //
 // On desktop and mobile legs. Safe for concurrent use, one deposit at a time per ref.
 
@@ -309,9 +310,9 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 			}
 		}
 		reply, err := self.postPushRequest(ctx, request.PushId, message, request.Request, evsScopeDeposit)
-		if err != nil && request == args.pending {
-			// EVS retains old outcomes for a bounded time. A refusal today can follow acceptance and
-			// consumption of the original deposit, so only replay the saved push until acceptance is proven.
+		if err != nil && request == args.pending && (args.prepare == nil || !evsRefusalSettlesPush(err, request.PushId)) {
+			// An earlier send may have been accepted, so the saved push is only replayed until evs answers what became
+			// of it. Where the caller can forget it, a refusal that settles it lets the deposit be sealed again.
 			return nil, err
 		}
 		if err != nil && args.prepare != nil {

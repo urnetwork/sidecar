@@ -1629,6 +1629,44 @@ func TestEvsQueueRebuildsADefinitivelyRefusedDepositAfterRestart(t *testing.T) {
 	}
 }
 
+// A deposit whose answer was lost is replayed as it was sent. Once its holder was away past its time, evs says that no send of
+// it was or will be taken (I-EVS-3), and it is sealed again under a new push id instead of ending uncertain.
+func TestEvsQueueSealsALostDepositAgainOnceItsTimeHasPassed(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.test.client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+		Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt, seen.refusal = 2, protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+	body := []byte("a deposit whose holder left")
+	result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || result == nil || result.Queued == nil || len(seen.requests) != 1 {
+		t.Fatalf("the lost deposit was not queued: %+v, %v, %d posts", result, err, len(seen.requests))
+	}
+	writer.holder.goAway()
+	writer.test.clock.advance(11 * time.Minute)
+	writer.restart(t)
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatalf("the deposit was not made: %v after %d posts", err, len(seen.requests))
+	}
+	entry := writer.requireCommitted(t, result.Queued.QueueId)
+	if len(seen.requests) != 3 || !bytes.Equal(seen.requests[0], seen.requests[1]) {
+		t.Fatalf("the lost deposit was not replayed once as it was sent: %d posts", len(seen.requests))
+	}
+	if bytes.Equal(seen.pushes[2].GetPushId(), seen.pushes[0].GetPushId()) || !bytes.Equal(seen.pushes[2].GetPushId(), entry.PushId[:]) {
+		t.Fatalf("the deposit landed as %+v", entry)
+	}
+}
+
 func TestEvsQueueKeepsDepositHeadsAtTheirOriginalGenesis(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client
