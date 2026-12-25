@@ -970,12 +970,30 @@ func runUrAdminIdpRemove(ctx context.Context, cli *urCli, options docopt.Opts) e
 			fmt.Sprintf("people who lose the team at their deadline unless they sign in through the next IdP: %d", result.UnlinkedMemberCount))
 		people("over", result.LapsedMemberCount, fmt.Sprintf("people past their deadline, who stay out: %d", result.LapsedMemberCount))
 		if result.MoreMembers {
-			// ur admin events reads the oldest page alone, which a log that names this many has left behind
-			more := "the team's admin events name each whose access no longer ends by itself, and the console reads them to the newest"
-			if dryRun {
-				more = "ur admin members reads everybody page by page, each with the day their sign-in there holds to, until it is removed"
+			freed, held := 0, 0
+			for _, member := range result.Members {
+				if member.Access == "open" {
+					freed += 1
+				} else {
+					held += 1
+				}
 			}
-			cli.printf("more people than are named here: %s\n", more)
+			rest := func(where string) {
+				cli.printf("more people than are named here: %s\n", where)
+			}
+			if dryRun {
+				rest("ur admin members reads everybody page by page, each with the day their sign-in there holds to, until it is removed")
+			} else {
+				if freed < result.FreedMemberCount {
+					// their deadline is gone with the IdP, so the members' list says nothing of it; ur admin events reads
+					// the oldest page alone, which a log that names this many has left behind
+					rest("the team's admin events name each whose access no longer ends by itself, and the console reads them to the newest")
+				}
+				if held < result.UnlinkedMemberCount+result.LapsedMemberCount {
+					// they keep theirs, and no event names them
+					rest("ur admin members reads everybody page by page, with the deadline of each who still has one or is past it")
+				}
+			}
 		}
 	}
 	if len(result.Providers) == 0 {
