@@ -39,7 +39,7 @@ func printUrStatusInfer(ctx context.Context, cli *urCli) {
 
 // Each mismatch as a line: what was charged against what this device counted, and the dispute's outcome.
 func printUrInferReply(cli *urCli, reply *sidecar.DaemonInferChargeReply) {
-	counts := func(usage sidecar.DaemonInferChargeUsage) string {
+	counts := func(usage sidecar.InferChargeUsageView) string {
 		return fmt.Sprintf("%d in, %d cached, %d out", usage.InputTokens, usage.CachedTokens, usage.OutputTokens)
 	}
 	for _, network := range reply.Networks {

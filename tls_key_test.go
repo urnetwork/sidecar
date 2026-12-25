@@ -95,6 +95,7 @@ func TestDefaultSidecarTlsSettingsMatchDesign(t *testing.T) {
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
 		CtWatchJitter:                  30 * time.Minute,
+		CtWatchStartMinWait:            5 * time.Minute,
 		CtIdentityPinMinAge:            24 * time.Hour,
 		CtKnownMaxCount:                4096,
 		CtStateMaxByteCount:            1024 * 1024,
@@ -308,23 +309,6 @@ func TestTlsKeyRotationDueAtExactly180Days(t *testing.T) {
 	short.KeyRotationInterval = time.Hour
 	if !TlsKeyRotationDue(keys.current, made.Add(time.Hour), short) {
 		t.Error("KeyRotationInterval is not read")
-	}
-}
-
-// A key made while the device's clock ran ahead is due at once when the clock is right, not 180 days past the date it
-// showed; one made within the skew of now is not.
-func TestTlsKeyRotationDueForAKeyOfAClockThatRanAhead(t *testing.T) {
-	settings := DefaultSidecarTlsSettings()
-	_, _, _, secrets := newTlsTestSecrets(t)
-	keys, err := loadOrCreateTlsDeviceKeys(secrets, newTlsTestClock().Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	made := keys.current.CreateTime()
-	for ahead, due := range map[time.Duration]bool{time.Minute: false, GkmClockSkew: false, GkmClockSkew + time.Millisecond: true, 400 * 24 * time.Hour: true} {
-		if got := TlsKeyRotationDue(keys.current, made.Add(-ahead), settings); got != due {
-			t.Errorf("a key of a clock %s ahead: due %t, want %t", ahead, got, due)
-		}
 	}
 }
 

@@ -19,6 +19,9 @@
 //	complete  only once every missing shard is searched; a call's download stops at Search.MoreByteCount, partial,
 //	          and a call with its cursor fetches on from the first shard it has not searched, in the same fixed order,
 //	          never restarting it: the round's plan keeps every shard staged, and the cursor names those searched
+//	here      a shard the device holds and the caller's snapshot does not search, one kept under the cap, landed by a
+//	          call or a round that ended early, or of an all that is not usable, is handed over too, first and unread, so
+//	          complete never leaves it out; it counts in no figure of what is missing
 //	metered   a call whose missing all passes Search.MeteredMoreByteCount on a metered link fetches nothing and reports
 //	          waiting=metered with the bytes, until the host asks again with AllowMetered
 //	caps      past the policy's AllCacheByteCount, which counts the network's other alls too, each shard is searched as
@@ -38,6 +41,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -56,6 +60,8 @@ type searchSyncMoreRun struct {
 	used   int64
 	// Each held or bad all shard the moment it is staged: true drops it once searched (past a cap).
 	landedFunc func(ctx context.Context, file *SearchManifestFile) (bool, error)
+	// Each all shard the device held before the round read any, once a cursor.
+	hereFunc func(ctx context.Context, file *SearchManifestFile) error
 	// Shards an earlier call of this cursor searched, by path and version, which this call does not fetch again.
 	searched map[SearchVersionFile]bool
 	// Each read's bytes as it goes.
@@ -83,6 +89,22 @@ func (self *searchSyncMoreRun) landed(ctx context.Context, file *SearchManifestF
 	return self.landedFunc(ctx, file)
 }
 
+// Hands over each of files, the shards the device holds already, that this cursor has not searched.
+func (self *searchSyncMoreRun) here(ctx context.Context, files []*SearchManifestFile) error {
+	if self.hereFunc == nil {
+		return nil
+	}
+	for _, file := range files {
+		if self.searched[SearchVersionFile{Path: file.Path, Version: file.Version}] {
+			continue
+		}
+		if err := self.hereFunc(ctx, file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Whether an earlier call of this cursor searched wanted's shard already.
 func (self *searchSyncMoreRun) searchedBefore(wanted *SearchSyncWanted) bool {
 	return self.searched[SearchVersionFile{Path: wanted.Path, Version: wanted.Version}]
@@ -91,36 +113,43 @@ func (self *searchSyncMoreRun) searchedBefore(wanted *SearchSyncWanted) bool {
 // The all shards a ref lacks, in fetch order, and the manifest they were judged against: from the round in progress,
 // else the last manifest's listing. A ref never synced answers no manifest.
 func (self *SearchSync) moreMissing(repoId Id, refId Id) ([]*SearchSyncWanted, *SearchManifest, error) {
+	missing, _, manifest, err := self.moreSets(repoId, refId)
+	return missing, manifest, err
+}
+
+// moreMissing, and the all shards of the same listing the device holds, in fetch order.
+func (self *SearchSync) moreSets(repoId Id, refId Id) ([]*SearchSyncWanted, []*SearchManifestFile, *SearchManifest, error) {
 	self.stateLock.Lock()
 	ref := self.refs[[2]Id{repoId, refId}]
 	closed := self.closed
 	self.stateLock.Unlock()
 	if closed {
-		return nil, nil, ErrSearchSyncClosed
+		return nil, nil, nil, ErrSearchSyncClosed
 	}
 	if ref == nil {
-		return nil, nil, ErrSearchSyncUnfollowed
+		return nil, nil, nil, ErrSearchSyncUnfollowed
 	}
 	if err := self.load(ref); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	manifest, plan := self.state(ref)
 	current := indexRepoRoot(ref.args.repoKind, ref.args.groupInbox)
 	if current == indexMailRootNumber && (manifest == nil || !manifest.readyForRoot(current) ||
 		plan != nil && plan.Root != manifest.Root) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if manifest == nil && plan == nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if plan == nil {
 		plan = &SearchSyncPlan{Root: manifest.Root, Target: manifest.Pin, IndexEpoch: manifest.IndexEpoch, Wanted: manifest.Listing}
 	}
 	lacking, err := self.lackingRecords(ref, manifest, plan, true)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return searchFetchOrder(manifest, plan, lacking, ref.args.companion, false), manifest, nil
+	return searchFetchOrder(manifest, plan, lacking, ref.args.companion, false),
+		searchAllHere(manifest, plan, lacking, ref.args.companion), manifest, nil
 }
 
 // Whether a snapshot of the ref now would search its all: held, and bridged to the snapshot's pin (7.2.7's all row).
@@ -187,7 +216,9 @@ type SearchMoreArgs struct {
 	AllowMetered bool
 	// A partial call's cursor: this call fetches on from where it stopped. Nil starts.
 	Cursor *SearchMoreCursor
-	// Each all shard as it lands and verifies, staged in the cache: the engine queues it for its pages, which search it
+	// Where Cursor is nil: the all shards the caller searches in its own snapshot, which are not handed over again.
+	Searched []SearchVersionFile
+	// Each all shard the device holds already, then each as it lands and verifies, staged in the cache: the engine queues it for its pages, which search it
 	// at once (SEARCH-M10-26's; QD-999). Nil searches nothing.
 	OnShard func(ctx context.Context, file *SearchManifestFile) error
 	// Each progress report, the first at once. Nil reports nothing.
@@ -219,6 +250,9 @@ func NewSearchMore(args *SearchMoreArgs) (*SearchMore, error) {
 	cursor := args.Cursor
 	if cursor == nil || cursor.repoId != args.RepoId || cursor.refId != args.RefId {
 		cursor = &SearchMoreCursor{repoId: args.RepoId, refId: args.RefId, searched: map[SearchVersionFile]bool{}}
+		for _, file := range args.Searched {
+			cursor.searched[file] = true
+		}
 	}
 	return &SearchMore{args: *args, clock: clockOrReal(args.Clock), cursor: cursor}, nil
 }
@@ -262,7 +296,7 @@ func (self *SearchMore) setMissing(missing []*SearchSyncWanted) {
 func (self *SearchMore) Run(ctx context.Context) (SearchMoreProgress, error) {
 	args := self.args
 	// the missing set is local state: judged, then reported at once, before anything slow (§16.10's first report)
-	missing, manifest, err := args.Sync.moreMissing(args.RepoId, args.RefId)
+	missing, here, manifest, err := args.Sync.moreSets(args.RepoId, args.RefId)
 	if err != nil {
 		return self.current(), err
 	}
@@ -274,7 +308,7 @@ func (self *SearchMore) Run(ctx context.Context) (SearchMoreProgress, error) {
 		if err := args.Sync.RunRound(ctx, args.RepoId, args.RefId, false); err != nil {
 			return self.current(), err
 		}
-		if missing, _, err = args.Sync.moreMissing(args.RepoId, args.RefId); err != nil {
+		if missing, here, _, err = args.Sync.moreSets(args.RepoId, args.RefId); err != nil {
 			return self.current(), err
 		}
 		missing = self.unsearched(missing)
@@ -293,9 +327,13 @@ func (self *SearchMore) Run(ctx context.Context) (SearchMoreProgress, error) {
 			return self.current(), err
 		}
 	}
-	if len(missing) == 0 && args.Sync.allUsable(args.RepoId, args.RefId) && !args.Policy.MayRefreshHead(args.RepoId) {
-		// nothing missing, all usable and the head refreshed lately: complete from the cache; an unusable all is
-		// fetched before the call answers, whatever the refresh interval (DESIGN-DETAILS 7.7)
+	unread := slices.ContainsFunc(here, func(file *SearchManifestFile) bool {
+		return !self.cursor.searched[SearchVersionFile{Path: file.Path, Version: file.Version}]
+	})
+	if len(missing) == 0 && !unread && args.Sync.allUsable(args.RepoId, args.RefId) && !args.Policy.MayRefreshHead(args.RepoId) {
+		// nothing missing, all usable and searched, and the head refreshed lately: complete from the cache; an unusable
+		// all is fetched before the call answers, whatever the refresh interval (DESIGN-DETAILS 7.7), and one that became
+		// usable since the caller's snapshot is handed over by the round, whose lock keeps its files
 		self.complete()
 		return self.current(), nil
 	}
@@ -320,6 +358,7 @@ func (self *SearchMore) Run(ctx context.Context) (SearchMoreProgress, error) {
 		budget:     args.Settings.MoreByteCount,
 		searched:   self.cursor.searched,
 		landedFunc: self.landed,
+		hereFunc:   self.here,
 		spentFunc: func(byteCount int64) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -370,6 +409,19 @@ func (self *SearchMore) complete() {
 	self.progress.Partial = false
 	self.stateLock.Unlock()
 	self.report()
+}
+
+// One all shard the device held before the round read any: searched by the engine, kept, and in no figure of the call's.
+func (self *SearchMore) here(ctx context.Context, file *SearchManifestFile) error {
+	if self.args.OnShard != nil {
+		if err := self.args.OnShard(ctx, file); err != nil {
+			return err
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.cursor.searched[SearchVersionFile{Path: file.Path, Version: file.Version}] = true
+	return nil
 }
 
 // One all shard staged by the round: searched by the engine where it holds, counted, reported; past the cap it goes

@@ -39,6 +39,7 @@ type testConnectionRepos struct {
 	readErr func(repoId Id) error
 }
 
+// Fails where the test says, else the world's own read.
 func (self *testConnectionRepos) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	readErr := func() func(repoId Id) error {
 		self.world.stateLock.Lock()
@@ -86,6 +87,7 @@ func (self *testConnectionRepos) versionlessAdmitted() bool {
 	return self.versionless
 }
 
+// The test's answer where it set one, else whether versionless forms are admitted.
 func (self *testConnectionRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
 	if self.awaitVersionless != nil {
 		return self.awaitVersionless(ctx, timeout)

@@ -30,6 +30,7 @@ func (self *importWriteFixture) ImportBranchProtected(ctx context.Context, repo 
 	return name == "main" || name == "protected", nil
 }
 
+// Unless the test says that nothing can leave the enclave.
 func (self *importWriteFixture) ImportReachesOut(ctx context.Context) bool {
 	return !self.contained
 }

@@ -51,6 +51,9 @@ func (self *Ingest) idleTick(run *ingestRun) {
 	defer run.runLock.Unlock()
 	defer self.saveRunWithLock(run)
 	if run.state.Covered {
+		if run.answerDue {
+			self.sealAnswerWithLock(ctx, run)
+		}
 		return
 	}
 	now := self.clock.Now().UnixMilli()

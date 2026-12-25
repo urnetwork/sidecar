@@ -64,6 +64,10 @@ type SidecarMcpSettings struct {
 	ApprovalActivateRetryWait time.Duration
 	// The longest it waits between two of them: 1 h, a reading, so a request open for a day asks some 30 times at most.
 	ApprovalActivateRetryLimit time.Duration
+	// How long a person's answer, once it is in the log, waits for its delivery to a requester that reads no log it is in
+	// (record_approval_deliver.go): 10 s, a reading, within CallTimeout. The device's later rounds file what gkm or api
+	// did not take by then.
+	ApprovalDeliverTimeout time.Duration
 	// How long a presence key ur keys add-presence or ur login registers lasts, its KeyRegister's not_after from now:
 	// 365 days, a reading, since §7.9 requires a not_after and states no value. A key past it countersigns nothing and
 	// is registered again.
@@ -448,6 +452,7 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		ApprovalPhoneRetryWait:      5 * time.Second,
 		ApprovalActivateRetryWait:   time.Minute,
 		ApprovalActivateRetryLimit:  time.Hour,
+		ApprovalDeliverTimeout:      10 * time.Second,
 		PresenceKeyLifetime:         365 * 24 * time.Hour,
 		SshSigningKeyLifetime:       365 * 24 * time.Hour,
 		RunFileRetention:            30 * 24 * time.Hour,

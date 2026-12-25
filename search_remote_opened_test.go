@@ -20,6 +20,7 @@ type testSearchRemoteKept struct {
 	next   int
 }
 
+// Keeps drop until it is let go; nil once the device is locked.
 func (self *testSearchRemoteKept) keep(drop func()) func() {
 	if self.locked {
 		return nil

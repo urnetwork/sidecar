@@ -185,6 +185,8 @@ type GkmGroupClientArgs struct {
 	// nil is real time.
 	Clock Clock
 	Log   Logger
+	// Whether Clock shows api's time by now, false until an answer of api's has set it. Nil is a clock that is right.
+	clockRead func() bool
 	// Foreground-only hosts park the actual hint work between operations.
 	beforeWork sidecarWorkWait
 }
