@@ -307,6 +307,8 @@ type recordVaultMerge struct {
 	writerKeys [][]byte
 	// why the destination takes no entry of a writer of the source's, nil for one it takes
 	writerIdUnmerged map[Id]error
+	// one signed header of each writer of the source's, as its reader verified it
+	writerSigned map[Id][]byte
 	// the counters in this device's own source stream of the entries whose bodies it holds back
 	heldCounters map[uint64]bool
 	// the merge's scratch, and the budget its blobs share
@@ -482,6 +484,7 @@ func (self *recordVaultMerge) transfer(ctx context.Context, stream *recordMergeS
 	if err != nil {
 		return err
 	}
+	self.writerSigned = source.writerSigned
 	data, err := newRecordMergeTranscript(self.scratch, self.budget)
 	if err != nil {
 		return err
@@ -537,6 +540,9 @@ type recordMergeSnapshot struct {
 	unjudgedWriterIds []Id
 	// how many entries an ERASE hides that nobody can vouch for (record_hidden.go)
 	hiddenCount int
+	// one signed header of each writer, by which another log's state judges whether it takes that writer's entries: the
+	// entries above come without theirs
+	writerSigned map[Id][]byte
 }
 
 // Collapse to exactly RecordReader.Holds and RecordReader.Erased. Keep every leaf key, even a lost leaf,
@@ -636,6 +642,7 @@ func (self *RecordReader) takeMergeSnapshot(logId Id) (*recordMergeSnapshot, err
 		erasedEntryIds:    log.erasedEntryIds,
 		unjudgedWriterIds: slices.SortedFunc(maps.Keys(unjudgedWriterIds), Id.Cmp),
 		hiddenCount:       hiddenCount,
+		writerSigned:      log.writerSigned,
 	}, nil
 }
 

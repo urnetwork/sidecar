@@ -510,7 +510,9 @@ type recordReadLog struct {
 	// ordered with those among it, nil while none was read
 	withApart     []*RecordReadEntry
 	refusedCounts map[Id]int
-	judgedChains  map[Id]*recordJudgedChain
+	// one signed header of each writer in this log, for a vault's merge alone, whose entries come without theirs
+	writerSigned map[Id][]byte
+	judgedChains map[Id]*recordJudgedChain
 	// what other devices' entries among ordered say they judged, by writer, how far ordered was read for them, and what
 	// was raised of them (record_judged_word.go)
 	writerWords    map[Id][]recordJudgedWord
@@ -1270,6 +1272,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			fields.signed = nil
 			verified.Signed = nil
 			if self.forVaultMerge {
+				self.keepWriterSigned(log, verified)
 				verified.SignedBytes = nil
 			}
 		}
@@ -1857,6 +1860,24 @@ func recordMergedChainId(logId Id, entryLogId Id, writerId Id) Id {
 	digest.Write(entryLogId[:])
 	digest.Write(writerId[:])
 	return Id(digest.Sum(nil)[:16])
+}
+
+// Keeps the first signed header of each writer of log, for a vault's merge: another log's state judges by it whether it
+// takes that writer's entries. One that came from another log judges nobody, since a merge refuses it by itself.
+func (self *RecordReader) keepWriterSigned(log *recordReadLog, verified *RecordVerifiedHeader) {
+	writerId := recordIdOf(verified.Header.Header.GetWriterSidecarId())
+	if recordIdOf(verified.Header.Header.GetLogId()) != log.logId {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if log.writerSigned[writerId] != nil {
+		return
+	}
+	if log.writerSigned == nil {
+		log.writerSigned = map[Id][]byte{}
+	}
+	log.writerSigned[writerId] = verified.SignedBytes
 }
 
 // Section 6.3's writer column where it narrows what step 3 admits: a receipt-only depositor files read entries of
