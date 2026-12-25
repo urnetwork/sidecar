@@ -85,7 +85,6 @@ func NewPageWorld(t testing.TB) *PageWorld {
 	settings.ModelChunkFetchConcurrency = 1
 	settings.ModelApiUnreachableCount = 1
 	settings.ModelFetchRetryInterval = 0
-	settings.ModelHubFallback = false
 	index, err := sidecar.InferModelIndexBuild(strings.NewReader(pageModelFixture), pageChunkByteCount, settings)
 	if err != nil {
 		t.Fatal(err)

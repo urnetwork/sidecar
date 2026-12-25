@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"math"
@@ -49,18 +48,10 @@ const (
 	testInferDownloadNotFound
 	// 429, with a Retry-After of 0
 	testInferDownloadLimited
-	// the hub's: a 200 of the whole file
-	testInferDownloadWhole
-	// the hub's: a 206 of another range than the one asked
-	testInferDownloadOtherRange
-	// the hub's: a redirect to the hub's CDN, cdn.hub.example
-	testInferDownloadRedirectCdn
-	// the hub's: a redirect to a host off the hub's, other.example
-	testInferDownloadRedirectOther
 )
 
-// The hub's path of the test file, at a pinned commit.
-const testInferHubPath = "/test-org/test-model/resolve/0123456789abcdef0123456789abcdef01234567/test-model.litertlm"
+// The publisher's path of the test file, at a pinned commit.
+const testInferPublisherPath = "/test-org/test-model/resolve/0123456789abcdef0123456789abcdef01234567/test-model.litertlm"
 
 // One request a test server saw.
 type testInferDownloadRequest struct {
@@ -69,8 +60,8 @@ type testInferDownloadRequest struct {
 	query  string
 }
 
-// A local api, hub, the hub's CDN and another host, each an httptest TLS server, reached by synthetic names through
-// one transport, and the file they serve.
+// A local api, and the publisher's host the manifest names, each an httptest TLS server, reached by synthetic names
+// through one transport, and the file they serve. Nothing may ask the publisher: one request there fails the test.
 type testInferDownloadWorld struct {
 	content   []byte
 	index     *InferModelIndex
@@ -84,7 +75,7 @@ type testInferDownloadWorld struct {
 	apiRefused atomic.Bool
 
 	stateLock sync.Mutex
-	// requests by what they asked: "api index", "api probe", "api chunk 3", "hub chunk 3", "cdn chunk 3", "other chunk 3"
+	// requests by what they asked: "api index", "api chunk 3"
 	counts   map[string]int
 	requests []*testInferDownloadRequest
 	// each request's answer, by what it asked and its attempt from 1; nil serves every one
@@ -109,8 +100,6 @@ func newTestInferDownloadWorld(t *testing.T, byteCount int64, chunkByteCount int
 	settings.ModelChunkMinByteCount = 1
 	settings.ModelFetchRetryInterval = 0
 	settings.ModelRetryAfterMaxDuration = 0
-	settings.ModelApiProbeInterval = time.Hour
-	settings.ModelHubRedirectHostSuffixes = []string{"hub.example"}
 	content := testInferModelIndexContent(byteCount)
 	index, err := InferModelIndexBuild(bytes.NewReader(content), chunkByteCount, settings)
 	if err != nil {
@@ -123,7 +112,7 @@ func newTestInferDownloadWorld(t *testing.T, byteCount int64, chunkByteCount int
 		file: &InferManifestModelFile{
 			InferManifestFile: InferManifestFile{
 				Name:      "test-model.litertlm",
-				Url:       "https://hub.example" + testInferHubPath,
+				Url:       "https://publisher.example" + testInferPublisherPath,
 				ByteCount: byteCount,
 				Sha256:    index.FileSha256(),
 			},
@@ -137,10 +126,11 @@ func newTestInferDownloadWorld(t *testing.T, byteCount int64, chunkByteCount int
 		connsChanged:  make(chan struct{}),
 	}
 	servers := map[string]http.HandlerFunc{
-		"api.example":     world.serveApi,
-		"hub.example":     world.serveHub("hub"),
-		"cdn.hub.example": world.serveHub("cdn"),
-		"other.example":   world.serveHub("other"),
+		"api.example": world.serveApi,
+		"publisher.example": func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("the publisher's host was asked for %s", r.URL.Path)
+			http.NotFound(w, r)
+		},
 	}
 	pool := x509.NewCertPool()
 	for name, handler := range servers {
@@ -325,11 +315,6 @@ func (self *testInferDownloadWorld) serveApi(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if rest == "index" {
-		if r.Method == http.MethodHead {
-			self.count("api probe")
-			w.WriteHeader(http.StatusOK)
-			return
-		}
 		attempt := self.count("api index")
 		data := self.index.Bytes()
 		func() {
@@ -364,46 +349,7 @@ func (self *testInferDownloadWorld) serveApi(w http.ResponseWriter, r *http.Requ
 	self.passEntryGate(asked)
 	attempt := self.count(asked)
 	self.passGate(asked)
-	self.writeChunk(w, self.answerOf(asked, attempt), chunk, false)
-}
-
-// The hub's file by ranges, as server: the hub itself, its CDN, or another host.
-func (self *testInferDownloadWorld) serveHub(server string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		self.record(server, w, r)
-		start, end, ok := testInferParseRange(r.Header.Get("Range"))
-		chunk, inIndex := self.index.Chunk(int(start / self.index.ChunkByteCount()))
-		if r.URL.Path != testInferHubPath || !ok || !inIndex || chunk.Offset != start || chunk.Offset+chunk.ByteCount-1 != end {
-			http.Error(w, "no such range", http.StatusRequestedRangeNotSatisfiable)
-			return
-		}
-		asked := server + " chunk " + strconv.Itoa(chunk.Number)
-		self.passEntryGate(asked)
-		attempt := self.count(asked)
-		self.passGate(asked)
-		answer := self.answerOf(asked, attempt)
-		switch answer {
-		case testInferDownloadRedirectCdn:
-			http.Redirect(w, r, "https://cdn.hub.example"+testInferHubPath, http.StatusFound)
-			return
-		case testInferDownloadRedirectOther:
-			http.Redirect(w, r, "https://other.example"+testInferHubPath, http.StatusFound)
-			return
-		case testInferDownloadWhole:
-			w.Header().Set("Content-Length", strconv.Itoa(len(self.content)))
-			w.WriteHeader(http.StatusOK)
-			w.Write(self.content)
-			return
-		case testInferDownloadOtherRange:
-			other := chunk.Offset + chunk.ByteCount
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", other, other+chunk.ByteCount-1, len(self.content)))
-			w.Header().Set("Content-Length", strconv.FormatInt(chunk.ByteCount, 10))
-			w.WriteHeader(http.StatusPartialContent)
-			w.Write(make([]byte, chunk.ByteCount))
-			return
-		}
-		self.writeChunk(w, answer, chunk, true)
-	}
+	self.writeChunk(w, self.answerOf(asked, attempt), chunk)
 }
 
 // Runs the gate a test set, if any.
@@ -426,14 +372,9 @@ func (self *testInferDownloadWorld) passEntryGate(asked string) {
 	}
 }
 
-// Answers chunk as answer says, as a 206 of its range where ranged.
-func (self *testInferDownloadWorld) writeChunk(w http.ResponseWriter, answer testInferDownloadAnswer, chunk *InferModelChunk, ranged bool) {
+// Answers chunk as answer says.
+func (self *testInferDownloadWorld) writeChunk(w http.ResponseWriter, answer testInferDownloadAnswer, chunk *InferModelChunk) {
 	data := bytes.Clone(self.content[chunk.Offset : chunk.Offset+chunk.ByteCount])
-	status := http.StatusOK
-	if ranged {
-		status = http.StatusPartialContent
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", chunk.Offset, chunk.Offset+chunk.ByteCount-1, len(self.content)))
-	}
 	switch answer {
 	case testInferDownloadAlter:
 		data[len(data)/2] ^= 0xff
@@ -441,7 +382,7 @@ func (self *testInferDownloadWorld) writeChunk(w http.ResponseWriter, answer tes
 		data = append(data, 0)
 	case testInferDownloadLongerUnsized:
 		// no Content-Length: the answer goes chunked, its length known only as it is read
-		w.WriteHeader(status)
+		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
 		w.Write(append(data, 0))
 		return
@@ -459,13 +400,13 @@ func (self *testInferDownloadWorld) writeChunk(w http.ResponseWriter, answer tes
 		return
 	case testInferDownloadDrop:
 		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-		w.WriteHeader(status)
+		w.WriteHeader(http.StatusOK)
 		w.Write(data[:len(data)/2])
 		w.(http.Flusher).Flush()
 		panic(http.ErrAbortHandler)
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	w.WriteHeader(status)
+	w.WriteHeader(http.StatusOK)
 	w.Write(data)
 }
 
@@ -635,7 +576,7 @@ func TestModelDownloadFetchesWholeFile(t *testing.T) {
 	}
 	last := progresses[len(progresses)-1]
 	if len(progresses) != 12 || progresses[0].DoneChunkCount != 0 || last.DoneChunkCount != 11 || last.ChunkCount != 11 ||
-		last.DoneByteCount != int64(len(world.content)) || last.ByteCount != int64(len(world.content)) || last.Source != InferModelDownloadSourceApi {
+		last.DoneByteCount != int64(len(world.content)) || last.ByteCount != int64(len(world.content)) {
 		t.Fatalf("%d progresses, the last %+v", len(progresses), last)
 	}
 	for i := 1; i < len(progresses); i += 1 {
@@ -679,7 +620,6 @@ func TestModelDownloadFetchesWholeFile(t *testing.T) {
 func TestModelDownloadResumesAtFirstMissingChunk(t *testing.T) {
 	world := newTestInferDownloadWorld(t, 10*1024+300, 1024)
 	world.settings.ModelChunkFetchConcurrency = 1
-	world.settings.ModelHubFallback = false
 	world.setAnswer(func(asked string, attempt int) testInferDownloadAnswer {
 		if asked == "api chunk 5" && attempt == 1 {
 			// the connection drops mid-chunk, and the api is gone after it
@@ -1057,52 +997,106 @@ func TestModelDownloadConcurrencyBound(t *testing.T) {
 	}
 }
 
-// No request carries a credential: not to the api, its probe, the hub or the hub's CDN, though every answer set a
-// cookie; each carries no query, and nothing but the range, the identity encoding and the client's name.
+// No request carries a credential, though every answer set a cookie; each carries no query, and nothing but the
+// identity encoding and the client's name.
 func TestModelDownloadSendsNoCredential(t *testing.T) {
 	world := newTestInferDownloadWorld(t, 10*1024+300, 1024)
 	world.settings.ModelChunkFetchConcurrency = 1
-	world.settings.ModelApiProbeInterval = 0
-	world.setAnswer(func(asked string, attempt int) testInferDownloadAnswer {
-		switch {
-		case asked == "api chunk 1":
-			world.apiRefused.Store(true)
-		case strings.HasPrefix(asked, "hub chunk "):
-			return testInferDownloadRedirectCdn
-		case asked == "cdn chunk 3":
-			world.apiRefused.Store(false)
-		}
-		return testInferDownloadServe
-	})
 	download := world.newDownload(t, world.directory)
 	file, err := download.Fetch(context.Background(), world.file, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	world.assertWhole(t, file)
-	servers := map[string]bool{}
 	world.stateLock.Lock()
 	defer world.stateLock.Unlock()
+	// the index and the 11 chunks
+	if len(world.requests) != 12 {
+		t.Fatalf("the api saw %d requests", len(world.requests))
+	}
 	for _, request := range world.requests {
-		servers[request.server] = true
 		if request.query != "" {
 			t.Errorf("a request to the %s carried a query", request.server)
 		}
 		for name := range request.header {
 			// Connection is the test transport's, which keeps no connection so a refused dial takes at once
-			if !slices.Contains([]string{"Accept-Encoding", "User-Agent", "Range", "Connection"}, name) {
+			if !slices.Contains([]string{"Accept-Encoding", "User-Agent", "Connection"}, name) {
 				t.Errorf("a request to the %s carried %s", request.server, name)
 			}
 		}
 		if request.header.Get("Accept-Encoding") != "identity" {
 			t.Errorf("a request to the %s took encodings %q", request.server, request.header.Get("Accept-Encoding"))
 		}
-		if request.server != "api" && request.header.Get("Range") == "" {
-			t.Errorf("a request to the %s carried no range", request.server)
-		}
 	}
-	if !servers["api"] || !servers["hub"] || !servers["cdn"] || world.counts["api probe"] == 0 {
-		t.Fatalf("the download reached %v, probing %d times", servers, world.counts["api probe"])
+}
+
+// The api holding no copy of the file, at its index or at a chunk, stops the download at once with download_absent, not
+// the code of an api that cannot be reached, and what was done before stands.
+func TestModelDownloadAbsentWhereTheApiHoldsNoCopy(t *testing.T) {
+	for asked, done := range map[string][]int{"api index": {}, "api chunk 0": {}, "api chunk 3": {0, 1, 2}} {
+		world := newTestInferDownloadWorld(t, 6*1024+300, 1024)
+		world.settings.ModelChunkFetchConcurrency = 1
+		world.setAnswer(func(request string, attempt int) testInferDownloadAnswer {
+			if request == asked {
+				return testInferDownloadNotFound
+			}
+			return testInferDownloadServe
+		})
+		download := world.newDownload(t, world.directory)
+		_, err := download.Fetch(context.Background(), world.file, nil)
+		if !errors.Is(err, ErrInferDownloadAbsent) || errors.Is(err, ErrInferDownloadUnavailable) {
+			t.Fatalf("%s answered 404: %v", asked, err)
+		}
+		if code := InferPullErrorOf(err).Code; code != "download_absent" {
+			t.Errorf("%s: the pull shows the code %q", asked, code)
+		}
+		if count := world.countOf(asked); count != 1 {
+			t.Errorf("%s was asked for %d times", asked, count)
+		}
+		if got := world.doneChunks(t, world.directory); !slices.Equal(got, done) {
+			t.Errorf("%s: the chunks %v are done, not %v", asked, got, done)
+		}
+		// once the api holds it, the same download goes on
+		world.setAnswer(nil)
+		file, err := download.Fetch(context.Background(), world.file, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.assertWhole(t, file)
+	}
+}
+
+// ModelApiUnreachableCount 5xx answers or dropped connections in a row stop the download with download_unavailable, an
+// answer between them starting the count again; an api that refuses the connection stops it at once.
+func TestModelDownloadStopsWhereTheApiDoesNotAnswer(t *testing.T) {
+	world := newTestInferDownloadWorld(t, 6*1024+300, 1024)
+	world.settings.ModelChunkFetchConcurrency = 1
+	limit := world.settings.ModelApiUnreachableCount
+	world.setAnswer(func(asked string, attempt int) testInferDownloadAnswer {
+		switch {
+		// one short of the limit, twice over, with an answer between
+		case (asked == "api chunk 1" || asked == "api chunk 2") && attempt < limit:
+			return testInferDownloadDrop
+		case asked == "api chunk 4":
+			return testInferDownloadUnavailable
+		}
+		return testInferDownloadServe
+	})
+	download := world.newDownload(t, world.directory)
+	if _, err := download.Fetch(context.Background(), world.file, nil); !errors.Is(err, ErrInferDownloadUnavailable) {
+		t.Fatalf("an api that does not answer: %v", err)
+	}
+	if count := world.countOf("api chunk 4"); count != limit {
+		t.Fatalf("the api was asked for chunk 4 %d times, not %d", count, limit)
+	}
+	if done := world.doneChunks(t, world.directory); !slices.Equal(done, testInferRange(0, 3)) {
+		t.Fatalf("the chunks done are %v", done)
+	}
+
+	refused := newTestInferDownloadWorld(t, 6*1024+300, 1024)
+	refused.apiRefused.Store(true)
+	if _, err := refused.newDownload(t, refused.directory).Fetch(context.Background(), refused.file, nil); !errors.Is(err, ErrInferDownloadUnavailable) {
+		t.Fatalf("an api that refuses the connection: %v", err)
 	}
 }
 
@@ -1125,10 +1119,18 @@ func TestModelDownloadRefusesWithoutSpace(t *testing.T) {
 	if count := world.requestCount(); count != 0 {
 		t.Fatalf("a download without room asked %d requests", count)
 	}
+	// a listing says the same before anyone begins
+	world.setFreeByteCount(byteCount + margin - 1)
+	if download.HasRoom(world.file) {
+		t.Error("a volume a byte short has room")
+	}
+	world.setFreeByteCount(byteCount + margin)
+	if !download.HasRoom(world.file) {
+		t.Error("a volume with the room has none")
+	}
 
 	// stopped at chunk 5, then resumed with room for what is left
 	world.settings.ModelChunkFetchConcurrency = 1
-	world.settings.ModelHubFallback = false
 	world.setFreeByteCount(byteCount + margin)
 	world.setAnswer(func(asked string, attempt int) testInferDownloadAnswer {
 		if asked == "api chunk 5" && attempt == 1 {
@@ -1142,7 +1144,14 @@ func TestModelDownloadRefusesWithoutSpace(t *testing.T) {
 	}
 	world.apiRefused.Store(false)
 	left := byteCount - 5*1024
+	world.setFreeByteCount(left + margin)
+	if !download.HasRoom(world.file) {
+		t.Error("the room for what is left is not enough for a listing")
+	}
 	world.setFreeByteCount(left + margin - 1)
+	if download.HasRoom(world.file) {
+		t.Error("a byte short of what is left is enough for a listing")
+	}
 	if _, err := download.Fetch(context.Background(), world.file, nil); !errors.Is(err, ErrInferDownloadNoSpace) {
 		t.Fatalf("a resume with %d bytes free: %v", left+margin-1, err)
 	}
@@ -1342,8 +1351,5 @@ func TestModelDownloadRateLimitWaitedOut(t *testing.T) {
 	}
 	if count := limited.countOf("api chunk 0"); count != 3 {
 		t.Fatalf("the limited chunk was asked for %d times, not 3", count)
-	}
-	if hub := limited.chunkCounts("hub"); len(hub) != 0 {
-		t.Fatalf("a limited api moved the download to the hub: %v", hub)
 	}
 }

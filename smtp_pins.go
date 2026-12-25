@@ -41,7 +41,7 @@
 // Each kind of record is bounded by PinMaxCount, pins counting pairs: past it the one closest to lapsing
 // leaves first.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10). Safe for concurrent use.
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10). Safe for concurrent use.
 
 package sidecar
 
