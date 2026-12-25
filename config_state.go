@@ -287,6 +287,11 @@ func (self *ConfigState) Genesis() *bridge.Genesis {
 	return self.genesis
 }
 
+// A_0, the SHA-256 of the network's Signed Genesis: which log this is a state of.
+func (self *ConfigState) GenesisSha256() []byte {
+	return bytes.Clone(self.genesisChain[:])
+}
+
 // (n, A_n).
 func (self *ConfigState) Pin() *bridge.AuthPin {
 	return &bridge.AuthPin{Version: self.n, Chain: bytes.Clone(self.chain[:])}

@@ -1339,6 +1339,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}, urFileFolderNative)
 			runningLock.Lock()
 			runningSidecars[running] = true
+			tunes.Serve(running)
 			runningLock.Unlock()
 			// an executed drop deletes the restore points' copies of what only its listed versions held (D-CORE-19)
 			if _, err := restorePoints.AddDropHolder(running); err != nil {
