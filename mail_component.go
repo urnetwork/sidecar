@@ -604,6 +604,10 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	if _, err := self.PublishBurnedLabels(ctx); err != nil && ctx.Err() == nil {
 		self.log.Warningf("[mail]burned labels are not all refused in dns yet: %v", err)
 	}
+	// and one that nobody burned, refused at another device's word, takes mail again
+	if _, err := self.TakeBackUnburnedLabels(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]labels refused in dns by mistake do not all take mail again yet: %v", err)
+	}
 	return true
 }
 

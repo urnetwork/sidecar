@@ -448,7 +448,7 @@ Left to peer review (engineering detail): Q-CORE-4, Q-KEYS-11, Q-BRIDGE-2, Q-SDK
 127. **Q-TEAM-11 (b) — a recovery key counts as one signature toward k for authority statements.**
     - This covers AdminSet changes and other authority-key changes.
     - Any recovery-signed authority statement waits a 72 h window, during which any admin device may veto. Since 2026-12-25 1343 decides who may stop an Owner’s.
-    - A personal network (k = 1) recovers alone. A team with k > 1 still needs the other signers (owner decision 110 holds).
+    - A personal network (k = 1) recovers alone. A team with k > 1 still needs the other signers (owner decision 110 holds). Since 2026-12-25 an Owner’s recovery needs no other signer (1355).
 128. **Q-KEYS-14 (a) — in the config repo's MLS group, the leaf that signed an admission or revocation may commit the MLS change it requires, even if that leaf is not a config writer.**
     - Devices admitted through a recovery key self-join by external commit.
     - A self-admitted device (owner decision 112) therefore reads the config at once, with no admin online, consistent with owner decision 113.
@@ -7752,7 +7752,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1193. **How do Go apps go into the iPhone app?**
     - Statement: told that Apple doesn't have to be contacted, and that it could hold up the whole app's update under its rule 2.5.2, the owner chose “Submit without asking” (2026-12-24).
-    - Answer: This release's iPhone app carries Go apps, and is submitted without asking App Review first. There is no build without them.
+    - Answer: This release's iPhone app carries Go apps, and is submitted without asking App Review first. Since 1351 they have a build switch of their own, so that a refusal doesn’t hold up the release.
     - The first version stays as designed: the source is always open to view and edit, only what the person or their agents built runs, and there is no gallery and no share link.
 
 1194. **May more be spent on the opening check of our own skills?**
@@ -8136,7 +8136,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1258. **How do the Windows and Linux apps run the Go compiler?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
-    - Answer: As a wasm file inside the app, and start no compiler program. The installed `ur` keeps a native one beside it.
+    - Answer: As a wasm file inside the app, and start no compiler program. The installed `ur` has a native one inside itself since 1351; until then it was to lie beside it.
     - If its measured speed is bad, the owner is asked before this changes.
     - Not joined yet (2026-12-24).
 
@@ -8386,6 +8386,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner’s note of 2026-12-25 leaves them to the build “on the recommended answers”, and asks that a different answer be brought back as a question. The lead took the recommended ones, and the owner can change each.
     - Answer: On the recommended answers, all thirteen: Q-PMT-5 and Q-PMT-6; Q-WASM-7 to Q-WASM-12 and Q-WASM-14; and Q-UI-139, Q-UI-143, Q-UI-147 and Q-UI-158, which the design numbered Q-UI-112, 116, 120 and 131.
     - Each says at its own place what was chosen.
+    - The owner answered all of them on 2026-12-24, which reached us with 1351. Q-WASM-9, Q-WASM-10 and Q-UI-143 came out otherwise.
 
 1303. **Which parts of the new design hold the first release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
@@ -8491,7 +8492,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1325. **Whose is the sample network on the new products page?**
     - Statement: asked whose network `bitprecipice` is, the owner chose “It’s mine, keep it (Recommended)” (2026-12-25).
-    - Answer: The owner’s, so the name stays. Before the page goes online we check that the name is registered.
+    - Answer: The owner’s, so the name stays. Before the page goes online we check that the name is registered. Since 1351 it is: the network was made for the owner on 2026-12-24.
 
 1326. **May the Android and iPhone apps carry Google’s engine for models on the device?**
     - Statement: asked how the apps’ Licenses page should treat two notices with GPL text in the engine’s archive for all platforms, the owner answered “is litert-lm is apache 2 we can bundle it, what is the issue?” (2026-12-25).
@@ -8584,7 +8585,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1346. **Which network’s run does a call to the daemon mark where a computer has two networks?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
-    - Answer: The run of the network it works for, in every method of the daemon that marks a run, as `files.find` does. It is in the first release. Being built (2026-12-25).
+    - Answer: The run of the network it works for, in every method of the daemon that marks a run, as `files.find` does. It is in the first release.
+    - As built it does more: every run above the caller is marked, in whichever of the computer’s networks it is, since an agent that reads another network’s files is an agent there too. Its tests haven’t run yet (2026-12-25).
 
 1347. **How does a second device’s storage come into the Team?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
@@ -8595,3 +8597,40 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1348. **Does the page “Move storage” send anything before the person’s tap?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - Answer: No. The device checks its log itself first. Our server checks it after the tap.
+
+1349. **Are ur.io’s programs built without function names?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes, if the measurement shows that this brings them under their limit (1309, 1340). The names stay readable from the unpacked file.
+
+1350. **Does a report that an Owner’s device is compromised end that Owner’s recovery?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1343.
+    - Answer: No, unless an Owner signed the report. It doesn’t void that Owner’s recovery code, and it doesn’t close a recovery that waits.
+    - Not in the code yet (2026-12-25).
+
+1351. **What happens with the owner’s answers to every open question of the third pass?**
+    - Statement: the owner’s own, handed over on 2026-12-25 as another change of the design with its handoff notes. The answers are of 2026-12-24, given one at a time, and DESIGN-COMPUTE.md (CO-208 to CO-213) and DESIGN-UI.md (UI-191, UI-192) have them word for word.
+    - Answer: All of it is built. Six answers differ from what was built until then: `ur jj` is built now and not after a bench; new files enter jj’s snapshots for everybody; the sealed mirror is trimmed without measuring first; the Go compiler is inside `ur`; a Go app hears its own changes, marked; and a person, not a build check, keeps the products page’s screens equal to the app. The skills’ later parts are approved too.
+    - It replaces 1302 where the two differ. Being built (2026-12-25).
+
+1352. **Where is the Go compiler in the desktop apps?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1351, which puts the compiler inside `ur`.
+    - Answer: Inside each app’s own package, run as wasm inside the app, as 1258 has it, with no helper program. The desktop apps ship no `ur` (1226, 1227). There is one install, and nothing beside it that could go missing.
+
+1353. **Which parts of the owner’s answers of 1351 hold the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: 1303 stands. The privacy tiers, the privacy page’s heading and Go apps hold it. `ur jj`, the trimmed mirror, the skills’ later parts, the products page’s screens and the five features are written now and go into the same batch, and the release doesn’t wait for one that isn’t finished.
+
+1354. **Where does mail go that only a second device’s addresses take, while its storage waits to be merged?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1339 and 1347.
+    - Answer: To the Team’s list. Our list gets those addresses together with the designation of the device. If that can’t be built, the page that moves the storage says so before the payment.
+    - No code yet (2026-12-25).
+
+1355. **Is an Owner’s recovery code enough by itself to let that Owner back in?**
+    - Statement: told that in a Team with three or more Owners and Admins a recovery also needs a second signature, so that Admins could keep an only Owner out by not signing, the owner chose “Yes, alone after 72 hours (Recommended)” (2026-12-25).
+    - Answer: Yes. After 72 hours the code alone lets in one new device of that same Owner, unless another Owner or a device of that person stops it (1343). Every other change still takes all its signatures.
+    - It changes 127 for Owners only.
+    - Its price, accepted with it: a thief who has the code gets one device of that Owner after 72 hours if nobody stops it.
+    - Not in the code yet (2026-12-25).

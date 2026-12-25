@@ -726,7 +726,7 @@ func (self *listenersSidecarRules) MayEdit() bool {
 
 // See ListenersRules: the writer's own plan of document at its exact head, which must be base's, then AclSave.
 func (self *listenersSidecarRules) Save(ctx context.Context, document []byte, base *ListenersRuleBase) error {
-	_, err := self.sidecar.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+	_, err := self.sidecar.aclSaveAsked(ctx, HarnessSaveAccessRule, func() (*ConfigWriter, *AclSavePlan, error) {
 		return self.planAt(ctx, document, base)
 	})
 	return err

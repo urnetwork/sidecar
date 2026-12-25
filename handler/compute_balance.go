@@ -28,7 +28,6 @@ import (
 
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func init() {

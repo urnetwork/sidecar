@@ -394,7 +394,7 @@ func moveHeldStores(ctx context.Context, cli *urCli, networks []string) error {
 		if err != nil {
 			return fmt.Errorf("uninstall stopped: network %s's migrations could not be read: %w", network, err)
 		}
-		if !slices.ContainsFunc(migrations, func(migration *sidecar.DaemonStorageMigration) bool { return !urStorageMigrationEnded(migration) }) {
+		if !slices.ContainsFunc(migrations, urStorageMigrationOpen) {
 			return fmt.Errorf("uninstall stopped: this device is network %s's store indexer and holds its store, which goes only with the store's move (D-CORE-23): designate its next holder, move it with ur storage migrate, then uninstall", network)
 		}
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("this device holds network %s's store, which goes only with its move: move it now with ur storage migrate's wizard?", network))

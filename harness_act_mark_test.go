@@ -614,6 +614,37 @@ func TestHarnessStopAskingAwayIsThePersons(t *testing.T) {
 	}
 }
 
+// Whoever asked for the open acts reads them beside the run, whose own then change: what was answered stays as it was.
+func TestHarnessOpenActsAreAnsweredAsTheyStood(t *testing.T) {
+	uncertain := protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_UNCERTAIN
+	noResult := protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT
+	for _, c := range []struct {
+		name string
+		look func(acts *harnessOpenActs) []*harnessOpenAct
+	}{
+		{name: "for a call", look: func(acts *harnessOpenActs) []*harnessOpenAct { return acts.now(true) }},
+		{name: "at the close", look: (*harnessOpenActs).atClose},
+		{name: "for a run that goes on", look: (*harnessOpenActs).all},
+		{name: "of devices that were away", look: (*harnessOpenActs).awayActs},
+		{name: "of children", look: (*harnessOpenActs).unreadChildren},
+	} {
+		func() {
+			t.Log(c.name)
+			act := &harnessOpenAct{id: NewId(), isChild: true, mayDoMore: true, evidence: noResult}
+			acts := &harnessOpenActs{}
+			acts.add(act)
+			seen := c.look(acts)
+			acts.addUncertain(act)
+			if len(seen) != 1 || seen[0].id != act.id || seen[0].evidence != noResult {
+				t.Fatalf("answered %+v", seen)
+			}
+			if again := c.look(acts); len(again) == 0 || again[0].evidence != uncertain {
+				t.Fatalf("the next look: %+v", again)
+			}
+		}()
+	}
+}
+
 // What a receipt, a later message, a second use of a call's id and a mark that doesn't read say of an act.
 func TestHarnessOpenActsReadFromTheRecord(t *testing.T) {
 	runId, agentId, clock := NewId(), NewId(), newHarnessTestClock()

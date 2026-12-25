@@ -305,12 +305,13 @@ func (self *SmtpProofStream) writePart(ctx context.Context, reader io.Reader) er
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if 0 < len(self.answers) {
-			return errSmtpProofPartUnread
-		}
 		n, readErr := io.ReadFull(reader, payload)
 		if errors.Is(readErr, io.EOF) {
+			// its last octet has gone in a full record, so an answer that is here already is to the whole part
 			return nil
+		}
+		if 0 < len(self.answers) {
+			return errSmtpProofPartUnread
 		}
 		record, err := EncodeSmtpProofRecord(SmtpProofRecordPart, payload[:n])
 		if err != nil {

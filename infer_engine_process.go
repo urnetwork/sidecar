@@ -1014,7 +1014,17 @@ func (self *inferEngineHelperProcess) start(method string, params any, onEvent f
 	if err != nil {
 		return nil, err
 	}
-	if err := self.writer.write(&inferEngineRequest{Id: pending.id, Method: method, Params: encoded}); err != nil {
+	err = self.writer.write(&inferEngineRequest{Id: pending.id, Method: method, Params: encoded})
+	if errors.Is(err, errInferEngineLineTooLong) {
+		// nothing of it was written, and the helper and its other calls go on
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			delete(self.pending, pending.id)
+		}()
+		return nil, newInferError(InferErrorContextLength, "the request does not fit the engine's protocol")
+	}
+	if err != nil {
 		// a helper that takes no request is ended, which answers this one too
 		self.stop(0)
 		return pending, nil

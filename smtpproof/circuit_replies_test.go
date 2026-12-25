@@ -1,8 +1,7 @@
 // Z7 to Z9 in the circuit beside the relation: the MX's replies, opened under its own key inside the
 // circuit and parsed there, which is D-SMTP-22's reason for existing: a malicious sidecar's control
 // flow is no evidence of the MX's state (SPEC.md 9.4). Each break of SMTP-M9-24's list sits beside an
-// honest twin, both through relationCheckPart and the constraint solver, and what a server octet
-// costs is held to SPEC.md 11.2.
+// honest twin, both through relationCheckPart and the part's F2 circuit.
 
 package smtpproof
 
@@ -98,9 +97,7 @@ func TestReplyCircuitAgreesWithTheRelation(t *testing.T) {
 	t.Parallel()
 	for _, leg := range testTlsLegs() {
 		tls12 := leg.suites[0] == tlsSuiteEcdheEcdsaAes128GcmSha256
-		envelope, envelopeCompiled := testEnvelopeCircuit(t, leg)
-		messages := map[bool]*partShape{false: testQuickMessageShape(leg.suites[0]), true: testQuickMessageShape(leg.suites[0])}
-		// the EHLO reply's cases need no third recipient, and the envelope's quick shape holds two
+		// the EHLO reply's cases need no third recipient
 		envelopeCaptures := map[bool]*testCapturedParts{false: testBdatCapture(t, leg), true: testDataCapture(t, leg)}
 		messageCaptures := map[bool]*testCapturedParts{false: testThreeRecipientCapture(t, leg, false), true: testThreeRecipientCapture(t, leg, true)}
 		for _, c := range testReplyCases() {
@@ -118,10 +115,9 @@ func TestReplyCircuitAgreesWithTheRelation(t *testing.T) {
 			if ticketed && tls12 {
 				continue
 			}
-			captures, shape, compiled := envelopeCaptures, envelope, envelopeCompiled
+			captures := envelopeCaptures
 			if c.index == 3 {
-				captures, shape = messageCaptures, messages[c.data]
-				compiled = testCompileShape(t, shape)
+				captures = messageCaptures
 			}
 			statement, witness := captures[c.data].part(t, c.index)
 			for i, content := range c.contents {
@@ -130,7 +126,7 @@ func TestReplyCircuitAgreesWithTheRelation(t *testing.T) {
 				}
 			}
 			testServerRecords(t, statement, witness, plaintexts...)
-			testCircuitAgrees(t, leg.name+": "+c.name, shape, compiled, statement, witness, c.accept, c.checks...)
+			testCircuitAgrees(t, leg.name+": "+c.name, statement, witness, c.accept, c.checks...)
 		}
 	}
 }
@@ -141,7 +137,6 @@ func TestReplyCircuitRefusesWhatOnlyTheRecordsBreak(t *testing.T) {
 	// sequence number, and a 1.3 record is unpadded application data or a ticket
 	for _, leg := range testTlsLegs() {
 		tls12 := leg.suites[0] == tlsSuiteEcdheEcdsaAes128GcmSha256
-		shape, compiled := testEnvelopeCircuit(t, leg)
 		capture := testBdatCapture(t, leg)
 		ehlo := "250-" + testMxHost + "\r\n250-PIPELINING\r\n250-CHUNKING\r\n250 SMTPUTF8\r\n"
 		// whole lines in each record, so that the first two read in either order still parse as one
@@ -155,7 +150,7 @@ func TestReplyCircuitRefusesWhatOnlyTheRecordsBreak(t *testing.T) {
 			return statement, witness
 		}
 		statement, witness := honest()
-		testCircuitAgrees(t, leg.name+": the honest twin", shape, compiled, statement, witness, true)
+		testCircuitAgrees(t, leg.name+": the honest twin", statement, witness, true)
 
 		// No case here changes only the witness's server plaintexts: the circuit opens server records
 		// under the key and reads what they hold, so its witness has no plaintext to misstate, and only
@@ -171,25 +166,25 @@ func TestReplyCircuitRefusesWhatOnlyTheRecordsBreak(t *testing.T) {
 		statement.serverRecords[0].seq, statement.serverRecords[1].seq = statement.serverRecords[1].seq, statement.serverRecords[0].seq
 		statement.serverRecords[0], statement.serverRecords[1] = statement.serverRecords[1], statement.serverRecords[0]
 		witness.serverPlaintexts[0], witness.serverPlaintexts[1] = witness.serverPlaintexts[1], witness.serverPlaintexts[0]
-		testCircuitAgrees(t, leg.name+": records replayed at each other's sequence numbers", shape, compiled, statement, witness, false, checkZ2)
+		testCircuitAgrees(t, leg.name+": records replayed at each other's sequence numbers", statement, witness, false, checkZ2)
 
 		statement, witness = capture.part(t, 2)
 		testServerRecords(t, statement, witness, []byte{tlsHandshakeKeyUpdate, 0, 0, 1, 0, tlsRecordHandshake}, testServerContent(statement, ehlo))
-		testCircuitAgrees(t, leg.name+": a KeyUpdate", shape, compiled, statement, witness, false, checkZ7)
+		testCircuitAgrees(t, leg.name+": a KeyUpdate", statement, witness, false, checkZ7)
 		statement, witness = capture.part(t, 2)
 		testServerRecords(t, statement, witness, testTicket(16), testServerContent(statement, ehlo))
-		testCircuitAgrees(t, leg.name+": its twin, a ticket", shape, compiled, statement, witness, true)
+		testCircuitAgrees(t, leg.name+": its twin, a ticket", statement, witness, true)
 
 		statement, witness = capture.part(t, 2)
 		testServerRecords(t, statement, witness, append(testServerContent(statement, ehlo), 0, 0))
-		testCircuitAgrees(t, leg.name+": a padded record", shape, compiled, statement, witness, false, checkZ7)
+		testCircuitAgrees(t, leg.name+": a padded record", statement, witness, false, checkZ7)
 		statement, witness = capture.part(t, 2)
 		testServerRecords(t, statement, witness, testServerContent(statement, ehlo))
-		testCircuitAgrees(t, leg.name+": its twin, unpadded", shape, compiled, statement, witness, true)
+		testCircuitAgrees(t, leg.name+": its twin, unpadded", statement, witness, true)
 
 		statement, witness = capture.part(t, 2)
 		testServerRecords(t, statement, witness, append(testTicket(16), 0), testServerContent(statement, ehlo))
-		testCircuitAgrees(t, leg.name+": a padded ticket", shape, compiled, statement, witness, false, checkZ7)
+		testCircuitAgrees(t, leg.name+": a padded ticket", statement, witness, false, checkZ7)
 	}
 }
 
@@ -210,7 +205,6 @@ func TestReplyCircuitFindsNoChunkingOfferedOnlyBeforeTls(t *testing.T) {
 	// RFC 3207 §4.2: STARTTLS voids what the MX said before it, so a CHUNKING it offered only then is
 	// no input here. An honest sidecar sends such an MX DATA, which both sides take; the same envelope
 	// claimed as BDAT both refuse (Z9), though the edge saw CHUNKING in the clear
-	testNeedCircuits(t)
 	for _, leg := range testTlsLegs() {
 		mxLeg := testMxLegFor(t, leg)
 		script := sidecartest.DefaultMxScript()
@@ -233,61 +227,24 @@ func TestReplyCircuitFindsNoChunkingOfferedOnlyBeforeTls(t *testing.T) {
 			t.Fatalf("%s: mode %d, want DATA", leg.name, send.result.Mode)
 		}
 		capture := &testCapturedParts{leg: leg, statements: send.backend.statements, witnesses: send.backend.proved}
-		shape, compiled := testEnvelopeCircuit(t, leg)
 
 		statement, witness := capture.part(t, 2)
-		testCircuitAgrees(t, leg.name+": DATA to it", shape, compiled, statement, witness, true)
+		testCircuitAgrees(t, leg.name+": DATA to it", statement, witness, true)
 
 		statement, witness = capture.part(t, 2)
 		statement.mode = partModeBdat
 		statement.clientRecords = statement.clientRecords[:len(statement.clientRecords)-1]
 		witness.clientPlaintexts = witness.clientPlaintexts[:len(witness.clientPlaintexts)-1]
-		testCircuitAgrees(t, leg.name+": BDAT to it", shape, compiled, statement, witness, false, checkZ9)
-	}
-}
-
-// What a server block costs, SPEC.md 11.2's measured rows, held here: two shapes 64 server octets
-// apart, Z1 left out, so the difference is Z7's opening, Z8's parse and, in pi2, Z9's window over 64
-// octets, with Z2's keystream.
-var testSpecServerOctetCosts = map[string]int{
-	"aes":      51758,
-	"chacha20": 26908,
-}
-
-func TestReplyScanCostIsSpecMds(t *testing.T) {
-	t.Parallel()
-	// one gadget reads every shape's replies, by its flags (DESIGN-DETAILS 3.2.3)
-	for _, suite := range []uint16{tlsSuiteAes128GcmSha256, tlsSuiteChacha20Poly1305Sha256} {
-		shape := testPartShape(partKindEnvelope, suiteFamily(suite), 0)
-		shape.clientBlocks = 1
-		shape.serverBlocks = 4
-		shape.localOctets = true
-		name := "aes"
-		keystream := 4 * testSpecGadgetSizes["aes keystream block"]
-		if suite == tlsSuiteChacha20Poly1305Sha256 {
-			shape.serverBlocks = 1
-			name = "chacha20"
-			keystream = testSpecGadgetSizes["chacha20 keystream block"]
-		}
-		wider := *shape
-		wider.serverBlocks += 64 / shape.blockBytes()
-		cost := testCompileShape(t, &wider).GetNbConstraints() - testCompileShape(t, shape).GetNbConstraints()
-		t.Logf("%s: 64 server octets cost %d constraints, %d beyond the keystream, %.1f an octet", name, cost, cost-keystream, float64(cost-keystream)/64)
-		if want := testSpecServerOctetCosts[name]; cost != want {
-			t.Errorf("%s: 64 server octets cost %d constraints, SPEC.md 11.2 says %d", name, cost, want)
-		}
+		testCircuitAgrees(t, leg.name+": BDAT to it", statement, witness, false, checkZ9)
 	}
 }
 
 // The server gadget's public flags (DESIGN-DETAILS 3.2.3): the count a part names is the count its records
 // hold, part 2's reply is all 250, and the part that completes DATA's envelope ends in 354; through the
-// relation and the solver alike, each beside its honest twin.
+// relation and the circuit alike, each beside its honest twin.
 func TestReplyFlagsHoldTheCountAndTheRules(t *testing.T) {
 	t.Parallel()
 	for _, leg := range testTlsLegs() {
-		envelope, envelopeCompiled := testEnvelopeCircuit(t, leg)
-		message := testQuickMessageShape(leg.suites[0])
-		messageCompiled := testCompileShape(t, message)
 		bdat := testBdatCapture(t, leg)
 		data := testDataCapture(t, leg)
 
@@ -297,9 +254,9 @@ func TestReplyFlagsHoldTheCountAndTheRules(t *testing.T) {
 			statement.replyCount = uint32(int(statement.replyCount) + delta)
 			name := fmt.Sprintf("%s: reply_count %+d", leg.name, delta)
 			if delta == 0 {
-				testCircuitAgrees(t, name, message, messageCompiled, statement, witness, true)
+				testCircuitAgrees(t, name, statement, witness, true)
 			} else {
-				testCircuitAgrees(t, name, message, messageCompiled, statement, witness, false, checkZ8)
+				testCircuitAgrees(t, name, statement, witness, false, checkZ8)
 			}
 		}
 
@@ -318,7 +275,7 @@ func TestReplyFlagsHoldTheCountAndTheRules(t *testing.T) {
 			t.Fatalf("%s: no 354 in DATA's msg part's last record: %q", leg.name, content)
 		}
 		testAuthorServerRecord(t, statement, witness, last, testServerContent(statement, strings.Replace(content, "354 ", "250 ", 1)))
-		testCircuitAgrees(t, leg.name+": a 250 where Last354 wants 354", message, messageCompiled, statement, witness, false, checkZ8)
+		testCircuitAgrees(t, leg.name+": a 250 where Last354 wants 354", statement, witness, false, checkZ8)
 
 		// EhloRule beside a 220 line: part 2's one reply has every line coded 250
 		statement, witness = bdat.part(t, 2)
@@ -332,16 +289,6 @@ func TestReplyFlagsHoldTheCountAndTheRules(t *testing.T) {
 		}
 		changed := reply[:at+2] + "220" + reply[at+5:]
 		testAuthorServerRecord(t, statement, witness, 0, testServerContent(statement, changed))
-		testCircuitAgrees(t, leg.name+": a 220 line in the EHLO reply", envelope, envelopeCompiled, statement, witness, false, checkZ8)
-
-		// a ticket's private flag under Tls13 0, which 1.2 has no ticket to set
-		if statement.session.version == tlsVersion12 {
-			statement, witness = bdat.part(t, 2)
-			circuit := testPartAssignment(t, envelope, statement, witness)
-			circuit.Server[0].Ticket = 1
-			if err := testPartSolved(t, envelopeCompiled, circuit); err == nil {
-				t.Errorf("%s: a ticket under TLS 1.2: accepted", leg.name)
-			}
-		}
+		testCircuitAgrees(t, leg.name+": a 220 line in the EHLO reply", statement, witness, false, checkZ8)
 	}
 }
