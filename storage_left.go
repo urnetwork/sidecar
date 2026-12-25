@@ -6,6 +6,8 @@
 //	what     a change of a mailbox or another repo the network makes one of, a deposit, such as a message on its way to
 //	         a colleague, a git push that evs_local_leave.go could not bring over, and the record entries sealed for a
 //	         log of the store left, each of which its log orders and its reader checks, so no other log can take one
+//	joined   a device that came to another network's store since holds it all the same, and what was on its way onto its
+//	         island and had not come stays with it: that store takes none of it
 //	import   what an import of an older export took from the store in use and this device still held: the versions past
 //	         the export, and the changes that waited for the store it was taken from (evs_imported_aside.go), listed on
 //	         an island and on the network's store alike
@@ -159,24 +161,25 @@ func (self *Sidecar) storageLeftLogs(state *ConfigState, names map[string]string
 	return slices.DeleteFunc(logs, func(log *storageLeftLog) bool { return log.item == nil }), nil
 }
 
-// The queue's changes and the record's logs that stay with a store that left this device. Where the store in use is the
-// network's, what an import set aside alone (evs_imported_aside.go).
+// The queue's changes and the record's logs that stay with a store that left this device, on the network's store it came
+// to since too, and what an import set aside (evs_imported_aside.go).
 func (self *Sidecar) storageLeft() ([]*evsQueueRecord, map[string]string, []*storageLeftLog, error) {
 	client := self.EvsClient()
 	inUse, initialized := self.storageJoinInUse()
 	if !initialized || client == nil || self.StorageJoinRebinding() {
 		return nil, nil, nil, nil
 	}
-	if inUse.Mode != StorageModeIsland {
-		// the network's store took back an older history: what an import set aside
+	island := inUse.Mode == StorageModeIsland
+	state, err := self.verifiedConfigState()
+	if err != nil && !island {
+		// no state of the network's log yet, as while its holder is away: which store a change is for is not judged
 		records, names, err := client.writeQueue().aside()
 		return records, names, nil, err
 	}
-	state, err := self.verifiedConfigState()
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	records, names, err := client.writeQueue().leftBehind(state.genesisChain)
+	records, names, err := client.writeQueue().leftBehind(state.genesisChain, island)
 	if err != nil {
 		return nil, nil, nil, err
 	}

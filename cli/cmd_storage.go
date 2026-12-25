@@ -455,7 +455,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, "older:      "+urStorageImportText(state))
 	}
 	if left := state.Left - state.ImportKept; 0 < left {
-		lines = append(lines, fmt.Sprintf("left over:  %s made for the storage that left this device, which its own cannot take: ur storage left shows them", urStorageChangesText(left)))
+		lines = append(lines, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
 	}
 	if text := urStorageMovingText(state); text != "" {
 		lines = append(lines, "coming:     "+text)

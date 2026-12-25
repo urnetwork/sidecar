@@ -86,7 +86,7 @@ func TestEvsQueueOfALeftDeviceBringsItsGitPushesAndKeepsTheRest(t *testing.T) {
 				t.Fatal(err)
 			}
 			ownGenesis := [32]byte{3}
-			if records, _, err := queue.leftBehind(ownGenesis); err != nil || len(records) != 2 {
+			if records, _, err := queue.leftBehind(ownGenesis, true); err != nil || len(records) != 2 {
 				t.Fatalf("on the way over %d changes stay, %v", len(records), err)
 			}
 			for range 2 {
@@ -104,7 +104,7 @@ func TestEvsQueueOfALeftDeviceBringsItsGitPushesAndKeepsTheRest(t *testing.T) {
 				t.Errorf("the branches were brought over %d times", island.asked)
 			}
 
-			records, names, err := queue.leftBehind(ownGenesis)
+			records, names, err := queue.leftBehind(ownGenesis, true)
 			if err != nil {
 				t.Fatal(err)
 			}

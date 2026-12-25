@@ -66,6 +66,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -408,6 +409,9 @@ type evsQueue struct {
 	recordSeqs map[Id]uint64
 	// Each source's durable changes, including those a foreground caller owns.
 	pendingBySource map[[sha256.Size]byte]int
+	// the changes that wait by the store they are for, none an import set aside among them, for the status source: each
+	// change of it is a new map (countSourceWithLock)
+	waitingBySource atomic.Pointer[map[[sha256.Size]byte]int]
 	// the highest seq kept, waiting or ended
 	lastSeq uint64
 	// the holder the newest change was made away from
@@ -594,6 +598,7 @@ func (self *evsQueue) loadWithLock() error {
 	}
 	waiting, kept := int64(0), int64(0)
 	pendingBySource := map[[sha256.Size]byte]int{}
+	waitingBySource := map[[sha256.Size]byte]int{}
 	recordSeqs := map[Id]uint64{}
 	lastSeq := uint64(0)
 	var holderId *Id
@@ -639,6 +644,9 @@ func (self *evsQueue) loadWithLock() error {
 		}
 		if record.Source != nil && !record.setAside() {
 			pendingBySource[record.Source.GenesisSha256] += 1
+		}
+		if record.Source != nil && record.Kept == nil {
+			waitingBySource[record.Source.GenesisSha256] += 1
 		}
 		if record.Kind == EvsQueueKindRecord {
 			if _, exists := recordSeqs[record.QueueId]; exists || record.Record == nil || record.Source == nil {
@@ -691,6 +699,7 @@ func (self *evsQueue) loadWithLock() error {
 		// no change was ever queued nor noted
 		self.lastSeq = lastSeq
 		self.pendingBySource = pendingBySource
+		self.waitingBySource.Store(&waitingBySource)
 		self.recordSeqs = recordSeqs
 		self.waitingCount.Store(waiting)
 		self.keptCount.Store(kept)
@@ -741,6 +750,7 @@ func (self *evsQueue) loadWithLock() error {
 	self.holderId, self.holder = holderId, holder
 	self.conflicts, self.refused = conflicts, refused
 	self.pendingBySource = pendingBySource
+	self.waitingBySource.Store(&waitingBySource)
 	self.recordSeqs = recordSeqs
 	self.waitingCount.Store(waiting)
 	self.keptCount.Store(kept)
@@ -1150,6 +1160,7 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 	if record.Source != nil && !record.setAside() {
 		self.pendingBySource[record.Source.GenesisSha256] += 1
 	}
+	self.countSourceWithLock(record, 1)
 	if record.Kept != nil {
 		self.keptCount.Add(1)
 	}
@@ -1570,6 +1581,32 @@ func (self *evsQueue) keep(record *evsQueueRecord) error {
 	return self.writeRecord(store, record)
 }
 
+// Counts one change more or fewer that waits for the store record is for. The caller holds the queue's lock.
+func (self *evsQueue) countSourceWithLock(record *evsQueueRecord, change int) {
+	if record.Source == nil || record.Kept != nil {
+		return
+	}
+	sources := map[[sha256.Size]byte]int{}
+	if counted := self.waitingBySource.Load(); counted != nil {
+		maps.Copy(sources, *counted)
+	}
+	sources[record.Source.GenesisSha256] += change
+	self.waitingBySource.Store(&sources)
+}
+
+// How many changes wait for another store than the one with genesis.
+func (self *evsQueue) waitElsewhere(genesis [sha256.Size]byte) int {
+	count := 0
+	if sources := self.waitingBySource.Load(); sources != nil {
+		for source, waiting := range *sources {
+			if source != genesis {
+				count += waiting
+			}
+		}
+	}
+	return count
+}
+
 // Ends a waiting change as outcome says: its outcome kept, its record no longer waiting, its paths' index moved, the
 // version each committed write landed at noted, and its content out of the cache.
 func (self *evsQueue) end(record *evsQueueRecord) error {
@@ -1608,6 +1645,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 				delete(self.pendingBySource, record.Source.GenesisSha256)
 			}
 		}
+		self.countSourceWithLock(record, -1)
 		self.goesNoMoreWithLock(record.QueueId)
 		switch record.State {
 		case EvsQueueConflict:
@@ -1825,8 +1863,8 @@ func (self *EvsClient) queuedGitUpdates() int {
 
 // The storage status's queue fields (§5.4's SidecarStorageState.Queued): the waiting count this client keeps in
 // memory, read with no lock and no I/O once the queue was loaded, as a StorageStatusSource must. On a device's own
-// island it counts what is still on its way there from a store that left the device, and Left what stays, which is what
-// `ur storage left` lists.
+// island it counts what is still on its way there from a store that left the device. Left is what stays, on the network's
+// store too: what `ur storage left` lists.
 func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 	queue := self.writeQueue()
 	if !queue.loadedOnce.Load() {
@@ -1847,10 +1885,17 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 		}
 		return
 	}
-	// a version or change an import set aside waits for no holder (evs_imported_aside.go)
-	kept := min(waiting, int(queue.keptCount.Load()))
-	state.Queued += waiting - kept
-	state.Left += kept
+	// a version or change an import set aside waits for no holder (evs_imported_aside.go), and one for a store that left
+	// this device before it came to this one for none that the network has now
+	left := int(queue.keptCount.Load())
+	if view, err := self.verifier.config(); err == nil {
+		if config, ok := view.(*ConfigState); ok {
+			left += queue.waitElsewhere(config.genesisChain)
+		}
+	}
+	left = min(waiting, left)
+	state.Queued += waiting - left
+	state.Left += left
 }
 
 // The changes waiting, for a test and `ur storage status`.

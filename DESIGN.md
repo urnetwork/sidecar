@@ -15515,7 +15515,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           made or written yet keeps no other's back either, and one the person deletes on the island before all of it
           came is not made again: what had not come stays. What stays goes to the store left should that take the
           device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
-          still on its way there), `ur storage left` lists it by kind,
+          still on its way there and on a network's store what waits for that store alone), on another network's store
+          too, which takes none of it, `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
@@ -25044,8 +25045,8 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	CacheCapByteCount  int64  // 0 none
 	QueuedCount        int32  // the write queue: pushes waiting for the holder
 	QueuedByteCount    int64
-	LeftCount          int32  // changes made for a store that left this device, which its own cannot take; ExportLeft
-	                          // writes them out
+	LeftCount          int32  // changes made for a store that left this device, which the storage it uses now
+	                          // does not hold; ExportLeft writes them out
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32

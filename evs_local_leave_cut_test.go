@@ -63,7 +63,7 @@ func (self *evsTestLeftPush) leave(t *testing.T) {
 func (self *evsTestLeftPush) take(t *testing.T) (taken bool, stays int, err error) {
 	t.Helper()
 	taken, err = self.queue.takeLeft(t.Context(), [32]byte{3}, evsQueueTestNoneGone, func(context.Context, *evsQueueLeftRepo) error { return nil })
-	records, _, leftErr := self.queue.leftBehind([32]byte{3})
+	records, _, leftErr := self.queue.leftBehind([32]byte{3}, true)
 	if leftErr != nil {
 		t.Fatal(leftErr)
 	}

@@ -120,7 +120,7 @@ func TestEvsQueueCountsWhatIsOnItsWayApartFromWhatStays(t *testing.T) {
 		if state.Queued != going || state.Left != stays {
 			t.Errorf("%s the status counts %d on their way and %d left, not %d and %d", when, state.Queued, state.Left, going, stays)
 		}
-		if records, _, err := client.writeQueue().leftBehind(own); err != nil || len(records) != stays {
+		if records, _, err := client.writeQueue().leftBehind(own, true); err != nil || len(records) != stays {
 			t.Errorf("%s %d changes are listed, not %d, %v", when, len(records), stays, err)
 		}
 	}
@@ -152,7 +152,7 @@ func TestEvsQueueCountsWhatIsOnItsWayApartFromWhatStays(t *testing.T) {
 		}
 	}
 	counted("once the person deleted the repo", 0, 2)
-	if _, names, err := writer.test.client.writeQueue().leftBehind(own); err != nil || names[writer.world.repoId.String()] != "notes" {
+	if _, names, err := writer.test.client.writeQueue().leftBehind(own, true); err != nil || names[writer.world.repoId.String()] != "notes" {
 		t.Errorf("the changes left are named %v, %v", names, err)
 	}
 	writer.restart(t)
@@ -177,6 +177,50 @@ func TestEvsQueueCountsAChangeAnImportSetAsideAsLeft(t *testing.T) {
 	if client.fillQueueStatus(state); state.Queued != 0 || state.Left != 1 {
 		t.Errorf("the status counts %d on their way and %d left", state.Queued, state.Left)
 	}
+}
+
+// A device that came to another network's store holds what waits for the one it left all the same: the storage status
+// counts it as left over and `ur storage left` lists it, what was still on its way onto the island among it, and only what
+// that network's store will take counts as queued.
+func TestEvsQueueOnAnotherNetworksStoreCountsWhatWaitsForTheOneLeft(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left, joined := writer.holder.genesis, [32]byte{5}
+	writer.holder.goAway()
+	writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
+	writer.queue(t, "draft.txt", []byte("a draft"), 2, nil)
+	queue := func() *evsQueue { return writer.test.client.writeQueue() }
+	if err := queue().noteLeft(left, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.genesis = joined
+	writer.hold(t)
+	counted := func(when string, queued int, stays int) {
+		t.Helper()
+		client := writer.test.client
+		config := client.args.Config
+		client.args.Config = func() GkmAuthView { return &ConfigState{genesisChain: joined} }
+		defer func() { client.args.Config = config }()
+		state := &SidecarStorageState{Mode: string(StorageModeNetwork)}
+		if client.fillQueueStatus(state); state.Queued != queued || state.Left != stays {
+			t.Errorf("%s the status counts %d queued and %d left, not %d and %d", when, state.Queued, state.Left, queued, stays)
+		}
+		if records, names, err := queue().leftBehind(joined, false); err != nil || len(records) != stays || names[writer.world.repoId.String()] != "notes" {
+			t.Errorf("%s %d changes are listed, not %d, of the repos %v, %v", when, len(records), stays, names, err)
+		}
+	}
+	counted("at the network's store", 0, 2)
+	change := writer.queue(t, "elsewhere.txt", []byte("for the network's store"), 3, nil)
+	counted("with a change of its own", 1, 2)
+	writer.restart(t)
+	counted("after a restart", 1, 2)
+	if _, waited, err := queue().asideOf(writer.world.repoId, NewId(), left[:]); err != nil || waited != 2 {
+		t.Fatalf("the import sets %d changes aside, %v", waited, err)
+	}
+	counted("once an import set them aside", 1, 2)
+	writer.holder.comeBack()
+	writer.deliverAll(t, 4, false)
+	writer.requireCommitted(t, change)
+	counted("once its own is delivered", 0, 2)
 }
 
 // A device that a second store left with nothing waiting for it goes to one more island: what still waits for the first
@@ -313,7 +357,7 @@ func TestEvsQueueEndsTheListenersListOfALeftDevice(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if records, _, err := queue.leftBehind([32]byte{3}); err != nil || len(records) != waits || writer.test.client.QueueCount() != waits {
+		if records, _, err := queue.leftBehind([32]byte{3}, true); err != nil || len(records) != waits || writer.test.client.QueueCount() != waits {
 			t.Errorf("fate %d leaves %d changes listed and %d waiting, %v", fate, len(records), writer.test.client.QueueCount(), err)
 		}
 		if state := writer.entry(t, change).State; (state == EvsQueueWaiting) != (waits == 1) {

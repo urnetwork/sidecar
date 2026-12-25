@@ -373,9 +373,10 @@ func (self *evsQueue) carryLeftGit(ctx context.Context, store SidecarStore, gene
 	return err
 }
 
-// The changes that wait for another store than the one with genesis and are not on their way onto the island, in the
-// order made, with the names their repos had. RECORD's are left out: its writer's journals hold every entry.
-func (self *evsQueue) leftBehind(genesis [sha256.Size]byte) ([]*evsQueueRecord, map[string]string, error) {
+// The changes that wait for another store than the one in use, which has genesis, and those an import set aside
+// (evs_imported_aside.go), in the order made, with the names their repos had. On island, this device's own, those on their
+// way onto it are left out; on the network's store none is. RECORD's are left out: its writer's journals hold every entry.
+func (self *evsQueue) leftBehind(genesis [sha256.Size]byte, island bool) ([]*evsQueueRecord, map[string]string, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -390,12 +391,19 @@ func (self *evsQueue) leftBehind(genesis [sha256.Size]byte) ([]*evsQueueRecord, 
 		return nil, nil, err
 	}
 	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
-		return record.Kind != EvsQueueKindRecord && record.Source != nil && record.Source.GenesisSha256 != genesis && !record.Filling && !left.carries(record)
+		return !record.Filling && (record.Kept != nil || record.Kind != EvsQueueKindRecord && record.Source != nil &&
+			record.Source.GenesisSha256 != genesis && !(island && left.carries(record)))
 	})
-	if left == nil {
-		return records, nil, err
+	names := map[string]string{}
+	if left != nil {
+		maps.Copy(names, left.Names)
 	}
-	return records, left.Names, err
+	for _, record := range records {
+		if id := record.RepoId.String(); names[id] == "" && record.RepoName != "" {
+			names[id] = record.RepoName
+		}
+	}
+	return records, names, err
 }
 
 // Writes one change to repo, the island's, and ends it (the file header's apply row).
