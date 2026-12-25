@@ -36,8 +36,13 @@ const (
 	urMethodUnsavedWork     = "network.unsaved_work"
 )
 
-// How long an erase waits for the network's Sidecar to end, after the daemon's own CloseTimeout for it.
-const urEraseCloseTimeout = 10 * time.Second
+const (
+	// How long an erase waits for the network's Sidecar to end, after the daemon's own CloseTimeout for it.
+	urEraseCloseTimeout = 10 * time.Second
+	// How long a call that ends a network waits for that: 5 s under the daemon's RequestTimeout, so that it is answered
+	// for what was done, never as timed out. The erase goes on after it.
+	urEraseAnswerTimeout = 25 * time.Second
+)
 
 func init() {
 	registerUrCommand(&urCommand{
@@ -130,6 +135,8 @@ func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, de
 	if deletedNetworkId != networkId {
 		return sidecar.ErrSidecarEraseOtherNetwork
 	}
+	ctx, cancel := context.WithTimeout(ctx, urEraseAnswerTimeout)
+	defer cancel()
 	if err := running.HearNetworkDeleted(ctx, networkId, byJwt); err != nil {
 		return err
 	}
@@ -141,8 +148,27 @@ func (self *urDaemonNetwork) erase(ctx context.Context, networkId sidecar.Id, de
 }
 
 // Ends what this daemon runs of networkId, whose Sidecar has marked it for erasing, and then erases its files: the bridge
-// stops listening before its settings and certificates go. done says what the person asked for.
+// stops listening before its settings and certificates go. done says what the person asked for. ErrSidecarErasePending once
+// ctx ends: the erase goes on here all the same, and what it leaves goes at the daemon's next start.
 func (self *urDaemonNetwork) finishErase(ctx context.Context, running *sidecar.Sidecar, networkId sidecar.Id, done string) error {
+	erased := make(chan error, 1)
+	go func() {
+		err := self.eraseEnded(context.WithoutCancel(ctx), running, networkId, done)
+		if err != nil && ctx.Err() != nil && self.log != nil {
+			self.log.Warningf("[ur]a network that ended here is not all erased: %s", err)
+		}
+		erased <- err
+	}()
+	select {
+	case err := <-erased:
+		return err
+	case <-ctx.Done():
+		return sidecar.ErrSidecarErasePending
+	}
+}
+
+// finishErase's work, which no caller cuts short.
+func (self *urDaemonNetwork) eraseEnded(ctx context.Context, running *sidecar.Sidecar, networkId sidecar.Id, done string) error {
 	// a Sidecar that can't start for the next login delays nothing of the erase
 	stopErr := self.stopHosting(networkId)
 	closeCtx, cancel := context.WithTimeout(ctx, urEraseCloseTimeout)
@@ -158,6 +184,12 @@ func (self *urDaemonNetwork) finishErase(ctx context.Context, running *sidecar.S
 		return fmt.Errorf("%s, and no sidecar runs: %w", done, stopErr)
 	}
 	return nil
+}
+
+// Whether a call that ended a network here says that some of its data is still to be erased, which happens by itself.
+func isUrErasePending(err error) bool {
+	var refusal *sidecar.DaemonRpcError
+	return errors.As(err, &refusal) && strings.Contains(refusal.Message, sidecar.ErrSidecarErasePending.Error())
 }
 
 // See urEraseTarget. The Sidecar that waits for the next login does it, which is in no network.
