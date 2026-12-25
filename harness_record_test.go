@@ -497,6 +497,54 @@ func TestHarnessModelChangeCutsLongPrompts(t *testing.T) {
 	}
 }
 
+// A record that refuses the context entries while it is told to.
+type harnessTestRefusingRecord struct {
+	RecordWriter
+	refuses atomic.Bool
+}
+
+func (self *harnessTestRefusingRecord) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
+	if draft.Kind == RecordKindContext && self.refuses.Load() {
+		return nil, ErrRecordDraftInvalid
+	}
+	return self.RecordWriter.Append(draft)
+}
+
+// A run's context entries hold each of its prompts once, however often its model changes, since its card joins what they
+// hold. The prompts of an entry that the record refuses stand in the next one.
+func TestHarnessModelChangesWriteEachPromptOnce(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	record := &harnessTestRefusingRecord{RecordWriter: world.record}
+	world.recorder.args.Writer = func() (RecordWriter, error) { return record, nil }
+	prompts := []string{"one", "two", "three", "four", "five"}
+	for _, prompt := range prompts {
+		world.router.script(harnessTextCall("answer " + prompt))
+	}
+	agent := world.agent(t, &HarnessAgentSpec{Name: "switcher"})
+	models := []string{HarnessAgentModel(agent), "chutes-kimi-3-high"}
+	for i, prompt := range prompts {
+		// the change before the third prompt does not record
+		record.refuses.Store(i == 2)
+		if 0 < i {
+			if err := agent.SetModel(models[i%2]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		harnessPromptIdle(t, agent, prompt)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	held := [][]string{}
+	for _, draft := range contexts {
+		held = append(held, harnessRecordBody(t, draft, &protocol.ContextBody{}).GetPrompts())
+	}
+	if len(held) != 4 || len(held[0]) != 0 || !slices.Equal(slices.Concat(held...), prompts) || len(held[2]) != 2 {
+		t.Fatalf("the context entries hold %q", held)
+	}
+}
+
 // A context entry names a model whose name is longer than the format's 64 bytes by its start.
 func TestHarnessContextCutsALongModelName(t *testing.T) {
 	entry := testInferRemoteEntry("chutes", "dolphin-mistral-24b-venice-edition-with-a-longer-context-window", ComputeLabelNone, InferEffortHigh)
