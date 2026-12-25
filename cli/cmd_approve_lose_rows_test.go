@@ -9,7 +9,7 @@ import (
 )
 
 // ur approve says what an inbox's row and a moved repo's mean before the person confirms the revocation, an alarm's and a
-// proposal's, as ur devices revoke does.
+// proposal's, as ur devices revoke does; and that a proposal's start is older than what this device keeps.
 func TestApproveSaysWhatARevocationTakesAlong(t *testing.T) {
 	approvalId, subject := sidecar.NewId(), sidecar.NewId()
 	inboxId, repoId := sidecar.NewId().Bytes(), sidecar.NewId().Bytes()
@@ -58,5 +58,5 @@ func TestApproveSaysWhatARevocationTakesAlong(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "approve", proposalId}); code != urExitOk {
 		t.Fatalf("a proposal: exit %d: %q", code, stderr.String())
 	}
-	says(tty)
+	says(tty, "from entry 14 (older than the entries this device keeps, so its time is not known)")
 }
