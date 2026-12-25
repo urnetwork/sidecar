@@ -34,7 +34,20 @@ var ErrSshDeviceKeyRefused = errors.New("SSH device key refused")
 
 // The refusal with its reason, which names no key, token or person.
 func sshKeyRefused(why string) error {
-	return fmt.Errorf("%w: %s", ErrSshDeviceKeyRefused, why)
+	return &sshKeyRefusal{why: why}
+}
+
+// ErrSshDeviceKeyRefused with words for whoever asked, ur.io's page among them (pageHarnessKeyRefusal).
+type sshKeyRefusal struct {
+	why string
+}
+
+func (self *sshKeyRefusal) Error() string {
+	return ErrSshDeviceKeyRefused.Error() + ": " + self.why
+}
+
+func (self *sshKeyRefusal) Unwrap() error {
+	return ErrSshDeviceKeyRefused
 }
 
 // Registers the keys with the compute components of each eligible Sidecar.

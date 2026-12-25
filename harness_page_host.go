@@ -14,7 +14,8 @@
 //	                   An empty combination forgets it. A row whose second model asks for its disclosure to be read is
 //	                   refused until the person acknowledged it, on this page (page_disclosures.go) or on one of their
 //	                   devices: a pick itself acknowledges nothing (D-HARN-10)
-//	harness_remote {remote}: one closed person operation on a view owned by this Worker (QD-2095).
+//	harness_remote {remote}: one closed person operation on a view owned by this Worker (QD-2095). A refused preview or
+//	                   registration of this browser's SSH key says why in its message, as the apps and ur do (QD-2100)
 //	harness_remote_list {}: this member's remote Harnesses from the verified local roster. Opens no link.
 //	harness_agents     {}: the open agents' views, each with the dialogs its run waits on, so a page that opens or
 //	                   reloads after one was raised shows it too. An agent this page has neither started nor prompted since its Worker
@@ -342,10 +343,27 @@ type harnessPageUiResponse struct {
 
 // A reply to the page.
 type harnessPageReply struct {
-	Id      string `json:"id"`
-	Ok      bool   `json:"ok"`
-	Code    string `json:"code,omitempty"`
+	Id   string `json:"id"`
+	Ok   bool   `json:"ok"`
+	Code string `json:"code,omitempty"`
+	// Why a refused registration of this browser's SSH key was refused, in the apps' words.
+	Message string `json:"message,omitempty"`
 	Harness any    `json:"harness,omitempty"`
+}
+
+// A refusal whose words the page may have beside its code. Any other error's text stays in the Worker, since the page is
+// of another origin than the keys.
+type harnessPageRefusal struct {
+	message string
+	err     error
+}
+
+func (self *harnessPageRefusal) Error() string {
+	return self.err.Error()
+}
+
+func (self *harnessPageRefusal) Unwrap() error {
+	return self.err
 }
 
 // An agent as the page sees it.
@@ -425,7 +443,12 @@ func (self *HarnessPageHost) handle(ctx context.Context, requestJson []byte) *ha
 	}
 	view, err := self.operate(ctx, request)
 	if err != nil {
-		return &harnessPageReply{Id: request.Id, Code: harnessPageCode(err)}
+		reply := &harnessPageReply{Id: request.Id, Code: harnessPageCode(err)}
+		var refusal *harnessPageRefusal
+		if errors.As(err, &refusal) {
+			reply.Message = refusal.message
+		}
+		return reply
 	}
 	return &harnessPageReply{Id: request.Id, Ok: true, Harness: view}
 }
