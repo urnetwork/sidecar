@@ -34,6 +34,8 @@ type tlsCustomAccountCa struct {
 	keyChangeErr error
 	// runs at each question of an account, before its answer
 	asked func(accountUri string)
+	// what the next deactivations answer instead, in order
+	deactivateErrs []error
 }
 
 func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signer, onlyReturnExisting bool) (string, error) {
@@ -80,6 +82,11 @@ func (self *tlsCustomAccountCa) KeyChange(ctx context.Context, accountUri string
 }
 
 func (self *tlsCustomAccountCa) Deactivate(ctx context.Context, key crypto.Signer, accountUri string) error {
+	if 0 < len(self.deactivateErrs) {
+		err := self.deactivateErrs[0]
+		self.deactivateErrs = self.deactivateErrs[1:]
+		return err
+	}
 	if err := self.Account(ctx, key, accountUri); err != nil {
 		return err
 	}
@@ -806,5 +813,29 @@ func TestTlsCustomAccountKeyFileIsNotPutBackOverAChange(t *testing.T) {
 	world.keys.files[world.repoId] = later
 	if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); err != nil || !bytes.Equal(world.keys.files[world.repoId], later) {
 		t.Errorf("%v, or a later build's file was written over", err)
+	}
+}
+
+// A creation that lost ends its own account though the CA's first answers do not come: no later run would, and while
+// the CA takes its key the file that holds it stays in the place of the domain's own.
+func TestTlsCustomAccountLostEndsItsOwnThoughTheCaIsSlow(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	world.orderer.clock = &tlsCustomTestClock{now: world.orderer.clock.Now()}
+	_, thumbprint := tlsCustomAccountTestKey(t)
+	other := &TlsCustomAccount{Domain: tlsCustomAccountTestDomain, AccountUri: "https://ca.example/acct/other", KeySeq: 1, KeyThumbprint: thumbprint, KeyRepoId: NewId()}
+	world.ca.accounts[other.AccountUri] = thumbprint
+	world.api.row = other
+	world.ca.deactivateErrs = []error{context.DeadlineExceeded, &TlsAcmeProblem{Type: "serverInternal", Status: http.StatusInternalServerError}}
+	if _, err := world.create(); !errors.Is(err, ErrTlsCustomAccountExists) {
+		t.Fatal(err)
+	}
+	if own := world.file(t).AccountUri; !slices.Equal(world.ca.deactivated, []string{own}) || own == other.AccountUri {
+		t.Errorf("deactivated %q, this run's account %s", world.ca.deactivated, own)
+	}
+	// a CA that never answers holds the creation no longer than its tries
+	world.ca.deactivated, world.ca.deactivateErrs = nil, slices.Repeat([]error{context.DeadlineExceeded}, 9)
+	world.keys.files, world.keys.locals = map[Id][]byte{}, map[string][]byte{}
+	if _, err := world.create(); !errors.Is(err, ErrTlsCustomAccountExists) || len(world.ca.deactivateErrs) != 9-DefaultTlsCustomSettings().DeactivateTryCount {
+		t.Errorf("%v, %d answers left of 9", err, len(world.ca.deactivateErrs))
 	}
 }

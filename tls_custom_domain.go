@@ -419,7 +419,8 @@ type TlsCustomSettings struct {
 	ProbeTimeout time.Duration
 	// Every this long the accounts' live certificates' renewal windows are read again.
 	AriRefreshInterval time.Duration
-	// A kill deactivates and reads the order again at most this many times.
+	// A kill deactivates and reads the order again at most this many times, and a creation that lost deactivates its own
+	// account in as many tries.
 	DeactivateTryCount int
 	// The longest key file a read takes from a secret repo: 16 KiB, far past a file's two P-384 keys in base64. A
 	// longer one is a key file this desktop cannot read.
@@ -1718,9 +1719,23 @@ func (self *TlsCustomDomainOrderer) existingAccount(ctx context.Context, domain 
 		return existing, nil
 	}
 	if existing != nil {
-		self.deps.Acme.Deactivate(ctx, key, accountUri)
+		self.endLostAccount(ctx, key, accountUri)
 	}
 	return nil, ErrTlsCustomAccountExists
+}
+
+// Deactivates accountUri, a lost creation's own, asking a CA that does not answer up to DeactivateTryCount times,
+// OrderPollInterval apart: no later run comes here once the domain has its account, and while the CA takes this one's
+// key, the file that holds it stays where the domain's own key file belongs (restoreKeyFile).
+func (self *TlsCustomDomainOrderer) endLostAccount(ctx context.Context, key *ecdsa.PrivateKey, accountUri string) {
+	for try := range max(1, self.settings.DeactivateTryCount) {
+		if 0 < try && self.wait(ctx, self.settings.OrderPollInterval) != nil {
+			return
+		}
+		if err := self.deps.Acme.Deactivate(ctx, key, accountUri); err == nil || tlsAcmeAccountRefused(err) {
+			return
+		}
+	}
 }
 
 // Whether the CA answered that a key is no account's, or not the account's it was asked for. A rate limit, a CA's own
