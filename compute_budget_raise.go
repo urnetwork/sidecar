@@ -67,9 +67,6 @@ type ComputeBudgetRaiseBroker interface {
 	ComputeServiceClient() (*ComputeServiceClient, error)
 }
 
-// An answer that is not the raise's: another approval, period or amount, or one that does not decode.
-var ErrComputeBudgetRaiseAnswer = errors.New("the broker's answer is not this raise's")
-
 // Kind 21's effect for one stored action. See the file header.
 type ComputeBudgetRaiseEffect struct {
 	broker ComputeBudgetRaiseBroker

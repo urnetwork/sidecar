@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,6 +11,9 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// An answer that is not the raise's: another approval, period or amount, or one that does not decode.
+var ErrComputeBudgetRaiseAnswer = errors.New("the broker's answer is not this raise's")
 
 // The broker's stored result a use's reference holds.
 func ParseComputeBudgetRaiseReference(reference []byte) (*protocol.ComputeBudgetRaiseAnswer, error) {

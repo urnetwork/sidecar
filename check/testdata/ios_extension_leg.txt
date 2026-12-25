@@ -440,6 +440,7 @@ rpc_send.go
 rpc_session_proof.go
 rpc_subprotocol.go
 scrub_decode.go
+scrub_flag_list.go
 scrub_history.go
 scrub_history_preview.go
 scrub_history_reads.go
