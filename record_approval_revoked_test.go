@@ -366,3 +366,56 @@ func TestRevokedApproversOtherDevicesAreTold(t *testing.T) {
 		}
 	}
 }
+
+// An approver whose approval the requester read only once its device was revoked is told too where another's is kept, and
+// nobody is told of a request that the log already holds the answer to.
+func TestRevokedApproversAreToldOfWhatTheLogLacks(t *testing.T) {
+	approve := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
+	for _, test := range []struct {
+		approverCount int
+		// the tablet approved in the phone's place before the requester read of the phone
+		answered   bool
+		want       ApprovalStatusState
+		askedCount int
+	}{
+		{approverCount: 2, want: ApprovalStatusPending, askedCount: 1},
+		{approverCount: 2, answered: true, want: ApprovalStatusApproved},
+		{approverCount: 1, answered: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestApprovalWorld(t)
+		member, other := world.spend.member, world.spend.other
+		world.states.rule.count = test.approverCount
+		world.states.rule.named = []Id{member, other}
+		world.states.approvers = []Id{member, other}
+		log := &testAgainLog{testQuorumAnswers: &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}}
+		world.args.Approvals = log
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil))
+		approvalId := request.ApprovalId()
+		approves := func(memberId Id, signerId Id) {
+			log.approvalIdLater[approvalId] = append(log.approvalIdLater[approvalId], testQuorumDecision(t, world.spend, request, memberId, signerId, approve))
+		}
+		polls := func() {
+			if err := world.inbox.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if 1 < test.approverCount {
+			approves(other, world.spend.otherDevice)
+			polls()
+			approves(member, world.spend.phone)
+		} else {
+			approves(member, world.spend.phone)
+			polls()
+		}
+		tablet := world.admitTablet()
+		world.revokePhone()
+		if test.answered {
+			approves(member, tablet)
+		}
+		polls()
+		polls()
+		if got := world.status(approvalId); got != test.want || len(log.asked) != test.askedCount {
+			t.Errorf("%+v: status %s, told %d times", test, got, len(log.asked))
+		}
+	}
+}
