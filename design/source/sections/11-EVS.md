@@ -2711,7 +2711,10 @@ vault      the member's one vault: every entry from both, in time order, each so
            deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
            is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose first push seals that name into the head (11.8's
            sealed_ref_name), by which readers find it, and whose last push files the EvsMoved as its one body
-           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream
+           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream.
+           Another repo admin's vouch for it (11.13.1's vouch row, vaults) is that admin's own owned ref,
+           ur/<sidecar_id>/merge-vouch/<migration_id>/<the ingester's sidecar_id>, of one push with that one body
+           file, which `ur evs export` leaves out as it does the stream
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
@@ -3914,6 +3917,14 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     key whatever became of the history: also where it can prove none, or the store takes no signature
                     for it. Keys that wait hold no base and shorten none's hold: a pass signs for every history first,
                     and the signing that a lost device's bridge block waits for leaves the keys to the keeper's turns
+          vaults    a vault that others were merged into holds their entries in merge streams (11.12's vault row), and a
+                    reader takes such a stream while a repo admin stands, in its newest state, who signed for its
+                    boundary: the ingester whose EvsMoved closes it, or another whose own EvsMoved of the same ref,
+                    head, migration and source Genesis stands beside it, since the ingester alone may push the stream.
+                    The rows above hold for it, with three differences. The proof is that a repo admin stands for the
+                    stream still, or that the device's own reader took it to that head before. A device looks at a vault
+                    each time any device ends, whether or not it held a merged stream before. And no base waits, since a
+                    reader judges no pin there. A reader that took a stream to its closed head keeps it whoever goes
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's

@@ -4793,8 +4793,9 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	                             // row), SidecarId nil and Evidence the two AuthPins, this device's first
 	Evidence    [2][]byte        // head_alarm: my pin and the peer's or api's (on Community the store holder's,
 	                             // owner decision 816), as §6.5 encodes them (AuthPin,
-	                             // GroupHead, GenHead or RefHead); recovery_rebind at a void: the AuthPins
-	                             // at which keychain.wrap was sealed to the voided binding and re-sealed (5.9);
+	                             // GroupHead, GenHead or RefHead); recovery_rebind at a void or a compromise
+	                             // rebind: the AuthPins at which keychain.wrap was sealed to the binding that went
+	                             // and re-sealed (5.9);
 	                             // ct_alarm: [0], the leaf's SHA-256; key_changed: [0], the foreign key's SHA-256
 	EvsAlarm    SidecarEvsAlarm  // evs_alarm, a closed set: missing_segment, tamper (a failed entry hash, AEAD,
 	                             // oid or statement), version_rule (off §11.7's rule), epoch_overdue (a writer
@@ -5391,7 +5392,11 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          min after the device applied p, or though the person vetoed it there, the veto never having
          landed, or if the device first verifies a valid veto only after
          applying the activation; each device that may revoke the recovered device then offers its
-         revocation (§7.9); an answer whose statement was refused, lapsed before it landed, or
+         revocation (§7.9); a device raises each of these once, also for what its log applied before
+         it listened, as after each start, or while its keychain was locked, going on from the newest
+         entry it recorded for that log (a new device from its own admission), and for what a base
+         folded meanwhile from the rows that base keeps; a window that ended unheard is told by how
+         it ended alone; an answer whose statement was refused, lapsed before it landed, or
          went as a proposal that ended without the cosigns it needed, is no answer: the device asks
          its person again, under a new approval id; every admitted
          sidecar raises head_alarm for each of §6.4's alarms:
@@ -14805,7 +14810,10 @@ vault      the member's one vault: every entry from both, in time order, each so
            deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
            is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose first push seals that name into the head (11.8's
            sealed_ref_name), by which readers find it, and whose last push files the EvsMoved as its one body
-           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream
+           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream.
+           Another repo admin's vouch for it (11.13.1's vouch row, vaults) is that admin's own owned ref,
+           ur/<sidecar_id>/merge-vouch/<migration_id>/<the ingester's sidecar_id>, of one push with that one body
+           file, which `ur evs export` leaves out as it does the stream
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
@@ -16008,6 +16016,14 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     key whatever became of the history: also where it can prove none, or the store takes no signature
                     for it. Keys that wait hold no base and shorten none's hold: a pass signs for every history first,
                     and the signing that a lost device's bridge block waits for leaves the keys to the keeper's turns
+          vaults    a vault that others were merged into holds their entries in merge streams (11.12's vault row), and a
+                    reader takes such a stream while a repo admin stands, in its newest state, who signed for its
+                    boundary: the ingester whose EvsMoved closes it, or another whose own EvsMoved of the same ref,
+                    head, migration and source Genesis stands beside it, since the ingester alone may push the stream.
+                    The rows above hold for it, with three differences. The proof is that a repo admin stands for the
+                    stream still, or that the device's own reader took it to that head before. A device looks at a vault
+                    each time any device ends, whether or not it held a merged stream before. And no base waits, since a
+                    reader judges no pin there. A reader that took a stream to its closed head keeps it whoever goes
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's
@@ -21011,7 +21027,7 @@ Tiers (16.6): **R** read, with `readOnlyHint`; **W** in-network write; **O** out
 | `harness_run`, `harness_run_steer` | W, O for tainted requests, including every MCP request and steer | a task or follow-up on the person’s own device, rule 17 and kind 24 (§16.6) |
 | `harness_run_stop` | W | withdraw a queued task or stop its running turn where supported |
 | `evs_repos`, `evs_list`, `evs_history`, `evs_read`, `evs_find`, `evs_rg`, `evs_drop_preview` | R | §11; `evs_repos` names each repo's `ur://<net>/<repo>` URL and its ref mode (11.7), git or file, so an agent clones a git repo and reads a file repo with `evs_read` ([owner decision 819](#od-819)); untrusted content taints, a version's trust read from its push's sealed provenance (16.6's taint row); never a `secret` repo, nor the config repo, the team directory, a mailbox's `vault/` or `bw/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` and `bw/` families (16.6); `evs_history` and `evs_read` report `drop_pending` and `dropped` with the drop's id and signer (§11.9); `evs_drop_preview` on admin-scoped sidecars only, within the repo's daily dry runs on the hosted store, reports what a drop would free and never drops (D-MCP-32); `evs_repos` also reports where the store lives, read-only; on Community, from the cache while the store's holder is unreachable (store and offline, below; [owner decision 816](#od-816)). `evs_rg` searches only `ur://` paths and applies the same `private` mark as `evs_read`. It withholds untrusted writers' paths and lines unless `--ur-untrusted=include` is set, in which case it taints the run before returning them (DESIGN-COMPUTE.md §32.4). |
-| `evs_write`, `evs_delete` | W; O for agent-config files in shared repos (CLAUDE.md, AGENTS.md, GEMINI.md, `.github/copilot-instructions.md`, `.mcp.json`, hooks, and any file in a `skills/`, `rules/` or `instructions/` directory under `.claude/`, `.agents/`, `.gemini/`, `.grok/`, `.cursor/` or `.github/`, at any depth: each instructs other members' harnesses; sidecar/design/pitch5.html:737; [owner decision 819](#od-819)) | a signed push on either ref mode (below), this sidecar as committer ([owner decision 81](#od-81)), its sealed provenance carrying the writing run's `tainted` bit ([owner decision 245](#od-245)) and, where the session has an agent, its `agent_id` ([owner decision 470](#od-470)); a conflict → FAILED_PRECONDITION; refuses repos of kind `config`, `mailcfg`, `secret` and `directory`, the search index's files (§11.14) and the vault’s daemon-owned `harness/`, `offers/` and `hosts/` paths (16.7); versioning off where §11.7 or a repo's lock refuses it → FAILED_PRECONDITION; on Community the push queues while the store's holder is unreachable, the result saying so (offline, below; [owner decision 816](#od-816)) |
+| `evs_write`, `evs_delete` | W; O for agent-config files in shared repos (CLAUDE.md, AGENTS.md, GEMINI.md, `.github/copilot-instructions.md`, `.mcp.json`, hooks, and any file in a `skills/`, `rules/` or `instructions/` directory under `.claude/`, `.agents/`, `.gemini/`, `.grok/`, `.cursor/` or `.github/`, at any depth, in any case and in any spelling that a member's disk opens as one, as Windows does `CLAUDE.md.`: each instructs other members' harnesses; sidecar/design/pitch5.html:737; [owner decision 819](#od-819)) | a signed push on either ref mode (below), this sidecar as committer ([owner decision 81](#od-81)), its sealed provenance carrying the writing run's `tainted` bit ([owner decision 245](#od-245)) and, where the session has an agent, its `agent_id` ([owner decision 470](#od-470)); a conflict → FAILED_PRECONDITION; refuses repos of kind `config`, `mailcfg`, `secret` and `directory`, the search index's files (§11.14) and the vault’s daemon-owned `harness/`, `offers/` and `hosts/` paths (16.7); versioning off where §11.7 or a repo's lock refuses it → FAILED_PRECONDITION; on Community the push queues while the store's holder is unreachable, the result saying so (offline, below; [owner decision 816](#od-816)) |
 | `mail_list`, `mail_read` | R | outside mail taints (§15) |
 | `mail_send` | W only when every non-member recipient has an approval record (§15.10's `rcpt/`; [owner decision 280](#od-280)) and the run is untainted; else O | an entry listing every recipient, BCC included; quota (§14, §20) |
 | `mail_aliases`; `mail_alias_create`, `mail_alias_delete` | R; O | a signed `mailcfg` record, written only after the decision (§15.8); public address (§8 `mail:`) |
