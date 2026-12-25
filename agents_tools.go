@@ -168,6 +168,10 @@ var (
 	// A tainted run's send that is outward (§7.8's kind 24), which this build does not file yet: nothing was written.
 	ErrAgentSendOutward = errors.New("agents: this send leaves your member's own agents from a run that read untrusted content, " +
 		"an outward action (kind 24) this build does not file yet; ask your person to send it")
+	// A message other people's agents would read holds a match of the redaction patterns their person has not kept, or a
+	// value on that person's redaction list, or the list cannot be asked: nothing was written.
+	ErrAgentMessageSecret = errors.New("agents: this message is for agents of other people, and it holds something your person's " +
+		"redaction rules keep from them, or those rules cannot be read now; take it out and send it again")
 	// A send continuing a thread with no to, whose last sender cannot be verified.
 	ErrAgentSendRecipient = errors.New("agents: name to: the thread's last sender cannot be verified")
 	// The tools need the network's agents client, which this host does not have.
@@ -263,6 +267,9 @@ type AgentsToolsArgs struct {
 	// The daemon's credentials, which a kind-24 send's secret rule reads (DESIGN-COMPUTE §27.7), built at each such send;
 	// nil, or an error, holds the rule, so the person decides.
 	Secrets func() (SafetySecretMatcher, error)
+	// Sidecar.ScanSharedWrite, which a message to another member's agent or into the Team inbox passes as any shared write
+	// does (DESIGN-COMPUTE §37.21's shared row); nil, where no Sidecar stands behind the client, scans none.
+	ScanSharedWrite func(text []byte) ([]RedactMatch, error)
 }
 
 // The tools over one network's agents client: see the file header.
@@ -281,7 +288,7 @@ func NewAgentsTools(args *AgentsToolsArgs) (*AgentsTools, error) {
 // The tools on this Sidecar: its agents client, and its search index for agent_find.
 func (self *Sidecar) AgentsTools() (*AgentsTools, error) {
 	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam,
-		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets})
+		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets, ScanSharedWrite: self.ScanSharedWrite})
 }
 
 // This Sidecar's credentials as §27.7's secret rule reads them. An error comes with no matcher, never with a typed nil.
@@ -1101,7 +1108,26 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		}
 		resolved.reach(reach, checkDestination)
 	}
+	if inTeamInbox || send.ThreadRepoId != (Id{}) && send.ThreadRepoId != place.agentsRepoId ||
+		send.ToAddress != nil && send.ToAddress.MemberId != place.memberId {
+		if err := self.checkShared(send); err != nil {
+			return nil, err
+		}
+	}
 	return resolved, nil
+}
+
+// Refuses a message other people's agents read which a shared write would be refused for, before anyone is asked about it.
+func (self *AgentsTools) checkShared(send *AgentSendArgs) error {
+	if self.args.ScanSharedWrite == nil {
+		return nil
+	}
+	for _, text := range []string{send.Subject, send.Body} {
+		if matches, err := self.args.ScanSharedWrite([]byte(text)); err != nil || len(matches) != 0 {
+			return ErrAgentMessageSecret
+		}
+	}
+	return nil
 }
 
 // Writes a resolved send: kind 24 through the caller's gate where it is outward (ErrAgentSendOutward where the caller
@@ -1214,6 +1240,11 @@ func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToo
 	}
 	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, RunId: caller.RunId, ToolCallId: caller.ToolCallId,
 		Tainted: tainted, teamInboxId: teamInboxId}
+	if teamInboxId != (Id{}) {
+		if err := self.checkShared(send); err != nil {
+			return nil, err
+		}
+	}
 	return &agentsToolSend{client: client, send: send, all: true, outward: outward, tool: caller.tool(AgentToolBroadcast), secrets: self.args.Secrets}, nil
 }
 

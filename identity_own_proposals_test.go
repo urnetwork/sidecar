@@ -1,0 +1,350 @@
+// The acts a person signed that wait for other Owners or Admins: told while they wait, for whom and until when, and how
+// they ended.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A device of a Team that asks for two signatures, whose person revoked their other device as lost: the world, the
+// proposal it posted and the entry that carries it, not applied yet.
+func newOwnProposalWorld(t *testing.T) (*revokeTestWorld, *protocol.AuthorityProposal, func(entry *SidecarAuthorityEntry)) {
+	t.Helper()
+	world := newRevokeTestWorld(t)
+	world.authority.edit(func() { world.authority.signatures[world.otherId] = 2 })
+	plan, err := world.sidecar.PreviewDeviceRevoke(t.Context(), world.otherId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revocation, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil)
+	if err != nil || revocation.Entry != nil || len(revocation.ProposalId) == 0 {
+		t.Fatalf("the revocation: %+v, %v", revocation, err)
+	}
+	signed, proposal := world.posted(t)[0], &protocol.AuthorityProposal{}
+	postedBody(t, signed, proposal)
+	return world, proposal, ownProposalEntry(world, signed)
+}
+
+// The entry that carries signed, a statement of this world's device.
+func ownProposalEntry(world *revokeTestWorld, signed *bridge.Signed) func(entry *SidecarAuthorityEntry) {
+	return func(entry *SidecarAuthorityEntry) {
+		entry.Kind, entry.Signed = uint32(bridge.AuthEntryKindStatement), signed
+		entry.Signers = []ConfigSigner{alarmTestSigner(world.sidecar.currentIdentity().SidecarId)}
+	}
+}
+
+// The one act that waits or waited, as the approvals list it.
+func ownProposalStanding(t *testing.T, sidecar *Sidecar) (*SidecarApprovalItem, *SidecarProposalStanding) {
+	t.Helper()
+	items := testPendingOfKind(t, sidecar, SidecarApprovalProposal)
+	if len(items) != 1 || items[0].Proposal == nil {
+		t.Fatalf("%d acts listed", len(items))
+	}
+	return items[0], items[0].Proposal
+}
+
+// A revocation in the log as a proposal is no revocation yet: it is listed as waiting, with its end, from the moment it
+// was posted, and the person is told at the signature that completes it.
+func TestARevocationThatWaitsForOthersIsToldUntilItTakesEffect(t *testing.T) {
+	world, proposal, carried := newOwnProposalWorld(t)
+	for _, read := range []bool{false, true} {
+		if read {
+			world.apply(carried)
+			// another member's device is revoked meanwhile
+			world.apply(func(entry *SidecarAuthorityEntry) {
+				body, _ := proto.Marshal(&bridge.SidecarRevoke{SidecarId: NewId().Bytes()})
+				entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_SIDECAR_REVOKE, Body: body}}
+			})
+		}
+		item, standing := ownProposalStanding(t, world.sidecar)
+		notAfter := time.UnixMilli(proposal.GetHeader().GetNotAfterMs())
+		if standing.Outcome != SidecarProposalWaiting || !standing.NotAfter.Equal(notAfter) || len(item.Decisions) != 0 ||
+			*item.SidecarId != world.otherId || !strings.Contains(standing.Text, "has not taken effect") ||
+			!strings.Contains(standing.Text, notAfter.UTC().Format("2006-01-02 15:04 UTC")) {
+			t.Fatalf("read %t: %+v %+v", read, item, standing)
+		}
+	}
+	before := len(world.events.of(SidecarEventApprovalPending))
+	completing := world.apply(func(entry *SidecarAuthorityEntry) {
+		entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_SIDECAR_REVOKE, Body: proposal.GetStatement()}}
+	})
+	item, standing := ownProposalStanding(t, world.sidecar)
+	if standing.Outcome != SidecarProposalEffective || standing.EndedAt != completing.Pin.GetVersion() || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) ||
+		!strings.Contains(standing.Text, "took effect") {
+		t.Fatalf("at the completing signature: %+v %+v", item, standing)
+	}
+	if events := world.events.of(SidecarEventApprovalPending)[before:]; len(events) != 1 || *events[0].ApprovalId != item.ApprovalId {
+		t.Fatalf("the events at the end: %+v", events)
+	}
+	if err := world.sidecar.DecideApproval(t.Context(), item.ApprovalId, SidecarDecisionDeny, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.apply(nil)
+	if items := testPendingOfKind(t, world.sidecar, SidecarApprovalProposal); len(items) != 0 {
+		t.Fatalf("a notice taken away is back: %+v", items)
+	}
+}
+
+// A log that a test can put out of reach.
+type ownProposalCatchUp struct {
+	SidecarAuthority
+	err error
+}
+
+func (self *ownProposalCatchUp) CatchUp(ctx context.Context) error {
+	return self.err
+}
+
+// Signatures that never come: the person is told once the log passed the act's time, or once it was read after that time,
+// never by the device's clock alone, since a log out of reach may hold the signature that completed it.
+func TestARevocationThatOthersNeverSignedIsToldToHaveLapsed(t *testing.T) {
+	for _, byEntry := range []bool{true, false} {
+		world, proposal, carried := newOwnProposalWorld(t)
+		world.apply(carried)
+		before := len(world.events.of(SidecarEventApprovalPending))
+		world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+		if byEntry {
+			world.apply(nil)
+		} else {
+			world.sidecar.ctx = t.Context()
+			log := &ownProposalCatchUp{SidecarAuthority: world.authority, err: errors.New("out of reach")}
+			t.Cleanup(world.sidecar.InstallAuthority(log))
+			world.sidecar.readLapsedProposals()
+			if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != SidecarProposalWaiting || !strings.Contains(standing.Text, "has yet to read how it ended") {
+				t.Fatalf("while the log is out of reach: %+v", standing)
+			}
+			log.err = nil
+			world.sidecar.readLapsedProposals()
+		}
+		item, standing := ownProposalStanding(t, world.sidecar)
+		if standing.Outcome != SidecarProposalLapsed || !strings.Contains(standing.Text, "is not revoked") {
+			t.Fatalf("by entry %t: %+v", byEntry, standing)
+		}
+		if events := world.events.of(SidecarEventApprovalPending)[before:]; len(events) != 1 || *events[0].ApprovalId != item.ApprovalId {
+			t.Fatalf("by entry %t: the events: %+v", byEntry, events)
+		}
+		if len(proposal.GetStatement()) == 0 {
+			t.Fatal("no statement")
+		}
+	}
+}
+
+// An alarm answered with a revocation that others never signed is asked again: its device still stands.
+func TestAnAlarmWhoseRevocationOthersNeverSignedIsAskedAgain(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	byAdmin := NewId()
+	world.admit(byAdmin, world.memberId, world.n+1)
+	world.apply(func(entry *SidecarAuthorityEntry) {
+		entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, byAdmin, world.memberId, alarmTestSigner(NewId()))}
+	})
+	world.authority.edit(func() { world.authority.signatures[byAdmin] = 2 })
+	alarm := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)[0]
+	if err := world.sidecar.DecideApproval(t.Context(), alarm.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.apply(ownProposalEntry(world, world.posted(t)[0]))
+	if items := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm); len(items) != 0 {
+		t.Fatalf("asked while the others may still sign: %+v", items)
+	}
+	world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+	world.apply(nil)
+	items := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)
+	if len(items) != 1 || items[0].ApprovalId == alarm.ApprovalId || !slices.Contains(items[0].Decisions, SidecarDecisionRevoke) {
+		t.Fatalf("asked again: %+v", items)
+	}
+	if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != SidecarProposalLapsed {
+		t.Fatalf("the act: %+v", standing)
+	}
+}
+
+// A proposal whose post was lost and then refused never reached the log, which the person who signed it reads.
+func TestAProposalThatNeverLandedIsTold(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	world.authority.edit(func() { world.authority.signatures[world.otherId] = 2 })
+	plan, err := world.sidecar.PreviewDeviceRevoke(t.Context(), world.otherId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.deltaApi.answers = []string{"lost", "refused"}
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != SidecarProposalRefused || !strings.Contains(standing.Text, "is not revoked") {
+		t.Fatalf("a refused proposal: %+v", standing)
+	}
+}
+
+// A revocation made from the devices list whose answer was lost, and which was then refused or lapsed, tells the person
+// that the device stands, once. One that another device's revocation did meanwhile tells nothing.
+func TestARevocationThatNeverLandedIsTold(t *testing.T) {
+	for _, test := range []struct {
+		answers []string
+		late    bool
+		revoked bool
+		outcome string
+	}{
+		{answers: []string{"lost", "refused"}, outcome: SidecarProposalRefused},
+		{answers: []string{"lost"}, late: true, outcome: SidecarProposalLapsed},
+		{answers: []string{"lost", "refused"}, revoked: true},
+	} {
+		world := newRevokeTestWorld(t)
+		plan, err := world.sidecar.PreviewDeviceRevoke(t.Context(), world.otherId, DeviceRevokeLost, time.Time{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.deltaApi.answers = test.answers
+		if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatal(err)
+		}
+		before := len(world.events.of(SidecarEventApprovalPending))
+		if test.late {
+			world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+		}
+		if test.revoked {
+			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = 9 })
+		}
+		for range 2 {
+			if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		events := world.events.of(SidecarEventApprovalPending)[before:]
+		if test.revoked {
+			if items := testPendingOfKind(t, world.sidecar, SidecarApprovalProposal); len(items) != 0 || len(events) != 0 {
+				t.Fatalf("a device revoked by another signature: %+v %+v", items, events)
+			}
+			continue
+		}
+		item, standing := ownProposalStanding(t, world.sidecar)
+		if standing.Outcome != test.outcome || len(item.ProposalId) != 0 || !strings.Contains(standing.Text, "is not revoked") || strings.Contains(standing.Text, "signatures") {
+			t.Fatalf("%+v: %+v %+v", test, item, standing)
+		}
+		if len(events) != 1 || *events[0].ApprovalId != item.ApprovalId {
+			t.Fatalf("%+v: the events: %+v", test, events)
+		}
+	}
+}
+
+// The verified log names who signed an open proposal, whose signature still counts and how many it takes, and then that
+// it completed. The member an act is about signs none of it.
+func TestAProposalsProgressNamesWhoMaySign(t *testing.T) {
+	team := newTestConfigTeam(t)
+	member, _ := team.consentedMember("cleo")
+	verdict, proposalId := team.propose(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, team.adminSet(0, member))
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	waiting := []Id{team.adminB.memberId, team.adminC.memberId}
+	slices.SortFunc(waiting, func(a Id, b Id) int { return bytes.Compare(a.Bytes(), b.Bytes()) })
+	progress := team.log.State().proposalProgress(proposalId)
+	if progress == nil || progress.Closed != 0 || progress.Missing != 1 || !slices.Equal(progress.SignedBy, []Id{team.ownerMemberId}) ||
+		!slices.Equal(progress.WaitsFor, waiting) {
+		t.Fatalf("while it waits: %+v", progress)
+	}
+	if verdict := team.cosign(team.adminB, proposalId); verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	if progress := team.log.State().proposalProgress(proposalId); progress == nil || progress.Closed != ConfigProposalCompleted || progress.ClosedAt == 0 {
+		t.Fatalf("once it completed: %+v", progress)
+	}
+	if progress := team.log.State().proposalProgress(bytes.Repeat([]byte{7}, 32)); progress != nil {
+		t.Fatalf("an unknown proposal: %+v", progress)
+	}
+	verdict, proposalId = team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: team.header(), MemberId: team.adminC.memberId.Bytes()})
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	if progress := team.log.State().proposalProgress(proposalId); progress == nil || slices.Contains(progress.WaitsFor, team.adminC.memberId) ||
+		!slices.Contains(progress.WaitsFor, team.adminB.memberId) {
+		t.Fatalf("a member's removal: %+v", progress)
+	}
+}
+
+// An authority that answers a proposal's progress as a test sets it.
+type ownProposalProgress struct {
+	SidecarAuthority
+	progress *SidecarProposalProgress
+}
+
+func (self *ownProposalProgress) ProposalProgress(proposalId []byte) (*SidecarProposalProgress, bool) {
+	return self.progress, true
+}
+
+// A proposal that closed while this device was away ends as the verified state says, and where that state no longer
+// holds it, as far as the state still shows what the act was to bring.
+func TestAProposalThatClosedWhileAwayIsToldFromTheState(t *testing.T) {
+	for _, test := range []struct {
+		progress *SidecarProposalProgress
+		over     bool
+		revoked  bool
+		outcome  string
+	}{
+		{progress: &SidecarProposalProgress{Missing: 1}, outcome: SidecarProposalWaiting},
+		{progress: &SidecarProposalProgress{Closed: ConfigProposalCompleted, ClosedAt: 9}, outcome: SidecarProposalEffective},
+		{progress: &SidecarProposalProgress{Closed: ConfigProposalVetoed, ClosedAt: 9}, outcome: SidecarProposalVetoed},
+		{progress: &SidecarProposalProgress{Missing: 1}, over: true, outcome: SidecarProposalLapsed},
+		{outcome: SidecarProposalWaiting},
+		{over: true, outcome: SidecarProposalLapsed},
+		{over: true, revoked: true, outcome: SidecarProposalEffective},
+	} {
+		world, _, carried := newOwnProposalWorld(t)
+		world.apply(carried)
+		if test.over {
+			world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+		}
+		if test.revoked {
+			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = 9 })
+		}
+		world.sidecar.settleOwnProposals(&ownProposalProgress{SidecarAuthority: world.authority, progress: test.progress}, nil)
+		if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != test.outcome {
+			t.Errorf("%+v: %+v", test, standing)
+		}
+	}
+}
+
+// Every act that can wait for others names what it is and whom it is about, and a Worker's cleanup, which its own list
+// answers for, tells nobody.
+func TestEveryProposedActNamesWhatItIs(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	deviceId, memberId := NewId(), NewId()
+	for signedType, test := range map[bridge.SignedType]struct {
+		statement proto.Message
+		act       string
+		subject   *Id
+		silent    bool
+	}{
+		bridge.SignedType_SIGNED_SIDECAR_REVOKE: {statement: &bridge.SidecarRevoke{SidecarId: deviceId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED},
+			act: "The revocation of device", subject: &deviceId, silent: true},
+		bridge.SignedType_SIGNED_SIDECAR_ADMIT: {statement: &protocol.SidecarAdmit{SidecarId: deviceId.Bytes()}, act: "The admission of device", subject: &deviceId},
+		bridge.SignedType_SIGNED_MEMBER_REVOKE: {statement: &bridge.MemberRevoke{MemberId: memberId.Bytes()}, act: "The removal of member", subject: &memberId},
+		bridge.SignedType_SIGNED_MEMBER_ADMIT:  {statement: &protocol.MemberAdmit{MemberId: memberId.Bytes()}, act: "The new role of member", subject: &memberId},
+		bridge.SignedType_SIGNED_ADMIN_SET:     {statement: &protocol.AdminSet{}, act: "Owners and Admins"},
+		bridge.SignedType_SIGNED_RECOVERY_BIND: {statement: &protocol.AdminSet{}, act: "recovery code"},
+	} {
+		statement, err := proto.Marshal(test.statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := world.sidecar.ownProposalItem(bytes.Repeat([]byte{1}, 32), signedType, statement, 1, 1)
+		act, undone := item.proposalAct()
+		named := test.subject == nil || strings.Contains(act, test.subject.String())
+		if !strings.Contains(act, test.act) || !named || undone == "" || item.Proposal.Silent != test.silent || item.Decided != test.silent {
+			t.Errorf("%s: %q %q %+v", signedType, act, undone, item)
+		}
+	}
+}

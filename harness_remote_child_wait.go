@@ -37,6 +37,17 @@ func (self *harnessAgent) linkedChildById(name string) (Id, harnessRemoteReferen
 	return resultId, result, nil
 }
 
+// Whether id, which another host gave the child it started, is no agent's here: a stop or a wait by that id would meet
+// the child in the place of the agent that had it.
+func (self *harnessAgent) childIdFree(id Id) bool {
+	if _, held := self.harness.agentOf(id); held {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.remoteChildren[id] == nil
+}
+
 // Keep the usual K-32 timeout while releasing the parent's work slot.
 func (self *harnessAgent) remoteWait(ctx context.Context, call *HarnessCall, child harnessRemoteReference, timeout time.Duration) (*HarnessToolResult, error) {
 	if call.Run() != self.run || call.AgentId() != self.id {

@@ -295,16 +295,19 @@ func TestHarnessSessionRefused(t *testing.T) {
 		err     error
 		refused bool
 	}{
-		{"no error", nil, false},
-		{"a host that takes no key of this device", unauthenticated, true},
-		{"a host that opens no session", &ssh.OpenChannelError{Reason: ssh.Prohibited, Message: "no"}, true},
-		{"another host key", fmt.Errorf("ssh: handshake failed: %w", errSshEnclaveHostKey), true},
-		{"a device its person has not confirmed", sshEnclaveRefusal("enclave:lab", ErrDeviceUnconsented), true},
-		{"a policy with no rule for it", sshEnclaveRefusal("enclave:lab", errAclEnclaveNoRule), true},
-		{"evidence refused", ErrEnclaveEvidenceRefused, true},
-		{"a link cut in the handshake", cut, false},
-		{"no route", errors.New("no route"), false},
-		{"a timeout", context.DeadlineExceeded, false},
+		{what: "no error"},
+		{what: "a host that takes no key of this device", err: unauthenticated, refused: true},
+		{what: "a host that opens no session", err: &ssh.OpenChannelError{Reason: ssh.Prohibited, Message: "no"}, refused: true},
+		{what: "another host key", err: fmt.Errorf("ssh: handshake failed: %w", errSshEnclaveHostKey), refused: true},
+		{what: "a device its person has not confirmed", err: sshEnclaveRefusal("enclave:lab", ErrDeviceUnconsented), refused: true},
+		{what: "a policy with no rule for it", err: sshEnclaveRefusal("enclave:lab", errAclEnclaveNoRule), refused: true},
+		{what: "evidence refused", err: ErrEnclaveEvidenceRefused, refused: true},
+		{what: "a link cut in the handshake", err: cut},
+		{what: "no route", err: errors.New("no route")},
+		{what: "no enclave of that name", err: sshEnclaveReadError(ErrEnclaveNameMissing), refused: true},
+		{what: "an enclave whose settings' holder is away", err: sshEnclaveReadError(ErrEnclaveSettingsUnavailable)},
+		{what: "an enclave whose settings' holder left meanwhile", err: sshEnclaveReadError(&EvsHolderOfflineError{Holder: "desk", Err: ErrStorageHolderOffline})},
+		{what: "a timeout", err: context.DeadlineExceeded},
 	} {
 		if refused := harnessSessionRefused(c.err); refused != c.refused {
 			t.Errorf("%s (%v) reads refused %t", c.what, c.err, refused)

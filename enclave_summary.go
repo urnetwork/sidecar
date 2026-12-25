@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/netip"
 	"slices"
@@ -55,7 +56,9 @@ type EnclaveSummary struct {
 	HourNanoUsd int64  `json:"hour_nano_usd,omitempty"`
 	Egress      string `json:"egress"`
 	Keeper      *Id    `json:"keeper,omitempty"`
-	Disclosure  string `json:"disclosure,omitempty"`
+	// Where no device keeps it, what follows and how the person appoints one, as the command and the apps say it.
+	KeeperHint string `json:"keeper_hint,omitempty"`
+	Disclosure string `json:"disclosure,omitempty"`
 	// What a lost incarnation leaves waiting, each in the wait's own words (K-45, K-47).
 	Waits []string `json:"waits,omitempty"`
 }
@@ -166,6 +169,9 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		card := &EnclaveSummary{
 			EnclaveId: file.EnclaveId, Name: file.Name, Shape: file.Shape, Provider: file.Provider, Role: file.Role,
 			Label: file.Label, Egress: file.cardEgress(acl), Keeper: file.Keeper, State: "unavailable",
+		}
+		if file.Keeper == nil {
+			card.KeeperHint = fmt.Sprintf("No device keeps it, so after a loss it waits for you. To appoint one, run `ur enclave keeper %s <device>`, or choose Keeper on its card.", file.Name)
 		}
 		if file.Provider == EnclaveProviderCathedral {
 			card.Label = ""

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -120,6 +121,82 @@ func TestEvsReadCutByItsCaller(t *testing.T) {
 	})
 	if _, _, err := client.postRead(ctx, evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()}); err != context.Canceled || count != 1 {
 		t.Fatalf("%v after %d requests", err, count)
+	}
+}
+
+// A read whose store says nothing until the request's time is over is told as late, since the cancel that net/http
+// answers it with is the request's own and no caller's.
+func TestEvsReadPastItsTimeIsLate(t *testing.T) {
+	client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	clock := &evsTestEndingClock{Clock: client.http.clock, timeout: client.http.settings.RequestTimeout}
+	client.http.clock = clock
+	count := 0
+	client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		count += 1
+		clock.end()
+		<-request.Context().Done()
+		return nil, request.Context().Err()
+	})
+	if _, _, err := client.postRead(t.Context(), evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()}); !errors.Is(err, ErrEvsReplyLate) || count != 1 {
+		t.Fatalf("%v after %d requests", err, count)
+	}
+}
+
+// A clock whose waits of timeout end as the test says.
+type evsTestEndingClock struct {
+	Clock
+	timeout time.Duration
+	end     func()
+}
+
+func (self *evsTestEndingClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	if timeout == self.timeout {
+		self.end = function
+	}
+	return self.Clock.AfterFunc(timeout, function)
+}
+
+// A browser's fetch says one thing of every loss, so a read lost there is asked for again whatever lost it, as few times
+// as one whose connection ended elsewhere, and what comes of it at the end is no answer and no refusal.
+func TestEvsReadAsksAgainWhereABrowserSaysOnlyThatItFailed(t *testing.T) {
+	reply := []byte{}
+	for _, frame := range []*protocol.EvsReadFrame{{Head: &protocol.EvsHeadSummary{RefId: evsTestId("ref").Bytes(), Version: 3}}, {End: true}} {
+		encoded, err := EncodeEvsReadFrame(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply = append(reply, encoded...)
+	}
+	lost := evsTestCut{byteCount: -1, err: errors.New("net/http: fetch() failed: TypeError: Failed to fetch")}
+	for _, test := range []struct {
+		name    string
+		fetches bool
+		cuts    []evsTestCut
+		count   int
+		fails   bool
+	}{
+		{name: "once in a browser", fetches: true, cuts: []evsTestCut{lost}, count: 2},
+		{name: "in the middle in a browser", fetches: true, cuts: []evsTestCut{{byteCount: 3, err: errors.New("network error")}}, count: 2},
+		{name: "each time in a browser", fetches: true, cuts: []evsTestCut{lost, lost, lost, lost, lost}, count: 4, fails: true},
+		{name: "a dial that failed elsewhere", cuts: []evsTestCut{lost}, count: 1, fails: true},
+	} {
+		client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+		store := &evsTestCutStore{reply: reply, cuts: test.cuts}
+		client.http.transport, client.http.fetches = store, test.fetches
+		read, _, err := client.postRead(t.Context(), evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()})
+		if store.count != test.count {
+			t.Errorf("%s: %d requests, want %d", test.name, store.count, test.count)
+		}
+		if test.fails {
+			if err == nil || !StoreUnanswered(err) {
+				t.Errorf("%s: %v is not said to be unanswered", test.name, err)
+			}
+		} else if err != nil || read.head.GetVersion() != 3 {
+			t.Errorf("%s: %v, %v", test.name, read, err)
+		}
+	}
+	if StoreUnanswered(nil) || StoreUnanswered(ErrEvsPathAbsent) || StoreUnanswered(&EvsError{Status: http.StatusForbidden}) {
+		t.Error("an answer counts as none")
 	}
 }
 

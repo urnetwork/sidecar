@@ -73,7 +73,8 @@ func TestApproveCleanupPrintsTheListItSigns(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId.String(), "--revoke"}); code != urExitOk || len(target.revoked) != 1 || target.revoked[0] != approvalId {
 		t.Fatalf("a yes: exit %d, revoked %v", code, target.revoked)
 	}
-	if len(target.decisions) != 0 || !strings.Contains(stdout.String(), "revoked 1 page Workers") || !strings.Contains(stdout.String(), "ur approve "+proposalId) {
+	if len(target.decisions) != 0 || strings.Contains(stdout.String(), "page Workers\n") ||
+		!strings.Contains(stdout.String(), "1 page Workers wait for another Owner or Admin") || !strings.Contains(stdout.String(), "ur approve "+proposalId) {
 		t.Errorf("the revoke: decided %v, printed %q", target.decisions, stdout.String())
 	}
 

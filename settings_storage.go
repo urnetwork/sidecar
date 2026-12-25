@@ -24,8 +24,8 @@ type SidecarStorageSettings struct {
 	// 64 MiB on daemon hosts, 4 MiB on app hosts and every js leg: a held store's in-process state (leases, the push
 	// sequence, hints, the head cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs.
 	MemoryByteCount int64
-	// 30 s, doubling to HolderRetryMaxInterval: redialing an unreachable holder, and at once at a foreground or the
-	// person's retry (§9.9).
+	// 30 s, doubling to HolderRetryMaxInterval: redialing an unreachable holder, and at once at a foreground, the person's
+	// retry (§9.9) or this device's return to the network.
 	HolderRetryInterval time.Duration
 	// 10 min: where HolderRetryInterval's doubling stops.
 	HolderRetryMaxInterval time.Duration

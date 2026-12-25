@@ -1080,10 +1080,18 @@ func (self *RecordRetention) Set(ctx context.Context, args *RecordRetentionSetAr
 	}
 	writer := self.record.writer
 	auth := writer.auth()
-	if err := recordEraseAdmin(auth, writer.sidecarId, args.LogId); err != nil {
+	teamRecordId, _ := recordTeamLogs(auth)
+	team := teamRecordId != nil && *teamRecordId == args.LogId
+	if team {
+		// any of its admins, also one that deposits its entries there: it erases nothing by this, and the device that
+		// keeps the log expires what the policy ends
+		if !auth.Admins(args.LogId, writer.sidecarId) {
+			return nil, fmt.Errorf("%w: %s", ErrRecordEraseNotAdmin, args.LogId)
+		}
+	} else if err := recordEraseAdmin(auth, writer.sidecarId, args.LogId); err != nil {
 		return nil, err
 	}
-	if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil && *teamRecordId == args.LogId && !self.settings.meetsTeamFloor(args.KeepDays, args.SearchableDays) {
+	if team && !self.settings.meetsTeamFloor(args.KeepDays, args.SearchableDays) {
 		return nil, fmt.Errorf("%w: the team record keeps entries at least %d days and searchable at least %d, or with no limit",
 			ErrRecordRetentionInvalid, self.settings.TeamKeepFloorDays, self.settings.TeamSearchableFloorDays)
 	}

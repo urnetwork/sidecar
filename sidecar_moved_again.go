@@ -7,8 +7,9 @@
 //	         can't sign for holds the removal, unless the person read that and goes on (config_inbox_keys.go's rows)
 //	lost     the revocation of a lost or stolen device is signed at once, and this device signs right after it landed,
 //	         before the base that its bridge block takes
-//	keep     every device looks at each move of the log for repos an admin of which stands no more, and signs where it may
-//	         (ConfigState.movedSigners): in turn by id, MovedAgainTurnWait apart, and again after a failure until it stands
+//	keep     every device looks once at each repo it may sign in, remembers who signed there, and looks again as a move of
+//	         the log ends one of them or any device. What is owed it signs (ConfigState.movedSigners): in turn by id,
+//	         MovedAgainTurnWait apart, and again after a failure until it stands
 //	base     a config writer asks before each base (movedAgainBeforeBase). One that would pass an end whose EvsMoved is
 //	         owed is held: up to MovedAgainHold where the writer's own loop makes it, up to MovedAgainSaveHold where a
 //	         person's change or a removal waits for it. A repo this device does not read holds the loop's alone. A base
@@ -26,25 +27,46 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Signs again what is owed in the repo, or will be once leavingIds are gone, within timeout. Nil when nothing is owed any
-// more; else what every ref still owed waits for.
-func (self *EvsClient) signRepoMovedAgain(ctx context.Context, repoId Id, leavingIds []Id, timeout time.Duration) error {
-	if sign := self.movedAgain.sign; sign != nil {
-		return sign(ctx, repoId)
+// One look at the repo within MovedAgainWait: what is owed there, or will be once leavingIds are gone. None for a repo the
+// store refuses to show or that is on its way into it, which a later look finds.
+func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, repoId Id, leavingIds []Id) ([]*EvsMovedOwed, error) {
+	lookCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
+	defer cancel()
+	lookMoved := self.movedAgain.look
+	if lookMoved == nil {
+		lookMoved = func(ctx context.Context, repoId Id, leavingIds []Id) (*evsMovedLook, error) {
+			return self.Repo(repoId).lookMoved(ctx, leavingIds)
+		}
 	}
-	signCtx, cancel := context.WithTimeout(ctx, timeout)
+	look, err := lookMoved(lookCtx, repoId, leavingIds)
+	var transient interface{ RefusesNothing() bool }
+	var refusal *EvsError
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrEvsMovedNotActive), errors.As(err, &refusal) && !(errors.As(err, &transient) && transient.RefusesNothing()):
+		return nil, nil
+	default:
+		return nil, err
+	}
+	self.movedAgain.keep(repoId, look, state.Pin().GetVersion())
+	return look.owed, nil
+}
+
+// Signs owed again within MovedAgainWait. Nil once every ref's stands; else what each still owed waits for.
+func (self *EvsClient) signMovedAgainOwed(ctx context.Context, repoId Id, owed []*EvsMovedOwed) error {
+	signCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
 	defer cancel()
 	unlock, err := self.movedAgain.lockSigning(signCtx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	repo := self.Repo(repoId)
-	owed, err := repo.MovedOwed(signCtx, leavingIds)
-	if err != nil {
-		return err
+	// what stands now is the store's to say
+	defer self.movedAgain.forget(repoId)
+	if sign := self.movedAgain.sign; sign != nil {
+		return sign(signCtx, repoId, owed)
 	}
-	if err := repo.SignMovedAgain(signCtx, owed); err != nil {
+	if err := self.Repo(repoId).SignMovedAgain(signCtx, owed); err != nil {
 		return err
 	}
 	errs := []error{}
@@ -56,34 +78,45 @@ func (self *EvsClient) signRepoMovedAgain(ctx context.Context, repoId Id, leavin
 	return errors.Join(errs...)
 }
 
-// One look at every repo of state an admin of which ended: what this device may sign for now it signs. Answers how long
-// until a turn of its own comes, zero for none, and the failures.
+// One look at the repos of state this device may sign in, each once and again as whoever signed there may be gone, and a
+// signing where something is owed and it is this device's turn, or atOnce. Answers how long until its next turn, zero for
+// none, and the failures. A store that does not answer ends the pass; the next goes on after that repo.
 func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigState, ownId Id, now time.Time, atOnce bool) (time.Duration, error) {
 	var wait time.Duration
 	errs := []error{}
-	for _, ended := range state.endedRepoAdmins(nil) {
-		if self.movedAgain.isSettled(ended) || !state.movedReads(ended.repoId, ownId) {
+	for _, repoId := range self.movedAgain.passOrder(state.movedRepoIds()) {
+		if _, due := self.movedAgain.due(state, repoId); !due || !state.movedReads(repoId, ownId) || !state.movedMaySign(repoId, ownId) {
 			continue
 		}
-		turn := slices.Index(state.movedSigners(ended.repoId, nil), ownId)
+		owed, err := self.lookMovedAgain(ctx, state, repoId, nil)
+		if err != nil {
+			self.movedAgain.passed(repoId)
+			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
+			break
+		}
+		if len(owed) == 0 {
+			self.movedAgain.clearSeen(repoId)
+			continue
+		}
+		turn := slices.Index(state.movedSigners(repoId, nil), ownId)
 		if turn < 0 {
 			continue
 		}
-		dueTime := self.movedAgain.seenTime(ended, now).Add(time.Duration(turn) * self.settings.MovedAgainTurnWait)
+		dueTime := self.movedAgain.seenTime(repoId, now).Add(time.Duration(turn) * self.settings.MovedAgainTurnWait)
 		if left := dueTime.Sub(now); !atOnce && 0 < left {
 			if wait == 0 || left < wait {
 				wait = left
 			}
 			continue
 		}
-		if err := self.signRepoMovedAgain(ctx, ended.repoId, nil, self.settings.MovedAgainWait); err != nil {
-			if ctx.Err() != nil {
-				return 0, ctx.Err()
-			}
-			errs = append(errs, fmt.Errorf("repo %s: %w", ended.repoId, err))
+		if err := self.signMovedAgainOwed(ctx, repoId, owed); err != nil {
+			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
 			continue
 		}
-		self.movedAgain.settle(ended)
+		self.movedAgain.clearSeen(repoId)
+	}
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
 	}
 	return wait, errors.Join(errs...)
 }
@@ -161,8 +194,8 @@ func (self *Sidecar) signMovedAgainAfter(ctx context.Context, client *ConfigClie
 	}
 }
 
-// ConfigWriterArgs.BeforeBase (the file header's base row): only an end above the newest base counts, since a base that
-// passed it already leaves nothing to hold.
+// ConfigWriterArgs.BeforeBase (the file header's base row): an end below the newest base counts no more, since a base
+// that passed it already leaves nothing to hold.
 func (self *Sidecar) movedAgainBeforeBase(ctx context.Context, state *ConfigState, own bool) error {
 	client, identity := self.EvsClient(), self.currentIdentity()
 	if client == nil || identity == nil || state.Base() == nil {
@@ -173,53 +206,59 @@ func (self *Sidecar) movedAgainBeforeBase(ctx context.Context, state *ConfigStat
 
 // movedAgainBeforeBase as the device ownId at now.
 func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState, ownId Id, own bool, now time.Time) error {
-	for _, ended := range state.endedRepoAdmins(nil) {
-		if ended.endedAt <= state.Base().GetVersion() || self.movedAgain.isSettled(ended) {
-			continue
-		}
-		signers := state.movedSigners(ended.repoId, nil)
-		hold := self.settings.MovedAgainSaveHold
-		if own {
-			hold = self.settings.MovedAgainHold
-		}
-		if len(signers) == 0 || hold <= now.Sub(self.movedAgain.seenTime(ended, now)) {
-			continue
-		}
-		if !state.movedReads(ended.repoId, ownId) {
-			if own {
-				return fmt.Errorf("%w: repo %s, which this device does not read", ErrConfigBaseMovedOwed, ended.repoId)
+	passed := state.Base().GetVersion()
+	hold := self.settings.MovedAgainSaveHold
+	if own {
+		hold = self.settings.MovedAgainHold
+	}
+	for _, repoId := range state.movedRepoIds() {
+		_, rowEnd := state.movedRowAdminsGone(repoId, nil)
+		rowGone := passed < rowEnd
+		if !state.movedReads(repoId, ownId) {
+			switch {
+			case !rowGone:
+				self.movedAgain.clearSeen(repoId)
+			case own && len(state.movedSigners(repoId, nil)) != 0 && now.Sub(self.movedAgain.seenTime(repoId, now)) < hold:
+				return fmt.Errorf("%w: repo %s, which this device does not read", ErrConfigBaseMovedOwed, repoId)
 			}
 			continue
 		}
-		var err error
-		if slices.Contains(signers, ownId) {
-			err = self.signRepoMovedAgain(ctx, ended.repoId, nil, self.settings.MovedAgainWait)
-		} else {
-			err = self.repoMovedOwed(ctx, ended.repoId)
+		if looked, due := self.movedAgain.due(state, repoId); !due || !looked && !rowGone {
+			continue
+		}
+		owed, err := self.lookMovedAgain(ctx, state, repoId, nil)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
+			// a base that passed the end already leaves nothing to hold
+			owed = slices.DeleteFunc(owed, func(ref *EvsMovedOwed) bool {
+				end := state.movedAdminEnd(repoId, ref.SignerId)
+				return end != 0 && end <= passed
+			})
+			if len(owed) == 0 {
+				continue
+			}
+		}
+		signers := state.movedSigners(repoId, nil)
+		if len(signers) == 0 || hold <= now.Sub(self.movedAgain.seenTime(repoId, now)) {
+			continue
+		}
+		if err == nil {
+			err = ErrEvsMovedNotAdmin
+			if slices.Contains(signers, ownId) {
+				err = self.signMovedAgainOwed(ctx, repoId, owed)
+			}
 		}
 		switch {
 		case err == nil:
-			self.movedAgain.settle(ended)
+			self.movedAgain.clearSeen(repoId)
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case !errors.Is(err, ErrEvsMovedAgainUnsupported):
 			self.movedAgain.swapHeld(true)
-			return fmt.Errorf("%w: repo %s: %w", ErrConfigBaseMovedOwed, ended.repoId, err)
+			return fmt.Errorf("%w: repo %s: %w", ErrConfigBaseMovedOwed, repoId, err)
 		}
-	}
-	return nil
-}
-
-// Nil when nothing in the repo is owed now, looked at once; this device may not sign there.
-func (self *EvsClient) repoMovedOwed(ctx context.Context, repoId Id) error {
-	owedCtx, cancel := context.WithTimeout(ctx, self.settings.MovedAgainWait)
-	defer cancel()
-	owed, err := self.Repo(repoId).MovedOwed(owedCtx, nil)
-	if err != nil {
-		return err
-	}
-	if 0 < len(owed) {
-		return ErrEvsMovedNotAdmin
 	}
 	return nil
 }
@@ -231,60 +270,105 @@ func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigStat
 	if client == nil || identity == nil {
 		return nil
 	}
-	held := []*InboxKeys{}
-	for _, ended := range state.endedRepoAdmins(leavingIds) {
-		if !ended.leaving || !state.movedReads(ended.repoId, identity.SidecarId) ||
-			!slices.Contains(state.movedSigners(ended.repoId, leavingIds), identity.SidecarId) {
-			continue
-		}
-		err := client.signRepoMovedAgain(ctx, ended.repoId, leavingIds, client.settings.MovedAgainWait)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			self.log.Warningf("[evs]repo %s: what the devices to be removed moved in is not signed for: %v", ended.repoId, err)
-			held = append(held, &InboxKeys{RepoId: ended.repoId, Moved: true, Keys: InboxKeysWaiting})
-		}
+	held, err := client.signMovedAgainLeaving(ctx, state, identity.SidecarId, leavingIds)
+	if err != nil {
+		return err
 	}
 	return inboxKeysHold(held)
+}
+
+// signMovedAgainBefore as the device ownId: the repos where its signing did not come to stand.
+func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigState, ownId Id, leavingIds []Id) ([]*InboxKeys, error) {
+	held := []*InboxKeys{}
+	for _, repoId := range self.movedReposOf(state, leavingIds) {
+		if !state.movedReads(repoId, ownId) || !slices.Contains(state.movedSigners(repoId, leavingIds), ownId) {
+			continue
+		}
+		owed, err := self.lookMovedAgain(ctx, state, repoId, leavingIds)
+		if err == nil && len(owed) != 0 {
+			err = self.signMovedAgainOwed(ctx, repoId, owed)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			self.log.Warningf("[evs]repo %s: what the devices to be removed moved in is not signed for: %v", repoId, err)
+		}
+		if err != nil && (len(owed) != 0 || state.movedRowAdminLeaves(repoId, leavingIds)) {
+			held = append(held, &InboxKeys{RepoId: repoId, Moved: true, Keys: InboxKeysWaiting})
+		}
+	}
+	return held, nil
+}
+
+// The repos leavingIds administer now that a merge may have made, as far as this device knows.
+func (self *EvsClient) movedReposOf(state *ConfigState, leavingIds []Id) []Id {
+	return slices.DeleteFunc(state.movedRepoIds(), func(repoId Id) bool {
+		if !state.movedAdminLeaves(repoId, leavingIds) {
+			return true
+		}
+		self.movedAgain.stateLock.Lock()
+		defer self.movedAgain.stateLock.Unlock()
+		known := self.movedAgain.known[repoId]
+		return known != nil && !known.merged
+	})
 }
 
 // The repos leavingIds moved something into that nobody has signed for again, as this device sees them (InboxKeys.Moved),
 // with leavingMemberId's own repos left out where a removal ends that member, nil for a device alone. In id order.
 func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, leavingIds []Id, leavingMemberId *Id) ([]*InboxKeys, error) {
-	client, identity := self.EvsClient(), self.currentIdentity()
+	identity := self.currentIdentity()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	rows, err := self.EvsClient().movedRowsAfter(ctx, state, identity.SidecarId, leavingIds, leavingMemberId)
+	if err != nil {
+		return nil, err
+	}
 	names, _ := self.RepoNames()
+	for _, row := range rows {
+		row.Name = names[row.RepoId]
+	}
+	return rows, nil
+}
+
+// movedReposAfter's rows as the device ownId sees them. A nil client reads no repo.
+func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, ownId Id, leavingIds []Id, leavingMemberId *Id) ([]*InboxKeys, error) {
 	rows := []*InboxKeys{}
-	for _, ended := range state.endedRepoAdmins(leavingIds) {
-		if !ended.leaving || !state.movedReadersStay(ended.repoId, leavingIds, leavingMemberId) {
+	repoIds := state.movedRepoIds()
+	if self != nil {
+		repoIds = self.movedReposOf(state, leavingIds)
+	}
+	lookCtx := ctx
+	if self != nil {
+		// all the looks together: a lost device's revocation waits for its plan, and a store that is away tells nothing
+		var cancel context.CancelFunc
+		lookCtx, cancel = context.WithTimeout(ctx, self.settings.MovedAgainWait)
+		defer cancel()
+	}
+	for _, repoId := range repoIds {
+		if !state.movedAdminLeaves(repoId, leavingIds) || !state.movedReadersStay(repoId, leavingIds, leavingMemberId) {
 			continue
 		}
-		signers := state.movedSigners(ended.repoId, leavingIds)
-		row := &InboxKeys{RepoId: ended.repoId, Moved: true, Name: names[ended.repoId]}
-		if client == nil || !state.movedReads(ended.repoId, identity.SidecarId) {
+		signers := state.movedSigners(repoId, leavingIds)
+		row := &InboxKeys{RepoId: repoId, Moved: true}
+		if self == nil || !state.movedReads(repoId, ownId) {
 			// whoever may sign does so once it sees the removal; where nobody may, the person asks a reader first
-			if len(signers) == 0 {
+			if gone, _ := state.movedRowAdminsGone(repoId, leavingIds); len(signers) == 0 && len(gone) != 0 {
 				row.Keys = InboxKeysUnread
 				rows = append(rows, row)
 			}
 			continue
 		}
-		owed, err := func() ([]*EvsMovedOwed, error) {
-			owedCtx, cancel := context.WithTimeout(ctx, client.settings.MovedAgainWait)
-			defer cancel()
-			return client.Repo(ended.repoId).MovedOwed(owedCtx, leavingIds)
-		}()
+		owed, err := self.lookMovedAgain(lookCtx, state, repoId, leavingIds)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err == nil && len(owed) == 0 {
+		if err == nil && len(owed) == 0 || err != nil && !state.movedRowAdminLeaves(repoId, leavingIds) {
 			continue
 		}
 		proven := err == nil && !slices.ContainsFunc(owed, func(ref *EvsMovedOwed) bool { return ref.Err != nil })
-		switch mine := slices.Contains(signers, identity.SidecarId); {
+		switch mine := slices.Contains(signers, ownId); {
 		case len(signers) == 0:
 			row.Keys = InboxKeysNobody
 		case mine && proven:

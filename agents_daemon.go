@@ -344,7 +344,7 @@ func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, sidecar *Sid
 	authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)) (*AgentSendToolResult, error) {
 	toolsArgs := &AgentsToolsArgs{Client: func() (*AgentsClient, error) { return client, nil }}
 	if sidecar != nil {
-		toolsArgs.EnclaveReach, toolsArgs.Secrets = sidecar.agentsEnclaveReach, sidecar.safetySecrets
+		toolsArgs.EnclaveReach, toolsArgs.Secrets, toolsArgs.ScanSharedWrite = sidecar.agentsEnclaveReach, sidecar.safetySecrets, sidecar.ScanSharedWrite
 	}
 	tools, err := NewAgentsTools(toolsArgs)
 	if err != nil {

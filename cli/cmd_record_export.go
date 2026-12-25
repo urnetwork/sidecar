@@ -78,11 +78,7 @@ type urRecordExportTarget interface {
 // The export request for params on the hosted record. A request that carries body data taints the runs of a harness
 // among the caller's ancestors first, and is refused when that taint fails.
 func (self *urDaemonNetwork) recordExportArgs(ctx context.Context, params *urRecordExportParams, pid int, confirmed bool, follow bool) (*sidecar.SidecarRecord, *sidecar.RecordExportArgs, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, nil, err
-	}
-	record, err := running.Record()
+	running, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

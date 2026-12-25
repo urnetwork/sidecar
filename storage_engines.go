@@ -24,3 +24,26 @@ func StorageHostNetworkId(host *ServiceHost) (Id, bool) {
 	}
 	return gates.networkId, true
 }
+
+// What a held store's engines say in its device's own log: a failed job and an alarm, which nothing else shows the person
+// who holds the store, and not a line for each request, as a hosted service's log has.
+type storageEngineLogger struct {
+	Logger
+}
+
+func newStorageEngineLogger(log Logger) Logger {
+	return storageEngineLogger{Logger: log}
+}
+
+// Drops args.
+func (self storageEngineLogger) Info(args ...any) {
+}
+
+// Drops the line.
+func (self storageEngineLogger) Infof(format string, args ...any) {
+}
+
+// Every level is off.
+func (self storageEngineLogger) V(level int32) Verbose {
+	return noopVerbose{}
+}

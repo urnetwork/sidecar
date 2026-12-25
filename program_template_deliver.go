@@ -73,7 +73,7 @@ func (self *programScheduleHistory) templatePushed(version *programScheduleVersi
 func (self *ProgramScheduler) currentOnceRead(ctx context.Context, current func() error) error {
 	for try := 1; ; try++ {
 		err := current()
-		if err == nil || !storageMigrateRetryableRepoError(err) || try >= self.Standing.program.TemplateInstallTryCount {
+		if err == nil || !StoreUnanswered(err) || try >= self.Standing.program.TemplateInstallTryCount {
 			return err
 		}
 		if err := self.waitAgain(ctx); err != nil {

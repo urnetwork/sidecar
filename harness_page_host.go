@@ -449,6 +449,9 @@ func harnessPageCode(err error) string {
 		return harnessPageCodeUnavailable
 	case errors.Is(err, ErrSessionContinueRefused):
 		return harnessPageCodeUnverified
+	case StoreUnanswered(err):
+		// nothing was refused, and the person's next try may be answered
+		return harnessPageCodeUnavailable
 	}
 	return harnessPageCodeFailed
 }

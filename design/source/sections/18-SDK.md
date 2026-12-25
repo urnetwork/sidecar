@@ -553,6 +553,9 @@ type SidecarPairing struct { // json in the C ABI and js; §5.8's storage.pairin
 	Number       string // confirming: the pairing number, 60 digits in 12 groups of 5, as both devices show it
 	                    // (§5.6's pairing row); "" otherwise
 	Confirmed    bool   // this island has signed its admission of the peer
+	FilingPending bool  // confirming: both persons confirmed, and that admission has not landed in this island's log,
+	                    // so the devices are not paired yet
+	NotFiled     bool   // ended: that admission was refused or lapsed before it landed, so they never paired here
 	Receiver     bool   // the peer is the network's mail receiver, whose mail this device reads through it (§15.4)
 	SinceMillis  int64
 }
@@ -852,7 +855,10 @@ func (self *SidecarApprovals) GetPending() *SidecarApprovalList // §16.8 reques
                                                                  // AdminSet devices, another AdminSet member's device
                                                                  // revocation proposal this device may cosign (§5.6);
                                                                  // on admin devices, admissions_near_cap's cleanup list
-                                                                 // (§7.10's cleanup row)
+                                                                 // (§7.10's cleanup row); proposal: an act this device's
+                                                                 // person signed that waits for other Owners or Admins, or
+                                                                 // how it ended (§5.6's waits row), deny taking the
+                                                                 // notice away
 func (self *SidecarApprovals) GetPendingUnread() bool // whether that list, or a listener's last, may lack requests: they
 	// could not be read in time, as while a device catches up with a busy record. It then holds those of the last whole
 	// read, a Decide of one that can't be checked signs nothing and answers UNAVAILABLE, and a listener's next read
@@ -906,7 +912,8 @@ func (self *SidecarApprovals) RevokeDevice(planId *Id, revokeKeys *SidecarRevoke
 	// after the plan's copy (below) and the person's confirmation: SignWithPresence over the act's bytes where
 	// Presence, then §5.6's statements, each with its countersignature (owner decisions 185, 187); revokeKeys:
 	// the plan's key items the person left selected; the result names
-	// the entry, or authority_pending:<proposal_id> while other AdminSet devices' cosigns are due; refusals carry
+	// the entry, or authority_pending:<proposal_id> while other AdminSet devices' cosigns are due, its Message then
+	// saying for whom it waits and until when (§5.6's waits row), as Decide's does for a revoke answer; refusals carry
 	// §5.6's REVOKE_ codes
 type SidecarDevice struct { // json in the C ABI and js; §5.4's MemberDevice
 	SidecarId        *Id

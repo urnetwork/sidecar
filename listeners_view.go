@@ -711,7 +711,7 @@ func (self *ListenersViewer) readFilesWhileListing(ctx context.Context, devices 
 	switch {
 	case errors.Is(err, ErrListenersRepoNoState):
 		repoStands, reads = false, nil
-	case errors.Is(err, ErrGkmKeyMissing) && len(known) == 0:
+	case errors.Is(err, ErrListenersRepoNoKey) && len(known) == 0:
 		// the log names the repo before its filer has formed its key and given this device it: no file yet either
 		self.log.Infof("[listeners] this device holds no key of the listeners repo yet")
 		repoStands, reads = false, nil
@@ -1562,9 +1562,22 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 	}
 	reads, err := readListenersSlots(ctx, repo, self.settings, known)
 	if err != nil {
-		return Id{}, nil, err
+		return Id{}, nil, listenersRepoKeyError(repo.client.args.Gkm, repoId, err)
 	}
 	return repoId, reads, nil
+}
+
+// A read's error, ErrListenersRepoNoKey beside it where it lacked a key and the key client holds none of the repo. A device
+// that holds one and lacks a newer one has lists it cannot read, which is not the same as none.
+func listenersRepoKeyError(gkm GkmClient, repoId Id, err error) error {
+	keys, ok := gkm.(gkmRepoKeyHolder)
+	if !ok || !errors.Is(err, ErrGkmKeyMissing) {
+		return err
+	}
+	if held, _ := keys.RepoKeyHeld(repoId); held {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrListenersRepoNoKey, err)
 }
 
 // Every device's file in repo, and the removal of each of known's that has none. The listing only names the files: a

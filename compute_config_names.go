@@ -46,6 +46,11 @@ func (self *Sidecar) ApprovalDeviceNames(ctx context.Context) (map[Id]string, er
 
 var _ ApprovalDeviceNames = (*Sidecar)(nil)
 
+// The members' names where a person reads who signs an act (identity_own_proposals.go).
+func (self *Sidecar) proposalMemberNames() map[Id]string {
+	return self.configMemberEmails()
+}
+
 // The email of each member the config's resolution names, from the verified head this device holds.
 func (self *Sidecar) configMemberEmails() map[Id]string {
 	emails := map[Id]string{}

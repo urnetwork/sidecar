@@ -221,6 +221,10 @@ type SidecarSettings struct {
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
+	// How long one removal of a client a re-enrollment replaced waits for api's answer, and all of them together at a
+	// sign-out (§5.6; identity_remove_api.go): 10 s, a third of the 30 s a daemon's call has, so the sign-out has the
+	// rest. The removal is kept and goes again after it. Non-positive is the default.
+	ReplacedRemoveTimeout time.Duration
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
 	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
@@ -247,6 +251,11 @@ type SidecarAlarmSettings struct {
 	// How far short of the window an activation may land after this device applied the window's start before
 	// recovery_unseen raises: 10 min (§5.6's alarm row), for delivery and clocks.
 	RecoveryUnseenTolerance time.Duration
+	// How long after a proposal's not_after this device reads the log to say that an act its person signed lapsed
+	// without the others' signatures: 1 min, for clocks and for an entry on its way.
+	ProposalLapseMargin time.Duration
+	// How long one such read may take, and how long after one that failed the next runs: 10 min.
+	ProposalLapseRetryInterval time.Duration
 	// How long a read of GET /sidecar/limits's config_admissions stands before an entry the log applies reads it
 	// again, off the follower's goroutine, so admissions_near_cap judges the count against a cap no older: 1 h, a
 	// reading (QD-250 names the route and no cadence; a tier changes the cap rarely, and every cleanup preview and
@@ -1529,9 +1538,11 @@ func DefaultSidecarSettings() *SidecarSettings {
 		SigningKeys:  DefaultSidecarSigningKeySettings(),
 		Bundle:       DefaultSidecarBundleSettings(),
 		Alarms: &SidecarAlarmSettings{
-			Recovery:                DefaultConfigRecoverySettings(),
-			RecoveryUnseenTolerance: 10 * time.Minute,
-			AdmissionCapTimeout:     1 * time.Hour,
+			Recovery:                   DefaultConfigRecoverySettings(),
+			RecoveryUnseenTolerance:    10 * time.Minute,
+			ProposalLapseMargin:        1 * time.Minute,
+			ProposalLapseRetryInterval: 10 * time.Minute,
+			AdmissionCapTimeout:        1 * time.Hour,
 		},
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
@@ -1574,6 +1585,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		StatementClockMargin:          time.Minute,
 		ActFollowTimeout:              10 * time.Second,
 		PendingRemoveRetryInterval:    30 * time.Second,
+		ReplacedRemoveTimeout:         10 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {

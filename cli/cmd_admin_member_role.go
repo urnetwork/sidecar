@@ -334,6 +334,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 	switch {
 	case act.ProposalId != "":
 		cli.printf("the change is proposed: another Owner or Admin runs ur approve %s\n", act.ProposalId)
+		urPrintProposalWaits(ctx, cli, act.ProposalId)
 	case act.Pending:
 		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
 	default:
@@ -436,6 +437,7 @@ func runUrApproveMemberProposal(ctx context.Context, cli *urCli, proposalIdText 
 		cli.printf("proposal %s: approved at entry %d\n", proposalIdText, cosigned.EntryVersion)
 	default:
 		cli.printf("proposal %s: signed at entry %d; it still waits for another Owner or Admin\n", proposalIdText, cosigned.EntryVersion)
+		urPrintProposalWaits(ctx, cli, proposalIdText)
 	}
 	return true, nil
 }

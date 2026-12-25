@@ -95,9 +95,18 @@ type EnclaveSettings struct {
 	// daemon` from the unit `ur install-daemon` installed says so. False, the default, for a daemon somebody's command
 	// started and for an app.
 	AlwaysOn bool `json:"-"`
+	// §11.7: whether the unit that runs this device's daemon is installed, asked where this process was started otherwise,
+	// as by a ur command while the unit is stopped. The device then goes on keeping its enclaves. Nil, the default, where
+	// there is no such unit; an error where that can't be told, which ends nothing.
+	UnitInstalled func() (bool, error) `json:"-"`
 	// §11.7: how long a keeper's review waits for what the enclave costs and has reserved, which it then leaves out. 10
 	// seconds.
 	KeeperSpendingTimeout time.Duration
+	// §11.7: how long a device that stops being a keeper tries to end its appointments before it leaves them to its next
+	// look. 10 seconds.
+	KeeperEndTimeout time.Duration
+	// How often it reads an enclave's settings anew because another write landed meanwhile. 5.
+	KeeperEndTryCount int
 	// §11.6, step 9: how often the device asks a joining incarnation whether its role is ready, and how long each ask
 	// may take. 5 seconds and 30 seconds; the role not ready by joining's timeout fails.
 	ReadinessPollInterval time.Duration
@@ -211,6 +220,8 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		IndexerReviewTryCount:       3,
 		KeeperNewMachineMaxPerWeek:  2,
 		KeeperSpendingTimeout:       10 * time.Second,
+		KeeperEndTimeout:            10 * time.Second,
+		KeeperEndTryCount:           5,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
 		EvidencePollTimeout:         25 * time.Second,

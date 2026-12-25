@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -165,7 +166,9 @@ func newEvsTestImporter(t *testing.T) (*evsTestPublisher, *evsTestSync) {
 	publisher := newEvsTestPublisher(t)
 	publisher.writer.world.autoRefs = true
 	client := publisher.writer.test.client
-	mounts := &EvsMounts{client: client, git: publisher.mount.repo.git, repoIdMounts: map[Id]*EvsLocalRepo{publisher.writer.world.repoId: publisher.mount.repo}}
+	workerCtx, cancelWorkers := context.WithCancel(context.Background())
+	mounts := &EvsMounts{workerCtx: workerCtx, cancelWorkers: cancelWorkers, client: client, git: publisher.mount.repo.git, repoIdMounts: map[Id]*EvsLocalRepo{publisher.writer.world.repoId: publisher.mount.repo}}
+	t.Cleanup(mounts.closeMounts)
 	client.stateLock.Lock()
 	client.localTier = mounts
 	client.stateLock.Unlock()
@@ -176,6 +179,8 @@ func newEvsTestImporter(t *testing.T) (*evsTestPublisher, *evsTestSync) {
 	settings.ImportCommitEstimate = 64 * 1024
 	settings.ImportPushPartCount = 1
 	settings.ImportStepPartCount = 1
+	// a pass has a branch at its end however slow this machine is
+	settings.GitLeftPassTimeout = time.Hour
 	return publisher, fake
 }
 

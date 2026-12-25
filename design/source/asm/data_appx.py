@@ -71,7 +71,7 @@ ROUTES = [
 ("`POST /network/team-create`", "Network, role-gated", "Create a team network", "§7.17"),
 ("`GET /network/members`; `POST /network/member-invite`, `/member-remove`", "Network, role-gated", "Members and invitations", "§7.17"),
 ("`POST /auth/network-switch`", "Network, role-gated", "Switch the active network", "§7.17"),
-("`POST /network/idp`", "Network, role-gated", "Configure the team's OIDC IdP", "§7.17"),
+("`POST /network/idp`, `/idp-remove`", "Network, role-gated", "Configure the team's OIDC IdP; list its IdPs or take one away", "§7.17"),
 ("`POST /network/domain-add`, `/domain-verify`, `/domain-remove`", "Network, role-gated", "Verified domains", "§7.17"),
 ("`GET\\|POST /network/auth-keys`, `/oauth-clients`; `POST /network/auth-key-revoke`, `/oauth-client-revoke`", "Network, role-gated", "Auth keys and OAuth clients for enrollment", "§7.17"),
 ("`POST /network/audit-webhook`; `GET /network/admin-events`, `/scim-changes`", "Network, role-gated", "Audit webhook, admin events, SCIM changes awaiting an admin", "§7.17"),

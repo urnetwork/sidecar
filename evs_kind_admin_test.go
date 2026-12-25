@@ -7,9 +7,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A re-seed's statement over the config repo or a team's directory stands by whoever may re-seed it: api gives every
-// config writer `admin` there, at the directory each that its person consented to (owner decision 352, D-ACL-24), and
-// neither repo holds a row that says so (LIFE-5).
+// A re-seed's statement over the config repo, a team's directory or a Team's record stands by whoever may re-seed it: api
+// gives every config writer `admin` there, at the last two each that its person consented to (owner decisions 303 and
+// 352, D-ACL-24), and none of these repos holds a row that says so (LIFE-5).
 func TestEvsRepoAdminsByKindAreItsConfigWriters(t *testing.T) {
 	net := newTestConfigNetOf(t, "repo admins by kind")
 	memberId, member := net.consentedMember("a member")
@@ -19,16 +19,18 @@ func TestEvsRepoAdminsByKindAreItsConfigWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	directoryId := testConsentRowsRepo(net, net.owner, "the directory", protocol.RepoKind_REPO_KIND_DIRECTORY)
+	recordId := testConsentRowsRepo(net, net.owner, "the Team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
 	plainId := testConsentRowsRepo(net, net.owner, "an ordinary repo", protocol.RepoKind_REPO_KIND_GENERAL)
 
-	check := func(when string, sidecarId Id, config bool, directory bool) {
+	// team is what it is at the directory and at the Team's record
+	check := func(when string, sidecarId Id, config bool, team bool) {
 		t.Helper()
 		state := net.apiAtTip().State()
 		acl, err := state.Acl()
 		if err != nil {
 			t.Fatal(err)
 		}
-		for repoId, want := range map[Id]bool{configRepoId: config, directoryId: directory, plainId: sidecarId == net.owner.sidecarId} {
+		for repoId, want := range map[Id]bool{configRepoId: config, directoryId: team, recordId: team, plainId: sidecarId == net.owner.sidecarId} {
 			kind := state.Repo(repoId).GetKind()
 			if got := EvsRepoAdminIn(state, repoId, sidecarId); got != want {
 				t.Errorf("%s: its statement over the %s repo counts as an admin's: %t", when, kind, got)

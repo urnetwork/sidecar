@@ -301,7 +301,7 @@ func TestRecordReaderEraseRaisesTheSearchRevision(t *testing.T) {
 // An erasure entry naming an entry read before raises the revision, the entry it names erased.
 func TestRecordReaderErasureEntryRaisesTheSearchRevision(t *testing.T) {
 	world := newTestRecordWorld(t)
-	device := world.device(true)
+	device, _ := world.eraserDevice()
 	hand := device.handChain()
 	note := hand.seal("erased by an entry")
 	device.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{note}, nil)

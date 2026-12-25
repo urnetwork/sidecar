@@ -25,6 +25,9 @@ type configRecordAuth struct {
 	at       time.Time
 	logsOnce sync.Once
 	logs     RecordLogIds
+	// whether a device that writes the Team record by a row stands, asked once a snapshot
+	teamRecordWrittenOnce sync.Once
+	teamRecordWritten     bool
 }
 
 // The record's authorization against a published snapshot. An absent snapshot or unusable ACL grants nothing.
@@ -167,6 +170,24 @@ func (self *configRecordAuth) Reads(repoId Id, sidecarId Id) bool {
 // Whether the subject may write its stream.
 func (self *configRecordAuth) Writes(repoId Id, sidecarId Id) bool {
 	return self.rights(repoId, sidecarId).Has(AclEvsWrite)
+}
+
+// Whether the subject writes the Team record by its member's role alone while a device a row lets write it stands, so
+// that its own entries go there as deposits (recordKeepsStream).
+func (self *configRecordAuth) WritesByRole(repoId Id, sidecarId Id) bool {
+	repo := self.acl.repos[repoId]
+	if repo == nil || repo.deleted || repo.kind != protocol.RepoKind_REPO_KIND_TEAM_RECORD ||
+		!self.acl.EvsAccess(AclSidecarSubject(sidecarId), repoId, AclTokenAudienceEvs, self.at).ByRole {
+		return false
+	}
+	self.loadLogs()
+	if self.logs.TeamRecordId == nil || *self.logs.TeamRecordId != repoId {
+		return self.acl.repoWrittenByRow(repoId, self.at)
+	}
+	self.teamRecordWrittenOnce.Do(func() {
+		self.teamRecordWritten = self.acl.repoWrittenByRow(repoId, self.at)
+	})
+	return self.teamRecordWritten
 }
 
 // Whether the subject administers the live log.

@@ -159,9 +159,24 @@ func TestEnclaveKeeperDaemonRemembersItsKeeping(t *testing.T) {
 		t.Fatal("a device no pass ever ran on keeps an enclave")
 	}
 	for _, keeps := range []bool{true, false, true, true, false} {
-		restart().setKeeps(keeps)
-		if keeper := restart(); keeper.Active() != keeps {
+		var kept []*EnclaveKept
+		if keeps {
+			kept = []*EnclaveKept{{EnclaveId: testConfigId("the enclave"), Name: "build"}}
+		}
+		restart().setKept(kept)
+		keeper := restart()
+		if keeper.Active() != keeps {
 			t.Fatalf("started again after a pass that read %v, the keeper is active: %v", keeps, !keeps)
 		}
+		if names := keeper.remembered(); len(names) != len(kept) || keeps && (names[0].Name != "build" || names[0].NetworkId != enrollment.networkId) {
+			t.Fatalf("started again, it remembers %d enclaves of %d", len(names), len(kept))
+		}
+	}
+	// what a daemon of an earlier release recorded names nothing
+	if err := instance.secrets(enrollment.networkId, restart().Name()).Put(daemonEnclaveKeeperRecordName, []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if keeper := restart(); !keeper.Active() || len(keeper.remembered()) != 0 {
+		t.Fatal("an earlier release's record was dropped")
 	}
 }

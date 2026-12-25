@@ -257,7 +257,8 @@ func (self *Sidecar) setStorageBackup(enabled bool, origin SidecarActOrigin, pho
 // enclaveId the network's indexer enclave, or neither for this device itself, which only a daemon may be. check is the
 // person's presence check where the log covers the act; nil where none is at hand. Refused, as a *StorageRefusalError
 // with STORAGE_REFUSED, where the signer refuses the designation before anything is signed (config_indexer.go's
-// ErrIndexerStoreRefused); both ids set is ErrStorageChoice. Nothing here moves content.
+// ErrIndexerStoreRefused); both ids set is ErrStorageChoice. One the store's log has not taken yet is signed and goes
+// there by itself, so it is no error, which would have the person name the device once more. Nothing here moves content.
 func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, enclaveId *Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActRefused
@@ -265,7 +266,7 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 	if subjectId != nil && enclaveId != nil {
 		return ErrStorageChoice
 	}
-	designation := &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}
+	designation := &IndexerDesignation{}
 	if subjectId != nil {
 		designation.SidecarId = *subjectId
 	}
@@ -273,10 +274,19 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 		id := *enclaveId
 		designation.EnclaveId = &id
 	}
+	if err := self.designateStoreHolder(ctx, designation, check); !errors.Is(err, ErrSidecarActPending) {
+		return err
+	}
+	return nil
+}
+
+// DesignateStoreHolder of designation's subject, a person's confirmed act; ErrSidecarActPending for one that waits.
+func (self *Sidecar) designateStoreHolder(ctx context.Context, designation *IndexerDesignation, check SidecarPresenceCheck) error {
+	designation.Scope, designation.Store = protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true
 	if follower := self.ConfigFollower(); follower != nil {
 		designation.ConfigKey = follower.CurrentConfigKey
 	}
-	if err := self.DesignateIndexerSidecar(ctx, designation, origin, check); err != nil {
+	if err := self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, check); err != nil {
 		if refusal := storageDesignateRefusal(err); refusal != nil {
 			return refusal
 		}
@@ -345,7 +355,7 @@ func StoragePairingRefusal(err error) *StorageRefusalError {
 	switch {
 	case errors.Is(err, ErrIslandPairingMismatch):
 		code = StorageRefusalPairMismatch
-	case errors.Is(err, ErrIslandPairingRefused), errors.Is(err, ErrIslandPairingUnknown):
+	case errors.Is(err, ErrIslandPairingRefused), errors.Is(err, ErrIslandPairingUnknown), errors.Is(err, ErrIslandPairingFiling):
 		code = StorageRefusalRefused
 	case errors.Is(err, ErrIslandPairingOffline), errors.Is(err, ErrIslandPairingClosed):
 		code = StorageRefusalPairOffline
@@ -362,6 +372,8 @@ func StoragePairingRefusal(err error) *StorageRefusalError {
 		message = ErrIslandPairingMismatch.Error()
 	case errors.Is(err, ErrIslandPairingUnknown):
 		message = ErrIslandPairingUnknown.Error()
+	case errors.Is(err, ErrIslandPairingFiling):
+		message = ErrIslandPairingFiling.Error()
 	case errors.Is(err, ErrIslandPairingClosed):
 		message = ErrIslandPairingClosed.Error() + " on this device: open it first (ur pair add)"
 	case errors.Is(err, ErrIslandPairingOffline):

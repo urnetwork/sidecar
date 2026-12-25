@@ -23,7 +23,9 @@
 //	          passed over and alarmed (EVS does not stop one writer rewriting another's path); a file whose history
 //	          does not reach its first version is withheld; each judged by its provenance (agents_trust.go), one an
 //	          ingest wrote by its ingester's word for its depositor (agents_deposit.go); ordered by (seq, id), so every
-//	          reader shows one order
+//	          reader shows one order. A read that fails, the sender's card's with it, fails the thread for that pass
+//	          alone; a card its store fails for SkillSettings.CardUnreadTimeout confirms nothing, as a withheld one, and
+//	          the message reads unverified, with its alarm
 //	across    a recipient in another member (AgentSendArgs.ToAddress) is named by its member, name and agent repo,
 //	          which must be that member's agent repo labeled with its name (QD-1434): the message goes by deposit, with
 //	          the sender's copy in its own agent repo, where the thread then lives on its side (agents_deposit.go); the
@@ -683,19 +685,32 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 }
 
 // What the messages of a pass at place are judged by: the label key, read once for the pass, and this member's cards as
-// the pass's cardReader answers them, which confirm from's name and repo. A card withheld, or no agents repo,
-// confirms nothing; a card that could not be read fails the read of its message, which is no bad entry and is judged at the next pass.
+// the pass's cardReader answers them, which confirm from's name and repo. A card withheld, or no agents repo, confirms
+// nothing. A card or key that could not be read fails the read of its message, which is no bad entry and is judged at
+// the next pass, until it stayed unread for so long that it confirms nothing either (unreadTooLong).
 func (self *AgentsClient) threadJudge(ctx context.Context, place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) *agentMessageJudge {
-	return &agentMessageJudge{authority: place.authority, memberId: place.memberId, labeled: self.labeler(ctx, place),
+	readLabel := self.labelReader(ctx, place)
+	return &agentMessageJudge{authority: place.authority, memberId: place.memberId,
+		labeled: func(memberId Id, name AgentName, repoId Id) (bool, error) {
+			labeled, err := readLabel(memberId, name, repoId)
+			key := agentsUnreadKey{repoId: place.agentsRepoId, what: agentsUnreadLabelKey}
+			if err == nil {
+				self.wasRead(key)
+			} else if self.unreadTooLong(ctx, key) {
+				return false, nil
+			}
+			return labeled, err
+		},
 		card: func(name AgentName) (*AgentCard, error) {
 			read, err := readCard(name)
-			if errors.Is(err, ErrAgentCardWithheld) || errors.Is(err, ErrAgentsRepoAbsent) {
+			if err == nil {
+				return read.Card, nil
+			}
+			if errors.Is(err, ErrAgentCardWithheld) || errors.Is(err, ErrAgentsRepoAbsent) ||
+				self.unreadTooLong(ctx, agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard}) {
 				return nil, nil
 			}
-			if err != nil {
-				return nil, err
-			}
-			return read.Card, nil
+			return nil, err
 		}}
 }
 

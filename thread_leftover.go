@@ -191,7 +191,7 @@ func (self *threadDecision) applyContinue(ctx context.Context, h *Harness) error
 		return nil
 	}
 	defer h.threads.takeContinued(threadId)
-	evidence, text := ThreadEvidenceAnswer, threadAnswerText(self.message, self.store.Settings())
+	evidence, text := ThreadEvidenceAnswer, threadAnswerText(self.store, claimed.Thread.Source.RunId, self.message)
 	if claimed.Thread.What == ThreadWhatJobResult {
 		evidence, text = ThreadEvidenceSettled, "the run went on with the result"
 	}
@@ -245,7 +245,7 @@ func (self *harnessThreads) takeContinuedRun(runId Id) []*threadContinued {
 func (self *harnessThreads) closeContinued(ctx context.Context, runId Id, ended bool, answer string) {
 	settings := self.store.Settings()
 	for _, one := range self.takeContinuedRun(runId) {
-		text, evidence := threadTextCut(answer, settings.WhyMaxCharCount), ThreadEvidenceAnswer
+		text, evidence := self.store.Words(&runId, answer, settings.WhyMaxCharCount), ThreadEvidenceAnswer
 		if one.what == ThreadWhatLaterList {
 			text, evidence = "the run went on with them", ThreadEvidenceSettled
 		}

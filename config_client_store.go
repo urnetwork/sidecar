@@ -161,7 +161,12 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 		Pin:           &sidecarConfigPinReply{N: state.n, Chain: bytes.Clone(state.chain[:])},
 		AuthFeatures:  uint32(log.authFeatures),
 	}
-	if hold := self.Fork(); hold.lacksFeatures() {
+	hold := self.Fork()
+	if !hold.lacksFeatures() {
+		// another stop answers first, as a re-derivation's wait does, while the hold a restart kept still stands
+		hold = self.keptHold.Load()
+	}
+	if hold.lacksFeatures() {
 		document.HoldAt, document.HoldLacks = hold.N, uint32(hold.UpgradeRequired)
 	}
 	first := 0

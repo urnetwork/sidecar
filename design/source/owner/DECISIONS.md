@@ -2758,6 +2758,7 @@ The design-records track for §15 and §16 folded the answers below on 2026-11-1
     - Cost: one statement type, reserved in signed.proto before §7.9's records froze; api learns that a decision reached that sidecar; one log entry a decision, inside the daily statement limit.
     - Not taken: (2) a new entry kind in the approver's directory stream, team networks only, where every admitted sidecar, agents included, reads approver, requester and hashes; (3) grant-shaped decisions only, so cloud agents lose per-action approval and, once a run is tainted, send no mail and set no DNS at all.
     - Raised by the build (plan-RECORD; the build's ledger, QD-013).
+    - Followed 2026-12-24 by the build: the requester, which alone opens the delivery, files the answer as a copy in the member's own vault, where the member's other devices look, so an admin's refusal or cancel takes the card off all of them; the sealed answer pads to a multiple of 1,024 B (§16.8, §8.8).
 
 448. **Every run of a harness process takes the union of that process's runs' taint, and the residual is stated (option 1, the recommendation, accepted with the build's owner items in bulk on 2026-11-06).**
     - Question: run identity rests on hook events any same-uid process can forge (§16.6), so a tainted agent could open a fresh run by a forged SessionStart and then forge the PermissionRequest owner decision 142 exists to refuse, and no FS row tried it.

@@ -499,20 +499,86 @@ func (self *RecordReader) redactionsOwed(logId Id) []*recordRedactedOwed {
 	return list
 }
 
-// The redactions' erasures of logId, whoever began them, that are not complete as this reader last read their ERASEs: the
-// keys they name are gone, and the search index may still list what they took.
-func (self *RecordReader) redactionsOpen(logId Id) []Id {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	ids := []Id{}
-	if log := self.logs[logId]; log != nil {
-		for id, open := range log.redactionErasures {
-			if open {
-				ids = append(ids, id)
-			}
+// One erasure of a redaction, as its ERASEs tell it.
+type recordRedactionErasure struct {
+	// whose its newest ERASE is: who goes on with it
+	eraserId Id
+	// the keys it took
+	keys []RecordSlotKey
+}
+
+// Takes one ERASE of the log into what it says of the redactions' erasures; redaction says that its note is one's.
+func (self *recordReadLog) takeErasureWithLock(erasure *RecordStreamErasure, redaction bool) {
+	id, complete, applies := erasure.completionState()
+	if !applies {
+		return
+	}
+	if complete {
+		delete(self.openErasureIds, id)
+	} else {
+		self.openErasureIds[id] = true
+	}
+	held := self.redactionErasures[id]
+	if held == nil && redaction {
+		held = &recordRedactionErasure{}
+		self.redactionErasures[id] = held
+	}
+	if held != nil {
+		held.eraserId = erasure.EraserSidecarId
+	}
+	for _, key := range erasure.destroyedKeys() {
+		newest, named := self.redactionKeyErasureIds[*key]
+		if held != nil && newest != id {
+			held.keys = append(held.keys, *key)
+		}
+		if held != nil || named {
+			self.redactionKeyErasureIds[*key] = id
 		}
 	}
-	return ids
+}
+
+// The redactions' erasures of logId, whoever began them, that are not complete as this reader last read their ERASEs,
+// each with the device that goes on with it: the keys they name are gone, and the search index may still list what they
+// took. One each of whose keys a complete erasure named after it is none: that erasure listed the same entries, and left
+// this one no key to say complete with, as an older build's did.
+func (self *RecordReader) redactionsOpen(logId Id) map[Id]Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	open := map[Id]Id{}
+	log := self.logs[logId]
+	if log == nil {
+		return open
+	}
+	for id, erasure := range log.redactionErasures {
+		if log.openErasureIds[id] && (len(erasure.keys) == 0 || slices.ContainsFunc(erasure.keys, func(key RecordSlotKey) bool {
+			return log.openErasureIds[log.redactionKeyErasureIds[key]]
+		})) {
+			open[id] = erasure.eraserId
+		}
+	}
+	return open
+}
+
+// Every redaction's erasure this reader read an ERASE of in logId, by id: the bodies it names went as it was read.
+func (self *RecordReader) redactionsTaken(logId Id) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	return slices.SortedFunc(maps.Keys(log.redactionErasures), Id.Cmp)
+}
+
+// keys without those an ERASE of logId took already, as this reader read them.
+func (self *RecordReader) keysStanding(logId Id, keys []*RecordSlotKey) []*RecordSlotKey {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return keys
+	}
+	return slices.DeleteFunc(keys, func(key *RecordSlotKey) bool { return log.erasedKeys[*key] })
 }
 
 // When the entry stood for every reader: its writer's time, and no later than evs's for its push, so that a device whose

@@ -54,6 +54,10 @@ type HarnessDeadlineSettings struct {
 	// The most bytes the original tests' names and digests take in the run's journal. A run with more of them is held to
 	// them until the daemon restarts.
 	PinnedTestByteCount int
+	// The most checked files one journal entry names each with its bytes: 32. An entry past the session record's item
+	// (RecordBodySettings.SessionItemByteCount) sets its largest strings apart, SessionPartCount of them at most, so it
+	// holds more files than this as two texts.
+	CheckedFileCount int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
@@ -145,6 +149,9 @@ type harnessRecordedDeadline struct {
 	Skeleton bool             `json:"skeleton_working,omitempty"`
 	// What the prompt that started this clock pinned, nil on every later change of the clock.
 	Pins *harnessRecordedPins `json:"pins,omitempty"`
+	// What woke the run started this clock, and the pins of the prompt before it stand. A new clock with neither is an
+	// older daemon's, whose prompt pinned what its record does not say.
+	PinsStand bool `json:"pins_stand,omitempty"`
 }
 
 // Writes can arrive while a response streams. Serialize deadline entries
@@ -307,6 +314,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	state.scope, state.laterTaken = nil, 0
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
 	self.setDeadlineWithLock(reading, requested)
+	state.pending[len(state.pending)-1].PinsStand = input.wake
 }
 
 // Compute windows once per change. The last final check may need more than the usual cap.
@@ -495,15 +503,13 @@ func (self *harnessAgent) journalDeadline(ctx context.Context) (bool, error) {
 	}
 	reading := state.pending[0]
 	state.lock.Unlock()
-	data, err := json.Marshal(reading)
-	if err != nil {
-		return false, err
+	err := self.journalReading(ctx, &reading)
+	if errors.Is(err, ErrSessionJournalSpooled) && reading.Pins != nil && !reading.Pins.Over {
+		// a device that can't seal now takes no string set apart: the run is held to its pins until the daemon restarts
+		reading.Pins = &harnessRecordedPins{Over: true}
+		err = self.journalReading(ctx, &reading)
 	}
-	self.stateLock.Lock()
-	leaf := self.leafNodeId
-	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessDeadlineEntry, data)
-	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
+	if err != nil {
 		return false, err
 	}
 	state.lock.Lock()
@@ -511,6 +517,19 @@ func (self *harnessAgent) journalDeadline(ctx context.Context) (bool, error) {
 	state.events = append(state.events, reading.HarnessDeadline)
 	state.lock.Unlock()
 	return true, nil
+}
+
+// Writes one revision as the run's next node.
+func (self *harnessAgent) journalReading(ctx context.Context, reading *harnessRecordedDeadline) error {
+	data, err := json.Marshal(reading)
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	leaf := self.leafNodeId
+	self.stateLock.Unlock()
+	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessDeadlineEntry, data)
+	return self.appendJournalNode(ctx, entry, nil, false, "", nil)
 }
 
 // A single publisher preserves event order across concurrent changes,
@@ -595,6 +614,9 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			reading.Run != node.RunId || reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
 		}
+		if reading.Pins != nil || !self.deadline.current.Requested.Equal(reading.Requested) && !reading.PinsStand {
+			pins = reading.Pins
+		}
 		if !self.deadline.current.Requested.Equal(reading.Requested) ||
 			!self.deadline.current.FirstReady.IsZero() && reading.FirstReady.IsZero() {
 			self.delivery.results = nil
@@ -602,9 +624,6 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		}
 		self.deadline.scope, self.deadline.limit, self.deadline.skeleton = reading.Scope, reading.Limit, reading.Skeleton
 		self.deadline.current = reading.HarnessDeadline
-		if reading.Pins != nil {
-			pins = reading.Pins
-		}
 		if !reading.FirstReady.IsZero() {
 			self.delivery.notified = true
 		}

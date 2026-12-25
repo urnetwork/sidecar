@@ -96,7 +96,9 @@ func (self *Sidecar) RetireIndexer(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	scopes := []protocol.IndexerScope{}
 	for _, designation := range designations {
+		scopes = append(scopes, designation.Scope)
 		err := act.Add(bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
 			SidecarId: identity.SidecarId.Bytes(),
 			Scope:     designation.Scope,
@@ -109,6 +111,7 @@ func (self *Sidecar) RetireIndexer(ctx context.Context) (int, error) {
 	if _, err := act.Run(ctx, nil); err != nil {
 		return 0, err
 	}
+	self.endRetiredEnclaveKeeping(ctx, scopes...)
 	return len(designations), nil
 }
 

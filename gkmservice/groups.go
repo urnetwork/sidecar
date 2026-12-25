@@ -528,8 +528,7 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 	if !ok {
 		return
 	}
-	if len(form.body.GetMoved()) != 0 && seq != 1 {
-		request.Forbidden()
+	if !retry && 1 < seq && !self.checkMovedFormFollows(request, form.body) {
 		return
 	}
 	if !self.createGroupOwner(request, form) {

@@ -148,8 +148,8 @@ func (self *templateAskedFinding) ownerId(schedule Id) Id {
 	return templateThreadId(schedule, "owner", self.Rule, self.File, string(self.Digest))
 }
 
-// The threads the newest result leaves open, the first of each id.
-func (self *templateThreadRuns) wanted(settings *ThreadSettings) []*Thread {
+// The threads the newest result leaves open, the first of each id, their words cut by cut.
+func (self *templateThreadRuns) wanted(settings *ThreadSettings, cut func(text string, maxCharCount int) string) []*Thread {
 	threads := []*Thread{}
 	add := func(id Id, thread *Thread) {
 		if slices.ContainsFunc(threads, func(held *Thread) bool { return held.Id == id }) {
@@ -158,9 +158,9 @@ func (self *templateThreadRuns) wanted(settings *ThreadSettings) []*Thread {
 		run, runner := self.run, self.runner
 		thread.Id = id
 		thread.Source = ThreadSource{Kind: ThreadSourceRun, RunId: &run, SidecarId: &runner}
-		thread.Title = threadTextCut(thread.Title, settings.TitleMaxCharCount)
-		thread.Why = threadTextCut(thread.Why, settings.WhyMaxCharCount)
-		thread.Next = threadTextCut(thread.Next, settings.NextMaxCharCount)
+		thread.Title = cut(thread.Title, settings.TitleMaxCharCount)
+		thread.Why = cut(thread.Why, settings.WhyMaxCharCount)
+		thread.Next = cut(thread.Next, settings.NextMaxCharCount)
 		if thread.State == 0 {
 			thread.State = ThreadStateOpen
 		}
@@ -386,7 +386,7 @@ func (self *ThreadStore) reconcileTemplates(ctx context.Context, all []*template
 	}
 	for _, runs := range all {
 		listed := map[Id]bool{}
-		for _, thread := range runs.wanted(self.settings) {
+		for _, thread := range runs.wanted(self.settings, self.cutRead) {
 			listed[thread.Id] = true
 			held, reserved := newest[thread.Id]
 			if reserved && held == nil {

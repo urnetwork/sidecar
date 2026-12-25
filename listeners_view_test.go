@@ -359,7 +359,8 @@ func TestListenersViewWaitingNamesItsCause(t *testing.T) {
 
 // The log names the listeners repo some seconds before its filer has formed its key: the list of a device asked in
 // between shows the network's devices as waiting for their first list, as before the repo is filed, and theirs once the
-// key is there. A read refused for anything else, or for a key once lists were taken, ends in its error.
+// key is there. A read refused for anything else, for a newer key than this device holds, or for the first once lists were
+// taken, ends in its error.
 func TestListenersViewBeforeTheReposFirstKey(t *testing.T) {
 	world := newTestListenersViewWorld(t)
 	refuse := func(err error) {
@@ -367,10 +368,13 @@ func TestListenersViewBeforeTheReposFirstKey(t *testing.T) {
 		defer world.files.stateLock.Unlock()
 		world.files.refused = err
 	}
-	noKey := fmt.Errorf("%w: no generation of the repo is held: %w", sidecar.ErrGkmUnavailable, sidecar.ErrGkmKeyMissing)
-	refuse(errors.New("the store is gone"))
-	if _, err := world.viewer.List(t.Context()); err == nil {
-		t.Fatal("a store that is gone reads as a repo with no file")
+	keyMissing := fmt.Errorf("%w: %w", sidecar.ErrGkmUnavailable, sidecar.ErrGkmKeyMissing)
+	noKey := fmt.Errorf("%w: %w", sidecar.ErrListenersRepoNoKey, keyMissing)
+	for _, err := range []error{errors.New("the store is gone"), keyMissing} {
+		refuse(err)
+		if view, listErr := world.viewer.List(t.Context()); !errors.Is(listErr, err) {
+			t.Fatalf("a read that ended in %q reads as a repo with no file: %+v, %v", err, view, listErr)
+		}
 	}
 	refuse(noKey)
 	view := world.list()

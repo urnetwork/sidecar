@@ -2682,7 +2682,7 @@ type storageJoinTestHistoryAuthority struct {
 	entryTimeReads int
 }
 
-// Records a lookup that would wait on the real ConfigAuthority's config follow lock.
+// Counts the lookups of an entry's time.
 func (self *storageJoinTestHistoryAuthority) EntryTime(uint64) (time.Time, bool) {
 	self.entryTimeReads++
 	return time.Time{}, false

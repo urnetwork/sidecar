@@ -309,6 +309,24 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	}
 	recover(again, turned, nil)
 
+	// The driver has each key by a wrap of its own, so it opens a rotation whose link, or the link of one before it, leads
+	// nowhere. A recovery has the links alone, and doesn't.
+	for _, generation := range []uint64{3, 2} {
+		restore, err := driver.client.TestBreakGenLink(world.repoId, generation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationWaits {
+			t.Fatalf("generation %d with a link that opens nothing: %v %v", generation, result, err)
+		}
+		if err := restore(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
+		t.Fatalf("with its links whole again: %v %v", result, err)
+	}
+
 	// one that the driver found not to chain on the floor opens nothing for a recovery either
 	if err := driver.client.TestPoisonGeneration(world.repoId, turned.Generation()); err != nil {
 		t.Fatal(err)

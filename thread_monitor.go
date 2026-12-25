@@ -427,7 +427,7 @@ func (self *ThreadMonitor) observeReply(ctx context.Context, harness string, ses
 		if thread.Source.Kind != ThreadSourceSession || thread.Source.Session != session || thread.Source.Harness != harness || thread.What != ThreadWhatProse || !thread.State.Counted() {
 			continue
 		}
-		evidence := &ThreadClose{By: ThreadCloserPerson, AtMillis: self.clock.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: threadTextCut(message, self.store.Settings().WhyMaxCharCount)}
+		evidence := &ThreadClose{By: ThreadCloserPerson, AtMillis: self.clock.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: self.store.Words(thread.Source.RunId, message, self.store.Settings().WhyMaxCharCount)}
 		if _, err := self.store.Close(ctx, thread.Id, ThreadStateFinished, evidence, RecordSourceObserved); err != nil {
 			return err
 		}
@@ -454,7 +454,7 @@ func (self *ThreadMonitor) poll(ctx context.Context) error {
 		}
 		err := self.scan(ctx, pending.source)
 		for _, question := range pending.questions {
-			thread := &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Source: pending.source, Title: threadTextCut(question, settings.TitleMaxCharCount), Next: "answer in the session", Found: true}
+			thread := &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Source: pending.source, Title: self.store.Words(pending.source.RunId, question, settings.TitleMaxCharCount), Next: "answer in the session", Found: true}
 			_, fileErr := self.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
 			err = errors.Join(err, fileErr)
 		}

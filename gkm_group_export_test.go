@@ -7,6 +7,8 @@ package sidecar
 
 import (
 	"errors"
+
+	"google.golang.org/protobuf/proto"
 )
 
 // Keeps generation with key as this client holds one it opened and judged, and moves the repo's pins to it.
@@ -41,6 +43,28 @@ func (self *GkmGroupClient) TestPoisonGeneration(repoId Id, generation uint64) e
 	}
 	held.poisoned = true
 	return self.putHeldGeneration(repoId, held)
+}
+
+// Has the held generation carry a GenLink that opens nothing, as a rotator that lies files one. Returns what puts it back.
+func (self *GkmGroupClient) TestBreakGenLink(repoId Id, generation uint64) (restore func() error, err error) {
+	name := gkmGenerationRecordName(repoId, generation)
+	before, err := self.args.Secrets.Get(name)
+	if err != nil {
+		return nil, err
+	}
+	held, err := decodeGkmHeldGeneration(before)
+	if err != nil {
+		return nil, err
+	}
+	held.generation.Rotate.Genlink[0] ^= 1
+	if held.generation.Signed.Body, err = proto.Marshal(held.generation.Rotate); err != nil {
+		return nil, err
+	}
+	broken, err := held.encode()
+	if err != nil {
+		return nil, err
+	}
+	return func() error { return self.args.Secrets.Put(name, before) }, self.args.Secrets.Put(name, broken)
 }
 
 // What this client holds of generation g: its key, nil for one it never opened, and whether it holds it as poisoned;

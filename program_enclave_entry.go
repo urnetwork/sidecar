@@ -204,6 +204,9 @@ func (self *Sidecar) templateRunnerName(ctx context.Context, runner Id) (string,
 		return "", ErrProgramTemplateRunnerUnreachable
 	}
 	enclaves, err := host.Enclaves(ctx, member)
+	if errors.Is(err, errRemoteHarnessUnread) {
+		return "", ErrProgramTemplateRunnerUnreachable
+	}
 	if err != nil {
 		return "", err
 	}

@@ -328,9 +328,36 @@ func (self *GkmGroupClient) migrationRecoveryFloorShows(
 			return false, nil
 		}
 		since = newest.GetGeneration()
+		// the member opens the floor by the links alone, while this device may have had each key by a wrap of its own
+		leads, err := self.heldLadderLeads(repoId, since, form.generation)
+		if err != nil || !leads {
+			return false, err
+		}
 	}
 	later, err := self.movedLadderPage(ctx, repoId, form.groupId, since)
 	return err == nil && len(later.GetGenerations()) == 0, err
+}
+
+// Whether the links of the generations held here open floor's key from top's: false where a key, a statement or a link of
+// that ladder is missing or opens nothing.
+func (self *GkmGroupClient) heldLadderLeads(repoId Id, top uint64, floor uint64) (bool, error) {
+	held, err := self.heldGeneration(repoId, top)
+	yield := self.newYield()
+	for number := top; err == nil && held.key != nil && floor < number; number -= 1 {
+		yield.step()
+		key := held.key
+		held, err = self.heldGeneration(repoId, number-1)
+		if err != nil {
+			break
+		}
+		if held.key, err = key.OpenParent(held.generation); err != nil {
+			return false, nil
+		}
+	}
+	if errors.Is(err, ErrGkmKeyMissing) {
+		return false, nil
+	}
+	return err == nil && held.key != nil, err
 }
 
 // Checks that the verified group still stands at the holder before reusing a completion.

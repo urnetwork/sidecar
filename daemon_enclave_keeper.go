@@ -6,8 +6,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,14 +37,21 @@ type daemonEnclaveKeeper struct {
 	// This component's part of the network's keychain, from the first
 	// generation on.
 	secrets SidecarSecrets
-	// Whether the record stands there, nil while that is not known.
-	recorded *bool
-	// A pass of this run told whether it keeps, which stands over the record.
+	// The record as it stands there, nil for none, once recordKnown.
+	recorded    []byte
+	recordKnown bool
+	// A pass of this run told what it keeps, which stands over the record.
 	told bool
+	// The enclaves that name this device, as the last whole read had them.
+	kept []*EnclaveKept
+
+	// The generation whose first pass looked for an appointment that rests
+	// on nothing any more. The holder of passLock's.
+	lookedGeneration int64
 }
 
-// The record in the keychain that an enclave names this device as its
-// keeper. A computer that starts again with no network, as after a power
+// The record in the keychain of the enclaves that name this device as
+// their keeper, a JSON list of EnclaveKept, absent for none. A computer that starts again with no network, as after a power
 // cut, reads no settings until that is back. Without the record it would
 // lock its keychain ten minutes later, and keep nothing from then on.
 const daemonEnclaveKeeperRecordName = "keeps"
@@ -93,39 +103,90 @@ func (self *daemonEnclaveKeeper) recall(secrets SidecarSecrets) {
 	self.recordLock.Lock()
 	defer self.recordLock.Unlock()
 	self.secrets = secrets
-	if secrets == nil || self.told || self.recorded != nil {
+	if secrets == nil || self.told || self.recordKnown {
 		return
 	}
-	_, err := secrets.Get(daemonEnclaveKeeperRecordName)
+	record, err := secrets.Get(daemonEnclaveKeeperRecordName)
 	if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 		return
 	}
-	recorded := err == nil
-	self.recorded = &recorded
-	self.keeps.Store(recorded)
+	self.recorded, self.recordKnown = record, true
+	self.keeps.Store(err == nil)
+	if err == nil && json.Unmarshal(record, &self.kept) != nil {
+		// it keeps, and the next whole read names what
+		self.kept = nil
+	}
 }
 
 // Takes what a pass read and records a change of it. A record that is not
 // written is tried again at the next pass.
-func (self *daemonEnclaveKeeper) setKeeps(keeps bool) {
+func (self *daemonEnclaveKeeper) setKept(kept []*EnclaveKept) {
+	for _, enclave := range kept {
+		enclave.NetworkId = self.network
+	}
+	sortEnclavesKept(kept)
 	self.recordLock.Lock()
 	defer self.recordLock.Unlock()
 	self.told = true
-	self.keeps.Store(keeps)
-	if self.secrets == nil || self.recorded != nil && *self.recorded == keeps {
+	self.kept = kept
+	self.keeps.Store(0 < len(kept))
+	var record []byte
+	if 0 < len(kept) {
+		var err error
+		if record, err = json.Marshal(kept); err != nil {
+			return
+		}
+	}
+	if self.secrets == nil || self.recordKnown && bytes.Equal(self.recorded, record) {
 		return
 	}
 	var err error
-	if keeps {
-		err = self.secrets.Put(daemonEnclaveKeeperRecordName, []byte{1})
+	if record != nil {
+		err = self.secrets.Put(daemonEnclaveKeeperRecordName, record)
 	} else {
 		err = self.secrets.Delete(daemonEnclaveKeeperRecordName)
 	}
-	if err != nil {
-		self.recorded = nil
+	self.recorded, self.recordKnown = record, err == nil
+}
+
+// The enclaves the last whole read named, of an earlier run too.
+func (self *daemonEnclaveKeeper) remembered() []*EnclaveKept {
+	self.recordLock.Lock()
+	defer self.recordLock.Unlock()
+	return slices.Clone(self.kept)
+}
+
+// Ends an appointment that nothing shows this device fit for any more: its
+// designation was retired by another device or while this one could not
+// write, or its unit is gone since `ur uninstall-daemon` with no network.
+// Looks at a generation's first pass and then only while an enclave names
+// it, so a daemon that keeps nothing reads nothing more.
+func (self *daemonEnclaveKeeper) endUnfit(ctx context.Context, generation int64) {
+	if self.lookedGeneration == generation && !self.keeps.Load() {
 		return
 	}
-	self.recorded = &keeps
+	settings, err := self.device.EnclaveKeeperSettings()
+	if err != nil {
+		return
+	}
+	// the position before the judgment, which then holds for it
+	state, err := self.device.verifiedConfigState()
+	if err != nil {
+		return
+	}
+	stays, err := settings.stays(nil)
+	if err != nil || stays {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.local.store.settings.KeeperEndTimeout)
+	defer cancel()
+	kept, err := settings.kept(ctx)
+	if err != nil {
+		return
+	}
+	left, _ := settings.endKept(ctx, kept, state.Pin().GetVersion())
+	self.setKept(left)
+	self.lookedGeneration = generation
 }
 
 // The host cannot outlive either its daemon or its component.
@@ -242,10 +303,11 @@ func (self *daemonEnclaveKeeper) pass(ctx context.Context, identity *SidecarIden
 		// Being offline says nothing of the settings. A verified state
 		// that refuses this device ends its keeping.
 		if state, err := self.device.verifiedConfigState(); err == nil && !self.stands(state, identity) {
-			self.setKeeps(false)
+			self.setKept(nil)
 		}
 		return
 	}
+	self.endUnfit(ctx, identity.Generation)
 	lifecycle, err := self.device.EnclaveLifecycle()
 	if err != nil || lifecycle == nil || lifecycle.Sidecar != self.device || lifecycle.Keeper == nil {
 		return
@@ -267,7 +329,7 @@ func (self *daemonEnclaveKeeper) pass(ctx context.Context, identity *SidecarIden
 
 // The witness of one pass, whose claims and answer are this keeper's.
 func (self *daemonEnclaveKeeper) housekeeping(ctx context.Context, live func() bool) context.Context {
-	return context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim, keeps: self.setKeeps})
+	return context.WithValue(ctx, enclaveHousekeepKey{}, &enclaveHousekeepProof{live: live, claim: self.claim, keeps: self.setKept})
 }
 
 // Revoke and start are separate effects on one incarnation. Hold an

@@ -18,10 +18,17 @@ type storageRemovalTestSteps struct {
 	kept    []uint64
 	keepErr error
 	nameErr error
+	// the nonce of the naming that Name signs, nil for none
+	nonce []byte
 }
 
-func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, namedAt uint64) (uint64, error) {
-	return max(namedAt, 7), self.nameErr
+func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, naming StorageRemovalNaming, signs func(nonce []byte) error) (uint64, error) {
+	if self.nonce != nil {
+		if err := signs(self.nonce); err != nil {
+			return 0, err
+		}
+	}
+	return max(naming.NamedAt, 7), self.nameErr
 }
 
 func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, namedAt uint64) error {
@@ -57,6 +64,7 @@ func TestStoreRemovalNoticeNamesEachDevice(t *testing.T) {
 	} {
 		lines := StoreRemovalNotice(each.migration)
 		if len(lines) != 4 || !strings.Contains(lines[0], each.first) || !strings.HasPrefix(lines[1], "phone keeps its own storage again") ||
+			!strings.Contains(lines[1], "in new repos of the same names, which it makes by itself") ||
 			!strings.HasPrefix(lines[2], "A device with no name keeps") || !strings.Contains(lines[3], "stays readable on nas") {
 			t.Errorf("the review reads %q", lines)
 		}
@@ -158,16 +166,146 @@ func TestStoreRemovalReturnedToPendingIsGivenUp(t *testing.T) {
 	if err != nil || waits.State != SidecarMigrationPending || waits.Destination != nil || !waits.removesStore() {
 		t.Fatalf("a removal whose start did not take is %+v, %v", waits, err)
 	}
-	if waits.namedAgain(7) || !waits.namedAgain(8) {
+	if waits.namedAgain(ConfigIndexer{At: 7}) || !waits.namedAgain(ConfigIndexer{At: 8}) {
 		t.Fatalf("a removal that named its device at 7 keeps %d", waits.StoreNamedAt)
 	}
-	if err := engine.giveUpRemoval(migration.MigrationId); err != nil {
-		t.Fatal(err)
+	if running, err := engine.giveUpRemoval(migration.MigrationId); err != nil || running {
+		t.Fatalf("a removal that waits is given up, running %t, %v", running, err)
 	}
 	moves, err := engine.Get(migration.MigrationId)
 	if err != nil || moves.State != SidecarMigrationPending || moves.removesStore() || moves.Reason != SidecarMigrationStoreMoved ||
-		moves.Destinations[0].Mode != StorageModeNetwork || 0 < len(moves.Leaves) || moves.namedAgain(9) {
+		moves.Destinations[0].Mode != StorageModeNetwork || 0 < len(moves.Leaves) || moves.namedAgain(ConfigIndexer{At: 9}) {
 		t.Errorf("given up it waits as %+v, %v", moves, err)
+	}
+}
+
+// A removal's own naming of its device is told from a person's by what the removal recorded before a stop: its place in
+// the log, or its nonce alone. Any other naming since the removal was asked for is a person's newer word, which it
+// neither goes on under nor signs over.
+func TestStoreRemovalTellsItsNamingFromAPersons(t *testing.T) {
+	across := newStorageAcrossTestNet(t)
+	net, keeperId := across.net, across.next.sidecarId
+	stands := func() uint64 {
+		t.Helper()
+		indexer, named := net.log.State().StoreIndexer()
+		if !named {
+			t.Fatal("the log names no store indexer")
+		}
+		return indexer.At
+	}
+	judged := func(what string, naming StorageRemovalNaming, want uint64, wantErr error) {
+		t.Helper()
+		if at, err := naming.at(net.log.State(), keeperId); at != want || !errors.Is(err, wantErr) {
+			t.Errorf("%s: named at %d, %v, not %d, %v", what, at, err, want, wantErr)
+		}
+	}
+	name := func(device testConfigDevice) []byte {
+		t.Helper()
+		designation := net.storeIndexerSet(device)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, designation)
+		return designation.GetHeader().GetNonce()
+	}
+	asked := stands()
+	judged("nobody named the keeper", StorageRemovalNaming{ProposedAt: asked}, 0, nil)
+
+	across.designate(across.next, across.holder)
+	own, named := name(across.next), stands()
+	judged("the removal's own, its place not recorded", StorageRemovalNaming{ProposedAt: asked, Nonce: own}, named, nil)
+	judged("the removal's own, its place recorded", StorageRemovalNaming{ProposedAt: asked, NamedAt: named, Nonce: own}, named, nil)
+	judged("a person's, before the removal signed one", StorageRemovalNaming{ProposedAt: asked}, 0, errStorageRemovalGivenUp)
+	judged("one that stood as the removal was asked for", StorageRemovalNaming{ProposedAt: named}, named, nil)
+
+	name(across.next)
+	judged("a person's after the removal's own", StorageRemovalNaming{ProposedAt: asked, Nonce: own}, 0, errStorageRemovalGivenUp)
+	judged("a person's after the recorded one", StorageRemovalNaming{ProposedAt: asked, NamedAt: named, Nonce: own}, 0, errStorageRemovalGivenUp)
+
+	across.designate(across.holder, across.next)
+	judged("a person's of another device", StorageRemovalNaming{ProposedAt: asked}, 0, errStorageWholeNotNamed)
+	judged("a person's of another device, the removal's own overtaken", StorageRemovalNaming{ProposedAt: asked, Nonce: own}, 0, errStorageWholeNotNamed)
+}
+
+// The nonce of the naming a removal signs is kept before anything is posted, so a run that a stop cuts off right after
+// its post still knows its own word.
+func TestStoreRemovalKeepsTheNonceOfItsNaming(t *testing.T) {
+	migration := newStorageRemovalTest(testConfigId("laptop"), testConfigId("nas"))
+	migration.StoreNamedAt = 0
+	steps := &storageRemovalTestSteps{nonce: []byte("the naming's own"), nameErr: errStorageMigrateRetryPending}
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore(), Client: storageMergeTestNoClient,
+		Removal: &StorageMigrationRemoval{Name: steps.Name, Keep: steps.Keep}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.nameRemoval(t.Context(), migration); !errors.Is(err, errStorageMigrateRetryPending) {
+		t.Fatalf("a naming cut off: %v", err)
+	}
+	kept, err := engine.Get(migration.MigrationId)
+	if err != nil || kept.StoreNamedAt != 0 || !kept.removesStore() {
+		t.Fatalf("a removal whose naming was cut off is kept as %+v, %v", kept, err)
+	}
+	if kept.namedAgain(ConfigIndexer{At: 8, Nonce: steps.nonce}) || !kept.namedAgain(ConfigIndexer{At: 8, Nonce: []byte("a person's naming")}) {
+		t.Errorf("a removal whose naming was cut off keeps the nonce %q", kept.StoreNamingNonce)
+	}
+}
+
+// A pass over the removals recorded on the device that keeps the store: one whose start named the device itself stands,
+// whether or not a stop left the place unrecorded. Once a person names the device, one that began goes on as an ordinary
+// move, and one that no one started goes, the ordinary move of the store in its place. One that runs by then stands until
+// its own last step reads the log, with no second move beside it.
+func TestStoreRemovalStandsUnderItsOwnNamingAlone(t *testing.T) {
+	for _, c := range []struct {
+		name                   string
+		begun, person, running bool
+	}{
+		{name: "its own naming", begun: true},
+		{name: "a person's once it began", begun: true, person: true},
+		{name: "a person's while it runs", begun: true, person: true, running: true},
+		{name: "a person's before anyone started it", person: true},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			across := newStorageAcrossTestNet(t)
+			net, held := across.net, across.store(across.holder)
+			asked, _ := net.log.State().StoreIndexer()
+			device := newStorageJoinTestDevice(t, net.networkId, across.next)
+			component := newTestStorageComponent(t, device.sidecar, false)
+			device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{component}}
+			engine := newStorageMigrateDriverTestEngine(t)
+
+			across.designate(across.next, across.holder)
+			named, _ := net.log.State().StoreIndexer()
+			migration := newStorageRemovalTest(across.holder.sidecarId, across.next.sidecarId)
+			migration.Source, migration.StoreProposedAt, migration.StoreNamedAt = held, asked.At, 0
+			migration.Destinations[0].GenesisSha256, migration.Destination.GenesisSha256 = held.GenesisSha256, held.GenesisSha256
+			if c.begun {
+				migration.State = SidecarMigrationPaused
+			} else {
+				migration.Destination = nil
+			}
+			if !c.person {
+				migration.StoreNamingNonce = named.Nonce
+			}
+			if err := engine.save(migration); err != nil {
+				t.Fatal(err)
+			}
+			if c.running {
+				release, err := engine.claimRun(migration.MigrationId)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			}
+			standing, err := device.sidecar.proposeStoreTake(t.Context(), engine, device.sidecar.currentIdentity(), held, true, net.log.State())
+			if err != nil || standing == nil {
+				t.Fatalf("what stands is %+v, %v", standing, err)
+			}
+			recorded, err := engine.List()
+			if err != nil || len(recorded) != 1 {
+				t.Fatalf("%d moves are recorded, %v", len(recorded), err)
+			}
+			if recorded[0].removesStore() != (!c.person || c.running) || (recorded[0].MigrationId == migration.MigrationId) != c.begun {
+				t.Errorf("recorded is %+v", recorded[0])
+			}
+		}()
 	}
 }
 

@@ -100,22 +100,30 @@ func harnessToolTurnWide(tool HarnessTool) bool {
 }
 
 // The keys a call of this agent touches: harnessCallKeys's, with the id of a child on another host, which only the agent
-// that launched it can tell, in place of <where>/<name>. So every spelling of one child is one key.
+// that launched it can tell, in place of <where>/<name>. So every spelling of one child is one key. An agent here may be
+// named as such a child is spelled, so a name is looked up in the order the call itself will: agent_stop and a wait for
+// one agent ask the caller's children elsewhere first, agent_prompt and a wait for several the agents here.
 func (self *harnessAgent) callKeys(tool HarnessTool, args []byte) []HarnessToolKey {
-	keys := harnessCallKeys(tool, args)
-	for i := range keys {
-		if keys[i].Kind != "agent" {
-			continue
+	return harnessCallKeysNamed(tool, args, func(name string, childrenFirst bool) string {
+		childId, child, err := self.linkedChildById(name)
+		linked := err == nil && child != nil
+		if linked && childrenFirst {
+			return childId.String()
 		}
-		if childId, child, err := self.linkedChildById(keys[i].Name); err == nil && child != nil {
-			keys[i].Name = childId.String()
+		if here := harnessAgentKeyName(tool, name); here != name || !linked {
+			return here
 		}
-	}
-	return keys
+		return childId.String()
+	})
 }
 
 // The keys one call touches whoever makes it, as the file header says.
 func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
+	return harnessCallKeysNamed(tool, args, func(name string, _ bool) string { return harnessAgentKeyName(tool, name) })
+}
+
+// harnessCallKeys, an agent: key named by agentKey, told whether the call asks its caller's children elsewhere first.
+func harnessCallKeysNamed(tool HarnessTool, args []byte, agentKey func(name string, childrenFirst bool) string) []HarnessToolKey {
 	if harnessToolTurnWide(tool) {
 		return []HarnessToolKey{}
 	}
@@ -226,12 +234,13 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 			if tool.Name() == HarnessToolAgentWait && len(target.Agents) > 0 {
 				keys := make([]HarnessToolKey, 0, len(target.Agents))
 				for _, name := range target.Agents {
-					keys = append(keys, HarnessToolKey{Kind: "agent", Name: harnessAgentKeyName(tool, name), ownCalls: true})
+					keys = append(keys, HarnessToolKey{Kind: "agent", Name: agentKey(name, false), ownCalls: true})
 				}
 				return keys
 			}
 			waits := tool.Name() == HarnessToolAgentWait
-			return []HarnessToolKey{{Kind: "agent", Name: harnessAgentKeyName(tool, target.Agent), Writes: !waits, ownCalls: waits}}
+			childrenFirst := waits || tool.Name() == HarnessToolAgentStop
+			return []HarnessToolKey{{Kind: "agent", Name: agentKey(target.Agent, childrenFirst), Writes: !waits, ownCalls: waits}}
 		}
 	case "ssh_exec", "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
 		var target struct {

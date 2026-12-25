@@ -153,3 +153,31 @@ func TestAuthFeatureHoldOutlivesAStoreThatLags(t *testing.T) {
 		t.Errorf("the follow that meets the base again: %v", err)
 	}
 }
+
+// The hold a restart kept is written again with every save, also while another stop answers for the log, as a
+// re-derivation's wait does: a second restart holds as the first did.
+func TestAuthFeatureHoldIsKeptBesideAnotherStop(t *testing.T) {
+	WithAuthFeaturesImplementedForTest(t, 0, nil)
+	world := newTestConfigClientWorld(t)
+	world.net.consentedMember("m")
+	world.publish()
+	settings := DefaultConfigClientSettings()
+	client := world.client(settings)
+	world.caughtUp(client)
+	client.Close()
+	log, holdAt := client.configLog.Load(), world.net.n+1
+	client.keptHold.Store(newConfigHold(holdAt, AuthFeatureAgentRepos))
+	func() {
+		log.stateLock.Lock()
+		defer log.stateLock.Unlock()
+		log.rederive = &ConfigForkError{N: world.net.n, UpgradeRequired: AuthFeatureListeners, Rederiving: true}
+	}()
+	if err := client.save(nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	restarted := world.client(settings)
+	defer restarted.Close()
+	if hold := restarted.keptHold.Load(); hold == nil || hold.N != holdAt || hold.UpgradeRequired != AuthFeatureAgentRepos {
+		t.Fatalf("the second restart's hold: %v", hold)
+	}
+}

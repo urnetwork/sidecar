@@ -270,6 +270,15 @@ type testSupportHost struct {
 	spendAction []byte
 	// the requests withdrawn, in order (support_outbox_acts.go's Discard)
 	withdrawn []Id
+	// what the person's list and patterns find, nil for nothing
+	scanShared func(text []byte) ([]RedactMatch, error)
+}
+
+func (self *testSupportHost) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	if self.scanShared == nil {
+		return nil, nil
+	}
+	return self.scanShared(text)
 }
 
 // The credential the host holds, which the scan refuses.

@@ -178,7 +178,9 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 	}
 	items := []PageApprovalItem{}
 	for _, item := range pending {
-		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm) || len(item.Decisions) == 0 {
+		// an act the person signed here that waits for others is a card without a decision, which says for whom
+		waits := item.Kind == SidecarApprovalProposal && item.Proposal != nil
+		if !waits && (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm || len(item.Decisions) == 0) {
 			continue
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: item.Kind, RaisedMillis: item.RaisedAt.UnixMilli(),
@@ -192,6 +194,9 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		}
 		if item.SafetyNumber == "" {
 			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
+		}
+		if waits {
+			view.Text = item.Proposal.Text
 		}
 		items = append(items, view)
 	}
@@ -507,7 +512,8 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 			}
 			recheck = func(ctx context.Context) error { return nil }
 			_, state := self.presenceState()
-			presence = state == PagePresenceReady
+			// taking a notice away signs nothing
+			presence = state == PagePresenceReady && item.Kind != SidecarApprovalProposal
 		}
 		decided := func(err error) {
 			if err == nil || errors.Is(err, ErrSidecarActPending) {

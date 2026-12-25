@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -83,6 +84,9 @@ const remoteHarnessComponentName = "remote-harnesses"
 
 // An attachment cannot be attempted without the host authorization checks.
 var ErrRemoteHarnessUnavailable = errors.New("no authorized harness is available for this target")
+
+// The holder of the member's enclave settings is away, so nothing is known of the target: it may be authorized still.
+var errRemoteHarnessUnread = fmt.Errorf("%w: its settings cannot be read now", ErrRemoteHarnessUnavailable)
 
 // Each enrolled device owns its binding.
 func init() {
@@ -269,6 +273,10 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 		list.NotBuilt = append(list.NotBuilt, "enclaves")
 	} else {
 		enclaves, err := host.Enclaves(ctx, member)
+		if errors.Is(err, errRemoteHarnessUnread) && !strings.HasPrefix(selected, "enclave:") {
+			// the devices are listed without them; only an enclave that was asked for is an error
+			enclaves, err = nil, nil
+		}
 		if err != nil {
 			return nil, nil, nil, err
 		}

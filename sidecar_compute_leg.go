@@ -271,3 +271,8 @@ func (self *Sidecar) gkmReaderKeyHeld(keySha256 []byte) (bool, error) {
 func sessionExportPi(ctx context.Context, export *RecordExport, args *RecordExportArgs) (*RecordExported, error) {
 	return nil, fmt.Errorf("%w: this leg writes no pi export", ErrRecordExportArgs)
 }
+
+// This leg reads no config head, so a member who signs an act is shown by its id.
+func (self *Sidecar) proposalMemberNames() map[Id]string {
+	return nil
+}

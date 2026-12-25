@@ -294,20 +294,16 @@ func (self *ConfigAuthority) Cascade(targetId Id, sinceN uint64) ([]DeviceRevoke
 	return plan.Items(), nil
 }
 
-// The first retained entry timed at or after lostAt, and its time; false when none is.
+// The first entry timed at or after lostAt, and its time; false when none is. A log keeps its entries from its retention
+// point on, days at most, so a loss from before them has the position after the newest entry this device knows to be
+// older, with no time: a since_n later than the loss would leave standing whatever a thief signed in between. It waits
+// for no follow: a person reports a stolen device while the log's holder is away too.
 func (self *ConfigAuthority) ProposedSince(lostAt time.Time) (uint64, time.Time, bool) {
-	self.client.followLock.Lock()
-	defer self.client.followLock.Unlock()
 	log := self.client.configLog.Load()
 	if log == nil {
 		return 0, time.Time{}, false
 	}
-	for _, kept := range log.kept {
-		if lostAt.UnixMilli() <= kept.entry.GetTimeMs() {
-			return kept.n, time.UnixMilli(kept.entry.GetTimeMs()), true
-		}
-	}
-	return 0, time.Time{}, false
+	return log.proposedSince(lostAt.UnixMilli())
 }
 
 // Calls callback with each entry applied from now on; the answer removes it.

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -90,5 +91,44 @@ func TestApprovalsDecideIsConfirmOnly(t *testing.T) {
 	}
 	if methods := urApproveMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves the approve methods")
+	}
+}
+
+// An act this device's person signed that waits for others is told in words, under the command that signed it and in the
+// list, and takes no decision; once it ended the notice is taken away on a yes.
+func TestUrTellsWhomAnActWaitsFor(t *testing.T) {
+	approvalId, proposalId, subject, alarmId := sidecar.NewId(), bytes.Repeat([]byte{0x9a}, 32), sidecar.NewId(), sidecar.NewId()
+	waits := "The revocation of device phone has not taken effect: it waits for one more Owner's or Admin's signature (ada@team.example)."
+	waiting := &sidecar.SidecarApprovalItem{
+		ApprovalId: approvalId, Kind: sidecar.SidecarApprovalProposal, SidecarId: &subject, ProposalId: proposalId, Decisions: []string{},
+		Proposal: &sidecar.SidecarProposalStanding{Outcome: sidecar.SidecarProposalWaiting, Text: waits},
+	}
+	target := &testUrApprovalsTarget{
+		items: []*sidecar.SidecarApprovalItem{waiting, {
+			ApprovalId: alarmId, Kind: sidecar.SidecarApprovalAdmissionAlarm, SidecarId: &subject, Decisions: []string{sidecar.SidecarDecisionRevoke},
+		}},
+		revokePlan: &sidecar.DeviceRevokePlan{SidecarId: subject, Reason: sidecar.DeviceRevokeCompromise, Signatures: 2},
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	for _, args := range [][]string{{"ur", "approve"}, {"ur", "approve", approvalId.String()}, {"ur", "approve", alarmId.String(), "--revoke"}} {
+		stdout.Reset()
+		if code := cli.main(context.Background(), args); code != urExitOk || !strings.Contains(stdout.String(), waits) {
+			t.Fatalf("%v: exit %d: %q %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+	if len(target.decisions) != 1 || target.decisions[0] != alarmId.String()+" revoke" || strings.Contains(stdout.String(), ": revoke\n") {
+		t.Fatalf("decided %v and said %q", target.decisions, stdout.String())
+	}
+
+	waiting.Decisions = []string{sidecar.SidecarDecisionDeny}
+	waiting.Proposal = &sidecar.SidecarProposalStanding{Outcome: sidecar.SidecarProposalLapsed, Text: "It lapsed. The device is not revoked."}
+	tty = &testTty{lines: []string{"yes"}}
+	stdout.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "is not revoked") ||
+		len(target.decisions) != 2 || target.decisions[1] != approvalId.String()+" deny" {
+		t.Fatalf("the end: exit %d, %v: %q", code, target.decisions, stdout.String())
 	}
 }

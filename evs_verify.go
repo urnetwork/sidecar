@@ -331,10 +331,13 @@ type evsKindAdminState interface {
 }
 
 // Whether sidecarId administers the repo by its kind, which no row of the repo says and AclState.EvsAccess gives alike:
-// every config writer the config repo (owner decision 352), and each consented one its team's directory (§8.5, D-ACL-24).
+// every config writer the config repo (owner decision 352), each consented one its team's directory (§8.5, D-ACL-24), and
+// an Owner's or Admin's its Team's record (§8.8's team_record row; AclState.TeamRecordRoleAdmin).
 func evsKindAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
 	kind := repo.GetKind()
-	if kind != protocol.RepoKind_REPO_KIND_CONFIG && kind != protocol.RepoKind_REPO_KIND_DIRECTORY {
+	switch kind {
+	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_DIRECTORY, protocol.RepoKind_REPO_KIND_TEAM_RECORD:
+	default:
 		return false
 	}
 	writers, ok := state.(evsKindAdminState)
@@ -345,7 +348,13 @@ func evsKindAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool 
 		return true
 	}
 	acl, err := writers.Acl()
-	return err == nil && acl.Consented(sidecarId)
+	if err != nil {
+		return false
+	}
+	if kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD {
+		return acl.TeamRecordRoleAdmin(sidecarId)
+	}
+	return acl.Consented(sidecarId)
 }
 
 // Checks whether sidecarId is one of repoId's standing admins in state, as re-seed and unpinned moved statements require.

@@ -317,6 +317,8 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintf(tty, ", from entry %d", plan.SinceN)
 		if plan.SinceTimeMs != 0 {
 			fmt.Fprintf(tty, " (%s)", time.UnixMilli(plan.SinceTimeMs).UTC().Format(time.RFC3339))
+		} else {
+			fmt.Fprint(tty, " (older than the entries this device keeps, so its time is not known)")
 		}
 	}
 	fmt.Fprintln(tty)
@@ -369,6 +371,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return urDeviceRefusalError(reply.Refusal)
 	case reply.ProposalId != "":
 		cli.printf("authority_pending: device %s is suspended, and revoked once another admin's device runs\n  ur approve %s\n", plan.SidecarId, reply.ProposalId)
+		urPrintProposalWaits(ctx, cli, reply.ProposalId)
 	case reply.Pending:
 		cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
 	default:

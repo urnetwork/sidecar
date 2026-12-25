@@ -52,7 +52,7 @@ func TestEvsQueueGoesOntoTheIslandOfALeftDevice(t *testing.T) {
 		return nil
 	}
 	take := func() (bool, error) {
-		return queue.takeLeft(context.Background(), [32]byte{3}, func(_ context.Context, repo *evsQueueLeftRepo) error {
+		return queue.takeLeft(context.Background(), [32]byte{3}, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
 			placed += 1
 			if repo.RepoId != writer.world.repoId || repo.Name != "notes" || repo.IslandRepoId == repo.RepoId || repo.IslandRepoId == (Id{}) {
 				t.Errorf("the island's repo is made as %+v", repo)
@@ -98,6 +98,140 @@ func TestEvsQueueGoesOntoTheIslandOfALeftDevice(t *testing.T) {
 	}
 }
 
+// No repo of the island was deleted there.
+func evsQueueTestNoneGone(Id) bool {
+	return false
+}
+
+// The storage status counts each change where it is: on its way onto the island, or left over, which is what `ur storage
+// left` lists. A repo the person deleted on the island while its changes still came is made there no second time, and what
+// had not come is left over, under the name it had.
+func TestEvsQueueCountsWhatIsOnItsWayApartFromWhatStays(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left, own := writer.holder.genesis, [32]byte{3}
+	writer.holder.goAway()
+	writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
+	writer.queue(t, "draft.txt", []byte("a draft"), 2, nil)
+	counted := func(when string, going int, stays int) {
+		t.Helper()
+		client := writer.test.client
+		state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+		client.fillQueueStatus(state)
+		if state.Queued != going || state.Left != stays {
+			t.Errorf("%s the status counts %d on their way and %d left, not %d and %d", when, state.Queued, state.Left, going, stays)
+		}
+		if records, _, err := client.writeQueue().leftBehind(own); err != nil || len(records) != stays {
+			t.Errorf("%s %d changes are listed, not %d, %v", when, len(records), stays, err)
+		}
+	}
+	if err := writer.test.client.writeQueue().noteLeft(left, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+	counted("as the store left", 2, 0)
+	writer.holder.genesis = own
+	writer.restart(t)
+	counted("after a restart", 2, 0)
+
+	islandRepoId := Id{}
+	stop := errors.New("the test's stop")
+	take := func(gone func(Id) bool) (bool, error) {
+		return writer.test.client.writeQueue().takeLeft(t.Context(), own, gone, func(_ context.Context, repo *evsQueueLeftRepo) error {
+			islandRepoId = repo.IslandRepoId
+			return stop
+		})
+	}
+	if taken, err := take(evsQueueTestNoneGone); taken || !errors.Is(err, stop) {
+		t.Fatalf("a repo that is not made leaves the queue taken %t, %v", taken, err)
+	}
+	counted("once a repo could not be made", 2, 0)
+	made := islandRepoId
+	islandRepoId = Id{}
+	for range 2 {
+		if taken, err := take(func(repoId Id) bool { return repoId == made }); err != nil || !taken || islandRepoId != (Id{}) {
+			t.Fatalf("a deleted repo leaves the queue taken %t, %v, and is made as %s", taken, err, islandRepoId)
+		}
+	}
+	counted("once the person deleted the repo", 0, 2)
+	if _, names, err := writer.test.client.writeQueue().leftBehind(own); err != nil || names[writer.world.repoId.String()] != "notes" {
+		t.Errorf("the changes left are named %v, %v", names, err)
+	}
+	writer.restart(t)
+	counted("after one more restart", 0, 2)
+}
+
+// A change on its way onto the island that an import of an older export sets aside goes there no more: it is left over.
+func TestEvsQueueCountsAChangeAnImportSetAsideAsLeft(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left := writer.holder.genesis
+	writer.holder.goAway()
+	writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
+	client := writer.test.client
+	queue := client.writeQueue()
+	if err := queue.noteLeft(left, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+	if _, waited, err := queue.asideOf(writer.world.repoId, NewId(), left[:]); err != nil || waited != 1 {
+		t.Fatalf("the import sets %d changes aside, %v", waited, err)
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if client.fillQueueStatus(state); state.Queued != 0 || state.Left != 1 {
+		t.Errorf("the status counts %d on their way and %d left", state.Queued, state.Left)
+	}
+}
+
+// A repo that cannot be made or written yet keeps no other's changes back.
+func TestEvsQueueBringsTheOthersPastARepoThatCannotCome(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left, own := writer.holder.genesis, [32]byte{3}
+	writer.holder.goAway()
+	change := writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
+	client := writer.test.client
+	queue := client.writeQueue()
+	if err := queue.noteLeft(left, func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }); err != nil {
+		t.Fatal(err)
+	}
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stuckId := NewId()
+	note.Repos = append([]*evsQueueLeftRepo{{RepoId: stuckId, Name: "stuck", IslandRepoId: NewId()}}, note.Repos...)
+	if err := evsCacheWriteJson(store, evsQueueLeftName, note); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := StorageEndpoint{Url: "https://evs.example", Transport: &evsTestTransport{handler: writer.server}, PeerAuthenticated: true}
+	if err := client.SetStoreEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("the test's stop")
+	placed := map[Id]int{}
+	for _, stuck := range []error{stop, stop, nil} {
+		taken, err := queue.takeLeft(t.Context(), own, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
+			placed[repo.RepoId] += 1
+			if repo.RepoId == stuckId {
+				return stuck
+			}
+			// the world's one repo stands in for the island's
+			repo.IslandRepoId = writer.world.repoId
+			return nil
+		})
+		if !errors.Is(err, stuck) || taken != (stuck == nil) {
+			t.Fatalf("with %v at one repo the queue is taken %t, %v", stuck, taken, err)
+		}
+		if entry := writer.entry(t, change); entry.State != EvsQueueCommitted {
+			t.Errorf("with %v at one repo the other's change is %+v", stuck, entry)
+		}
+	}
+	if placed[stuckId] != 3 || placed[writer.world.repoId] != 1 {
+		t.Errorf("the repos were made %v times", placed)
+	}
+	writer.requireRead(t, "notes.txt", []byte("a line"))
+}
+
 // A device that uses the store again, before its changes went onto an island, has them delivered there.
 func TestEvsQueueStaysForAStoreThatTookTheDeviceBack(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
@@ -107,7 +241,7 @@ func TestEvsQueueStaysForAStoreThatTookTheDeviceBack(t *testing.T) {
 	if err := queue.noteLeft(writer.holder.genesis, func(Id) (string, evsQueueLeftFate) { return "", evsQueueLeftGoes }); err != nil {
 		t.Fatal(err)
 	}
-	taken, err := queue.takeLeft(context.Background(), writer.holder.genesis, func(context.Context, *evsQueueLeftRepo) error {
+	taken, err := queue.takeLeft(context.Background(), writer.holder.genesis, evsQueueTestNoneGone, func(context.Context, *evsQueueLeftRepo) error {
 		t.Error("a repo was made in the store the changes are for")
 		return nil
 	})
@@ -168,7 +302,7 @@ func TestEvsQueueOfADeviceThatWasOffIsNotedWithNoClient(t *testing.T) {
 	writer.restart(t)
 	stop := errors.New("the test's stop")
 	var noted []evsQueueLeftRepo
-	_, err := writer.test.client.writeQueue().takeLeft(t.Context(), writer.holder.genesis, func(_ context.Context, repo *evsQueueLeftRepo) error {
+	_, err := writer.test.client.writeQueue().takeLeft(t.Context(), writer.holder.genesis, evsQueueTestNoneGone, func(_ context.Context, repo *evsQueueLeftRepo) error {
 		noted = append(noted, *repo)
 		return stop
 	})

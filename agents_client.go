@@ -108,6 +108,8 @@ type AgentsClient struct {
 
 	stateLock      sync.Mutex
 	alarmedPushIds map[Id]bool
+	// What this device last failed to read beside what it could (unreadTooLong).
+	unread map[agentsUnreadKey]*agentsUnread
 	// One ephemeral, session-bound proof slot per active receiving management connection.
 	managementDeposits map[*agentsManagementDeposit]bool
 	// held across a taken record's read and rewrite in the sealed store (agents_deliver.go), never with stateLock
@@ -139,7 +141,8 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{}, teamInboxToken: make(chan struct{}, 1)}, nil
+	return &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
+		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1)}, nil
 }
 
 // Registers the client on every Sidecar of a compute leg.
@@ -366,9 +369,69 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 
 // A card as a reader takes it, at place.
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	return agentsReaderCheck(ctx, evsLooked(ctx, place.agentsRepo), place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+	read, err := agentsReaderCheck(ctx, evsLooked(ctx, place.agentsRepo), place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
 		self.alarm(place.agentsRepoId, version)
 	})
+	if err == nil || errors.Is(err, ErrAgentCardWithheld) {
+		self.wasRead(agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard},
+			agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard})
+	}
+	return read, err
+}
+
+// What a store or gkm did not give while the reader had the rest of what it judges a message by. Each is counted for
+// itself, since a store that comes back during a pass answers for a message after it failed the cards.
+type agentsUnreadWhat int
+
+const (
+	// a card that a list of the cards names, others of which were read
+	agentsUnreadListedCard agentsUnreadWhat = iota
+	// the card of a message's sender
+	agentsUnreadSenderCard
+	// the key that confirms the repo of another member's sender
+	agentsUnreadLabelKey
+)
+
+// One thing of the agents repo that this device failed to read: name's, or the repo's own where name is empty.
+type agentsUnreadKey struct {
+	repoId Id
+	name   AgentName
+	what   agentsUnreadWhat
+}
+
+// The first and the last of some reads that failed one after another.
+type agentsUnread struct {
+	first time.Time
+	last  time.Time
+}
+
+// Whether the read of key that just failed is to be waited for no more, since its reads have failed for
+// SkillSettings.CardUnreadTimeout: the reader then goes on without, as beside a withheld card. So who fails one read for
+// good hides no message, and holds up none of another sender's. A read its caller gave up says nothing of the store.
+func (self *AgentsClient) unreadTooLong(ctx context.Context, key agentsUnreadKey) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	unread := self.unread[key]
+	if unread == nil || self.settings.CardUnreadTimeout+self.settings.WatchRetryWait < now.Sub(unread.last) {
+		// nobody asked for it in between, so nothing says that it failed all the while
+		unread = &agentsUnread{first: now}
+		self.unread[key] = unread
+	}
+	unread.last = now
+	return self.settings.CardUnreadTimeout <= now.Sub(unread.first)
+}
+
+// Ends the wait for keys, which were read.
+func (self *AgentsClient) wasRead(keys ...agentsUnreadKey) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, key := range keys {
+		delete(self.unread, key)
+	}
 }
 
 // readCard at place for one pass: each name is read once, and the pass answers it again from that read.
@@ -426,7 +489,7 @@ func (self *AgentsClient) Card(ctx context.Context, name AgentName) (*AgentCardV
 }
 
 // Every card in this member's agents repo, by name, held to its writers: retired ones only where includeRetired, a path
-// withheld left out, at most SkillSettings.CardListMaxCount names read.
+// withheld left out, and one its store will not give (unreadTooLong), at most SkillSettings.CardListMaxCount names read.
 func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*AgentCardView, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
@@ -448,18 +511,39 @@ func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, inc
 		return nil, err
 	}
 	views := []*AgentCardView{}
+	failed := map[AgentName]error{}
+	answered := false
 	for _, name := range names {
 		read, err := readCard(name)
-		if errors.Is(err, ErrAgentCardWithheld) {
+		if err != nil && !errors.Is(err, ErrAgentCardWithheld) {
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			failed[name] = err
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		if read.Card == nil || (read.Card.IsRetired() && !includeRetired) {
+		answered = true
+		if err != nil || read.Card == nil || (read.Card.IsRetired() && !includeRetired) {
 			continue
 		}
 		views = append(views, self.view(read))
+	}
+	var firstErr error
+	for _, name := range names {
+		err := failed[name]
+		if err == nil {
+			continue
+		}
+		if answered && self.unreadTooLong(ctx, agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard}) {
+			// the store answers, but not for this card
+			continue
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return views, nil
 }

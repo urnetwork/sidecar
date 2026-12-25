@@ -6,14 +6,17 @@
 // writes from, and in a format-2 log the search index's part of it.
 //
 //	who       only admin on the log erases (§11.12): a repo admin of a team log, and in a vault a consented device of
-//	          its owner, which files its own RepoAdmin{add} with the first erasure its person confirms there; a person's
+//	          its owner. A device that is neither the log's maker nor named by its access log files its own
+//	          RepoAdmin{add} with the first erasure its person confirms there: in a vault its owner's, and in the Team
+//	          record an Owner's or Admin's, which administers it by its role (§8.8); a person's
 //	          erasure, reason 1 or 3, runs only once its command was confirmed on /dev/tty or in an app's UI and never
 //	          from a caller with a harness process among its ancestors (§5.8), so no MCP tool and no prompt-injected
 //	          shell reaches it; a class 7 entry, which lasts as long as the log, is refused
 //	journal   one file a erasure, written before the first push and after each step, so a restart goes on from evs's
 //	          state: Resume sends a journaled ERASE again under its push id, which evs answers as it answered it, and
 //	          takes up the step the journal names. An erasure that waits, or that a failure stopped after its first
-//	          ERASE, is tried again by the record's loop from its journal's next try (hookErasures)
+//	          ERASE, is tried again by the record's loop from its journal's next try (hookErasures), and one that a kill cut
+//	          off after it drew its ERASEs at the loop's next pass
 //	copies    step 1: the log is read to its head, every stream and deposit ref (RECORD.md section 8's every copy): the
 //	          named entries are marked erased in this device's reader before anything else, so an ingest pass refuses
 //	          them (section 5.4's erased step); a log this device ingests is ingested first, so a deposit holding a named
@@ -21,8 +24,10 @@
 //	          at the storage limit, has its slot named in the ERASE and is consumed, its batch's other entries then a gap
 //	erase     step 2: the ERASEs name every copy's (key_slot_id, key_index) and those deposit slots, at most
 //	          EraseKeyCount a push, the first holding the entries' own keys, so at the storage limit the bodies go at
-//	          once; each carries the erasure id, whether it completes the erasure, and as its sealed note the erasure's
-//	          ErasureBody, so a reader that holds only the ERASE knows which entries it took; NOTHING_TO_ERASE is done.
+//	          once, and none that an ERASE took before, as a redaction's of an entry the person then erases, which would
+//	          leave that erasure no key to say complete with (evs_erase_completion.go); each carries the erasure id,
+//	          whether it completes the erasure, and as its sealed note the erasure's ErasureBody, so a reader that holds
+//	          only the ERASE knows which entries it took; NOTHING_TO_ERASE is done.
 //	          evs takes them under a preservation hold too (owner decision 133)
 //	reread    step 3: the log's streams are read to their heads again and a copy found now is erased as step 2's
 //	          were, so every copy's ERASE is on the erasure ref before the CUT (15.2.10's fence)
@@ -60,7 +65,9 @@
 //	late      a log admin's daemon that reads, at a later sync, a live copy of an entry an erasure names ERASEs that
 //	          copy's key row under the same erasure id, its note the erasure's own, then takes steps 4 to 6 for that
 //	          copy, the CUT adding its documents to the erasure's set entry (EraseLateCopies); no second erasure entry
-//	          is written, the first naming the entry. Its rewrite lists before it trusts a complete it reads
+//	          is written, the first naming the entry. Where the erasure was not complete before, its device may never
+//	          list the rest, and this copy's part would end it all the same, so that CUT lists every document of the
+//	          entries the note names. Its rewrite lists before it trusts a complete it reads
 //	          (IndexRewriteArgs.Relisted), so another device's ERASE that ended the erasure after this copy's reopened
 //	          it leaves no file holding the copy's documents unrewritten
 //	complete  in a format-2 log an erasure is complete while its newest ERASE says so (recordEraseNewestStore and the
@@ -304,6 +311,18 @@ type recordEraseJournal struct {
 	Note []byte `json:"note,omitempty"`
 	// When the record's loop goes on with an erasure that waits or that a failure stopped, in Unix ms; 0 for none.
 	NextTryMillis int64 `json:"next_try_ms,omitempty"`
+	// When that was set, 0 in an older build's journal: later than now, the clock was set back since.
+	DeferredMillis int64 `json:"deferred_ms,omitempty"`
+}
+
+// Whether the record's loop goes on with the erasure at nowMillis. One whose ERASEs are drawn and that names no next try
+// was cut off by a kill, and Resume did not come to it where an earlier one failed. A wait that a clock ahead of this one
+// set is over: it would last as long as that clock was ahead.
+func (self *recordEraseJournal) due(nowMillis int64) bool {
+	if self.NextTryMillis == 0 {
+		return self.Step != recordEraseStepPlanned || 0 < len(self.Erases)
+	}
+	return self.NextTryMillis <= nowMillis || nowMillis < self.DeferredMillis
 }
 
 // One ERASE of an erasure.
@@ -632,19 +651,34 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 	return self.run(ctx, journal)
 }
 
-// Whether sidecarId erases in logId: an admin of the log, and of a vault a consented device of its owner.
+// Whether sidecarId erases in logId: an admin of the log that keeps a stream there, so a deposit holding an entry it
+// erases is taken in first and the deposit's other entries are kept, and of a vault a consented device of its owner.
 func recordEraseAdmin(auth RecordAuthView, sidecarId Id, logId Id) error {
-	if !auth.Admins(logId, sidecarId) || (!recordIsTeamLog(auth, logId) && !auth.Consented(logId, sidecarId)) {
+	erases := auth.Admins(logId, sidecarId)
+	if recordIsTeamLog(auth, logId) {
+		erases = erases && recordKeepsStream(auth, sidecarId, logId)
+	} else {
+		erases = erases && auth.Consented(logId, sidecarId)
+	}
+	if !erases {
 		return fmt.Errorf("%w: %s", ErrRecordEraseNotAdmin, logId)
 	}
 	return nil
 }
 
-// Whether this device can make itself an admin of args' log: its owner's consented devices write a vault, and V's owner
-// erases there from any of them (RECORD.md section 8), so the log takes such a device's own RepoAdmin{add} (§8.8).
+// Whether this device can take up erasing in args' log with a RepoAdmin{add} of its own, which the log takes of it
+// (§8.8): V's owner erases there from any consented device, each of which writes it (RECORD.md section 8), and an
+// Owner's or Admin's device administers T by its role. In T the row is what says, in the network's own log and before
+// anything goes, which device erases there, and it has the device keep T from then on (recordKeepsStream).
 func (self *RecordEraser) joinsAdmins(auth RecordAuthView, args *RecordEraseArgs) bool {
 	sidecarId := self.record.writer.sidecarId
-	return args.Reason == RecordErasureReasonPerson && self.statements(args) != nil && !recordIsTeamLog(auth, args.LogId) &&
+	if self.statements(args) == nil {
+		return false
+	}
+	if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil && *teamRecordId == args.LogId {
+		return (args.Reason == RecordErasureReasonPerson || args.Reason == RecordErasureReasonModeration) && auth.Admins(args.LogId, sidecarId)
+	}
+	return args.Reason == RecordErasureReasonPerson && !recordIsTeamLog(auth, args.LogId) &&
 		auth.Consented(args.LogId, sidecarId) && auth.Writes(args.LogId, sidecarId)
 }
 
@@ -663,8 +697,9 @@ func (self *RecordEraser) statements(args *RecordEraseArgs) EvsFileStatementFunc
 	return bound()
 }
 
-// Has this device erase in args' log. Only a vault's creating device is its admin from the start: another of its
-// owner's devices files its own admin row as part of the first erasure its person confirms there.
+// Has this device erase in args' log. Only the device that made a vault or the Team record has its admin row from the
+// start: another of the vault's owner's devices, and another Owner's or Admin's for the record, files its own as part of
+// the first erasure its person confirms there.
 func (self *RecordEraser) joinAdmins(ctx context.Context, args *RecordEraseArgs) error {
 	writer := self.record.writer
 	auth := writer.auth()
@@ -674,7 +709,7 @@ func (self *RecordEraser) joinAdmins(ctx context.Context, args *RecordEraseArgs)
 	}
 	admin := &protocol.RepoAdmin{RepoId: args.LogId.Bytes(), SidecarId: writer.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
 	if err := self.statements(args)(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
-		return fmt.Errorf("record erase: make this device an admin of the vault: %w", err)
+		return fmt.Errorf("record erase: make this device an admin of the log: %w", err)
 	}
 	return recordEraseAdmin(writer.auth(), writer.sidecarId, args.LogId)
 }
@@ -722,7 +757,7 @@ func (self *RecordEraser) tend(ctx context.Context) {
 		looked := func() bool {
 			erasing.stateLock.Lock()
 			defer erasing.stateLock.Unlock()
-			if lookedAt, ok := erasing.othersLogIdLooks[logId]; ok && now.Before(lookedAt.Add(self.settings.RetryInterval)) {
+			if lookedAt, ok := erasing.othersLogIdLooks[logId]; ok && now.Before(lookedAt.Add(self.settings.RetryInterval)) && !now.Before(lookedAt) {
 				return true
 			}
 			erasing.othersLogIdLooks[logId] = now
@@ -776,7 +811,7 @@ func (self *RecordEraser) resumeDue(ctx context.Context) error {
 	}
 	now := self.record.writer.clock.Now().UnixMilli()
 	for _, journal := range journals {
-		if journal.NextTryMillis == 0 || now < journal.NextTryMillis {
+		if !journal.due(now) {
 			continue
 		}
 		if _, err := self.run(ctx, journal); err != nil {
@@ -982,6 +1017,8 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 	reader := self.record.reader
 	streams := writer.boundStreams()
 	logId := journal.LogId
+	// a plan that drew no ERASE, every key gone before, is made again where the erasure stopped after it
+	journal.Erased, journal.Missing, journal.Consumes = nil, nil, nil
 	named := map[Id]bool{}
 	for _, entryId := range journal.EntryIds {
 		named[entryId] = true
@@ -1065,6 +1102,7 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 			}
 		}
 	}
+	keys = reader.keysStanding(logId, keys)
 	if index != nil {
 		// format 2: the documents its CUT would list now, a late read adding at most a few
 		documents, _, err := self.documentsOf(ctx, index, logId, journal.EntryIds, nil)
@@ -1257,7 +1295,7 @@ func (self *RecordEraser) reread(ctx context.Context, journal *recordEraseJourna
 	if journal.Listing && index == nil {
 		return ErrRecordEraseIndexUnavailable
 	}
-	erases, err := self.drawErases(keys, journal.endsAtErase())
+	erases, err := self.drawErases(reader.keysStanding(journal.LogId, keys), journal.endsAtErase())
 	if err != nil {
 		return err
 	}
@@ -1274,7 +1312,7 @@ func (self *RecordEraser) deferJournal(journal *recordEraseJournal, nextTry time
 	if nextTry.Before(now.Add(self.settings.RetryInterval)) {
 		nextTry = now.Add(self.settings.RetryInterval)
 	}
-	journal.NextTryMillis = nextTry.UnixMilli()
+	journal.NextTryMillis, journal.DeferredMillis = nextTry.UnixMilli(), now.UnixMilli()
 	if err := self.writeJournal(journal); err != nil {
 		self.record.writer.log.Warningf("[record]an erasure's next try was not journaled: %s", err)
 	}
@@ -1729,6 +1767,7 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 			}
 		}
 	}
+	complete := recordEraseCompleteByNewest(erasures, (*RecordStreamErasure).completionState)
 	groups, err := read(entryErasureIds, journaled, erasedKeys)
 	if err != nil {
 		return nil, err
@@ -1763,9 +1802,15 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 			for _, key := range keys {
 				lateKeys[*key] = true
 			}
-			documents, cards, err := self.documentsOf(ctx, index, logId, entryIds, func(entryCopy *RecordEntryCopy) bool {
+			listed, include := entryIds, func(entryCopy *RecordEntryCopy) bool {
 				return lateKeys[RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}]
-			})
+			}
+			if !complete[erasureId] {
+				// the device that began it has not ended it, and may never: the end of this copy's part is the erasure's, so
+				// it lists all that the erasure took
+				listed, include = recordErasureEntryIds(body), nil
+			}
+			documents, cards, err := self.documentsOf(ctx, index, logId, listed, include)
 			if err != nil {
 				return results, err
 			}
@@ -1788,6 +1833,17 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 		}
 	}
 	return results, nil
+}
+
+// The entries an erasure's body names.
+func recordErasureEntryIds(body *protocol.ErasureBody) []Id {
+	entryIds := []Id{}
+	for _, entryId := range body.GetEntryIds() {
+		if len(entryId) == len(Id{}) {
+			entryIds = append(entryIds, Id(entryId))
+		}
+	}
+	return entryIds
 }
 
 // Takes up, in a format-2 log, each erasure another device began and did not end (§11.12's reconcile row; §16.8's
@@ -1854,12 +1910,7 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 			continue
 		}
 		body, _ := recordErasureNoteBody(first)
-		entryIds := []Id{}
-		for _, entryId := range body.GetEntryIds() {
-			if len(entryId) == len(Id{}) {
-				entryIds = append(entryIds, Id(entryId))
-			}
-		}
+		entryIds := recordErasureEntryIds(body)
 		documents, cards, err := self.documentsOf(ctx, index, logId, entryIds, nil)
 		if err != nil {
 			return results, err

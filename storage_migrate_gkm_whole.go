@@ -357,6 +357,7 @@ func (self *EvsRepo) PlaceWholeMigration(ctx context.Context, migrationId Id) er
 	call := evsPlaceCall(self.repoId)
 	call.path += "?migration=whole-" + evsUrlId(migrationId)
 	// the destination adopted the log just now, which its gate may not hold yet
+	call.tokenOnce = true
 	err := self.callFreshAdmin(ctx, call, storageWholePlaceLagging)
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY) {
 		return fmt.Errorf("%w: %w", errStorageWholeStillFreeing, err)

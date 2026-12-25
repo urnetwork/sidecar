@@ -265,6 +265,30 @@ func TestAgentCallsKeyAChildElsewhereByItsId(t *testing.T) {
 			t.Errorf("%s %s touches %v, want %v", sample.tool, sample.args, names, sample.want)
 		}
 	}
+	// the host of a child names it, and by no id that is already someone's
+	for id, free := range map[Id]bool{NewId(): true, helper.registration.Agent: false, other.Id(): false, lead.Id(): false} {
+		if lead.childIdFree(id) != free {
+			t.Errorf("a child elsewhere that comes with the id %s is taken %v, want %v", id, !free, free)
+		}
+	}
+	// an agent here named as the child is spelled: each call keys the one it meets
+	for _, spelled := range []string{helperId, "box/helper"} {
+		same := world.agent(t, &HarnessAgentSpec{Name: spelled}).(*harnessAgent)
+		for _, sample := range []struct {
+			tool string
+			args string
+			want string
+		}{
+			{tool: HarnessToolAgentStop, args: `{"agent":"` + spelled + `"}`, want: helperId},
+			{tool: HarnessToolAgentWait, args: `{"agent":"` + spelled + `"}`, want: helperId},
+			{tool: HarnessToolAgentWait, args: `{"agents":["` + spelled + `"]}`, want: same.Id().String()},
+			{tool: HarnessToolAgentPrompt, args: `{"agent":"` + spelled + `","text":"go on"}`, want: same.Id().String()},
+		} {
+			if keys := keysOf(lead, sample.tool, sample.args); len(keys) != 1 || keys[0].Name != sample.want {
+				t.Errorf("%s %s beside an agent here of that name touches %v, want %s", sample.tool, sample.args, keys, sample.want)
+			}
+		}
+	}
 	for _, spellings := range [][2]string{{"box/helper", helperId}, {helperId, "box/helper"}} {
 		queue := &harnessKeyQueue{}
 		queue.reserveCall(lead.Id(), keysOf(lead, HarnessToolAgentStop, `{"agent":"`+spellings[0]+`"}`), "stop")

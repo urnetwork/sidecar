@@ -5,8 +5,9 @@
 // the hook, and it ends as ordinary descending pushes, each carrying its own EvsImport over its own commits.
 //
 //	refuse   a sha256 <dir>; a caller that is no repo admin at its newest verified state; a target that is a shared
-//	         ref with a tip this import did not put there, an owned ref of another sidecar, or a ref under
-//	         ur/<this sidecar>/import/; a source tip that does not descend from an owned target's own, without force
+//	         ref with a tip this import did not put there, a ref that keeps files, an owned ref of another sidecar, or a
+//	         ref under ur/<this sidecar>/import/; a source tip that does not descend from an owned target's own, without
+//	         force
 //	fetch    git fetch --no-tags <dir> <ref>:refs/ur/import/<id> into the bare repository, with no fsck
 //	record   local/<repo>/import/<id>, EvsImportRecord {dir, ref, source tip, target, cuts, force, helpers},
 //	         rewritten whole and durable before a helper's first push; a rerun of the command resumes it
@@ -25,7 +26,9 @@
 //	clean    once the target is at the source tip, every helper deleted by a DELETE push, the most deeply nested
 //	         first, a helper evs shows deleted already skipped; then refs/ur/import/<id> and the record go
 //	resume   a helper is found by its (merge, parent) pair, never its number: one done returns at once, one open
-//	         goes on from its own tip, one whose ref was deleted while open is abandoned and its pair numbered again
+//	         goes on from its own tip, one whose ref was deleted while open is abandoned and its pair numbered again.
+//	         A target somebody pushed to since is never forced, an owned one neither: past the source tip the import
+//	         is done, short of it refused. Force is for the tip the target had as the import began
 //	abandon  `--abandon` runs clean, drops refs/ur/import/<id> and the record, and leaves the target at its cut
 //	status   each unfinished import with its target, the cut reached and its helpers; each helper ref of this
 //	         sidecar no record names, which its owner removes with git push --delete (ur status)
@@ -66,7 +69,14 @@ var (
 	// A first-parent step no helper can bring within a push's bounds (DESIGN-DETAILS 8.2.6's hard bounds): stopped
 	// before any evs write for the step, naming the commit and the bound. What the import brought stays.
 	ErrEvsImportStepBound = errors.New("evs: an import step past a push's bounds")
+	// Someone pushed to an import's target since its last cut.
+	errEvsImportTargetWentOn = errors.New("evs: the target has a push since that is not the import's, which it does not force off; " +
+		"what came stays, and --abandon ends the import")
 )
+
+// An import into a ref that keeps files: its head moves with every file written, so no push of the import would ever be the
+// next one.
+var errEvsImportIntoFiles = fmt.Errorf("%w: a ref that keeps files, not commits", ErrEvsImportRefused)
 
 // The ref prefix in a mount's bare repository at which an import keeps its source tip (8.2.2).
 const evsLocalImportRefPrefix = evsLocalDaemonRefPrefix + "/import/"
@@ -100,6 +110,8 @@ type EvsGitRefState struct {
 	Tip     *EvsGitOid
 	LastTip *EvsGitOid
 	Deleted bool
+	// It keeps files one by one, as the last replay found it, and takes no commit.
+	Files bool
 	// An overlay's base, nil for none.
 	Base *protocol.EvsOverlay
 	// The version a replaying check refused, 0 for none: the ref takes nothing but a DELETE until one (8.5).
@@ -117,6 +129,8 @@ type EvsImportRecord struct {
 	Target    []byte   `json:"target"`
 	Cuts      []string `json:"cuts,omitempty"`
 	Force     bool     `json:"force,omitempty"`
+	// The tip Force takes off the target, "" for one that had none; nil in a record without Force or of an older build.
+	Over *string `json:"over,omitempty"`
 	// In the order first needed.
 	Helpers []*EvsImportHelper `json:"helpers,omitempty"`
 }
@@ -208,10 +222,11 @@ type evsImporter struct {
 	store     SidecarStore
 	sidecarId Id
 
-	importId EvsImportId
-	record   *EvsImportRecord
-	objects  *EvsLocalObjects
-	result   *EvsImportResult
+	importId  EvsImportId
+	record    *EvsImportRecord
+	sourceTip EvsGitOid
+	objects   *EvsLocalObjects
+	result    *EvsImportResult
 }
 
 // See the file header.
@@ -263,6 +278,7 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if err != nil {
 		return nil, fmt.Errorf("%w: an import record's source tip", ErrEvsMirrorObjectInvalid)
 	}
+	self.sourceTip = sourceTip
 	cuts := []EvsGitOid{}
 	for _, text := range self.record.Cuts {
 		cut, err := evsGitOidDecodeHex([]byte(text))
@@ -273,7 +289,7 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	}
 	if !args.StoreExport {
 		// the objects the imported tip requires that <dir>'s own git-lfs store holds go first (evs_lfs_tipcheck.go)
-		if err := self.uploadLfs(ctx, self.record.Dir, sourceTip); err != nil {
+		if err := self.uploadLfs(ctx, append([]string{self.record.Dir}, args.LfsDirs...), sourceTip); err != nil {
 			if fresh && errors.Is(err, ErrEvsImportRefused) {
 				// refused as begin refuses, so the next run takes the source as it stands then, its objects perhaps gone
 				return self.result, errors.Join(err, self.finish(ctx))
@@ -360,6 +376,9 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	if err != nil {
 		return err
 	}
+	if state.Files {
+		return errEvsImportIntoFiles
+	}
 	if !owned && state.Tip != nil {
 		return fmt.Errorf("%w: a shared ref with a tip this import did not put there", ErrEvsImportRefused)
 	}
@@ -389,6 +408,10 @@ func (self *evsImporter) begin(ctx context.Context, args *EvsImportArgs, sourceR
 	self.record = &EvsImportRecord{
 		ImportId: importId.String(), Dir: args.Dir, SourceRef: sourceRef, SourceTip: hex.EncodeToString(sourceTip[:]),
 		Target: target, Force: args.Force,
+	}
+	if args.Force {
+		over := evsOidText(state.Tip)
+		self.record.Over = &over
 	}
 	for _, cut := range args.Cuts {
 		self.record.Cuts = append(self.record.Cuts, hex.EncodeToString(cut[:]))
@@ -430,7 +453,19 @@ func (self *evsImporter) run(ctx context.Context, name []byte, tip EvsGitOid, cu
 			// a split brought helpers in: the step is taken again
 			continue
 		}
-		if err := self.publish(ctx, name, refId, cut); err != nil {
+		if err := self.publish(ctx, name, refId, cut); errors.Is(err, errEvsImportTargetWentOn) {
+			// brought whole before that, or not to be brought any more
+			state, err := self.sync.Ref(ctx, refId)
+			if err != nil {
+				return err
+			}
+			if state.Tip != nil {
+				if whole, err := self.mount.reachedBy(ctx, tip, []EvsGitOid{*state.Tip}); err != nil || whole {
+					return err
+				}
+			}
+			return fmt.Errorf("%w: %w", ErrEvsImportRefused, errEvsImportTargetWentOn)
+		} else if err != nil {
 			return err
 		}
 		if under == 0 && depth == 0 {
@@ -723,6 +758,17 @@ func (self *evsImporter) publish(ctx context.Context, name []byte, refId Id, new
 	if state.StuckAt != 0 && new != nil {
 		return fmt.Errorf("%w: the ref is stopped at a refused version %d and takes only a deletion", ErrEvsImportRefused, state.StuckAt)
 	}
+	if new != nil && state.Files {
+		// since the import began
+		return errEvsImportIntoFiles
+	}
+	if new != nil && state.Tip != nil {
+		if follows, err := self.follows(ctx, name, *state.Tip, *new); err != nil {
+			return err
+		} else if !follows {
+			return errEvsImportTargetWentOn
+		}
+	}
 	var onAttempt func(attempt *EvsGitPublishAttempt) error
 	if receiver := self.mount.receiver; receiver != nil {
 		onAttempt = func(attempt *EvsGitPublishAttempt) error {
@@ -739,6 +785,23 @@ func (self *evsImporter) publish(ctx context.Context, name []byte, refId Id, new
 	}
 	self.result.PushIds = append(self.result.PushIds, result.PushId)
 	return self.sync.Replay(ctx, refId)
+}
+
+// Whether tip, where the ref of name stands, is one the import's push of new may go on from: its own last one, or what
+// its target had as it began. Any other is somebody's push since, which a FORCE would take off the ref.
+func (self *evsImporter) follows(ctx context.Context, name []byte, tip EvsGitOid, new EvsGitOid) (bool, error) {
+	if _, _, _, helper := ParseEvsImportHelperRefName(name); helper {
+		// no push but the import's own is taken there
+		return true, nil
+	}
+	if _, owned := EvsOwnedRefOwner(name); owned {
+		if self.record.Force && (self.record.Over == nil || *self.record.Over == tip.String()) {
+			return true, nil
+		}
+		// begin held the target's tip to the source's, which may reach it by another parent than the cuts' line does
+		new = self.sourceTip
+	}
+	return self.mount.reachedBy(ctx, tip, []EvsGitOid{new})
 }
 
 // Deletes every helper open or done, the most deeply nested first, by a DELETE push of the import; one evs shows

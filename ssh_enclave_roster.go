@@ -53,13 +53,27 @@ func (self *Sidecar) sshEnclaveRoster(ctx context.Context, member Id) ([]RemoteH
 		rows = append(rows, row)
 		return nil
 	})
-	if errors.Is(err, ErrEnclaveSettingsUnavailable) || errors.Is(err, ErrEnclaveSettingsWriter) {
+	if errors.Is(err, ErrEnclaveSettingsWriter) {
 		return nil, ctx.Err()
+	}
+	if errors.Is(err, ErrEnclaveSettingsUnavailable) {
+		return nil, errRemoteHarnessUnread
 	}
 	if err != nil {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// What a failed read of an enclave's settings says of it: nothing yet where their holder did not answer, and otherwise that
+// the settings name no such enclave for this device.
+func sshEnclaveReadError(err error) error {
+	for _, final := range []error{ErrEnclaveNameMissing, ErrEnclaveNameAmbiguous, ErrEnclaveSettingsWriter, ErrEnclaveSettingsUnreadable} {
+		if errors.Is(err, final) {
+			return ErrRemoteHarnessUnavailable
+		}
+	}
+	return errRemoteHarnessUnread
 }
 
 // The newest settings record must still name the same running host.
@@ -123,11 +137,17 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 		return nil, ErrHarnessRpcRefused
 	}
 	id, err := store.ResolveName(ctx, target.Name[len("enclave:"):])
-	if err != nil || id != target.EnclaveId {
+	if err != nil {
+		return nil, sshEnclaveReadError(err)
+	}
+	if id != target.EnclaveId {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	read, err := store.readAt(ctx, place, id)
-	if err != nil || read == nil {
+	if err != nil {
+		return nil, sshEnclaveReadError(err)
+	}
+	if read == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	verifier, err := self.EnclaveVerifier()

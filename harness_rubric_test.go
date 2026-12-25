@@ -79,7 +79,7 @@ func TestHarnessRubricMentorGradesRepairedResult(t *testing.T) {
 		{result: "name,plan", want: "none"},
 	} {
 		checks := agent.amplifier.checks
-		if got := agent.withGrade(checks, agent.grade(t.Context(), row.result, row.result, checks)); got.status != row.want {
+		if got := agent.withGrade(t.Context(), checks, agent.grade(t.Context(), row.result, row.result, checks)); got.status != row.want {
 			t.Fatalf("the mentor's grade of %q is %+v, want %s", row.result, got, row.want)
 		}
 	}

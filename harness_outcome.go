@@ -392,7 +392,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 		if evidence := self.rubricEvidence(message.Text()); evidence != "" {
 			if grade := self.gradedPass(); grade != nil {
 				// one grader call for the first pass and the run's result (§42.13)
-				guard.checks = self.withGrade(guard.checks, grade)
+				guard.checks = self.withGrade(ctx, guard.checks, grade)
 			} else {
 				guard.checks = self.judge(ctx, message.Text(), evidence)
 			}

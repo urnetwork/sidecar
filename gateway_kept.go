@@ -238,18 +238,27 @@ func (self *gatewayCallTable) loadOnce() {
 			entry.nodeIds = slices.Clone(file.Cut.NodeIds)
 			entry.writtenItems = len(entry.nodeIds)
 		}
-		entry.dropAfter(ended.Add(life).Sub(now))
 		kept = append(kept, entry)
 	}
 	slices.SortFunc(kept, func(a *gatewayCallEntry, b *gatewayCallEntry) int { return a.began.Compare(b.began) })
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.loaded {
+	joined := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.loaded {
+			return false
+		}
+		self.loaded = true
+		self.entries = append(slices.Clone(kept), self.entries...)
+		self.cutNames = cutNames
+		return true
+	}()
+	if !joined {
 		return
 	}
-	self.loaded = true
-	self.entries = append(kept, self.entries...)
-	self.cutNames = cutNames
+	// only once each is in the table: a drop that came before would leave its entry there for good
+	for _, entry := range kept {
+		entry.dropAfter(entry.ended.Add(life).Sub(fronts.clock.Now()))
+	}
 }
 
 // Writes the Cut of each call a crash cut, once a recorder is set, and removes its file; one that fails waits for the

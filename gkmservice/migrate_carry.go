@@ -40,6 +40,40 @@ func (self *GkmEngine) checkMovedFormArrival(request *GkmRequest, form *protocol
 	return true
 }
 
+// Holds a moved GroupForm past the repo's first to the form it follows, the repo's newest (formSeq): that one is of the
+// same migration and source, and carries no generation this one leaves out. A mover forms the arrival again where the
+// source turned its key while its history was copied (DESIGN 10.5's merge row). false once it has answered.
+func (self *GkmEngine) checkMovedFormFollows(request *GkmRequest, form *protocol.GroupForm) bool {
+	move, err := sidecar.ParseGkmMovedLadder(form)
+	if err != nil {
+		request.BadRequest()
+		return false
+	}
+	if move == nil {
+		return true
+	}
+	previousGroupId, err := sidecar.IdFromBytes(form.GetPreviousGroupId())
+	if err != nil {
+		request.BadRequest()
+		return false
+	}
+	previous, ok := self.currentGroupForm(request, previousGroupId)
+	if !ok {
+		return false
+	}
+	previousMove, err := sidecar.ParseGkmMovedLadder(previous.Body)
+	if err != nil {
+		request.Unavailable()
+		return false
+	}
+	if previousMove == nil || previousMove.MigrationId != move.MigrationId || previousMove.SourceGenesis != move.SourceGenesis ||
+		form.GetGeneration() < previous.Body.GetGeneration() {
+		request.Forbidden()
+		return false
+	}
+	return true
+}
+
 // The moved form that vouches for generation in this group, if the generation came from another authorization log.
 func (self *GkmEngine) movedGenerationForm(request *GkmRequest, groupId sidecar.Id, generation uint64) (*protocol.GroupForm, bool) {
 	form, ok := self.reformOf(request, groupId)

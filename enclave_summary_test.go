@@ -102,6 +102,37 @@ func TestEnclaveSummaryVerifiedStatusAndPublicFields(t *testing.T) {
 	}
 }
 
+// An enclave that no device keeps says on its card what follows and how the person appoints one. One with a keeper says
+// nothing of that.
+func TestEnclaveSummarySaysWhenNoDeviceKeepsIt(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	directory.save(t, world.phone, testConfigId("the unkept enclave"), "studio")
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	data, err := MarshalEnclaveSettingsFile(file, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory.save(t, world.phone, file.EnclaveId, file.Name)
+	directory.put(EnclaveSettingsPath(file.EnclaveId), world.phone, data)
+	line := func(string, string) (string, error) { return "The operator can read the room.", nil }
+	cards, err := store.summaries(t.Context(), "", "en", &testEnclaveInspection{}, line, nil)
+	if err != nil || len(cards) != 2 {
+		t.Fatal(cards, err)
+	}
+	for _, card := range cards {
+		if card.Name == file.Name {
+			if card.Keeper == nil || card.KeeperHint != "" {
+				t.Fatalf("a kept enclave's card says %q", card.KeeperHint)
+			}
+			continue
+		}
+		if card.Keeper != nil || !strings.Contains(card.KeeperHint, "waits for you") || !strings.Contains(card.KeeperHint, "`ur enclave keeper studio <device>`") {
+			t.Fatalf("the card of an enclave without a keeper says %q", card.KeeperHint)
+		}
+	}
+}
+
 // A card says the egress in force, not the settings' word for it: an enclave whose sponsor chose none reaches out under
 // the network's exits, one made with auto does not under the network's none, and the indexer, which no settings open, has
 // none until a row names it an exit (§11.8). A device that reads no rules, and an enclave that runs nowhere, have the

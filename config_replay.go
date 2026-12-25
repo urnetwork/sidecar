@@ -338,8 +338,7 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 
 	// the kept entries before b, which the tail's re-application and the next base's fold read; those b's rows fold
 	// carry no verdict this reader holds
-	self.kept = nil
-	self.keptFrom = first.GetN()
+	self.setKept(nil, first.GetN())
 	var precedingTimeMs int64
 	for i := 0; i < baseIndex; i += 1 {
 		entry, body := first, firstBytes

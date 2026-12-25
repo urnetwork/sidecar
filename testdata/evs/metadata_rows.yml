@@ -94,6 +94,9 @@ EvsMigrateRequest.part_number: {number: 6, type: uint32, row: evs-12, sees: "per
 EvsMigrateRequest.part_places: {number: 7, type: repeated EvsPlace, row: evs-22, sees: "and offsets"}
 EvsMigrateRequest.moved: {number: 8, type: bytes, row: evs-29, sees: "its Signed EvsMoved"}
 EvsMigrateRequest.drops: {number: 9, type: repeated EvsReseedDrop, row: evs-12, sees: "DROP payload bodies"}
+EvsMigrateRequest.imported: {number: 10, type: EvsImported, row: evs-29, sees: "per repo an import brought back, one Signed EvsReseed"}
+EvsImported.statement: {number: 1, type: bytes, row: evs-29, sees: "per repo an import brought back, one Signed EvsReseed"}
+EvsImported.refs: {number: 2, type: bytes, row: evs-29, sees: "each ref's id, version and chain as the export held it"}
 # the list route's page shows what evs and its clusters hold of each object, evs-10's words (storage-wire-readings, QD-1714)
 EvsObjectsReply.objects: {number: 1, type: repeated EvsListedObject, row: evs-10, sees: "object key with its size, checksum"}
 EvsObjectsReply.after: {number: 2, type: string, row: evs-10, sees: "object key with its size, checksum"}
@@ -153,6 +156,7 @@ EvsReadRequest.maps: {number: 7, type: repeated EvsReadMap, row: evs-15, sees: "
 EvsReadRequest.log_pages: {number: 8, type: repeated uint64, row: evs-14, sees: "history pages"}
 EvsReadRequest.pushes: {number: 9, type: repeated EvsReadPush, row: evs-7, sees: "ranges and slots read"}
 EvsReadRequest.refs: {number: 10, type: repeated EvsReadRef, row: evs-2, sees: "ref ids"}
+EvsReadRequest.imported: {number: 12, type: bool, row: evs-7, sees: "or for the repo's import (evs-29)"}
 EvsReadPath.token_paths: {number: 1, type: repeated EvsSourcePath, row: evs-11, sees: "tokens t_i"}
 EvsReadPath.version: {number: 2, type: uint64, row: evs-7, sees: "the version of a path it asks for"}
 EvsReadPath.commit_version: {number: 3, type: uint64, row: evs-7, pending: "DESIGN-DETAILS 9.2.4's history names the ref version an older version's push committed at; evs-7 does not name which version a read asks for"}

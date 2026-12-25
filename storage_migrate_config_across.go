@@ -104,7 +104,7 @@ func (self *Sidecar) signMergedSettings(ctx context.Context, held []byte, policy
 			err = plan.Tests.Err()
 		}
 		if err != nil {
-			if ctx.Err() != nil || storageMigrateRetryableRepoError(err) {
+			if ctx.Err() != nil || StoreUnanswered(err) {
 				return pending(err)
 			}
 			return fmt.Errorf("%w: the destination's settings: %w", ErrStorageMergeRefused, err)

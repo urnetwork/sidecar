@@ -806,6 +806,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
 	// a daemon its service manager keeps running may keep an enclave (DESIGN-COMPUTE §11.7)
 	settings.Enclave.AlwaysOn = urDaemonAlwaysOn(options)
+	settings.Enclave.UnitInstalled = func() (bool, error) { return daemonUnitInstalled(ctx, cli) }
 	// an indexer's key is the signed-in person's to make, in their own ur or app (cmd_enclave_key.go)
 	enclaveKeys := sidecar.NewEnclaveKeyRelay(settings.Clock, nil)
 	settings.Enclave.Client.IndexerKeys = enclaveKeys

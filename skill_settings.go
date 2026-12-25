@@ -48,6 +48,11 @@ type SkillSettings struct {
 	// How many versions of one card path a reader walks to judge it (agentsReaderCheck): 256, past which the path reads
 	// as withheld rather than walked without bound. Positive.
 	CardHistoryMaxCount int
+	// How long a card's reads may fail, while its store answers for what stands beside it, before readers take the card
+	// for withheld: a minute, two retries of a watch (WatchRetryWait). A list of the cards waits so long for one of
+	// them, and so does a message for its sender's, or for the key that confirms another member's (QD-1434); 0 waits
+	// for none. Not negative.
+	CardUnreadTimeout time.Duration
 	// How many cards one listing reads (AgentsClient.Cards): 1,024, a member's agents with room to spare. Positive.
 	CardListMaxCount int
 	// How many times a card's write is tried when another write lands first, each try on a fresh read: 3, since only
@@ -286,6 +291,7 @@ func DefaultSkillSettings() *SkillSettings {
 		CardMaxByteCount:      4 * 1024,
 		CardFieldMaxByteCount: 128,
 		CardHistoryMaxCount:   256,
+		CardUnreadTimeout:     time.Minute,
 		CardListMaxCount:      1024,
 		CardWriteAttemptCount: 3,
 		AncestorWalkMaxCount:  16,

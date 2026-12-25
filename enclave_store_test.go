@@ -248,6 +248,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"ReadinessPollTimeout":      {settings.ReadinessPollTimeout, 30 * time.Second},
 		"EvidencePollTimeout":       {settings.EvidencePollTimeout, 25 * time.Second},
 		"ReplacedEndTimeout":        {settings.ReplacedEndTimeout, 5 * time.Minute},
+		"KeeperEndTimeout":          {settings.KeeperEndTimeout, 10 * time.Second},
 		"AuthKeyDuration":           {settings.AuthKeyDuration, 15 * time.Minute},
 	}
 	for name, pair := range durations {
@@ -258,6 +259,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 	counts := map[string][2]int{
 		"TryMaxCount":                 {settings.TryMaxCount, 3},
 		"KeeperNewMachineMaxPerWeek":  {settings.KeeperNewMachineMaxPerWeek, 2},
+		"KeeperEndTryCount":           {settings.KeeperEndTryCount, 5},
 		"SettingsFileMaxByteCount":    {settings.SettingsFileMaxByteCount, 256 * 1024},
 		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 32},
 		"SettingsWalkMaxCount":        {settings.SettingsWalkMaxCount, 5},

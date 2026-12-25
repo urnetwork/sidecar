@@ -87,7 +87,12 @@ func newTestDaemonApprovalSettingsWorld(t *testing.T, data string) (*testSafetyA
 	defer cancel()
 	client, err := follower.WaitStanding(ctx)
 	if err != nil {
-		t.Fatal(err)
+		// the world's clock moves for nobody, so one follow that failed is not tried again: say what stopped it
+		following := error(nil)
+		if started := follower.followingClient(); started != nil {
+			following = started.FollowError()
+		}
+		t.Fatalf("the follower does not stand: %v (%+v), its last follow: %v", err, follower.Status(), following)
 	}
 	if client.Pin().GetVersion() != pin.GetVersion() || core.MemberReplica() != nil || core.EvsClient() != evs {
 		t.Fatal("the anchored daemon components did not stand on the selected member vault")

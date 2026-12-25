@@ -167,6 +167,13 @@ type SupportSettings struct {
 	// How long the device remembers a code it reported under another version of ur's: 90 days, past which a report of
 	// it counts as new.
 	AutoReportRetention time.Duration
+
+	// The phrases, in lower case, that make a number or a word right beside them a sign-in code, which a message does not
+	// carry (§28.6), and how far around one the scan looks. Bare "code" is not one: an error code is what a report is about.
+	SignInCodeWords            []string
+	SignInCodeContextByteCount int
+	// The fewest characters of a part of a sign-in link's path that is taken for its secret.
+	SignInPathSecretMinCharacterCount int
 }
 
 // The release embeds one immutable manifest. Parse it once even when the
@@ -254,5 +261,15 @@ func DefaultSupportSettings() *SupportSettings {
 		AutoOutboxMaxCount:         100,
 		AutoRefusalMaxCount:        3,
 		AutoReportRetention:        90 * 24 * time.Hour,
+		SignInCodeWords: []string{
+			"passcode", "otp", "one-time password", "one time password", "your code", "my code", "your pin", "my pin",
+			"verification code", "security code", "login code", "log-in code", "sign-in code", "signin code", "sign in code",
+			"access code", "confirmation code", "authentication code", "authenticator code", "auth code", "recovery code",
+			"one-time code", "one time code", "2fa code", "mfa code", "backup code",
+			"bestätigungscode", "sicherheitscode", "code de vérification", "código de verificación", "codice di verifica",
+			"код подтверждения", "验证码", "認証コード", "確認コード", "인증번호",
+		},
+		SignInCodeContextByteCount:        128,
+		SignInPathSecretMinCharacterCount: 12,
 	}
 }

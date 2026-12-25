@@ -12,6 +12,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -298,6 +299,49 @@ func TestWatchKeepsItsHeldWaitsOverAFailedRead(t *testing.T) {
 	watch.pass(t)
 	if waits := <-told; len(waits) != 0 || len(delivery.drain()) != 1 {
 		t.Fatalf("a message handed on still waits: %+v", waits)
+	}
+}
+
+// One agent's card that the store fails for good holds up neither another agent's inbox nor another sender's messages, and
+// its own messages come unverified in the end: a watch lists the cards, and then reads the messages, each of which waits
+// CardUnreadTimeout for the card.
+func TestWatchDeliversPastAnUnreadCard(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "scout", Harness: "ur 1.0", Model: "local-gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []AgentName{"orchestrator", "scout"} {
+		if _, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: from, To: "fix", Body: "from " + string(from)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuseTestAgentCard(env.laptop, "orchestrator")
+	delivery := newTestAgentsDelivery("fix", "orchestrator")
+	watch := &AgentInboxWatch{client: env.laptop, args: &AgentWatchArgs{Agents: []AgentName{"orchestrator", "fix"}, Delivery: delivery},
+		taken: &agentsStoreTaken{client: env.laptop}, limiter: NewAgentWakeLimiter(world.settings), ctx: world.ctx,
+		settings: world.settings, clock: world.clock, subscriptions: map[Id]*EvsSubscription{}}
+	delivered := map[string]time.Duration{}
+	start := world.now()
+	for elapsed := time.Duration(0); elapsed <= 2*world.settings.CardUnreadTimeout; elapsed += world.settings.WatchRetryWait {
+		world.clock.Set(start.Add(elapsed))
+		if err := watch.pass(); err == nil {
+			t.Fatalf("after %s a pass that could not read a watched agent's card ended well", elapsed)
+		}
+		for _, handed := range delivery.drain() {
+			body := handed.Message.Message.Body
+			if _, again := delivered[body]; again || handed.Agent != "fix" || handed.Message.Trust.FromVerified != (body == "from scout") {
+				t.Fatalf("after %s %q was handed to %s again %t, %+v", elapsed, body, handed.Agent, again, handed.Message.Trust)
+			}
+			delivered[body] = elapsed
+		}
+	}
+	timeout := world.settings.CardUnreadTimeout
+	if want := map[string]time.Duration{"from scout": timeout, "from orchestrator": 2 * timeout}; !maps.Equal(delivered, want) {
+		t.Fatalf("the messages came after %v, want %v", delivered, want)
+	}
+	if world.alarmCount() != 1 || world.alarms[0].Reason != SidecarRecordAlarmBadEntry {
+		t.Fatalf("the message nothing confirms raised %+v", world.alarms)
 	}
 }
 

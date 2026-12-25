@@ -229,6 +229,8 @@ type importRoomsTestWorld struct {
 	// The agents the enclave's calls were to be charged to, and what binding one answers.
 	billed  []Id
 	billing error
+	// The calling device stops being the person's as the agent is bound.
+	lost bool
 }
 
 // Whether the device that calls room is the person's. The answer may be long in coming, so nothing may ask while it
@@ -241,6 +243,7 @@ func (self *importRoomsTestWorld) authorized(room *ProgramImportRoom) bool {
 
 func (self *importRoomsTestWorld) bill(agentId Id) error {
 	self.billed = append(self.billed, agentId)
+	self.mine = self.mine && !self.lost
 	return self.billing
 }
 
@@ -888,6 +891,12 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 		t.Fatal("a runtime was bound without the import's billing agent")
 	}
 	world.billing = nil
+	// nor for a device that the policy took out while that agent was being bound
+	world.lost = true
+	if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); err == nil {
+		t.Fatal("a runtime was bound for a device that is not the person's any more")
+	}
+	world.lost, world.mine = false, true
 	if !unlinked() {
 		t.Fatal("a ready room that takes no turn yet does not say so")
 	}
@@ -899,7 +908,7 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if unlinked() {
 		t.Fatal("a linked room says it takes no turn")
 	}
-	if !slices.Equal(world.billed, []Id{world.claim.agentId, world.claim.agentId}) {
+	if !slices.Equal(world.billed, []Id{world.claim.agentId, world.claim.agentId, world.claim.agentId}) {
 		t.Fatal("the enclave's calls were charged to", world.billed)
 	}
 	bound := member.ProgramImportWrites()

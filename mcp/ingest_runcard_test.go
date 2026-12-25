@@ -14,6 +14,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -77,6 +78,24 @@ func testRunCardReasons(dues []*testRunCardDue) string {
 		reasons = append(reasons, string(due.reason))
 	}
 	return strings.Join(reasons, ",")
+}
+
+// A closed ingest waits for no run card: a run that an event begins after the close is due at once, and its moved card
+// waits for nothing, which would hold the network's Sidecar for CardInterval.
+func TestClosedIngestWaitsForNoRunCard(t *testing.T) {
+	env, _ := newRunCardTestEnv(t)
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	env.ingest.Close(t.Context())
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.ToolCall("s1", false, "Edit", map[string]any{"file_path": filepath.Join(env.cwd, "main.go")}); err != nil {
+		t.Fatal(err)
+	}
+	dueAt := env.clock.Now().Add(sidecar.DefaultSidecarSettings().Record.CardInterval)
+	if slices.ContainsFunc(env.clock.PendingTimers(), dueAt.Equal) {
+		t.Error("an event after the close armed the run's card")
+	}
 }
 
 // §16.10's run card row and RECORD.md 7.4's cadence on the fake clock: a start due at once at the run's first source

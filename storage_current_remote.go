@@ -59,6 +59,7 @@ import (
 // stays unreachable.
 func init() {
 	storageRemoteStoreHandle = storageRemoteHandle
+	storageHolderReconnected = (*Sidecar).redialStoreHolder
 }
 
 // A dial of holder's evs/store in place of the socket's: a test's holder.
@@ -208,6 +209,19 @@ func (self *Sidecar) RetryStoreHolder(ctx context.Context) error {
 		return nil
 	}
 	return store.retry(ctx)
+}
+
+// This device's client connected. A holder that read away may never have been: the device itself was offline, and by then
+// the link's next redial can be HolderRetryMaxInterval off. One dial goes at once, and where the holder does not answer it
+// the redials go as for somebody who waits. A holder that answers is not asked.
+func (self *Sidecar) redialStoreHolder() {
+	store := self.storageRemoteInUse()
+	if store == nil || !store.link.Offline() {
+		return
+	}
+	store.link.Await()
+	// the dial's end is the link's state, and the link's close ends the dial
+	go store.retry(store.link.ctx)
 }
 
 // One network store another device holds: see the file header.

@@ -280,7 +280,8 @@ func importGateTestPass(duration time.Duration) {
 }
 
 // A side that ends its sending alone gets the whole answer, however long that takes, while the other says something
-// within HalfCloseTimeout. Whichever side ended first, one that says nothing more holds the connection no longer.
+// within HalfCloseTimeout. Whichever side ended first, one that says nothing more, or takes nothing more, holds the
+// connection no longer. One that goes on keeps it until setup ends, as it could with neither side ended.
 func TestProgramImportGateHalfClose(t *testing.T) {
 	const request, piece, pieces = "a request that ends with its sending", "a piece of the answer", 5
 	silence := DefaultProgramImportGateSettings().HalfCloseTimeout
@@ -364,8 +365,51 @@ func TestProgramImportGateHalfClose(t *testing.T) {
 		}
 		conn.Close()
 
+		conn = connect(func(conn net.Conn) {
+			defer conn.Close()
+			io.ReadAll(conn)
+			io.WriteString(conn, piece)
+		})
+		// this program asks and never takes the answer
+		if _, err := io.WriteString(conn, request); err != nil {
+			t.Fatal(err)
+		}
+		conn.(*importGateTestHalves).CloseWrite()
+		importGateTestPass(silence - time.Second)
+		if left := carried(); left != 1 {
+			t.Errorf("%d connections are carried while the program may still take its answer", left)
+		}
+		importGateTestPass(2 * time.Second)
+		if left := carried(); left != 0 {
+			t.Errorf("a program that never takes its answer still holds %d connections", left)
+		}
+		conn.Close()
+
+		conn = connect(func(conn net.Conn) {
+			defer conn.Close()
+			io.WriteString(conn, piece)
+			conn.(*importGateTestHalves).CloseWrite()
+			io.Copy(io.Discard, conn)
+		})
+		if answer, err := io.ReadAll(conn); err != nil || string(answer) != piece {
+			t.Fatal(string(answer), err)
+		}
+		for range pieces {
+			importGateTestPass(silence - time.Second)
+			if _, err := io.WriteString(conn, request); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if left := carried(); left != 1 {
+			t.Errorf("%d connections are carried while the program goes on", left)
+		}
 		gate.Close()
-		if usage, want := network.close(), uint64(2*len(request)+(pieces+1)*len(piece)); len(usage) != 1 || usage[0].Bytes != want {
+		if _, err := io.WriteString(conn, request); err == nil {
+			t.Error("a program that sends now and then kept its connection past its setup")
+		}
+		conn.Close()
+
+		if usage, want := network.close(), uint64((3+pieces)*len(request)+(pieces+2)*len(piece)); len(usage) != 1 || usage[0].Bytes != want {
 			t.Errorf("the log has %+v, want %d bytes", usage, want)
 		}
 	})

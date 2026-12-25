@@ -208,6 +208,7 @@ func (self *SupportPersonChange) applyTo(key SupportPersonKey) *SupportPersonKey
 type supportHost interface {
 	supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error)
 	SecretMatcher() (*SecretMatcher, error)
+	ScanSharedWrite(text []byte) ([]RedactMatch, error)
 	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
 	Runs() (*RunStore, error)
@@ -576,11 +577,18 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		// a message no scan can read is never sent unchecked
 		return nil, fmt.Errorf("support: the secret scan cannot run: %w", err)
 	}
-	var extra *SecretMatcher
+	scanner := &supportScanner{matchers: []*SecretMatcher{matcher}, shared: self.host.ScanSharedWrite, settings: self.settings}
 	if sources.Secrets != nil {
-		extra = NewSecretMatcher(sources.Secrets.SupportSecrets(), nil)
+		scanner.matchers = append(scanner.matchers, NewSecretMatcher(sources.Secrets.SupportSecrets(), nil))
 	}
-	found, err := supportScanFiles(matcher, extra, text, fileTypes, func(index int) ([]byte, func(), error) {
+	names := make([]string, 0, fileCount)
+	for _, file := range args.Files {
+		names = append(names, file.Name)
+	}
+	for _, source := range args.FileSources {
+		names = append(names, source.Name)
+	}
+	found, err := scanner.scan(text, names, fileTypes, func(index int) ([]byte, func(), error) {
 		if index < len(args.Files) {
 			return args.Files[index].Data, func() {}, nil
 		}

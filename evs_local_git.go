@@ -148,7 +148,9 @@ type evsGitBound struct {
 	// the command's whole time, or with moves the longest it may write nothing
 	timeout time.Duration
 	moves   bool
-	cancel  context.CancelFunc
+	// with moves, when it ends however it moves; zero for never
+	endsAt time.Time
+	cancel context.CancelFunc
 
 	stateLock sync.Mutex
 	movedAt   time.Time
@@ -191,7 +193,12 @@ func (self *evsGitBound) look() {
 		if self.ended {
 			return 0
 		}
-		if rest := self.timeout - self.clock.Now().Sub(self.movedAt); self.moves && 0 < rest {
+		now := self.clock.Now()
+		rest := self.timeout - now.Sub(self.movedAt)
+		if !self.endsAt.IsZero() {
+			rest = min(rest, self.endsAt.Sub(now))
+		}
+		if self.moves && 0 < rest {
 			return rest
 		}
 		self.ended, self.passed = true, true
@@ -216,6 +223,15 @@ func (self *evsGitBound) close() (bool, []byte) {
 	return self.passed, self.output
 }
 
+// The time bound of one command that starts now.
+func (self *EvsGitRunner) bound(args *EvsGitRunArgs, cancel context.CancelFunc) *evsGitBound {
+	bound := &evsGitBound{clock: self.clock, byteCount: self.settings.GitErrorByteCount, timeout: self.settings.GitCommandTimeout, cancel: cancel, movedAt: self.clock.Now()}
+	if 0 < args.SilentTimeout {
+		bound.timeout, bound.moves, bound.endsAt = args.SilentTimeout, true, bound.movedAt.Add(self.settings.GitMovingMaxTimeout)
+	}
+	return bound
+}
+
 // Runs one command as Run does, with its input and added variables. The exit status of a failure is in
 // EvsGitExitError, which ErrEvsGitFailed wraps.
 func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]byte, error) {
@@ -234,10 +250,7 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 	command.Stdin = args.Input
 	stdout := &bytes.Buffer{}
 	command.Stdout = stdout
-	bound := &evsGitBound{clock: self.clock, byteCount: self.settings.GitErrorByteCount, timeout: self.settings.GitCommandTimeout, cancel: cancel, movedAt: self.clock.Now()}
-	if 0 < args.SilentTimeout {
-		bound.timeout, bound.moves = args.SilentTimeout, true
-	}
+	bound := self.bound(args, cancel)
 	command.Stderr = bound
 	bound.after(bound.timeout)
 	err := command.Run()
