@@ -381,6 +381,8 @@ No released version contains the sidecar core, so repairs to it come with this r
 - a Team's access control whole, in every app, with editing the access rules and with roles that a Team makes itself (owner decision 1286, the owner's own), the management rights of such roles included (owner decision 1290, the owner's own);
 - the privacy tiers of models and providers, the heading of ur.io's privacy page, and Go apps' new bridge, with a device and a sidecar for each run (owner decision 1303; DESIGN-COMPUTE.md §58, §59);
 - the move of a network's storage and log from the person's own devices to our servers, so that everybody can buy a Team (owner decision 1322, the owner's own; §20.4);
+- that move with the storages of all of the person's own devices, their logs merged into one (owner decision 1339, the owner's own; owner decisions 1259, 1263);
+- the storage that Pro and a Team include without credit (owner decision 1341, the owner's own; §20.4);
 - one Owner's signature for making or removing an Owner (owner decision 1315, the owner's own), and a Team's access managed on ur.io too, with a passkey at every change (owner decision 1316, the owner's own);
 - the network's sign-in no longer kept on disk by the desktop apps on Windows and Linux (owner decision 1304, the owner's own), and the proof of outside mail made in every app and on ur.io (owner decision 1321).
 

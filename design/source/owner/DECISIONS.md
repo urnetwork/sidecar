@@ -8145,7 +8145,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: That of a device which the old log too allowed to form that repository’s group, or of the device itself where it runs the move.
     - Nothing calls the merge until this is read and tested.
-    - Not built yet (2026-12-24).
+    - The first release has the merge (1339). Being built (2026-12-25).
 
 1260. **Does a desktop app ask before Quit while an agent works?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
@@ -8550,3 +8550,17 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1338. **May a device that Admins let in for an Owner sign as that Owner?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - Answer: Not until one of the Owner’s own devices, or their recovery key, has confirmed it. It follows from 1315.
+
+1339. **Must an upgrade to a Team bring in the storages of all of a person’s devices?**
+    - Statement: asked whether the first release should wait until both can come in, where a phone and a laptop on the free plan each kept a storage of their own, the owner answered “Wait for both” (2026-12-25).
+    - Answer: Yes. The first release brings in the storages of all of the person’s own devices, not of one alone, and it waits for that. The merge of two logs and two storages (1259, 1263) is wired, tested and read apart first.
+    - It adds to 1322 and 1329. Being built (2026-12-25).
+
+1340. **How does ur.io’s page program stay under its size?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: It is cut in two. The storage engine is a program of its own, which only a browser with its own storage loads. The prover for mail to outside addresses is one too, loaded at the first such mail. The limit stays (1309).
+
+1341. **Does a plan include storage with us?**
+    - Statement: asked whether a paid Team should get some storage without buying credit, the owner answered “I think pro should get some baseline storage also, so the team gets the pro limit per seat. 10g for pro sounds ok” (2026-12-25).
+    - Answer: Yes. Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat. Above that it is paid from credit, as before.
+    - It changes CO-129’s “No included GB” (Q-TIER-21) for Pro and Team. Being built (2026-12-25).

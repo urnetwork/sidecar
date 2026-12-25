@@ -1815,7 +1815,7 @@ removal    a signed revocation binds the holder and every device, never api, whi
            revoking device also removes the revoked client at api (7.10)
 ```
 
-**Keys at a merge (owner decision 1259; not built yet, 2026-12-24).** When one storage's log is merged into another, a repository's keys move only on the word of a device that the old log too allowed to form that repository's group, or of the device itself where it runs the move. Nothing calls the merge until this is read and tested. Until then a device refuses every statement that brings keys over from another log, unless it made the statement itself (owner decision 1263; not joined yet).
+**Keys at a merge (owner decision 1259; being built, 2026-12-25; the first release has the merge, owner decision 1339).** When one storage's log is merged into another, a repository's keys move only on the word of a device that the old log too allowed to form that repository's group, or of the device itself where it runs the move. Nothing calls the merge until this is read and tested. Until then a device refuses every statement that brings keys over from another log, unless it made the statement itself (owner decision 1263; not joined yet).
 
 **When the old holder is lost halfway through a move (owner decision 1292; not built yet, and not part of the first release, 2026-12-24).** The old holder may have stopped and then be lost before the new one learned it. The log would then refuse every change for ever. The new device alone offers to go on without it, once the old one, a device of the person's and never our servers, hasn't answered for a day, and only where the new device's copy of the log already names it as the storage's place. In this order:
 

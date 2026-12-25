@@ -37,7 +37,7 @@ Decided (Q-QUOTA-1); canonical for tier numbers and prices. The owner's plans of
 | Item | PLAN.md | Other source | Community/Pro/Team |
 |---|---|---|---|
 | Team price | $100/mo + usage | $20–40/seat, inferred (P5:845, :879) | the first three seats $10 a month or $80 a year together, then $10 a month or $80 a year a seat, one price in every region and store (owner decisions 911, 922, 930); seats bought up front and kept until removed (20.9; owner decision 929); Auditor, Billing admin, agents take none; overage at existing rates (20.9) |
-| `storage` | 1/20/200 GB | 1/100 GB (UI:87-89) | Community and Pro local, each island or network store on the person's devices with its holder's optional cap (owner decision 816). Compute plans and Team hosted, with no included storage or pool. Each logical GB-month costs 0.05 credits ($0.05), charged hourly against the network's compute balance (20.7). |
+| `storage` | 1/20/200 GB | 1/100 GB (UI:87-89) | Community and Pro local, each island or network store on the person's devices with its holder's optional cap (owner decision 816). Pro includes 10 GB hosted, and a Team 10 GB for each paid seat, pooled, without credit (owner decision 1341, the owner's own; being built, 2026-12-25). Compute plans and Team hosted. Above what is included each logical GB-month costs 0.05 credits ($0.05), charged hourly against the network's compute balance (20.7). |
 | `smtp_connections_per_day` | 5/200/20000 emails | replies only, 2000 (UI:76-78) | 5 / 200 / Pro's a paid seat, pooled, connections, hard (owner decisions 30, 911) |
 | `dns_entries` | 5/200/2000 | "Unlimited subdomains" (UI:105) | 5 / 200 / Pro's a paid seat, pooled; edge names free |
 | `tls_endpoints` | 1/20/200 | "Team layer" (P5:695) | 1 / 20 / Pro's a paid seat, pooled; Community: ≤7-day publishes, verified accounts (owner decision 41) |
@@ -50,7 +50,8 @@ evs_unpaid_read_rate: 1mib              # per second: a spent network reads its 
 free:                                   # pro: and team: carry the same sidecar: keys; a local store applies
                                         # only those 20.7's local stores paragraph names (owner decision 816)
   sidecar:
-    # No plan includes hosted bytes. For hosted stores use the storage price in DESIGN-COMPUTE.md
+    # Hosted bytes included without credit: 0 / 10 GB / 10 GB a paid seat (owner decision 1341, being
+    # built, 2026-12-25; its key's name to come). Above them use the storage price in DESIGN-COMPUTE.md
     # 48.12 and the retention reserve in 20.7. A local cap is set by its device.
     sidecar_clients: 20                 # 20 / 200 / 2,000 connected at once (20.8)
     top_level_client_limit: 100         # 100 / 100 / 100: 20.8's create cap on top-level clients, read in place
@@ -176,7 +177,7 @@ func NetworkSidecarLimits(ctx context.Context, networkId server.Id) *ProSidecarL
 
 **A Team for somebody whose storage is on their own devices (owner decision 1322, the owner's own; being built, 2026-12-25).** A Team's storage and its signed log are on our servers. Who set up Burner or Bot on Community or Pro has both on their own devices, so the upgrade moves them first (§11.12, §7.9's upgrade row). That move is part of the first release, which waits for it. Until it works, such a person is refused a Team in a plain sentence, before any money is taken. A compute plan can be bought without it, since its storage may stay on the devices. The move the other way, from our servers to a device, stays off.
 
-**How the move goes** (owner decision 1329; being built, 2026-12-25). Any Owner's device that holds the whole log may start it. The network's settings and log move before the payment, which costs nothing, and the files after it. Each repo is freed at its source once it is active on our servers. A network that moved and pays nothing may store 256 MiB there.
+**How the move goes** (owner decision 1329; being built, 2026-12-25). Any Owner's device that holds the whole log may start it. The network's settings and log move before the payment, which costs nothing, and the files after it. Each repo is freed at its source once it is active on our servers. A network that moved and pays nothing may store 256 MiB there. It brings in the storages of all of the person's own devices, not of one alone: where a phone and a laptop each kept their own, both come in, and their two logs become one (owner decision 1339, the owner's own; §7.9).
 
 ### 20.6 X11: what counts toward the transfer balance
 
