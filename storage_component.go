@@ -102,6 +102,8 @@ type storageComponent struct {
 	api *SidecarApi
 	// ends the held store's reading on where its log went, and waits for it (storage_log_hosted_follow.go)
 	stopFollow func()
+	// this device's own store's merge into the hosted store (storage_merge_judge.go)
+	merge storageMergeWatch
 	// the held store's wakes through api, closed with it (storage_backend_wake.go)
 	wake *StorageWake
 	// the store held is the network store
@@ -196,6 +198,7 @@ func (self *storageComponent) Attach(env *SidecarEnv) error {
 	if service != nil {
 		service.wakeHosted()
 	}
+	self.merge.wakeUp()
 	go self.sidecar.runStorageLimits(env.Ctx, env.SidecarApi, self.limitsAnswered)
 	return nil
 }
@@ -265,6 +268,7 @@ func (self *storageComponent) closeIslandPairings() {
 // which only a host that can hold the island does.
 func (self *storageComponent) limitsAnswered() {
 	self.reconcile()
+	self.merge.wakeUp()
 	// who lets a recovering device in hangs on the plan
 	self.sidecar.tellWaiting()
 	self.stateLock.Lock()
@@ -393,10 +397,11 @@ func (self *storageComponent) applyRestrictedSessions() {
 }
 
 // Whether this device holds the current store, and whether it is the network store; where the plan made the hosted store
-// current, whether it holds the store its clients still use. An app host's role answers errStorageAppHostNetworkStore
-// where the network store would be its own.
+// current, whether it holds the store its clients still use, or one that is still being merged into the hosted store. An
+// app host's role answers errStorageAppHostNetworkStore where the network store would be its own.
 func (self *storageComponent) holds() (hold bool, network bool, err error) {
-	if _, err := self.sidecar.storageStateRecord(); err != nil {
+	record, err := self.sidecar.storageStateRecord()
+	if err != nil {
 		// Failed is never Absent: a store opened past it could lose the person's cap
 		return false, false, err
 	}
@@ -408,6 +413,9 @@ func (self *storageComponent) holds() (hold bool, network bool, err error) {
 	}
 	mode, own, err := self.sidecar.ownStoreInUse()
 	switch {
+	case err == nil && !own && record.StoreMerge != nil && record.StoreMerge.keepsHomeOpen():
+		// its clients use the hosted store already, and what it holds is still being brought there
+		return true, record.StoreMerge.Network, nil
 	case err != nil || !own:
 		return false, false, err
 	case mode == StorageModeNetwork && self.appHost:
@@ -481,6 +489,11 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	if err != nil {
 		return err
 	}
+	// before anybody reaches it: a store that was given over takes no write
+	if err := self.openMergedHome(context.Background(), service); err != nil {
+		service.Close()
+		return err
+	}
 	// the pairing route, answered by the Sidecar's pairing engine, never the keyless service (storage_pair_route.go)
 	if _, confined := self.fs.(storageIndexerVolume); !confined {
 		if err := self.sidecar.mountIslandPairing(service, network); err != nil {
@@ -540,15 +553,13 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
 	followCtx, cancelFollow := context.WithCancel(context.Background())
-	followed := make(chan struct{})
+	followed := sync.WaitGroup{}
 	self.stopFollow = func() {
 		cancelFollow()
-		<-followed
+		followed.Wait()
 	}
-	go func() {
-		defer close(followed)
-		self.followHostedLog(followCtx, service)
-	}()
+	followed.Go(func() { self.followHostedLog(followCtx, service) })
+	followed.Go(func() { self.followMerge(followCtx, service, network) })
 	self.stateLock.Unlock()
 	self.sidecar.ownStoreOpened()
 	// after the store is published, so a report that came while it opened is not lost
