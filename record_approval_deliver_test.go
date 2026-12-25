@@ -1057,6 +1057,48 @@ func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	check("past the folded one", first, second)
 }
 
+// A device that starts at a base, after a restart too, reads what the base did not fold from the entries it took with the
+// base's verdicts, as one that judged them does: an answer delivered to it, which its run waits for, and a denial, which
+// its bridges hold.
+func TestADeviceThatStartsAtABaseReadsWhatTheBaseDidNotFold(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	requester, lost := net.admitMemberDevice("requester"), net.admitMemberDevice("lost")
+	foldedThrough := net.n
+	fold := func(version uint64) {
+		t.Helper()
+		if verdict := net.fold(net.owner, foldedThrough, version); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	fold(2)
+	delivery := aclTestDelivery(requester.sidecarId, 4)
+	delivery.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+	delivered := net.n
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(lost, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	revoked := net.n
+	fold(3)
+	world.publish()
+	world.projection.stateLock.Lock()
+	world.projection.retainedFrom = net.log.State().RetentionPoint()
+	world.projection.stateLock.Unlock()
+
+	for _, start := range []string{"the first start", "a restart"} {
+		client := world.client(nil)
+		world.caughtUp(client)
+		deliveries, through, err := client.approvalDeliveries(t.Context(), requester.sidecarId, 0)
+		if err != nil || len(deliveries) != 1 || deliveries[0].n != delivered || through != net.n {
+			t.Errorf("%s: %d deliveries through %d, want the one at %d through %d: %v", start, len(deliveries), through, delivered, net.n, err)
+		}
+		reads := client.BridgeEntries(revoked, revoked)
+		if len(reads) != 1 || len(reads[0].Denials) != 1 || !bytes.Equal(reads[0].Denials[0].Id, lost.sidecarId.Bytes()) {
+			t.Errorf("%s: the revocation at %d reads as %v", start, revoked, reads)
+		}
+		client.Close()
+	}
+}
+
 // A folded delivery is held to where its signer stood when it was filed: one of a device that was suspended, or parked
 // since another device let it in and was stolen, is answered from no head, as the log refused it, and what the same
 // device filed before stays.
