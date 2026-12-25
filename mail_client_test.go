@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -146,6 +147,47 @@ func TestMailClientEnablesListsAndReads(t *testing.T) {
 	}
 	if !slices.Equal(subjects, []string{"Welcome"}) {
 		t.Fatalf("headers %+v", read.Headers)
+	}
+}
+
+// Mail that an Owner or Admin turned off for the whole network (owner decision 1257): this device's enable is refused, by
+// the status it read or by the enable itself where it had read none, makes nothing where the status says so, and goes
+// through once an Owner or Admin turned mail on again.
+func TestMailClientEnableIsRefusedWhileTheNetworksOffStands(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	turnOff := func(off bool) {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.status, world.api.enableErr = &MailNetworkStatus{Enabled: !off}, nil
+		if off {
+			world.api.status.TurnedOffTime = time.UnixMilli(testMailIngestPushMillis)
+			world.api.enableErr = fmt.Errorf("%w: a synthetic refusal", ErrMailTurnedOff)
+		}
+	}
+	turnOff(true)
+	if _, err := world.client.networkStatus(t.Context(), world.api); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.client.Enable(t.Context()); !errors.Is(err, ErrMailTurnedOff) || world.client.Enabled() || world.api.enableCount != 0 {
+		t.Fatalf("the enable: %v, on %t, %d calls", err, world.client.Enabled(), world.api.enableCount)
+	}
+	if repos, _, err := world.client.mailRepos(); err != nil {
+		t.Fatal(err)
+	} else if repo, ok := repos.MailConfigRepo(); ok {
+		t.Errorf("a refused enable made mailcfg %v", repo)
+	}
+	if status, err := world.client.Status(t.Context()); err != nil || status.Enabled || status.Network == nil || status.Network.TurnedOffTime.IsZero() {
+		t.Errorf("the status: %+v, %v", status, err)
+	}
+
+	// a device that has read no status yet learns it of the enable
+	if _, err := world.newClient().Enable(t.Context()); !errors.Is(err, ErrMailTurnedOff) || world.api.enableCount != 1 {
+		t.Errorf("with no status read: %v, %d calls", err, world.api.enableCount)
+	}
+
+	turnOff(false)
+	if _, err := world.client.Enable(t.Context()); err != nil || !world.client.Enabled() {
+		t.Errorf("once mail is on again: %v", err)
 	}
 }
 

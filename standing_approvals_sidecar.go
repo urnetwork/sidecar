@@ -29,7 +29,7 @@ func (self *Sidecar) StandingApprovals() (*StandingApprovals, error) {
 			if err != nil {
 				return nil, err
 			}
-			// nil while the policy can't be read: a template with a cancel is unread then
+			// nil while the policy can't be read: a template that was answered is unread then
 			states := SpendState(nil)
 			if current, err := self.approvalUnlockStates(); err == nil {
 				states = current

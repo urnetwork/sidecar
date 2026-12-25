@@ -190,7 +190,7 @@ func (self *Sidecar) aclAttachPlan(ctx context.Context, on bool, allowPreviewOnl
 	if err != nil || change.From == change.To {
 		return nil, change, err
 	}
-	writer, plan, err := self.aclPlanAtRef(ctx, document, nil, allowPreviewOnly)
+	writer, plan, err := self.aclPlanAtRef(ctx, document, &AclWriterSubjects{Held: true}, allowPreviewOnly)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -207,12 +207,14 @@ func (self *Sidecar) SaveAclAttach(ctx context.Context, on bool, digest [sha256.
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	writer, change, err := self.aclAttachPlan(ctx, on, false)
-	if err != nil {
-		return nil, err
-	}
-	if change.Save == nil || change.Save.Digest != digest {
-		return nil, fmt.Errorf("%w: the policy changed, or the switch stands so already", ErrAclSaveUnconfirmed)
-	}
-	return AclSave(ctx, writer, change.Save)
+	return self.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+		writer, change, err := self.aclAttachPlan(ctx, on, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		if change.Save == nil || change.Save.Digest != digest {
+			return nil, nil, fmt.Errorf("%w: the policy changed, or the switch stands so already", ErrAclSaveUnconfirmed)
+		}
+		return writer, change.Save, nil
+	})
 }

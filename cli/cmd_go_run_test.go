@@ -218,7 +218,7 @@ func TestUrGoRunPrintsWhatTheProgramPrints(t *testing.T) {
 func TestUrGoRunAsksOnTheTerminal(t *testing.T) {
 	apps, folder := newTestUrGoApps(t)
 	apps.review = &sidecar.GoAppReview{
-		Digest: "new", Areas: []string{"app", "evs", "tls"}, Rebuilt: true, Changes: []*sidecar.GoAppChange{{Path: "main.go"}}, AgentName: "scout",
+		Digest: "new", Areas: []string{"device", "evs", "tls"}, Rebuilt: true, Changes: []*sidecar.GoAppChange{{Path: "main.go"}}, AgentName: "scout",
 		Permissions: []*sidecar.GoAppPermission{
 			{Key: "first", Area: "evs", Name: "photos", Access: sidecar.GoAppAccessRead},
 			{Key: "second", Area: "mail", Name: "team@example.com", Access: sidecar.GoAppAccessAllow},
