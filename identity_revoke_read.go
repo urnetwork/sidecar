@@ -48,6 +48,9 @@ type sidecarRevokeKeeping struct {
 	stopWake func()
 	// the devices whose removal this device signs now, which looks at their answers itself
 	signing map[Id]int
+	// what each removal carried that landed while an answer was left, by its entry: the statement, or the proposal a
+	// cosign completed
+	landed map[uint64][]byte
 }
 
 // Whether this device read its member's vault to the end now, within the plans' time for it. The read of a vault that

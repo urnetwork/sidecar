@@ -9,7 +9,8 @@
 //	         when the removal's statement ends
 //	bound    to that removal by the id of its statement, or of the proposal it was signed as: it counts once the log's
 //	         entry that removed the device carries that id. One that was refused or never landed drops it, and so does
-//	         any later removal of the device by this one
+//	         any later removal of the device by this one. What an entry carried is noted as it lands, since the log
+//	         may fold it away before a pass asks
 //	other    where another removal took the device away, or this device can't tell which one did, nothing is written: an
 //	         answer about one removal says nothing of another. A note of it stays for 30 days, and the page says that the
 //	         notes and settings weren't kept (DeviceRevokesNotKept)
@@ -20,6 +21,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +30,9 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -82,8 +87,9 @@ const (
 	deviceRevokeOther
 )
 
-// What authority says of the removal the answer belongs to.
-func (self *deviceRevokeAnswer) standing(authority SidecarAuthority) deviceRevokeStanding {
+// What authority says of the removal the answer belongs to. landed is what this device saw an entry carry, nil for one it
+// didn't see land.
+func (self *deviceRevokeAnswer) standing(authority SidecarAuthority, landed func(n uint64) []byte) deviceRevokeStanding {
 	if authority == nil {
 		return deviceRevokeWaits
 	}
@@ -100,7 +106,13 @@ func (self *deviceRevokeAnswer) standing(authority SidecarAuthority) deviceRevok
 		}
 		return deviceRevokeWaits
 	}
-	if entries, ok := authority.(SidecarAuthorityEntries); ok && self.After < revokedAt && entries.EntryCarries(revokedAt, self.StatementId) {
+	if revokedAt <= self.After {
+		return deviceRevokeOther
+	}
+	if len(self.StatementId) != 0 && bytes.Equal(landed(revokedAt), self.StatementId) {
+		return deviceRevokeLanded
+	}
+	if entries, ok := authority.(SidecarAuthorityEntries); ok && entries.EntryCarries(revokedAt, self.StatementId) {
 		return deviceRevokeLanded
 	}
 	return deviceRevokeOther
@@ -132,6 +144,7 @@ func (self *deviceRevokeAnswer) carry(path string, file *deviceRevokeAnswerFile)
 type deviceRevokeAnswers struct {
 	store     func() (SidecarStore, error)
 	authority func() SidecarAuthority
+	landed    func(n uint64) []byte
 	write     func(ctx context.Context, files *deviceRevokeFiles) *DeviceRevokeKept
 	// whether this device's word on a removed one is given
 	wordGiven func(deviceId Id) bool
@@ -145,6 +158,7 @@ func (self *Sidecar) revokeAnswers() *deviceRevokeAnswers {
 			return self.LocalStore().Directory(deviceRevokeAnswerDirectory, "record")
 		},
 		authority: self.authority,
+		landed:    self.landedRevoke,
 		write:     self.keepRevokeFiles,
 		wordGiven: func(deviceId Id) bool {
 			record, err := self.Record()
@@ -250,7 +264,7 @@ func (self *deviceRevokeAnswers) settle(ctx context.Context, deviceId Id) (kept 
 		return nil, false, nil
 	}
 	hasFiles := answer.Memory != nil || answer.Config != nil
-	switch answer.standing(self.authority()) {
+	switch answer.standing(self.authority(), self.landed) {
 	case deviceRevokeWaits:
 		if hasFiles {
 			kept = &DeviceRevokeKept{Memory: answer.Memory == nil, Config: answer.Config == nil, Saving: true}
@@ -346,20 +360,27 @@ func (self *Sidecar) dueRevokeAnswersWithLock(next time.Time) {
 	}
 }
 
-// Has the next pass look at the answers now where entry removes a device, whoever's signature completed the removal.
-// On the follower's goroutine.
+// Has the next pass look at the answers now where entry removes a device, whoever's signature completed the removal, and
+// notes what the entry carries. On the follower's goroutine.
 func (self *Sidecar) noteRevokeEntry(entry *SidecarAuthorityEntry) {
 	if !slices.ContainsFunc(entry.Effects, func(effect *SidecarAuthorityEffect) bool {
 		return effect.Type == bridge.SignedType_SIGNED_SIDECAR_REVOKE
 	}) {
 		return
 	}
+	statementId := carriedStatementId(entry.Signed)
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
 	keeping := &self.revokePlans.keeping
 	if keeping.isDone && !keeping.isRunning {
 		// nothing is left to save
 		return
+	}
+	if statementId != nil {
+		if keeping.landed == nil {
+			keeping.landed = map[uint64][]byte{}
+		}
+		keeping.landed[entry.Pin.GetVersion()] = statementId
 	}
 	if now := self.clock.Now(); keeping.isDone || now.Before(keeping.next) {
 		self.dueRevokeAnswersWithLock(now)
@@ -389,6 +410,31 @@ func (self *Sidecar) signsRevoke(deviceId Id) bool {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
 	return 0 < self.revokePlans.keeping.signing[deviceId]
+}
+
+// What the removal at entry n carried, where this device saw it land.
+func (self *Sidecar) landedRevoke(n uint64) []byte {
+	self.revokePlans.stateLock.Lock()
+	defer self.revokePlans.stateLock.Unlock()
+	return self.revokePlans.keeping.landed[n]
+}
+
+// The id an entry's statement is known by: the proposal's for a cosign, else its own. Nil for an entry without one.
+func carriedStatementId(signed *bridge.Signed) []byte {
+	signedType := bridge.SignedType(signed.GetType())
+	purpose, ok := ConfigStatementPurpose(signedType)
+	if !ok {
+		return nil
+	}
+	if signedType == bridge.SignedType_SIGNED_AUTHORITY_COSIGN {
+		cosign := &protocol.AuthorityCosign{}
+		if err := proto.Unmarshal(signed.GetBody(), cosign); err != nil {
+			return nil
+		}
+		return cosign.GetProposalId()
+	}
+	id := bridge.SignedBytesSha256(purpose, signedType, signed.GetBody())
+	return id[:]
 }
 
 // Has the loop of a record that is built look again. Without one the first pass is still to come.
@@ -433,6 +479,8 @@ func (self *Sidecar) stepRevokeAnswers(ctx context.Context) {
 		case isOpen:
 			keeping.wait = min(max(2*keeping.wait, deviceRevokeAnswerRetry), deviceRevokeAnswerRetryMax)
 			self.dueRevokeAnswersWithLock(self.clock.Now().Add(keeping.wait))
+		default:
+			keeping.landed = nil
 		}
 	}()
 }
@@ -472,7 +520,8 @@ func (self *Sidecar) DeviceRevokesSaving() ([]Id, error) {
 }
 
 // The devices whose notes and settings the person chose to keep and that were not kept, since another removal took the
-// device away. A page says so and asks again (MemberSettingsReview for the settings).
+// device away or this device can't tell which one did. A page says so and asks again (MemberSettingsReview for the
+// settings).
 func (self *Sidecar) DeviceRevokesNotKept() ([]Id, error) {
 	_, notKept, err := self.revokeAnswers().deviceIds()
 	return notKept, err

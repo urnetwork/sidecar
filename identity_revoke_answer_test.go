@@ -308,7 +308,7 @@ func TestRevokeAnswerIsGoodForItsRemovalAlone(t *testing.T) {
 		if c.removed {
 			world.editRow(world.otherId, func(row *bridge.SidecarRow) { row.RevokedAt = entry.Pin.GetVersion() })
 		}
-		if standing := answer.standing(&testRevokePendingAuthority{revokeTestAuthority: world.authority, pending: c.proposed}); standing != c.want {
+		if standing := answer.standing(&testRevokePendingAuthority{revokeTestAuthority: world.authority, pending: c.proposed}, world.sidecar.landedRevoke); standing != c.want {
 			t.Errorf("%s: %d", c.label, standing)
 		}
 	}
@@ -524,5 +524,34 @@ func TestRevokeLooksAtOnceWhenAnotherSignatureCompletesIt(t *testing.T) {
 		}
 	default:
 		t.Error("the next look was not brought forward")
+	}
+}
+
+// The log folded the entry away before the phone looked, and what is left of it doesn't name the proposal that another
+// person's signature completed. The phone saw it land, so what the person kept is written. Where it was another removal's
+// proposal, it isn't.
+func TestRevokeKnowsTheRemovalItSawLand(t *testing.T) {
+	for _, isOwn := range []bool{true, false} {
+		world := newTestRevokeAnswerWorld(t, `{"version":1}`, `{"version":1,"models":{"tee_only":true}}`)
+		effects := newRevokeTestEffects()
+		t.Cleanup(world.sidecar.InstallRevokeEffects(effects))
+		if _, err := world.sidecar.Record(); err != nil {
+			t.Fatal(err)
+		}
+		revocation := world.propose(t)
+		proposalId := revocation.ProposalId
+		if !isOwn {
+			proposalId = bytes.Repeat([]byte{7}, len(proposalId))
+		}
+		world.complete(t, proposalId)
+		<-effects.done
+		kept, isOpen, err := world.restarted().settle(t.Context(), world.member.laptop)
+		if err != nil || isOpen || kept == nil || kept.Config != isOwn || kept.Saving {
+			t.Errorf("its own %t: %+v, %t, %v", isOwn, kept, isOpen, err)
+		}
+		notKept, err := world.sidecar.DeviceRevokesNotKept()
+		if err != nil || (len(notKept) == 0) != isOwn {
+			t.Errorf("its own %t: not kept %v, %v", isOwn, notKept, err)
+		}
 	}
 }

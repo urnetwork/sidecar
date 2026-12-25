@@ -126,7 +126,7 @@ func TestDevicesListsEachDevice(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
 	if len(lines) != 4 || lines[2] != "what is kept of removed device "+oldId.String()+" is still being saved" ||
-		!strings.HasPrefix(lines[3], "the notes and settings of removed device "+lostId.String()+" were not kept") {
+		!strings.HasPrefix(lines[3], "the notes and settings of removed device "+lostId.String()+" were not kept: another removal of it came first, or this device can't tell") {
 		t.Fatalf("the list: %q", stdout.String())
 	}
 	if !strings.HasPrefix(lines[0], thisId.String()) || !strings.Contains(lines[0], "this device") ||
