@@ -1645,6 +1645,10 @@ func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 		return err
 	}
 	sources := self.currentSources()
+	if sources.isIndexer() {
+		// its token carries feedback:auto alone, and no one reads a conversation there (§28.6)
+		return nil
+	}
 	records, _ := self.host.supportRecords()
 	host, token, err := self.hostAndTokenFrom(self.ctx, sources)
 	if err != nil {
@@ -1754,6 +1758,10 @@ func (self *SupportClient) noteSent(owner supportWriteOwner, records RecordWrite
 // and its mark writes it twice, which its client_ref joins as one.
 func (self *SupportClient) recordLeaving(owner supportWriteOwner, records RecordWriter, item *supportOutboxItem) {
 	if item.Recorded || records == nil || owner.current(self.ctx) != nil {
+		return
+	}
+	if self.currentSources().isIndexer() {
+		// no vault is its own, so an entry would wait in its spool for good
 		return
 	}
 	if _, err := records.Append(supportLeavingDraft(item, supportOutboxBody(item))); err != nil {
