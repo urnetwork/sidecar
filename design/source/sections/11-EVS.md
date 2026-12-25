@@ -3796,7 +3796,8 @@ older     an import merges a store as old as its export, so a device that went o
           files one for an active repo, and nothing but an import does. A whole move of the store takes the statement
           along: its driver files it as it was signed once the repo's copy is verified, and evs keeps it whoever
           signed it, judged at its own pin of the log that comes along; one the destination refuses stays behind, and
-          the move goes on. What the device had read past the export it
+          the move goes on, while one signed past what the destination holds of the log yet is no refusal and is sent
+          again. What the device had read past the export it
           keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
