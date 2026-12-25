@@ -744,6 +744,13 @@ func (self *RecordEraser) joinAdmins(ctx context.Context, args *RecordEraseArgs)
 	writer := self.record.writer
 	auth := writer.auth()
 	err := recordEraseAdmin(auth, writer.sidecarId, args.LogId)
+	teamRecordId, _ := recordTeamLogs(auth)
+	if err == nil && teamRecordId != nil && *teamRecordId == args.LogId && !recordAdminsByRow(auth, writer.sidecarId, args.LogId) &&
+		(args.Reason == RecordErasureReasonPerson || args.Reason == RecordErasureReasonModeration) {
+		// a device that keeps the Team record by its role, once no device a row names stands: it erases already, and a
+		// person's erasure is still announced in the network's log first
+		err = fmt.Errorf("%w: %s, in whose access log this device has no row", ErrRecordEraseNotAdmin, args.LogId)
+	}
 	if err == nil || !args.Confirmed || !self.joinsAdmins(auth, args) {
 		return err
 	}

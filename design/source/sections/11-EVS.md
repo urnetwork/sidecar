@@ -1109,11 +1109,12 @@ keys      no key is a path prefix of another, an existing key followed by / at t
 ```text
 place     PUT /evs/v1/repos/<id> first creates place/<repo_id> {cluster id, creator sidecar_id} on the first
           metadata cluster (If-None-Match), naming the cluster that takes new repos (§19.9); on 412 it reads the
-          object: the same creator continues on the cluster it names, and for the config kind alone, whose id the
-          Genesis fixes, so does any sidecar whose config admin evs's guard honored (every config writer, owner
-          decision 352), place/ keeping the cluster and creator it names, so another config writer places a config
-          repo whose creator is gone with its repo/ unwritten, its create stopped between place/ and repo/ or a
-          restore having brought back place/ alone (owner decision 567); a whole move's driver, a repo admin,
+          object: the same creator continues on the cluster it names, and for the kinds a network holds one of
+          (config, whose id the Genesis fixes, listeners, a Team's directory and its team record), so does any
+          sidecar whose admin of the repo evs's guard honored (in config every config writer, owner decision 352),
+          place/ keeping the cluster and creator it names, so another admin places such a repo whose creator is
+          gone with its repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought
+          back place/ alone (owner decision 567); a whole move's driver, a repo admin,
           continues any repo's, since a store coming back meets the placements it left, whichever device created
           the repo, and repo/ takes it only into its own tombstone (11.13.1); any other gets 409 REPO_PLACED and picks
           another id (owner decision 411); only then does it write
@@ -2558,7 +2559,8 @@ log first  the device files §8.8's RepoDelete{repo_id, deletion_id, now} or Rep
            state the log records, and a re-seed after a site loss can trust the log (§19.10)
 delete     DELETE /evs/v1/repos/<id> (admin; ur evs delete): active -> deleted; members get a hint and stop syncing,
            and stored bytes count until the shred (§20.7); with now (?now=1, --now): active, or deleted under a
-           newer RepoDelete{now}, -> shredding at once, never restorable
+           newer RepoDelete{now}, -> shredding at once, never restorable; a keying repo refuses it (409 REPO_KEYING),
+           and one never placed (404): evs holds no content of either, so the device takes its RepoDelete for done
 refused    evs and gkm refuse every route but restore and DELETE with now while deleted, reads and subscriptions
            included (11.9; owner decision 379), except /reseed, its segment uploads and gkm's
            GroupForm in §19.10's re-seed mode for a repo re-seeded as deleted (the re-seed exception, below; 11.13),
