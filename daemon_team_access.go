@@ -57,8 +57,10 @@ type DaemonTeamSessionsPlanReply struct {
 	Digest string `json:"digest,omitempty"`
 	// This device shows the change and can't save it.
 	PreviewOnly bool `json:"preview_only,omitempty"`
-	// Records the save leaves out, their signers not ones who may sign them.
+	// What the save leaves out, its signers or pushers not ones who may change it, and what others pushed that it
+	// publishes too (AclSavePlan).
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
+	Pending []*ConfigLeftOutRecord `json:"pending,omitempty"`
 }
 
 // The sessions switch to save, with the digest of its preview.
@@ -78,7 +80,8 @@ type DaemonTeamSessionsSaveReply struct {
 func newDaemonTeamSessionsPlanReply(change *AclAttachPlan) *DaemonTeamSessionsPlanReply {
 	reply := &DaemonTeamSessionsPlanReply{From: change.From, To: change.To, Added: append([]string{}, change.Added...), Removed: append([]string{}, change.Removed...)}
 	if change.Save != nil {
-		reply.Digest, reply.PreviewOnly, reply.LeftOut = hex.EncodeToString(change.Save.Digest[:]), change.Save.PreviewOnly, change.Save.LeftOut
+		reply.Digest, reply.PreviewOnly = hex.EncodeToString(change.Save.Digest[:]), change.Save.PreviewOnly
+		reply.LeftOut, reply.Pending = change.Save.LeftOut, change.Save.Pending
 	}
 	return reply
 }

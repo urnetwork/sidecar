@@ -212,7 +212,7 @@ This document refers to it rather than repeating it.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-  SITE-8 gates it too. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
+  SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -1454,6 +1454,7 @@ parentheses.
 | [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
 | [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
 | [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
+| [SITE-11](#site-11) | ur.io asks for the sign-in again when it matters | P0 | this release, before setting up devices is opened to everybody | stack, headless |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -2675,6 +2676,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-191 | The products page's sample network is the owner's | [SITE-9](#site-9) |
 | UI-192 | The products page's last answers | [SITE-9](#site-9), [SITE-10](#site-10) |
 | UI-193 | An Owner's recovery code is enough by itself | [START-5](#start-5) |
+| UI-194 | A fresh sign-in on ur.io before what matters | [SITE-11](#site-11) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3443,6 +3445,7 @@ itself (10.1).
 | Privacy tiers | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | Five features of 2026-12-24 | [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
 | The desktop app's sign-in, once after each start | [HOME-12](#home-12) |
+| ur.io's sign-in, asked again when it matters | [SITE-11](#site-11) |
 | ur.io's privacy and products pages | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10) |
 
 ### 10.7 Order, cadence and gates
@@ -3473,7 +3476,7 @@ features a test needs, P0 before P1 before P2:
 | 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14), [WASM-15](#wasm-15), [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
 | 12 | The privacy tiers (DESIGN-COMPUTE §59), part of version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | 13 | The new privacy and products pages, and the five features of 2026-12-24 (DESIGN-UI.md) | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10), [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
-| 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the desktop app's sign-in (DESIGN.md owner decisions 1304, 1315, 1316 and 1322) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [TEAM-4](#team-4) |
+| 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the sign-in of the desktop app and of ur.io (DESIGN.md owner decisions 1304, 1315, 1316, 1322 and 1356) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [SITE-11](#site-11), [TEAM-4](#team-4) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -3513,6 +3516,7 @@ and fewer once the first runs measure real times.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
 - SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
+- SITE-11 gates opening the set-up of devices to everybody ([owner decision 1356](DESIGN.md#od-1356)).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -7793,6 +7797,16 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 *P1 · with the new products page · package tests · from UI-163; DESIGN-UI.md, ur.io*
 
 **It holds when** — Every number on the open source slice comes from the script: a second count at the same commits gives the same. Only public repositories appear. Each commit shown is in the repository, with those additions and deletions.
+
+<a id="site-11"></a>
+
+##### SITE-11. ur.io asks for the sign-in again when it matters
+
+*P0 · this release, before setting up devices is opened to everybody · stack, headless · from UI-194; DESIGN §18.7, D-SDK-11*
+
+**It holds when** — A person who signed in yesterday opens ur.io and is still signed in: the account, the plan, the sessions and the VPN work, and nothing asks. Setting up a device, a new key, a change of how one signs in, a deletion and a payout each ask "Sign in again" first, once per opening of the page. With the stored sign-in alone the api refuses each of these acts, and also a route that nobody has listed. A sign-in made before this rule counts as a stored one. No fresh sign-in is in any storage of the browser. An Owner deletes a Team in a browser that is no device of it, with the name typed and a fresh sign-in.
+
+*No code yet, 2026-12-25; no test of it has run.*
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -24091,7 +24105,7 @@ model that caches by itself.
 
 *P0 · this release, on M13a · a desktop, on a test build · from CO-200, CO-201; §58.5, §58.6*
 
-**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a folder it wasn't given, the person's mail, or another Go app's folder, since its sidecar holds no key for them and the policy refuses it.
+**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a storage space it wasn't given, the person's mail, or their vault, since its sidecar holds no key for them and the policy refuses it. In the space that its folder is in, whose key it holds ([owner decision 1306](DESIGN.md#od-1306)), the path check of its own storage client still holds it to that folder. It can't read the network's config or a Team's directory either.
 
 <a id="wasm-18"></a>
 
@@ -24197,7 +24211,7 @@ model that caches by itself.
 
 *P0 · with the feature, on M8 · stack (FakeDns, a stock Postfix) · from UI-168; DESIGN §15.9, §12.7*
 
-**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site.
+**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site. An address that DNS refuses though nobody deleted it takes mail again once a device of its owner, or of an Owner of the network, is on, and the device that had it refused can't do so again.
 
 ## 11. Build targets (2026-12-16)
 

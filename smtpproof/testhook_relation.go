@@ -1,4 +1,4 @@
-//go:build sidecar_testhooks
+//go:build sidecar_testhooks && !smtpproof_part
 
 // A proof system for tests in other modules that compose this module's Prover, Verifier and gate with an engine, where
 // real proofs would cost minutes, such as server's T3 of FS-31 (SMTP-M9-30;

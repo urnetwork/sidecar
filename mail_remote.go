@@ -177,9 +177,8 @@ func MailOnReceiverOf(err error) (*MailOnReceiverError, bool) {
 	return nil, false
 }
 
-// An internet send from a paired device that neither it nor the receiver proves (mailRemoteSendModeFor): a phone
-// receiver sends internet mail through a paired desktop alone, and the queued wait for a prover host is not built
-// (QD-1683). Nothing was sent.
+// An internet send from a paired device that neither it nor the receiver proves (mailRemoteSendModeFor): the queued wait
+// for a prover host is not built (QD-1683). Nothing was sent.
 var ErrMailRemoteSendInternet = errors.New("mail: neither this device nor the receiver it is paired with proves internet mail")
 
 // A remote call the receiver refused, or answered in a shape this device does not read. Nothing names the call's input.

@@ -114,6 +114,28 @@ func (self *MailClient) PublishBurnedLabels(ctx context.Context) (int, error) {
 	return self.publishBurned(ctx, binding, labels)
 }
 
+// Whether the device is an Owner's own.
+func mailOwnersDevice(state *AclState, sidecarId Id) bool {
+	device := state.sidecarState(sidecarId)
+	return device != nil && device.valid && !device.tagged && device.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_OWNER) != 0
+}
+
+// Those of bouncing, sorted, whose burner isn't burned: the mailbox's own, or with every each member's.
+func mailUnburnedLabels(burners []*MailBurnerInfo, bouncing []string, mailboxId Id, every bool) []string {
+	refused := map[string]bool{}
+	for _, label := range bouncing {
+		refused[label] = true
+	}
+	labels := []string{}
+	for _, burner := range burners {
+		if refused[burner.Label] && burner.State != protocol.MailBurnerState_MAIL_BURNER_BURNED && (every || burner.MailboxRepoId == mailboxId) {
+			labels = append(labels, burner.Label)
+		}
+	}
+	slices.Sort(labels)
+	return labels
+}
+
 // Has DNS take mail again at each label it refuses though mailcfg says that it isn't burned (the file header's check
 // row): how many it now does. This member's labels, and on an Owner's device every member's. A label no mailcfg record
 // holds is left as it is, since nobody's mail goes there.
@@ -152,18 +174,9 @@ func (self *MailClient) TakeBackUnburnedLabels(ctx context.Context) (int, error)
 	if err != nil {
 		return 0, err
 	}
-	bouncing := map[string]bool{}
-	for _, label := range binding.BouncingLabels {
-		bouncing[label] = true
-	}
-	device := state.sidecarState(self.sidecarId)
-	owner := device != nil && device.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_OWNER) != 0
 	labels := []string{}
-	for _, burner := range burners {
-		if !bouncing[burner.Label] || burner.State == protocol.MailBurnerState_MAIL_BURNER_BURNED || burner.MailboxRepoId != mailboxId && !owner {
-			continue
-		}
-		current, err := config.Burner(ctx, burner.Label)
+	for _, label := range mailUnburnedLabels(burners, binding.BouncingLabels, mailboxId, mailOwnersDevice(state, self.sidecarId)) {
+		current, err := config.Burner(ctx, label)
 		if errors.Is(err, ErrMailConfigAddressAbsent) {
 			continue
 		}
@@ -171,10 +184,9 @@ func (self *MailClient) TakeBackUnburnedLabels(ctx context.Context) (int, error)
 			return 0, err
 		}
 		if current.State != protocol.MailBurnerState_MAIL_BURNER_BURNED {
-			labels = append(labels, burner.Label)
+			labels = append(labels, label)
 		}
 	}
-	slices.Sort(labels)
 	takenBack := 0
 	for statement := range slices.Chunk(labels, MailBurnedLabelsMaxCount) {
 		testHookBarrier("mail.burner.take_back.before", "")

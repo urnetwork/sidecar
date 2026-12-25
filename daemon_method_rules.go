@@ -872,6 +872,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.go_on_without":                   methodConfirm,
 	"storage.import":                          methodConfirm,
 	"storage.kept":                            methodPlain,
+	"storage.kept.contents":                   methodPlain,
 	"storage.kept.delete":                     methodConfirm,
 	"storage.look_for_team":                   methodPlain,
 	"storage.migrate":                         methodConfirm,

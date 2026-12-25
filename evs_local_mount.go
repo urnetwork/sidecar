@@ -208,7 +208,7 @@ func (self *EvsMounts) mountedAt(directory string) bool {
 	return slices.ContainsFunc(self.List(), func(mount *EvsLocalRepo) bool { return mount.BareDir == directory })
 }
 
-// Reopens every mount the store records.
+// Reopens every mount the store records, making a bare repository that is gone again, which its replay then fills.
 func (self *EvsMounts) Load(ctx context.Context) error {
 	self.mountLock.Lock()
 	defer self.mountLock.Unlock()
@@ -244,6 +244,16 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 		mount, err := self.localRepo(repoId, record)
 		if err != nil {
 			return err
+		}
+		stands, err := mount.holdsMount()
+		if err == nil && !stands {
+			if err = mount.sync.forgetApplied(ctx); err == nil {
+				err = self.makeBare(ctx, mount)
+			}
+		}
+		if err != nil {
+			// the other mounts still open; this one is tried again at the next start
+			self.client.log.Warningf("[evs]the git repository of repo %s could not be made again: %v", repoId, err)
 		}
 		if self.managed.Load() {
 			self.startWorkerWithLock(mount)
@@ -323,6 +333,71 @@ func (self *EvsMounts) localRepo(repoId Id, record *evsMountRecord) (*EvsLocalRe
 	return mount, nil
 }
 
+// Whether the bare repository of a mount stands as makeBare left it, by its HEAD and the setting makeBare writes last.
+// One that is gone, that the bundled git made again in its place, or whose making was cut does not.
+func (self *EvsLocalRepo) holdsMount() (bool, error) {
+	if _, err := os.Stat(filepath.Join(self.BareDir, "HEAD")); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	config, err := os.ReadFile(filepath.Join(self.BareDir, "config"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return bytes.Contains(bytes.ToLower(config), []byte("hookspath")), nil
+}
+
+// Makes mount's bare repository SHA-1 where there is none, and configures it and its hooks.
+func (self *EvsMounts) makeBare(ctx context.Context, mount *EvsLocalRepo) error {
+	// MkdirAll makes the tree's missing parents 0700 too
+	if err := os.MkdirAll(mount.HooksDir, 0o700); err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(mount.BareDir, "HEAD")); os.IsNotExist(err) {
+		_, err := self.git.Run(ctx, "", "init", "--bare", "--quiet", "--object-format=sha1",
+			"--shared="+evsLocalSharedRepository, mount.BareDir)
+		if err != nil {
+			return err
+		}
+	}
+	for _, setting := range [][]string{
+		{"config", "--replace-all", "receive.procReceiveRefs", "refs/heads"},
+		{"config", "--add", "receive.procReceiveRefs", "refs/tags"},
+		{"config", "receive.advertiseAtomic", "false"},
+		{"config", "core.sharedRepository", evsLocalSharedRepository},
+		{"config", "--replace-all", "transfer.hideRefs", evsLocalDaemonRefPrefix},
+		{"config", "gc.auto", "0"},
+		{"config", "receive.autogc", "false"},
+		{"config", "transfer.fsckObjects", "false"},
+		{"config", "receive.denyNonFastForwards", "false"},
+		{"config", "receive.denyDeletes", "false"},
+		{"config", "core.logAllRefUpdates", "false"},
+		// evs's main is the repo's default branch, which a clone checks out
+		{"symbolic-ref", "HEAD", evsGitBranchPrefix + string(EvsMainRefName)},
+	} {
+		if _, err := self.git.Run(ctx, mount.BareDir, setting...); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(mount.BareDir, filepath.FromSlash(evsLocalDaemonRefPrefix)), 0o700); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	hookCommand := self.hookCommand
+	self.stateLock.Unlock()
+	if err := mount.writeHooks(hookCommand); err != nil {
+		return err
+	}
+	// last: what holdsMount reads the rest by
+	_, err := self.git.Run(ctx, mount.BareDir, "config", "core.hooksPath", mount.HooksDir)
+	return err
+}
+
 // Mounts repoId: its bare repository created SHA-1 and configured, or reopened; the working clone's committer set
 // when args names one that is a git repository; the record kept. An implicit mount names no directory.
 func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (*EvsLocalRepo, error) {
@@ -358,44 +433,19 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if err != nil {
 		return nil, err
 	}
-	// MkdirAll makes the tree's missing parents 0700 too
-	if err := os.MkdirAll(mount.HooksDir, 0o700); err != nil {
-		return nil, err
+	standing := mount
+	if held, ok := self.Get(repoId); ok {
+		standing = held
 	}
-	if _, err := os.Stat(filepath.Join(mount.BareDir, "HEAD")); os.IsNotExist(err) {
-		_, err := self.git.Run(ctx, "", "init", "--bare", "--quiet", "--object-format=sha1",
-			"--shared="+evsLocalSharedRepository, mount.BareDir)
-		if err != nil {
+	// a repository made in the place of one that is gone is empty: the records of what was applied to that one go first
+	if stands, err := standing.holdsMount(); err != nil {
+		return nil, err
+	} else if !stands {
+		if err := standing.sync.forgetApplied(ctx); err != nil {
 			return nil, err
 		}
 	}
-	for _, setting := range [][]string{
-		{"config", "--replace-all", "receive.procReceiveRefs", "refs/heads"},
-		{"config", "--add", "receive.procReceiveRefs", "refs/tags"},
-		{"config", "receive.advertiseAtomic", "false"},
-		{"config", "core.hooksPath", mount.HooksDir},
-		{"config", "core.sharedRepository", evsLocalSharedRepository},
-		{"config", "--replace-all", "transfer.hideRefs", evsLocalDaemonRefPrefix},
-		{"config", "gc.auto", "0"},
-		{"config", "receive.autogc", "false"},
-		{"config", "transfer.fsckObjects", "false"},
-		{"config", "receive.denyNonFastForwards", "false"},
-		{"config", "receive.denyDeletes", "false"},
-		{"config", "core.logAllRefUpdates", "false"},
-		// evs's main is the repo's default branch, which a clone checks out
-		{"symbolic-ref", "HEAD", evsGitBranchPrefix + string(EvsMainRefName)},
-	} {
-		if _, err := self.git.Run(ctx, mount.BareDir, setting...); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.MkdirAll(filepath.Join(mount.BareDir, filepath.FromSlash(evsLocalDaemonRefPrefix)), 0o700); err != nil {
-		return nil, err
-	}
-	self.stateLock.Lock()
-	hookCommand := self.hookCommand
-	self.stateLock.Unlock()
-	if err := mount.writeHooks(hookCommand); err != nil {
+	if err := self.makeBare(ctx, mount); err != nil {
 		return nil, err
 	}
 	if args.Dir != "" {

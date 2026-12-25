@@ -197,7 +197,7 @@ func (self *PersonUnlockPrompt) Words() string {
 	case PersonUnlockPasskeyNew:
 		words = "make a passkey"
 	case PersonUnlockLoginEnd:
-		words = "burn the address for good and delete the login"
+		words = "leave any mailing lists, burn the address for good and delete the login"
 	case PersonUnlockLoginTrash:
 		words = "delete the login"
 	}

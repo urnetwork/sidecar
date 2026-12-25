@@ -33,8 +33,8 @@ type EnclaveMailboxReview struct {
 	networkId         Id
 	disclosureVersion uint32
 	// the disclosure that covers the reader: the tiers' page, or in a policy from before it the provider's own
-	coveredBy string
-	needsDisclosure   bool
+	coveredBy       string
+	needsDisclosure bool
 }
 
 // The member's local grant. Verify is the device's own fresh verification

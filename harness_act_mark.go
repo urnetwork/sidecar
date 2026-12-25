@@ -531,7 +531,7 @@ func (self *harnessOpenActs) idsOfWithLock(childRunId Id) []Id {
 func (self *harnessOpenActs) unreadChildren() []*harnessOpenAct {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return slices.DeleteFunc(slices.Clone(self.acts), func(act *harnessOpenAct) bool {
+	return slices.DeleteFunc(harnessCopiedActs(self.acts), func(act *harnessOpenAct) bool {
 		return !act.isChild || act.childRunId != (Id{}) || !act.isLinked && !act.mayDoMore && !act.isUnread && harnessHasActsOf(self.acts, act.id)
 	})
 }
@@ -770,7 +770,7 @@ func (self *harnessOpenActs) now(isRunning bool) []*harnessOpenAct {
 			self.acts = append(self.acts, act)
 		}
 	}
-	return slices.Clone(self.acts)
+	return harnessCopiedActs(self.acts)
 }
 
 // What is open once the run has ended here: also an act whose call was cut off before its result was written.
@@ -783,21 +783,31 @@ func (self *harnessOpenActs) atClose() []*harnessOpenAct {
 			acts = append(acts, act)
 		}
 	}
-	return acts
+	return harnessCopiedActs(acts)
 }
 
 // The devices that were away and the children that may have done more than is known, each by its id.
 func (self *harnessOpenActs) awayActs() []*harnessOpenAct {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return slices.DeleteFunc(slices.Clone(self.acts), func(act *harnessOpenAct) bool { return !act.isAway() && !act.mayDoMore })
+	return slices.DeleteFunc(harnessCopiedActs(self.acts), func(act *harnessOpenAct) bool { return !act.isAway() && !act.mayDoMore })
 }
 
 // All of them, oldest first, for a run that continues this one.
 func (self *harnessOpenActs) all() []*harnessOpenAct {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return slices.Clone(self.acts)
+	return harnessCopiedActs(self.acts)
+}
+
+// The acts as they stand now, for a reader without the lock: the run writes on in its own.
+func harnessCopiedActs(acts []*harnessOpenAct) []*harnessOpenAct {
+	copies := make([]*harnessOpenAct, 0, len(acts))
+	for _, act := range acts {
+		copied := *act
+		copies = append(copies, &copied)
+	}
+	return copies
 }
 
 // Whether entry is a mark, which no context is built on.

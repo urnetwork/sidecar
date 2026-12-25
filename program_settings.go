@@ -18,6 +18,13 @@ type ProgramSettings struct {
 	EvalMargin float64
 	// Maximum bytes in one rule, model reply or quoted trajectory.
 	EvalDraftByteCount int
+	// The share of its known runs, from 0 to 1, under which a skill is rarely opened (§54.3): its text isn't judged, and
+	// the next draft works on its description. Zero never says so.
+	EvalRarelyOpenedBelow float64
+	// Commands one draft may rely on (§54.5), each run once before the draft is measured. Zero allows a draft none.
+	EvalDraftCommandCount int
+	// The fewest tasks a first skill for a library is measured on (§54.6). With fewer, nothing runs.
+	EvalTeachTaskCount int
 	// Verified repository and enclave access supplied by the host. Nil leaves the gallery available.
 	TemplateHost ProgramTemplateHost `json:"-"`
 	// Maximum output bytes read for each check. Zero refuses all machine output.
@@ -164,6 +171,9 @@ func DefaultProgramSettings() *ProgramSettings {
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,
+		EvalRarelyOpenedBelow:      0.5,
+		EvalDraftCommandCount:      20,
+		EvalTeachTaskCount:         9,
 		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
 		TemplateToolMaxByteCount:   512 * 1024 * 1024,
 		TemplateMaxByteCount:       1024 * 1024,

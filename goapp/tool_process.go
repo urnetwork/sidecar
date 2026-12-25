@@ -1,7 +1,7 @@
 //go:build (darwin && (!ios || macos)) || (linux && !android) || windows
 
-// The toolchain on a desktop: Go's compiler and linker as a native program, a process of its own for each call (§58.3,
-// Q-WASM-9; IC-36). It starts that one program, by its path in the toolchain's folder, and nothing else.
+// The toolchain in ur: Go's compiler and linker as a native program, a process of its own for each call (§58.3, Q-WASM-9;
+// IC-36). It starts that one program, which is ur itself again, and nothing else.
 
 package goapp
 
@@ -14,19 +14,27 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
 type ProcessToolRunnerArgs struct {
 	// nil for the defaults
 	Settings *BuildSettings
-	// go-tool for this computer, a file of the same signed release as the app
+	// the program with Go's compiler: ur itself, or go-tool for this computer
 	ToolPath string
+	// before each call's own arguments
+	ToolArguments []string
+	// how the program ends where it isn't the one that was meant, which is ErrToolChanged; 0 where it can't tell
+	ChangedExitCode int
 	// the toolchain's other files by the manifest's paths: a folder, or a zip file opened
 	Files fs.FS
 	// where the calls' folders are made; empty for the system's
 	TemporaryDirectory string
 }
+
+// An update put another program in the place of the one that builds.
+var ErrToolChanged = errors.New("ur was updated since this one was started: start it again, then build")
 
 type ProcessToolRunner struct {
 	args     *ProcessToolRunnerArgs
@@ -71,7 +79,7 @@ func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*To
 		}
 	}
 
-	command := exec.CommandContext(ctx, self.args.ToolPath, call.Arguments...)
+	command := exec.CommandContext(ctx, self.args.ToolPath, slices.Concat(self.args.ToolArguments, call.Arguments)...)
 	command.Dir = callDirectory
 	// not nil, which would hand on this process's own
 	command.Env = []string{}
@@ -87,6 +95,9 @@ func (self *ProcessToolRunner) RunTool(ctx context.Context, call *ToolCall) (*To
 	if err != nil && (!errors.As(err, &exitErr) || exitErr.ExitCode() < 0) {
 		// it didn't start, or a signal ended it
 		return nil, fmt.Errorf("Go's %s: %w", call.Arguments[0], err)
+	}
+	if self.args.ChangedExitCode != 0 && command.ProcessState.ExitCode() == self.args.ChangedExitCode {
+		return nil, ErrToolChanged
 	}
 	result := &ToolResult{ExitCode: command.ProcessState.ExitCode(), Stdout: stdout.Content, Stderr: stderr.Content, PathOutputs: map[string][]byte{}}
 	for _, name := range call.OutputPaths {

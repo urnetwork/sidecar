@@ -646,15 +646,11 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 	if 0 < len(tiers) {
 		lines = append(lines, "privacy tiers on: "+strings.Join(tiers, ", "))
 	}
-	teeOnly := "off"
-	if settings.TeeOnly {
-		teeOnly = "on"
-	}
 	mcpMail := "off"
 	if settings.McpMail {
 		mcpMail = "on"
 	}
-	lines = append(lines, "tee_only: "+teeOnly, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
+	lines = append(lines, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail)
 	for _, name := range slices.Sorted(maps.Keys(settings.Alternates)) {
 		lines = append(lines, fmt.Sprintf("alternates %s: %s", sidecar.HarnessSanitizeLine(name), sidecar.HarnessSanitizeLine(strings.Join(settings.Alternates[name], ", "))))
 	}
@@ -870,7 +866,8 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 		change("Any verified seller for "+sidecar.HarnessSanitizeLine(params.AddSeller), onOff(slices.Contains(now.AnySeller, params.AddSeller)), "on")
 	}
 	if params.TeeOnly != nil {
-		change("tee_only", onOff(now.TeeOnly), onOff(*params.TeeOnly))
+		// the older word for the tier's switch, which ur models tiers has
+		change("privacy tier "+urModelTierWords(sidecar.ModelTierNotPrivate), onOff(!now.TeeOnly), onOff(!*params.TeeOnly))
 	}
 	if params.SignInMail != nil {
 		change("sign_in_mail", now.SignInMail, *params.SignInMail)

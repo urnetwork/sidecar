@@ -25,7 +25,7 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // Where a call reaches: a repo, the path in it from its root, and the folder that the person is asked for.
@@ -58,6 +58,7 @@ func goAppEvsJoin(base string, name string) (string, error) {
 	return joined, nil
 }
 
+// Works out where a call reaches and which folder the person is asked for, or why the path is none.
 func (self *goAppRun) evsPlace(args *wire.EvsRequest, write bool, isList bool) (*goAppEvsPlace, error) {
 	place := &goAppEvsPlace{repoId: self.repoId}
 	if args.Repo != "" {
@@ -298,6 +299,7 @@ func (self *goAppRun) noteQueued(queueId Id) {
 	self.ownQueuedIds[queueId] = true
 }
 
+// Whether what was read is a change of this run's own that still waits here.
 func (self *goAppRun) wroteQueued(info *EvsFileInfo) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

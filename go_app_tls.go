@@ -22,7 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // A name that a run has open.
@@ -97,7 +97,7 @@ func (self *goAppRun) serveVisitors(ctx context.Context, request *goAppRequest, 
 				visitor.Close()
 				return
 			}
-			joinGoAppStream(self.ctx, visitor, conn)
+			joinGoAppStream(self.ctx, self.clock, visitor, conn)
 		}()
 	}
 }

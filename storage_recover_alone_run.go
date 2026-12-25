@@ -420,7 +420,7 @@ func (self *StorageRestoreAloneRun) begin(act StorageRestoreAloneAct, begun Stor
 // The callback that keeps a running restore's progress and tells the watchers at most once an interval, and at the end.
 func (self *StorageRestoreAloneRun) progressOf(running *storageRestoreAloneRunning) func(progress StorageImportProgress) {
 	return func(progress StorageImportProgress) {
-		now := time.Now()
+		now := self.sidecar.clock.Now()
 		self.stateLock.Lock()
 		isTold := self.running == running && (storageRestoreAloneProgressInterval <= now.Sub(self.toldAt) || progress.DoneByteCount == progress.TotalByteCount)
 		if self.running == running {

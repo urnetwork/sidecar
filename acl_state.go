@@ -261,9 +261,10 @@ type aclSidecarState struct {
 	readOnly   bool
 	// capability bit 5 on an untagged, non-ephemeral admission: AclSubjectClassPaired
 	paired bool
-	// a Go app's Delegation admitted it (acl_go_app.go)
-	goApp    bool
-	memberId Id
+	// a Go app's Delegation admitted it (acl_go_app.go), signed by this device
+	goApp         bool
+	goAppDeviceId Id
+	memberId      Id
 	// the one standing vault the agents' incarnation may use inside its signed interval (QD-1987)
 	agentsVaultId Id
 	// the member that autogroup:self and approvers read: its member, or a tagged one's live sponsor

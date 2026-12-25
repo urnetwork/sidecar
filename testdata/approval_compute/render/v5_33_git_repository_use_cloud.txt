@@ -11,5 +11,5 @@ request 29292929-2929-2929-2929-292929292929: git_repository_use. Let an agent u
     | {"also_read":["code.example/acme/private"],"reason":"cloud","repository":"code.example/acme/app"}
 asked by sidecar 55555555-5555-5555-5555-555555555555
 expires 2025-11-06T00:00:00Z
-untrusted text the agent wrote, which is not the action:
+untrusted text that came with the request, which is not the action:
   summary: Let agents use a git repository

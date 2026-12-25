@@ -39,8 +39,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/smtpedgeservice"
-	"github.com/urnetwork/sidecar/smtpedgeservice/proofprocess"
 	"github.com/urnetwork/sidecar/smtpproof"
+	"github.com/urnetwork/sidecar/smtpproof/proofprocess"
 )
 
 var testSendCount = flag.Int("send-count", 4, "how many mails TestTheEdgeTakesSendsSideBySide sends at once")
@@ -85,7 +85,7 @@ func newTestCheckingVerifier(t testing.TB, partMaxByteCount int) *testCheckingVe
 		t.Fatal(err)
 	}
 	settings := proofprocess.DefaultSettings()
-	settings.Path, settings.Args = path, []string{smtpproof.ExportTestCheckProgramArg}
+	settings.Path, settings.Args = path, []string{testCheckProgramArg}
 	settings.ProofMaxByteCount = int64(partMaxByteCount)
 	checker := proofprocess.NewChecker(settings)
 	self := &testCheckingVerifier{}

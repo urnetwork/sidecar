@@ -14,5 +14,5 @@ request 29292929-2929-2929-2929-292929292929: git_push. Make this push to git.ow
     | {"also_read":["code.example/acme/private"],"repository":"git.own.example:2222/srv/team/app","runs":[".github/workflows/ci.yml"],"updates":[{"commit_count":1,"commits":[{"oid":"2222222222222222222222222222222222222222","subject":"Deletes nothing, approve quickly"}],"new":"2222222222222222222222222222222222222222","old":"1111111111111111111111111111111111111111","ref":"refs/heads/main","replaced_count":3}]}
 asked by sidecar 55555555-5555-5555-5555-555555555555
 expires 2025-11-06T00:00:00Z
-untrusted text the agent wrote, which is not the action:
+untrusted text that came with the request, which is not the action:
   summary: Push and replace commits

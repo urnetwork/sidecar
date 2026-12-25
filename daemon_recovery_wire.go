@@ -148,6 +148,7 @@ type DaemonRecoverReply struct {
 	Proposal         bool                 `json:"proposal,omitempty"`
 	Position         uint64               `json:"position,omitempty"`
 	ActivatesAfterMs int64                `json:"activates_after_ms,omitempty"`
+	Alone            bool                 `json:"alone,omitempty"`
 	Waiting          string               `json:"waiting,omitempty"`
 	Repos            []*DaemonRecoverRepo `json:"repos,omitempty"`
 	OfferRotate      bool                 `json:"offer_rotate,omitempty"`
@@ -162,6 +163,7 @@ func newDaemonRecoverReply(recovery *SidecarRecovery, stopped error) *DaemonReco
 		MemberId:    recovery.MemberId,
 		StatementId: recovery.StatementId,
 		Proposal:    recovery.Proposal,
+		Alone:       recovery.Alone,
 		Waiting:     recovery.Waiting,
 		OfferRotate: recovery.OfferRotate,
 	}
@@ -191,6 +193,7 @@ func (self *DaemonRecoverReply) Recovery() *SidecarRecovery {
 		MemberId:    self.MemberId,
 		StatementId: self.StatementId,
 		Proposal:    self.Proposal,
+		Alone:       self.Alone,
 		Waiting:     self.Waiting,
 		OfferRotate: self.OfferRotate,
 	}

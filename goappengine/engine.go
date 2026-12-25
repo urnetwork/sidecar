@@ -13,7 +13,7 @@
 //	           for at once, -1 for none
 //	ur.pipe    write(pointer, byteCount) takes whole frames for the app and returns at once. read(pointer, byteCount)
 //	           copies the frames of the ur_data that runs, which reads them all as its first act
-//	ur.<area>  open(stream) begins a stream of that area. The frames are ur/wire's, and what they say is the app's
+//	ur.<area>  open(stream) begins a stream of that area. The frames are protocol/wire's, and what they say is the app's
 //	WASI       a clock, random numbers, arguments, output and files in memory. No environment, no folder of the
 //	           computer's and no socket
 //	_start     a file with this and no ur_start is an ordinary program and runs to its end at once
@@ -42,7 +42,7 @@ import (
 	"golang.org/x/sys/cpu"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 const (
