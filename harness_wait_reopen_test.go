@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -413,5 +414,62 @@ func TestHarnessParkedCallOffRecordClosesItsThread(t *testing.T) {
 	}
 	if len(versions) != 2 || !waits[daemon.view.Id.String()] || waits[unrecorded.Id.String()] {
 		t.Fatalf("of %d threads these wait: %v", len(versions), waits)
+	}
+}
+
+// A daemon that dies before a batch's results are on record leaves its calls without one, which a provider refuses to go
+// on past. The next daemon answers each in its place, once: the parked call waits still, and nothing runs the other.
+func TestHarnessReopenAnswersCutCalls(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	parked := NewId()
+	daemon.presents(parked)
+	died := &atomic.Bool{}
+	daemon.refuses(func(node *HarnessJournalNode) error {
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
+			died.Store(true)
+		}
+		if died.Load() {
+			return errors.New("the daemon died")
+		}
+		return nil
+	})
+	daemon.world.router.script(harnessToolsCall([3]string{"parked", daemon.view.ToolName, "{}"}, [3]string{"cut", "no_such_tool", "{}"}))
+	harnessPromptIdle(t, daemon.agent, "send two more")
+	if err := daemon.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !died.Load() {
+		t.Fatal("the batch had no result to lose")
+	}
+	daemon.harness.Close()
+	daemon.refuses(nil)
+	daemon.start(t)
+	daemon.restart(t)
+	if waiting := daemon.harness.ParkedCalls(daemon.agent.run.Id()); len(waiting) != 2 {
+		t.Fatalf("%d calls wait after the restart", len(waiting))
+	}
+	daemon.world.router.script(harnessTextCall("Yes."))
+	harnessPromptIdle(t, daemon.agent, "are you still there?")
+	if err := daemon.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := daemon.world.router.made()
+	messages := calls[len(calls)-1].Messages
+	asked := slices.IndexFunc(messages, func(message *InferMessage) bool { return len(message.ToolCalls) == 2 })
+	results := 0
+	for _, message := range messages {
+		if message.ToolCallId == "parked" || message.ToolCallId == "cut" {
+			results += 1
+		}
+	}
+	if asked < 0 || results != 2 || len(messages) < asked+3 {
+		t.Fatalf("the two calls are message %d of %d and have %d results", asked, len(messages), results)
+	}
+	first, second := messages[asked+1], messages[asked+2]
+	if first.ToolCallId != "parked" || !strings.Contains(first.Text(), parked.String()) {
+		t.Fatalf("the parked call's result is %s: %q", first.ToolCallId, first.Text())
+	}
+	if second.ToolCallId != "cut" || !strings.Contains(second.Text(), "the daemon restarted before its result came") {
+		t.Fatalf("the lost call's result is %s: %q", second.ToolCallId, second.Text())
 	}
 }

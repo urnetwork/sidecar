@@ -411,14 +411,18 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		}
 	}
 	agent.goWaking(func() { self.watch(entry) })
+	return view.answer()
+}
 
+// The parked call's own result, which the model reads until the message that ends it comes.
+func (self *HarnessParkedCall) answer() *harnessParkedAnswer {
 	answer := struct {
 		Parked    Id     `json:"parked"`
 		WaitingOn string `json:"waiting_on"`
 		Notice    string `json:"notice"`
-	}{Parked: view.Id, WaitingOn: view.WaitingOn, Notice: harnessParkedNotice}
+	}{Parked: self.Id, WaitingOn: self.WaitingOn, Notice: harnessParkedNotice}
 	text, _ := json.Marshal(answer)
-	details, _ := json.Marshal(&view)
+	details, _ := json.Marshal(self)
 	return &harnessParkedAnswer{text: string(text), details: details}
 }
 
