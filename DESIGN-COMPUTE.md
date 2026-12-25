@@ -14918,7 +14918,8 @@ shown     first, what would be lost (DESIGN-UI.md T37): the commits found nowher
           delete, with their sizes, which no archive keeps
 archived  then one bundle in the person's vault, kept 30 days and restorable: the branch; the working tree,
           untracked files included, committed to an archive ref through a temporary index, the branch left as
-          it is; and each stash entry as an archive ref
+          it is; and each stash entry as an archive ref. In a repository too large for one archive, the archive
+          holds what no other ref there does, and the sheet says that Restore needs the repository for the rest
 removed   only then the branch, the worktree or the stash the thread names, and nothing else: never a branch
           found by which branches contain a commit, and never a worktree by force; where anything in it
           changed after the sheet listed it, the removal stops and the sheet shows it again
@@ -14930,6 +14931,14 @@ who       the removal is the person's act: on the device that holds the folder, 
 restore   Restore, under the review's Dropped or `ur threads restore <id>`, puts the branch, worktree, changes
           or stash back from the bundle and opens the thread again; after 30 days the bundle is deleted, and
           the thread's record keeps what it held by commit ids and paths
+went on   Restore writes over nothing a person did meanwhile, and the sheet says so first: a worktree whose
+          branch went on, or is checked out elsewhere by now, comes back at its own commit on no branch, and a
+          deleted branch with it; changes whose checkout went on come back as a stash; a stash goes on top of
+          newer ones. Where something stands in the work's own place, Restore says what, and waits
+stopped   a process that ends in the middle leaves no work half removed: a removal that was not whole is put
+          back, never gone on with, and its archive ends; a Restore that was not whole is finished, and the
+          thread is open. Where other work stands in place of a part by then, nothing is written, and the
+          thread is under Dropped with its archive
 pulls     Drop leaves a pull request open on its host; the sheet offers "Close the pull request too", an
           outward action that asks, as a connection's write does (§25.10); with no connection, the sheet says
           to close it on the host
