@@ -136,6 +136,7 @@ func (self *Sidecar) LogoutStorage(ctx context.Context) (*SidecarLogoutStorage, 
 	return self.logoutStorage(ctx, *networkId)
 }
 
+// What the network's stores on this device hold, or none where a build can hold none.
 func (self *Sidecar) logoutStorage(ctx context.Context, networkId Id) (*SidecarLogoutStorage, error) {
 	if sidecarLogoutStorage == nil {
 		return &SidecarLogoutStorage{State: SidecarLogoutStorageNone}, nil

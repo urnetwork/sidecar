@@ -22,9 +22,11 @@ func newMailReceiverDoh() *MailReceiverResolver {
 	return &MailReceiverResolver{Doh: NewMailPageDoh(settings, nil)}
 }
 
+// The browser looks up no record for the receiver.
 func mailReceiverRecordLookup(root string, lookups *mailReceiverLookups, clock Clock) mailKeyLookup {
 	return nil
 }
 
+// The browser serves no receiver directly.
 func serveMailReceiverDirect(receiver *MailReceiver, sessions *MailSessionServer, config *MailConfig, args *mailReceiverFactoryArgs) {
 }

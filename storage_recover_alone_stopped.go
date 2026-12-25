@@ -61,6 +61,7 @@ func (self *Sidecar) storageRestoreAloneRoom(offer *StorageImportOffer, writtenB
 	return storageRestoreRoom(offer, writtenByteCount, root.DiskSpace), nil
 }
 
+// The bytes a restore of the offer still needs, with what its objects add, and the bytes free where the disk says.
 func storageRestoreRoom(offer *StorageImportOffer, writtenByteCount int64, diskSpace func() (*StorageDiskSpace, error)) *StorageRestoreAloneRoom {
 	reader := offer.Reader
 	room := &StorageRestoreAloneRoom{NeedByteCount: max(0, reader.byteCount-writtenByteCount), FreeByteCount: -1}

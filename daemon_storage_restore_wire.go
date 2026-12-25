@@ -37,6 +37,7 @@ type DaemonStorageRestoreWordsParams struct {
 	Words    []byte `json:"words"`
 }
 
+// Marks params that carry a secret.
 func (self *DaemonStorageRestoreWordsParams) daemonSecret() {}
 
 // One device that an export knows.

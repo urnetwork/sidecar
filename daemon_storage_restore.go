@@ -221,3 +221,25 @@ func (self *Sidecar) holdsNoEmptyStore() bool {
 	_, err := self.Anchor()
 	return err == nil
 }
+<<<<<<< HEAD
+=======
+
+// The wire form of an export that storage can be restored from, or nil.
+func newDaemonStorageRestoreExport(export *StorageRestoreAloneExport) *DaemonStorageRestoreExport {
+	if export == nil {
+		return nil
+	}
+	answer := &DaemonStorageRestoreExport{
+		ExportId: export.ExportId, TimeMs: export.Summary.Time.UnixMilli(), ByteCount: export.ByteCount, Devices: []*DaemonStorageRestoreDevice{},
+		MemberCount: export.Summary.MemberCount, HasCode: export.Summary.HasCode,
+		NeedByteCount: export.Room.NeedByteCount, FreeByteCount: export.Room.FreeByteCount,
+		AdmitsAtMs: export.AdmitsAt.UnixMilli(), LapsesAtMs: export.LapsesAt.UnixMilli(),
+	}
+	for _, device := range export.Summary.Devices {
+		answer.Devices = append(answer.Devices, &DaemonStorageRestoreDevice{
+			SidecarId: device.SidecarId, AdmittedMs: device.AdmittedTime.UnixMilli(), Ephemeral: device.Ephemeral, Tagged: device.Tagged,
+		})
+	}
+	return answer
+}
+>>>>>>> ui-parity/next-r10-s6

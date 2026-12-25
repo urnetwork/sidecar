@@ -33,9 +33,9 @@ type ProverSettings struct {
 	// The proofs' catalog and limits, which the verifier's must equal (DESIGN-DETAILS 3.2.8).
 	Proof *ProofSettings
 	// The TLS suites the client offers, in its order, less those whose family has no ready keys (DESIGN-DETAILS
-	// 3.2.6, 3.2.7): ChaCha20-Poly1305 first, since an octet under it costs 341 constraints of keystream
-	// against AES-128-GCM's 729 and an MX that follows the client's preference then halves a header's cost,
-	// then TLS 1.3's AES-128-GCM and TLS 1.2's two AES-128-GCM suites.
+	// 3.2.6, 3.2.7): TLS 1.3's AES-128-GCM first, since an octet under it costs 67 witness bits of keystream
+	// against ChaCha20-Poly1305's 157 and an MX that follows the client's preference then takes the shorter
+	// proof, then ChaCha20-Poly1305 and TLS 1.2's two AES-128-GCM suites.
 	SuiteOrder []uint16
 	// The memory proving may take (DESIGN-DETAILS 3.2.8), kept by charging: loaded shapes times
 	// ShapeMemoryByteCount plus proofs in flight times PartMemoryByteCount stay at or under it. 2,496 MiB:
@@ -63,6 +63,10 @@ type ProverSettings struct {
 	// replies, a public value, plus ReplyMarginByteCount, 8 octets (DESIGN-DETAILS 3.2.4).
 	ReplyEstimateByteCount int
 	ReplyMarginByteCount   int
+	// The body octets one DATA body record holds under the new proof, and so the part that opens it: 8 KiB,
+	// at most 1.6 M witness bits. Larger parts save little, since what every part costs again is then a tenth or
+	// less, and a slow device must prove one inside DataPartTime.
+	DataRecordByteCount int
 	// The send's measured smtp_data_proof_bytes. SendSmtp sets this on its per-send settings from Measure.
 	// Zero after measurement closes DATA. A prover awaiting its first measurement only queues (§14.5).
 	DataProofBytes int
@@ -84,6 +88,9 @@ type ProverSettings struct {
 	// A test's cut of DATA's body below what the body shape holds, so that a short body takes several
 	// parts. 0, the only value outside tests, cuts each body record at the shape's capacity.
 	testDataRecordByteCount int
+	// The same for the header block's records under the new proof, whose planner puts any header block in one
+	// record. 0 outside tests.
+	testHeaderRecordByteCount int
 	// A malicious sender's means on this otherwise honest prover, for FS-31's adversarial rows. Nil, the
 	// only value outside tests.
 	testAdversary *proverAdversary
@@ -120,6 +127,7 @@ func DefaultProverSettings() *ProverSettings {
 		ShapeIdleTimeout:       2 * time.Minute,
 		ReplyEstimateByteCount: 40,
 		ReplyMarginByteCount:   8,
+		DataRecordByteCount:    8 * 1024,
 		DataPartTime:           2 * time.Minute,
 		DataConnectionTime:     2 * time.Hour,
 		MaxServerBytes:         256 * 1024,
@@ -764,9 +772,9 @@ func (self *proverRun) startCarry(domain byte) *proverCarry {
 	return &proverCarry{state: scanStart, blind: new(big.Int), commitment: scanStartCarry()}
 }
 
-// The header block's records by headerSplit, each with the carry of the state it leaves.
+// The header block's records by headerSizes, each with the carry of the state it leaves.
 func (self *proverRun) headerRecords(headerBlock []byte) ([][]byte, []*proverCarry, error) {
-	sizes, err := self.settings.Proof.headerSplit(len(headerBlock), suiteFamily(self.result.suite), self.result.version)
+	sizes, err := self.headerSizes(len(headerBlock))
 	if err != nil {
 		return nil, nil, fmt.Errorf("smtpproof: %w", err)
 	}
@@ -808,9 +816,12 @@ func (self *proverRun) proveLateRecords(ctx context.Context) error {
 	return nil
 }
 
-// The body octets one DATA body record holds: the family's body shape's, less 1.3's type octet, within
-// the record bound.
+// The body octets one DATA body record holds, within the record bound: DataRecordByteCount under the new
+// proof, else the family's body shape's, less 1.3's type octet.
 func (self *proverRun) bodyRecordBytes() int {
+	if self.hashCommitments {
+		return partBodyRecordBytes(self.settings)
+	}
 	shape := self.settings.Proof.shape(ShapeKindBody, suiteFamily(self.result.suite), 0)
 	if shape == nil {
 		return 0

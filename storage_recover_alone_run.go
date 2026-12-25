@@ -110,6 +110,7 @@ type StorageRestoreAloneRun struct {
 // How often a run tells its progress.
 const storageRestoreAloneProgressInterval = 200 * time.Millisecond
 
+// A run with no restore under way.
 func newStorageRestoreAloneRun(sidecar *Sidecar) *StorageRestoreAloneRun {
 	return &StorageRestoreAloneRun{sidecar: sidecar, callbacks: NewCallbackList[func()](), disk: make(chan struct{}, 1)}
 }
@@ -129,6 +130,7 @@ func (self *StorageRestoreAloneRun) AddCallback(callback func()) (remove func())
 	return func() { self.callbacks.Remove(callbackId) }
 }
 
+// Calls everyone who watches the run.
 func (self *StorageRestoreAloneRun) tell() {
 	for _, callback := range self.callbacks.Get() {
 		callback()
@@ -286,6 +288,7 @@ func (self *StorageRestoreAloneRun) exportOf(ctx context.Context, offer *Storage
 	return export
 }
 
+// The room that the restore needs and the room free, counting what a stopped restore already wrote.
 func (self *StorageRestoreAloneRun) roomOf(ctx context.Context, offer *StorageImportOffer) (*StorageRestoreAloneRoom, error) {
 	writtenByteCount := int64(0)
 	switch unfinished, err := self.stopped(ctx); {
@@ -414,6 +417,7 @@ func (self *StorageRestoreAloneRun) begin(act StorageRestoreAloneAct, begun Stor
 	return nil
 }
 
+// The callback that keeps a running restore's progress and tells the watchers at most once an interval, and at the end.
 func (self *StorageRestoreAloneRun) progressOf(running *storageRestoreAloneRunning) func(progress StorageImportProgress) {
 	return func(progress StorageImportProgress) {
 		now := time.Now()
@@ -491,6 +495,7 @@ func (self *StorageRestoreAloneRun) LetGo() {
 	self.tell()
 }
 
+// Forgets the offer if it is still the current one, and closes its reader.
 func (self *StorageRestoreAloneRun) dropOffer(offer *StorageImportOffer) {
 	self.stateLock.Lock()
 	if self.offer == offer {

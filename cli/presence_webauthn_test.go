@@ -141,10 +141,10 @@ func newTestWebauthnProvider(t *testing.T, calls urWebauthnCalls) *urWebauthnPro
 	return newUrWebauthnProvider(t.TempDir(), calls, defaultUrFidoSettings(), sidecar.NewNoopLogger())
 }
 
+// What a page is told of err, "" for a failure without a reason.
 func testRefusedAs(err error) string {
-	var refusal *urPresenceRefusal
-	if errors.As(err, &refusal) {
-		return refusal.id
+	if change, err := urPresenceKeyChangeOf(err); err == nil {
+		return change.Refused
 	}
 	return ""
 }

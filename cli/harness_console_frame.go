@@ -33,7 +33,9 @@ type urHarnessConsoleFrame struct {
 	threadShown     bool
 	threads         urHarnessLeftOpen
 	threadHint      string
-	running         bool
+	// The line above the pills while a network needs a newer version, "" for none (cmd_newer_version.go).
+	newerVersion string
+	running      bool
 }
 
 // An update from the view or input owner for this viewport.
@@ -257,6 +259,13 @@ func (self urHarnessConsoleFrame) layoutRegions(size urHarnessConsoleSize) urHar
 		hintRows = 1
 	}
 	footer, focusRow, focusColumn := self.footer(max(1, size.columns-1))
+	if self.newerVersion != "" {
+		lines := urHarnessConsoleWrap(sidecar.HarnessSanitizeLine(self.newerVersion), max(1, size.columns-1))
+		footer = slices.Concat(lines, footer)
+		if 0 <= focusRow {
+			focusRow += len(lines)
+		}
+	}
 	footerLimit := max(0, size.rows-hintRows-1)
 	if size.rows >= 4 {
 		footerLimit--
