@@ -419,6 +419,82 @@ func TestGkmDepositScopeReachesTheDropKeyRouteAlone(t *testing.T) {
 	}
 }
 
+// §10.14's bound of 64 GenRotates an answer over a longer ladder: a drop-key read answers the newest of them, which a
+// new depositor and api's report intake seal by, and with first=1 the first after since, page by page to the newest,
+// which is how a depositor chains from a pin that lies further back; the pinned read holds the pin it asks past. The
+// renewal hint reads the newest generation's drop key whichever page was asked for.
+func TestGkmDropKeyReadsPageUpFromAPinAndAnswerTheNewest(t *testing.T) {
+	world := newGkmCommitWorld(t)
+	fixture := world.fixture
+	fixture.clientOf(world.admin.sidecarId)
+	depositor := fixture.newSidecar("sc-depositor", &GkmSidecarFacts{})
+	fixture.auth.grant(depositor.sidecarId, world.repoId, sidecar.AclEvsDeposit)
+	depositToken := fixture.token(depositor.sidecarId, repoScope(world.repoId, "deposit"))
+	const newest = 2*gkmDropKeyReplyMaxCount + 10
+	key := world.key1
+	for generation := uint64(2); generation <= newest; generation += 1 {
+		lifetime := 60 * 24 * time.Hour
+		if generation == newest {
+			lifetime = 3 * 24 * time.Hour
+		}
+		next, rotate := world.nextGeneration(world.admin, key, func(args *sidecar.GkmGenerationArgs) {
+			args.DropNotAfter = fixture.clock.Now().Add(lifetime)
+		})
+		fixture.put("meta-2", GkmGenerationKey(world.groupId, generation), fixture.marshal(rotate))
+		key = next
+	}
+	read := func(query string) (first uint64, last uint64, count int) {
+		t.Helper()
+		recorder := fixture.serve(http.MethodGet, "/gkm/repos/"+sidecar.EvsKeyId(world.repoId)+"/drop-key"+query, depositToken, nil)
+		reply := &protocol.GkmGenerationsReply{}
+		if recorder.Code != http.StatusOK || proto.Unmarshal(recorder.Body.Bytes(), reply) != nil {
+			t.Fatalf("a drop-key read of %s: %d", query, recorder.Code)
+		}
+		for index, signed := range reply.GetGenerations() {
+			rotate := &protocol.GenRotate{}
+			if err := proto.Unmarshal(signed.GetBody(), rotate); err != nil {
+				t.Fatal(err)
+			}
+			if index == 0 {
+				first = rotate.GetGeneration()
+			} else if rotate.GetGeneration() != last+1 {
+				t.Errorf("%s: generation %d after %d", query, rotate.GetGeneration(), last)
+			}
+			last = rotate.GetGeneration()
+		}
+		return first, last, len(reply.GetGenerations())
+	}
+	const count = gkmDropKeyReplyMaxCount
+	for _, test := range []struct {
+		query       string
+		first, last uint64
+		count       int
+	}{
+		{query: "", first: newest - count + 1, last: newest, count: count},
+		{query: "?since=3", first: newest - count + 1, last: newest, count: count},
+		{query: "?since=3&first=1", first: 4, last: 3 + count, count: count},
+		{query: "?since=3&first=1&pinned=1", first: 4, last: 3 + count, count: count},
+		{query: "?since=67&first=1", first: 68, last: 67 + count, count: count},
+		{query: "?since=131&first=1", first: 132, last: newest, count: newest - 131},
+		{query: "?since=138&first=1"},
+	} {
+		if first, last, count := read(test.query); first != test.first || last != test.last || count != test.count {
+			t.Errorf("%s: generations %d to %d, %d of them; want %d to %d, %d", test.query, first, last, count, test.first, test.last, test.count)
+		}
+	}
+	hinted := slices.ContainsFunc(fixture.hints(world.admin.sidecarId), func(hint *protocol.GkmHint) bool {
+		return hint.GetKind() == protocol.GkmHintKind_GKM_HINT_PENDING
+	})
+	if !hinted {
+		t.Errorf("no writer was hinted to renew the newest drop key")
+	}
+	for _, query := range []string{"?since=3&first=0", "?since=3&first=", "?since=3&first=1&first=1"} {
+		if status := fixture.serve(http.MethodGet, "/gkm/repos/"+sidecar.EvsKeyId(world.repoId)+"/drop-key"+query, depositToken, nil).Code; status != http.StatusBadRequest {
+			t.Errorf("%s: %d", query, status)
+		}
+	}
+}
+
 // QD-1186's fence in KeyDelivery mode, gkm's v0: a claim that won before a re-form carrying its generation closed the
 // group, sent again for its lost answer, answers 409 with the closing marker, naming the new group, and not its old
 // 201, before and after a rebind, and its claimer follows the form, whose ladder carries the generation; once a void

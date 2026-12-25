@@ -177,6 +177,12 @@ func TestADeviceHoldsToItsVetoUntilTheLogReversesTheRecovery(t *testing.T) {
 		if state := client.refusedState(); state == nil || state.SidecarRow(world.thief.sidecarId) == nil {
 			t.Error("the state past the refused activation is not known")
 		}
+		// what a peer that went on shows is served, by the very chain this device read, and nothing else is
+		tip := &bridge.AuthPin{Version: world.net.n, Chain: bytes.Clone(world.net.chain[:])}
+		if !client.ReadPast(tip) || client.ReadPast(&bridge.AuthPin{Version: tip.Version, Chain: make([]byte, len(tip.Chain))}) ||
+			client.ReadPast(&bridge.AuthPin{Version: tip.Version + 1, Chain: tip.Chain}) {
+			t.Error("the device does not say how far it read past the refused activation")
+		}
 		// a device signs on, and what it signs stands until its admission is taken back from a on
 		accomplice := world.net.device("accomplice", world.net.ownerMemberId)
 		world.net.admitDevice(world.thief, accomplice, 0)
@@ -191,7 +197,7 @@ func TestADeviceHoldsToItsVetoUntilTheLogReversesTheRecovery(t *testing.T) {
 		}
 		world.revoke(testConfigCompromise, a)
 		world.goesOn(client)
-		if client.refusedState() != nil {
+		if client.refusedState() != nil || client.ReadPast(client.Pin()) {
 			t.Error("the state past the refusal is still answered")
 		}
 		if len(world.alarms) != 1 || len(world.ended) != 1 || !bytes.Equal(world.ended[0], world.proposal) {

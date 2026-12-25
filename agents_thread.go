@@ -670,6 +670,10 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 		read.Rewritten = append(read.Rewritten, later.Version)
 		self.alarmReason(repoId, later, SidecarRecordAlarmPathRule)
 	}
+	if _, err := self.followState(place); err != nil {
+		return nil, err
+	}
+	judge.authority = place.authority
 	if agentMessageIngested(place.authority, place.memberId, repoId, message, first.version.SignerSidecarId, first.provenance) {
 		// an ingest wrote it: its ingester's word for its depositor (agents_deposit.go)
 		read.Trust, err = judge.judgeDeposited(message)

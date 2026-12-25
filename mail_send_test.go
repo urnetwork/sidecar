@@ -294,6 +294,46 @@ func TestMailSendMixedListDepositsItsLocalPartAndQueuesTheRest(t *testing.T) {
 	}
 }
 
+// The forms of an outside address RFC 5322 lets a person type and §14's RCPT carries none of, each of which net/mail
+// itself reads.
+func testMailUnsendableRecipients() []string {
+	return []string{
+		"a%b@outside.example",
+		"other.example!bob@outside.example",
+		"caf\u00e9@outside.example",
+		"bob@b\u00fccher.example",
+		"bob@under_score.example",
+		strings.Repeat("a", 65) + "@outside.example",
+	}
+}
+
+// A recipient outside the network whose address no RCPT of §14's carries is refused as the message is written, the
+// others of the list with it: nothing asks a person, is deposited, kept or queued. Queued, it would answer queued and
+// then go nowhere, taking a message's good recipients with it.
+func TestMailSendRefusesARecipientInternetMailCannotCarry(t *testing.T) {
+	world, parts, _ := newMailSendTestWorld(t)
+	actionsBefore, _ := world.gate.counts()
+	for _, address := range testMailUnsendableRecipients() {
+		for _, args := range []*MailSendArgs{
+			{From: testMailSendFrom, To: []string{testMailIngestRecipient, "someone@outside.example"}, Cc: []string{address}, Text: "x"},
+			{From: testMailSendFrom, To: []string{address}, Text: "x"},
+		} {
+			if result, err := world.client.Send(t.Context(), args); !errors.Is(err, ErrMailSendInvalid) {
+				t.Errorf("%q: %+v, %v", address, result, err)
+			}
+		}
+		message := testMailSendFrom + "\r\nSubject: x\r\n\r\nx\r\n"
+		if _, err := world.client.SubmitMessage(t.Context(), &MailSubmitArgs{
+			Message: []byte("From: " + message), Recipients: []string{address},
+		}); !errors.Is(err, ErrMailSendInvalid) {
+			t.Errorf("a submission to %q: %v", address, err)
+		}
+	}
+	if actionsAfter, _ := world.gate.counts(); actionsAfter != actionsBefore || len(parts.snapshot()) != 0 || len(testMailSendOutbox(t, world)) != 0 {
+		t.Fatal("a refused recipient asked, deposited or queued")
+	}
+}
+
 // A From this device may not send as is refused before anything is sent: one policy does not grant, a burner's
 // (replies are M9's), an outside one, and one of no form.
 func TestMailSendRefusesAFromItMayNotSendAs(t *testing.T) {

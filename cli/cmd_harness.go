@@ -600,6 +600,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 				return urHarnessContinue, errUrNoTty
 			}
 			// Clear the line just echoed by the terminal, including any argument.
+			urFileSurface(tty)
 			fmt.Fprint(tty, "\x1b[1A\r\x1b[2K/redact\n")
 			tty.Close()
 			value = value[1:]

@@ -80,7 +80,7 @@ func TestGkmCreateGroupWaitsOutAProcessWithoutAShare(t *testing.T) {
 		_, err := world.flows[world.a].client.CreateGroup(world.ctx, world.createArgs())
 		return err
 	}
-	sendCount := sidecar.DefaultGkmSettings().CreateShedSendCount
+	sendCount := sidecar.DefaultGkmSettings().ShedSendCount
 	world.store.refuseTimes("CreateGroup", http.StatusTooManyRequests, sendCount)
 	if err := world.afterShed(sendCount-1, create); !sidecar.IsGkmStatus(err, http.StatusTooManyRequests) || world.store.callCount("CreateGroup") != sendCount {
 		t.Fatalf("a creation gkm shed %d times: %v", world.store.callCount("CreateGroup"), err)
@@ -89,6 +89,53 @@ func TestGkmCreateGroupWaitsOutAProcessWithoutAShare(t *testing.T) {
 	world.store.refuseTimes("CreateGroup", http.StatusTooManyRequests, 3)
 	if err := world.afterShed(3, create); err != nil || world.store.callCount("CreateGroup") != sendCount+4 {
 		t.Fatalf("a creation gkm shed for 15 s, after %d sends in all: %v", world.store.callCount("CreateGroup"), err)
+	}
+}
+
+// The gkm process that took the creation may have no share left for its first delivery, and sheds that for as long. The
+// group stands by then, so its creation goes on.
+func TestGkmCreateGroupWaitsOutAProcessWithoutAShareForItsDelivery(t *testing.T) {
+	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.shedWraps("a", 3)
+	var key *sidecar.EvsRepoKey
+	if err := world.afterShed(3, func() (err error) {
+		key, err = world.flows[world.a].client.CreateGroup(world.ctx, world.createArgs())
+		return err
+	}); err != nil {
+		t.Fatalf("a creation whose delivery gkm shed for 15 s: %v", err)
+	}
+	if world.store.callCount("CreateGroup") != 1 || world.store.callCount("UploadWraps") != 4 || len(world.store.wrapPaths(key.GroupId(), 1)) != 1 {
+		t.Errorf("%d creations and %d uploads, with the wraps %v", world.store.callCount("CreateGroup"),
+			world.store.callCount("UploadWraps"), world.store.wrapPaths(key.GroupId(), 1))
+	}
+}
+
+// A rotation whose claim gkm sheds for up to three intervals sends the same claim again and lands. Where gkm goes on
+// shedding, it ends with the refusal and keeps its draft, which the next try claims with.
+func TestGkmRotateSendsAgainTheClaimGkmShed(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.holdAll()
+	b := world.flows[world.b]
+	world.revoke(world.x)
+	world.stateFor()
+	rotate := func() error {
+		_, err := b.client.RotateRepo(world.ctx, world.repoId)
+		return err
+	}
+	sendCount := sidecar.DefaultGkmSettings().ShedSendCount
+	world.store.refuseTimes("ClaimGeneration", http.StatusTooManyRequests, sendCount)
+	if err := world.afterShed(sendCount-1, rotate); !sidecar.IsGkmStatus(err, http.StatusTooManyRequests) || world.store.callCount("ClaimGeneration") != sendCount {
+		t.Fatalf("a claim gkm shed %d times: %v", world.store.callCount("ClaimGeneration"), err)
+	}
+	if world.store.newestGeneration(world.groupId) != 1 || !b.client.TestHasRotateDraft(world.repoId) {
+		t.Fatalf("gkm at generation %d, the draft kept: %t", world.store.newestGeneration(world.groupId), b.client.TestHasRotateDraft(world.repoId))
+	}
+	world.store.refuseTimes("ClaimGeneration", http.StatusTooManyRequests, 3)
+	if err := world.afterShed(3, rotate); err != nil || world.store.newestGeneration(world.groupId) != 2 {
+		t.Fatalf("a claim gkm shed for 15 s, with gkm at generation %d: %v", world.store.newestGeneration(world.groupId), err)
+	}
+	if b.client.TestHasRotateDraft(world.repoId) {
+		t.Error("the draft stands after its claim")
 	}
 }
 
@@ -104,7 +151,7 @@ func TestGkmRotateEndsWithTheRefusalWhereGkmShedsEverySend(t *testing.T) {
 		_, err := b.client.RotateRepo(world.ctx, world.repoId)
 		return err
 	}
-	sendCount := sidecar.DefaultGkmSettings().RotateStageSendCount
+	sendCount := sidecar.DefaultGkmSettings().ShedSendCount
 	world.shedWraps("b", sendCount)
 	if err := world.afterShed(sendCount-1, rotate); !sidecar.IsGkmStatus(err, http.StatusTooManyRequests) {
 		t.Fatalf("a rotation gkm shed %d times: %v", sendCount, err)

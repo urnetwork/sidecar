@@ -5,15 +5,19 @@
 // In one transaction under the network's fence: the account closed, so nothing credits it (ComputeCreditLot answers
 // ErrComputeAccountClosed) and the projection's state refuses every hold; each Stripe lot that money bought,
 // unreversed, within the settings' 90 days of its purchase, refunded its unspent whole cents (the lot keeping the
-// amount, as a self-serve refund does); every other unspent credit forfeited, a store's whose refunds are the store's, an
-// older lot's, a promotion's and the parts of a cent, which stay in their lots, unspendable; both auto-renew modes off;
+// amount, as a self-serve refund does), a pay-as-you-go block's on its paid invoice or off the next one
+// (computeLotStripeRefundInTx); every other unspent credit forfeited, a store's whose refunds are the store's, an
+// older lot's, a promotion's, a block's whose invoice stands unpaid, and the parts of a cent, which stay in their lots,
+// unspendable; both auto-renew modes and pay as you go off;
 // and the closure's notice owed to the billing contacts with what went back and what was forfeited. The network's
 // direct-call mismatches and provider choices stay for the removal's own transaction (ComputeDeleteNetworkInTx), which
 // copies them into a preservation hold before it deletes them (QD-1621): deleted here, a hold would never copy them,
 // and a removal that failed after this commit would have lost them. After the commit:
 // the projection, the host's refunds, each once a lot, and the plan's subscription cancelled and the saved card
-// detached, as Pro's subscriptions are cancelled at deletion. A closed account closes again as a retry: the same
-// refunds and cancellations asked again, each once, and no second notice.
+// detached, as Pro's subscriptions are cancelled at deletion, and a personal network's metered subscription ended once
+// the refunds took their part off it, its blocks not yet billed invoiced at once (§48.9); a Team's ends with its seats.
+// A closed account closes again as a retry: the same refunds and cancellations asked again, each once, and no second
+// notice.
 //
 // The stores' compute subscriptions are stopped before it, by the removal's store steps, as Pro's are
 // (ComputeStoreSubscriptionsOf): each Play subscription cancelled, and the deletion held while an App Store one may
@@ -169,6 +173,17 @@ type ComputeCloseAnswer struct {
 	RefundedLots []*model.ComputeLot
 }
 
+// Turns networkId's pay as you go off in its closure's transaction: no block is added, and its setup as it stands, nil
+// where it has none, so the closure ends its subscription.
+func computePaygoCloseInTx(ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, networkId operator.Id, now time.Time) (*model.ComputePaygoBilling, error) {
+	row, err := model.ComputePaygoGetInTx(ctx, tx, networkId)
+	if err != nil || row == nil || row.State == model.ComputePaygoStateOff {
+		return row, err
+	}
+	row.State = model.ComputePaygoStateOff
+	return row, model.ComputePaygoPutInTx(ctx, tx, settings, row, now)
+}
+
 // Closes networkId's compute account (see the file header). covered is what the removal's store steps checked, nil for
 // none, which a network with a store subscription refuses (ErrComputeCloseStoresChanged). A network with no account
 // has nothing to close.
@@ -188,9 +203,12 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 	now := clock.Now()
 	answer := &ComputeCloseAnswer{}
 	var renewals []*model.ComputeAutoRenew
+	var paygo *model.ComputePaygoBilling
+	blocks := map[operator.Id]*model.ComputePaygoBlock{}
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		*answer = ComputeCloseAnswer{}
 		renewals = nil
+		clear(blocks)
 		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
 			return err
 		}
@@ -217,10 +235,16 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 			return ErrComputeCloseStoresChanged
 		}
 		answer.Closed = true
+		if paygo, err = computePaygoCloseInTx(ctx, tx, settings, networkId, now); err != nil {
+			return err
+		}
 		if account.State == model.ComputeAccountStateClosed {
 			// a retry: the refunds its closure kept are asked of the host again below, once a lot
 			for _, lot := range lots {
 				if lot.RefundedNanoUsd != nil && computeLotStripePaid(lot) && now.Before(lot.CreateTime.Add(settings.ClosureRefundWindow)) {
+					if _, blocks[lot.LotId], err = computeLotStripeRefundInTx(ctx, tx, lot); err != nil {
+						return err
+					}
 					answer.RefundedLots = append(answer.RefundedLots, lot)
 					answer.RefundedNanoUsd += *lot.RefundedNanoUsd
 				}
@@ -234,7 +258,12 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 				continue
 			}
 			amount := computeWholeCents(lot.RemainingNanoUsd) * (model.ComputeCreditNanoUsd / 100)
-			if computeLotStripePaid(lot) && lot.RefundedNanoUsd == nil && 0 < amount && now.Before(lot.CreateTime.Add(settings.ClosureRefundWindow)) {
+			refundable, block, err := computeLotStripeRefundInTx(ctx, tx, lot)
+			if err != nil {
+				return err
+			}
+			if refundable && lot.RefundedNanoUsd == nil && 0 < amount && now.Before(lot.CreateTime.Add(settings.ClosureRefundWindow)) {
+				blocks[lot.LotId] = block
 				lot, moved, err := model.ComputeLotRefundInTx(env, ctx, tx, lot.LotId, amount)
 				if err != nil {
 					return err
@@ -279,11 +308,19 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 			return nil, ErrComputeStripeRefundUnavailable
 		}
 		for _, lot := range answer.RefundedLots {
-			if err := refunds.RefundLot(ctx, &ComputeStripeLotRefund{
-				PaymentIntentId: lot.MarketRef, LotId: lot.LotId, AmountCents: computeWholeCents(*lot.RefundedNanoUsd), Reason: ComputeRefundReasonClosure,
-			}); err != nil {
+			if err := refunds.RefundLot(ctx, computeLotStripeRefundOf(lot, blocks[lot.LotId], *lot.RefundedNanoUsd, ComputeRefundReasonClosure)); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if paygo != nil && !paygo.Team {
+		// after the refunds, so the last invoice bills the blocks less what of them was never spent
+		stripe := ComputeRegisteredPaygoStripe()
+		if stripe == nil {
+			return nil, ErrComputeStripeRenewUnavailable
+		}
+		if err := stripe.PaygoEnd(ctx, paygo); err != nil {
+			return nil, err
 		}
 	}
 	for _, renewal := range renewals {

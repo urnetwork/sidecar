@@ -693,6 +693,12 @@ func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) uint64 {
 // Fails every tool call of a response cut by length, as Pi does: none runs.
 func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, early []*harnessEarlyRead, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
 	settleEarlyReads(early, true)
+	defer func() {
+		// where the journal fails, the reads after the one it failed at are let go all the same
+		for _, read := range early {
+			read.routeJob(nil, harnessEarlyCut)
+		}
+	}()
 	messages := []*HarnessPiMessage{}
 	for i, toolCall := range toolCalls {
 		if i < len(early) {

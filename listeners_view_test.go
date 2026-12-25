@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -101,9 +102,18 @@ func (self *testListenersViewFiles) remove(sidecarId sidecar.Id, signer sidecar.
 type testListenersViewNetwork struct {
 	stateLock sync.Mutex
 	config    *sidecar.ListenersViewConfig
+	// each read waits until it closes, nil for none
+	held chan struct{}
 }
 
 func (self *testListenersViewNetwork) Config(ctx context.Context, viewerId sidecar.Id) (*sidecar.ListenersViewConfig, error) {
+	if self.held != nil {
+		select {
+		case <-self.held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.config, nil
@@ -626,4 +636,39 @@ func TestListenersComponentCloseEndsTheViewersLease(t *testing.T) {
 	if _, err := viewer.Open(func() {}); !errors.Is(err, sidecar.ErrComputeComponentUnavailable) {
 		t.Fatalf("a view after the close: %v", err)
 	}
+}
+
+// A listing whose caller leaves ends at once, also while it waits behind another one that has no answer yet.
+func TestListenersViewListEndsWithItsCallerBehindAnother(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestListenersViewWorld(t)
+		world.network.held = make(chan struct{})
+		list := func(ctx context.Context) chan error {
+			ended := make(chan error, 1)
+			go func() {
+				_, err := world.viewer.List(ctx)
+				ended <- err
+			}()
+			// it stands where only the network or its turn lets it go on
+			synctest.Wait()
+			return ended
+		}
+		first := list(t.Context())
+		ctx, cancel := context.WithCancel(t.Context())
+		second := list(ctx)
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-second:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("the listing whose caller left ended in %v", err)
+			}
+		default:
+			t.Error("a listing whose caller left waits on behind another")
+		}
+		close(world.network.held)
+		if err := <-first; err != nil {
+			t.Errorf("the listing before it: %v", err)
+		}
+	})
 }

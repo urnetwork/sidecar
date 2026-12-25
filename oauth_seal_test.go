@@ -572,9 +572,12 @@ func (self *testDeviceSealDevice) readFile(ctx context.Context, repoId Id, path 
 func (self *testDeviceSealDevice) listFiles(ctx context.Context, repoId Id, directory string) ([]string, error) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
-	names := []string{}
+	names, prefix := []string{}, directory+"/"
+	if directory == "" {
+		prefix = ""
+	}
 	for path := range self.world.repos[repoId].files {
-		if name, found := strings.CutPrefix(path, directory+"/"); found && !strings.Contains(name, "/") {
+		if name, found := strings.CutPrefix(path, prefix); found && !strings.Contains(name, "/") {
 			names = append(names, name)
 		}
 	}
