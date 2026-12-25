@@ -401,6 +401,10 @@ func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultI
 	if state, err := store.Refresh(self.ctx); err != nil || state.Repo(vaultId) == nil {
 		self.t.Fatalf("the store's own state doesn't hold the vault: %v", err)
 	}
+	// the exchange gives a token for the vault once its gate read the vault's statement too
+	if err := self.engines.Sync(self.ctx, self.networkId); err != nil {
+		self.t.Fatal(err)
+	}
 	listing, err := store.Evs.Repo(vaultId).ListRefs(self.ctx, nil)
 	if err != nil || !listing.All {
 		self.t.Fatalf("the vault's refs: %+v %v", listing, err)
