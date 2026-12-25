@@ -570,6 +570,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    §15.9)
 ```
 
+A burn also publishes a null MX at the label, so that a sender elsewhere learns of it with every device off (owner decision 1301; §12.7, §15.9; being built, 2026-12-25).
+
 **F11. Search, and find agents working on a task** (owner decisions 10, 23, 63, 126, 142, 150 and 151-157, 166, 170-172; v1). Actors: the writer, another agent (in a team network, another member's); evs; the network's indexer, if one is designated; the searching daemon with its index cache; an agent in a harness.
 
 ```text

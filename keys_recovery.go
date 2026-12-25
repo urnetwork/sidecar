@@ -77,10 +77,12 @@ type RecoveryCodeWordError struct {
 	Position int
 }
 
+// Says which word of the recovery code is not on the list.
 func (self *RecoveryCodeWordError) Error() string {
 	return fmt.Sprintf("word %d is not on the recovery code's list", self.Position)
 }
 
+// Matches ErrRecoveryCodeWords.
 func (self *RecoveryCodeWordError) Unwrap() error {
 	return ErrRecoveryCodeWords
 }

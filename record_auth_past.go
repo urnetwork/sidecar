@@ -61,11 +61,13 @@ func (self *configRecordAuth) removedDevices(memberId Id) []*recordRemovedDevice
 	return removed
 }
 
+// The log position and the time at which the device was admitted.
 func (self *configRecordAuth) deviceAdmitted(sidecarId Id) (uint64, int64) {
 	row := self.state.SidecarRow(sidecarId)
 	return row.GetAdmittedAt(), row.GetAdmittedTimeMs()
 }
 
+// Whether logId is the vault of the device's own member, where the state can tell.
 func (self *configRecordAuth) ownVault(logId Id, sidecarId Id) recordPastAnswer {
 	repo, sidecar := self.acl.repos[logId], self.acl.sidecarState(sidecarId)
 	if repo == nil || repo.kind != protocol.RepoKind_REPO_KIND_VAULT || sidecar == nil || configRowEnclave(self.state.SidecarRow(sidecarId)) {

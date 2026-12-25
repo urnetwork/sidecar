@@ -86,7 +86,10 @@ func newConfigFollowWorld(t *testing.T, networkCount int, settings func() *sidec
 		network := sidecartest.NewAdmissionNet(t, tier)
 		t.Cleanup(network.Close)
 		// Each log lives at api. Set its hosted tier before any follower chooses a store (QD-1895).
-		world.setTier(network, "pro", map[string]int64{"acl_rules": 500, "acl_groups": 1, "acl_requests": 1, "acl_network_shares": 1})
+		// a limit that isn't named is not included, so a policy's save needs Pro's own (§20.4)
+		net.Fakes().Quota.SetLimits(connect.Id(network.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{
+			"acl_rules": 500, "acl_groups": 1, "acl_requests": 1, "acl_network_shares": 1,
+		}})
 		world.networks = append(world.networks, network)
 	}
 	world.instance, err = net.StartInstance("daemon", &sidecartest.TestInstanceArgs{Start: world.follow})
@@ -95,12 +98,6 @@ func newConfigFollowWorld(t *testing.T, networkCount int, settings func() *sidec
 	}
 	t.Cleanup(world.instance.Close)
 	return world
-}
-
-// What api answers for network's plan, to be set before a Sidecar of it runs. A limit that isn't named is not included,
-// so a policy save needs the plan's own (§20.4).
-func (self *configFollowWorld) setTier(network *sidecartest.AdmissionNet, tier string, limits map[string]int64) {
-	self.net.Fakes().Quota.SetLimits(connect.Id(network.NetworkId()), &sidecar.QuotaLimits{Tier: tier, Limits: limits})
 }
 
 // Starts running's follower, as ur daemon does at each Sidecar's start, and keeps its head_alarms.

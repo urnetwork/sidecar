@@ -14,7 +14,7 @@
 // A refusal for good (a 4xx other than 401, 408 and 429) applied nothing on the server, so the new key
 // is deleted and the refusal returned with its code. Anything else leaves the record to be sent again.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

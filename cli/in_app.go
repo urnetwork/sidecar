@@ -237,6 +237,12 @@ func (self *urInAppDaemon) LosesEnclave() bool {
 	return parts != nil && !self.ended() && parts.daemon.EndingLosesEnclave()
 }
 
+// See sidecar.InAppDaemon.
+func (self *urInAppDaemon) StopsMail() bool {
+	parts := self.startedParts()
+	return parts != nil && !self.ended() && parts.daemon.EndingStopsMail()
+}
+
 // See sidecar.InAppDaemon. Each Sidecar closes while its device is still in its network, so its agents' runs are given
 // back for another device or the next start, and what is being written ends.
 func (self *urInAppDaemon) Drain(ctx context.Context) {

@@ -36,7 +36,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -267,7 +266,7 @@ func (self *ListenersComponent) AddRule(ctx context.Context, origin SidecarActOr
 	err := self.args.Rules.Save(ctx, held.document, &held.base)
 	switch {
 	case errors.Is(err, ErrListenersRuleStale), errors.Is(err, ErrConfigHeadMismatch), errors.Is(err, ErrAclSaveStale),
-		errors.Is(err, ErrConfigHeadConflict):
+		errors.Is(err, ErrConfigHeadConflict), errors.Is(err, ErrAclSaveUnconfirmed):
 		return result, nil
 	case errors.Is(err, ErrConfigWriterNotWriter):
 		result.Result = ListenersRuleMayNotEdit
@@ -727,27 +726,15 @@ func (self *listenersSidecarRules) MayEdit() bool {
 
 // See ListenersRules: the writer's own plan of document at its exact head, which must be base's, then AclSave.
 func (self *listenersSidecarRules) Save(ctx context.Context, document []byte, base *ListenersRuleBase) error {
-	writer, plan, err := self.planAt(ctx, document, base)
-	if err != nil {
-		return err
-	}
-	asked, err := self.sidecar.confirmListenersRule(ctx, document, base)
-	if err != nil {
-		return err
-	}
-	if asked {
-		// the network can have gone on while the person was asked
-		if writer, plan, err = self.planAt(ctx, document, base); err != nil {
-			return err
-		}
-	}
-	_, err = AclSave(ctx, writer, plan)
+	_, err := self.sidecar.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+		return self.planAt(ctx, document, base)
+	})
 	return err
 }
 
 // The writer, and its plan of document while its head is base's; ErrListenersRuleStale once it is another.
 func (self *listenersSidecarRules) planAt(ctx context.Context, document []byte, base *ListenersRuleBase) (*ConfigWriter, *AclSavePlan, error) {
-	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, aclHeadSubjects(), false)
+	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, &AclWriterSubjects{Held: true}, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -755,17 +742,4 @@ func (self *listenersSidecarRules) planAt(ctx context.Context, document []byte, 
 		return nil, nil, ErrListenersRuleStale
 	}
 	return writer, plan, nil
-}
-
-// Has the person's presence key confirm, in a browser, that document takes base's place, and answers whether it was
-// asked: an app's own confirmation stands before the add. ErrSidecarActPresence for every answer but the person's yes.
-func (self *Sidecar) confirmListenersRule(ctx context.Context, document []byte, base *ListenersRuleBase) (asked bool, err error) {
-	content := binary.BigEndian.AppendUint64(nil, base.Version)
-	content = append(content, base.Chain[:]...)
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveAccessRule, content: append(content, document...)})
-	if err != nil || !gate.waits(nil) {
-		return false, err
-	}
-	// the policy is the network's, which every question names, and in no vault
-	return true, gate.confirm(ctx, Id{})
 }

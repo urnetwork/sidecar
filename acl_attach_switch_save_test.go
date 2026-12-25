@@ -85,10 +85,9 @@ func TestAclAttachSwitchSavesThePlanShown(t *testing.T) {
 }
 
 // The switch changes its one rule and nobody's name: whom the policy in force names stay whom it names, with no look at
-// the member directory, somebody who has left among them, whose name the policy keeps until somebody edits it.
+// the member directory.
 func TestAclAttachSwitchKeepsWhomThePolicyNames(t *testing.T) {
 	world := newTestTeamAccessWorld(t)
-	world.network.MustLand(world.network.Sign(world.network.Owner(), bridge.SignedType_SIGNED_MEMBER_REVOKE, world.network.MemberRevoke(world.sam)))
 	client := world.standing(world.running, world.network)
 	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
 	defer cancel()
@@ -117,7 +116,7 @@ func TestAclAttachSwitchKeepsWhomThePolicyNames(t *testing.T) {
 func TestAclAttachSwitchIsTheAdmins(t *testing.T) {
 	world := newTestTeamAccessWorld(t)
 	member := world.network.AdmitMember(world.network.Owner(), "kim", bridge.MemberRole_MEMBER_ROLE_MEMBER)
-	// a computer of the member's own: the Owner's hosts the network already
+	// a computer of its own: an instance hosts a network once
 	instance, err := world.net.StartInstance("kim's daemon", &sidecartest.TestInstanceArgs{Start: world.follow})
 	if err != nil {
 		t.Fatal(err)

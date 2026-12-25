@@ -54,9 +54,9 @@ func newDeviceAdmissionAt(state *ConfigState, memberId Id, withoutId Id) *Sideca
 		return &SidecarStartOverAdmission{By: SidecarAdmitterUnknown}
 	}
 	answer := &SidecarStartOverAdmission{By: SidecarAdmitterNobody}
-	inAdminSet := configRoleInAdminSet(member.GetRole())
+	protected := state.memberProtected(memberId)
 	needed := 1
-	if inAdminSet {
+	if protected {
 		needed, _ = state.Threshold()
 	}
 	// any id the log doesn't hold stands for the new device
@@ -75,7 +75,7 @@ func newDeviceAdmissionAt(state *ConfigState, memberId Id, withoutId Id) *Sideca
 	coded := state.CurrentBinding(memberId) != nil
 	switch {
 	case !coded:
-	case inAdminSet:
+	case protected:
 		// the key counts as its member after the window, so it is enough alone only where one signature is
 		answer.CodeWait = DefaultConfigRecoverySettings().Window
 		answer.Code = needed == 1

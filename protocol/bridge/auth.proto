@@ -60,6 +60,9 @@ message ProjectionHeader {           // §6 Signed, purpose authority, by a conf
                                      //   t this entry's time_ms, which the writer computes from S(version-1) and
                                      //   S(version); each a 16-byte repo_id of the rows, in ascending byte order,
                                      //   none twice; empty for none
+  uint32 auth_features = 12;         // the rows' ProjectionSettings.auth_features from the base that turns
+                                     //   team_roles on, else 0; a base whose rows differ is refused. A replay of the
+                                     //   records, which has no base's rows, reads here which features were on
 }
 
 message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a rows-only verifier's whole state
@@ -84,6 +87,19 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
   repeated TagClaimRow tag_claims = 11;   // each tag:enclave-<id> an admission claimed (DESIGN-COMPUTE §11.4, D-ENC-11),
                                           //   by tag id, which no network holds before the enclaves feature
                                           //   (question enc-m14-01-enclave-tag-atoms)
+  repeated RoleRightsRow role_rights = 12; // each own role's management rights, by role id, the emptied ones too; none
+                                          //   before the team_roles feature
+}
+
+// What one of the network's own roles lets its people manage, as the newest RoleRights that took effect set it. The
+// row stays when the rights are taken or its last person is removed, with neither rights nor people, so a statement
+// written against an older row is refused at its replaces_at.
+message RoleRightsRow {
+  bytes role_id = 1;                     // 16 B
+  uint32 rights = 2;                     // MemberRights' bits; 0 with nobody named
+  repeated bytes member_ids = 3;         // ascending, none twice
+  uint64 at = 4;                         // the entry that set it, or the compromise that emptied it
+  repeated bytes signers = 5;            // the counted signers' sidecar_ids; none where a compromise emptied it
 }
 
 // The claim of one enclave's tag, tag:enclave-<id>, by the first admission under it (DESIGN-COMPUTE §11.4, D-ENC-11;
@@ -331,6 +347,7 @@ enum KeyAlg {
   KEY_ALG_SSH_RSA = 4;               // ssh-rsa of 3,072 bits or more (owner decision 821): sshsig evidence alone
   KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // OpenSSH's ML-DSA-44 with Ed25519 composite (owner decision 821): sshsig
                                      // evidence alone
+  KEY_ALG_WEBAUTHN_RS256 = 6;        // webauthn-rs256: the RSA modulus alone, 2,048 to 4,096 bits
 }
 
 enum KeyPurpose {
@@ -363,6 +380,17 @@ message Genesis {
 message MemberRevoke {
   StatementHeader header = 1;
   bytes member_id = 2;
+}
+
+// authority: one own role's management rights and everybody who holds them, whole. It replaces the role's row at
+// replaces_at, 0 for none; rights 0 with nobody named takes them all. A type of its own and no field of AdminSet: a
+// reader skips a field it does not know, and refuses a type it does not know.
+message RoleRights {
+  StatementHeader header = 1;
+  bytes role_id = 2;                     // 16 B
+  uint32 rights = 3;                     // MemberRights' bits, read written out beside any other
+  repeated bytes member_ids = 4;         // ascending, none twice
+  uint64 replaces_at = 5;                // the row's at when this was written
 }
 
 enum SidecarRevokeReason {

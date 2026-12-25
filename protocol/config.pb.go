@@ -1242,8 +1242,8 @@ type KeyRegister struct {
 	NotAfter    int64                   `protobuf:"varint,8,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"` // ms since the epoch
 	// protos-bridge-presence-gaps #3 (QD-086): purpose presence only, written last, 9 then 10. The new key
 	// signs the received body before field 9's first byte, as §6.9's signed bytes with purpose key-proof
-	// and type SIGNED_KEY_REGISTER, which a verifier slices and never re-marshals: a DER signature here for
-	// both §16.6 profiles, and for webauthn-es256 its authenticator_data and client_data_json in field 10,
+	// and type SIGNED_KEY_REGISTER, which a verifier slices and never re-marshals: its signature here, as its
+	// §16.6 profile has it, and for a WebAuthn key its authenticator_data and client_data_json in field 10,
 	// the challenge being those bytes' SHA-256. Nothing may follow them.
 	KeySignature  []byte                   `protobuf:"bytes,9,opt,name=key_signature,json=keySignature,proto3" json:"key_signature,omitempty"`
 	KeyWebauthn   *bridge.WebAuthnEvidence `protobuf:"bytes,10,opt,name=key_webauthn,json=keyWebauthn,proto3" json:"key_webauthn,omitempty"`

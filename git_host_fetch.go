@@ -62,6 +62,7 @@ type gitHostCounted struct {
 	remaining int64
 }
 
+// Fails once the host has sent more than the bytes allowed.
 func (self *gitHostCounted) Read(p []byte) (int, error) {
 	if self.remaining < 0 {
 		return 0, ErrGitHostTooBig

@@ -72,6 +72,7 @@ type gitHostEgressConn struct {
 	ending  sync.Once
 }
 
+// Closes the connection, then ends its egress session once.
 func (self *gitHostEgressConn) Close() error {
 	err := self.Conn.Close()
 	self.ending.Do(func() { self.session.Close() })

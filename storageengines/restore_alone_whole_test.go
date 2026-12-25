@@ -298,10 +298,14 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	}
 	networkId := sidecar.NewId()
 	api.SetPersonalOwner(networkId, sidecar.NewId())
-	defer passTestTime(ctx, net)()
+	stopTime := passTestTimeAt(ctx, net, restoreTestSecond)
+	defer func() { stopTime() }()
 
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
-	lost.until("nobody started the network", func() bool { return lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent })
+	lost.until("nobody started the network", func() bool {
+		_, open := lost.running.NetworkStartStore()
+		return open && lost.running.NetworkStart() == sidecar.SidecarNetworkStartAbsent
+	})
 	if err := lost.running.StartNetwork(ctx, sidecar.SidecarActConfirmed, func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}); err != nil {
@@ -453,11 +457,16 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	if err := restore(words); err != nil || run.State().Export != nil {
 		t.Fatalf("the restore that went on: %v, %+v", err, run.State())
 	}
-	alone.untilPhase(sidecar.StorageRestoreAloneLocked)
+	waiting := alone.untilPhase(sidecar.StorageRestoreAloneLocked)
+	if waiting.AdmitsAt == nil {
+		t.Fatalf("while it waits: %+v", waiting)
+	}
 	if err := run.GiveUp(ctx, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageRecoveryAbsent) {
 		t.Fatalf("a give-up of the restored store: %v", err)
 	}
-	net.Clock().Advance(73 * time.Hour)
+	stopTime()
+	net.Clock().AdvanceTo(*waiting.AdmitsAt)
+	stopTime = passTestTimeAt(ctx, net, restoreTestSecond)
 	alone.until("the device is let in", func() bool {
 		_, status, err := alone.running.StorageRestoreAloneStatus(ctx)
 		return err == nil && status != nil && status.Admitted

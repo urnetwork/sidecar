@@ -100,6 +100,7 @@ func (self *ProgramShareTestHost) Rewrite(id string, audience uint32) {
 	self.add(&programShareVersion{entryId: NewId(), body: body})
 }
 
+// Appends a version to the test host.
 func (self *ProgramShareTestHost) add(version *programShareVersion) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -198,6 +200,21 @@ func TestInferManifestRefuses(t *testing.T) {
 			m.Models[0].Accelerators = []InferAccelerator{InferAcceleratorCpu}
 		}},
 		{why: "no file", change: func(m *InferManifest) { m.Models[0].Files = nil }},
+		{why: "a part of an archive that starts before it", change: func(m *InferManifest) {
+			m.Engines[0].Libraries[0].Deflated = &InferManifestDeflated{Offset: -1, ByteCount: 10, ArchiveByteCount: 100}
+		}},
+		{why: "an empty part of an archive", change: func(m *InferManifest) {
+			m.Engines[0].Libraries[0].Deflated = &InferManifestDeflated{Offset: 1, ArchiveByteCount: 100}
+		}},
+		{why: "a part of an archive past its end", change: func(m *InferManifest) {
+			m.Engines[0].Libraries[0].Deflated = &InferManifestDeflated{Offset: 91, ByteCount: 10, ArchiveByteCount: 100}
+		}},
+		{why: "a part whose end overflows", change: func(m *InferManifest) {
+			m.Engines[0].Libraries[0].Deflated = &InferManifestDeflated{Offset: math.MaxInt64 - 1, ByteCount: math.MaxInt64, ArchiveByteCount: 100}
+		}},
+		{why: "a model file in an archive", change: func(m *InferManifest) {
+			m.Models[0].Files[0].Deflated = &InferManifestDeflated{Offset: 1, ByteCount: 10, ArchiveByteCount: 100}
+		}},
 		{why: "a decode rate of zero", change: func(m *InferManifest) { m.Models[0].DecodeRates[0].TokensPerSecond = 0 }},
 		{why: "a decode rate with no device", change: func(m *InferManifest) { m.Models[0].DecodeRates[0].Device = "" }},
 		{why: "another version", change: func(m *InferManifest) { m.Version = 2 }},
@@ -248,31 +265,116 @@ func TestInferManifestRefuses(t *testing.T) {
 	}
 }
 
-// This build's own manifest parses, and as a source build it carries the format and no entry: it lists, recommends
-// and pulls nothing local, and says why.
-func TestInferReleaseManifestIsASourceBuilds(t *testing.T) {
+// This build's own manifest: an engine for every platform that has one, each desktop's library in the release's archive,
+// and Gemma 4 E2B and E4B, which every device of their memory is offered and a smaller one is not.
+func TestInferReleaseManifestOffersItsModels(t *testing.T) {
 	settings := DefaultInferSettings()
 	manifest, err := InferReleaseManifest(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Version != inferManifestVersion || len(manifest.Engines) != 0 || len(manifest.Models) != 0 {
-		t.Fatalf("a source build's manifest holds entries: %+v", manifest)
+	if manifest.Support {
+		t.Error("the release's support switch is on")
 	}
-	catalog, err := NewInferLocalCatalog(manifest, &InferDeviceCapabilities{
-		Platform:        "darwin/arm64",
-		Class:           InferDeviceClassDesktop,
-		MemoryByteCount: 64 * 1024 * 1024 * 1024,
-		UnifiedMemory:   true,
-	}, settings)
+	for _, platform := range slices.Concat(inferDesktopPlatforms, inferPhonePlatforms) {
+		engine := manifest.Engine(platform)
+		if engine == nil {
+			t.Errorf("no engine for %s", platform)
+			continue
+		}
+		for _, library := range engine.Libraries {
+			if library.Deflated == nil {
+				t.Errorf("%s's %s names no part of its archive", platform, library.Name)
+			}
+		}
+	}
+	models := []string{}
+	for _, model := range manifest.Models {
+		models = append(models, model.Model)
+		if model.License != "Apache-2.0" || !slices.Equal(model.Modalities, []InferModality{InferModalityText}) {
+			t.Errorf("%s under %s reads %v", model.Model, model.License, model.Modalities)
+		}
+	}
+	if !slices.Equal(models, []string{"gemma-4-e2b", "gemma-4-e4b"}) {
+		t.Fatalf("the release offers %v", models)
+	}
+	for _, c := range []struct {
+		platform string
+		class    InferDeviceClass
+		gib      float64
+		want     string
+		offered  int
+	}{
+		{platform: "android/arm64", class: InferDeviceClassPhone, gib: 11, want: "local-gemma-4-e2b-off", offered: 1},
+		{platform: "ios/arm64", class: InferDeviceClassPhone, gib: 5.5, want: "local-gemma-4-e2b-off", offered: 1},
+		{platform: "android/arm64", class: InferDeviceClassPhone, gib: 3.6},
+		{platform: "linux/amd64", class: InferDeviceClassDesktop, gib: 7.6, want: "local-gemma-4-e2b-off", offered: 1},
+		{platform: "linux/amd64", class: InferDeviceClassDesktop, gib: 62, want: "local-gemma-4-e4b-off", offered: 2},
+		{platform: "linux/arm64", class: InferDeviceClassDesktop, gib: 3.7},
+		{platform: "windows/amd64", class: InferDeviceClassLaptop, gib: 15.4, want: "local-gemma-4-e4b-off", offered: 2},
+		{platform: "darwin/arm64", class: InferDeviceClassLaptop, gib: 16, want: "local-gemma-4-e4b-off", offered: 2},
+		{platform: "darwin/amd64", class: InferDeviceClassLaptop, gib: 32},
+		{platform: "windows/arm64", class: InferDeviceClassLaptop, gib: 32},
+	} {
+		device := testInferDevice(c.platform, c.class, 0, false)
+		device.MemoryByteCount = int64(c.gib * inferGibByteCount)
+		catalog := testInferLocalCatalog(t, manifest, device)
+		if name, _ := catalog.Recommended(); name != c.want {
+			t.Errorf("%s with %.1f GiB is recommended %q, not %q", c.platform, c.gib, name, c.want)
+		}
+		offered := 0
+		for _, entry := range catalog.Entries() {
+			if entry.Unavailable == "" {
+				offered += 1
+			}
+			for _, rate := range entry.Local.DecodeRates {
+				if rate.Accelerator != InferAcceleratorCpu {
+					t.Errorf("%s without a GPU is promised the speed of a %s", c.platform, rate.Device)
+				}
+			}
+		}
+		if offered != c.offered {
+			t.Errorf("%s with %.1f GiB is offered %d models, not %d", c.platform, c.gib, offered, c.offered)
+		}
+	}
+}
+
+// The build carries the index of every model file its manifest lists, and no other, each the one the manifest pins, in
+// the api's chunks; so a download needs nothing of the api's.
+func TestInferReleaseManifestPinsItsIndexes(t *testing.T) {
+	settings := DefaultInferSettings()
+	manifest, err := InferReleaseManifest(settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Entries()) != 0 || catalog.LocalUnavailable() == "" {
-		t.Fatalf("a source build's catalog: %d entries, local unavailable %q", len(catalog.Entries()), catalog.LocalUnavailable())
+	want := map[string]bool{}
+	for _, model := range manifest.Models {
+		for _, file := range model.Files {
+			want[file.Sha256+".json"] = true
+			index, err := ParseInferModelIndex(inferReleaseModelIndex(file.Sha256), file, settings)
+			if err != nil {
+				t.Errorf("%s's index: %v", file.Name, err)
+				continue
+			}
+			if index.ChunkByteCount() != settings.ModelChunkByteCount {
+				t.Errorf("%s's chunks are %d bytes, not the api's %d", file.Name, index.ChunkByteCount(), settings.ModelChunkByteCount)
+			}
+			if !strings.HasPrefix(file.Url, "https://huggingface.co/litert-community/") || !strings.Contains(file.Url, "/resolve/") || strings.Contains(file.Url, "/main/") {
+				t.Errorf("%s comes from %s, which names no commit", file.Name, file.Url)
+			}
+		}
 	}
-	if name, entry := catalog.Recommended(); name != "" || entry != nil {
-		t.Fatalf("a source build recommends %s", name)
+	entries, err := inferManifestIndexes.ReadDir("infer_manifest_index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if !want[entry.Name()] {
+			t.Errorf("the index %s is of no file the manifest lists", entry.Name())
+		}
+	}
+	if len(entries) != len(want) {
+		t.Errorf("the build carries %d indexes for %d files", len(entries), len(want))
 	}
 }
 
@@ -346,17 +448,21 @@ func TestInferManifestRequiresIndexOnModelFiles(t *testing.T) {
 	}
 }
 
-// A source build's manifest, the format with no entry, parses with the index pins in the format: the embedded copy
-// and the same document written out.
-func TestInferManifestEmptySourceBuildParses(t *testing.T) {
+// The format with no entry parses, and a build that carried it would list, recommend and pull nothing local, and say why.
+func TestInferManifestWithNoEntry(t *testing.T) {
 	settings := DefaultInferSettings()
-	for _, data := range [][]byte{inferManifestJson, []byte(`{"version":1,"engines":[],"models":[]}`)} {
-		manifest, err := ParseInferManifest(data, settings)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if manifest.Version != inferManifestVersion || len(manifest.Engines) != 0 || len(manifest.Models) != 0 {
-			t.Fatalf("an empty manifest read as %+v", manifest)
-		}
+	manifest, err := ParseInferManifest([]byte(`{"version":1,"engines":[],"models":[]}`), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Version != inferManifestVersion || len(manifest.Engines) != 0 || len(manifest.Models) != 0 {
+		t.Fatalf("an empty manifest read as %+v", manifest)
+	}
+	catalog := testInferLocalCatalog(t, manifest, testInferDevice("darwin/arm64", InferDeviceClassDesktop, 64, true))
+	if len(catalog.Entries()) != 0 || catalog.LocalUnavailable() == "" {
+		t.Fatalf("a catalog of no entry: %d entries, local unavailable %q", len(catalog.Entries()), catalog.LocalUnavailable())
+	}
+	if name, entry := catalog.Recommended(); name != "" || entry != nil {
+		t.Fatalf("a catalog of no entry recommends %s", name)
 	}
 }

@@ -14,17 +14,13 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 // ur.mail send.
 func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest) (any, []byte, error) {
-	args := &struct {
-		From    string   `json:"from"`
-		To      []string `json:"to"`
-		Cc      []string `json:"cc"`
-		Subject string   `json:"subject"`
-		Text    string   `json:"text"`
-	}{}
+	args := &wire.MailRequest{}
 	if err := request.read(args); err != nil {
 		return nil, nil, err
 	}
@@ -69,17 +65,11 @@ func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	if err != nil {
 		return nil, nil, goAppMailError(err)
 	}
-	type sent struct {
-		Address string `json:"address"`
-		Outcome string `json:"outcome"`
-	}
-	head := &struct {
-		Recipients []*sent `json:"recipients"`
-	}{Recipients: []*sent{}}
+	answer := &wire.MailResult{Recipients: []*wire.MailRecipient{}}
 	for _, recipient := range result.Recipients {
-		head.Recipients = append(head.Recipients, &sent{Address: recipient.Address, Outcome: string(recipient.Outcome)})
+		answer.Recipients = append(answer.Recipients, &wire.MailRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome)})
 	}
-	return head, nil, nil
+	return answer, nil, nil
 }
 
 // What the mail's refusals are to the file.
