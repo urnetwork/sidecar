@@ -241,6 +241,9 @@ type ConfigClientSettings struct {
 	// The wait after a failed follow, doubling on each failure up to FollowInterval, and starting over once a config key
 	// comes that the follows waited for: 10 s.
 	RetryInterval time.Duration
+	// Where that doubling stops while this device's own disk is full: 1 min, since the person who makes room waits for
+	// what comes back.
+	DiskRetryMaxInterval time.Duration
 	// How long after a holder first names a tip below this device's pin it is asked again, and still names one, before
 	// the rollback head_alarm (§6.4), and the same for a device's store that ends below a hint and its withheld one: 1
 	// minute, past a holder that restarts, moves or lags for a moment and is then current.
@@ -269,12 +272,13 @@ type ConfigClientSettings struct {
 	Log Logger
 }
 
-// §7.9's values: hourly, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
+// §7.9's values: hourly, a 60 s follow, 10 s retries, a full disk asked again each minute, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
 		FollowInterval:          time.Hour,
 		FollowTimeout:           60 * time.Second,
 		RetryInterval:           10 * time.Second,
+		DiskRetryMaxInterval:    1 * time.Minute,
 		RollbackConfirmInterval: 1 * time.Minute,
 		StartReadTimeout:        20 * time.Second,
 		MaxPagesPerFollow:       64,
@@ -347,6 +351,8 @@ type ConfigClient struct {
 	cancel context.CancelFunc
 
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
+	// called once bridge rules whose key came late are judged (AddBridgeJudgedCallback)
+	bridgeJudgedCallbacks *CallbackList[func()]
 	// a hint or a CatchUp asks for a follow now
 	wake chan struct{}
 	// serializes follows: the log has one applying goroutine at a time. A follow holds it for as long as the holder of
@@ -356,6 +362,8 @@ type ConfigClient struct {
 	saveDue bool
 
 	configLog atomic.Pointer[ConfigLog]
+	// the newest state publish kept, behind configLog's while a run of entries applies (KeptState)
+	keptState atomic.Pointer[ConfigState]
 	// Only the newest decrypted head this client actually verified, for offline policy tests.
 	localHead atomic.Pointer[configClientLocalHead]
 	// the log a full start builds while its pages apply, nil outside one: what VerifiedState answers before configLog
@@ -400,6 +408,8 @@ type ConfigClient struct {
 	leftStore SidecarStore
 	// what stopped the last follow, nil once one ends well
 	followErr error
+	// when the first of the follows that failed in a row did, zero once one ends well
+	followFailingSince time.Time
 	// the newest position a team hint named
 	hinted uint64
 	// hinted as it stood when the follow under way last read api (readProjection), set by the follower: what
@@ -516,21 +526,22 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 	}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &ConfigClient{
-		args:          args,
-		settings:      settings,
-		logSettings:   logSettings,
-		clock:         clock,
-		log:           loggerOrDefault(settings.Log),
-		ctx:           cancelCtx,
-		cancel:        cancel,
-		callbacks:     NewCallbackList[SidecarAuthorityEntryFunction](),
-		wake:          make(chan struct{}, 1),
-		position:      NewMonitorValue[uint64](0),
-		stopped:       NewMonitorValue[*ConfigForkError](nil),
-		startedAt:     clock.Now(),
-		startRead:     NewMonitorValue(false),
-		followsEnded:  NewMonitorValue[uint64](0),
-		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
+		args:                  args,
+		settings:              settings,
+		logSettings:           logSettings,
+		clock:                 clock,
+		log:                   loggerOrDefault(settings.Log),
+		ctx:                   cancelCtx,
+		cancel:                cancel,
+		callbacks:             NewCallbackList[SidecarAuthorityEntryFunction](),
+		bridgeJudgedCallbacks: NewCallbackList[func()](),
+		wake:                  make(chan struct{}, 1),
+		position:              NewMonitorValue[uint64](0),
+		stopped:               NewMonitorValue[*ConfigForkError](nil),
+		startedAt:             clock.Now(),
+		startRead:             NewMonitorValue(false),
+		followsEnded:          NewMonitorValue[uint64](0),
+		verifiedHeads:         map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
 	// then the projection reader's own look-up, api's or the holder's of a Community network's log. authlog/ keeps the
@@ -551,7 +562,14 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 	}
 	if args.HeldRepoKey != nil && self.logSettings.BridgeBodyJudge == nil {
 		copied := *self.logSettings
-		copied.BridgeBodyJudge = &BridgeBodyJudge{RepoKeyAt: self.heldConfigKey}
+		judge := &BridgeBodyJudge{RepoKeyAt: self.heldConfigKey}
+		if args.Heads != nil && copied.AclSpendCheck != nil {
+			// it checks each head's bridge ledger, and a writer on it folds one (DESIGN-DETAILS 12.2.3). A log with no
+			// spend check refuses every approval, so its own fold would differ from an honest writer's: it takes the
+			// heads' rows unchecked, as a forwarding role does
+			judge.ReadHead = self.judgedHead
+		}
+		copied.BridgeBodyJudge = judge
 		self.logSettings = &copied
 	}
 	if err := self.restoreVetoes(); err != nil {
@@ -598,6 +616,17 @@ func (self *ConfigClient) State() *ConfigState {
 	return log.State()
 }
 
+// The newest state whose entries this client kept, before any entry callback hears of them (publish): State while no run
+// of entries applies, and below it while a later entry of one waits, as a base's head does for up to FollowTimeout where
+// the store hangs. A write that failed counts as kept, as it does for the callbacks. Never a state between an activation
+// this device refused and its reversal, on which nothing acts (§7.9's precedence row). A bridge rule judged after its
+// entry, its key having come late, is in it at the same pin (AddBridgeJudgedCallback). Nil before the first. What keeps
+// a pin of its own, as a device role does, goes by it: a restart comes back with no newer one. Safe for concurrent use,
+// with no lock.
+func (self *ConfigClient) KeptState() *ConfigState {
+	return self.keptState.Load()
+}
+
 // The config head state's newest base names, as this device holds it; nil while it holds none. Reads no store and asks
 // nothing of api.
 func (self *ConfigClient) heldHead(state *ConfigState) *ConfigHead {
@@ -605,7 +634,12 @@ func (self *ConfigClient) heldHead(state *ConfigState) *ConfigHead {
 	if base == nil {
 		return nil
 	}
-	if held := self.localHead.Load(); held != nil && base.GetConfigVersion() == held.version && bytes.Equal(base.GetConfigHeadSha256(), held.chain[:]) {
+	return self.heldHeadAt(base.GetConfigVersion(), base.GetConfigHeadSha256())
+}
+
+// heldHead of the head at configVersion whose chain value is configHeadSha256.
+func (self *ConfigClient) heldHeadAt(configVersion uint64, configHeadSha256 []byte) *ConfigHead {
+	if held := self.localHead.Load(); held != nil && configVersion == held.version && bytes.Equal(configHeadSha256, held.chain[:]) {
 		return held.head
 	}
 	if self.args == nil {
@@ -614,9 +648,21 @@ func (self *ConfigClient) heldHead(state *ConfigState) *ConfigHead {
 	if local, ok := self.args.Heads.(interface {
 		CachedConfigHead(uint64, []byte) *ConfigHead
 	}); ok {
-		return local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
+		return local.CachedConfigHead(configVersion, configHeadSha256)
 	}
 	return nil
+}
+
+// The previous base's head as the check of the next one's bridge ledger reads it (BridgeBodyJudge.ReadHead): the one
+// this device holds, else read as any base's is, within one follow's time. It runs inside a follow, past the read of
+// the head it checks, and a head it cannot read withholds that base until a later follow reads both.
+func (self *ConfigClient) judgedHead(configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	if held := self.heldHeadAt(configVersion, configHeadSha256); held != nil {
+		return held, nil
+	}
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.FollowTimeout)
+	defer cancel()
+	return self.args.Heads.ReadConfigHead(ctx, configVersion, configHeadSha256)
 }
 
 // The newest state this client verified, the log a full start is still building included: while its pages apply,
@@ -866,6 +912,15 @@ func (self *ConfigClient) AddEntryCallback(callback SidecarAuthorityEntryFunctio
 	}
 }
 
+// Calls callback each time bridge rules whose key came after their entries were judged and KeptState holds their
+// verdicts, which no entry tells of, on the follower's goroutine; the answer removes it.
+func (self *ConfigClient) AddBridgeJudgedCallback(callback func()) func() {
+	callbackId := self.bridgeJudgedCallbacks.Add(callback)
+	return sync.OnceFunc(func() {
+		self.bridgeJudgedCallbacks.Remove(callbackId)
+	})
+}
+
 // The follower: a follow at start, then on each wake and every FollowInterval (awaitFollow), backing off after a
 // failure, and, while a joining device waits for its config key, as soon as the keychain takes one.
 func (self *ConfigClient) run() {
@@ -892,7 +947,11 @@ func (self *ConfigClient) run() {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[config]%s follow: %v", self.args.NetworkId, err)
 			}
-			retry = min(max(2*retry, self.settings.RetryInterval), self.settings.FollowInterval)
+			maxRetry := self.settings.FollowInterval
+			if storeDiskFull(err) && 0 < self.settings.DiskRetryMaxInterval {
+				maxRetry = min(maxRetry, self.settings.DiskRetryMaxInterval)
+			}
+			retry = min(max(2*retry, self.settings.RetryInterval), maxRetry)
 			wait = retry
 		} else {
 			retry = 0
@@ -940,6 +999,11 @@ func (self *ConfigClient) noteFollowed(err error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.followErr = err
+		if err == nil {
+			self.followFailingSince = time.Time{}
+		} else if self.followFailingSince.IsZero() {
+			self.followFailingSince = clockOrReal(self.clock).Now()
+		}
 	}()
 	if self.followsEnded != nil {
 		self.followsEnded.Update(func(count uint64) uint64 { return count + 1 })
@@ -951,6 +1015,13 @@ func (self *ConfigClient) FollowError() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.followErr
+}
+
+// What stopped the last follow and since when follows have failed, a zero time and nil as FollowError answers nil.
+func (self *ConfigClient) followFailing() (since time.Time, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.followFailingSince, self.followErr
 }
 
 // Keeps the log in store from the next follow on, which it asks for: the store this device uses changed and its log
@@ -1279,7 +1350,9 @@ func (self *ConfigClient) heldConfigKey(generation uint64) *EvsRepoKey {
 
 // Judges again each bridge rule whose body this device could not open where its entry landed, with the keys it holds
 // now, under followLock. While one still waits, the keychain's next generation of the config repo is armed for the
-// follower's next wait, before the look, so a key taken meanwhile wakes it.
+// follower's next wait, before the look, so a key taken meanwhile wakes it. The verdicts are the kept state's too, and
+// the bridge callbacks hear of them: the network may add no entry for days, and until then a bridge would route none of
+// those rules.
 func (self *ConfigClient) rejudgeBridgeBodies() {
 	log := self.configLog.Load()
 	if self.args.HeldRepoKey == nil || log == nil || !log.State().Bridge().unopened() {
@@ -1293,8 +1366,18 @@ func (self *ConfigClient) rejudgeBridgeBodies() {
 			self.configKeyWait = taken
 		}()
 	}
-	if _, err := log.RejudgeBridgeBodies(); err != nil {
+	judgedCount, err := log.RejudgeBridgeBodies()
+	if err != nil {
 		self.log.Warningf("[config]%s a bridge rule that waited for its key was not judged again: %v", self.args.NetworkId, err)
+		return
+	}
+	if judgedCount == 0 || log.beforeReversal() {
+		// before a reversal nothing acts on the log's state; the reversal's publish keeps the verdicts
+		return
+	}
+	self.keptState.Store(log.State())
+	for _, callback := range self.bridgeJudgedCallbacks.Get() {
+		callback()
 	}
 }
 
@@ -1982,6 +2065,9 @@ func (self *ConfigClient) publish(log *ConfigLog, before *ConfigState, verdicts 
 	}()
 	saveErr := self.save(before, sourceSelection)
 	self.saveDue = saveErr != nil
+	if !log.beforeReversal() {
+		self.keptState.Store(state)
+	}
 	if errors.Is(saveErr, errConfigReversalAhead) {
 		// kept at the reversal, a few entries on
 		saveErr = nil

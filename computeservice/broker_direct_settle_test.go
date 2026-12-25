@@ -21,6 +21,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -273,6 +274,66 @@ func TestAuthorizeRetryOfAChargedCallIsRefused(t *testing.T) {
 		if holds, _, openCount := world.ledger.state(); len(holds) != 1 || openCount != 0 {
 			t.Errorf("booked %t: %d holds, %d open", booked, len(holds), openCount)
 		}
+	}
+}
+
+// A call that was served and settled is forgotten with its nonce, but not that its request was served: a device whose
+// stream broke asks for it again, often just after the settlement, and is refused as it was a moment before, also by a
+// provider that has forgotten the call. Settled by the job or by the device's own word, one call is held and charged.
+func TestAuthorizeRetryOfASettledCallIsRefused(t *testing.T) {
+	for _, byDevice := range []bool{false, true} {
+		world := newTestSettleWorld(t, nil)
+		requestId := testComputeId("request-1")
+		first, authorized := world.admit(requestId, `{}`, 1)
+		world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 2000, OutputTokens: 1000})
+		if byDevice {
+			world.settleAnswer(world.settle(testSettleRequestOf(first, authorized, nil)))
+		}
+		world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+		world.run()
+		if settled, _ := world.settled(authorized.GetOpKey()); settled == nil {
+			t.Fatalf("by the device %t: the served call was not settled", byDevice)
+		}
+		if pending, inFlight := world.where(first.GetNonce()); pending || inFlight {
+			t.Fatalf("by the device %t: the settled call is still recorded", byDevice)
+		}
+		if nonce, found, err := world.flights().requestNonce(t.Context(), world.fixture.networkId, requestId); err != nil || !found || nonce != computeDirectServedNonce {
+			t.Fatalf("by the device %t: the request's pointer names %d, %t, %v", byDevice, nonce, found, err)
+		}
+		world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageUnknown})
+		for range 2 {
+			requireDirectRefusal(t, world.authorize(world.request(requestId, `{}`)), ComputeRefusalInvalid, ComputeDirectInvalidServed)
+			world.fixture.clock.Advance(time.Millisecond)
+		}
+		if holds, _, openCount := world.ledger.state(); len(holds) != 1 || openCount != 0 {
+			t.Errorf("by the device %t: %d holds, %d open", byDevice, len(holds), openCount)
+		}
+		// another request of the network is signed as ever
+		world.answer(world.authorize(world.request(testComputeId("request-2"), `{}`)))
+	}
+}
+
+// An earlier call that was released at no charge, by a broker that stopped before it forgot the call, is signed again also
+// once its row is deleted, as a charged call's row is: nobody was charged, so the retry is no second payment.
+func TestAuthorizeRetryOfAReleasedCallWhoseRowIsGoneIsSigned(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	requestId := testComputeId("request-1")
+	first, authorized := world.admit(requestId, `{}`, 1)
+	opKey, err := sidecar.IdFromBytes(authorized.GetOpKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := world.ledger.Release(t.Context(), sidecar.Id{}, opKey); err != nil || state != controller.ComputeReleaseReleased {
+		t.Fatalf("the first release: %v, %v", state, err)
+	}
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+	world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageUnknown})
+	world.answer(world.authorize(world.request(requestId, `{}`)))
+	if holds, _, openCount := world.ledger.state(); len(holds) != 2 || openCount != 1 {
+		t.Errorf("%d holds, %d open", len(holds), openCount)
+	}
+	if _, inFlight := world.where(first.GetNonce()); inFlight {
+		t.Error("the released call is still recorded")
 	}
 }
 

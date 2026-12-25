@@ -29,6 +29,7 @@ type testRemovedDevice struct {
 	entry func() []byte
 }
 
+// A device admitted to the net, its log followed, whose credential api refuses from now on.
 func newTestRemovedDevice(t *testing.T) *testRemovedDevice {
 	t.Helper()
 	registerTestConfigAclCompiler(t)

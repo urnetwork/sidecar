@@ -92,8 +92,9 @@ var (
 	// The image on the VM's boot disk is no longer one the verified policy pins: it starts no more, and only the newest
 	// image's VM takes the enclave on.
 	ErrCloudEnclaveImage = errors.New("cloud enclave: the policy no longer pins the VM's image")
-	// The check got no answer by its deadline, from the cloud, api, a hardware maker or the policy's follower: nothing was
-	// refused. The VM stands, admitted by no one, its nonce unspent, and is checked again.
+	// The check got no answer by its deadline, from the cloud, api, a hardware maker, Google's endorsements, the release's
+	// source or the policy's follower: nothing was refused. The VM stands, admitted by no one, its nonce unspent, and is
+	// checked again.
 	ErrCloudEnclaveUnanswered = errors.New("cloud enclave: the VM's check got no answer, and the VM stands")
 	// Beside a refusal: the refused VM's deletion failed, so it still runs, admitted by no one.
 	ErrCloudEnclaveVmStands = errors.New("cloud enclave: the refused VM could not be deleted")
@@ -317,12 +318,16 @@ func (self *CloudEnclaveProvider) wait(ctx context.Context, delay time.Duration)
 	}
 }
 
-// One check of answer, the VM's evidence. What the enrolled sidecar's match reads comes first, so a check that got no
-// answer has not spent the nonce, whose evidence passes once.
+// One check of answer, the VM's evidence. What the enrolled sidecar's match and the profile's end read comes first, so a
+// check that got no answer has not spent the nonce, whose evidence passes once.
 func (self *CloudEnclaveProvider) check(ctx context.Context, args *CloudEnclaveVerifyArgs, bootstrap *protocol.EnclaveBootstrap, answer *protocol.EnclaveEvidenceAnswer) (*CloudEnclaveVerified, error) {
 	record, anchor, err := self.identityOf(ctx, args.Enrolled)
 	if err != nil {
 		return nil, err
+	}
+	policy, err := self.args.Policy()
+	if err != nil {
+		return nil, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveUnanswered, err)
 	}
 	enclave, err := self.args.Verifier.Verify(ctx, &EnclaveVerifyArgs{
 		Approved:  args.Approved,
@@ -342,7 +347,7 @@ func (self *CloudEnclaveProvider) check(ctx context.Context, args *CloudEnclaveV
 	if err != nil {
 		return nil, err
 	}
-	expiresMs, err := self.profileExpiresMs(bootstrap.GetCloud(), enclave.Result.GetProfileId())
+	expiresMs, err := self.profileExpiresMs(policy, bootstrap.GetCloud(), enclave.Result.GetProfileId())
 	if err != nil {
 		return nil, err
 	}
@@ -357,9 +362,10 @@ func (self *CloudEnclaveProvider) check(ctx context.Context, args *CloudEnclaveV
 }
 
 // Whether err, a verification's, came of what this device could not read rather than of the evidence: no current policy,
-// or a hardware maker's record that neither the cache nor the device's own fetch gave, with no other check failed.
+// a release whose files did not read, or a hardware maker's record or Google's endorsement that neither the cache nor the
+// device's own fetch gave, with no other check failed.
 func cloudEvidenceUnanswered(err error) bool {
-	if errors.Is(err, ErrComputePolicyNotCurrent) {
+	if errors.Is(err, ErrComputePolicyNotCurrent) || errors.Is(err, errCloudReleaseUnread) {
 		return true
 	}
 	checks := AttestChecksOf(err)
@@ -480,11 +486,11 @@ func (self *CloudEnclaveProvider) enrolled(bootstrap *protocol.EnclaveBootstrap,
 	return binding.ClientId, nil
 }
 
-// The expires of the profile the evidence matched, read from the policy the verifier read.
-func (self *CloudEnclaveProvider) profileExpiresMs(cloud string, profileId string) (int64, error) {
-	policy, err := self.args.Policy()
-	if err != nil {
-		return 0, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveEvidence, err)
+// The expires of the profile the evidence matched, in the newest policy, or in policy, current as the check began, where
+// that one has lapsed since: the evidence passed under it, and its nonce passes no second time.
+func (self *CloudEnclaveProvider) profileExpiresMs(policy *ComputePolicy, cloud string, profileId string) (int64, error) {
+	if newest, err := self.args.Policy(); err == nil {
+		policy = newest
 	}
 	if provider := policy.Provider(cloud); provider != nil {
 		for _, profile := range provider.Profiles {

@@ -229,6 +229,7 @@ type testRaiseWorld struct {
 	broker *testRaiseBroker
 }
 
+// A broker behind the approval world, asked for a raise of the budget.
 func newTestRaiseWorld(t *testing.T) *testRaiseWorld {
 	t.Helper()
 	approvals := newTestApprovalWorld(t)

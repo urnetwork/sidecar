@@ -286,6 +286,7 @@ type testProgramEditorSkill struct {
 	register func()
 }
 
+// Makes the agent's repo first, then registers.
 func (self *testProgramEditorSkill) Register(ctx context.Context, registration *HarnessAgentRegistration) (string, error) {
 	self.register()
 	return self.HarnessSkill.Register(ctx, registration)

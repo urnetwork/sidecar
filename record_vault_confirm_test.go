@@ -12,6 +12,7 @@ type testRecordVaultStands struct {
 	stands bool
 }
 
+// The vault once it stands.
 func (self *testRecordVaultStands) Vault(memberId Id) (Id, bool) {
 	if !self.stands {
 		return Id{}, false
@@ -22,6 +23,7 @@ func (self *testRecordVaultStands) Vault(memberId Id) (Id, bool) {
 // Whether each device is one that may file its member's vault.
 type testRecordVaultCreators bool
 
+// The same answer for every device.
 func (self testRecordVaultCreators) VaultCreator(sidecarId Id, memberId Id) bool {
 	return bool(self)
 }

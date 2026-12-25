@@ -126,6 +126,9 @@ type RecordIndexSettings struct {
 	// How long a start that cannot read the network's state yet waits to look again for the logs it writes: 5 s, a
 	// reading. Positive.
 	LookInterval time.Duration
+	// How long after the CUT that lists a run's card its writer enters it again where the eraser did not: 10 min, as
+	// BackfillAge (DESIGN-DETAILS 15.2.9's again row). Non-positive waits for nothing.
+	AgainAge time.Duration
 	// How long a device that stops, or an app that leaves the foreground, stays to send its record's entries and index files: 3 s,
 	// within the few seconds a phone leaves an app that is no longer seen, a reading. What is left waits for the next
 	// start, which replays the journal and owes every log a build. Positive.
@@ -135,7 +138,7 @@ type RecordIndexSettings struct {
 // The defaults, a fresh value each call.
 func DefaultRecordIndexSettings() *RecordIndexSettings {
 	return &RecordIndexSettings{
-		Content: DefaultIndexRecordContentSettings(), RunCount: 4096, LookInterval: 5 * time.Second, FlushTimeout: 3 * time.Second,
+		Content: DefaultIndexRecordContentSettings(), RunCount: 4096, LookInterval: 5 * time.Second, AgainAge: 10 * time.Minute, FlushTimeout: 3 * time.Second,
 	}
 }
 

@@ -7,6 +7,7 @@ package mcp
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -111,5 +112,39 @@ func TestIngestCoverageCountsAnswers(t *testing.T) {
 	env.network.answer(counts(0), ended)
 	if held := coverages(ended); len(held) != 2 {
 		t.Fatalf("a closed ingest sealed %d coverage entries", len(held))
+	}
+}
+
+// An answer the person gives while the ended run's file does not open is counted once it does: the coverage keeps no
+// count of a value as still unanswered.
+func TestAnswerWaitsForAnEndedRunsFile(t *testing.T) {
+	env := newIngestTestEnv(t)
+	harness, runId := env.startedSession("s1")
+	counts := func(kept uint64) *sidecar.RunPrivateCounts {
+		return &sidecar.RunPrivateCounts{Values: []sidecar.RunValueCount{{Kind: "github-pat", Found: 1, Asked: 1, Kept: kept}}}
+	}
+	env.network.answer(counts(0), runId)
+	if err := harness.SessionEnd("s1", "exit"); err != nil {
+		t.Fatal(err)
+	}
+	env.coverage()
+	runs := env.network.runs
+	env.network.runs = nil
+	env.network.answer(counts(1), runId)
+	idle := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout
+	env.clock.Advance(idle + time.Second)
+	env.coverage()
+	env.network.runs = runs
+	env.clock.Advance(idle + time.Second)
+	coverages := env.writer.of(sidecar.RecordKindCoverage)
+	if len(coverages) != 2 {
+		t.Fatalf("%d coverages after the file opened", len(coverages))
+	}
+	if held := coverages[1].Body.(*protocol.Coverage); !proto.Equal(held.GetPrivate(), counts(1).Coverage()) {
+		t.Errorf("the later coverage's counts: %v", held.GetPrivate())
+	}
+	env.clock.Advance(3 * idle)
+	if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != 2 {
+		t.Errorf("one answer sealed %d more coverages", len(coverages)-1)
 	}
 }

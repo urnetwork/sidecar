@@ -504,6 +504,7 @@ type testEndedContextTransport struct {
 	http.RoundTripper
 }
 
+// No answer to a request whose context ended.
 func (self testEndedContextTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if err := request.Context().Err(); err != nil {
 		return nil, err
@@ -544,12 +545,14 @@ type testCommitFaultBackend struct {
 	armed     bool
 }
 
+// Has the next commit refused.
 func (self *testCommitFaultBackend) arm() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.armed = true
 }
 
+// A file whose rename the backend may refuse.
 func (self *testCommitFaultBackend) CreateTemp() (SidecarStoreBackendFile, error) {
 	file, err := self.SidecarStoreBackend.CreateTemp()
 	if err != nil {
@@ -565,6 +568,7 @@ type testCommitFaultFile struct {
 	backend *testCommitFaultBackend
 }
 
+// Refuses the one rename onto state.json that is armed.
 func (self *testCommitFaultFile) Rename(path string) error {
 	self.backend.stateLock.Lock()
 	refused := self.backend.armed && path == stateJsonPath
