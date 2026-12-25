@@ -12,7 +12,9 @@ import (
 
 // What a page reads over the daemon is what it reads of a core in its own process, whatever stands.
 func TestARestoresStandingCrossesTheDaemonWhole(t *testing.T) {
-	at := func(hours int) time.Time { return time.UnixMilli(1_790_000_000_000).Add(time.Duration(hours) * time.Hour) }
+	at := func(hours int) time.Time {
+		return time.UnixMilli(1_790_000_000_000).Add(time.Duration(hours) * time.Hour)
+	}
 	admitsAt, lapsesAt := at(72), at(168)
 	export := &StorageRestoreAloneExport{
 		ExportId: NewId(), ByteCount: 900,
