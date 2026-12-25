@@ -5081,7 +5081,8 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 	                                  // store's in-process state (leases, the push sequence, hints, the head
 	                                  // cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs
 	HolderRetryInterval time.Duration // 30 s, doubling to 10 min: redialing an unreachable holder, and at once at
-	                                  // a foreground or the person's retry (§9.9)
+	                                  // a foreground, the person's retry, this device's return to the network or
+	                                  // the holder's own word (§9.9)
 	HolderWaitWindow    time.Duration // 1 min: how long after a read, list or search that somebody waits for found
 	                                  // the holder away the redials go from 1 s, doubling to HolderRetryInterval,
 	                                  // instead (§9.9); 0 for never
@@ -5266,7 +5267,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 
 **Outward-action gate (I-8).** Every outward method calls `Authorize`, which passes under an active approved grant (§8) or a §16.6 decision that passes its spend check ([owner decision 75](#od-75)), reserving the use durably before the effect (§16 D-MCP-11); otherwise it writes an `ApprovalRequest`, emits `approval_pending` and returns pending. `Authorize` runs the effect itself: under a decision, §16.6's steps 1 to 6 with the action's `Effect`; under a standing grant, the effect with an empty key and no ledger row. A retry returns the recorded `Outcome` without calling `Run` again unless that outcome is uncertain, and the approval's mutex covers steps 1 to 4 only, never `Run`. A kind with no registered `SidecarEffectLookup` is refused before its Reserve. In a tainted run (I-9) each outward action needs a fresh decision: the daemon spends no further use of a decision whose request was untainted (§16.6's TS1), and harness evidence counts only if the matching `requests` rule names it ([owner decision 142](#od-142)). MCP, control mode, the CLI, local SMTP submission and the sdk remote backend all pass it; server-visible actions carry the decision to §8.10's gate.
 
-**Storage service ([owner decision 816](#od-816); D-CORE-21).** Every host has the `storage` component (QD-1887). On each client generation `Attach` starts `runStorageLimits` for an immediate read and refreshes at `Storage.Device.LimitsRefreshInterval`. The restricted-session switch and the grace source work even with nil `StorageEngines`. Such a host refuses to open a store, including a phone's island. Unlock and lock still start and stop the limits work safely. With engines, on Community or while a local store awaits migration after an upgrade (§11.12), the component holds one store, the network's current store when this device holds it, and a second only during a migration (§11.13.1): its own island while the network store arrives, or a source not yet freed (an island once a store indexer is designated, a local store after an upgrade, the old store after a move), at `<state>/store/<network_id>-<g8>/`, g8 the hex of the first 8 bytes of that store's Genesis's SHA-256, until the migration frees it; a device holding neither runs no store. A `ur daemon` holds its island, or the network store where its `IndexerSet` carries `store` (§7.9), every byte under `<state>/store/<network_id>/` (5.9); an app's or a browser's sidecar role holds only its own island, an app's in its container and served only while the app is open (§3.6), a page Worker's in the key origin's storage, which the browser may clear (§18.8), and never the network store, which only a store indexer holds: an always-on `ur daemon` the person runs or, where the person pays for one and its provider reattaches a persistent volume to each new incarnation, the network's indexer enclave, whose `ur` keeps `<state>/store/<network_id>/` alone on that volume, its scratch disk staying scratch for everything else (DESIGN-COMPUTE.md §11.10). The component fills the local backend's `ServiceHost` over that directory (§4.5, §11.13.1), hands it to `StorageEngines` and serves the engines' handlers: in process to its own Sidecar, whose evs, gkm and log clients then take a transport that calls the handlers with no socket and no token, and over §9.9's `evs/store` to the other sidecars the store admits and, for the pre-admission routes alone, to the network's other clients, listening while another sidecar may need it: always for the network store, and for an island while it admits a sidecar besides its device (its agents, the servers its device sponsors, the devices paired with it, §7.9's pair row), holds a live Delegation that may admit one (§7.8) or has pairing open, its registration plaintext and marked `network` or `island` (§9.9). A paired device, its `SidecarAdmit` marked `SIDECAR_CAPABILITY_PAIRED`, takes there only the pairing route's `unpair` and `reach` forms, never an evs, gkm or log route, nor `K_sock`, a key or a config read (§7.9's pair row); on the mail receiver's island the listener also hands its remote mail routes, `/mail/v1/remote/`, to this Sidecar's mail component, never the keyless service (§15.4's D-MAIL-22). As the store's holder it also answers §7.9's log routes, each statement and base checked against S(tip) and appended by the root's verifier (`storage_log`), as api does for a hosted network, and asks §18.7's push sender to wake a sleeping phone for a hint (§6.8). A device whose store another holds runs no service: its clients take §9.9's dialer, §11.11 keeps its cache and write queue, and `Storage.HolderRetryInterval` paces its redials. **Start:** after `Unlock` and before the first client generation attaches, the component opens the store, rebuilding its in-process state as hosted evs does after a Redis loss (heads from `head/`, the push sequence from the newest batch, leases at their holders' next renewal; §11.10), sweeping what a crash left half-written (temp files, a put's lock) and resuming a migration's record (§11.12); each generation's `Attach` then listens. **Stop:** at a generation's end it unlistens and drains as §9.5 drains; at `Close` or `CloseAndWait`, `uninstall-daemon` or the unit's stop (5.8) it also lets each push in flight commit or fail by its head CAS, fsyncs and closes the store. A Locked sidecar runs no client generation, so its store serves no other sidecar until `Unlock`, and 5.9's busy rule never locks a store indexer. The service is keyless (I-1): it opens no repo key, its files are evs's own ciphertext as their writers sealed them (5.9), and holding the store gives this device's sidecar no read, its own reads passing its admission and grants as any device's do. The component raises `storage` at each change of `SidecarStorageState`, and `ur status` prints one line saying where the network's content lives, its holder and what waits (5.4's `Lines`).
+**Storage service ([owner decision 816](#od-816); D-CORE-21).** Every host has the `storage` component (QD-1887). On each client generation `Attach` starts `runStorageLimits` for an immediate read and refreshes at `Storage.Device.LimitsRefreshInterval`. The restricted-session switch and the grace source work even with nil `StorageEngines`. Such a host refuses to open a store, including a phone's island. Unlock and lock still start and stop the limits work safely. With engines, on Community or while a local store awaits migration after an upgrade (§11.12), the component holds one store, the network's current store when this device holds it, and a second only during a migration (§11.13.1): its own island while the network store arrives, or a source not yet freed (an island once a store indexer is designated, a local store after an upgrade, the old store after a move), at `<state>/store/<network_id>-<g8>/`, g8 the hex of the first 8 bytes of that store's Genesis's SHA-256, until the migration frees it; a device holding neither runs no store. A `ur daemon` holds its island, or the network store where its `IndexerSet` carries `store` (§7.9), every byte under `<state>/store/<network_id>/` (5.9); an app's or a browser's sidecar role holds only its own island, an app's in its container and served only while the app is open (§3.6), a page Worker's in the key origin's storage, which the browser may clear (§18.8), and never the network store, which only a store indexer holds: an always-on `ur daemon` the person runs or, where the person pays for one and its provider reattaches a persistent volume to each new incarnation, the network's indexer enclave, whose `ur` keeps `<state>/store/<network_id>/` alone on that volume, its scratch disk staying scratch for everything else (DESIGN-COMPUTE.md §11.10). The component fills the local backend's `ServiceHost` over that directory (§4.5, §11.13.1), hands it to `StorageEngines` and serves the engines' handlers: in process to its own Sidecar, whose evs, gkm and log clients then take a transport that calls the handlers with no socket and no token, and over §9.9's `evs/store` to the other sidecars the store admits and, for the pre-admission routes alone, to the network's other clients, listening while another sidecar may need it: always for the network store, and for an island while it admits a sidecar besides its device (its agents, the servers its device sponsors, the devices paired with it, §7.9's pair row), holds a live Delegation that may admit one (§7.8) or has pairing open, its registration plaintext and marked `network` or `island` (§9.9). A paired device, its `SidecarAdmit` marked `SIDECAR_CAPABILITY_PAIRED`, takes there only the pairing route's `unpair` and `reach` forms, never an evs, gkm or log route, nor `K_sock`, a key or a config read (§7.9's pair row); on the mail receiver's island the listener also hands its remote mail routes, `/mail/v1/remote/`, to this Sidecar's mail component, never the keyless service (§15.4's D-MAIL-22). As the store's holder it also answers §7.9's log routes, each statement and base checked against S(tip) and appended by the root's verifier (`storage_log`), as api does for a hosted network, and asks §18.7's push sender to wake a sleeping phone for a hint (§6.8). A device whose store another holds runs no service: its clients take §9.9's dialer, §11.11 keeps its cache and write queue, and `Storage.HolderRetryInterval` paces its redials. **Start:** after `Unlock` and before the first client generation attaches, the component opens the store, rebuilding its in-process state as hosted evs does after a Redis loss (heads from `head/`, the push sequence from the newest batch, leases at their holders' next renewal; §11.10), sweeping what a crash left half-written (temp files, a put's lock) and resuming a migration's record (§11.12); each generation's `Attach` then listens. **Stop:** at a generation's end it unlistens and drains as §9.5 drains; at `Close` or `CloseAndWait`, `uninstall-daemon` or the unit's stop (5.8) it also lets each push in flight commit or fail by its head CAS, fsyncs and closes the store. A Locked sidecar runs no client generation, so its store serves no other sidecar until `Unlock`, and 5.9's busy rule never locks a store indexer. The service is keyless (I-1): it opens no repo key, its files are evs's own ciphertext as their writers sealed them (5.9), and holding the store gives this device's sidecar no read, its own reads passing its admission and grants as any device's do. The component raises `storage` at each change of `SidecarStorageState`, and `ur status` prints one line saying where the network's content lives, its holder, whether that is offline, and what waits (5.4's `Lines`).
 
 ### 5.5 Identity (X10)
 
@@ -5478,9 +5479,9 @@ waits     a proposal in the log is not its act. From its post on, the device tha
           command that signed, and §18.5's results carry them. The completing cosign, a veto, or a read
           of the log past its not_after, never the device's clock alone, ends it: the approvals event
           goes out, and the item says how it ended until the person takes it away. A revocation, a
-          member's removal or a change of the Owners and Admins, signed as no answer to an approval,
-          whose post was to go again and was then refused or lapsed is told by the same event and
-          item, unless another signature did it meanwhile
+          member's removal, a change of the Owners and Admins or a naming of the network's storage
+          holder, signed as no answer to an approval, whose post was to go again and was then refused
+          or lapsed is told by the same event and item, unless another signature did it meanwhile
 effects   from the revocation's position n', at k > 1 its completing cosign's (§7.10; §10.7's KF4):
           the target leaves every repo's key holders, so a write needs a generation covering n'
           (412; receivers 451); api removes its client, and evs and gkm refuse its tokens through
@@ -6898,7 +6899,7 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
 
 **Account authority (QD-1716).** Each person, including the first Owner, controls their own account. `RolePermissionAccount` applies only to the calling user. The synthetic owner of record has no sign-in.
 
-**Roles** (owner decisions [909](#od-909), [911](#od-911)). The seven built-in roles below, and a team's own roles beside them (RBAC): a person or device may hold several. A built-in role's management rights are signed in the config repo (`AdminSet`, under k of n, for the table's first four, which sign config records; else `MemberAdmit`) and mirrored by the server. A team's own role carries network access, which the apps and `ur admin` compile into the signed policy as a `group:` for its people, a `tag:` for its devices and rules between them, so enforcement stays §8's (§8.5's roles), and any of the built-in roles' management rights an admin gives it, signed as that built-in role's are; a person's roles reach their untagged devices, and a tagged device's roles are its tags'. An identity provider's group maps to a team's own role through SCIM's group changes (7.6), never to a management right. Each role, built in or a team's own, holds one IPv4 range of the bridge's block, from which a device whose first role it is takes its address (§17.4), and a device may reach the union of its roles' rules. In a personal network there are no roles. A team's own role is a row of `ServiceSettings.team_roles` (7.9), its name, group, tag, range and management role, saved by an Owner's or Admin's device with the document's change in one config head: `ur admin roles` and the apps list the roles and add, change or take one away, each change shown and confirmed first. A role is first by its place in the rows, new roles last; an untagged device's roles are those whose group holds its person, a tagged one's those of its tags. Recording a management role grants nothing: each of the role's people gets it by its own signed change (Changing a role, below), which the list names as still due. Decided ahead of its code: ranges for the built-in roles, and the move of an address already held (§17.4). `routePermissionByRoute` maps the 75 Network and AppAdmin routes to permissions, unmapped ones owner-only; API keys and OAuth tokens get scopes ∩ their creator's. `MemberRole` numbers the table's rows from 1 in the order written, 0 being unspecified (7.9's record bytes).
+**Roles** (owner decisions [909](#od-909), [911](#od-911)). The seven built-in roles below, and a team's own roles beside them (RBAC): a person or device may hold several. A built-in role's management rights are signed in the config repo (`AdminSet`, under k of n, for the table's first four, which sign config records; else `MemberAdmit`) and mirrored by the server. A team's own role carries network access, which the apps and `ur admin` compile into the signed policy as a `group:` for its people, a `tag:` for its devices and rules between them, so enforcement stays §8's (§8.5's roles), and any of the built-in roles' management rights an admin gives it, signed as that built-in role's are; a person's roles reach their untagged devices, and a tagged device's roles are its tags'. An identity provider's group maps to a team's own role through SCIM's group changes (7.6), never to a management right. Each role, built in or a team's own, holds one IPv4 range of the bridge's block, from which a device whose first role it is takes its address (§17.4), and a device may reach the union of its roles' rules. In a personal network there are no roles. A team's own role is a row of `ServiceSettings.team_roles` (7.9), its name, group, tag, range and management role, saved by an Owner's or Admin's device with the document's change in one config head: `ur admin roles` and the apps list the roles and add, change or take one away, each change shown and confirmed first. A role is first by its place in the rows, new roles last; an untagged device's roles are those whose group holds its person, a tagged one's those of its tags. Recording a management role grants nothing: each of the role's people gets it by its own signed change (Changing a role, below), which the list names as still due for one whose built-in role has not those rights, and taking a person out of the role or the role away takes back no built-in role, which `ur admin roles` says. Decided ahead of its code: ranges for the built-in roles, and the move of an address already held (§17.4). `routePermissionByRoute` maps the 75 Network and AppAdmin routes to permissions, unmapped ones owner-only; API keys and OAuth tokens get scopes ∩ their creator's. `MemberRole` numbers the table's rows from 1 in the order written, 0 being unspecified (7.9's record bytes).
 
 | Role | May |
 |---|---|
@@ -9263,7 +9264,7 @@ An agents' enclave incarnation whose `SidecarAdmit` carries capability bit 3 and
 
 **Audit reader ([owner decision 63](#od-63); Team, v1).** Example 6's `audit` block counts only while a k-of-n `AuditOptIn` (§8.8) exists, and members see that reader in each affected reader list before it gets a key (§10.8).
 
-**Roles (owner decisions [909](#od-909), [911](#od-911); Team, v1).** A team's own roles (§7.5) are written into this document by the apps and `ur admin`, never read by a server as roles: each role's people as a `group:`, its devices as a `tag:` with a `tagOwners` row naming who may apply it, and its access as rules between them and the network's other groups, tags and resources, so a role adds no selector, evaluation step, row or server state, and a person or device holding several roles reaches the union of their rules. A team's editor sees which rule would open a blocked endpoint, and someone whose role may not edit rules asks for it under the document's `requests`, which an approver grants. The role's record beside the document is a row of `ServiceSettings.team_roles` (§7.9), written with the document in one head. A role's own rules are the `grants` whose `src` is exactly its group and its tag, one for each thing it reaches, and its `tagOwners` row says `autogroup:admin` until someone edits it; a change through the role leaves every other byte of the document alone, a role is refused a group or tag the document already uses, and it cannot be taken away while another rule names its group or tag.
+**Roles (owner decisions [909](#od-909), [911](#od-911); Team, v1).** A team's own roles (§7.5) are written into this document by the apps and `ur admin`, never read by a server as roles: each role's people as a `group:`, its devices as a `tag:` with a `tagOwners` row naming who may apply it, and its access as rules between them and the network's other groups, tags and resources, so a role adds no selector, evaluation step, row or server state, and a person or device holding several roles reaches the union of their rules. A team's editor sees which rule would open a blocked endpoint, and someone whose role may not edit rules asks for it under the document's `requests`, which an approver grants. The role's record beside the document is a row of `ServiceSettings.team_roles` (§7.9), written with the document in one head. A role's own rules are the `grants` whose `src` is exactly its group and its tag, one for each thing it reaches, and its `tagOwners` row says `autogroup:admin` until someone edits it; a change through the role leaves every other byte of the document alone, a role is refused a group or tag the document already uses and the tags that mean something with no rule (`sidecar`, `mail`, `enclave`, `enclave-*`), and it cannot be taken away while another rule names its group or tag. What a person confirms is the role and the save’s own preview (Saving, 8.8): each email the save newly or differently resolves, with its member, which the server’s directory proposed, and each repo whose readers change.
 
 The **implicit document**, versioned in the sidecar repo, serves Community and Pro networks without one; writers compile it into the projection's rules whenever `has_document` is false, so gates and clients evaluate the same rows (D-ACL-20), on Community clients and the store's holder alone (8.10). Team starts from grant 1, the `tag:sidecar` default and the implicit document's last rule, the team directory's reach requests (D-ACL-23), which its document may narrow, give two approvers or remove ([owner decision 74](#od-74)); the implicit document carries that rule from its M2 version, so readers of every version compile the same rows.
 
@@ -9852,6 +9853,11 @@ message PrefixRule {
   bytes subject = 1;                      // 16 B, one of the subjects row's
   repeated bytes path = 2;                // the prefix in whole components; none: every path
   PrefixAction action = 3;
+}
+message ApprovalDelivery {                // §16.8 (owner decision 447)
+  StatementHeader header = 1;
+  bytes requester_sidecar_id = 2;
+  bytes sealed = 3;                       // enc (1,120 B) || ct: the Signed answer, 0x80, zeros to a multiple of 1,024 B
 }
 message AuditOptIn { StatementHeader header = 1; repeated bytes reader_atoms = 2; int64 not_after = 3; }
 message AuditOptOut { StatementHeader header = 1; }
@@ -10546,7 +10552,12 @@ away    a dialer that finds no listener, or gets no ACCEPT within 5 s, works fro
         pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min; while a person
         waits, a read, list or search of theirs having found the holder away in the last minute
         (Storage.HolderWaitWindow), it redials from 1 s, doubling to 30 s, as for a store it was just told of;
-        a view left open that is fetched again by its own clock is no read of theirs;
+        a view left open that is fetched again by its own clock is no read of theirs; a device whose own network
+        comes back, of which its system tells an app and the ur daemon alike, redials at once and then on that short
+        schedule, since the holder may never have been away; a holder that speaks on its verified session, by its
+        Hello, a call or an answer, is redialed at once too, the short schedule and the long one beginning anew,
+        though the dials of words that keep coming stand 1 s, doubling to 30 s, apart, so a holder that comes and
+        goes, or serves no store, is not dialed without end, and one that says nothing keeps the schedule it has;
         a dial that fails after the holder answered a later dial, or a request on a stream that outlived the
         outage, as those do that were under way when the device's network came back, says nothing of the holder:
         it is made once more, and only a dial that fails with nothing answered since it began marks the holder
@@ -11126,7 +11137,15 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           holds the newest form to the source's ladder again. Where the ladder grew, or the cause became
           REMOVE, the migrating device signs another GroupForm, which re-forms the group of the one before
           over the whole ladder, and members follow the forms to the newest. The gkm takes a carried form over
-          one of the same migration and source Genesis that carries no more generations, and over no other. The
+          one of the same migration and source Genesis that carries no more generations, and over no other.
+          The form's signer is judged at its pin, and by a reader that starts at a newer base in its newest
+          state, by the same rule (10.6). Once that signer may form the group no more, its device lost, the ladder counts for
+          such a reader where a generation after it, linked to C_g by the parent commitments between, was signed
+          by a device that may form the group in that state: C_g is of the key whose GenLinks open all the
+          ladder carried. So with the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's device
+          that took the form turns the key once, where none that may has since, in the same turns. No base
+          waits for it, since no pin is asked. A store resolves statements by a form it took while its signer
+          might sign one. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id. Each reading member's
@@ -14853,7 +14872,8 @@ reports  every evs, gkm, api and taskworker process reports in {nvb_<set>} every
          and A2 is handed out rank by rank; {nvb_<set>} also carries a per-cluster at_limit flag, which the budget
          loop sets from FileClusterAdminInfo at 80% summed raw use or 70% inodes (§19.9) and evs reads with its
          allowance, keeping the last value while the key is absent; §19.6's loop splits A1, A_U and A2 across
-         processes by the reports, with no network or repo id
+         processes by the reports, with no network or repo id, a twentieth of A1 evenly over all of them first, so
+         that the first write of a process that was idle, a push or a new group, waits for no interval
 order    P2 runs by deadline: evacuation, oldest minute directory first; the folds a page-out needs; other folds,
          path-epoch copies, packing, retention, GC and drops; a fence goes with the work that raises it, a refusal's
          record with its request
@@ -15023,9 +15043,9 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
           never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
           that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
-          version stays for its readers in flight, and the pass runs once more over the same window when the last of
-          them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and evacuation's staged
-          decision
+          version stays for its readers in flight, and the pass runs once more, from the first of them to the same
+          end, when the last of them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and
+          evacuation's staged decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```
@@ -15530,9 +15550,13 @@ move      moving store to another indexer, or removing the store indexer, moves 
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
           their way, git was silent for too long, the disk is full, or another failure. A repo that cannot be
           made or written yet keeps no other's back either, and one the person deletes on the island before all of it
-          came is not made again: what had not come stays. What stays goes to the store left should that take the
+          came is not made again: what had not come stays. What the person writes or deletes on the island while older
+          changes still come is newer than each of them: a write is held to the version the queue wrote last there, none
+          for a path it has not written, and one that finds another stays, while a removal has nothing left to do. What
+          stays goes to the store left should that take the
           device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
-          still on its way there), `ur storage left` lists it by kind,
+          still on its way there and on a network's store what waits for that store alone), on another network's store
+          too, which takes none of it, `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches that read whole as a git bundle, the entries as the record's export writes them: the person's own
           act, for text leaves the sealed store. What no longer reads stops nothing else: the folder's index names it
@@ -15754,7 +15778,11 @@ older     an import merges a store as old as its export, so a device that went o
           ascending by ref id. The migrate route takes it with those rows from that driver alone and only while the
           repo arrives under the migration, and evs keeps both at reseed-import/<repo>/_, for a reader that asks.
           A device asks once a migration, at its first read of the repo that shows the EvsMoved, or a head below its
-          pin; judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
+          pin. An ask that is refused, cut, held open or answered with junk explains nothing: the head is judged as
+          with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
+          with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
+          the device's log withholds the read with no alarm for one follow's bound, 60 s from the first time, and
+          past it explains nothing. The device judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
           lowers at once every pin of the repo above its row, one with no row to the ref's start, each kept as a loss
           that names the import. A pin at a row's version with another chain is another history: nothing falls, and
           the head is refused as forked. The device keeps the migration as settled, also where it lowered nothing or
@@ -15799,6 +15827,8 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
                     to 10 min, until it stands. A signer who goes in turn is signed for the same way
+          keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
+                    turns the repo's key once on the ladder the form carried (§10.5's merge row)
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again
@@ -15968,9 +15998,16 @@ between   a device takes the hosted store with the first repo that moved, and th
           move down counts as not there while the plan names the hosted store. A new repo is placed in the hosted
           store. While the old holder is away such a call says so, for a repo the log names, and never that the repo
           is not there. The device's subscriptions are leased at the hosted store as it goes over, and those of a
-          repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Until then
-          what others write in that repo is heard at the hourly resync (§11.10), since no hint of the old holder's
-          reaches a device that went over
+          repo still to come are asked for again at most SubscribeRetryMaxWait apart until it is there. Each ask that
+          the hosted store answers so leases the repo at the old holder too, whose hint stream the device keeps open
+          until the move is over, so it hears at once what others write there
+joined    a device that joined the network in the middle of the move never used the old store. The log goes on naming its
+          holder as the store indexer: at the first call on a repo of the log, or on its keys, that the hosted store does
+          not hold, the device keeps that store in its storage.state and goes on as one that went over, unless it knows
+          that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
+          a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
+          still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
+          an island moves up is still told that a repo to come is not there
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
@@ -15978,10 +16015,14 @@ bar       the same device goes on asking the old holder for its migrations and s
 over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its clients took the hosted store: it closes
           its store to the network's devices, stops listening as the network's store and listens on evs/store under
           the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
-          whole move of that store alone; every other route, act and hint stream is refused. A device that the
-          holder refuses, as one of no Owner's, or that hears nothing from it for a HolderRetryInterval reads the end
-          from the hosted store: it is over once each repo of the log that this device reads stands there, and shown
-          Done as last listed, or once the log no longer has the old holder
+          whole move of that store alone; every other route, act and hint stream is refused. A refusal under that mark
+          says that the move is over as well. The 30 days run by the holder's clock, or by the log's newest entry where
+          that is later; a clock found ahead since the move's end has them run from the log's newest entry at that end.
+          A device that the holder refuses under the mark network, as one of no Owner's, or that hears nothing from it
+          for a HolderRetryInterval reads the end from the hosted store: it is over once each repo of the log that this
+          device reads stands there, and shown Done as last listed, or once the log no longer has the old holder. A repo
+          that the holder's last list left behind, or says no device ever placed, is not waited for. Where one never
+          comes that no list named so, the device stops asking a holder it has not heard for MovedAnswerTime
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
@@ -16104,6 +16145,10 @@ give up   any device that may name a store indexer names one: the removal ends a
           The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
           takes no later naming of a person's for its own. A person who names a device drops what the same device still
           has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for
+          While the last step runs, the store's log refuses a naming, so its person is told at once instead of naming a
+          device whose store ends in the same moment. One whose first statement landed before gives the removal up,
+          though the keeper is the store indexer until its second lands. A naming the log refuses takes that second
+          statement along, which alone would leave the network no store
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
@@ -25062,8 +25107,8 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	CacheCapByteCount  int64  // 0 none
 	QueuedCount        int32  // the write queue: pushes waiting for the holder
 	QueuedByteCount    int64
-	LeftCount          int32  // changes made for a store that left this device, which its own cannot take; ExportLeft
-	                          // writes them out
+	LeftCount          int32  // changes made for a store that left this device, which the storage it uses now
+	                          // does not hold; ExportLeft writes them out
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32

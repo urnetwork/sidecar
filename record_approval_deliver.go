@@ -361,6 +361,7 @@ func readApprovalDeliveryNote(secrets SidecarSecrets, name string) *approvalDeli
 	return note
 }
 
+// Keeps note under name: its deadline, its statement's id and whether it is done.
 func writeApprovalDeliveryNote(secrets SidecarSecrets, name string, note *approvalDeliveryNote) error {
 	encoded := binary.BigEndian.AppendUint64(make([]byte, 0, approvalDeliveryNoteByteCount), uint64(note.notAfterMs))
 	encoded = append(encoded, note.statementId[:]...)
@@ -403,6 +404,7 @@ type approvalDeliveryWatch struct {
 	stopWake func() bool
 }
 
+// The watch of sidecar's approvals that wait to be delivered, before its first look.
 func newApprovalDeliveryWatch(sidecar *Sidecar, reader *RecordReader, approver func() (*ApprovalApprover, error)) *approvalDeliveryWatch {
 	return &approvalDeliveryWatch{sidecar: sidecar, reader: reader, approver: approver, logIdRead: map[Id]int{}}
 }

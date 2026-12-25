@@ -9,7 +9,9 @@ package evsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -274,53 +276,87 @@ func sweepTestDeletes(host *sidecartest.FakeHost) map[string]float64 {
 }
 
 // A version replaced just now is still served to a reader in flight, until a minute after the end of the minute that
-// replaced it (read_collected.go). A pass that comes before then deletes nothing of it, and its job passes once more, over
-// the same window, when the allowance is over.
+// replaced it (read_collected.go). A pass that comes before then deletes the older ones and nothing of it, and its job
+// passes once more when the allowance is over, over what it left alone. The passes end while the path is replaced again
+// and again: what replaces after the first is its own commit's purge's.
 func TestSweepRunLeavesWhatAReaderMayStillRead(t *testing.T) {
-	fixture := newEvacuateFixture(t, nil)
-	ref := newRecomputeRef(fixture)
-	x := checkTestPath("x")
-	s1, s2 := fixture.recomputeSegment("s1", 300), fixture.recomputeSegment("s2", 300)
-	ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
-		return []*sidecar.EvsPlannedChange{{TokenPath: x, EntryVersion: recomputeTestEntry(t, plan, 1, true, nil, 0, recomputeTestKind5(s1))}}
-	}, nil)
-	replaced := ref.pushIds[0]
-	version := ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
-		return []*sidecar.EvsPlannedChange{{TokenPath: x, BaseEntryVersion: 1, EntryVersion: recomputeTestEntry(t, plan, 2, true, &replaced, 1, recomputeTestKind5(s2))}}
-	}, &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{TokenPath: x.Components(), ReplacedVersion: 1, SegmentIds: [][]byte{s1}}}})
-	newest := &fakePurgeNewest{}
-	newest.name(x, s2)
-	settings := fixture.settings2()
-	deps := &SweepDeps{Format2: &testFormat2Gate{purge: sidecar.Format2On}, Newest: newest, EvsSettings: settings}
-	readableUntil := collectedFrom(ref.places[version-1], settings.ReadCollectedAfter)
-	fixture.clock.Advance(readableUntil.Sub(fixture.clock.Now()) - time.Millisecond)
+	for _, kind := range []string{evsSweepKindTurnOn, evsSweepKindHoldEnd} {
+		fixture := newEvacuateFixture(t, nil)
+		ref := newRecomputeRef(fixture)
+		x := checkTestPath("x")
+		newest := &fakePurgeNewest{}
+		settings := fixture.settings2()
+		segments := [][]byte{}
+		// one more version of x, whose push lists what the one before it leaves, and when that one reads collected
+		write := func() time.Time {
+			replaced := uint64(len(segments))
+			segment := fixture.recomputeSegment(fmt.Sprintf("s%d", replaced+1), 300)
+			var list *protocol.EvsPurgeList
+			var replacedPushId *sidecar.Id
+			if 0 < replaced {
+				replacedPushId = &ref.pushIds[replaced-1]
+				list = &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{TokenPath: x.Components(), ReplacedVersion: replaced, SegmentIds: [][]byte{segments[replaced-1]}}}}
+			}
+			version := ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
+				return []*sidecar.EvsPlannedChange{{TokenPath: x, BaseEntryVersion: replaced,
+					EntryVersion: recomputeTestEntry(t, plan, replaced+1, true, replacedPushId, replaced, recomputeTestKind5(segment))}}
+			}, list)
+			segments = append(segments, segment)
+			newest.name(x, segment)
+			return collectedFrom(ref.places[version-1], settings.ReadCollectedAfter)
+		}
+		stored := func() []bool {
+			kept := []bool{}
+			for _, segment := range segments {
+				kept = append(kept, fixture.recomputeStored(segment))
+			}
+			return kept
+		}
+		placeTime := fixture.clock.Now()
+		write()
+		write()
+		fixture.clock.Advance(time.Hour)
+		readableUntil := write()
+		fixture.clock.Advance(readableUntil.Sub(fixture.clock.Now()) - time.Millisecond)
 
-	host := fixture.host.ServiceHost()
-	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
-	host.Tasks = tasks
-	tasks.Register(EvsSweepTaskName, func(ctx context.Context, args []byte) error {
-		_, err := RunSweepTask(ctx, host, deps, args)
-		return err
-	})
-	pass := &evsSweepArgs{run: evsSweepRunRepo, kind: evsSweepKindTurnOn, clusterId: "meta-1", repoIds: []sidecar.Id{fixture.check.repoId}}
-	if err := tasks.Schedule(fixture.ctx, pass.request()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tasks.RunDue(fixture.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !fixture.recomputeStored(s1) {
-		t.Fatal("the pass deleted what a reader may still read")
-	}
-	if waiting := tasks.Pending(); tasks.RunCount(EvsSweepTaskName) != 1 || len(waiting) != 1 || !waiting[0].RunAt.Equal(readableUntil) {
-		t.Fatalf("after %d runs the queue holds %+v, not one pass at %s", tasks.RunCount(EvsSweepTaskName), waiting, readableUntil)
-	}
-	fixture.clock.Advance(time.Millisecond)
-	if _, err := tasks.RunDue(fixture.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if fixture.recomputeStored(s1) || !fixture.recomputeStored(s2) || len(tasks.Pending()) != 0 {
-		t.Fatalf("the pass after the allowance: s1 stored %t, s2 stored %t, waiting %+v", fixture.recomputeStored(s1), fixture.recomputeStored(s2), tasks.Pending())
+		host := fixture.host.ServiceHost()
+		tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+		host.Tasks = tasks
+		results := []*EvsSweepRunResult{}
+		tasks.Register(EvsSweepTaskName, func(ctx context.Context, args []byte) error {
+			result, err := RunSweepTask(ctx, host, &SweepDeps{Format2: &testFormat2Gate{purge: sidecar.Format2On}, Newest: newest, EvsSettings: settings}, args)
+			results = append(results, result)
+			return err
+		})
+		pass := &evsSweepArgs{run: evsSweepRunRepo, kind: kind, clusterId: "meta-1", repoIds: []sidecar.Id{fixture.check.repoId}}
+		if kind == evsSweepKindHoldEnd {
+			pass.placeMs, pass.endMs = placeTime.UnixMilli(), fixture.clock.Now().UnixMilli()
+		}
+		if err := tasks.Schedule(fixture.ctx, pass.request()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tasks.RunDue(fixture.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if kept := stored(); !slices.Equal(kept, []bool{false, true, true}) || len(results) != 1 || results[0].Swept.RecordCount != 1 {
+			t.Fatalf("%s: after the first of %d passes the versions stored are %v", kind, len(results), kept)
+		}
+		if waiting := tasks.Pending(); len(waiting) != 1 || !waiting[0].RunAt.Equal(readableUntil) {
+			t.Fatalf("%s: after the pass the queue holds %+v, not one pass at %s", kind, waiting, readableUntil)
+		}
+		// every few seconds from here on, through the pass that was queued and for minutes after it
+		fixture.clock.Advance(time.Millisecond)
+		for range 40 {
+			write()
+			if _, err := tasks.RunDue(fixture.ctx); err != nil {
+				t.Fatal(err)
+			}
+			fixture.clock.Advance(5 * time.Second)
+		}
+		// each has every version after the third by its own commit, which no purge here took
+		if kept := stored(); kept[1] || slices.Contains(kept[2:], false) || len(results) != 2 || results[1].Swept.RecordCount != 1 || len(tasks.Pending()) != 0 {
+			t.Fatalf("%s: after %d passes, the second over %d records, the versions stored are %v and %d passes wait", kind, len(results), results[len(results)-1].Swept.RecordCount, kept, len(tasks.Pending()))
+		}
 	}
 }
 

@@ -78,7 +78,12 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 		if card.withdrawing {
 			if held != nil {
 				failed = errors.Join(failed, self.withdraw(ctx, vault, row, card))
+				continue
 			}
+			// nothing here holds it, a run released above as its session opened too, so it can't start any more
+			over, receipt := (&attachedReservation{opening: opening}).withdrawn(card)
+			_, err := vault.reply(ctx, card, over, receipt)
+			failed = errors.Join(failed, err)
 			continue
 		}
 		failed = errors.Join(failed, self.refuse(ctx, vault, row, card, cause))
