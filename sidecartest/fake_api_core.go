@@ -710,13 +710,15 @@ type fakeApiAuthClientArgs struct {
 
 // POST /network/auth-client's answer, its refusals in a 200's error object as connect/api/bringyour.yml has them.
 type fakeApiAuthClientResult struct {
-	ByClientJwt  string                    `json:"by_client_jwt,omitempty"`
-	ClientId     *sidecar.Id               `json:"client_id,omitempty"`
-	AdminRefused bool                      `json:"admin_refused,omitempty"`
-	StrictExp    bool                      `json:"strict_exp,omitempty"`
-	ForwardOnly  bool                      `json:"forward_only,omitempty"`
-	Close        string                    `json:"close,omitempty"`
-	Error        *fakeApiAuthClientRefusal `json:"error,omitempty"`
+	ByClientJwt  string      `json:"by_client_jwt,omitempty"`
+	ClientId     *sidecar.Id `json:"client_id,omitempty"`
+	AdminRefused bool        `json:"admin_refused,omitempty"`
+	StrictExp    bool        `json:"strict_exp,omitempty"`
+	// the mark that server's owner row holds, a parent's or this mint's
+	DeclaresNoEgress bool                      `json:"declares_no_egress,omitempty"`
+	ForwardOnly      bool                      `json:"forward_only,omitempty"`
+	Close            string                    `json:"close,omitempty"`
+	Error            *fakeApiAuthClientRefusal `json:"error,omitempty"`
 }
 
 type fakeApiAuthClientRefusal struct {
@@ -792,7 +794,8 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 		token := self.mintClientToken(&reissued)
 		clientId := client.clientId
 		fakeApiWriteJson(writer, http.StatusOK, &fakeApiAuthClientResult{
-			ByClientJwt: token, ClientId: &clientId, AdminRefused: client.adminRefused, StrictExp: client.strictExp, ForwardOnly: client.forwardOnly,
+			ByClientJwt: token, ClientId: &clientId, AdminRefused: client.adminRefused, StrictExp: client.strictExp,
+			DeclaresNoEgress: client.declaresNoEgress, ForwardOnly: client.forwardOnly,
 		})
 	case args.SourceClientId != nil:
 		if *args.SourceClientId != client.clientId {
@@ -852,17 +855,18 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 			}
 		}
 		child := &fakeApiClient{
-			networkId:      client.networkId,
-			clientId:       sidecar.NewId(),
-			deviceId:       client.deviceId,
-			sessionId:      sidecar.NewId(),
-			strictExp:      strictExp,
-			adminRefused:   true,
-			forwardOnly:    forwardOnly,
-			sourceClientId: client.clientId,
-			createTime:     now,
-			userId:         client.userId,
-			memberId:       client.memberId,
+			networkId:        client.networkId,
+			clientId:         sidecar.NewId(),
+			deviceId:         client.deviceId,
+			sessionId:        sidecar.NewId(),
+			strictExp:        strictExp,
+			adminRefused:     true,
+			declaresNoEgress: client.declaresNoEgress || args.DeclaresNoEgress,
+			forwardOnly:      forwardOnly,
+			sourceClientId:   client.clientId,
+			createTime:       now,
+			userId:           client.userId,
+			memberId:         client.memberId,
 		}
 		if forwardKey != nil {
 			func() {
@@ -875,7 +879,8 @@ func (self *FakeApi) handleAuthClient(writer http.ResponseWriter, request *http.
 		}
 		token := self.mintClientToken(child)
 		childId := child.clientId
-		result := &fakeApiAuthClientResult{ByClientJwt: token, ClientId: &childId, AdminRefused: true, StrictExp: strictExp, ForwardOnly: forwardOnly}
+		result := &fakeApiAuthClientResult{ByClientJwt: token, ClientId: &childId, AdminRefused: true, StrictExp: strictExp,
+			DeclaresNoEgress: child.declaresNoEgress, ForwardOnly: forwardOnly}
 		if args.Ephemeral {
 			result.Close = "synthetic-close-" + childId.String()
 		}
