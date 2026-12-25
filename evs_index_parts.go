@@ -154,6 +154,29 @@ func indexErasuresInParts(erases []*RecordStreamErasure, listed map[Id]bool) map
 	return begun
 }
 
+// The erasures erases name that set lists still, whole or in one of their parts.
+func indexErasuresListed(erases []*RecordStreamErasure, set *protocol.IndexErasureSet) map[Id]bool {
+	listed := map[Id]bool{}
+	heads := map[indexErasurePartHead]bool{}
+	for _, erasure := range set.GetErasures() {
+		if id, err := IdFromBytes(erasure.GetErasureId()); err == nil {
+			listed[id] = true
+			heads[indexErasurePartHead(id[:indexErasurePartHeadByteCount])] = true
+		}
+	}
+	if len(listed) == 0 {
+		return listed
+	}
+	looked := map[Id]bool{}
+	for _, erase := range erases {
+		if id := erase.ErasureId; !looked[id] {
+			looked[id] = true
+			listed[id] = listed[id] || heads[indexErasurePartHeadOf(id)]
+		}
+	}
+	return listed
+}
+
 // What a CUT in parts is asked.
 type IndexCutPartsArgs struct {
 	ErasureId Id

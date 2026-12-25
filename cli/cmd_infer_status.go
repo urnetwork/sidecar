@@ -49,11 +49,11 @@ func printUrInferReply(cli *urCli, reply *sidecar.DaemonInferChargeReply) {
 				outcome = "not disputed yet: " + mismatch.DisputeError
 			}
 			if 0 < mismatch.ChargedSearches {
-				fmt.Fprintf(cli.stdout, "inference:  charge_mismatch on %s, request %s: %d charged, none in your records; %s\n",
+				cli.printf("inference:  charge_mismatch on %s, request %s: %d charged, none in your records; %s\n",
 					mismatch.Name, mismatch.RequestId, mismatch.ChargedSearches, outcome)
 				continue
 			}
-			fmt.Fprintf(cli.stdout, "inference:  charge_mismatch on %s, request %s: charged %s; this device counted %s; %s\n",
+			cli.printf("inference:  charge_mismatch on %s, request %s: charged %s; this device counted %s; %s\n",
 				mismatch.Name, mismatch.RequestId, counts(mismatch.Charged), counts(mismatch.Device), outcome)
 		}
 	}

@@ -240,6 +240,7 @@ gkm_delivery.go
 gkm_directory.go
 gkm_dropkey.go
 gkm_gate.go
+gkm_generation_read.go
 gkm_group.go
 gkm_hints.go
 gkm_holders.go

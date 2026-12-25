@@ -123,6 +123,17 @@ func (self *wakeHeap) nextDueMs() (int64, bool) {
 	return self.entries[0].dueMs, true
 }
 
+// The entries that wait for the vendor's retry, their ids by stream.
+func (self *wakeHeap) putOff() map[string][]string {
+	streamEntryIds := map[string][]string{}
+	for _, held := range self.entries {
+		if held.answer != nil {
+			streamEntryIds[held.streamKey] = append(streamEntryIds[held.streamKey], held.entryId)
+		}
+	}
+	return streamEntryIds
+}
+
 // Lets go of an entry that settled for good.
 func (self *wakeHeap) release(held *wakeHeldEntry) {
 	delete(self.keys, wakeHeldKey{streamKey: held.streamKey, entryId: held.entryId})

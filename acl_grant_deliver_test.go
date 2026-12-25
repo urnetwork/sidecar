@@ -323,6 +323,13 @@ func TestPollTakesAnActivationWhileItsOwnLogHoldsNoDecision(t *testing.T) {
 	}
 }
 
+// An authority whose log is held at a feature this release lacks, which an update or the network's next base ends.
+func testHeldAuthority() SidecarAuthority {
+	client := &ConfigClient{}
+	client.keptHold.Store(&ConfigForkError{UpgradeRequired: AuthFeatureAgentRepos})
+	return &ConfigAuthority{client: client}
+}
+
 // The approver fixture's clock, which notes each wait that is set and never ends one.
 type testActivationClock struct {
 	*identityTestClock
@@ -339,6 +346,71 @@ func (self *testActivationClock) AfterFunc(timeout time.Duration, function func(
 	return func() bool {
 		delete(self.waits, number)
 		return true
+	}
+}
+
+// A device that may sign nothing for a while, suspended, its log held or its store locked, goes on looking for the
+// activation that its approval left, after a wait that doubles up to its limit, and files it once it may again. One whose
+// request has expired by then looks no more.
+func TestOwedActivationOutlastsWhatKeepsItsDeviceFromIt(t *testing.T) {
+	for _, keptBy := range []string{"a suspension", "a held log", "a locked store"} {
+		world := newTestQuorumWorld(t)
+		world.states.rule.count = 1
+		mcpSettings := world.sidecar.settings.Mcp
+		mcpSettings.ApprovalActivateRetryWait, mcpSettings.ApprovalActivateRetryLimit = 10*time.Minute, 15*time.Minute
+		clock := &testActivationClock{identityTestClock: world.sidecar.clock.(*identityTestClock), waits: map[int]time.Duration{}}
+		world.sidecar.clock = clock
+		var approverErr error
+		keeps := func(kept bool) {
+			switch keptBy {
+			case "a suspension":
+				world.authority.stateLock.Lock()
+				defer world.authority.stateLock.Unlock()
+				world.authority.consents[[2]Id{world.sidecar.currentIdentity().SidecarId, world.memberId}] = !kept
+			case "a held log":
+				if kept {
+					world.sidecar.setAuthority(testHeldAuthority())
+				} else {
+					world.sidecar.setAuthority(world.authority)
+				}
+			default:
+				approverErr = nil
+				if kept {
+					approverErr = ErrSidecarStoreLocked
+				}
+			}
+		}
+		request := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "")
+		world.api.answers = []string{"refused"}
+		if err := world.approve(request); !errors.Is(err, ErrApprovalNotActivated) {
+			t.Fatalf("%s: a refused activation: %v", keptBy, err)
+		}
+		watch := newGrantActivationWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, approverErr })
+		round := func(name string, posted int, waits ...time.Duration) {
+			t.Helper()
+			left, err := watch.round(t.Context())
+			if left || err != nil || len(world.activations()) != posted {
+				t.Fatalf("%s, %s: left %t, %v, %d posts, want %d", keptBy, name, left, err, len(world.activations()), posted)
+			}
+			if got := slices.Collect(maps.Values(clock.waits)); !slices.Equal(got, waits) {
+				t.Fatalf("%s, %s: the next round is after %v, want %v", keptBy, name, got, waits)
+			}
+		}
+		keeps(true)
+		round("the first round", 1, 10*time.Minute)
+		round("the round after", 1, 15*time.Minute)
+		keeps(false)
+		round("once it may sign", 2, 10*time.Minute)
+		if keptBy == "a locked store" {
+			// which says nothing of a request that expired either
+			continue
+		}
+		keeps(true)
+		round("kept from it again", 2, 10*time.Minute)
+		world.log.stateLock.Lock()
+		world.log.pending = nil
+		world.log.stateLock.Unlock()
+		round("past the request's end", 2)
 	}
 }
 

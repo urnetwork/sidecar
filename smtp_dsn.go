@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var errSmtpDsn = errors.New("smtp dsn: nothing to report")
@@ -120,18 +121,26 @@ func (self *SmtpDsn) Encode() ([]byte, error) {
 	line("")
 
 	// the account
-	line("--" + self.Boundary)
-	line("Content-Type: text/plain; charset=us-ascii")
-	line("")
-	line(self.summary())
+	account := []string{self.summary()}
 	if self.Reason != "" {
-		line("")
-		line(clean(self.Reason))
+		account = append(account, "", clean(self.Reason))
+	}
+	account = append(account, "", "Recipients:")
+	for _, recipient := range self.Recipients {
+		account = append(account, "  "+clean(recipient.Address))
+	}
+	line("--" + self.Boundary)
+	if strings.ContainsFunc(strings.Join(account, ""), func(r rune) bool { return utf8.RuneSelf <= r }) {
+		// an address no RCPT carries may hold letters outside ASCII (SmtpSender.refuseUnsendable), which a mail client
+		// reads as others under us-ascii
+		line("Content-Type: text/plain; charset=utf-8")
+		line("Content-Transfer-Encoding: 8bit")
+	} else {
+		line("Content-Type: text/plain; charset=us-ascii")
 	}
 	line("")
-	line("Recipients:")
-	for _, recipient := range self.Recipients {
-		line("  " + clean(recipient.Address))
+	for _, text := range account {
+		line(text)
 	}
 	line("")
 

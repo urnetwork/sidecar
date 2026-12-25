@@ -836,6 +836,9 @@ func (self *ConfigLog) reapplyTail(next *configStateBuilder, foldedThrough uint6
 				return err
 			}
 			if taken {
+				// as an entry this reader judged keeps it, for what is read back from the entries: an answer delivered to
+				// a requester, an activation's approvals, a denial the bridges hold
+				kept.statement = statement
 				kept.verdict.SignedType, kept.verdict.StatementId = statement.signedType, statement.id
 				if verdict == configTailCompleted {
 					kept.verdict.CompletedProposalId = configCompletedProposalId(statement)
