@@ -241,6 +241,9 @@ type urNetworkClients struct {
 	evsLock    sync.Mutex
 	// held across computing and setting the GkmApi's repo scopes, so the last to set them read the newest state
 	scopesLock sync.Mutex
+	// held across each start of the local tier, and taken by close, so no mounts of clients that have ended are told to
+	// git's http and ssh, in the place of those of the clients after them. Never under stateLock
+	tierLock sync.Mutex
 
 	stateLock sync.Mutex
 	closed    bool
@@ -395,6 +398,9 @@ func (self *urNetworkClients) close() {
 		self.removeStore()
 	}
 	self.cancel()
+	// a start of the local tier under way ends first
+	self.tierLock.Lock()
+	self.tierLock.Unlock()
 	if rekey != nil {
 		// a stopped job keeps its place, and goes on when the command is run again
 		rekey.Close()
@@ -741,10 +747,10 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		client.Close()
 		return nil, err
 	}
-	if err := self.startLocalTier(client, args); err != nil {
+	tierErr := self.startLocalTier(client, args)
+	if tierErr != nil {
 		// git's service refuses for want of the tier, naming it, and the rest of evs runs on
-		self.log.Warningf("[ur]network %s serves no local git tier, or not all its mounts: %s", client.NetworkId(), err)
-		go self.retryLocalTier(client, args, err)
+		self.log.Warningf("[ur]network %s serves no local git tier, or not all its mounts: %s", client.NetworkId(), tierErr)
 	}
 	removeEvs, err := self.running.AddComponent(sidecar.NewEvsComponent(client))
 	if err != nil {
@@ -771,17 +777,27 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		return nil, errUrClientsClosed
 	}
 	self.keepStore(moves, client, nil)
+	if tierErr != nil {
+		// only for a client that is kept: one that is closed already must open no mount's journal
+		go self.retryLocalTier(client, args, tierErr)
+	}
 	return client, nil
 }
 
 // The local git tier on client (§11.11): the mount registry under the instance's state directory, reopened from its
 // records, run by the system git with a HOME of the daemon's, its committer check knowing this sidecar's own clients,
-// and each mount's hooks exec'ing the daemon's hook command, written before the records reopen so every mount's
-// hooks are this daemon's. Nothing where the daemon gave no state directory or found no git. Called again after an
-// error, it goes on with the registry it made: the mounts that did not open are opened, and the others keep running.
+// and each mount's hooks exec'ing the daemon's hook command, set before the records reopen so every mount's hooks are
+// this daemon's. Nothing where the daemon gave no state directory or found no git. Called again after an error, it goes on
+// with the registry it made: the mounts that did not open are opened, and the others keep running. errUrClientsClosed once
+// the clients have ended.
 func (self *urNetworkClients) startLocalTier(client *sidecar.EvsClient, args *sidecar.EvsClientArgs) error {
 	if self.args == nil || self.args.StateDirectory == "" || self.args.GitPath == "" {
 		return nil
+	}
+	self.tierLock.Lock()
+	defer self.tierLock.Unlock()
+	if self.ctx.Err() != nil {
+		return errUrClientsClosed
 	}
 	mounts, err := client.Mounts()
 	if err != nil {
@@ -798,10 +814,11 @@ func (self *urNetworkClients) startLocalTier(client *sidecar.EvsClient, args *si
 			return err
 		}
 		mounts.SetOwnClients(self.running.ClientIds)
-	}
-	if 0 < len(self.args.HookCommand) {
-		if err := mounts.SetHookCommand(self.args.HookCommand, self.args.HookEnvironment); err != nil {
-			return err
+		if 0 < len(self.args.HookCommand) {
+			// no mount is open yet; Load gives each its hooks
+			if err := mounts.SetHookCommand(self.args.HookCommand, self.args.HookEnvironment); err != nil {
+				return err
+			}
 		}
 	}
 	known := len(mounts.List())
@@ -831,10 +848,10 @@ func (self *urNetworkClients) retryLocalTier(client *sidecar.EvsClient, args *si
 			return
 		case <-clock.After(interval):
 		}
+		err := self.startLocalTier(client, args)
 		if self.ctx.Err() != nil {
 			return
 		}
-		err := self.startLocalTier(client, args)
 		if follower := self.running.ConfigFollower(); follower != nil && follower.Client() != nil {
 			// as urNetworkEvsClient does for a tier that stood at once
 			if mounts, err := client.Mounts(); err == nil {
