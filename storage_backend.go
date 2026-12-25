@@ -192,6 +192,8 @@ type StorageBackend struct {
 	byteCount int64
 	// whether byteCount is of the whole store
 	isCounted bool
+	// what writes added less what deletes freed since the open, which no count sets
+	grownByteCount int64
 	// a count under way, nil otherwise
 	counting *storageCounting
 
@@ -637,11 +639,20 @@ func (self *StorageBackend) ByteCount() (byteCount int64, isCounted bool) {
 	return self.byteCount, self.isCounted
 }
 
+// What the store's writes added to its files since its open, less what its deletes freed. ByteCount moves when a count
+// ends too, by files that already stood on the disk, so what the disk lost since a moment is told by this alone.
+func (self *StorageBackend) GrownByteCount() int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.grownByteCount
+}
+
 // A file of key grew, or shrank, by byteCount.
 func (self *StorageBackend) noteBytes(key string, byteCount int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.byteCount += byteCount
+	self.grownByteCount += byteCount
 	// past the cursor the count will see the file itself
 	if self.counting != nil && key <= self.counting.cursor {
 		self.counting.byteCount += byteCount

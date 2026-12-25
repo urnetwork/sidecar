@@ -51,6 +51,7 @@ type testEnclaveResolverClock struct {
 	timers    []*testEnclaveResolverTimer
 }
 
+// One wait of the test's clock: how long, what it runs, and whether it was stopped.
 type testEnclaveResolverTimer struct {
 	wait    time.Duration
 	fire    func()
@@ -192,6 +193,7 @@ func (self *testEnclaveResolverWorld) ask(name string, questionType dnsmessage.T
 	return testEnclaveResolverAnswer(self.t, self.resolver.Answer(self.t.Context(), testEnclaveResolverQuestion(self.t, name, questionType, 0), true))
 }
 
+// The answer's message and its addresses, once it is held to the question the tests ask.
 func testEnclaveResolverAnswer(t *testing.T, answer []byte) (*dnsmessage.Message, []netip.Addr) {
 	t.Helper()
 	message := &dnsmessage.Message{}
@@ -223,6 +225,7 @@ func (self *testEnclaveResolverWorld) session() *testEnclaveResolverSession {
 	}
 }
 
+// Waits for done, and fails the test with what when it takes too long.
 func awaitTestEnclaveResolver(t *testing.T, done <-chan struct{}, what string) {
 	t.Helper()
 	select {
