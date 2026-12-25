@@ -10,6 +10,9 @@
 //	          what such a clone reaches: while one stands, the store takes nothing away (git_store_gc.go)
 //	own copy  a clone that can't borrow keeps its history, and the mount works as before: a linked worktree, a shallow or
 //	          a partial clone, one that borrows elsewhere, one this program may not write to
+//	moved     the store knows a clone by its directory. One that the person moves is registered again by its next fetch or
+//	          push through ur:// (FollowLentClone), or by ur mount add. One that does neither for StoreForgetAge is
+//	          forgotten, and what nobody else reaches may go then
 //	return    before a network's directory goes or moves, by a sign-out, an erase or a start over, each clone gets the
 //	          store's objects back, by a hard link where it is on the same disk and as a copy elsewhere, and names the
 //	          store no more. What it borrowed is pushed history alone, so where that fails another clone still has it
@@ -76,57 +79,111 @@ func (self *EvsLocalRepo) LendStore(ctx context.Context, directory string) (*Evs
 	if keepsOwn, err := self.keepsOwn(ctx, directory); keepsOwn != "" || err != nil {
 		return &EvsLending{KeepsOwn: keepsOwn}, err
 	}
-	store, err := openGitStore(self.BareDir, settings)
-	if err != nil {
-		return nil, err
-	}
-	defer store.Close()
-	if err := store.lock(ctx, false); err != nil {
-		return nil, err
-	}
-	fileSystem, closeFileSystem, err := NewGitOsFileSystem(directory, nil)
-	if err != nil {
-		return nil, gitPathlessError(err)
-	}
-	defer closeFileSystem()
-	clone := &GitRepository{fileSystem: fileSystem, settings: settings}
-	state, err := clone.readBorrowState()
-	if err != nil {
-		return nil, err
-	}
-	if state == nil || state.Directory != directory {
-		// a copy of a lent clone is another clone
-		state = &gitBorrowState{Version: gitBorrowStateVersion, Id: NewId().String(), Directory: directory}
-	}
-	id, err := ParseId(state.Id)
-	if err != nil {
-		return nil, err
-	}
-	if registered, err := store.registered(id); err != nil || registered && 0 < len(held) {
+	known, err := enrollLentClone(ctx, self.BareDir, directory, settings)
+	if err != nil || known {
 		return &EvsLending{Lent: err == nil}, err
-	}
-	clone.borrow = &gitBorrow{state: state}
-	if err := fileSystem.MkdirAll(gitUrDirectory, 0o755); err != nil {
-		return nil, err
-	}
-	if err := clone.writeBorrowState(); err != nil {
-		return nil, err
-	}
-	// known to the store before it reads anything there
-	if err := store.register(id, &gitStoreWorktree{Directory: directory, Stock: true, SeenMs: store.clock.Now().UnixMilli()}, nil); err != nil {
-		return nil, err
-	}
-	if err := fileSystem.MkdirAll(gitObjectsDirectory+"/info", 0o755); err != nil {
-		return nil, err
-	}
-	if err := gitWriteFileAtomic(fileSystem, gitUrDirectory, gitAlternatesName, []byte(line), 0o644, true); err != nil {
-		return nil, err
 	}
 	// what the store lacks in a pack of the clone's own, what no ref reaches loose, and the packs they came from gone
 	if _, err := self.git.Run(ctx, directory, "repack", "-A", "-d", "-l", "-q"); err != nil {
 		return nil, err
 	}
 	return &EvsLending{Lent: true}, nil
+}
+
+// Registers the clone at directory with the store, then names the store in it, under the store's shared lock. True for
+// one that stands so already.
+func enrollLentClone(ctx context.Context, storeDirectory string, directory string, settings *GitSettings) (bool, error) {
+	store, err := openGitStore(storeDirectory, settings)
+	if err != nil {
+		return false, err
+	}
+	defer store.Close()
+	if err := store.lock(ctx, false); err != nil {
+		return false, err
+	}
+	fileSystem, closeFileSystem, err := NewGitOsFileSystem(directory, nil)
+	if err != nil {
+		return false, gitPathlessError(err)
+	}
+	defer closeFileSystem()
+	clone := &GitRepository{fileSystem: fileSystem, settings: settings}
+	state, err := clone.readBorrowState()
+	if err != nil {
+		return false, err
+	}
+	if state == nil || state.Directory != directory {
+		// a copy of a lent clone is another clone, and one that was moved can't be told from it
+		state = &gitBorrowState{Version: gitBorrowStateVersion, Id: NewId().String(), Directory: directory}
+	}
+	id, err := ParseId(state.Id)
+	if err != nil {
+		return false, err
+	}
+	registered, err := store.registered(id)
+	if err != nil {
+		return false, err
+	}
+	if registered {
+		if _, err := fileSystem.Lstat(gitAlternatesName); err == nil {
+			return true, nil
+		}
+	}
+	clone.borrow = &gitBorrow{state: state}
+	if err := fileSystem.MkdirAll(gitUrDirectory, 0o755); err != nil {
+		return false, err
+	}
+	if err := clone.writeBorrowState(); err != nil {
+		return false, err
+	}
+	// known to the store before it reads anything there
+	if err := store.register(id, &gitStoreWorktree{Directory: directory, Stock: true, SeenMs: store.clock.Now().UnixMilli()}, nil); err != nil {
+		return false, err
+	}
+	if err := fileSystem.MkdirAll(gitObjectsDirectory+"/info", 0o755); err != nil {
+		return false, err
+	}
+	line := gitAlternatesLine(path.Join(filepath.ToSlash(storeDirectory), "objects"))
+	return false, gitWriteFileAtomic(fileSystem, gitUrDirectory, gitAlternatesName, []byte(line), 0o644, true)
+}
+
+// Registers a clone with the store it borrows again where it isn't at the directory the store knows, as after the person
+// moved or copied it: git-remote-ur asks at each fetch and push. Nothing for any other clone.
+func FollowLentClone(ctx context.Context, gitDirectory string) error {
+	gitDirectory, err := filepath.Abs(gitDirectory)
+	if err != nil || filepath.Base(gitDirectory) != ".git" {
+		return err
+	}
+	directory := filepath.Dir(gitDirectory)
+	content, err := os.ReadFile(filepath.Join(directory, filepath.FromSlash(gitBorrowName)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return gitPathlessError(err)
+	}
+	state := &gitBorrowState{}
+	if err := json.Unmarshal(content, state); err != nil || gitSameFile(filepath.Join(state.Directory, ".git"), gitDirectory) {
+		return nil
+	}
+	held, err := os.ReadFile(filepath.Join(directory, filepath.FromSlash(gitAlternatesName)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return gitPathlessError(err)
+	}
+	storeDirectory := filepath.Dir(filepath.FromSlash(strings.TrimSuffix(string(held), "\n")))
+	if string(held) != gitAlternatesLine(path.Join(filepath.ToSlash(storeDirectory), "objects")) {
+		return nil
+	}
+	// the store must have lent to a clone by this id
+	content, err = os.ReadFile(filepath.Join(storeDirectory, "ur", "worktrees", filepath.Base(state.Id)))
+	worktree := &gitStoreWorktree{}
+	if err != nil || json.Unmarshal(content, worktree) != nil || !worktree.Stock {
+		return nil
+	}
+	_, err = enrollLentClone(ctx, storeDirectory, directory, DefaultGitSettings())
+	return err
 }
 
 // Why the repository at directory can't borrow, "" where it can.
