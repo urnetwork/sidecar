@@ -257,3 +257,13 @@ func TestUrTlsKeyFileIsWrittenOnceItCommitted(t *testing.T) {
 		}
 	}
 }
+
+// A key change that the row does not record yet, its next key in this desktop's key file alone, shows as one in flight.
+func TestUrTlsAccountViewShowsAChangeTheRowDoesNotRecord(t *testing.T) {
+	account := &sidecar.TlsCustomAccount{Domain: "customer.example", KeySeq: 2}
+	for _, inFlight := range []bool{false, true} {
+		if view := newUrTlsAccountView(&sidecar.TlsCustomAccountStatus{Account: account, KeySeq: 2, InFlight: inFlight}); view.NextInFlight != inFlight {
+			t.Errorf("a status in flight %t shows %t", inFlight, view.NextInFlight)
+		}
+	}
+}

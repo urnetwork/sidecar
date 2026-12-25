@@ -333,7 +333,7 @@ type urTlsAccountView struct {
 	AccountUri string `json:"account_uri"`
 	KeySeq     uint64 `json:"key_seq"`
 	KeyRepoId  string `json:"key_repo_id"`
-	// A key change is in flight: the row records its next key.
+	// A key change is in flight: the row records its next key, or this desktop's key file alone holds it.
 	NextInFlight bool `json:"next_in_flight,omitempty"`
 	// The key sequence this desktop's key file gives for the row, 0 for none.
 	HeldKeySeq  uint64 `json:"held_key_seq,omitempty"`
@@ -356,7 +356,7 @@ func newUrTlsAccountView(status *sidecar.TlsCustomAccountStatus) *urTlsAccountVi
 		AccountUri:   account.AccountUri,
 		KeySeq:       account.KeySeq,
 		KeyRepoId:    account.KeyRepoId.String(),
-		NextInFlight: 0 < len(account.NextKeyThumbprint),
+		NextInFlight: status.InFlight,
 		HeldKeySeq:   status.KeySeq,
 		RolloverDue:  status.RolloverDue,
 		MayRoll:      status.MayRoll,
@@ -536,8 +536,7 @@ func urTlsAccountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, sidecar.ErrTlsCustomKeyUnavailable
 				}
 				// a change in flight is resumed whether or not a new one is due
-				inFlight := 0 < len(status.Account.NextKeyThumbprint)
-				reply := &urTlsAccountRollReply{Due: status.RolloverDue || inFlight, MayRoll: status.MayRoll}
+				reply := &urTlsAccountRollReply{Due: status.RolloverDue || status.InFlight, MayRoll: status.MayRoll}
 				if !reply.Due || !reply.MayRoll {
 					return reply, nil
 				}
