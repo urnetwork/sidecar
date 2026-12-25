@@ -114,12 +114,18 @@ func (self *urCli) printConfigLeftOut(leftOut []*sidecar.ConfigLeftOutRecord) {
 
 // One record left out as ur prints it.
 func urConfigLeftOutLine(record *sidecar.ConfigLeftOutRecord) string {
-	signer := record.SignerId.String()
-	if record.MemberId != nil {
-		signer += " of member " + record.MemberId.String()
+	words := "left out: %s in config version %d, signed by %s, which may not sign it; the record in force before it stands"
+	if record.Record != sidecar.ConfigHeadServiceSettingsPath && record.Record != sidecar.ConfigHeadVersioningRulesPath {
+		words = "left out: %s in config version %d, pushed by %s, which may not change it; the one in force before it stands"
 	}
-	return fmt.Sprintf("left out: %s in config version %d, signed by %s, which may not sign it; the record in force before it stands",
-		record.Record, record.ConfigVersion, signer)
+	return fmt.Sprintf(words, record.Record, record.ConfigVersion, urConfigRecordSigner(record))
+}
+
+func urConfigRecordSigner(record *sidecar.ConfigLeftOutRecord) string {
+	if record.MemberId != nil {
+		return record.SignerId.String() + " of member " + record.MemberId.String()
+	}
+	return record.SignerId.String()
 }
 
 // What lists the head's carried records: a Sidecar is one.
