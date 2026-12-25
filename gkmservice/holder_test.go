@@ -55,6 +55,7 @@ func TestGkmHolderNamesAnotherDeviceWithTheKeys(t *testing.T) {
 		t.Fatalf("a late delivery: %d", status)
 	}
 	want("a delivery", asker.gkmTestSidecar, without, true, reader.sidecarId.Bytes())
+	fixture.auth.setOwnersDevice(reader.sidecarId)
 	want("the asker's own delivery", reader.gkmTestSidecar, "", true, world.admin.sidecarId.Bytes())
 	fixture.auth.update(reader.sidecarId, func(facts *GkmSidecarFacts) { facts.Suspended, facts.Parked = true, true })
 	want("a device that may come back", asker.gkmTestSidecar, without, true, reader.sidecarId.Bytes())
