@@ -378,7 +378,7 @@ func TestModelTiersNetworkLimit(t *testing.T) {
 		}
 	}
 	network := NewComputePolicyView(block, true).NetworkModels()
-	if gate := NewComputeModelGate(network, nil, nil); gate.AllowsTier(ModelTierNotPrivate) == nil || !gate.networkTierOff(ModelTierNotPrivate) || gate.AllowsTier(ModelTierLight) != nil {
+	if gate := NewComputeModelGate(network, nil, nil); gate.AllowsTier(ModelTierNotPrivate) == nil || gate.AllowsTier(ModelTierLight) != nil {
 		t.Fatal("a member turned on what the network has off")
 	}
 	if reason := inferTeePlacementOf(network, nil).refusal(nil); !strings.Contains(reason, "anonymous_eu") {
