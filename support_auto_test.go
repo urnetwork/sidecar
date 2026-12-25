@@ -334,6 +334,59 @@ func TestSupportAutomaticReportsNeedTheGrantAsTheyLeave(t *testing.T) {
 	}
 }
 
+// An agent's report names the harness that ran it and its version, in the schema's own form and nothing else of its run:
+// a name or a version of another form is left out, and the report still goes.
+func TestSupportAgentReportNamesItsHarness(t *testing.T) {
+	world, auto, _ := newTestSupportAutoWorld(t, nil)
+	world.setAuto(&SupportAutoSetArgs{On: true})
+	world.log.Event(SupportLogCodeStorageOpenFailed)
+	agentId, err := auto.SupportAutoAgent("release-bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &RunFile{RunId: NewId(), Harness: "claude", HarnessVersion: "2.1.334", Worktree: "/work/private", SessionIds: []string{"private session"}}
+	if _, err := world.client.Report(t.Context(), &SupportReportArgs{
+		Surface: SupportSurfaceCliHarness, Sender: &SupportSender{AgentName: "release-bot", AgentId: &agentId, Where: "ur support report"},
+		Code: "storage.open_failed", Run: run,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	named := 0
+	for _, post := range world.service.snapshot() {
+		body := &SupportReportBody{}
+		if err := json.Unmarshal(post.raw, body); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(post.raw, []byte("private")) || bytes.Contains(post.raw, []byte(run.RunId.String())) {
+			t.Fatalf("a report says more of the run: %s", post.raw)
+		}
+		if body.Client.Harness == "claude" && body.Client.HarnessVersion == "2.1.334" {
+			named += 1
+		} else if body.Client.Harness != "" || body.Client.HarnessVersion != "" {
+			t.Fatalf("a report names the harness as %+v", body.Client)
+		}
+	}
+	if named != 1 {
+		t.Fatalf("%d reports name the harness, want the agent's alone", named)
+	}
+
+	for _, other := range []struct {
+		run              *RunFile
+		harness, version string
+	}{
+		{nil, "", ""},
+		{&RunFile{Harness: "codex"}, "codex", ""},
+		{&RunFile{Harness: "codex", HarnessVersion: "0.80.0 (dana's build)"}, "codex", ""},
+		{&RunFile{Harness: "Dana's harness", HarnessVersion: "1.2.3"}, "", ""},
+	} {
+		client := world.client.reportClient("2026.11.24-1abc", other.run)
+		if client.Harness != other.harness || client.HarnessVersion != other.version || client.Version != "2026.11.24-1abc" {
+			t.Errorf("the run %+v is named as %+v", other.run, client)
+		}
+	}
+}
+
 // The automatic reports that wait to be posted.
 func (self *testSupportWorld) waitingAutomatic() []string {
 	self.t.Helper()

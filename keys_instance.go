@@ -117,6 +117,10 @@ type SidecarInstance struct {
 	autoLockRule atomic.Pointer[SidecarAutoLockRule]
 	// The instance locked itself, and nobody has opened or locked it since.
 	autoLocked atomic.Bool
+	// How the key store last refused, SidecarKeyStoreLocked or SidecarKeyStoreFailed, and when, since startedAt;
+	// SidecarKeyStoreOk where it was read, or where somebody has opened or locked the instance since.
+	storeRefusal              *MonitorValue[SidecarKeyStoreStatus]
+	storeRefusedElapsedMillis atomic.Int64
 
 	stateLock sync.Mutex
 	// Nil once sidecar.json fails to decode, which holds this instance at Failed.
@@ -168,6 +172,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		random:             random,
 		startedAt:          now(),
 		state:              NewMonitorValue(SidecarInstanceLocked),
+		storeRefusal:       NewMonitorValue(SidecarKeyStoreOk),
 		networkIdKeychains: map[Id]*keychain{},
 		durableWrapPaths:   map[string]bool{},
 	}
@@ -734,11 +739,53 @@ func (self *SidecarInstance) SetAutoLockRule(rule *SidecarAutoLockRule) {
 	self.autoLockRule.Store(rule)
 }
 
-// Opens the keychain again where it locked itself and the key store holds U, as the next local request does (owner
-// decision 284), and answers whether it did. One the person locked waits for the person, and one the pass alone opens
-// waits for the pass.
+// Opens the keychain again where it locked itself, or where the key store was locked or failed when it was last read,
+// and the key store holds U, as the next local request does (owner decision 284; D-CORE-15's Locked row), and answers
+// whether it is open. One the person locked waits for the person, and one the pass alone opens waits for the pass. A key
+// store that just refused is not read again within StoreRetryInterval, so requests that waited behind one slow answer
+// share it.
 func (self *SidecarInstance) Reopen() bool {
-	return self.autoLocked.Load() && self.Unlock(nil) == nil
+	waits := func() bool {
+		return !self.autoLocked.Load() && self.storeRefusal.Value() == SidecarKeyStoreOk
+	}
+	if waits() {
+		return false
+	}
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	if self.state.Value() == SidecarInstanceOpen {
+		return true
+	}
+	if waits() || self.storeRefusal.Value() != SidecarKeyStoreOk && self.sinceStoreRefused() < self.settings.StoreRetryInterval {
+		return false
+	}
+	return self.unlockWithLock(nil) == nil
+}
+
+// How the key store refused when it was last read, SidecarKeyStoreLocked or SidecarKeyStoreFailed, and the channel that
+// closes on its next change: what a person is told of an instance that stays closed, and what a host waits out before it
+// asks again. SidecarKeyStoreOk where the key store answered, or where the person has locked the instance since.
+func (self *SidecarInstance) StoreRefusal() (SidecarKeyStoreStatus, chan struct{}) {
+	return self.storeRefusal.Get()
+}
+
+// Notes what the key store answered a read or a write of W.
+func (self *SidecarInstance) noteStoreAnswer(status SidecarKeyStoreStatus) {
+	switch status {
+	case SidecarKeyStorePresent, SidecarKeyStoreAbsent, SidecarKeyStoreOk:
+		self.storeRefusal.Set(SidecarKeyStoreOk)
+		return
+	case SidecarKeyStoreLocked:
+	default:
+		status = SidecarKeyStoreFailed
+	}
+	self.storeRefusedElapsedMillis.Store(self.now().Sub(self.startedAt).Milliseconds())
+	self.storeRefusal.Set(status)
+}
+
+// How long ago the key store last refused.
+func (self *SidecarInstance) sinceStoreRefused() time.Duration {
+	return self.now().Sub(self.startedAt) - time.Duration(self.storeRefusedElapsedMillis.Load())*time.Millisecond
 }
 
 // Marks a use of the keychain, which is what holds off auto-lock. Costs two atomic stores.
@@ -767,6 +814,7 @@ func (self *SidecarInstance) Lock() {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	self.autoLocked.Store(false)
+	self.storeRefusal.Set(SidecarKeyStoreOk)
 	self.lockWithLock()
 }
 

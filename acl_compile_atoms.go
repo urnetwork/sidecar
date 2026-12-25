@@ -87,12 +87,9 @@ func (self *aclCompiler) atom(selector AclSelector) (Id, error) {
 		if err != nil {
 			return Id{}, err
 		}
+		// the member as resolve names it, as a sidecar: names its sidecar, held by the log at the fold or not (groupMembers)
 		atomId := AclDerivedAtom(AclDerivedAtomMember, memberId.Bytes())
-		row := &protocol.AclAtom{Atom: atomId.Bytes()}
-		if self.members[memberId] != nil {
-			row.MemberIds = [][]byte{memberId.Bytes()}
-		}
-		self.mergeDerivedAtom(row)
+		self.mergeDerivedAtom(&protocol.AclAtom{Atom: atomId.Bytes(), MemberIds: [][]byte{memberId.Bytes()}})
 		return atomId, nil
 	case AclSelectorSidecar:
 		atomId := AclDerivedAtom(AclDerivedAtomSidecar, selector.Id.Bytes())
@@ -219,8 +216,12 @@ func (self *aclCompiler) userMember(selector AclSelector) (Id, error) {
 	return memberId, nil
 }
 
-// A group's members the log's rows still hold, sorted: the groups block's emails through resolve. A group the block
-// does not list, such as one SCIM keeps, holds none here.
+// A group's members, sorted: the groups block's emails through resolve, whether or not the log's rows hold them. The rows
+// are the log's at the base's fold, which a save keeps where it was, and which stays below a bridge statement for as long
+// as no writer folds the ledger (ConfigWriter.bridgeFold): a member admitted past it is in the state every reader checks
+// against and was missing here, so the group gave its devices nothing until some later fold. Who left the network holds
+// nothing by a row that names it, since every check reads the member's own standing (AclState). A group the block does
+// not list, such as one SCIM keeps, holds none here.
 func (self *aclCompiler) groupMembers(group AclSelector) ([]Id, error) {
 	memberIds := []Id{}
 	for _, entry := range self.policy.Groups {
@@ -232,9 +233,7 @@ func (self *aclCompiler) groupMembers(group AclSelector) ([]Id, error) {
 			if err != nil {
 				return nil, err
 			}
-			if self.members[memberId] != nil {
-				memberIds = append(memberIds, memberId)
-			}
+			memberIds = append(memberIds, memberId)
 		}
 	}
 	slices.SortFunc(memberIds, Id.Cmp)
@@ -242,7 +241,8 @@ func (self *aclCompiler) groupMembers(group AclSelector) ([]Id, error) {
 }
 
 // A tag's tagOwners as member_ids, for CanApplyTag (plan-ACL-atom-and-rule-ids #4): users and groups through resolve
-// and the groups block, and autogroups by the roles they name. A tag no entry lists has no owner.
+// and the groups block, held by the log at the fold or not (groupMembers), and autogroups by the roles they name there. A
+// tag no entry lists has no owner.
 func (self *aclCompiler) tagOwners(tag AclSelector) [][]byte {
 	memberIds := []Id{}
 	for _, entry := range self.policy.TagOwners {
@@ -252,7 +252,7 @@ func (self *aclCompiler) tagOwners(tag AclSelector) [][]byte {
 		for _, owner := range entry.Owners {
 			switch owner.Kind {
 			case AclSelectorUser:
-				if memberId, err := self.userMember(owner); err == nil && self.members[memberId] != nil {
+				if memberId, err := self.userMember(owner); err == nil {
 					memberIds = append(memberIds, memberId)
 				}
 			case AclSelectorGroup:

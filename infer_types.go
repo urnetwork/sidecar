@@ -338,6 +338,8 @@ type InferUsage struct {
 	modelExit     ModelEgress
 	// The broker's catalog version a TEE or direct call named, for its model_call (§6.8).
 	catalogVersion uint64
+	// The request id a TEE or direct call sent the broker, which its charge and dispute name, for its model_call.
+	requestId Id
 	// See ChargeUnknown.
 	chargeUnknown bool
 	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and

@@ -242,7 +242,7 @@ func BlockingFindings(path string, fileSet *token.FileSet, file *ast.File) []str
 	return findings
 }
 
-// ExpressionText prints a canonical expression so lines moving in a file cannot invalidate the reason.
+// Prints a canonical expression so lines moving in a file cannot invalidate the reason.
 func ExpressionText(fileSet *token.FileSet, node ast.Node) string {
 	var b strings.Builder
 	if err := format.Node(&b, fileSet, node); err != nil {

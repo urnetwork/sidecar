@@ -72,7 +72,7 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 			}
 		}
 	}
-	self.answers.follow(self, run)
+	self.answers.followWithLock(self, run)
 	state.EndedMillis = self.clock.Now().UnixMilli()
 	state.Covered = true
 	if self.sealCoverageWithLock(ctx, run) {

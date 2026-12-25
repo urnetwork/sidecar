@@ -129,6 +129,36 @@ func TestHarnessReviewProjection(t *testing.T) {
 	}
 }
 
+// §49.5. A sub-agent's file can be longer than the reviewer's context, where the delivering turns' own work fits well. The
+// run is then judged without that file, which is named, and with all else. A file of those turns is never left out.
+func TestHarnessReviewNamesAnothersFilePastTheContext(t *testing.T) {
+	model, settings := testHarnessReviewModel("example", "qwen", InferCatalogKindTee), DefaultHarnessSettings()
+	model.Entry.ContextWindow = model.Entry.MaxOutput + 1024
+	input := harnessReviewInput{}
+	input.Task.Request = "Prepare the report"
+	input.Result.Files = []harnessReviewFile{{Name: "a.txt", Content: "the totals", others: true}, {Name: "b.csv", Content: strings.Repeat("7", 64*1024), others: true},
+		{Name: "report.txt", Content: "the report"}}
+	input.Evidence.Cut = "Not shown: chart.png"
+	input.Evidence.Checks = []harnessReviewEvidence{{Command: "make test", Output: "ok"}}
+	request, err := input.request(model, settings)
+	if err != nil {
+		t.Fatalf("a sub-agent's long file ends the run without a verdict: %v", err)
+	}
+	text := request.Messages[1].Text()
+	for _, part := range []string{"the totals", "the report", "make test", "Not shown: chart.png", "Omitted for context length: b.csv"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("missing %q in %q", part, text)
+		}
+	}
+	if len(input.Result.Files) != 3 || input.Result.Files[1].Name != "b.csv" || input.Evidence.Cut != "Not shown: chart.png" {
+		t.Errorf("the delivery itself lost a file: %+v", input)
+	}
+	input.Result.Files[2].Content = strings.Repeat("7", 64*1024)
+	if _, err := input.request(model, settings); !errors.Is(err, ErrHarnessReviewUnavailable) {
+		t.Errorf("the delivering turns' own file was left out: %v", err)
+	}
+}
+
 // A plan's company can list a context window and no output limit, which its
 // catalog row holds as an output of the whole window. Such a model can still
 // judge a delivery, and never an incomplete view of one (IREV-7).

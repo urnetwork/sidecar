@@ -839,6 +839,12 @@ func TestInstructionsLoadedRestatesContext(t *testing.T) {
 	if len(contexts) != 2 || contexts[0].Body.(*protocol.ContextBody).HarnessVersion != "9.9.9-test" || contexts[1].Body.(*protocol.ContextBody).HarnessVersion != "9.9.9-test" {
 		t.Errorf("Cursor's version: %+v", contexts)
 	}
+	// its run file names it too, for an agent's report of a failure
+	if runs, err := cursorEnv.network.Runs(); err != nil {
+		t.Fatal(err)
+	} else if files, err := runs.List(t.Context()); err != nil || len(files) != 1 || files[0].HarnessVersion != "9.9.9-test" {
+		t.Errorf("the run file of Cursor's session: %+v, %v", files, err)
+	}
 }
 
 // A changed file past Ingest.FileByteCount goes in the change row by its path alone, with no hash, since its bytes are

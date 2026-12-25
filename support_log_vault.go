@@ -45,12 +45,13 @@ func (self vaultSupport) evsResult(err error, behind bool) {
 		reason := SupportLogEvsRefusalUnavailable
 		refusal, _ := EvsErrorOf(err)
 		switch {
+		case EvsForkFound(err), errors.Is(err, ErrEvsStatementRefused), errors.Is(err, ErrEvsEntryRefused):
+			// before a cancel, which may be joined to it
+			reason = SupportLogEvsRefusalIntegrity
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			reason = SupportLogEvsRefusalCanceled
 		case errors.Is(err, ErrEvsUnauthorized), refusal != nil && refusal.Status == http.StatusForbidden:
 			reason = SupportLogEvsRefusalAccess
-		case errors.Is(err, ErrEvsChainBroken), errors.Is(err, ErrEvsHeadForked), errors.Is(err, ErrEvsStatementRefused), errors.Is(err, ErrEvsEntryRefused):
-			reason = SupportLogEvsRefusalIntegrity
 		}
 		self.log.Event(SupportLogCodeEvsSyncRefused, SupportLogFieldEvsRefusal(reason))
 	}

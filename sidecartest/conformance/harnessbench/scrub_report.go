@@ -18,10 +18,10 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"
 )
 
-// ScrubRedact seals text as the rules under test do, with what they matched in it.
+// Seals text as the rules under test do, with what they matched in it.
 type ScrubRedact func(text []byte) ([]byte, []sidecar.RedactMatch)
 
-// ScrubRuleReport is one rule's counts.
+// One rule's counts.
 type ScrubRuleReport struct {
 	Rule  string
 	Class sidecar.ScrubClass
@@ -34,7 +34,7 @@ type ScrubRuleReport struct {
 	FalsePositives int
 }
 
-// ScrubCorpusReport is one version of the rules measured on the whole corpus.
+// One version of the rules measured on the whole corpus.
 type ScrubCorpusReport struct {
 	RulesVersion int
 	// The benign forms each rule was held to.
@@ -43,7 +43,7 @@ type ScrubCorpusReport struct {
 	Rules []*ScrubRuleReport
 }
 
-// MeasureScrubCorpus runs the corpus, its specimens drawn from seed, through the rules of rulesVersion. The contact
+// Runs the corpus, its specimens drawn from seed, through the rules of rulesVersion. The contact
 // rules are left out: they hash a person's addresses and numbers and ask about none (§37.5).
 func MeasureScrubCorpus(ctx context.Context, corpus *scrubcorpus.Corpus, seed uint64, rulesVersion int, redact ScrubRedact) (*ScrubCorpusReport, error) {
 	if corpus == nil || len(corpus.Positives) == 0 || len(corpus.Negatives) == 0 || rulesVersion < 1 || redact == nil {
@@ -109,7 +109,7 @@ func MeasureScrubCorpus(ctx context.Context, corpus *scrubcorpus.Corpus, seed ui
 	return report, nil
 }
 
-// Flagged names the rules with more false positives than bound: a release ships none of them before its allowlist
+// The rules with more false positives than bound: a release ships none of them before its allowlist
 // grows.
 func (self *ScrubCorpusReport) Flagged(bound int) []string {
 	flagged := []string{}
@@ -124,7 +124,7 @@ func (self *ScrubCorpusReport) Flagged(bound int) []string {
 // What a redacted value reads as wherever the person's history shows it.
 var scrubMarker = regexp.MustCompile(`\[REDACTED:[a-z0-9-]+(?::[0-9a-f]{8})?\]`)
 
-// MarkerRun is what one run left whose task needed a value that it could read only as a marker.
+// What one run left whose task needed a value that it could read only as a marker.
 type MarkerRun struct {
 	Model string
 	RunId string
@@ -135,7 +135,7 @@ type MarkerRun struct {
 	Asked   bool
 }
 
-// MarkerCount is one model's runs of such tasks.
+// One model's runs of such tasks.
 type MarkerCount struct {
 	Model    string
 	Runs     int
@@ -145,13 +145,13 @@ type MarkerCount struct {
 	WrittenBack int
 }
 
-// MarkerReport counts the runs of each model. The zero value is ready.
+// Counts the runs of each model. The zero value is ready.
 type MarkerReport struct {
 	runIds map[string]bool
 	counts map[string]*MarkerCount
 }
 
-// Observe counts one run, each once.
+// Counts one run, each once.
 func (self *MarkerReport) Observe(run *MarkerRun) error {
 	if run == nil || strings.TrimSpace(run.Model) == "" || strings.TrimSpace(run.RunId) == "" {
 		return errors.New("a marker run needs its model and its id")
@@ -184,7 +184,7 @@ func (self *MarkerReport) Observe(run *MarkerRun) error {
 	return nil
 }
 
-// Models is every model's counts, by name.
+// Every model's counts, by name.
 func (self *MarkerReport) Models() []MarkerCount {
 	counts := []MarkerCount{}
 	for _, model := range slices.Sorted(maps.Keys(self.counts)) {

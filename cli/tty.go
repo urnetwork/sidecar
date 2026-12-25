@@ -2,6 +2,11 @@
 // the console on Windows, never stdin, argv or the environment, which an agent driving ur could fill. A pass is read
 // with echo off and approves nothing: it only opens U (owner decisions 47, 75). A confirmation is what a Confirm
 // method's call carries as ur_confirmed, which any same-uid process can forge (owner decision 47's residual).
+//
+// What a question quotes, a file's path, a device's or a repo's name, a person's address, a daemon's reason, was
+// written by another member, an agent or a server. So the terminal takes no control of theirs (urTerminalText): with
+// one a path could move the cursor over the line that says what is destroyed, and the person would answer another
+// question than the one asked. A view that draws the screen itself cleans each text it is given (urFileSurface).
 
 package main
 
@@ -12,12 +17,39 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
 )
 
 // The longest line read from the terminal: far past any pass a person types, so a stuck input cannot hold memory.
 const urTtyMaxLineByteCount = 4 * 1024
+
+// text as a terminal may show it: every control character but the newline and the tab, and every bidi control, left
+// out, and a byte that is not UTF-8 as U+FFFD.
+func urTerminalText(text string) string {
+	if !strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && r != '\t' && urSearchUnsafeRune(r) }) && utf8.ValidString(text) {
+		return text
+	}
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && urSearchUnsafeRune(r) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
+// p written to file as a terminal may show it, or as it is where a view draws the screen itself. Counts p as written
+// whole, as a writer answers for what it was given.
+func writeUrTerminal(file io.Writer, p []byte, drawn bool) (int, error) {
+	if drawn {
+		return file.Write(p)
+	}
+	if _, err := io.WriteString(file, urTerminalText(string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
 
 // No terminal to ask: ur will not read a pass or a confirmation anywhere else.
 var errUrNoTty = errors.New("this needs a terminal: ur reads a pass or a confirmation only from /dev/tty")

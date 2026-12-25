@@ -60,7 +60,7 @@ func (self *harnessRemoteControlView) sessionCurrent(ctx context.Context) bool {
 	}
 	self.lock.Unlock()
 	if err != nil {
-		self.control.notAttached(self.name, "its session was not resumed", err)
+		self.control.notAttached(held.sessionId, "its session was not resumed", err)
 		return false
 	}
 	return true

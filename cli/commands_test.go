@@ -155,6 +155,32 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	return cli, stdout, stderr
 }
 
+// What ur prints at a terminal takes no control character from a name or a reason it quotes, on stdout and in the error a
+// command ends with; a pipe gets the text as it is, for the program that reads it.
+func TestUrPrintsNoControlAQuotedTextHolds(t *testing.T) {
+	const name = "ana@a.example\x1b[2K\u202e\tb\u009b\x07"
+	for _, c := range []struct {
+		terminal bool
+		want     string
+	}{
+		{terminal: true, want: "person ana@a.example[2K\tb\n"},
+		{terminal: false, want: "person " + name + "\n"},
+	} {
+		cli, stdout, stderr := newTestUrCli("none")
+		cli.stdoutIsTerminal = func() bool { return c.terminal }
+		cli.printf("person %s\n", name)
+		if stdout.String() != c.want {
+			t.Errorf("terminal %t: printed %q, not %q", c.terminal, stdout.String(), c.want)
+		}
+		if code := cli.commandExit("admin", errors.New("the store says: "+name)); code != urExitFailed {
+			t.Errorf("exit %d", code)
+		}
+		if want := "ur admin: the store says: ana@a.example[2K\tb\n"; stderr.String() != want {
+			t.Errorf("the error reads %q, not %q", stderr.String(), want)
+		}
+	}
+}
+
 // An mcp mode that answers each line with "echo: " and the line.
 func echoMcpMode(daemon *sidecar.Daemon) {
 	daemon.RegisterMode(sidecar.DaemonModeMcp, func(ctx context.Context, hello *sidecar.DaemonHello, stream io.ReadWriter) error {

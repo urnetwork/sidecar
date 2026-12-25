@@ -558,7 +558,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			Kind: ThreadKindWork, What: ThreadWhatStash, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
 			Title: self.words("stash: "+stash.message, self.settings.TitleMaxCharCount),
 			Next:  "apply or drop the stash",
-			Where: ThreadWhere{Repository: repository, Oid: &oid, Message: threadTextCut(stash.message, self.settings.WhereMaxCharCount)},
+			Where: ThreadWhere{Repository: repository, Oid: &oid, Message: self.words(stash.message, self.settings.WhereMaxCharCount)},
 
 			ActivityMillis: self.committedMillis(oid),
 		})
