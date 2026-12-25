@@ -5,7 +5,8 @@
 //
 //	named     the answer counts where an approver the request names gave it: a decision's own approver, or the member
 //	          whose approval-capable device signed the cancel. The intake then holds it to what a decision from a log is
-//	          held to, so a delivery carries nothing an entry could not
+//	          held to, so a delivery carries nothing an entry could not. A denial or a cancel stands though its device
+//	          was revoked before this sidecar read it, as from a log (approvalByFormerDevice)
 //	first     a poll takes what was delivered before what its log holds, so an admin's refusal stands before the
 //	          member's approval that came after it. One kept is a ledger row, so no restart and no later answer undoes it
 //	cancel    one on a request nobody decided yet closes it in the ledger too, where a log's is read again at each poll
@@ -136,10 +137,15 @@ func (self *ApprovalInbox) receiveDelivered(ctx context.Context, request *Stored
 	if err != nil {
 		return err
 	}
+	// approvalByFormerDevice reads the signer and not what the body names
+	if cancelledId, ok := recordAnswerApprovalIdOf(RecordKindApprovalCancel, answer.StoredSigned); !ok || cancelledId != approvalId {
+		return fmt.Errorf("%w: a cancel of another request", ErrApprovalRefused)
+	}
 	refused := fmt.Errorf("%w: a cancel of a request that names no approver", ErrApprovalRefused)
 	if !slices.ContainsFunc(request.Request.GetApprovers(), func(approver []byte) bool {
-		refused = checkApprovalCancelBy(signed, approvalId.Bytes(), recordIdOf(approver), states)
-		return refused == nil
+		approverId := recordIdOf(approver)
+		refused = checkApprovalCancelBy(signed, approvalId.Bytes(), approverId, states)
+		return refused == nil || approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, approverId, states)
 	}) {
 		return refused
 	}

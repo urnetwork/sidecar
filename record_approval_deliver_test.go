@@ -501,6 +501,48 @@ func TestDeliveredRefusalStandsBeforeALaterApproval(t *testing.T) {
 	}
 }
 
+// An admin's delivered denial, or cancel, stands though the admin's device was revoked before the requester read it: the
+// member's later approval opens nothing, and the vault gets the copy once. The same device's cancel of another request
+// closes neither.
+func TestDeliveredRefusalOfADeviceRevokedSinceStands(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		cancel  bool
+		another bool
+		want    ApprovalStatusState
+		copies  int
+	}{
+		{name: "a denial", want: ApprovalStatusDenied, copies: 1},
+		{name: "a cancel", cancel: true, want: ApprovalStatusCancelled, copies: 1},
+		{name: "a cancel of another request", cancel: true, another: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestDeliveredWorld(t)
+		approvalId := world.request.ApprovalId()
+		answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+		if test.cancel {
+			cancelledId := approvalId
+			if test.another {
+				cancelledId = NewId()
+			}
+			answer = testDeliveryCancel(t, world.spend, cancelledId, world.spend.otherDevice)
+		}
+		world.deliver(answer, test.cancel)
+		device := [2]Id{world.spend.otherDevice, world.spend.other}
+		delete(world.states.approvalCapable, device)
+		world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		world.log.putDecision(approvalId, world.approve(world.request))
+		for range 2 {
+			world.poll()
+		}
+		if got := world.status(approvalId); got != test.want || len(world.copies.copies) != test.copies {
+			t.Errorf("%s: status %s, want %s, %d copies in the vault, want %d", test.name, got, test.want, len(world.copies.copies), test.copies)
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(world.stored), nil); (err == nil) != test.another {
+			t.Errorf("%s: the action: %v", test.name, err)
+		}
+	}
+}
+
 // An admin's delivered approval of an action that asks no grant is its requester's to spend, once, though it comes twice
 // and in the vault as well.
 func TestDeliveredApprovalCountsOnce(t *testing.T) {
@@ -528,8 +570,8 @@ func TestDeliveredApprovalCountsOnce(t *testing.T) {
 }
 
 // A delivered answer counts for nothing, and no copy of it is filed, where its approver is not one the request asks, it
-// answers another request, its device was revoked before the requester read it, its signature is not its signer's or it
-// comes after the request expired. The member's own approval still counts afterwards.
+// answers another request, its device never was its approver's, its signature is not its signer's or it comes after the
+// request expired. The member's own approval still counts afterwards.
 func TestDeliveredAnswerThatDoesNotCount(t *testing.T) {
 	deny := protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
 	cases := []struct {
@@ -556,11 +598,11 @@ func TestDeliveredAnswerThatDoesNotCount(t *testing.T) {
 		{name: "a cancel of another request", cancel: true, answer: func(world *testDeliveredWorld) []byte {
 			return testDeliveryCancel(t, world.spend, NewId(), world.spend.otherDevice)
 		}},
-		{name: "a denial of a device revoked since", answer: func(world *testDeliveredWorld) []byte {
+		{name: "a denial of a device that never was its approver's", answer: func(world *testDeliveredWorld) []byte {
 			delete(world.states.approvalCapable, [2]Id{world.spend.otherDevice, world.spend.other})
 			return testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, deny)
 		}},
-		{name: "a cancel of a device revoked since", cancel: true, answer: func(world *testDeliveredWorld) []byte {
+		{name: "a cancel of a device that never was its approver's", cancel: true, answer: func(world *testDeliveredWorld) []byte {
 			delete(world.states.approvalCapable, [2]Id{world.spend.otherDevice, world.spend.other})
 			return testDeliveryCancel(t, world.spend, world.request.ApprovalId(), world.spend.otherDevice)
 		}},
