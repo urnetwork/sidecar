@@ -500,10 +500,12 @@ type gkmTestMovingApi struct {
 	readRefusals chan error
 }
 
+// How often the store changed, and its next change.
 func (self *gkmTestMovingApi) storeMoves() (int, <-chan struct{}) {
 	return self.moves.Get()
 }
 
+// The next refusal told, or the key.
 func (self *gkmTestMovingApi) ReaderKey(ctx context.Context, sidecarId Id) (*bridge.Signed, error) {
 	select {
 	case err := <-self.readRefusals:
@@ -611,6 +613,7 @@ type gkmTestFailingSecrets struct {
 	deleteFailures chan error
 }
 
+// The next failure told, or the delete.
 func (self *gkmTestFailingSecrets) Delete(name string) error {
 	select {
 	case err := <-self.deleteFailures:

@@ -43,6 +43,7 @@ func (self *tlsPublishTestEndpoint) Close() error {
 	return nil
 }
 
+// Whether it was closed.
 func (self *tlsPublishTestEndpoint) isClosed() bool {
 	return self.closed
 }

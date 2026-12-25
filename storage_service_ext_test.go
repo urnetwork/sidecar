@@ -433,6 +433,7 @@ type storageServiceTestGatedEngine struct {
 	gate *sidecar.AclGateCache
 }
 
+// The gate the service reads.
 func (self *storageServiceTestGatedEngine) GateCache() *sidecar.AclGateCache {
 	return self.gate
 }

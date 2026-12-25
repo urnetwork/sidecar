@@ -22,6 +22,7 @@ type storeRemovalTestLog struct {
 	said func()
 }
 
+// Tells the test as the store takes the removal back.
 func (self *storeRemovalTestLog) Infof(format string, args ...any) {
 	if strings.Contains(format, "taken back here") && self.said != nil {
 		self.said()

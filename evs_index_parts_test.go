@@ -101,6 +101,9 @@ func (self *testEraseWorld) completed(id Id) int {
 	return count
 }
 
+// Documents past one part's count are cut into parts that list each of them once, the last kept for the erasure's own
+// files. The erasure reads done only once those are rewritten, no event names a part, and asked again it does
+// nothing.
 func TestIndexCutPartsListsEveryDocument(t *testing.T) {
 	ctx := context.Background()
 	erasureId := evsTestId("erasure")

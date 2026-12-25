@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Two choices of the approval mode that cross: the last one stands, in the network it was made in.
+
 import (
 	"errors"
 	"strings"

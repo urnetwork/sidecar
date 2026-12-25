@@ -2,6 +2,10 @@
 
 package sidecar
 
+// The branches a device whose store left brings onto its island where the import is cut: by a full disk, a stop, a
+// power failure, a missing git-lfs object or a file the person wrote there. A push stays on the way, or is left over,
+// and never counts as come when it did not.
+
 import (
 	"bytes"
 	"context"
@@ -25,6 +29,7 @@ type evsTestLeftPush struct {
 	tip      EvsGitOid
 }
 
+// That push, queued before the store left, its tip in the clone.
 func newEvsTestLeftPush(t *testing.T, files map[string]string, own *evsTestPublisher) *evsTestLeftPush {
 	t.Helper()
 	publisher := newEvsTestPublisher(t)
@@ -297,6 +302,7 @@ type evsTestWaitingMounts struct {
 	*EvsMounts
 }
 
+// Every branch waits.
 func (self *evsTestWaitingMounts) carryGit(ctx context.Context, islandRepoId Id, records []*evsQueueRecord) error {
 	return errEvsQueuePending
 }
@@ -585,7 +591,7 @@ func TestEvsReplayLeavesNoHalfWrittenPack(t *testing.T) {
 	}
 	evsTestGit(t, filepath.Dir(bareDir), "init", "-q", "--bare", bareDir)
 	mount.BareDir = bareDir
-	store, err := newEvsLocalReplayStore(t.Context(), mount, 1<<20)
+	store, err := newEvsLocalReplayStore(t.Context(), mount, 1024*1024)
 	if err != nil {
 		t.Fatal(err)
 	}

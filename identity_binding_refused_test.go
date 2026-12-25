@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A re-enrollment that never finished: the next one goes past it, and a logout removes the client it left.
+
 import (
 	"bytes"
 	"errors"

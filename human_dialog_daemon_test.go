@@ -23,6 +23,7 @@ type testDaemonHumanHost struct {
 	inputs *DaemonHumanInputs
 }
 
+// The inputs behind the host's dialogs.
 func (self *testDaemonHumanHost) DaemonHumanInputs() *DaemonHumanInputs {
 	return self.inputs
 }
@@ -34,6 +35,7 @@ type testHeldPresenceProvider struct {
 	release chan struct{}
 }
 
+// Tells of the ask, and answers once released.
 func (self *testHeldPresenceProvider) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
 	self.asked <- struct{}{}
 	select {
