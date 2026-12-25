@@ -18,7 +18,7 @@
 //     client comes from its standing Hello or from api's binding, checked against its admission before
 //     dialing; its Hello runs first, and a pick that fails it is skipped this round. Each call waits
 //     HeadCheckTimeout, and an own app host that leaves it unanswered is summoned through POST
-//     /sidecar/wake, once a WakeInterval (rpc_headcheck_wake.go). The round first runs HeadStopState's
+//     /sidecar/wake where this device needs its witness (rpc_headcheck_wake.go). The round first runs HeadStopState's
 //     round step, which asks claimants api is past due for and retries the highest UNVERIFIED pin.
 //   - A start's round that found no one to pick runs again, at once and once, when someone may be picked
 //     (HeadCheckEnv.AwaitCandidates): the transport attaches with the dispatcher, often before the state
@@ -249,7 +249,6 @@ func (self *headCheckTransport) round(ctx context.Context) bool {
 	step := self.stop.round()
 	self.runActs(ctx, step.acts)
 	self.prune()
-	self.pruneWakes()
 	picks := self.picks(self.random)
 	var wait sync.WaitGroup
 	for _, sidecarId := range picks.sidecarIds {
@@ -267,7 +266,7 @@ func (self *headCheckTransport) round(ctx context.Context) bool {
 				if self.subprotocol.log.V(1).Enabled() {
 					self.subprotocol.log.Infof("[headcheck]round with %s: %s\n", sidecarId, err)
 				}
-				// a silent own app host is summoned (M8)
+				// a silent own app host is summoned where this device needs a witness (M8)
 				self.wakeIfSilent(sidecarId, picks.ownIds[sidecarId], err)
 			}
 		}()
