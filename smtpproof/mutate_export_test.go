@@ -40,10 +40,10 @@ func testSuiteVersion(suite uint16) uint16 {
 // captures set the cut themselves.
 const testHeadByteCount = 1024
 
-// A header block of two records under a suite whose first record ends cut octets into tail: the single
+// A header block of two records whose first record ends cut octets into tail: the single
 // fields and the fixed signature first, as SMTP-M9-04 orders them, one filler line that brings tail's
 // start to cut octets before the first record's end, tail, whose lines end in CRLF, and the final CRLF.
-func testCutHeaderBlock(suite uint16, tail string, cut int) string {
+func testCutHeaderBlock(tail string, cut int) string {
 	base := strings.TrimSuffix(testHeaderBlock(), "\r\n")
 	prefix := "X-Filler: "
 	filler := testHeadByteCount - cut - len(base) - len(prefix) - len("\r\n")
@@ -53,19 +53,11 @@ func testCutHeaderBlock(suite uint16, tail string, cut int) string {
 	return base + prefix + strings.Repeat("f", filler) + "\r\n" + tail + "\r\n"
 }
 
-// The header block ExportCutHeaderCapture sends on a leg; empty when the cut is too far into tail for
-// any filler.
-func ExportCutHeaderBlock(legIndex int, tail string, cut int) string {
-	leg := testTlsLegs()[legIndex%len(testTlsLegs())]
-	return testCutHeaderBlock(leg.suites[0], tail, cut)
-}
-
-// A header block of two records on a leg whose first record ends with the line of the single field
+// A header block of two records whose first record ends with the line of the single field
 // named, moved there from its place among the others, then a field after it in the second record: the
 // scan's state at the cut is a line's start just after a single field's line. Empty for a name testHeaderBlock
 // has no line of.
-func ExportSingleEndsHeaderBlock(legIndex int, name string) string {
-	leg := testTlsLegs()[legIndex%len(testTlsLegs())]
+func ExportSingleEndsHeaderBlock(name string) string {
 	var line string
 	var kept []string
 	for _, candidate := range strings.SplitAfter(strings.TrimSuffix(testHeaderBlock(), "\r\n"), "\r\n") {
@@ -131,7 +123,7 @@ func ExportMessageCapture(t *testing.T, legIndex int, data bool, message string,
 // As ExportCapture, with a header block of two records whose first ends cut octets into tail.
 func ExportCutHeaderCapture(t *testing.T, legIndex int, data bool, tail string, cut int) *ExportedCapture {
 	t.Helper()
-	block := ExportCutHeaderBlock(legIndex, tail, cut)
+	block := testCutHeaderBlock(tail, cut)
 	if block == "" {
 		t.Fatalf("no header block ends its first record %d octets into its tail", cut)
 	}
@@ -162,7 +154,7 @@ func ExportSplitNameMxCapture(t *testing.T, legName string, data bool, mx sideca
 	if leg == nil {
 		t.Fatalf("no leg %s", legName)
 	}
-	job := testMessageJob(testCutHeaderBlock(leg.suite, testSplitNameTail, testSplitNameOctets)+testExportBody, data)
+	job := testMessageJob(testCutHeaderBlock(testSplitNameTail, testSplitNameOctets)+testExportBody, data)
 	send := testRunSendToMx(t, leg.suites, mx, testMxModeSettings(data), job)
 	if send.err != nil || !send.result.Accepted {
 		t.Fatalf("%s: %+v, %v (edge: %v)", legName, send.result, send.err, send.edge.failure())
