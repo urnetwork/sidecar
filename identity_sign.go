@@ -162,6 +162,10 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 	if err := self.checkAdminSetSign(signedType, body); err != nil {
 		return nil, err
 	}
+	// what would make or remove an Owner, or concern billing, without an Owner's signature (config_owner.go)
+	if err := self.checkOwnerSign(signedType, body); err != nil {
+		return nil, err
+	}
 	var state SidecarState
 	var secrets SidecarSecrets
 	func() {

@@ -456,7 +456,12 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 		return fmt.Errorf("%w: the cosigner is no counted signer for %s", ErrConfigAuthority, proposal.statement.signedType)
 	}
 	if slices.Contains(state.countedAt(proposal.statement.signers, targets, statement.timeMs), member) {
-		return fmt.Errorf("%w: the cosigner's member already counts", ErrConfigAuthority)
+		// their count once, but an Owner whose other device signed without being theirs yet still signs as Owner
+		before := *proposal.statement
+		before.timeMs = statement.timeMs
+		if !state.recordedFeatureOn(AuthFeatureTeamRoles) || !state.lacksOwner(&before) || state.lacksOwner(&proposed) {
+			return fmt.Errorf("%w: the cosigner's member already counts", ErrConfigAuthority)
+		}
 	}
 	if !proposal.windowed() && cosigner.Kind != ConfigSignerRecovery && state.completesAt(&proposed, targets) {
 		if err := configCheckStatement(state, &proposed); err != nil {

@@ -20,13 +20,14 @@ func TestARoleIsChangedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	client := world.standing(world.running, world.network)
 	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
 	defer cancel()
+	addresses := map[sidecar.Id]string{world.sam: "sam@team.example", world.dana: "dana@team.example"}
 	change := func(memberId sidecar.Id, role bridge.MemberRole) error {
 		t.Helper()
-		plan, err := world.running.PlanRoleChange(memberId, role)
+		plan, err := world.running.PlanRoleChange(memberId, role, addresses[memberId])
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = world.running.SignRoleChange(ctx, memberId, role, plan.Digest, sidecar.SidecarActConfirmed, nil)
+		_, err = world.running.SignRoleChange(ctx, memberId, role, addresses[memberId], plan.Digest, sidecar.SidecarActConfirmed, nil)
 		return err
 	}
 
