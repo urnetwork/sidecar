@@ -49,6 +49,10 @@ type QuotaLimits struct {
 	GraceEndTime *time.Time `json:"grace_end_time,omitempty"`
 	// The network's hosted stored-byte count, the wizard's hosted room (QD-1581).
 	StoredByteCount int64 `json:"stored_byte_count,omitempty"`
+	// What the network stores there without credit, in bytes: 10 GB on Pro and on a compute plan, a Team's for each paid
+	// seat together, and room for the settings alone where nothing is paid (owner decision 1341). What lies above it is
+	// paid from the credit. -1 is no end. Absent where nothing of the network lies there.
+	StorageIncluded int64 `json:"storage_included,omitempty"`
 	// Whether the network's current store and its log are hosted, a compute plan's or a Team's, or kept by the network
 	// itself (§20.7; DESIGN-SECOND-PASS.md §48.11). nil and left out where api does not say: unknown, never the
 	// network's own.
@@ -56,7 +60,28 @@ type QuotaLimits struct {
 	// By which rule, where the plan keeps no hosted storage: QuotaStorageRuleLocalStore or QuotaStorageRuleStays, for
 	// what a screen says. "" and left out on a compute plan and a Team, and where api does not say.
 	StorageRule string `json:"storage_rule,omitempty"`
+	// Set while the network's storage may still be on its way here from its own devices: its log came that way.
+	Move *QuotaStorageMove `json:"move,omitempty"`
 }
+
+// How the storage of a network whose log came to us from its own devices goes on moving here (DESIGN.md §11.13.1's
+// moves row): what a device reads before it sends the next repo, and what a page says while none goes.
+type QuotaStorageMove struct {
+	// Whether files are taken now: the plan that holds them here is paid, and the credit covers more than what is stored.
+	Files bool `json:"files"`
+	// Why not: QuotaStorageMoveWaitPayment or QuotaStorageMoveWaitCredit. "" while files are taken.
+	Wait string `json:"wait"`
+	// What the credit lacks for what is stored here already, in nano-USD. 0 where it lacks nothing.
+	MissingNanoUsd int64 `json:"missing_nano_usd,omitempty"`
+	// How many more bytes the credit covers. A repo that does not fit is not sent.
+	RoomByteCount int64 `json:"room_byte_count,omitempty"`
+}
+
+// QuotaStorageMove.Wait's values: no plan that holds files here is paid, or the credit covers no more bytes.
+const (
+	QuotaStorageMoveWaitPayment = "payment"
+	QuotaStorageMoveWaitCredit  = "credit"
+)
 
 // QuotaLimits.StorageRule's values, as api_quota.go declares them on every other leg.
 const (
