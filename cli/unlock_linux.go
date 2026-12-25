@@ -90,8 +90,10 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 		name, detail = prompt.Act, prompt.Code+" "+prompt.Agent
 	case sidecar.PersonUnlockFirstPass:
 		name, detail = "", ""
-	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart:
+	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart, sidecar.PersonUnlockStorageMove:
 		name, detail = prompt.Network, ""
+	case sidecar.PersonUnlockStorageMoveWithout:
+		name, detail = prompt.Device, ""
 	}
 	answer, err := bus.ask(ctx, connection, string(prompt.Purpose), name, detail)
 	switch {

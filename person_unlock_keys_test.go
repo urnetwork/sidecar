@@ -116,7 +116,18 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	if want := `set up Burner, Bot and Storage for the network "acme? now" on this computer, as its first device`; start.Words() != want || !start.whole() {
 		t.Errorf("%q, whole %t", start.Words(), start.whole())
 	}
-	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockNetworkStart} {
+	move := &PersonUnlockPrompt{Purpose: PersonUnlockStorageMove, Network: "acme\" now"}
+	if want := `move this computer's storage for the network "acme? now" to URnetwork, where the network's own devices can read it`; move.Words() != want || !move.whole() {
+		t.Errorf("%q, whole %t", move.Words(), move.whole())
+	}
+	without := &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Device: "nas\" now"}
+	if want := `go on without the device "nas? now" and remove it from your network. What only that device has is lost`; without.Words() != want || !without.whole() {
+		t.Errorf("%q, whole %t", without.Words(), without.whole())
+	}
+	if (&PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Network: "acme"}).whole() {
+		t.Error("a prompt that names no device is one to answer")
+	}
+	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockNetworkStart, PersonUnlockStorageMove} {
 		if (&PersonUnlockPrompt{Purpose: purpose, Network: " \n"}).whole() {
 			t.Errorf("a prompt for %s that names no network is one to answer", purpose)
 		}
