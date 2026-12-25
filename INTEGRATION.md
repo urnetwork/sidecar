@@ -3338,30 +3338,30 @@ number without a row of its own was replaced by the one its row names.
 | 9 | How does an MCP search open a document held elsewhere? | It derives the document's key again from the signed reference | QD-2160 |
 | 10 | Is the web search clause checked before the unpaid question for a price leaves with the query? | Taken: yes, checked first: the device asks the broker whether it takes its searches, the clause, the network's policy, a pause and a review among the reasons not to, and sends nothing where it doesn't or gives no answer | DESIGN-COMPUTE §21.5, §14.3; [TOOL-1](#tool-1) |
 | 11 | May a member with no scope and no grant share on the network's name? | Taken: no, and no device gets the wildcard key for it | DESIGN §13.8, §13.9; [MERGE-13](#merge-13) to [MERGE-17](#merge-17) |
-| 12 | Does a local model work with no network? | Taken: yes, within the design's offline limit | [MODEL-1](#model-1) |
+| 12 | Does a local model work with no network? | Taken: yes, an open chat goes on as long as its store lets it: without end where the store is on the device or its holder is away, 90 s where the hosted store is out of reach. No chat starts without its store | DESIGN-COMPUTE §34.10, §7.10; [MODEL-1](#model-1) |
 | 13 | Is a closed app told of `compute_needed`? | Taken: no. No push kind carries it, and none is built | `TestE2eUserTier14` is not scheduled ([TIER-14](#tier-14)) |
-| 14 | May an agents' enclave read the configuration its own daemon stands on? | Taken: yes | [MODEL-7](#model-7), [MODEL-9](#model-9) |
-| 15 | Is the YAML reader in the mobile build? | Taken: no | 6.4's CTEST rows |
+| 14 | May an agents' enclave read the configuration its own daemon stands on? | Taken: yes, to read alone | DESIGN-COMPUTE §11.4; [MODEL-7](#model-7), [MODEL-9](#model-9) |
+| 15 | Is the YAML reader in the mobile build? | Taken: no | DESIGN-COMPUTE §15.3; 6.4's CTEST rows |
 | 16 | What does the record keep of a model call past a storage cap? | Taken: the part left out, by hash and size. Decision 247 stays | DESIGN §16.7, DESIGN-COMPUTE §24 |
 | 17 | What does the `human_input` event carry? | Taken: no value, label or destination | QD-2000, DESIGN-COMPUTE §7.6 |
 | 18, 36 | Do attached sessions ship in version 1? | They are in its builds, since BOT-6 needs them, though CO-145 holds two of their tracks until later. **Owner**: keep them or take them out | QD-1697; [NOTICE-1](#notice-1), [BOT-6](#bot-6) |
 | 19 | What of the features the design covers and nobody had built? | Taken: built, 83 of 114 findings. The rest wait on a recorded decision, an account, a licence or a machine | section 11's notes |
 | 20 | Who names a device? | Taken: an Owner's or Admin's device, once the person confirms, by `ur devices name`. Never MCP | DESIGN §7.7; [START-2](#start-2) |
-| 21 | May a device approve a message's files that it doesn't hold? | Taken: no. The bytes don't travel for an approval | [HELP-1](#help-1) |
+| 21 | May a device approve a message's files that it doesn't hold? | Taken: no. The bytes don't travel for an approval | DESIGN-COMPUTE §28.8; [HELP-1](#help-1) |
 | 22 | Has a program a question timeout of its own? | Yes, `question_timeout`. The first answer, no, was replaced when the field was built | DESIGN-COMPUTE §29.4, §29.8, §29.13; [PAR-1](#par-1) |
 | 23 | Where does the open thread of a template's run that cannot run go? | Taken: nowhere yet. The record refuses an enclave's threads in its sponsor's vault. **Not built** | DESIGN-COMPUTE §41.8, §42.15; [TMPL-6](#tmpl-6) |
 | 24 | Are there cache writes of 12 hours on Responses? | Taken: not until a provider that speaks Responses ships | D-CACHE-13; `TestE2eUserCache10LongerWrites` is not scheduled |
-| 25 | How does the compute broker serve a Pro network whose store is at home? | Taken: as Community, as in 5. Otherwise it refused every model call, search and enclave for good | D-TEAM-38; [TIER-21](#tier-21) |
-| 26 | What does a custom host's unit pay for? | Taken: the port-443 endpoint it maps to as well | CO-130 |
-| 28 | How long does a program editor's review stand? | Taken: under later configurations too, while the enrollment, the admission and the vault stand | [SCOPE-10](#scope-10) |
-| 29 | May a person in a Team drive their desktop's agent from their own phone? | Taken: no, the stricter of two readings. **Owner**: DESIGN-COMPUTE §16.5 and QD-1417 read as if yes | QD-2006 |
+| 25 | How does the compute broker serve a Pro network whose store is at home? | Taken: as Community, as in 5. Otherwise it refused every model call, search and enclave for good | D-TEAM-38, D-CACL-9; [TIER-21](#tier-21) |
+| 26 | What does a custom host's unit pay for? | Taken: the port-443 endpoint it maps to as well | DESIGN-COMPUTE §48.4, CO-130 |
+| 28 | How long does a program editor's review stand? | Taken: under later configurations too, while the enrollment, the admission and the vault stand | DESIGN-COMPUTE §29.7; [SCOPE-10](#scope-10) |
+| 29 | May a person in a Team drive their desktop's agent from their own phone? | Yes, by the answer to 4: a policy document leaves a member's own devices to one another until it turns that off. The first answer, no, was replaced when that was built | DESIGN-COMPUTE §7.10, §16.5, QD-2006; [BOT-5](#bot-5) |
 | 30 | Does erasing history free room on a hosted network at once? | Taken: no, only at a later compaction, by decision 247 | DESIGN §20.7, DESIGN-COMPUTE §24.10 |
-| 31 | May the running daemon write while `ur` is uninstalled? | Taken: its own read marks and name map alone | [INST-18](#inst-18) |
+| 31 | May the running daemon write while `ur` is uninstalled? | Taken: what is its own alone, its logs, push versions, bridge state, read marks and name map | DESIGN-COMPUTE §38.14; [INST-18](#inst-18) |
 | 32 | At what state is a mail configuration signed by a former group admin judged? | Taken: at the current one, since admin rows keep no history | DESIGN §15.8 |
-| 33 | May a tagged sidecar's own Harness open a run? | Taken: no, until the design says where its session claim stands | QD-2094; [HELP-1](#help-1) |
+| 33 | May a tagged sidecar's own Harness open a run? | Taken: no, until the design says where its session claim stands | DESIGN-COMPUTE §29.12, QD-2094; [HELP-1](#help-1) |
 | 34, 40 | May a phone alone approve an act that reaches out? | Taken: no, but for mail's private calls (3). So Get of an import, and a listen on or a send to another network's name, need a second device. **Owner**: allow more or keep it | QD-2025; [IMP-1](#imp-1), [WEB-3](#web-3) |
 | 35 | Does a phone keep the rows of its newest configuration bases? | Taken: yes, within the 1 MiB its entries are held to, on every kind of network | DESIGN §7.9's retain row; [DAY-3](#day-3) |
-| 37 | Where does a mail draft live? | Taken: in the app's memory alone, until AN-74 names a store | DESIGN-UI's AN-74; [NOTICE-12](#notice-12) |
+| 37 | Where does a mail draft live? | Taken: in the app's memory alone, until AN-74 names a store | DESIGN §18.5, DESIGN-UI's AN-74; [NOTICE-12](#notice-12) |
 | 38 | Does ur.io show its two rows for personal readers? | Hidden. **Owner**: approve their words | [FL-10](#fl-10) |
 | 39 | May a provider's first return packets be readable to the relay? | As on main today: a provider in opportunistic mode sends a few before it seals. **Owner**: decide whether providers hold them back, since it changes how every provider sends | connect's `OpportunisticEstablishHold` |
 | 41 | How does a redaction's flag reach a Team's admins? | Taken: it doesn't yet. The design has no authenticated route | QD-2051; [SCRUB-14](#scrub-14) |
@@ -3369,14 +3369,14 @@ number without a row of its own was replaced by the one its row names.
 | 44 | May one member unsubscribe a group from a list? | Taken: no, refused on a group's mail with nothing sent | DESIGN §15.9.2; [MAIL-6](#mail-6) |
 | 45, 52 | Who manages an enclave's agents under a written policy? | Taken: its sponsor, from their own approved devices, where a rule allows it. The rules the product writes have that rule, and nothing falls back to a hidden default. Another member needs the sponsor's approval each time | QD-2083, DESIGN-COMPUTE §12.5, §16.5 |
 | 46 | May a paired laptop be offered as the store of its own member's mailbox? | Taken: yes, for that one question alone | QD-2039, D-ACL-29 |
-| 47 | Does `ur bridge forward` pass on a standing rule with no rule for requests? | Taken: no, though a listen and a publish do | R-BRIDGE-6 |
+| 47 | Does `ur bridge forward` pass on a standing rule with no rule for requests? | Taken: no, though a listen and a publish do | DESIGN §17.9, R-BRIDGE-6 |
 | 48 | Does narrowing one port end a person's connections to the rule's other ports? | Taken: yes, and they connect again at once | D-BRIDGE-21; [TEAM-4](#team-4) |
 | 49 | What proves an agent that signs itself up by a Solana wallet? | Taken: the wallet's signature and a post-quantum double key derived from the wallet's seed, both asked for | DESIGN-MCP §51.5 |
-| 50 | Can a repo that the moving device doesn't administer come home after the plan ended? | Taken: no. The move names it and says why, and it stays readable | [HOME-4](#home-4) |
-| 51 | Who finishes a store's move when the device that drives it is lost? | Nobody: everything stays readable, and nothing is deleted. **Owner**: say when another Owner's device may take it over | [HOME-4](#home-4), [HOME-7](#home-7) |
+| 50 | Can a repo that the moving device doesn't administer come home after the plan ended? | Taken: no. The move names it and says why, and it stays readable | DESIGN §11.13.1; [HOME-4](#home-4) |
+| 51 | Who finishes a store's move when the device that drives it is lost? | Nobody: everything stays readable, and nothing is deleted. **Owner**: say when another Owner's device may take it over | DESIGN §11.13.1; [HOME-4](#home-4), [HOME-7](#home-7) |
 | 53 | What of the tests that no plan named? | Taken: each was planned, folded into a planned test or kept as a live leg. None was removed because it fails | section 11 |
 | 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. **Owner**: confirm | DESIGN §11.11, D-EVS-41 |
-| 55 | Who tells the other devices how a store's move goes on? | Taken: the old holder, whom they go on asking until it says that the move is done | [HOME-4](#home-4) |
+| 55 | Who tells the other devices how a store's move goes on? | Taken: the old holder, whom they go on asking until it says that the move is done | DESIGN §11.13.1; [HOME-4](#home-4) |
 | 56 | Who administers a Team's record? | An Owner's or Admin's device, by its role. The first answer, only its creator and those named one by one, was replaced when that was built | DESIGN §8.8, RECORD.md |
 | 57 | How soon does a device try a holder again after a long sleep? | Taken: after 1 s and then at steps up to 30 s while a person waits, else on the long schedule | DESIGN §9.9, §5.4 |
 | 58 | How long may `ur history drop`'s first look take? | Taken: 20 to 30 s, at erasing's low priority, whoever waits | DESIGN §11.13 |
@@ -3384,7 +3384,7 @@ number without a row of its own was replaced by the one its row names.
 | 60 | Does an image update keep a store on its enclave's disk? | No. It is refused, and the store is moved away first | DESIGN-COMPUTE §11.11; [ENC-6](#enc-6) |
 | 61 | Which TLS has git over https at home? | Taken: the post-quantum one alone, which the git of macOS and of Debian 13 lacks. git over ssh works there | DESIGN §2.6, §11.11 |
 | 62 | Which mail apps connect over the home network? | Taken: any with TLS 1.3, the post-quantum key exchange first, an older app named as the exception. **Owner**: refuse those too, or keep them | DESIGN §2.6, §15.10, D-MAIL-11; [MAIL-7](#mail-7) |
-| 63 | Is a template's agent kept apart from the container that checks its work? | Not fully: it is root there, though its work is judged from a clean folder with nothing of it running. **Owner**: a room of its own costs agents the installing of system packages | DESIGN-COMPUTE §41 |
+| 63 | Is a template's agent kept apart from the container that checks its work? | Not fully: it is root there, though its work is judged from a clean folder with nothing of it running. **Owner**: a room of its own costs agents the installing of system packages | DESIGN-COMPUTE §41.6 |
 | 64 | How long may an import's setup take? | Taken: `setup_minutes`, 20 unless set, up to 60, shown at the review and signed | DESIGN-COMPUTE §43.9, §43.13; [IMP-4](#imp-4) |
 | 65 | What if a Team's sign-in service is gone for good? | Taken: an operator's command ends the rule and the deadline for a Team that proves its domain again by a fresh DNS record | DESIGN §7.6 |
 | 66 | What becomes of the old redaction key after `ur redactions rotate`? (replaces 27) | Taken: it stays, and nothing offers to drop it | DESIGN-COMPUTE §37.6 |
@@ -3395,7 +3395,7 @@ number without a row of its own was replaced by the one its row names.
 | 72 | What ends a keeper? | Taken: the end of what it rested on, by the device's own write. `ur uninstall-daemon` names each enclave and asks once | DESIGN-COMPUTE §11.7, QD-1990 |
 | 73 | How does an admin's refusal reach all of the member's devices? | Taken: as decision 447 has it, sealed to the requester, which files a copy in the member's vault | DESIGN §8's ApprovalDelivery |
 | 74 | Does a device move to its new role's address range? | Taken: yes. Its claim names the one address it replaces, which is held for 30 days. A Team's moves are turned on once every standing device can read such a claim | DESIGN §17.4 |
-| 75 | Can a relay drop a sealed message and write its receipt itself? (replaces 71) | Not between two devices of this branch, whose receipts of sealed messages go sealed. With any older device, yes, as on main. **Owner**: read it before connect is pushed | connect's `transfer_sealed_receipts.go`, on its `sidecar` branch alone |
+| 75 | Can a relay drop a sealed message and write its receipt itself? (replaces 71) | Not between two devices of this branch, whose receipts of sealed messages go sealed. With any older device, yes, as on main. **Owner**: read it before connect is pushed | DESIGN §6.3; connect's `transfer_sealed_receipts.go`, on its `sidecar` branch alone |
 | 76 | How soon do devices talk again after an outage? | Taken: the daemon dials when the system says that the network changed, and a device with a just verified session with the holder dials it at once | DESIGN §5.4, §9.9 |
 | 77 | Does a removed device go on keeping an enclave? | Taken: no. Every device reads its card so at once, and the next write of the settings clears the name | DESIGN-COMPUTE §11.7, QD-1990 |
 
