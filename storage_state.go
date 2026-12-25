@@ -63,6 +63,8 @@ type StorageStateRecord struct {
 	StoreMoveOpen bool `json:"store_move_open,omitempty"`
 	// What this device did and saw of its own store's merge into the hosted store (storage_merge_home.go), nil for none.
 	StoreMerge *storageMergeMark `json:"store_merge,omitempty"`
+	// The Genesis of this device's own store that takes no new repo any more (storage_service_new_repos.go).
+	NewReposAtHosted []byte `json:"new_repos_at_hosted,omitempty"`
 }
 
 // The sealed representation of one selected store, shared with the leg that compiles without store handles.
@@ -111,6 +113,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	if self.StoreMerge != nil {
 		record.StoreMerge = self.StoreMerge.clone()
 	}
+	record.NewReposAtHosted = bytes.Clone(self.NewReposAtHosted)
 	return &record
 }
 
@@ -161,7 +164,8 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	}
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
-		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreMerge != nil && !record.StoreMerge.valid()) {
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreMerge != nil && !record.StoreMerge.valid()) ||
+		(len(record.NewReposAtHosted) != 0 && len(record.NewReposAtHosted) != sha256.Size) {
 		return nil, fmt.Errorf("%w: storage.state does not decode", ErrSidecarStoreFailed)
 	}
 	return record, nil
