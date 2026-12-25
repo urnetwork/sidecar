@@ -15170,7 +15170,8 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
     K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a
-        repo the row names does not read, and only once both read and hold no K' is the account lost
+        repo the row names does not read, or holds a key file its build does not, and only once both read and hold
+        no K' is the account lost
 ```
 
 Under the claim the desktop reads the row again, since the work list it began from may be older than another's `roll_begin`. A change that ends on an error, the CA not answering or T not this user's say, sends `release`: no order goes under a held rollover lock, and a change tried again each poll would otherwise hold it for good. Only a KeyChange the CA did not answer keeps the claim until its lease ends, since the CA may make it yet.
