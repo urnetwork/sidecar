@@ -320,8 +320,8 @@ func TestProgramImportGateHalfClose(t *testing.T) {
 		}
 		carried := func() int {
 			synctest.Wait()
-			// the listener holds one place for the connection it waits for
-			return len(gate.connections) - 1
+			// a listener takes a place for a connection it has, never for the one it waits for
+			return len(gate.connections)
 		}
 		ask := func(conn net.Conn) (string, time.Duration) {
 			t.Helper()
