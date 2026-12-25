@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -264,6 +265,22 @@ func TestPushPageOfCoresClockKeepsNothing(t *testing.T) {
 	action = machine.reset(map[string]uint64{PushTopicCore: 200, PushTopicTeam: 4}, machine.inputCount)
 	if !action.changed {
 		t.Error("a team version is not kept")
+	}
+}
+
+// A page whose socket is refused learns at a versions page that its account was closed or its session ended: the 401 asks
+// for a refresh, and the refresh's refusal ends the generation, so the page says that it is signed out and asks no more. A
+// native client hears it from the platform (TestUnavailableCloseDuringTheStartAsksForNothing holds it to that).
+func TestAPageWithoutASocketEndsWithItsAccount(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestRefusingSidecarPlatform(connect.AuthorizationCloseUnavailable)
+	settings := testSidecarSettings(platform)
+	settings.ProtocolSettings.UnhintedRefetchInterval = 15 * time.Second
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	atRefusal := atStatus(SidecarStateUnenrolled, 1)
+	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return atRefusal(status) && status.Reason != "" })
+	if status.Reason != SidecarReasonRefused {
+		t.Errorf("reason %q", status.Reason)
 	}
 }
 
