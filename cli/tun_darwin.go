@@ -129,6 +129,7 @@ type urTunDarwinSystem struct {
 }
 
 var _ urTunSystem = (*urTunDarwinSystem)(nil)
+var _ urTunPastEndSystem = (*urTunDarwinSystem)(nil)
 
 func newUrTunDarwinSystem(settings *urTunSettings, log sidecar.Logger) urTunSystem {
 	if settings == nil {
@@ -153,6 +154,11 @@ func newUrTunDarwinSystem(settings *urTunSettings, log sidecar.Logger) urTunSyst
 // A utun the kernel numbers, with mtu.
 func urTunDarwinCreate(mtu int) (tun.Device, error) {
 	return tun.CreateTUN(urTunDarwinDeviceName, mtu)
+}
+
+// Removes the resolver files a past tun of the instance's device name left (urTunPastEndSystem).
+func (self *urTunDarwinSystem) ClearPastEnd(name string) {
+	urTunDarwinRevertResolver(self.resolverDirectory, name)
 }
 
 // The index of name.

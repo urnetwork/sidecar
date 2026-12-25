@@ -19,9 +19,17 @@ func TestEvsQueueDeliversAGitPushPastATipAnImportSetAside(t *testing.T) {
 	lost := receiver.commit(dir, map[string]string{"edit.txt": "what the import took"})
 	ref := newEvsGitRef(repoId, publisher.ref("main").refId)
 	ref.Name, ref.Tip, ref.Version = EvsMainRefName, &lost, 1
-	taken := &EvsImportTaken{MigrationId: evsTestId("an import"), SourceGenesisSha256: genesis[:]}
-	if err := client.writeQueue().keepGitAside(repoId, ref, taken); err != nil || taken.KeptCount != 1 {
-		t.Fatalf("the import sets %d tips aside, %v", taken.KeptCount, err)
+	taken := &EvsImportTaken{
+		MigrationId: evsTestId("an import"), SourceGenesisSha256: genesis[:], Losses: []*EvsImportLoss{{RefId: ref.RefId, FromVersion: ref.Version}},
+	}
+	if err := client.pins.keepImport(repoId, taken); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.writeQueue().keepGitAside(repoId, ref, taken); err != nil {
+		t.Fatal(err)
+	}
+	if imports, err := client.pins.Imports(repoId); err != nil || len(imports) != 1 || imports[0].KeptCount != 1 {
+		t.Fatalf("the tips the import sets aside: %+v, %v", imports, err)
 	}
 	tip := receiver.commit(dir, map[string]string{"edit.txt": "made since"})
 	if output, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {

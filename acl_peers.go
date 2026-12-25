@@ -8,7 +8,8 @@
 //
 // A network with no head row is unfiltered, today's exact path at one map miss (R-ACL-8). Before the gate's first
 // heads load, or for a network with a head row and no verified state, the view is unavailable and its lists empty,
-// never unfiltered, and the state is asked to load.
+// never unfiltered, and the state is asked to load. One whose head row still stands though its log has gone to a local
+// store, a downgrade no grace pass has reached yet, is unfiltered as the contract rule skips it (D-ACL-26).
 //
 // A view is a value at one verified position: two views differ exactly when the listing, the position or the state
 // moved, which is when a resident sends its whole list again (server/connect's recheck). Reads two maps and allocates
@@ -52,6 +53,10 @@ func (self *AclContractGate) PeerView(networkId Id) AclPeerView {
 		return AclPeerView{Listing: AclPeerListingUnfiltered}
 	}
 	snapshot, status := self.states.State(networkId)
+	if status == AclGateLocalStore {
+		self.states.Changed(networkId)
+		return AclPeerView{Listing: AclPeerListingUnfiltered}
+	}
 	if status != AclGateLoaded || snapshot == nil || snapshot.Acl == nil {
 		self.states.Changed(networkId)
 		return AclPeerView{Listing: AclPeerListingUnavailable}

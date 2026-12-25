@@ -357,6 +357,24 @@ chmod +x node_modules/.bin/vitest`
 			t.Errorf("%s that won't install: passed %v with %q", row.files, passed, got)
 		}
 	}
+	// a runner without the lockfile's own tool: the job says which one and what to add, and runs no check
+	for _, row := range []struct {
+		check ProgramTemplateCheck
+		tool  string
+		file  string
+	}{
+		{check: vitest, tool: "pnpm", file: "pnpm-lock.yaml"},
+		{check: vitest, tool: "bun", file: "bun.lock"},
+		{check: vitest, tool: "yarn", file: "yarn.lock"},
+		{check: vitest, tool: "mise", file: "mise.lock"},
+		{check: pytest, tool: "uv", file: "uv.lock"},
+		{check: pytest, tool: "mise", file: "mise.lock"},
+	} {
+		want := "::error title=ur-properties::This runner has no " + row.tool + ", which " + row.file + " needs. Add a step that installs " + row.tool + ", pinned by commit, before this one.\n"
+		if got, passed := log(row.check, map[string]string{row.file: "", "vitest": manager}); passed || got != want {
+			t.Errorf("%s without %s: passed %v with %q", row.file, row.tool, passed, got)
+		}
+	}
 	if got, passed := log(pytest, map[string]string{"uv": uv, "uv.lock": ""}); !passed || got != "uv sync --locked offline=\nuv run --locked pytest offline=1\n" {
 		t.Errorf("uv: passed %v with %q", passed, got)
 	}

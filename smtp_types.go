@@ -148,6 +148,9 @@ type SmtpOutboundMessage struct {
 	// another host of the member's whose recorded cap fits (§14.5). Asked before the domain ends, so a person hears
 	// too_large only where no host can prove it. nil, any other caller's, ends it here.
 	leavesTooLarge func(byteCount uint64) bool
+	// The outbox runner's: the queue is held past the message's give-up time, so every domain left ends with its DSN and
+	// nothing is dialed.
+	givenUp bool
 }
 
 // The message as a sender reads it: Source, else Message.

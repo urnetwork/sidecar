@@ -330,7 +330,9 @@ func (self *directoryHost) SignRepoAccess(ctx context.Context, access *Directory
 
 // See DirectoryStatements. The statement is kept pending before it is posted, so a post whose answer was lost is made
 // again with the same bytes, by this or by PostPendingStatements, and api answers both with the one entry. Until then
-// it answers ErrSidecarActPending: the decision is made, and nobody is told that it was refused.
+// it answers ErrSidecarActPending: the decision is made, and nobody is told that it was refused. So it does while the
+// device that holds the network's store is away, where the pending statements keep no grant: the decision's own journal
+// does, and files it at the first sync that finds the holder.
 func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (uint64, error) {
 	envelope := &bridge.Signed{}
 	if err := proto.Unmarshal(signed, envelope); err != nil {
@@ -358,6 +360,9 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 		return 0, err
 	}
 	pin, err := self.sidecar.postPendingInOrder(ctx, pending)
+	if offline, away := EvsHolderOfflineOf(err); away {
+		return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, offline)
+	}
 	if errors.Is(err, ErrSidecarActRefused) {
 		return 0, err
 	}

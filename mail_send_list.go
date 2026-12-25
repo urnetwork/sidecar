@@ -10,7 +10,8 @@
 //	          by an empty state
 //	open      with Open, the sends still on their way or needing the person alone, for B1's row and the Outbox, whether
 //	          or not this mailbox keeps a copy: every or/ record with such an outcome, every o/ entry no host has
-//	          started and this device's own sends its queue still holds. A failed send whose copy the person moved to
+//	          started, this device's own sends its queue still holds and those whose change the mailbox's holder
+//	          refused (mail_send_copy_refused.go). A failed send whose copy the person moved to
 //	          Trash is seen to and leaves this list, so the row need not stand for or/'s 30 days; one still on its way
 //	          stays, since moving a copy stops nothing. While the mailbox's holder is away a send this device queued
 //	          is told without its copy where the cache holds none
@@ -370,13 +371,12 @@ func (self *MailClient) sendOutcomes(ctx context.Context, mailbox *mailSmtpMailb
 		return ctx.Err()
 	}
 
-	files, err := self.store.List(mailSentChangePrefix)
+	sendIds, err := self.pendingSendIds()
 	if err != nil {
 		return nil, false, err
 	}
-	for _, file := range files {
-		sendId, ok := mailSentChangeSendId(file.Name)
-		if !ok || !looks(sendId) {
+	for _, sendId := range sendIds {
+		if !looks(sendId) {
 			continue
 		}
 		result, err := self.pendingSentResult(ctx, mailbox, sendId)

@@ -81,8 +81,11 @@ token    {scp_<C>}tok projects sidecar_push_token at the revision {scp_<C>}tokre
 rate     per client, one wake per 10 s, plus one at the window's end if a hint arrived inside it; per APNs
          device 3 an hour (§18.7), per FCM device and topic 1 a minute; §6's hourly key for POST /sidecar/wake;
          counters under {wake_<C>}, each expiring within 1 h
-errors   429 and 5xx: at most 3 retries with backoff; APNs 410 or FCM UNREGISTERED tombstones the row only
-         while its revision equals the tokrev read with that token, then applies the tombstone (§18.7)
+errors   429 and 5xx: at most 3 retries with backoff, or after the vendor's Retry-After where that is longer, and
+         none past the entry's 60 s; an entry waits for its retry in the heap and never at a worker, so no vendor's
+         wait keeps another device's wake, and its window and cap are taken once; APNs 410 or FCM UNREGISTERED
+         tombstones the row only while its revision equals the tokrev read with that token, then applies the
+         tombstone (§18.7)
 metrics  by platform, topic and result, never ids or tokens; sized for twice Y2's 6,000 hints/s
 ```
 
@@ -975,7 +978,9 @@ api        api            next, behind restore_hold, before api's public routes,
                           CreateContract reopen, its end clearing the hold:
                           verifies each network's proj/ entries past its restored network_acl_head as §7.9's
                           readers do, advancing the head (n, A_n, has_document), so a first policy document
-                          filed after the dumps holds; re-applies §7.10's api effects, idempotent (§7.9), for
+                          filed after the dumps holds; lists each restored head whose log the store does not
+                          hold (network-log-gone), an account or a hosted store deleted after the dump, which ops
+                          deletes again; re-applies §7.10's api effects, idempotent (§7.9), for
                           every removal or revocation recorded after the older dump's snapshot, in proj/
                           (behind the head too), projrows/' revoked_at, the restored network_admin_event rows
                           or a restored client's deactivate_time (server/db_migrations.go:3481), their DKIM and

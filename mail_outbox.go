@@ -208,6 +208,11 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 	if len(args.EffectKey) != mailEffectKeyByteCount || args.Sender == "" || len(args.Recipients) == 0 || message.Size() == 0 {
 		return nil, ErrMailOutboxInvalid
 	}
+	for _, recipient := range args.Recipients {
+		if _, _, ok := SplitSmtpEnvelopeAddress(recipient); !ok {
+			return nil, fmt.Errorf("%w: a recipient no RCPT carries", ErrMailOutboxInvalid)
+		}
+	}
 	if self.waits != nil && self.waits() {
 		// the hosted outbox takes no writes in a downgrade's grace (D-SMTP-24)
 		return nil, ErrMailOutboxWaits

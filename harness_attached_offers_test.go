@@ -121,3 +121,34 @@ func TestAttachedDeviceOffers(t *testing.T) {
 	publish()
 	check(0, false)
 }
+
+// D-HARN-21. The laptop dates its file by its own clock. One that runs ahead of the phone's hid every session it offers
+// for as long as it is ahead, after each write. A file is as old as its time is far from now, either way, so a clock
+// that is hours wrong greys the sessions and one a day wrong offers none.
+func TestAttachedOffersOfAWriterWhoseClockIsAhead(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	ctx := t.Context()
+	writer, reader := testAttachedVault(t, env.laptop), testAttachedVault(t, env.phone)
+	now := env.world.clock.Now()
+	for _, written := range []struct {
+		ahead time.Duration
+		count int
+		stale bool
+	}{
+		{ahead: time.Second, count: 1},
+		{ahead: 10 * time.Minute, count: 1},
+		{ahead: 75*time.Minute - time.Second, count: 1},
+		{ahead: 75 * time.Minute, count: 1, stale: true},
+		{ahead: 24 * time.Hour},
+	} {
+		env.world.clock.Set(now.Add(written.ahead))
+		if err := writer.publish(ctx, "laptop", []*attachedSession{testAttachedSession()}); err != nil {
+			t.Fatal(err)
+		}
+		env.world.clock.Set(now)
+		offers, err := reader.offers(ctx)
+		if err != nil || len(offers) != written.count || 0 < written.count && offers[0].stale != written.stale {
+			t.Errorf("a laptop %s ahead offers %d sessions, want %d (closed: %t): %v", written.ahead, len(offers), written.count, written.stale, err)
+		}
+	}
+}

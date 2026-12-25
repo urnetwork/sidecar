@@ -7,7 +7,8 @@
 //	         a colleague, a git push that evs_local_leave.go could not bring over, and the record entries sealed for a
 //	         log of the store left, each of which its log orders and its reader checks, so no other log can take one
 //	joined   a device that came to another network's store since holds it all the same, and what was on its way onto its
-//	         island and had not come stays with it: that store takes none of it
+//	         island and had not come stays with it: that store takes none of it. Its island named the network's store in
+//	         place is no other store, and takes it on
 //	import   what an import of an older export took from the store in use and this device still held: the versions past
 //	         the export, and the changes that waited for the store it was taken from (evs_imported_aside.go), listed on
 //	         an island and on the network's store alike
@@ -17,10 +18,11 @@
 //	         (SidecarStorageState.Left), and StorageLeft, item by item
 //	export   ExportStorageLeft writes it into a new folder that any program reads: a file change's files, a deposit's
 //	         bytes, a git bundle a repo, the record's canonical lines with their bodies (RECORD.md section 9), and
-//	         index.jsonl, a line an item. A bundle holds of a git-lfs file its pointer alone, so the index names each such
-//	         file with where its content is. It is the person's own act, since text leaves the sealed store, and it
-//	         changes nothing here. What is kept here exists nowhere else, so one item that does not read, or that the
-//	         folder does not take, stops no other: the index names it with why
+//	         index.jsonl, a line an item. A push that a later one took off its branch lies in its bundle at a ref that no
+//	         clone brings, so the index names each push's ref. A bundle holds of a git-lfs file its pointer alone, so it
+//	         names each such file too, with where its content is. It is the person's own act, since text leaves the sealed
+//	         store, and it changes nothing here. What is kept here exists nowhere else, so one item that does not read, or
+//	         that the folder does not take, stops no other: the index names it with why
 //
 // Everywhere but the http legs and the iOS extension; a git bundle on the desktop legs alone, whose mounts hold it.
 
@@ -170,7 +172,7 @@ func (self *Sidecar) storageLeft() ([]*evsQueueRecord, map[string]string, []*sto
 	if !initialized || client == nil || self.StorageJoinRebinding() {
 		return nil, nil, nil, nil
 	}
-	island := inUse.Mode == StorageModeIsland
+	island := inUse.Mode == StorageModeIsland || self.storageNamedOwnIsland(inUse)
 	state, err := self.verifiedConfigState()
 	if err != nil && !island {
 		// no state of the network's log yet, as while its holder is away: which store a change is for is not judged
@@ -215,7 +217,9 @@ type storageLeftIndexLine struct {
 	Path   string `json:"path,omitempty"`
 	MadeMs int64  `json:"made_ms"`
 	// the file under the export's folder, "" for a removal and for what could not be read
-	File    string `json:"file,omitempty"`
+	File string `json:"file,omitempty"`
+	// the ref of a git push in its bundle: a clone brings a branch alone, and any other is fetched by its name
+	Ref     string `json:"ref,omitempty"`
 	Removed bool   `json:"removed,omitempty"`
 	Count   int    `json:"count,omitempty"`
 	Error   string `json:"error,omitempty"`
@@ -225,6 +229,8 @@ type storageLeftIndexLine struct {
 type storageLeftBundle struct {
 	// for each push why its commits are not in the bundle, nil where they are
 	Unread []error
+	// for each push the ref of the bundle that has them, "" for none
+	Refs []string
 	// the files whose content git-lfs keeps beside git
 	Lfs []*storageLeftBundleLfs
 }
@@ -481,7 +487,7 @@ func (self *storageLeftExporter) git(ctx context.Context, repoId Id, records []*
 		case bundle.Unread[i] != nil:
 			self.leftOut(line, &storageLeftUnread{err: bundle.Unread[i]})
 		default:
-			line.File = file
+			line.File, line.Ref = file, bundle.Refs[i]
 		}
 	}
 	if bundle == nil {

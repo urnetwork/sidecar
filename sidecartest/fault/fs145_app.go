@@ -198,16 +198,16 @@ func fs145AppCreate(ctx context.Context, world *fs145World, args *sidecar.CloudP
 }
 
 // Follows what the app tells of the run to its end (fs145AppCreate).
-func (run *fs145AppRun) follow(ctx context.Context, steps <-chan *Fs145AppResource) (*sidecar.CloudCreateResult, error) {
-	world, name := run.world, run.name
+func (self *fs145AppRun) follow(ctx context.Context, steps <-chan *Fs145AppResource) (*sidecar.CloudCreateResult, error) {
+	world, name := self.world, self.name
 	until := time.After(sidecartest.Scaled(fs145AppTimeout))
 	for {
-		step, open, err := run.next(ctx, steps, until)
+		step, open, err := self.next(ctx, steps, until)
 		if err != nil {
 			return nil, err
 		}
 		if step != nil {
-			if err := run.show(step); err != nil {
+			if err := self.show(step); err != nil {
 				return nil, err
 			}
 			switch step.State {
@@ -217,25 +217,25 @@ func (run *fs145AppRun) follow(ctx context.Context, steps <-chan *Fs145AppResour
 					return nil, &Fs145AppError{Code: step.Code, Message: step.Message}
 				}
 				record := world.world.Stacks().Record(step.StackId)
-				if !run.approved || record == nil {
+				if !self.approved || record == nil {
 					return nil, fmt.Errorf("%s runs without its approval or its record", name)
 				}
 				return &sidecar.CloudCreateResult{Record: record, Label: sidecar.ComputeLabel(step.Label), Holder: step.Holder}, nil
 			case fs145AppCreating:
 			default:
-				if again, err := run.tryAgain(ctx, step); err != nil {
+				if again, err := self.tryAgain(ctx, step); err != nil {
 					return nil, err
 				} else if again != nil {
 					steps = again
 					continue
 				}
-				return nil, run.stopped(ctx, step)
+				return nil, self.stopped(ctx, step)
 			}
 		}
 		if !open {
-			return nil, fmt.Errorf("the app left %s's create at %+v", name, run.shown)
+			return nil, fmt.Errorf("the app left %s's create at %+v", name, self.shown)
 		}
-		if err := run.attend(ctx); err != nil {
+		if err := self.attend(ctx); err != nil {
 			return nil, err
 		}
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 func TestHarnessExactAgentConfigToolsKeepApprovalScope(t *testing.T) {
-	checkHarnessAgentConfigTools(t, "apps/example/GEMINI.md", "apps/example/.github/copilot-instructions.md")
+	checkHarnessAgentConfigTools(t, "apps/example/GEMINI.md", "apps/example/.github/copilot-instructions.md", "apps/example/claude.md")
 }
 
 func TestHarnessAgentConfigDirectoryToolsKeepApprovalScope(t *testing.T) {

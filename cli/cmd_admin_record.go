@@ -66,6 +66,10 @@ func urAdminRecordMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		Confirm: true,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			repoId, err := records.fileNewTeamRecord(ctx)
+			if errors.Is(err, sidecar.ErrTeamRecordStands) {
+				// said here, since a command reads the daemon's error as text alone
+				return nil, fmt.Errorf("%w; ur evs delete declines it", err)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -86,9 +90,6 @@ func runUrAdminRecord(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	reply := &urAdminRecordReply{}
 	if err := cli.callDaemon(ctx, urMethodAdminRecordNew, nil, true, reply); err != nil {
-		if errors.Is(err, sidecar.ErrTeamRecordStands) {
-			return fmt.Errorf("%w; ur evs delete declines it", err)
-		}
 		return err
 	}
 	cli.printf("the team record is %s\n", reply.RepoId)

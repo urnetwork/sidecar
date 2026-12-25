@@ -289,6 +289,33 @@ func templateNextest(reader string, exit int) (string, int) {
 	return "junit", -1
 }
 
+// ESLint ends with 2, its report written whole, where its list of suppressions has more than the code does: a fix took
+// one of them away, and only the check's own list, which no fix may change, would say so. What the report holds decides,
+// and a run that broke off writes none.
+func templateEslintExit(reader string, output []byte, exit int) int {
+	if reader != "eslint" || exit != 2 {
+		return exit
+	}
+	var files []struct {
+		FilePath string
+		Messages []struct{ Fatal bool }
+	}
+	if json.Unmarshal(output, &files) != nil || len(files) == 0 {
+		return exit
+	}
+	found := 0
+	for _, file := range files {
+		for _, message := range file.Messages {
+			if message.Fatal {
+				// it couldn't read a file
+				return exit
+			}
+			found = 1
+		}
+	}
+	return found
+}
+
 // Reads only the expected structure for each tool. The service never interprets messages as instructions.
 func templateReadCheck(reader string, output []byte, exit int) ([]string, error) {
 	if findings, known, err := templateLintFindings(reader, output, exit); known {
@@ -298,6 +325,7 @@ func templateReadCheck(reader string, output []byte, exit int) ([]string, error)
 		return findings, err
 	}
 	reader, exit = templateNextest(reader, exit)
+	exit = templateEslintExit(reader, output, exit)
 	// Exit one can denote findings. No larger code or killed process proves
 	// the scan ran to completion, even when the partial output decodes.
 	if exit < 0 || exit > 1 {
@@ -336,13 +364,13 @@ func templateReadCheck(reader string, output []byte, exit int) ([]string, error)
 				findings = append(findings, file.FilePath+" "+string(message))
 			}
 		}
-	case "paths", "format-diff":
-		for line := range strings.Lines(string(output)) {
-			if text := strings.TrimSpace(line); text != "" {
-				findings = append(findings, text)
-			}
+	case "paths":
+		findings = templateTextFindings(output)
+		if exit != 0 {
+			return nil, errTemplateReport
 		}
-		if exit != 0 && (reader != "format-diff" || exit != 1) {
+	case "format-diff":
+		if findings = templateFormatFindings(output); exit != 0 && exit != 1 {
 			return nil, errTemplateReport
 		}
 	case "json-lines", "cargo":

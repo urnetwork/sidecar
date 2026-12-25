@@ -1164,6 +1164,9 @@ type daemonSocketListen struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// held while the listener is told the serving state, so what it is told last is the newest; taken before stateLock
+	servingLock sync.Mutex
+
 	stateLock sync.Mutex
 	serving   bool
 	probing   bool
@@ -1208,23 +1211,36 @@ func (self *daemonSocketListen) forward(conn *SocketConn) {
 
 // The target refused: serving false, and one probe loop dialing it again (§9.9).
 func (self *daemonSocketListen) refused() {
-	startProbe, setServing := func() (bool, bool) {
+	startProbe, changed := func() (bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		setServing := self.serving
+		changed := self.serving
 		self.serving = false
 		if self.probing {
-			return false, setServing
+			return false, changed
 		}
 		self.probing = true
-		return true, setServing
+		return true, changed
 	}()
-	if setServing {
-		self.listener.SetServing(false)
+	if changed {
+		self.tellServing()
 	}
 	if startProbe {
 		go self.probe()
 	}
+}
+
+// Tells the listener the serving state as it stands: a probe's answer and a refusal that cross each tell it, and the
+// second of them tells the newer state, whichever changed it.
+func (self *daemonSocketListen) tellServing() {
+	self.servingLock.Lock()
+	defer self.servingLock.Unlock()
+	serving := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.serving
+	}()
+	self.listener.SetServing(serving)
 }
 
 // Dials the target every TargetProbeInterval until it answers, then serves again. Ends with the forward.
@@ -1246,7 +1262,7 @@ func (self *daemonSocketListen) probe() {
 			self.serving = true
 			self.probing = false
 		}()
-		self.listener.SetServing(true)
+		self.tellServing()
 		return
 	}
 }

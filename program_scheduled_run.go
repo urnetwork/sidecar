@@ -178,7 +178,7 @@ func (self *programScheduleView) write(ctx context.Context, head *programSchedul
 	case ProgramScheduleRunning:
 		body.LastResultJson = nil
 	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
-		raw, err := result.Template.encode(&self.store.settings)
+		raw, err := result.Template.redactedFor(self.record).encode(&self.store.settings)
 		if err != nil {
 			return err
 		}

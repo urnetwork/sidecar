@@ -10,9 +10,10 @@
 //	change   30, 7 and 1 days before Pro’s migration ends (QD-1933)
 //
 // Each warning raised is kept by its key (network, kind, end and lead) in grace.notices beside storage.state, so a
-// restart raises none again; a device that was away past several leads raises the newest one alone. An end that moves
-// keys anew, since its warnings then fall on new days. Paying or upgrading clears the grace, which clears the fields;
-// the kept keys stay, since a later grace has a later end.
+// restart raises none again, and a file that does not read counts as empty, a warning twice rather than never; a device
+// that was away past several leads raises the newest one alone. An end that moves keys anew, since its warnings then
+// fall on new days. Paying or upgrading clears the grace, which clears the fields; the kept keys stay, since a later
+// grace has a later end.
 //
 // The storage component runs the source while the instance is open (storage_component.go): it starts it at each Open
 // transition, checks it again at each limits answer and closes it at the lock. Whether this device is an Owner's is
@@ -234,7 +235,10 @@ func (self *StorageGraceStatus) raiseDue(kind string, end time.Time, now time.Ti
 	}
 	notices, err := readStorageGraceNotices(store)
 	if err != nil {
-		return err
+		// a file that does not read would hold back every warning until the hosted copies are deleted: one warning
+		// raised twice is the smaller harm, and the write below replaces it
+		self.sidecar.log.Warningf("[storage]the grace warnings already raised are not known, so the one due is raised: %s", err)
+		notices = &storageGraceNotices{Version: storageGraceNoticesVersion}
 	}
 	key := storageGraceNoticeKey(networkId, kind, end, lead)
 	if slices.Contains(notices.Keys, key) {

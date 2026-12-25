@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -311,13 +312,18 @@ func (self *urBridgeBackend) PairedRoutes(ctx context.Context) ([]*sidecar.Bridg
 }
 
 func (self *urBridgeBackend) ResolveSidecar(ctx context.Context, name string) (sidecar.Id, error) {
+	return self.config.resolveSidecar(ctx, name)
+}
+
+// The sidecar a person names, by its id, or by its private name or overlay address in the network.
+func (self *urBridgeConfig) resolveSidecar(ctx context.Context, name string) (sidecar.Id, error) {
 	if id, err := sidecar.ParseId(name); err == nil {
 		return id, nil
 	}
-	if self.config.Resolve == nil {
+	if self.Resolve == nil {
 		return sidecar.Id{}, fmt.Errorf("%q is not a sidecar's id", name)
 	}
-	return self.config.Resolve(ctx, name)
+	return self.Resolve(ctx, name)
 }
 
 func (self *urBridgeBackend) Expose(ctx context.Context, origin *sidecar.BridgeFileOrigin, request *sidecar.BridgeRouteRequest) (*sidecar.BridgeFiling, error) {
@@ -352,9 +358,13 @@ func (self *urBridgeBackend) ForwardRoute(ctx context.Context, request *sidecar.
 }
 
 // Dials over ur tun while it carries this network, whose routes hold the network's addresses, and over the userspace
-// stack otherwise, which takes the bridge's receiver (the file's comment).
+// stack otherwise, which takes the bridge's receiver (the file's comment). An address ur tun does not carry, inside a
+// block it leaves to another network or a route another program holds, is refused: the OS would send it elsewhere.
 func (self *urBridgeBackend) DialForward(ctx context.Context, network string, address netip.AddrPort) (net.Conn, error) {
 	if tun := self.backends.bridges.tunStatus(); tun != nil && tun.NetworkId == self.network.networkId {
+		if !urTunCarries(tun, address.Addr()) {
+			return nil, fmt.Errorf("%w: %s", errUrTunCarriesNot, address.Addr())
+		}
 		dialer := &net.Dialer{}
 		return dialer.DialContext(ctx, network, address.String())
 	}
@@ -378,6 +388,14 @@ func (self *urBridgeBackend) DialForward(ctx context.Context, network string, ad
 	}
 	stack.attach()
 	return stack.dial(ctx, network, address)
+}
+
+// Whether one of the routes the tun put on the host holds address.
+func urTunCarries(status *urTunStatus, address netip.Addr) bool {
+	return slices.ContainsFunc(status.Routes, func(route string) bool {
+		prefix, err := netip.ParsePrefix(route)
+		return err == nil && prefix.Contains(address.Unmap())
+	})
 }
 
 // Ends the backend's stack.
@@ -509,8 +527,9 @@ func urBridgePrefixText(prefix *bridge.BridgeIpv4Prefix) string {
 	return netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(address >> 24), byte(address >> 16), byte(address >> 8), byte(address)}), int(min(prefix.GetLength(), 32))).String()
 }
 
-// One ledger rule as the listing shows it, by its opaque id.
-func urBridgeRuleOf(rule *sidecar.BridgeLedgerRule, sidecarId sidecar.Id) *sidecar.DaemonBridgeRule {
+// One ledger rule as the listing shows it, by its opaque id, a remapped route's exposed prefix read into block, the one
+// in force.
+func urBridgeRuleOf(rule *sidecar.BridgeLedgerRule, sidecarId sidecar.Id, block netip.Prefix) *sidecar.DaemonBridgeRule {
 	listed := &sidecar.DaemonBridgeRule{
 		RuleId:    hex.EncodeToString(rule.RuleId),
 		Kind:      "route",
@@ -532,8 +551,18 @@ func urBridgeRuleOf(rule *sidecar.BridgeLedgerRule, sidecarId sidecar.Id) *sidec
 		listed.State = "pending"
 	}
 	if rule.Route != nil {
+		if rule.Route.GetKind() == bridge.BridgeRouteKind_BRIDGE_ROUTE_KIND_EXIT {
+			// an exit's body holds no prefix
+			listed.Prefixes = append(listed.Prefixes, "0.0.0.0/0")
+		}
 		for _, prefix := range rule.Route.GetPrefixes() {
 			listed.Prefixes = append(listed.Prefixes, urBridgePrefixText(prefix))
+		}
+		if exposed := rule.Route.GetExposedPrefix(); exposed != nil && block.IsValid() && block.Addr().Is4() {
+			octets := block.Masked().Addr().As4()
+			listed.Exposed = urBridgePrefixText(&bridge.BridgeIpv4Prefix{
+				Address: uint32(octets[0])<<24 | uint32(octets[1])<<16 | exposed.GetAddress()&0xffff, Length: exposed.GetLength(),
+			})
 		}
 	}
 	if rule.Map != nil {
@@ -580,7 +609,7 @@ func urBridgeListOf(networkId sidecar.Id, sidecarId sidecar.Id, status device.Br
 		waits[string(wait.Kind)] += max(wait.Count, 1)
 	}
 	for _, rule := range rules {
-		list.Rules = append(list.Rules, urBridgeRuleOf(rule, sidecarId))
+		list.Rules = append(list.Rules, urBridgeRuleOf(rule, sidecarId, status.Block))
 		if rule.Pending && rule.Withdrawn == nil {
 			waits["seal"] += 1
 		}

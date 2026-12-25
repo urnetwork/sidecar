@@ -358,17 +358,20 @@ type EvsSettings struct {
 	TeamRepoMaxRetryWait time.Duration
 	TeamRepoTierWait     time.Duration
 	// Signing a merged repo's EvsMoved again after the device that signed it (sidecar_moved_again.go). A removal, its
-	// review and a base each give it MovedAgainWait, 10 s. Of several devices that may, each after the first waits its
+	// review and a base each look at all the repos they concern within MovedAgainWait, 10 s, and one repo's or one ref's
+	// step takes no longer, so a store that does not answer keeps nobody longer and one that does is asked to the end,
+	// MovedAgainParallelCount, 4, at once. Of several devices that may, each after the first waits its
 	// place times MovedAgainTurnWait, 1 min. One that fails goes again after MovedAgainRetryWait, 10 s, doubled to at
 	// most MovedAgainMaxRetryWait, 10 min, until it stands. A config writer holds a base over one that is owed
 	// still, from when it saw the end: its own loop's for MovedAgainHold, 1 h, and one a person's change or a removal
 	// waits for for MovedAgainSaveHold, 1 min, so a store that takes none ends no network's log.
-	MovedAgainWait         time.Duration
-	MovedAgainTurnWait     time.Duration
-	MovedAgainRetryWait    time.Duration
-	MovedAgainMaxRetryWait time.Duration
-	MovedAgainHold         time.Duration
-	MovedAgainSaveHold     time.Duration
+	MovedAgainWait          time.Duration
+	MovedAgainParallelCount int
+	MovedAgainTurnWait      time.Duration
+	MovedAgainRetryWait     time.Duration
+	MovedAgainMaxRetryWait  time.Duration
+	MovedAgainHold          time.Duration
+	MovedAgainSaveHold      time.Duration
 	// How many times CreateRepo files and places again under another id after evs answers 409 REPO_PLACED, another
 	// creator having placed its id first (§11.8's place row; QD-927): 2. Each files a RepoCreate of its own.
 	RepoPlacedRetryCount int
@@ -518,6 +521,9 @@ type EvsSettings struct {
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
 	FileErasePartMaxCount     int
+	// The most keys one ERASE names where a file erasure has evs finish the slots of its committed ERASEs, 512, as a
+	// record's erasure names at most (RecordEraserSettings.EraseKeyCount). 0 or less names all at once.
+	FileEraseKeyCount int
 	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
 	// not yet: 30 s.
 	FileEraseGateWaitTimeout time.Duration
@@ -714,6 +720,7 @@ func DefaultEvsSettings() *EvsSettings {
 		TeamRepoMaxRetryWait:           10 * time.Minute,
 		TeamRepoTierWait:               time.Minute,
 		MovedAgainWait:                 10 * time.Second,
+		MovedAgainParallelCount:        4,
 		MovedAgainTurnWait:             time.Minute,
 		MovedAgainRetryWait:            10 * time.Second,
 		MovedAgainMaxRetryWait:         10 * time.Minute,
@@ -772,6 +779,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
 		FileErasePartMaxCount:          64,
+		FileEraseKeyCount:              512,
 		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,

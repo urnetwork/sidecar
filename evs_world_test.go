@@ -207,8 +207,10 @@ type evsTestWorld struct {
 	wholeSegments bool
 	beforeRead    func(read *protocol.EvsReadRequest)
 	mutatePath    func(reply *protocol.EvsReadPathReply)
-	headOverride  *protocol.EvsHeadSummary
-	headOnlyExact bool
+	// a directory that stands is served for every number, as evs serves one
+	directoriesUnnumbered bool
+	headOverride          *protocol.EvsHeadSummary
+	headOnlyExact         bool
 	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
 	nothingErased bool
 	// Whether a listing of the repo's refs says that the host takes back what a loss cost it.
@@ -988,6 +990,13 @@ func (self *evsTestWorld) pathReplyWithLock(named map[uint64]EvsTokenPath, versi
 	var locators []*protocol.EvsLocator
 	if served, ok := self.serveVersion[key]; ok && version == 0 {
 		version = served
+	}
+	if newest := state.versions[state.newest]; self.directoriesUnnumbered && state.removal == nil && newest != nil {
+		entry := &protocol.EvsEntryVersion{}
+		proto.Unmarshal(newest.entryBytes, entry)
+		if entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY) {
+			version = 0
+		}
 	}
 	var removal *protocol.EvsRemovalMarker
 	switch {

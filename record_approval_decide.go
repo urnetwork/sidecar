@@ -768,7 +768,8 @@ func approverPresenceKey(authority SidecarAuthority, identity *SidecarIdentity, 
 
 // Signs ApprovalCancel{approvalId} by the identity key and files it beside its request, in whichever of this device's
 // approval logs holds it, after the person's confirmation alone. A use reserved before it still completes (§16.6's
-// cancel row).
+// cancel row). ErrSidecarApprovalNotEligible for a request that neither asks this device's member nor was asked by a
+// sidecar of theirs, whose cancel would close nothing.
 func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
@@ -801,6 +802,8 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 			return nil
 		case errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
 			continue
+		case errors.Is(err, ErrRecordApprovalNotAsked):
+			return fmt.Errorf("%w: %w", ErrSidecarApprovalNotEligible, err)
 		}
 		return err
 	}

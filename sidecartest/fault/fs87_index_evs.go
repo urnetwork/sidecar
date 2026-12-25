@@ -19,7 +19,7 @@
 //	          run stands live; B's daemon still runs the moderated run and hands it to its next card with the other,
 //	          and that card, its first since D removed the path, reads the cards ref's erasure set through B's evs
 //	          binding (empty before the erasure, listing the run's document at the version erased after it, and
-//	          unread where its version's signer is no admin) and leaves the moderated run out (QD-1144), carrying the
+//	          the same once the admin who signed it has gone) and leaves the moderated run out (QD-1144), carrying the
 //	          other two above with no content change (QD-1106, owner decision 645): A's directory_list shows it at that
 //	          version, its document stands live in the cards ref's index above the tombstone, and search_agents on A's
 //	          search device finds it, while the moderated run stays out of all three; B's daemon restarts, and a card
@@ -496,14 +496,14 @@ func Fs87IndexOnEvsOf(net *Net, settings *Fs87IndexSettings) *Schedule {
 		{Advance: settings.WriteSpacing},
 		{Actor: fs87IndexWriterB, Action: func(ctx context.Context, net *Net) error {
 			// B's binding reads the erasure set as its return will: the moderated run's document listed at the version
-			// erased, the other run's nowhere, and nothing read where the set's signer is taken for no admin
+			// erased, the other run's nowhere, and the same once the admin whose CUT wrote the set has gone
 			names := [][]byte{state.runDocument(fs87IndexWriterB, state.erased), state.runDocument(fs87IndexWriterB, state.kept)}
 			if versions, err := state.erasedVersions(ctx, fs87IndexWriterB, world.IsAdmin, names...); err != nil || !slices.Equal(versions, []uint64{2, 0}) {
 				return fmt.Errorf("B's read of the erasure set after the erasure: %v, %v", versions, err)
 			}
 			noAdmin := func(sidecar.Id) bool { return false }
-			if _, err := state.erasedVersions(ctx, fs87IndexWriterB, noAdmin, names...); !errors.Is(err, sidecar.ErrDirectoryCardReturnUnchecked) {
-				return fmt.Errorf("B's read of a set whose signer is no admin: %v", err)
+			if versions, err := state.erasedVersions(ctx, fs87IndexWriterB, noAdmin, names...); err != nil || !slices.Equal(versions, []uint64{2, 0}) {
+				return fmt.Errorf("B's read of the erasure set once its signer has gone: %v, %v", versions, err)
 			}
 			// B's daemon still runs the moderated run, so its next card, its first since another signer removed the
 			// path, is handed both: the moderated run stays out, and the other comes back under a key no ERASE

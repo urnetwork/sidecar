@@ -30,7 +30,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"sync"
 	"time"
 )
@@ -315,7 +314,7 @@ func (self *sidecarTokenManager) refresh(byJwt string) sidecarRefreshOutcome {
 			switch {
 			case apiErr.Code == SidecarApiCodeRestoreRequired:
 				return self.restore()
-			case apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusOK:
+			case sidecarRefreshEndsClient(apiErr):
 				self.end(self.refusedReason(apiErr))
 				return sidecarRefreshEnded
 			}

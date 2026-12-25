@@ -9,8 +9,10 @@
 // pending-act/<statement id>, written before it and removed after it: version 1, the act's 16-byte id, its index in
 // the act (4 bytes, big endian), a kind byte, 0 for a plain statement and 1 for §7.10's stale revocation, which then
 // adds its Worker's and member's ids. PostPendingStatements posts an act's statements in act order, a stale revocation
-// re-checked first (identity_act_stale.go), and a statement kept alone in id order. One dropped so, refused or past its
-// not_after, that was a person's answer to an item of their approvals has them asked again (dropRefusedStatement).
+// re-checked first (identity_act_stale.go), and a statement kept alone in id order. A kept change of the AdminSet goes
+// again only while the admins stand as they did when it was signed (config_member_role.go). One dropped so, refused or
+// past its not_after, that was a person's answer to an item of their approvals has them asked again
+// (dropRefusedStatement).
 // Nothing here creates or unwraps a key.
 //
 // Away from the store's holder (Community, the log another device's; §11.11's queue row, §7.10's queued revocation;
@@ -366,12 +368,17 @@ var repostBundleAdmission func(self *Sidecar, ctx context.Context)
 // own to install, nothing else does. Nil on a leg that joins no store.
 var resumeBundleStoreJoin func(self *Sidecar)
 
+// Whether a pending statement, the end of a device's designation as the store's holder, would end a newer one of the same
+// device than its signer had seen (storage_acts.go). Nil on a leg that names no holder.
+var storeDesignationNamedSince func(self *Sidecar, ctx context.Context, pending *sidecarPendingStatement) (bool, error)
+
 // The statement is posted by the device's store join, not here.
 var errSidecarPendingAwaitsStore = errors.New("the auth key's admission waits for this device's store")
 
 // Posts one pending statement in its act's order: a stale revocation is re-checked first, and dropped unposted, with a
-// nil entry and no error, when its Worker holds a leaf again; one whose re-check cannot run stays pending. Else as
-// postPendingStatement.
+// nil entry and no error, when its Worker holds a leaf again; one whose re-check cannot run stays pending. So is the end
+// of a store designation once the same device is named again. A change of the AdminSet that was kept is dropped as
+// refused when the admins changed since it was signed (config_member_role.go). Else as postPendingStatement.
 func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPendingStatement) (*bridge.AuthPin, error) {
 	if bundleAdmissionAwaitsStore != nil && bundleAdmissionAwaitsStore(self, pending) && self.statementTime().UnixMilli() < pending.notAfterMs {
 		return nil, errSidecarPendingAwaitsStore
@@ -396,6 +403,15 @@ func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPen
 			return nil, err
 		}
 	}
+	if storeDesignationNamedSince != nil && self.statementTime().UnixMilli() < pending.notAfterMs {
+		named, err := storeDesignationNamedSince(self, ctx, pending)
+		if err != nil {
+			return nil, err
+		}
+		if named {
+			return nil, self.dropPendingStatement(pending)
+		}
+	}
 	if pending.act != nil && pending.act.stale != nil && self.statementTime().UnixMilli() < pending.notAfterMs {
 		post, err := self.recheckStaleRevocation(ctx, pending.act.stale)
 		if err != nil {
@@ -403,6 +419,16 @@ func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPen
 		}
 		if !post {
 			return nil, self.dropPendingStatement(pending)
+		}
+	}
+	if pending.stored && self.statementTime().UnixMilli() < pending.notAfterMs {
+		if err := self.recheckAdminSet(ctx, pending); err != nil {
+			if errors.Is(err, ErrSidecarActRefused) {
+				if dropErr := self.dropRefusedStatement(pending); dropErr != nil {
+					return nil, dropErr
+				}
+			}
+			return nil, err
 		}
 	}
 	return self.postPendingStatement(ctx, pending)
@@ -522,6 +548,27 @@ func (self *sidecarPendingStatement) revokes() bool {
 		return false
 	}
 	return sidecarQueuedRevocation(bridge.SignedType(signed.GetType()), signed.GetBody())
+}
+
+// The AdminSet a pending statement is, or proposes; nil for any other statement and for bytes that do not parse.
+func (self *sidecarPendingStatement) adminSet() *protocol.AdminSet {
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(self.signed, signed) != nil {
+		return nil
+	}
+	signedType, body := bridge.SignedType(signed.GetType()), signed.GetBody()
+	if signedType == bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
+		proposal := &protocol.AuthorityProposal{}
+		if proto.Unmarshal(body, proposal) != nil {
+			return nil
+		}
+		signedType, body = bridge.SignedType(proposal.GetStatementType()), proposal.GetStatement()
+	}
+	adminSet := &protocol.AdminSet{}
+	if signedType != bridge.SignedType_SIGNED_ADMIN_SET || proto.Unmarshal(body, adminSet) != nil {
+		return nil
+	}
+	return adminSet
 }
 
 // Whether a pending statement names a store indexer; false for bytes that do not parse.
@@ -687,7 +734,7 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 // The retry interval of a pending statement.
 func (self *SidecarSettings) pendingStatementRetryInterval() time.Duration {
 	if self.PendingStatementRetryInterval <= 0 {
-		return 30 * time.Second
+		return DefaultSidecarSettings().PendingStatementRetryInterval
 	}
 	return self.PendingStatementRetryInterval
 }

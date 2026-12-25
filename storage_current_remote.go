@@ -564,8 +564,9 @@ func (self *storageRemoteStore) announce() {
 			}
 			if sidecar := self.sidecar.Value(); sidecar != nil {
 				sidecar.StorageChanged()
-				if _, silentFor := sidecar.silentStoreBeforeUpgrade(); silentFor != nil {
-					// the plan names the hosted store, so the one this device uses may have moved there
+				if _, remote := sidecar.remoteStoreBeforeUpgrade(); remote != nil {
+					// the plan names the hosted store, so the one this device uses may have moved there, and a holder that
+					// is back from an older copy of it does not say so
 					sidecar.storageJoin().signal(false)
 					sidecar.startStorageJoin()
 				} else if _, silentFor := sidecar.silentNetworkStore(); silentFor != nil {
