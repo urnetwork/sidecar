@@ -1058,6 +1058,34 @@ func TestADenialIsRevokedAtItsOwnPosition(t *testing.T) {
 	}
 }
 
+// A removal read past a hold is denied at its own position at once, and hides nothing that the log brings below it once
+// it reads on there: the next entry's denial, and the compile that another wants.
+func TestADenialPastAHoldLeavesTheEntriesBelowIt(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	tip := world.net.n
+	world.events.waitFor(t, "the first state", func(event string) bool { return strings.HasPrefix(event, "state ") })
+	removed := NewId()
+	past := &BridgeConfigEntry{N: tip + 9, Denials: []BridgeDenial{{Type: bridge.SignedType_SIGNED_SIDECAR_REVOKE, Id: removed.Bytes()}}, Pure: true, PastHold: true}
+	if err := component.onRun(func() { component.handEntries([]*BridgeConfigEntry{past}) }); err != nil {
+		t.Fatal(err)
+	}
+	revoke := fmt.Sprintf("revoke %s %x at %d", bridge.SignedType_SIGNED_SIDECAR_REVOKE, removed.Bytes(), tip+9)
+	world.events.waitFor(t, "the removal past the hold", func(event string) bool { return event == revoke })
+
+	n := world.post(world.peer, bridge.SignedType_SIGNED_BRIDGE_EGRESS, world.net.bridgeEgress(world.peer.sidecarId, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, nil))
+	world.events.waitFor(t, "a state at the next entry", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d ", n)) })
+	n = world.post(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	if tip+9 <= n {
+		t.Fatalf("the entry at %d is not below the removal", n)
+	}
+	revoke = fmt.Sprintf("revoke %s %x at %d", bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.peer.sidecarId.Bytes(), n)
+	world.events.waitFor(t, "the denial below the removal", func(event string) bool { return event == revoke })
+}
+
 // 12.2.5's gate: the generation's NAT is built with the device role's hook in its settings, and the provider only
 // after the catch-up's state; the provider ends with its generation.
 func TestNoProviderBeforeHook(t *testing.T) {
