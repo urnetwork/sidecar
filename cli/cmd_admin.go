@@ -429,7 +429,8 @@ func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId side
 // admin.members.plan's and admin.members.act's params.
 type urMemberRevokeParams struct {
 	MemberId sidecar.Id `json:"member_id"`
-	// The act's alone: the person read which shared inboxes lose their keys and removes the member all the same.
+	// The act's alone: the person read which shared inboxes lose their keys, and which repos what was moved into them, and
+	// removes the member all the same.
 	LoseInboxes bool `json:"lose_inboxes,omitempty"`
 }
 

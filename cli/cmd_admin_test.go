@@ -361,6 +361,22 @@ func TestAdminMembersRemoveIsHeldForAnInboxsKeys(t *testing.T) {
 	if code := cli.main(context.Background(), remove); code != urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
 		t.Fatalf("a removal with nothing to hold it: exit %d, signed with %v", code, target.loses)
 	}
+
+	// held for a repo alone: no word of an inbox that nobody named
+	moved := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Moved: true, Keys: sidecar.InboxKeysNobody}
+	target.plan.Inboxes = []*sidecar.InboxKeys{moved}
+	stderr.Reset()
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), remove); code == urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
+		t.Fatalf("a removal held for a repo: exit %d, signed with %v", code, target.loses)
+	}
+	if !strings.Contains(tty.written.String(), moved.Notice()) || !strings.Contains(stderr.String(), "a repo what they moved into it") {
+		t.Errorf("a removal held for a repo says:\n%s\n%s", tty.written.String(), stderr.String())
+	}
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), append(slices.Clone(remove), "--lose-inboxes")); code != urExitOk || strings.Contains(tty.written.String(), "these inboxes") {
+		t.Errorf("a repo's loss confirmed: exit %d: %s", code, tty.written.String())
+	}
 }
 
 // A device that can't read the team's log to its end, its store away or gone for good, can't say what a removal takes

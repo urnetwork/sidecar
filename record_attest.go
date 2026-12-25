@@ -73,7 +73,7 @@ type RecordAttestArgs struct {
 }
 
 // Files a person's statement and answers its entries as Append does: the vault's, then in a team the team record's and
-// the vault's copy of it. A confirmed command only.
+// the vault's copy of it. A confirmed command only. ErrRecordLogUnread before this device has read the network's config.
 func (self *SidecarRecord) Attest(ctx context.Context, args *RecordAttestArgs) ([]*RecordEntryRef, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no request", ErrRecordAttestArgs)
@@ -91,7 +91,12 @@ func (self *SidecarRecord) Attest(ctx context.Context, args *RecordAttestArgs) (
 	if !args.Confirmed {
 		return nil, ErrRecordAttestUnconfirmed
 	}
-	if _, ok := self.writer.auth().Member(self.writer.sidecarId); !ok {
+	auth := self.writer.auth()
+	if _, ok := auth.Member(self.writer.sidecarId); !ok {
+		if _, unread := auth.(RecordAuthUnavailable); unread {
+			// whose device this is the config says, and it may well be a member's
+			return nil, ErrRecordLogUnread
+		}
 		return nil, ErrRecordAttestNoMember
 	}
 	if err := ctx.Err(); err != nil {

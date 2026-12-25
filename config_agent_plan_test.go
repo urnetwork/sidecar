@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -80,6 +81,33 @@ func TestAnAgentPlanNamesItsThreeCapabilitiesApart(t *testing.T) {
 	plain, err := net.log.State().AgentRevokePlan(first.sidecarId, AgentActRevoke, false, 0)
 	if err != nil || plain.Delegation.AuthorityEnds || plain.Offer == "" {
 		t.Errorf("a plain revocation ends the authority: %v", err)
+	}
+}
+
+// A Delegation whose key leaked at a time the log has folded away is revoked from that time all the same: the agent it
+// admitted then parks, and the one from before stands. From the first entry kept, both would stand with nobody told.
+func TestALeakedDelegationsTimeReachesPastWhatTheLogKeeps(t *testing.T) {
+	net, delegation, first, second, _ := newTestConfigAgentNet(t)
+	for version := range uint64(3) {
+		net.fold(net.owner, net.n, version+2)
+	}
+	state := net.log.State()
+	before, leaked := state.SidecarRow(first.sidecarId), state.SidecarRow(second.sidecarId)
+	if net.log.keptFrom <= leaked.GetAdmittedAt() {
+		t.Fatalf("the log keeps its entries from %d, back to the admission at %d", net.log.keptFrom, leaked.GetAdmittedAt())
+	}
+	sinceN, ok := state.positionSince(time.UnixMilli(leaked.GetAdmittedTimeMs()))
+	if !ok || sinceN <= before.GetAdmittedAt() || leaked.GetAdmittedAt() < sinceN {
+		t.Errorf("the time of the admission at %d is position %d, %v, the one before it at %d", leaked.GetAdmittedAt(), sinceN, ok, before.GetAdmittedAt())
+	}
+	revoke, err := state.DelegationRevokeStatement(delegation.id, true, sinceN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoke.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION_REVOKE, revoke)
+	if state := net.log.State(); !state.Parked(second.sidecarId) || state.Parked(first.sidecarId) {
+		t.Errorf("parked: the agent admitted since %v, the one before %v", state.Parked(second.sidecarId), state.Parked(first.sidecarId))
 	}
 }
 
