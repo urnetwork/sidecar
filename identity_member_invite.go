@@ -886,6 +886,23 @@ func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, member
 	return self.resendJoin(ctx)
 }
 
+// AskToJoin as the member this device's own client token names, for a host that has no sign-in of the person's, as a
+// page's Worker. api takes the join for that member alone.
+func (self *Sidecar) AskToJoinAsBound(ctx context.Context, invite *MemberInvite) error {
+	if invite == nil {
+		return ErrMemberInviteMalformed
+	}
+	memberId, ok := Id{}, false
+	if self.sidecarApi != nil {
+		memberId, ok = SidecarTokenMemberId(self.sidecarApi.currentByJwt())
+	}
+	if !ok {
+		invite.Erase()
+		return ErrSidecarNoIdentity
+	}
+	return self.AskToJoin(ctx, invite, memberId, false)
+}
+
 // Waits for the turn to read, send and keep this device's join, and answers what gives it back.
 func (self *Sidecar) takeMemberAskTurn(ctx context.Context) (func(), error) {
 	select {
