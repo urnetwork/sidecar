@@ -607,23 +607,54 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			}
 		}
 	}
-	for i, ref := range ofRecord {
-		if ref == nil || ref.unread == nil || ref.name == "" || records[i].Kept != nil {
+	for _, ref := range slices.Clone(refs) {
+		if ref.unread == nil {
 			continue
 		}
 		// what broke may have come with a later push
-		own, err := find(records[i], evsGitQueuePin(records[i].QueueId))
-		if err != nil {
-			return nil, err
+		open, own := []int{}, map[int]*evsBundledRef{}
+		for i, record := range records {
+			if ofRecord[i] != ref || record.Kept != nil {
+				continue
+			}
+			pin, err := find(record, evsGitQueuePin(record.QueueId))
+			if err != nil {
+				return nil, err
+			}
+			if pin.unread == nil && pin.tip != ref.tip {
+				open, own[i] = append(open, i), pin
+			}
 		}
-		if own.unread != nil || own.tip == ref.tip {
-			continue
-		}
-		if err := judge(own); err != nil {
-			return nil, err
-		}
-		if own.unread == nil {
-			refs, ofRecord[i] = append(refs, own), own
+		for 0 < len(open) {
+			// each judgment reads a whole history, so the middle push is asked for: one that reads whole answers for all it
+			// went on from, and one that does not for all that went on from it
+			judged := own[open[len(open)/2]]
+			if err := judge(judged); err != nil {
+				return nil, err
+			}
+			if judged.unread == nil {
+				refs = append(refs, judged)
+			}
+			rest := []int{}
+			for _, i := range open {
+				from, to := own[i].tip, judged.tip
+				if judged.unread != nil {
+					from, to = to, from
+				}
+				answered := own[i] == judged
+				if !answered {
+					// a history that git cannot walk is judged by itself
+					if answered, err = mount.wentOnFrom(ctx, from, to); err != nil && !evsGitRefused(err) {
+						return nil, err
+					}
+				}
+				if !answered {
+					rest = append(rest, i)
+				} else if judged.unread == nil {
+					ofRecord[i] = judged
+				}
+			}
+			open = rest
 		}
 	}
 	args := []string{"bundle", "create", "--progress", path}
