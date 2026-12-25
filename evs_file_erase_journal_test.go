@@ -238,6 +238,48 @@ func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
 	}
 }
 
+// An erasure taken up is measured by the versions it took, the greatest of them: a longer file written at the path since
+// is none, and its search documents may be more than one erasure takes. Where evs shows no whole history below the erased
+// version nothing is taken up, so that no erasure reads complete with a document of a hidden version left.
+func TestEvsFileEraseIsTakenUpAtTheSizeItErased(t *testing.T) {
+	writer, _, _ := newEvsTestFileEraser(t)
+	journal, path := writer.test.client.fileEraseJournal(), "secret.txt"
+	for _, size := range []int{2000, 1000, 64 * 1024} {
+		if _, err := writer.write(t, path, evsTestContent("secret", size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	takeUp := func() []*evsFileEraseRecord {
+		t.Helper()
+		note := &evsFileEraseNote{refId: writer.world.refId, version: 2, removalVersion: 3, path: path}
+		if err := writer.repo.fileEraseTakeUp(context.Background(), []*evsFileEraseNote{note}); err != nil {
+			t.Fatal(err)
+		}
+		records, err := journal.records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return records
+	}
+	writer.world.mutatePath = func(reply *protocol.EvsReadPathReply) {
+		entry := &protocol.EvsEntryVersion{}
+		if reply.GetVersion() != nil && proto.Unmarshal(reply.GetVersion().GetEntryVersion(), entry) == nil && entry.GetVersion() == 1 {
+			reply.Version, reply.Statement, reply.Proof, reply.Absences = nil, nil, nil, nil
+		}
+	}
+	if records := takeUp(); len(records) != 0 {
+		t.Fatalf("taken up below a history cut short: %+v", records[0])
+	}
+	writer.world.mutatePath = nil
+	records := takeUp()
+	if len(records) != 1 {
+		t.Fatalf("%d taken up", len(records))
+	}
+	if taken := records[0]; taken.version != 2 || taken.paddedSize < 2000 || 4000 < taken.paddedSize {
+		t.Fatalf("taken up: %+v", taken)
+	}
+}
+
 // An erasure this device carries on waits, whatever its age: the words for a stalled one have the person erase the file
 // at the path. One done by an ERASE of keys is this device's to confirm first, and by a completion it is done.
 func TestEvsFileEraseListsWhatItCarriesOnAsWaiting(t *testing.T) {
