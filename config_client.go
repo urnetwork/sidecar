@@ -339,6 +339,11 @@ type ConfigClientArgs struct {
 	// A standing follower can bind an ordinary store to the state it
 	// published from that selection. Joined stores bind through their floor.
 	noteStoreState func(client *ConfigClient, state *ConfigState, sourceSelection uint64)
+	// Hears that a device's store served its log to the end, at version, and that no hint names a later entry (§6.8's
+	// Local stores). A position held above version is another store's log's, which this may lower: it answers true where it
+	// did, and the client follows once more for the hints passed over until then. Under followLock, so it must not follow.
+	// Nil for none.
+	holderCovered func(version uint64) bool
 	// The authlog/ folders beside Store that hold a copy of this log or vetoes still, as a device that stopped while its
 	// log moved leaves them: what they hold is held here, and goes from there once Store holds it (dropLeftStores).
 	leftStores []SidecarStore
@@ -1235,6 +1240,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 			self.checkRollback(last.Tip)
 			self.endKeptHold()
 			self.cover(last)
+			self.noteHolderCovered(last)
 			self.rejudgeBridgeBodies()
 			return nil
 		}
@@ -1284,6 +1290,26 @@ func (self *ConfigClient) cover(last *ConfigProjection) {
 		return
 	}
 	self.coverage = configClientCoverage{log: log, state: state}
+}
+
+// Tells holderCovered of a follow that covered the log of a device's store, whose end is last, unless a hint noted since
+// names a later entry. Under followLock.
+func (self *ConfigClient) noteHolderCovered(last *ConfigProjection) {
+	if self.args.holderCovered == nil || !last.byHolder {
+		return
+	}
+	version, covered := func() (uint64, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.coverage.state == nil {
+			return 0, false
+		}
+		version := self.coverage.state.Pin().GetVersion()
+		return version, self.hinted <= version
+	}()
+	if covered && self.args.holderCovered(version) {
+		self.requestFollow()
+	}
 }
 
 // Whether the newest confirmed follow's terminal page covered exactly this log at exactly this state. Under stateLock.
