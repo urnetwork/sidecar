@@ -15880,8 +15880,9 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile: the person's
-                    change each 5 s, with the head it pushed kept as its own, the loop at each look, and what a removal
-                    needs saved each 10 s, since no entry says that another device signed. A hold counts from the end
+                    change each 5 s, with the head it pushed kept as its own and none of it counted against its request's
+                    bound (§5.8), the loop at each look, and what a removal needs saved each 10 s, since no entry says
+                    that another device signed. A hold counts from the end
                     it is for: once a base passed that, a later end is held anew. It asks again at each tip it plans at,
                     so a removal that lands while it plans is seen. For a repo it does not read it holds its loop's
                     alone. Nothing is held where nobody may sign or the store is an older one, or where the store is

@@ -471,12 +471,14 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 }
 
 // Signs for what the admins whom the act of end takes away moved in, before that act is signed. The rows that hold it are
-// its review's (movedReposAfter); this answers what kept a signing this device was to make from standing.
+// its review's (movedReposAfter); this answers what kept a signing this device was to make from standing. It goes on for as
+// long as the stores answer, outside the bound of the request that asks (pauseRequest).
 func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigState, end *configMovedEnd) error {
 	client, identity := self.EvsClient(), self.currentIdentity()
 	if client == nil || identity == nil {
 		return nil
 	}
+	defer pauseRequest(ctx)()
 	held, err := client.signMovedAgainLeaving(ctx, state, identity.SidecarId, end)
 	if err != nil {
 		return err

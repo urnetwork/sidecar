@@ -80,9 +80,14 @@ type testHeldPublisher struct {
 	sidecar.ConfigBasePublisher
 	once   sync.Once
 	before func(ctx context.Context)
+	// runs with each base it takes
+	each func()
 }
 
 func (self *testHeldPublisher) PublishConfigBase(ctx context.Context, publish *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
+	if self.each != nil {
+		self.each()
+	}
 	self.once.Do(func() { self.before(ctx) })
 	return self.ConfigBasePublisher.PublishConfigBase(ctx, publish)
 }
@@ -180,6 +185,62 @@ func TestAPersonsSaveWaitsWhileItsBaseIsHeld(t *testing.T) {
 	}
 	if state := world.caughtUp(client); edits != 1 || world.heads.Version() != headBefore+1 || state.Base().GetConfigVersion() != headBefore+1 {
 		t.Errorf("%d edits, the head at %d, which the newest base names at %d", edits, world.heads.Version(), state.Base().GetConfigVersion())
+	}
+}
+
+// A save that waits for a held base spends nothing of the request it is asked in, whose bound is shorter than the hold: the
+// bound stands still while the hold is asked about and between the tries, and runs for the save's own work.
+func TestAHeldSaveSpendsNothingOfItsRequest(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	world.caughtUp(client)
+	testCtx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
+	defer cancel()
+	clock := sidecartest.NewFakeClock(world.clock.Now())
+	// how many waits stand the request's bound still
+	var paused atomic.Int64
+	ctx := sidecar.WithRequestPause(testCtx, func() func() {
+		paused.Add(1)
+		return func() { paused.Add(-1) }
+	})
+	var owed atomic.Bool
+	owed.Store(true)
+	publisher := &testHeldPublisher{ConfigBasePublisher: world.publisher(), before: func(ctx context.Context) {}, each: func() {
+		if paused.Load() != 0 {
+			t.Error("the save's own base is published outside its request's bound")
+		}
+	}}
+	writer, settings := world.heldWriter(client, publisher, clock, time.Hour, func(own bool) error {
+		if paused.Load() != 1 {
+			t.Error("the stores are asked within the request's bound")
+		}
+		if owed.Load() {
+			return sidecar.ErrConfigBaseMovedOwed
+		}
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		edits := 0
+		_, err := writer.SaveHead(ctx, testTipMovedEdit(&edits))
+		done <- err
+	}()
+	if err := testAwaitWait(testCtx, clock, clock.Now().Add(settings.HeldBaseRetryWait)); err != nil {
+		t.Fatal(err)
+	}
+	if paused.Load() != 1 {
+		t.Error("the wait between the tries runs the request's bound")
+	}
+	owed.Store(false)
+	clock.Advance(settings.HeldBaseRetryWait)
+	select {
+	case err := <-done:
+		if err != nil || paused.Load() != 0 {
+			t.Errorf("the save: %v, with %d waits left", err, paused.Load())
+		}
+	case <-testCtx.Done():
+		t.Error("the save waits on though nothing is owed")
 	}
 }
 
