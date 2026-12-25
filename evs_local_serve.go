@@ -265,6 +265,7 @@ func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
 // Why git is served nothing where the repo's newest history could not be read: what no later try mends by itself, and
 // anything else, evs out of reach above all, as what may pass.
 func evsGitReadRefusal(err error) string {
+	offline, away := EvsHolderOfflineOf(err)
 	switch {
 	case EvsForkFound(err):
 		// the device has alarmed
@@ -272,6 +273,8 @@ func evsGitReadRefusal(err error) string {
 	case storeDiskFull(err):
 		// the state directory's own write, or that of a git the daemon ran
 		return "this computer's disk is full: no space left on device for the repo's newest history"
+	case away && offline.Moving:
+		return "this repo is still moving to the hosted store from the device that kept it; try again once it has moved"
 	case errors.Is(err, ErrEvsHolderOffline):
 		return "the device that keeps this repo is offline, and this computer has read nothing of the repo yet"
 	case errors.Is(err, ErrEvsFirstKeyWaits):

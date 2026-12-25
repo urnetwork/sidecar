@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"runtime"
 	"strings"
 	"testing"
@@ -240,6 +241,54 @@ func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
 		default:
 			runtime.Gosched()
 		}
+	}
+}
+
+// A held erasure whose path could not be read is judged again after the retry interval, but where this device may read
+// the repo no more, by evs's word or its own state's, only at the next pass: asked every ten minutes, that answer would
+// come back for good.
+func TestEvsFileEraseHeldWithNoAccessWaitsForTheNextPass(t *testing.T) {
+	writer, _, _ := newEvsTestFileEraser(t)
+	client, path := writer.test.client, "secret.txt"
+	journal := client.fileEraseJournal()
+	after := evsTestAfterPushOf(writer)
+	if _, err := writer.write(t, path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evsTestEraseFile(t, writer, path, func() { after.set(nil, evsTestIsDryRun) }); !errors.Is(err, ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose dry run is not sent: %v", err)
+	}
+	after.set(nil, nil)
+	records, err := journal.records()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("%d records: %v", len(records), err)
+	}
+	journal.hold(records[0])
+
+	served, repo := after.handler, writer.world.config.repo
+	refused := false
+	for _, c := range []struct {
+		name   string
+		status int
+		repo   *protocol.AclRepo
+		again  bool
+	}{
+		{name: "evs is away", status: http.StatusServiceUnavailable, repo: repo, again: true},
+		{name: "evs refuses the read", status: http.StatusForbidden, repo: repo},
+		{name: "the state holds the repo no more"},
+	} {
+		if after.handler = served; c.status != 0 {
+			after.handler = http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				refused = true
+				evsTestRefuse(response, &evsTestRefusal{status: c.status, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}})
+			})
+		}
+		writer.world.config.repo = c.repo
+		next, held, err := client.resumeFileErasures(context.Background())
+		if err != nil || !held || next.IsZero() == c.again || refused != (c.status != 0) {
+			t.Errorf("Case %s: due %s, held %t, asked %t, %v", c.name, next, held, refused, err)
+		}
+		refused = false
 	}
 }
 

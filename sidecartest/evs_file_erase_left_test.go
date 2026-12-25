@@ -8,9 +8,11 @@ package sidecartest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -323,12 +325,22 @@ func TestEvsFileEraseTakesUpNoNoteOfAnotherIdEndToEnd(t *testing.T) {
 	}
 }
 
+// The id of a part of an erasure's search documents, as every device names it (DESIGN-DETAILS 15.2.13).
+func fileErasePartId(erasureId sidecar.Id) sidecar.Id {
+	head := sha256.Sum256(append([]byte("UR evs 1.0 erasure part"), erasureId.Bytes()...))
+	return sidecar.Id(append(slices.Clone(head[:12]), 0x40, 0, 0, 0))
+}
+
 // An erasure's later ERASEs destroy the old keys of the index files that held the file. One whose slot evs could not
-// rewrite after the commit leaves such a key: the erasure's next try names it to evs again, as it does the file's own.
+// rewrite after the commit leaves such a key: the erasure's next try names it to evs again, as it does the file's own. The
+// index files of an erasure of many documents go under the ids of its parts.
 func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
-	for _, complete := range []bool{false, true} {
-		t.Logf("Case the last ERASE complete: %t", complete)
+	for _, c := range []struct {
+		part     bool
+		complete bool
+	}{{}, {complete: true}, {part: true}, {part: true, complete: true}} {
+		t.Logf("Case the last ERASE %+v", c)
 		world := newFileEraseWorld(t)
 		w, v := world.format2Device("w"), world.format2Device("v")
 		if _, err := w.write(path, []byte("secret")); err != nil {
@@ -349,7 +361,10 @@ func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		erasureId := v.onlyErasure().ErasureId
-		if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: complete}); err == nil || world.slotKeyCount(keys[0].SlotId) == 0 {
+		if c.part {
+			erasureId = fileErasePartId(erasureId)
+		}
+		if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: c.complete}); err == nil || world.slotKeyCount(keys[0].SlotId) == 0 {
 			t.Fatalf("an ERASE whose slot was not rewritten: %v", err)
 		}
 		world.host.Blobs.Faults().Clear()
@@ -359,6 +374,51 @@ func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 		}
 		v.requireErased("after the next try", 1)
 	}
+}
+
+// evs records each ERASE that finds nothing left, and holds the repo's next one back while such a record is fresh or it
+// keeps all it may. The try after a cut names the keys of every ERASE its erasure committed at once, so it meets one such
+// answer, whatever their number, and its completion goes out right after.
+func TestEvsFileEraseNamesTheKeysOfItsErasesTogetherEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	// stand for index files' old versions
+	indexPaths := []string{"team/index1.bin", "team/index2.bin", "team/index3.bin"}
+	for _, indexPath := range indexPaths {
+		if _, err := w.write(indexPath, []byte("postings")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.eraseFileCutOff(path)
+	erasureId := v.onlyErasure().ErasureId
+	for _, indexPath := range indexPaths {
+		keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{indexPath})
+		if err != nil || len(keys) != 1 {
+			t.Fatalf("%d keys: %v", len(keys), err)
+		}
+		if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: keys}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	eraseCount := atomic.Int32{}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == w && fileEraseIsErase(request) {
+			eraseCount.Add(1)
+		}
+		return nil
+	})
+	next, err := w.client.ResumeFileErasures(world.ctx)
+	world.setIntercept(nil)
+	// the one that names every key, and the completion
+	if err != nil || !next.IsZero() || eraseCount.Load() != 2 {
+		t.Fatalf("the next try: due %s, %v, %d ERASEs", next, err, eraseCount.Load())
+	}
+	v.requireErased("after the next try", 1)
 }
 
 // The purge deletes a removed file whose versioning is off, its slot with it, a minute after the removal. An erasure cut
@@ -407,6 +467,47 @@ func TestEvsFileEraseEndsThoughItsContentWasPurgedEndToEnd(t *testing.T) {
 	}
 	if count := w.indexErasureCount(); count != 0 {
 		t.Fatalf("%d erasures wait in the search index for good", count)
+	}
+}
+
+// As above, where index files held the file: the erasure's first ERASE is then an index file's, which says nothing of what
+// it erased. A device cut off after that one ends the erasure under the file's path, as every device lists it.
+func TestEvsFileEraseOfPurgedContentIsListedByItsPathEndToEnd(t *testing.T) {
+	path := "team/secret.bin"
+	world := newFileEraseWorld(t)
+	purger := world.startPurger()
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.writeSetting(path, versionlessContent("secret", 40*1024), sidecar.EvsVersioningOff); err != nil {
+		t.Fatal(err)
+	}
+	// stands for an index file's old version
+	if _, err := w.write("team/index.bin", []byte("postings")); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{"team/index.bin"})
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("%d keys: %v", len(keys), err)
+	}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if fileEraseIsErase(request) {
+			return errors.New("the ERASE was not sent")
+		}
+		return nil
+	})
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose ERASE fails: %v", err)
+	}
+	world.setIntercept(nil)
+	world.purgeDue(purger)
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: w.onlyErasure().ErasureId, Keys: keys}); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
+		t.Fatalf("the next try: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
+	}
+	if states := v.erasureStates(path); states != "[done]" {
+		t.Fatalf("the erasure is listed %s", states)
 	}
 }
 
