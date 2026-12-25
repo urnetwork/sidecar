@@ -7746,7 +7746,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1192. **Does the release of what is being built now wait for Go apps?**
     - Statement: asked whether the release should now wait for Go apps, since the handoff note had them wait for the third pass while the entry's tests gate it, the owner said (2026-12-24): “include go apps in the release. why does apple ahve to be contacted?”
-    - Answer: Go apps (DESIGN-COMPUTE.md §58) is part of this release, and its tests WASM-1 to WASM-14 gate it.
+    - Answer: Go apps (DESIGN-COMPUTE.md §58) is part of this release, and its tests WASM-1 to WASM-18 gate it.
     - Not built yet (2026-12-24).
 
 1193. **How do Go apps go into the iPhone app?**
@@ -8352,3 +8352,39 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: No. A Team’s receiver takes the mail of every member, so an Owner or Admin allows it on another device or with a presence key. The unlock may allow a computer to receive its person’s own mail (1151, 1152).
     - In the Team’s starting policy. Written, not tested in the joined code yet (2026-12-24).
+
+1297. **May some parts that aren’t built yet come in the release after the first?**
+    - Statement: the owner’s own, 2026-12-25. Asked whether a Team’s own roles with the editing of its access rules, and AI models that run on the device, may come after the first release: “Keep everything”.
+    - Answer: No. The first release waits for both, and for everything else that it was to have.
+    - It confirms 1249, 1286 and 1290.
+
+1298. **When may a release start, now that config carries the model files?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: From the first release after the model files are on the hosts, each release waits before its first wave until every host has that release’s config.
+    - It adds to 1295. The release script does the waiting; not joined yet (2026-12-25).
+
+1299. **Do the community hosts get the model files too?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: No. Nothing on them serves the files, so their config leaves them out.
+    - It adds to 1280 and 1295 (2026-12-25).
+
+1300. **In which order do the releases of 45 and 328 go out?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: First the api without the tag `sidecar_stage2`, then the desktop apps, `ur` and the browser extension, then the api with the tag.
+    - It follows 45 and 328. Not released (2026-12-25).
+
+1301. **What happens with the owner’s new design of 2026-12-24?**
+    - Statement: the owner’s own, 2026-12-25: “There is a design change, here is the handoff”, and “please incororate and fully implement”. Shortly before: “Build everything ahead of testing, then test in one batch”, and “Just go ahead any build as fast as possible”.
+    - Answer: All of it is built, with the rest: the privacy tiers of models and providers (DESIGN-COMPUTE.md §59), Go apps with a device and a sidecar for each run (§58), ur.io’s “Post-AI Privacy” with real screens on the products page, and five features of the apps (DESIGN-UI.md, “Five features of 2026-12-24”). The tests are written with the code and run in one batch.
+    - The design had numbers that other work here already uses. DESIGN-THIRD-PASS.md says which became which.
+    - Being built (2026-12-25).
+
+1302. **How are the questions settled that the design of 1301 left to the build?**
+    - Statement: the owner’s note of 2026-12-25 leaves them to the build “on the recommended answers”, and asks that a different answer be brought back as a question. The lead took the recommended ones, and the owner can change each.
+    - Answer: On the recommended answers, all thirteen: Q-PMT-5 and Q-PMT-6; Q-WASM-7 to Q-WASM-12 and Q-WASM-14; and Q-UI-139, Q-UI-143, Q-UI-147 and Q-UI-158, which the design numbered Q-UI-112, 116, 120 and 131.
+    - Each says at its own place what was chosen.
+
+1303. **Which parts of the new design hold the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: The privacy tiers, but for remote models that earn the top one (DESIGN-COMPUTE.md §59.7); the heading of ur.io’s privacy page; and Go apps’ new bridge, since files that use an older one would keep it in use for ever. The products page’s screens and the five features are written in the same batch and hold nothing: one that isn’t finished when everything else is comes later.
+    - It adds to 1192 and 1301.
