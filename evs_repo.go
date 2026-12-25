@@ -441,6 +441,9 @@ type EvsImportResult struct {
 	PushIds  []Id
 	Tip      EvsGitOid
 	Helpers  [][]byte
+	// The source's git-lfs store holds objects its imported tip does not need, as those of older commits, which an import
+	// does not bring.
+	LfsLeft bool
 }
 
 // The local tier's import, which a desktop leg's mount registry serves (evs_local_import.go).
