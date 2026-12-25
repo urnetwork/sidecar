@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"errors"
 	"fmt"
 	"io"
@@ -126,7 +127,7 @@ func (self *testAgentsRepoAs) ReadHead(ctx context.Context, args *EvsReadArgs, o
 		return nil, err
 	}
 	info := &EvsFileInfo{Path: args.Path, Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer,
-		Time: version.time, Size: uint64(len(version.data))}
+		Time: version.time, Size: uint64(len(version.data)), GitOid: sha1.Sum(version.data)}
 	if !version.noProvenance {
 		info.Provenance = &EvsPushProvenance{State: EvsProvenanceUnattributed, Tainted: version.tainted}
 		if version.agentId != nil {
@@ -155,6 +156,15 @@ func (self *testAgentsRepoAs) WritePaths(ctx context.Context, args *EvsWritePath
 		}
 		if write.IfVersion != nil && *write.IfVersion != standing {
 			return nil, newEvsPlannedConflict([]string{write.Path}, nil)
+		}
+		if write.IfBaseVersion != nil {
+			base := uint64(0)
+			if newest != nil {
+				base = newest.version
+			}
+			if *write.IfBaseVersion != base {
+				return nil, ErrEvsPathMoved
+			}
 		}
 	}
 	for _, write := range args.Writes {
