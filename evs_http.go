@@ -184,10 +184,11 @@ func (self storeTransportFailure) Unwrap() []error {
 	return []error{self.error, self.cause}
 }
 
-// Has net/http send a request that changes nothing once more, on a new stream, where the one it went on ended unanswered
-// and was open since before: a holder that restarted holds none of those, and it may be back before this device knows.
-// net/http does so for a GET by itself, and for another method by this header, which it does not send while it holds
-// no value.
+// Has net/http send a request once more, on a new stream, where the one it went on ended unanswered and was open since
+// before: a holder that restarted holds none of those, and it may be back before this device knows. Only for one that
+// may come twice: a read, a repo's lifecycle route, which its statement decides, or a migration act, which its mover
+// takes once (takeAct). net/http does so for a GET by itself, and for another method by this header, which it does not
+// send while it holds no value.
 func askStoreAgain(request *http.Request) {
 	request.Header["Idempotency-Key"] = []string{}
 }
