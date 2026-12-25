@@ -98,8 +98,9 @@ func TestAdmissionClaimsNameTheDeviceAndItsMember(t *testing.T) {
 		testAdmissionItem(theirs, colleague),
 		testAdmissionItem(bare, unresolved),
 		testAdmissionItem(left, testConfigId("a member who left")),
-		nil,
 		{ApprovalId: NewId(), Kind: SidecarApprovalRecoveryWindow, SidecarId: &own},
+		nil,
+		{ApprovalId: NewId(), Kind: SidecarApprovalCleanup, SidecarId: &own},
 	}
 	items[1].Kind = SidecarApprovalAdmissionAlarm
 	claims := world.sidecar.AdmissionClaims(t.Context(), items)
@@ -108,12 +109,14 @@ func TestAdmissionClaimsNameTheDeviceAndItsMember(t *testing.T) {
 		{DeviceName: "Ben\u2019s laptop gpj.exe [31m", MemberEmail: "colleague@example.invalid"},
 		{},
 		{},
+		// a waiting recovery names its device, and here no member
+		{DeviceName: "Studio Mac"},
 	} {
 		if got, ok := claims[items[i].ApprovalId]; !ok || got != want {
 			t.Errorf("item %d says %+v, want %+v", i, got, want)
 		}
 	}
-	if len(claims) != 4 {
+	if len(claims) != 5 {
 		t.Errorf("%d claims", len(claims))
 	}
 }

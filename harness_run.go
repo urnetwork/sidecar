@@ -169,6 +169,10 @@ type HarnessRun struct {
 	humanInput atomic.Pointer[HumanInput]
 	// the row and deadline its parked calls wait under, nil for their kinds' (harness_wait_park.go)
 	parkPolicy atomic.Pointer[harnessParkPolicy]
+
+	cardLock sync.Mutex
+	// the approvals whose cards are open in the thread (harness_approval.go)
+	cardIds map[Id]bool
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.

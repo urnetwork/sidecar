@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -96,6 +97,8 @@ func (self *goAppTestStore) watch(ctx context.Context, changed func()) func() {
 }
 
 type goAppTestVersion struct {
+	// of one that putAll takes
+	path       string
 	content    string
 	removed    bool
 	signerId   Id
@@ -110,12 +113,44 @@ type goAppTestStorage struct {
 	git bool
 	// the commits' messages, with who made each
 	commits []string
+	// each change in its order, and who is told of it. A follower's point is how many it was told
+	changes   []*EvsFolderChange
+	followers map[*goAppTestFollower]bool
+	// the changes before it can't be told any more
+	forgotten int
+	// a write of a file takes one, and waits for it as one that the storage holds up; nil for no limit
+	pushes chan struct{}
 }
 
 func (self *goAppTestStorage) put(path string, content string, signerId Id, provenance *EvsPushProvenance) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.pathVersions[path] = append(self.pathVersions[path], &goAppTestVersion{content: content, signerId: signerId, provenance: provenance})
+	self.appendWithLock(path, &goAppTestVersion{content: content, signerId: signerId, provenance: provenance})
+}
+
+// Makes several changes that a follower hears of at once.
+func (self *goAppTestStorage) putAll(versions ...*goAppTestVersion) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, version := range versions {
+		self.appendWithLock(version.path, version)
+	}
+}
+
+func (self *goAppTestStorage) appendWithLock(path string, version *goAppTestVersion) {
+	versions := self.pathVersions[path]
+	change := &EvsFolderChange{Op: EvsFolderWritten, Path: path, SignerSidecarId: version.signerId, Provenance: version.provenance}
+	switch {
+	case version.removed:
+		change.Op = EvsFolderRemoved
+	case len(versions) == 0 || versions[len(versions)-1].removed:
+		change.Op = EvsFolderCreated
+	}
+	self.pathVersions[path] = append(versions, version)
+	self.changes = append(self.changes, change)
+	for follower := range self.followers {
+		follower.signal()
+	}
 }
 
 func (self *goAppTestStorage) newest(path string) (string, bool) {
@@ -232,6 +267,13 @@ func (self *goAppTestRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsW
 			return nil, err
 		}
 	}
+	if self.storage.pushes != nil {
+		select {
+		case <-self.storage.pushes:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.writes = append(self.writes, args)
@@ -260,7 +302,7 @@ func (self *goAppTestRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsW
 	}
 	written := &goAppTestVersion{content: string(content), removed: args.Remove, signerId: self.deviceId,
 		provenance: &EvsPushProvenance{AgentId: args.AgentId, Tainted: args.Tainted}}
-	self.storage.pathVersions[args.Path] = append(versions, written)
+	self.storage.appendWithLock(args.Path, written)
 	return &EvsWriteResult{PathVersion: uint64(len(versions)) + 1}, nil
 }
 
@@ -285,10 +327,85 @@ func (self *goAppTestRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipAr
 	if args.BaseVersion != held {
 		return nil, ErrEvsPathMoved
 	}
-	self.storage.pathVersions[args.Path] = append(versions, &goAppTestVersion{content: string(content), removed: args.Remove, signerId: self.deviceId,
+	self.storage.appendWithLock(args.Path, &goAppTestVersion{content: string(content), removed: args.Remove, signerId: self.deviceId,
 		provenance: &EvsPushProvenance{AgentId: args.AgentId, Tainted: args.Tainted}})
 	self.storage.commits = append(self.storage.commits, args.AgentLabel+": "+args.Message)
 	return &EvsWriteAtTipResult{PathVersion: uint64(len(versions)) + 1}, nil
+}
+
+// A folder that a test's repo follows.
+type goAppTestFollower struct {
+	repo    *goAppTestRepo
+	folder  string
+	skip    func(signerSidecarId Id) bool
+	at      int
+	changed chan struct{}
+}
+
+func (self *goAppTestRepo) FollowFolder(ctx context.Context, args *EvsFollowArgs) (EvsFolderFollower, error) {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	follower := &goAppTestFollower{repo: self, folder: args.Folder, skip: args.Skip, at: len(self.storage.changes), changed: make(chan struct{}, 1)}
+	if args.Since != "" {
+		at, err := strconv.Atoi(args.Since)
+		if err != nil {
+			return nil, ErrEvsFollowSince
+		}
+		follower.at = at
+		follower.signal()
+	}
+	if self.storage.followers == nil {
+		self.storage.followers = map[*goAppTestFollower]bool{}
+	}
+	self.storage.followers[follower] = true
+	return follower, nil
+}
+
+func (self *goAppTestFollower) signal() {
+	select {
+	case self.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (self *goAppTestFollower) Changed() <-chan struct{} { return self.changed }
+
+func (self *goAppTestFollower) Next(ctx context.Context) (*EvsFolderChanges, error) {
+	self.repo.stateLock.Lock()
+	away := self.repo.away
+	self.repo.stateLock.Unlock()
+	if away {
+		return &EvsFolderChanges{}, &EvsHolderOfflineError{Holder: "phone"}
+	}
+	storage := self.repo.storage
+	storage.stateLock.Lock()
+	defer storage.stateLock.Unlock()
+	told := &EvsFolderChanges{Rescan: self.at < storage.forgotten, Since: strconv.Itoa(len(storage.changes))}
+	if !told.Rescan {
+		for i, change := range storage.changes[self.at:] {
+			path, ok := strings.CutPrefix(change.Path, self.folder+"/")
+			if !ok || self.skip(change.SignerSidecarId) {
+				continue
+			}
+			below := *change
+			below.Path, below.Since = path, strconv.Itoa(self.at+i+1)
+			told.Changes = append(told.Changes, &below)
+		}
+	}
+	self.at = len(storage.changes)
+	return told, nil
+}
+
+func (self *goAppTestFollower) Close() {
+	self.repo.storage.stateLock.Lock()
+	defer self.repo.storage.stateLock.Unlock()
+	delete(self.repo.storage.followers, self)
+}
+
+func (self *goAppTestStorage) followerCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.followers)
 }
 
 // A published name of the test's, whose visitors are pipes.

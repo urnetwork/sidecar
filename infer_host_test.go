@@ -42,7 +42,7 @@ type testInferHost struct {
 	listeners []SidecarLocalInferenceListener
 	// what each generation does: nil sends "hello", usage and end
 	generate func(handle int64, request *inferHostRequest, listener SidecarLocalInferenceListener)
-	// closed at each cancel
+	// a token at each cancel, while it has room
 	canceled chan struct{}
 	// run at the start of each load and each unload, nil for nothing
 	loading   func(modelPath string)
@@ -102,7 +102,10 @@ func (self *testInferHost) Cancel(handle int64) {
 	self.stateLock.Lock()
 	self.cancels = append(self.cancels, handle)
 	self.stateLock.Unlock()
-	self.canceled <- struct{}{}
+	select {
+	case self.canceled <- struct{}{}:
+	default:
+	}
 }
 
 func (self *testInferHost) Unload(handle int64) {
@@ -310,6 +313,59 @@ func TestHostLateEventAfterCancelDropped(t *testing.T) {
 	if testInferText(next) != "hello" || next[len(next)-1].Kind != InferEventEnd {
 		t.Errorf("the next call got %+v", next)
 	}
+}
+
+// A host whose first call begins only once it was told to stop it, and which then knew of none.
+type testInferLateHost struct {
+	*testInferHost
+	first sync.Once
+}
+
+func (self *testInferLateHost) Generate(handle int64, requestJson string, listener SidecarLocalInferenceListener) error {
+	isFirst := false
+	self.first.Do(func() { isFirst = true })
+	if !isFirst {
+		return self.testInferHost.Generate(handle, requestJson, listener)
+	}
+	<-self.canceled
+	go func() {
+		<-self.canceled
+		listener.OnEvent(`{"kind":"error","error":{"code":"canceled","message":"stopped"}}`)
+	}()
+	return nil
+}
+
+// A call that is canceled before the host has begun it is stopped all the same: the next call gets the engine, and the
+// model stays loaded.
+func TestHostEngineStopsACallThatBeginsLate(t *testing.T) {
+	host := &testInferLateHost{testInferHost: newTestInferHost(testInferDevice("ios/arm64", InferDeviceClassPhone, 8, true), "")}
+	settings := DefaultInferSettings()
+	settings.EngineCancelAgainInterval = time.Millisecond
+	settings.EngineCancelTimeout = testInferWait
+	router, err := newInferRouter(&inferRouterArgs{Settings: settings, Manifest: testInferManifest(), Checker: &testInferPassChecker{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := newInferHostEngine(&inferHostEngineArgs{Host: host, Models: testInferHostFiles("gemma-4-e2b", "ios/arm64"), Settings: settings})
+	router.setLocalEngine(engine)
+	t.Cleanup(engine.close)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	events, err := router.Infer(ctx, testInferRequest("local-gemma-4-e2b-off", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := <-events; first == nil || first.Kind != InferEventStart {
+		t.Fatalf("the call began with %+v", first)
+	}
+	cancel()
+	if last := testInferLast(t, events); last.Kind != InferEventError || last.Error.Code != InferErrorCanceled {
+		t.Fatalf("a canceled call ended %+v", last)
+	}
+	if last := testInferHostCall(t, router, "local-gemma-4-e2b-off"); last.Kind != InferEventEnd {
+		t.Fatalf("the next call ended %+v", last)
+	}
+	testInferHostHolds(t, host.testInferHost, 1, 0)
 }
 
 // A second model's call unloads the first once it is idle, a phone holding one model (HostLoadedModelMaxCount).

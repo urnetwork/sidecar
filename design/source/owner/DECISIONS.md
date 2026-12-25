@@ -7122,6 +7122,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: Keep the list matched to billing rules.
     - Not taken: Omitting storage.
     - Source: DESIGN-UI.md, UI-84, 2026-12-16.
+    - Its sentence was replaced by 1372 on 2026-12-25.
 
 1086. **UI-85 · Which examples distinguish Gemma and Qwen?**
     - Statement: for Gemma 4, "Quick research (Recommended)"; for Qwen4 35B A3B, "Sales operations" (DESIGN-SECOND-PASS.md, entry 23)
@@ -7869,7 +7870,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1213. **Can a free network rent a cloud computer from URnetwork?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: No. A free network keeps its own log, so our server can't check the approval that a rented cloud computer needs. The page says so and offers the person's own Google Cloud or AWS instead.
-    - Not built yet (2026-12-24).
+    - The refusal, `own_storage`, is written in the core and comes on the device, before any seller is asked. Its test hasn’t run yet (2026-12-25).
 
 1214. **How is outgoing mail to addresses outside URnetwork proven?**
     - Statement: told that with today's method a browser would need an estimated 13 to 20 minutes a mail, and a phone 6 GB of memory and a download of 0.9 GB, the owner chose “New method everywhere (Recommended)” (2026-12-24).
@@ -8132,7 +8133,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1257. **Who turns mail on again after it was turned off for the whole network?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Only an Owner or an Admin, by the same act that turned it off (1166). The first time stays as it is.
-    - In the core and the server, their tests not run yet (2026-12-25).
+    - In the core, where its tests pass, and in the server and `ur`, where they have not run yet (2026-12-25).
 
 1258. **How do the Windows and Linux apps run the Go compiler?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
@@ -8686,7 +8687,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - It fills in 1341.
     - Answer: Every compute plan includes UR Pro, and so the 10 GB. A Team’s 10 GB for each paid seat are one pool. A Pro network’s storage stays on its own devices, free, until the person moves it, and it may move without buying a Team.
-    - When a plan ends, we delete nothing (1203). 256 MiB stay free, and above that new files are refused until there is credit (1329).
+    - When a plan ends, we delete nothing for as long as the network can’t move its storage home (1203). Once it can, the 30 days of CO-129 apply again. 256 MiB stay free, and above that new files are refused until there is credit (1329).
     - Being built (2026-12-25).
 
 1366. **Which copies of `ur` have the Go compiler?**
@@ -8694,3 +8695,62 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It follows from 1351, where the owner put the compiler inside `ur`.
     - Answer: A release’s `ur` has the compiler and Go’s library inside it. The `ur` in an enclave has neither, since Go is never built there, and `ur go build` says so.
     - The code is written, and no test of it has run (2026-12-25).
+
+1367. **What does the privacy page say that we can read of a network whose storage is with us?**
+    - Statement: shown a new text, the owner chose “Yes, as written (Recommended)” (2026-12-25).
+    - Answer: “But we can read the signed record of your network: which devices, members and stores it has, by ids we can match to your account, who may do what, and when that changed. If you start moving your storage to our servers, this record and your encrypted settings go there first, and stay there even if you buy no plan in the end.”
+    - It is for people whose storage is with us. The first sentence goes live with the section on what the storage servers see, the second only once a network’s storage can move to our servers (1322).
+
+1368. **Who may remove the device that an Owner’s recovery code let in?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1343 and 1355.
+    - Answer: That device, and an Owner as a person, are suspended or removed only with an Owner’s signature beside the usual ones. In the 72 hours nobody else may let in or suspend the device that the recovery names. Of two recoveries with one code the one signed last goes in and closes the others.
+    - Its price, which the owner was told: once the 72 hours are over without a veto, Admins alone can’t remove a thief’s device. Another Owner can, and so can that person’s other device together with the Admins.
+
+1369. **Does the proof’s limit for receivers without CHUNKING stay?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes, as §14.7 describes it. Closing it would call a mail unconfirmed whenever a phone loses its connection in the last part.
+
+1370. **What does the privacy page say about deleted Burner addresses?**
+    - Statement: shown a new text, the owner chose “Yes, as written (Recommended)” (2026-12-25).
+    - Answer: “When you delete a Burner address, we publish in our DNS that this address takes no mail, so that mail to it bounces at once. We keep which of your devices deleted it, and when, for as long as your network exists. We don’t learn which site it was for.”
+    - It goes live on the day the feature does, and not before.
+
+1371. **Does the rule of an Owner’s signature hold where a network keeps its log at home?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It adds to 1315.
+    - Answer: Yes. The device that keeps the log asks for that signature as our servers do. It goes into the first release, which doesn’t wait for it.
+    - Being built (2026-12-25).
+
+1372. **What does ur.io/products say that compute pays for?**
+    - Statement: shown the sentence of UI-84 and a new one, since Pro and a Team include storage (1365), the owner chose “Yes, change it (Recommended)” (2026-12-25).
+    - Answer: “Compute pays for remote models, enclaves, web search, and storage beyond what your plan includes.”
+    - It replaces UI-84’s sentence (1085). The rest of the answer to “What is compute?” stays. It goes live only once people can use the included storage.
+
+1373. **Does deleting old versions of a file for good also remove them from git history on the device?**
+    - Statement: told that such a delete only concerns files that aren’t in git, and that removing by matching content could break a repo that still needs it, the owner chose “Yes, leave git alone (Recommended)” (2026-12-25).
+    - Answer: No. The device’s shared git store is left as it is (DESIGN-COMPUTE.md §52.2). For a secret that was committed to git, the app says that it has to be changed.
+    - It replaces what the design of the third pass said first, that the same content also goes from that store.
+
+1374. **Which health checks do warp’s DNS records use in the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: The same as today, HTTP on port 80. Checks over HTTPS come after the release.
+
+1375. **Does the first release wait for the rules on an Owner’s recovery?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1343 and 1355.
+    - Answer: Yes. The release waits until the code keeps both of them in every case.
+
+1376. **Can a device that came in with an Owner’s stolen recovery code stop that Owner’s own recovery?**
+    - Statement: asked about a further rule for a stolen code, the owner chose “Yes, add it” (2026-12-25).
+    - Answer: No. Such a device only takes away “alone”: the recovery then needs its usual admin signatures. The same holds for an admin’s report that the device on which an Owner’s code was made less than 14 days before is compromised. It neither voids the code nor closes the recovery.
+    - It narrows 1343, 1350 and 1355, and is in the first release.
+    - Its price, which the owner was told: while a stolen code is in use, an admin who is fooled could sign the thief in.
+
+1377. **Is a person told by mail when their recovery code is used in a Team?**
+    - Statement: asked about a mail when an Owner’s recovery code is used, the owner chose “Yes, in this release” (2026-12-25).
+    - Answer: Yes, to the address that person signs in with, once for each recovery that is started: “Somebody used your recovery code to get into the Team [name]. The new device gets in on [date and time]. If this was you, you don’t need to do anything. If it wasn’t, stop it on one of your devices, or call an admin or another Owner of the Team now. Without a device, start a recovery yourself with your code: the last one started counts.”
+
+1378. **Does somebody who bought something before this release keep what they bought?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes. Where this release sells or grants something in another way than the released servers do, whoever bought it there keeps what it gave them, above all a month of an agents’ Team.

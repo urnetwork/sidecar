@@ -41,6 +41,8 @@ type HarnessSettings struct {
 	RubricCriterionCount int
 	// Maximum bytes of repository instructions. Non-positive disables loading.
 	RepositoryGuidanceByteCount int64
+	// The most of a repository's own skills that are named under its instructions, 0 for none.
+	RepositorySkillCount int
 	// Number of the most relevant earlier tasks. Non-positive omits them.
 	MemoryRecallCount int
 	// Retained entries in the member's vault. Non-positive disables recording.
@@ -464,6 +466,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RubricEvidenceByteCount:     16384,
 		RubricCriterionCount:        8,
 		RepositoryGuidanceByteCount: 8192,
+		RepositorySkillCount:        20,
 		MemoryRecallCount:           3,
 		MemoryRecordCount:           128,
 		MemoryReadTime:              5 * time.Second,

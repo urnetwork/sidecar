@@ -413,6 +413,31 @@ func TestHarnessDropElsewhereKeepsARequestThatAnotherActionShares(t *testing.T) 
 	}
 }
 
+// Nobody decides until the request's time is over: the action ends, and its card with it.
+func TestHarnessActionThatExpiresClosesItsCard(t *testing.T) {
+	world := newHarnessDropWorld(t)
+	calls := world.laptop.harness.ParkedCalls(world.agent.run.Id())
+	status, err := world.approval.inbox.Status(world.approvalId)
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("%d calls wait, %v", len(calls), err)
+	}
+	world.laptop.router.script(harnessTextCall("It expired."))
+	world.approval.clock.advance(status.NotAfter.Sub(world.approval.clock.Now()) + time.Second)
+	world.clock.Advance(calls[0].Expires.Sub(world.clock.Now()))
+	ended := world.events.until(t, HarnessEventCallResumed)
+	if call := ended[len(ended)-1].ParkedCall(); call == nil || call.Outcome != HarnessParkedExpired {
+		t.Fatalf("the call ended as %+v", call)
+	}
+	world.agent.parkedWorkers.Wait()
+	if world.laptop.harness.threadLog().waits(world.agent.id) {
+		t.Fatal("a thread opened after the request's end still shows an approval to answer")
+	}
+	world.effects(0)
+	if err := world.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Nobody drops the action the ended app left waiting: it stays in the review as long as its request can be answered,
 // and not a look longer. One that still waits is left alone.
 func TestHarnessWaitingActionLeavesWithItsRequest(t *testing.T) {
