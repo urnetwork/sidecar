@@ -275,12 +275,14 @@ var testFiles = map[string]string{
 	"circuit_agreement_test.go": aboutCircuit, "circuit_headers_test.go": aboutCircuit, "circuit_records_test.go": aboutCircuit,
 	"circuit_replies_test.go": aboutCircuit, "circuit_scan_test.go": aboutCircuit, "part_circuit_rules_test.go": aboutCircuit,
 	"part_circuit_test.go": aboutCircuit, "part_keys_test.go": aboutCircuit, "part_lies_test.go": aboutCircuit,
+	"part_blinds_test.go": aboutCircuit,
 
 	"part_reference_test.go": aboutNumbers, "spec_test.go": aboutNumbers,
 
 	"measure_vole_test.go": aboutProof, "part_check_test.go": aboutProof, "part_vole_test.go": aboutProof,
 	"proof_version_test.go": aboutProof, "prover_f2_plan_test.go": aboutProof, "prover_f2_send_test.go": aboutProof,
 	"prover_f2_test.go": aboutProof, "prover_measure_test.go": aboutProof, "real_proof_export_test.go": aboutProof,
+	"part_prover_test.go": aboutProof, "part_check_process_test.go": aboutProof, "worker_program_test.go": aboutProof,
 }
 
 // Tests that are about something else than the rest of their file.
