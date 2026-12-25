@@ -72,3 +72,41 @@ func TestRecordApprovalsReadEveryCancel(t *testing.T) {
 		t.Errorf("the first cancel is not the first of all: %v", err)
 	}
 }
+
+// approval_status goes on saying pending after a cancel in another device's name, as the approvers' lists do, and says
+// cancelled after the approver's own.
+func TestApprovalStatusTakesNoAnswerInAnothersName(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, phone, writer := world.device(true), world.device(true), world.device(true)
+	requesterRecord, phoneRecord, writerRecord := requester.open(), phone.open(), writer.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+	if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	projection := testRecordProjection(t, requesterRecord, 64)
+	for _, step := range []struct {
+		record *sidecar.SidecarRecord
+		cancel []byte
+		want   sidecar.ApprovalStatusState
+	}{
+		{record: writerRecord, cancel: writer.cancelAs(request, phone), want: sidecar.ApprovalStatusPending},
+		{record: phoneRecord, cancel: phone.cancel(request), want: sidecar.ApprovalStatusCancelled},
+	} {
+		if _, err := step.record.Approvals().FileCancel(t.Context(), world.vaultId, step.cancel); err != nil {
+			t.Fatal(err)
+		}
+		if err := step.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		page, err := projection.Approvals(t.Context(), &sidecar.RecordApprovalArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Rows) != 1 || page.Rows[0].State != step.want {
+			t.Fatalf("want %s: %+v", step.want, page.Rows)
+		}
+	}
+}

@@ -56,7 +56,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The names a query gives its log (RECORD.md section 5.6's log row); any other is an R log's id.
@@ -1009,11 +1008,31 @@ func (self *RecordProjection) ledgerApprovalRow(ctx context.Context, approvalId 
 
 // One approval as the approval family in the logs shows it.
 type recordProjectionLogApproval struct {
-	request     *protocol.ApprovalRequest
-	approves    []*protocol.ApprovalDecision
+	request  *protocol.ApprovalRequest
+	approves []*protocol.ApprovalDecision
+	// its denials and cancels, whoever filed them, and whether one is there that its request takes (recordAnswerCloses)
+	closings    []*RecordReadEntry
 	denied      bool
 	cancelled   bool
 	usedIndexes map[uint32]bool
+	// request's entry, as stored
+	stored []byte
+}
+
+// Says which answers close the approval, by auth: a log holds whatever its writers file, and approval_status says what the
+// approvers' lists and the requester do. One whose request no log here holds shows its answers as they are.
+func (self *recordProjectionLogApproval) close(auth RecordAuthView) {
+	request, err := ParseStoredApprovalRequest(self.stored)
+	for _, answer := range self.closings {
+		if self.request != nil && (err != nil || !recordAnswerCloses(auth, request, answer)) {
+			continue
+		}
+		if answer.Kind() == RecordKindApprovalCancel {
+			self.cancelled = true
+		} else {
+			self.denied = true
+		}
+	}
 }
 
 // Each approval the vault and the team record hold the family of, by its id, for the ones no ledger here holds.
@@ -1042,7 +1061,7 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				if proto.Unmarshal(entry.Body, request) == nil && len(request.GetApprovalId()) == recordIdByteCount {
 					approval := of(recordIdOf(request.GetApprovalId()))
 					if approval.request == nil {
-						approval.request = request
+						approval.request, approval.stored = request, entry.Body
 					}
 				}
 			case RecordKindApprovalDecision:
@@ -1052,16 +1071,14 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				}
 				approval := of(recordIdOf(decision.Decision.GetApprovalId()))
 				if protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY {
-					approval.denied = true
+					approval.closings = append(approval.closings, entry)
 				} else {
 					approval.approves = append(approval.approves, decision.Decision)
 				}
 			case RecordKindApprovalCancel:
-				signed := &bridge.Signed{}
-				cancel := &protocol.ApprovalCancel{}
-				if proto.Unmarshal(entry.Body, signed) == nil && proto.Unmarshal(signed.GetBody(), cancel) == nil &&
-					len(cancel.GetApprovalId()) == recordIdByteCount {
-					of(recordIdOf(cancel.GetApprovalId())).cancelled = true
+				if approvalId, ok := recordAnswerApprovalId(entry); ok {
+					approval := of(approvalId)
+					approval.closings = append(approval.closings, entry)
 				}
 			case RecordKindApprovalUse:
 				use := &protocol.ApprovalUseBody{}
@@ -1070,6 +1087,10 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				}
 			}
 		}
+	}
+	auth := self.record.writer.auth()
+	for _, approval := range approvals {
+		approval.close(auth)
 	}
 	return approvals
 }
