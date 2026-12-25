@@ -269,28 +269,38 @@ func TestTheForwarderReadsItsBindingsAgainAfterARestart(t *testing.T) {
 }
 
 // A peer that had no binding when the last compile waited for one, as one that enrolls its client later, is refused as a
-// client of no device: the refusal has its binding read and verified under the key that compile admitted for it. A
-// sidecar the state does not know is not asked for.
+// client of no device: the refusal has its binding read and verified under the key that compile admitted for it, found
+// between compiles in the store its log keeps its keys in, the forwarder's own as in an app or one the log settings name.
+// A sidecar the state does not know is not asked for.
 func TestTheForwarderReadsARefusedPeersFirstBinding(t *testing.T) {
-	world := newTestForwarderPairingWorld(t)
-	forwarder := world.forwarder()
-	world.mark(forwarder)
-	world.check("a state without the peer", forwarder, 0, 0, Id{})
-	first := world.pair("first", 1)
-	stranger := testConfigId("a sidecar of no network")
-	world.stateLock.Lock()
-	onBinding := world.onBinding
-	world.onBinding = func(sidecarId Id) error {
-		if sidecarId == stranger {
-			t.Error("the binding of a sidecar the state does not know was read")
+	for _, keys := range []struct {
+		name  string
+		store *SigningKeyStore
+	}{
+		{name: "keys in the forwarder's own store"},
+		{name: "keys in the log settings' store", store: newConfigSigningKeyStore(nil)},
+	} {
+		world := newTestForwarderPairingWorld(t)
+		world.settings.ConfigLog.SigningKeys = keys.store
+		forwarder := world.forwarder()
+		world.mark(forwarder)
+		world.check(keys.name+", a state without the peer", forwarder, 0, 0, Id{})
+		first := world.pair("first", 1)
+		stranger := testConfigId("a sidecar of no network")
+		world.stateLock.Lock()
+		onBinding := world.onBinding
+		world.onBinding = func(sidecarId Id) error {
+			if sidecarId == stranger {
+				t.Errorf("%s: the binding of a sidecar the state does not know was read", keys.name)
+			}
+			return onBinding(sidecarId)
 		}
-		return onBinding(sidecarId)
+		world.stateLock.Unlock()
+		forwarder.ReadBindingAgain(stranger)
+		forwarder.ReadBindingAgain(world.peer.sidecarId)
+		world.settle(forwarder)
+		world.check(keys.name+", the peer's first binding", forwarder, 1, 1, first, first)
 	}
-	world.stateLock.Unlock()
-	forwarder.ReadBindingAgain(stranger)
-	forwarder.ReadBindingAgain(world.peer.sidecarId)
-	world.settle(forwarder)
-	world.check("the peer's first binding", forwarder, 1, 1, first, first)
 }
 
 // A phone whose VPN comes up while api does not answer compiles a state without its peers' links. Each binding that

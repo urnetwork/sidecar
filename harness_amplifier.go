@@ -53,6 +53,8 @@ type harnessAmplifier struct {
 	repairing     bool
 	fallback      bool
 	files         map[string]bool
+	// The files a write or an edit was refused for, since they would not have parsed.
+	unparsed      map[string]bool
 	rubricSources map[string]string
 	commands      map[[sha256.Size]byte]bool
 	checks        harnessOutcome
