@@ -1238,6 +1238,49 @@ func TestRecordLogHungWitnessKeepsNoOtherAway(t *testing.T) {
 	}
 }
 
+// A device that stops while a witness still holds its call counts nobody as missed. Its next process finds the batch at its
+// witnesses' step, files no second entry for it, and gets each cosignature of the same note.
+func TestRecordLogStoppedAtItsWitnessesAsksThemAgain(t *testing.T) {
+	world := newTestLogWorld(t)
+	admin := world.admin()
+	first, second := newTestLogWitness(t, "auditor-a"), newTestLogWitness(t, "auditor-b")
+	witnesses := []*testLogWitness{first, second}
+	client := &testLogHungWitness{witnesses: witnesses, hung: first, asked: make(chan struct{}, 1), answered: make(chan struct{}, 1)}
+	record := admin.openWith(client)
+	testLogOn(t, world, record, first, second)
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		_, err := record.Log().Checkpoint(ctx, world.teamRecordId, true)
+		done <- err
+	}()
+	select {
+	case <-client.asked:
+	case err := <-done:
+		t.Fatalf("the checkpoint ended before the first witness was asked: %v", err)
+	}
+	stop()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("a checkpoint stopped at its witnesses ends with %v", err)
+	}
+	for _, witness := range testLogStatus(t, world, record).Witnesses {
+		if witness.MissCount != 0 {
+			t.Errorf("%s is counted as missed by a device that stopped: %+v", witness.Name, witness)
+		}
+	}
+
+	record = admin.openWith(&testLogHungWitness{witnesses: witnesses, hung: newTestLogWitness(t, "nobody"), answered: make(chan struct{}, 4)})
+	result := testLogCheckpoint(t, world, record)
+	if result.Batch != 1 || !slices.Equal(result.CosignedNames, []string{"auditor-a", "auditor-b"}) {
+		t.Fatalf("the next process filed batch %d, cosigned by %v", result.Batch, result.CosignedNames)
+	}
+	if batches := testLogCheckpoints(t, world, record); len(batches) != 1 || !bytes.Equal(batches[0].GetNote(), result.Note) {
+		t.Fatalf("%d entries for one batch", len(batches))
+	}
+}
+
 // A clock that ran a year ahead as the last batch was cut, and was set back since, holds no batch back: what waits is
 // due at once, and the next batch keeps its interval again.
 func TestRecordLogGoesOnOnceTheClockIsSetBack(t *testing.T) {

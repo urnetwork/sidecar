@@ -351,6 +351,8 @@ type ConfigClient struct {
 	cancel context.CancelFunc
 
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
+	// called once bridge rules whose key came late are judged (AddBridgeJudgedCallback)
+	bridgeJudgedCallbacks *CallbackList[func()]
 	// a hint or a CatchUp asks for a follow now
 	wake chan struct{}
 	// serializes follows: the log has one applying goroutine at a time. A follow holds it for as long as the holder of
@@ -524,21 +526,22 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 	}
 	cancelCtx, cancel := context.WithCancel(ctx)
 	self := &ConfigClient{
-		args:          args,
-		settings:      settings,
-		logSettings:   logSettings,
-		clock:         clock,
-		log:           loggerOrDefault(settings.Log),
-		ctx:           cancelCtx,
-		cancel:        cancel,
-		callbacks:     NewCallbackList[SidecarAuthorityEntryFunction](),
-		wake:          make(chan struct{}, 1),
-		position:      NewMonitorValue[uint64](0),
-		stopped:       NewMonitorValue[*ConfigForkError](nil),
-		startedAt:     clock.Now(),
-		startRead:     NewMonitorValue(false),
-		followsEnded:  NewMonitorValue[uint64](0),
-		verifiedHeads: map[[sha256.Size]byte]*configVerifiedHead{},
+		args:                  args,
+		settings:              settings,
+		logSettings:           logSettings,
+		clock:                 clock,
+		log:                   loggerOrDefault(settings.Log),
+		ctx:                   cancelCtx,
+		cancel:                cancel,
+		callbacks:             NewCallbackList[SidecarAuthorityEntryFunction](),
+		bridgeJudgedCallbacks: NewCallbackList[func()](),
+		wake:                  make(chan struct{}, 1),
+		position:              NewMonitorValue[uint64](0),
+		stopped:               NewMonitorValue[*ConfigForkError](nil),
+		startedAt:             clock.Now(),
+		startRead:             NewMonitorValue(false),
+		followsEnded:          NewMonitorValue[uint64](0),
+		verifiedHeads:         map[[sha256.Size]byte]*configVerifiedHead{},
 	}
 	// the keys rows name by hash (§6.9's keys row; D-TEAM-44), in memory; at a miss the head this client verified last,
 	// then the projection reader's own look-up, api's or the holder's of a Community network's log. authlog/ keeps the
@@ -609,7 +612,8 @@ func (self *ConfigClient) State() *ConfigState {
 // The newest state whose entries this client kept, before any entry callback hears of them (publish): State while no run
 // of entries applies, and below it while a later entry of one waits, as a base's head does for up to FollowTimeout where
 // the store hangs. A write that failed counts as kept, as it does for the callbacks. Never a state between an activation
-// this device refused and its reversal, on which nothing acts (§7.9's precedence row). Nil before the first. What keeps
+// this device refused and its reversal, on which nothing acts (§7.9's precedence row). A bridge rule judged after its
+// entry, its key having come late, is in it at the same pin (AddBridgeJudgedCallback). Nil before the first. What keeps
 // a pin of its own, as a device role does, goes by it: a restart comes back with no newer one. Safe for concurrent use,
 // with no lock.
 func (self *ConfigClient) KeptState() *ConfigState {
@@ -882,6 +886,15 @@ func (self *ConfigClient) AddEntryCallback(callback SidecarAuthorityEntryFunctio
 			self.callbacks.Remove(callbackId)
 		})
 	}
+}
+
+// Calls callback each time bridge rules whose key came after their entries were judged and KeptState holds their
+// verdicts, which no entry tells of, on the follower's goroutine; the answer removes it.
+func (self *ConfigClient) AddBridgeJudgedCallback(callback func()) func() {
+	callbackId := self.bridgeJudgedCallbacks.Add(callback)
+	return sync.OnceFunc(func() {
+		self.bridgeJudgedCallbacks.Remove(callbackId)
+	})
 }
 
 // The follower: a follow at start, then on each wake and every FollowInterval (awaitFollow), backing off after a
@@ -1313,7 +1326,9 @@ func (self *ConfigClient) heldConfigKey(generation uint64) *EvsRepoKey {
 
 // Judges again each bridge rule whose body this device could not open where its entry landed, with the keys it holds
 // now, under followLock. While one still waits, the keychain's next generation of the config repo is armed for the
-// follower's next wait, before the look, so a key taken meanwhile wakes it.
+// follower's next wait, before the look, so a key taken meanwhile wakes it. The verdicts are the kept state's too, and
+// the bridge callbacks hear of them: the network may add no entry for days, and until then a bridge would route none of
+// those rules.
 func (self *ConfigClient) rejudgeBridgeBodies() {
 	log := self.configLog.Load()
 	if self.args.HeldRepoKey == nil || log == nil || !log.State().Bridge().unopened() {
@@ -1327,8 +1342,18 @@ func (self *ConfigClient) rejudgeBridgeBodies() {
 			self.configKeyWait = taken
 		}()
 	}
-	if _, err := log.RejudgeBridgeBodies(); err != nil {
+	judgedCount, err := log.RejudgeBridgeBodies()
+	if err != nil {
 		self.log.Warningf("[config]%s a bridge rule that waited for its key was not judged again: %v", self.args.NetworkId, err)
+		return
+	}
+	if judgedCount == 0 || log.beforeReversal() {
+		// before a reversal nothing acts on the log's state; the reversal's publish keeps the verdicts
+		return
+	}
+	self.keptState.Store(log.State())
+	for _, callback := range self.bridgeJudgedCallbacks.Get() {
+		callback()
 	}
 }
 

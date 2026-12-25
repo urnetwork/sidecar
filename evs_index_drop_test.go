@@ -1019,6 +1019,7 @@ type testIndexDropSignerClock struct {
 	reached func()
 }
 
+// Keeps the signer's bound for the test to reach.
 func (self *testIndexDropSignerClock) AfterFunc(timeout time.Duration, function func()) func() bool {
 	if timeout == self.timeout {
 		self.reached = function
@@ -1033,6 +1034,7 @@ type testIndexDropStalledStore struct {
 	reads *int
 }
 
+// Counts the read, has the bound pass and ends with ctx.
 func (self *testIndexDropStalledStore) List(ctx context.Context, refVersion uint64) (*indexListing, error) {
 	*self.reads += 1
 	self.clock.reached()

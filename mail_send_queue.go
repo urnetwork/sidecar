@@ -147,12 +147,16 @@ func (self *MailClient) queuedSend(ctx context.Context, plan *mailSendPlan, effe
 	return outbox.sendReceipt(ctx, effectKey)
 }
 
+// Whether this device queues in its member's outbox: an agent's or an unconsented device holds none.
+func (self *MailClient) holdsOutbox(plan *mailSendPlan) bool {
+	mailboxId, err := self.mailboxId()
+	return err == nil && plan.authority.Writes(self.sidecarId, mailboxId)
+}
+
 // The member's outbox, its standing read once, as one send's queue: nil and the outcome its internet recipients
 // answer where this device may queue none (mail_send.go's queue row).
 func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (mailSendQueue, MailSendOutcome) {
-	mailboxId, err := self.mailboxId()
-	if err != nil || !plan.authority.Writes(self.sidecarId, mailboxId) {
-		// an agent's or an unconsented device holds no outbox of its member's
+	if !self.holdsOutbox(plan) {
 		return nil, MailSendInternetWaits
 	}
 	if plan.binding.Sign == nil {

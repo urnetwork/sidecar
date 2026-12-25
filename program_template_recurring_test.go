@@ -54,11 +54,13 @@ type testTemplateLauncher struct {
 	other int
 }
 
+// Counts a run of another kind, which nothing here builds.
 func (self *testTemplateLauncher) runProgramInEnclave(context.Context, *ProgramVersion, *ProgramRunArgs) (*ProgramRunResult, error) {
 	self.other++
 	return nil, ErrProgramRunNotBuilt
 }
 
+// Counts the template's run.
 func (self *testTemplateLauncher) runTemplateInEnclave(_ context.Context, version *ProgramVersion, _ *ProgramRunArgs) (*ProgramRunResult, error) {
 	self.runs++
 	return &ProgramRunResult{Program: version.Program.Id}, nil
@@ -278,6 +280,7 @@ type testTemplateMoment struct {
 	at time.Time
 }
 
+// The one moment.
 func (self testTemplateMoment) Now() time.Time { return self.at }
 
 // §29.10, §35.5: every template's default trigger names no window, so its runs

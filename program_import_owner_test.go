@@ -212,6 +212,7 @@ type importRemovedFixture struct {
 	versions []*ProgramVersion
 }
 
+// The record the person removed, by its name.
 func (self *importRemovedFixture) removedImport(ctx context.Context, name string) (*ProgramImportReference, error) {
 	version, err := removedImportVersion(self.versions, name)
 	if err != nil || version == nil {

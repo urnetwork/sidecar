@@ -53,6 +53,7 @@ type testTipMovedHeads struct {
 	beforeCommit func(ctx context.Context, commit int) error
 }
 
+// Runs what must land first, before a save's push of the head and no other.
 func (self *testTipMovedHeads) CommitConfigHead(ctx context.Context, push *sidecar.ConfigHeadPush) error {
 	if ctx.Value(testTipMovedSaveKey{}) != nil {
 		commit, beforeCommit := func() (int, func(context.Context, int) error) {

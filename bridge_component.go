@@ -12,7 +12,8 @@
 //	          callbacks run, with ApplyDeltas, then each denial the judge decided at an entry to Revoke at that entry's
 //	          own position, never 0 (12.2.5's "a denial is held at its own position")
 //	compile   wanted by an entry that is not a pure denial, by a device's or a member's revocation, whose names and
-//	          addresses leave the state with it, by a base and by a binding that arrived; coalesced for
+//	          addresses leave the state with it, by a base, by a binding that arrived, and by a rule judged once its key
+//	          came, at a pin compiled before; coalesced for
 //	          CompileDelay, at most one each CompileMinInterval, retried at CompileRetryInterval doubling to
 //	          CompileRetryMaxInterval after an error, which changes nothing but an alarm, and after a result the
 //	          device role's store did not keep, as on a full disk; a result goes to SetState
@@ -91,6 +92,9 @@ type BridgeConfigSource interface {
 	// Runs callback on the follower's goroutine after each applied entry, the entry kept first; the returned function
 	// removes it.
 	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()
+	// Runs callback once KeptState holds the verdicts of rules whose key came after their entries, at the pin it had; the
+	// returned function removes it.
+	AddBridgeJudgedCallback(callback func()) func()
 	// The state at or past n, once the client's follow reaches it.
 	WaitFor(ctx context.Context, n uint64) (*ConfigState, error)
 	// The entries the client keeps in [from, through], each with the denials it carried, from the first it keeps to
@@ -286,9 +290,12 @@ type BridgeComponent struct {
 	// Local selection changes share the compile's normal coalescing and rate limit.
 	modelExitsChanged chan time.Time
 	nameZonesChanged  chan time.Time
+	// rules whose key came late are judged, at the pin the last compile had
+	rulesJudged chan time.Time
 	// moves when the entry callback adds to pending
 	tip          *MonitorValue[uint64]
 	removeEntry  func()
+	removeJudged func()
 	bindings     *BridgeBindingCache
 	bindingsWake chan struct{}
 	// closed when fetchBindings returns
@@ -379,6 +386,7 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 		requests:          make(chan func()),
 		modelExitsChanged: make(chan time.Time, 1),
 		nameZonesChanged:  make(chan time.Time, 1),
+		rulesJudged:       make(chan time.Time, 1),
 		tip:               NewMonitorValue[uint64](0),
 		bindings:          NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
 		bindingsWake:      make(chan struct{}, 1),
@@ -411,6 +419,13 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 			self.pending = append(self.pending, read)
 		}()
 		self.tip.Update(func(n uint64) uint64 { return max(n, read.N) })
+	})
+	// a compile that found such a rule waiting for its key left it out, and no entry tells of its verdict
+	self.removeJudged = args.Config.AddBridgeJudgedCallback(func() {
+		select {
+		case self.rulesJudged <- self.clock.Now():
+		default:
+		}
 	})
 	if state := args.Config.KeptState(); state != nil {
 		// never past what the callbacks have yet to tell of, whose entries would then wake nothing
@@ -731,6 +746,9 @@ func (self *BridgeComponent) Close() {
 	if self.removeEntry != nil {
 		self.removeEntry()
 	}
+	if self.removeJudged != nil {
+		self.removeJudged()
+	}
 	<-self.done
 	<-self.shareMode.done
 	<-self.bindingsDone
@@ -845,6 +863,8 @@ func (self *BridgeComponent) run() {
 		case at := <-self.modelExitsChanged:
 			self.wantCompileAt(at)
 		case at := <-self.nameZonesChanged:
+			self.wantCompileAt(at)
+		case at := <-self.rulesJudged:
 			self.wantCompileAt(at)
 		case at := <-pairedChanged:
 			self.holdPairedReach(self.currentSink())

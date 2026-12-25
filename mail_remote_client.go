@@ -248,6 +248,30 @@ func (self *mailRemoteCall) readMessage(ctx context.Context, args *MailReadArgs)
 	return wire.result(text)
 }
 
+// The receiver this device is paired with did not answer.
+var errMailReceiverAway = errors.New("mail: the receiver this device is paired with does not answer")
+
+// The repo of one message as the receiver holds it now (MailClient.messageRepo): asked of the receiver alone, since a copy
+// this device kept may be of a message erased since, and its text left unread.
+func (self *mailRemoteCall) messageRepo(ctx context.Context, month MailYearMonth, id Id) (Id, error) {
+	request, err := mailRemoteJson(&mailRemoteMessageRequest{Month: month, Id: id})
+	if err != nil {
+		return Id{}, err
+	}
+	reply, err := self.send(ctx, MailRemoteCallRead, request)
+	if err != nil {
+		if _, offline := EvsHolderOfflineOf(err); offline {
+			return Id{}, fmt.Errorf("%w: %w", errMailReceiverAway, err)
+		}
+		return Id{}, err
+	}
+	wire := &mailRemoteReadResult{}
+	if err := mailRemoteReplyInto(reply, wire); err != nil {
+		return Id{}, err
+	}
+	return wire.RepoId, nil
+}
+
 // A reply's body as text, at most maxByteCount bytes; ErrMailStoreTooLarge past it.
 func mailRemoteBodyText(reply *MailRemoteReply, maxByteCount int) (string, error) {
 	if reply.Body == nil {
@@ -500,7 +524,7 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		mayAsk:    mailSendMayAsk(binding, plan),
 	}
 	if err := binding.Gate.Authorize(ctx, action, args.Action.Decision); errors.Is(err, errMailSendStanding) {
-		return mailSendRefusedResult(plan), nil
+		return mailSendUnaskedResult(plan, MailSendInternetRefused), nil
 	} else if err != nil {
 		return nil, err
 	}

@@ -276,8 +276,10 @@ type testTemplateEvalBarrier struct {
 	refuse                   error
 }
 
+// The batch's size.
 func (self *testTemplateEvalBarrier) Batch() int { return self.batch }
 
+// Adds one to count, and notes one that came out of order.
 func (self *testTemplateEvalBarrier) count(count *int, ordered func() bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -285,6 +287,7 @@ func (self *testTemplateEvalBarrier) count(count *int, ordered func() bool) {
 	self.misordered = self.misordered || !ordered()
 }
 
+// Opens a room once every room of the batch was asked for, before any agent works.
 func (self *testTemplateEvalBarrier) Admit(ctx context.Context, task ProgramEvalTask) (ProgramEvalSnapshot, error) {
 	self.admits.Done()
 	self.admits.Wait()
@@ -292,6 +295,7 @@ func (self *testTemplateEvalBarrier) Admit(ctx context.Context, task ProgramEval
 	return ProgramEvalSnapshot{Guest: NewId(), BaseCommit: task.BaseCommit, DependenciesReady: true, RemoteRemoved: true, LaterHistoryRemoved: true, Egress: "none", Tainted: true}, self.refuse
 }
 
+// Works once every agent of the batch has begun, after all rooms are open.
 func (self *testTemplateEvalBarrier) Work(ctx context.Context, snapshot ProgramEvalSnapshot, name, text string) error {
 	self.works.Done()
 	self.works.Wait()
@@ -299,6 +303,7 @@ func (self *testTemplateEvalBarrier) Work(ctx context.Context, snapshot ProgramE
 	return nil
 }
 
+// Grades once the whole batch worked.
 func (self *testTemplateEvalBarrier) Grade(ctx context.Context, snapshot ProgramEvalSnapshot) (PickerCounts, error) {
 	self.count(&self.graded, func() bool { return self.worked == self.batch })
 	return PickerCounts{Worker: PickerUsage{Tokens: PickerClasses{Fresh: 1}, ActiveMs: 1}, ElapsedMs: 1}, nil
@@ -328,6 +333,38 @@ func TestProgramTemplateEvalBatchTogether(t *testing.T) {
 		if worker.misordered || worker.admitted != 4 || refuse == nil && (worker.worked != 4 || worker.graded != 4) || refuse != nil && worker.worked != 0 {
 			t.Fatalf("%d rooms, %d agents and %d grades, out of order: %v", worker.admitted, worker.worked, worker.graded, worker.misordered)
 		}
+	}
+}
+
+// The first agent to fail says what ended its batch, whichever place it has there. One stopped by that in the middle of
+// its session claim answers that the store gave no answer, which is no cause.
+func TestProgramTemplateEvalBatchFirstFailure(t *testing.T) {
+	broke := errors.New("the model is gone")
+	for at := range 3 {
+		var stopped sync.WaitGroup
+		stopped.Add(2)
+		causes := make([]error, 3)
+		err := templateEvalBatch(t.Context(), 0, 3, func(ctx context.Context, step int) error {
+			if step == at {
+				return broke
+			}
+			defer stopped.Done()
+			<-ctx.Done()
+			causes[step] = context.Cause(ctx)
+			return errSessionClaimUnanswered
+		})
+		stopped.Wait()
+		if !errors.Is(err, broke) {
+			t.Errorf("agent %d broke, and its batch ended with %v", at, err)
+		}
+		for step, cause := range causes {
+			if step != at && !errors.Is(cause, broke) {
+				t.Errorf("agent %d broke, and agent %d was stopped for %v", at, step, cause)
+			}
+		}
+	}
+	if err := templateEvalBatch(t.Context(), 0, 3, func(ctx context.Context, step int) error { return ctx.Err() }); err != nil {
+		t.Errorf("a batch that worked ended with %v", err)
 	}
 }
 

@@ -77,7 +77,7 @@ func (self *Sidecar) NewHumanInputDevice(dialog HumanInputDialog, check SidecarP
 	if self == nil || dialog == nil || check == nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	return self.NewHumanInput(&humanInputAppDevice{&humanInputDevice{owner: self, dialog: dialog, check: check}})
+	return self.NewHumanInput(&humanInputAppDevice{humanInputDevice: &humanInputDevice{owner: self, dialog: dialog, check: check}})
 }
 
 // One version byte, two raw ids, and the digest of the exact ordered

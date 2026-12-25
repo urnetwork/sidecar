@@ -35,6 +35,7 @@ type testGitSshNet struct {
 	host, laptop, writer, reader, stranger testConfigDevice
 }
 
+// A network with a host that serves git over ssh, and a laptop admitted to it.
 func newTestGitSshNet(t *testing.T) *testGitSshNet {
 	t.Helper()
 	net := newTestEnclaveNet(t)
@@ -149,6 +150,7 @@ func (self *testGitSshRights) set(services ...string) {
 	self.services = append([]string{}, services...)
 }
 
+// Allows the one key its services.
 func (self *testGitSshRights) allowed(ctx context.Context, running *Sidecar, key ssh.PublicKey, service string, repoId Id) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -158,12 +160,14 @@ func (self *testGitSshRights) allowed(ctx context.Context, running *Sidecar, key
 	return nil
 }
 
+// Whether any service was set.
 func (self *testGitSshRights) expected(running *Sidecar, repoIds []Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.services != nil
 }
 
+// Hands over the follower's callback and its life.
 func (self *testGitSshRights) follow(ctx context.Context, running *Sidecar, changed func()) {
 	self.changed <- changed
 	self.followed <- ctx

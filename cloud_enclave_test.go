@@ -129,6 +129,7 @@ type testCloudEnclaveAuthority struct {
 	net *testEnclaveNet
 }
 
+// The net's state now.
 func (self *testCloudEnclaveAuthority) configVerifiedState() *ConfigState {
 	return self.net.log.State()
 }
@@ -469,6 +470,7 @@ type testEndedEgress struct {
 	end context.CancelFunc
 }
 
+// Ends the person's session and waits for ctx, so the first session never opens.
 func (self *testEndedEgress) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	self.end()
 	<-ctx.Done()
@@ -571,6 +573,37 @@ func TestCloudEnclaveStandsWhileItsCheckGetsNoAnswer(t *testing.T) {
 		vm.readErrs, world.identityErrs, collateral.errs = nil, nil, nil
 		if verified, err := world.provider.Verify(t.Context(), world.args(vm)); verified == nil || err != nil {
 			t.Errorf("%s: the check made again: %v", test.name, err)
+		}
+	}
+}
+
+// A policy that lapses while a VM is checked deletes no VM: read before the evidence, it is asked again with the nonce
+// unspent; lapsed just after the evidence passed, the profile's end is the one the check began with.
+func TestCloudEnclaveStandsWhenThePolicyLapsesDuringItsCheck(t *testing.T) {
+	for _, lapsedAt := range []int{1, 2} {
+		world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+		vm := &testCloudEnclaveVm{consoles: [][]byte{
+			append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...),
+		}}
+		args := *world.provider.args
+		reads := 0
+		args.Policy = func() (*ComputePolicy, error) {
+			reads += 1
+			if reads == lapsedAt {
+				return nil, ErrComputePolicyNotCurrent
+			}
+			return world.verify.policy, nil
+		}
+		provider, err := NewCloudEnclaveProvider(&args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verified, err := provider.Verify(t.Context(), world.args(vm))
+		if _, deletes := vm.counts(); err != nil || deletes != 0 {
+			t.Fatalf("lapsed at read %d: %v, %d deletions", lapsedAt, err, deletes)
+		}
+		if verified.ProfileExpiresMs != world.expiresMs {
+			t.Errorf("lapsed at read %d: the profile ends at %d", lapsedAt, verified.ProfileExpiresMs)
 		}
 	}
 }

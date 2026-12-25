@@ -266,6 +266,7 @@ type testEnclaveConfigKeys struct {
 	repoIds []Id
 }
 
+// Records the repo and refuses as the test set.
 func (self *testEnclaveConfigKeys) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	self.repoIds = append(self.repoIds, repoId)
 	return nil, self.err

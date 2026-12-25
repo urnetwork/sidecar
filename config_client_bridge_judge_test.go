@@ -3,8 +3,10 @@ package sidecar
 // When a device judges a bridge rule's approval: at its entry, or once the rule's key arrives.
 
 import (
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -74,4 +76,43 @@ func TestConfigClientJudgesABridgeRuleWhenItsKeyArrives(t *testing.T) {
 
 	keys.take(testConfigSealKey(2))
 	awaitTestState(t, "the rule whose key the keychain took", func() bool { return kindAt(waiting.Pin.GetVersion()) == BridgeBodyStanding })
+}
+
+// A rule judged once its key arrives, which no entry tells of, is judged in the state the bridges read as well, at the
+// pin that state had, and whoever listens hears of it once it is there; one that stopped listening hears nothing.
+func TestTheKeptStateHoldsARuleJudgedWhenItsKeyArrives(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	_, laptop, _ := testBridgeCast(world.net)
+	route := world.net.bridgeRouteAt(laptop, testBridgeRuleId("waiting"), testBridgeSubnet(testBridgePrefix(10, 2, 0, 0, 16), "b"), 2)
+	n := world.net.mustPost(laptop, bridge.SignedType_SIGNED_BRIDGE_ROUTE, route).Pin.GetVersion()
+	world.publish()
+	keys := &testConfigHeldKeys{keys: []*EvsRepoKey{testConfigSealKey(1)}, taken: make(chan struct{})}
+	client := world.clientWith(nil, func(args *ConfigClientArgs) {
+		args.Joiner, args.HeldRepoKey = keys, keys.held
+	})
+	world.caughtUp(client)
+	// whether the kept state stands at the rule's entry with the rule judged kind
+	judged := func(kind BridgeBodyVerdictKind) bool {
+		state := client.KeptState()
+		return state.Pin().GetVersion() == n && slices.ContainsFunc(state.Bridge().Statements(), func(statement *BridgeLogStatement) bool {
+			return statement.N == n && statement.Approval != nil && statement.Approval.Kind == kind
+		})
+	}
+	if !judged(BridgeBodyUnopened) {
+		t.Fatalf("before its key the rule at %d is judged, or not kept", n)
+	}
+
+	stopped := false
+	client.AddBridgeJudgedCallback(func() { stopped = true })()
+	heard := make(chan bool, 1)
+	defer client.AddBridgeJudgedCallback(func() { heard <- judged(BridgeBodyStanding) })()
+	keys.take(testConfigSealKey(2))
+	select {
+	case standing := <-heard:
+		if !standing || stopped {
+			t.Errorf("the kept state holds the rule's verdict as it is told of: %v; a listener that stopped heard: %v", standing, stopped)
+		}
+	case <-time.After(testScaled(time.Minute)):
+		t.Fatalf("nobody heard that the rule at %d was judged; the kept state holds its verdict: %v", n, judged(BridgeBodyStanding))
+	}
 }

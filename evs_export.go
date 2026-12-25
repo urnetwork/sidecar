@@ -47,8 +47,8 @@
 // each version's push's provenance before any of its objects is written, so the run is tainted first (§13.6). Export
 // and the local tier set none of them, so their output does not change by a byte.
 //
-// On every leg but the forwarding role's; only a desktop host runs it. Safe for concurrent use with other calls; one
-// export at a time per target.
+// On every leg but the forwarding role's; only a desktop host runs it. Safe for concurrent use with other calls; a second
+// export into a folder is refused until the first one there ended.
 
 package sidecar
 
@@ -85,6 +85,11 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 			return nil, err
 		}
 	}
+	leave, err := evsExportFolders.enter(args.Dir)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	writer, err := newEvsGitObjectWriter(args.Dir)
 	if err != nil {
 		return nil, err

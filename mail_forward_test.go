@@ -61,23 +61,19 @@ func testMailForwardIngested(t *testing.T, world *mailClientTestWorld, address s
 	message := "Received: from mx.shop.example by mx.acme.root.example\r\nFrom: " + from + "\r\nTo: " + address +
 		"\r\nSubject: Your receipt\r\nDate: Tue, 10 Nov 2026 12:00:00 +0000\r\nMessage-ID: <r1@shop.example>\r\n" +
 		"DKIM-Signature: v=1; d=shop.example; s=s1; b=abc\r\n" + extra + "\r\nThanks for your order.\r\n"
-	if _, err := world.ingest.store.Write(context.Background(), []*mailStoreWrite{{Path: MailMessagePath(month, id), Content: []byte(message)}}); err != nil {
+	entry := &protocol.IndexEntry{
+		Id: id.Bytes(), Time: testMailIngestReceiveMillis, Address: address, From: from, Subject: "Your receipt", SpamScore: spamScore,
+		AuthResults: &protocol.MailAuthResults{Dmarc: dmarc},
+	}
+	index := NewMailIndexWriter(world.ingest.store, world.client.settings.Store)
+	if _, err := index.Append(context.Background(), entry, &mailStoreWrite{Path: MailMessagePath(month, id), Content: []byte(message)}); err != nil {
 		t.Fatal(err)
 	}
 	mailboxId, err := world.client.mailboxId()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &MailMessage{
-		RepoId: mailboxId,
-		Id:     id,
-		Month:  month,
-		Entry: &protocol.IndexEntry{
-			Id: id.Bytes(), Address: address, From: from, Subject: "Your receipt", SpamScore: spamScore,
-			AuthResults: &protocol.MailAuthResults{Dmarc: dmarc},
-		},
-		Untrusted: true,
-	}
+	return &MailMessage{RepoId: mailboxId, Id: id, Month: month, Entry: entry, Untrusted: true}
 }
 
 // The code confirms the address: a wrong one is refused and counted, the right one writes the signed forward entry
@@ -184,6 +180,7 @@ func TestMailForwardSendsTheCodeAPersonApproved(t *testing.T) {
 	}{
 		{refusal: errors.New("the api is away"), kept: true},
 		{refusal: ErrApprovalDenied},
+		{refusal: ErrSidecarEffectNotDone},
 	} {
 		refuse(test.refusal)
 		if _, err := set(); !errors.Is(err, test.refusal) {
@@ -192,6 +189,90 @@ func TestMailForwardSendsTheCodeAPersonApproved(t *testing.T) {
 		if found, err := world.client.readForwardFile(mailForwardUnsentFileName, &mailForwardUnsent{}); err != nil || found != test.kept {
 			t.Fatalf("after %q the code is kept %t: %v", test.refusal, found, err)
 		}
+	}
+}
+
+// An approval spent on a send no outbox took is spent: the gate answers that message from its record from then on, so the
+// next SetForward asks with another code, which goes. One whose device ended before it dropped the code learns so once.
+func TestMailForwardDrawsAnotherCodeAfterASendThatNeverWent(t *testing.T) {
+	world, _, _, label := newTestMailBurnerReplyWorld(t)
+	ctx := t.Context()
+	set := func() (*MailForwardPending, error) {
+		return world.client.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: []string{label}})
+	}
+	kept := &mailForwardUnsent{}
+	fail := func() {
+		testMailSendBindOutbox(world, newTestMailOutboxSigner(world.device), func(ctx context.Context) (*AbuseStatus, error) {
+			if found, err := world.client.readForwardFile(mailForwardUnsentFileName, kept); err != nil || !found {
+				t.Errorf("the code was not kept before its send: %v", err)
+			}
+			return nil, errors.New("the api is away")
+		})
+		failed, err := set()
+		if err != nil || len(failed.Send.Recipients) != 1 || failed.Send.Recipients[0].Outcome != MailSendFailed {
+			t.Fatalf("a code no outbox took: %+v, %v", failed, err)
+		}
+		if pending, err := world.client.forwardPending(); err != nil || pending != nil {
+			t.Fatalf("a code never sent is pending: %+v, %v", pending, err)
+		}
+		testMailSendBindOutbox(world, newTestMailOutboxSigner(world.device), testMailOutboxStanding(AbuseStandingStandard, true))
+	}
+	confirm := func() {
+		sent, err := set()
+		if err != nil {
+			t.Fatalf("the next code: %v", err)
+		}
+		if _, err := world.client.ConfirmForward(ctx, testMailForwardCode(t, world, sent)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail()
+	confirm()
+
+	fail()
+	if err := world.client.putForwardFile(mailForwardUnsentFileName, kept); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set(); !errors.Is(err, ErrMailSendUncertain) {
+		t.Fatalf("the message the gate has down as done: %v", err)
+	}
+	confirm()
+}
+
+// A device that ended between keeping the code it sent as pending and dropping it as unsent sends another at the next
+// SetForward, whether or not the first was confirmed meanwhile: the gate would answer the first from its record, and no
+// mail would go.
+func TestMailForwardSendsAnotherCodeAfterOneThatWent(t *testing.T) {
+	world, _, _, label := newTestMailBurnerReplyWorld(t)
+	ctx := t.Context()
+	burners := []string{label}
+	set := func() string {
+		entries := len(testMailSendOutbox(t, world))
+		sent, err := world.client.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: burners})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count := len(testMailSendOutbox(t, world)); count != entries+1 {
+			t.Fatalf("%d codes were mailed", count-entries)
+		}
+		code := testMailForwardCode(t, world, sent)
+		// as a device that ended before the Remove leaves it
+		if err := world.client.putForwardFile(mailForwardUnsentFileName, &mailForwardUnsent{Address: testMailForwardAddress, Burners: burners, Code: code}); err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	set()
+	code := set()
+	if _, err := world.client.ConfirmForward(ctx, code); err != nil {
+		t.Fatalf("the last code: %v", err)
+	}
+	code = set()
+	if _, err := world.client.ConfirmForward(ctx, code); err != nil {
+		t.Fatalf("the code after a confirmed one: %v", err)
+	}
+	if found, err := world.client.readForwardFile(mailForwardUnsentFileName, &mailForwardUnsent{}); err != nil || found {
+		t.Fatalf("a confirmed code is still kept as unsent: %v", err)
 	}
 }
 

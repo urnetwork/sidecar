@@ -532,10 +532,12 @@ type mailSendWatchKeylessParts struct {
 	stands  chan func()
 }
 
+// The world's mailbox, its lists refused with the key.
 func (self *mailSendWatchKeylessParts) store(repoId Id) mailStore {
 	return &mailSendWatchKeylessStore{mailStore: self.mailSendTestParts.store(repoId), parts: self}
 }
 
+// Refused, and told, until the key is here; then changed is handed over.
 func (self *mailSendWatchKeylessParts) follow(ctx context.Context, repoId Id, paths []string, changed func()) (func(), error) {
 	if err := self.keyErr(); err != nil {
 		select {
@@ -548,6 +550,7 @@ func (self *mailSendWatchKeylessParts) follow(ctx context.Context, repoId Id, pa
 	return func() {}, nil
 }
 
+// The refusal of a mailbox whose key is not held.
 func (self *mailSendWatchKeylessParts) keyErr() error {
 	self.keyLock.Lock()
 	defer self.keyLock.Unlock()
@@ -563,6 +566,7 @@ type mailSendWatchKeylessStore struct {
 	parts *mailSendWatchKeylessParts
 }
 
+// Refused until the key is here.
 func (self *mailSendWatchKeylessStore) List(ctx context.Context, directory string) ([]string, error) {
 	if err := self.parts.keyErr(); err != nil {
 		return nil, err
