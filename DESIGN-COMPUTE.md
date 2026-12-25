@@ -15854,7 +15854,8 @@ saved     "Save to my vault" keeps it as a named secret, its name from the label
           ReaderKeys of the person's devices that use it, their enclaves among them; `⟦secret:<name>⟧` then
           fills from it after one confirmation a run in the same dialog, "Use your saved docker-hub in this
           run?", and a call to another destination asks afresh, naming the mismatch; its entry stays on the
-          list as redact
+          list as redact; a name that two devices saved at the same moment fills nothing until the person
+          erases one of the two, which both lists show
 manage    Settings › Privacy › Saved secrets lists each by name and destination, when saved and when last
           used, with Erase (DESIGN-UI.md T41); `ur secrets [ls]`, `ur secrets add <name>`, which reads the
           value from /dev/tty without echo, and `ur secrets rm <name>` each refuse a caller with a harness
