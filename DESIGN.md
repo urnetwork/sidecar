@@ -1350,7 +1350,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1319"></a>1319 | 2026-12-25 | Does the question before Quit also name a mail that is still being sent? | Yes, in every desktop app without a `ur` of its own. Taken by the lead. | §18 |
 | <a id="od-1320"></a>1320 | 2026-12-25 | Does warp start a failed config updater again by itself? | Not in the first release. Taken by the lead. | §19 |
 | <a id="od-1321"></a>1321 | 2026-12-25 | Where is a mail to an outside address proved? | In every app and in ur.io’s page program; the release waits for it. Taken by the lead; being built. | §14, §23 |
-| <a id="od-1322"></a>1322 | 2026-12-25 | Who can buy a Team in the first release? | Everybody: the move of a storage to our servers is part of the first release. The owner: “Build the move now”; being built. | §20, §23 |
+| <a id="od-1322"></a>1322 | 2026-12-25 | Who can buy a Team in the first release? | Everybody: the move of a storage to our servers is part of the first release. The owner: “Build the move now”; being built. | §2, §20, §23 |
 | <a id="od-1323"></a>1323 | 2026-12-25 | May a small repair to the Android app go to its main branch before the release? | Yes, one commit. The owner: “Yes, push to main (Recommended)”. | §23 |
 | <a id="od-1324"></a>1324 | 2026-12-25 | What does the privacy page say others see of a mail that is sent from ur.io? | The new text, together with sending from ur.io. The owner: “Yes, as written (Recommended)”. | §23 |
 | <a id="od-1325"></a>1325 | 2026-12-25 | Whose is the sample network on the new products page? | The owner’s, so it stays. The owner: “It’s mine, keep it (Recommended)”. | §23 |
@@ -1376,7 +1376,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1345"></a>1345 | 2026-12-25 | How long does an iPhone go on sending a mail after the person has left the app? | As long as iOS allows, at most 170 seconds, for a mail already sent; everything else stays paused. Taken by the lead. | §14, §18 |
 | <a id="od-1346"></a>1346 | 2026-12-25 | Which network’s run does a call to the daemon mark where a computer has two networks? | The run of the network the call works for, in every such method, and as built every run above the caller in any of them. Taken by the lead; its tests not run yet. | §16 |
 | <a id="od-1347"></a>1347 | 2026-12-25 | How does a second device’s storage come into the Team? | The Team’s settings count, same names both stay, and agents only it had let in are connected again. Taken by the lead; no code yet. | §20 |
-| <a id="od-1348"></a>1348 | 2026-12-25 | Does the page “Move storage” send anything before the person’s tap? | No: the device checks its log itself, and our server only after the tap. Taken by the lead. | §20 |
+| <a id="od-1348"></a>1348 | 2026-12-25 | Does the page “Move storage” send anything before the person’s tap? | No: the device checks its log itself, and our server only after the tap. Taken by the lead. | §2, §20 |
 | <a id="od-1349"></a>1349 | 2026-12-25 | Are ur.io’s programs built without function names? | Yes, if measuring shows that it brings them under their limit. Taken by the lead. | §18 |
 | <a id="od-1350"></a>1350 | 2026-12-25 | Does a report that an Owner’s device is compromised end that Owner’s recovery? | No, unless an Owner signed the report. It follows from 1343; taken by the lead. | §7 |
 | <a id="od-1351"></a>1351 | 2026-12-25 | What happens with the owner’s answers to every open question of the third pass? | All of it is built; six answers differ from what was built until then. The owner’s own; being built. | §4, §23 |
@@ -4361,7 +4361,8 @@ sidecar/            github.com/urnetwork/sidecar, package sidecar
                     (both MIT; §10.4), with no mlswg interop client, no code of the mlswg's module and no grpc
                     dependency; go-git, the git codec oracle (§22.6)
   smtpproof/        nested module: the X7 BDAT and DATA provers and the verifier (§14; owner decision 125),
-                    which cli/ and server inject through root interfaces; the root never requires it
+                    which cli/, the sdk and server inject through root interfaces; the root never requires it;
+                    proofprocess/ runs the edge's check of a part in a process of its own (§14.7)
   third_party/      go-smtp/, the patched fork, and mox/, the subset its dkim, dmarc and spf packages need:
                     each a module under its upstream path with a URNETWORK.md naming the upstream tag and the
                     patch, reached only through 4.7's replaces (§15.5)
@@ -7688,6 +7689,17 @@ message IndexerSet {
                                        //   sidecar_id, which is then empty: network scope only, by an Owner's or
                                        //   Admin's device, readers resolving it to the enclave's running
                                        //   incarnation (DESIGN-COMPUTE.md §11.10; QD-1551, past store's 6)
+  HostedMerge merge = 8;               // under HOSTED alone: the subject's word that its own store is given over; a
+                                       //   retirement of a designation that has one names its migration_id alone
+}
+message HostedMerge {                  // a device's own store given over to the hosted store, whose log this is
+  bytes source_genesis_sha256 = 1;     // SHA-256 of that store's Signed Genesis
+  bytes migration_id = 2;              // 16 random bytes
+  repeated HostedMergeWriter writers = 3;   // ascending by sidecar_id, at most 256
+}
+message HostedMergeWriter {            // a sidecar that wrote sessions there and that this log never admitted
+  bytes sidecar_id = 1;
+  bytes identity_key_sha256 = 2;       // its identity key's hash (§6.9), as that store's log held it
 }
 message IndexerServices { repeated IndexerService services = 1; }
 enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2;
@@ -8246,6 +8258,8 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
                                             // 16 B of its id with its position (replay, ids)
   repeated IndexerRow indexers = 10;        // each IndexerSet designation that holds, by (sidecar_id,
                                             // scope) (Indexers; owner decision 330)
+  repeated HostedMergeRow hosted_merges = 13;   // each store given over to the hosted store, by its Genesis
+                                            // (IndexerSet.merge), kept for the network's life
 }
 message ApiTick {                    // kind TICK: api's own facts, each checked by content
   repeated bytes reaped_sidecar_ids = 1;     // ephemeral admissions only (7.10); coalesced per minute
@@ -8360,6 +8374,16 @@ message ProjectionSettings {         // owner decision 205
                                      //   (owner decision 775)
 }
 message RingRow { bytes statement_id = 1; uint64 n = 2; }   // a statement id's first 16 B, and its entry
+message HostedMergeRow {             // a store given over to the hosted store (IndexerSet.merge), for the network's life
+  bytes source_genesis_sha256 = 1;
+  bytes sidecar_id = 2;              // the device, which signed it
+  bytes migration_id = 3;
+  uint64 at = 4;
+  repeated HostedMergeWriterRow writers = 5;   // verbatim
+  uint64 ended_at = 6;               // the retirement's entry; 0 while the designation stands
+  bytes ended_by = 7;                // who signed it: the device itself, or an Owner's device that went on without it
+}
+message HostedMergeWriterRow { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
 message IndexerRow {                 // a designation that holds (Indexers)
   bytes sidecar_id = 1;
   uint32 scope = 2;                  // IndexerScope's value
@@ -28010,7 +28034,7 @@ team:                                   # owner decisions 27, 122, 911, 922, 929
                                         # one price in every region and store; Stripe holds only price ids (20.9)
   included_seats: 3                     # in the subscription, the store's or Stripe's; Auditor and Billing admin
                                         # never count (20.5)
-  seat_quotas: [data, storage, smtp_connections_per_day, dns_entries, tls_endpoints]  # each Pro's times the paid
+  seat_quotas: [data, smtp_connections_per_day, dns_entries, tls_endpoints]  # each Pro's times the paid
                                         # seats, pooled; every other key keeps its team value
   credit_line: 10tib                    # the team_credit balance that transfer overage draws, last (20.9)
   overage_usd:                          # a missing price withholds that overage (20.5)
@@ -35212,7 +35236,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v108, updated 2026-12-25 for moving a network's storage to our servers), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v108, updated 2026-12-25 for moving a network's storage from its own devices to our servers), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

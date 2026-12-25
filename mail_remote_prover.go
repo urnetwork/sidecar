@@ -1,8 +1,9 @@
 //go:build !sidecar_http && !ios_extension
 
-// A paired desktop proving its own internet sends where the receiver is a phone (D-MAIL-22's phone clause, adopted by
-// QD-1683; owner decision 816's answer 25; §15.4's paired mail, §14.5; STORAGE-814.md T77): mailRemoteSendModeFor
-// answers paired_proves, and this device, which proves, sends what the receiver filed.
+// A paired desktop proving its own internet sends where the receiver is a phone or a page, which would send them only
+// while it is open (owner decision 1090; D-MAIL-22's phone clause, adopted by QD-1683; owner decision 816's answer 25;
+// §15.4's paired mail, §14.5; STORAGE-814.md T77): mailRemoteSendModeFor answers paired_proves, and this device, which
+// proves, sends what the receiver filed.
 //
 //	filed     file_sent's reply: the receiver kept the sent copy in the member's mailbox, deposited the member part and
 //	          filed or/ queued at each internet domain under the use's key, naming the send; its body is the message
