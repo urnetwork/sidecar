@@ -203,8 +203,8 @@ func (self *Sidecar) removePendingBindingClient(ctx context.Context, secrets Sid
 	removeCtx, cancel := ctx, func() {}
 	if deadline, ok := ctx.Deadline(); ok {
 		// half of what the caller has left at most: the device is signed out by now, and a logout whose time ends before
-		// the wipe leaves its keys behind with no identity to log out again
-		removeCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+		// the wipe leaves its keys behind with no identity to log out again; a context's deadline is the machine's own time
+		removeCtx, cancel = context.WithTimeout(ctx, deadline.Sub(RealClock{}.Now())/2)
 	}
 	defer cancel()
 	if err := self.removeReplacedClient(removeCtx, pending.ByJwt); err != nil {
