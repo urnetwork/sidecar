@@ -1,8 +1,8 @@
 // The one network of a command that does half of its work through the daemon and half at the api with a sign-in of the
 // person's own (§7.8, D-TEAM-7): ur admin members invite and remove, the member directory ur acl push and ur admin roles
-// read, the indexer enclave's key, and the key of a ur login into a network this device holds. The daemon acts on the network --network names, or the only one it hosts, and the
-// person chooses the sign-in's in the browser, so nothing but this keeps a member from being invited to one network and
-// signed into another:
+// read, the indexer enclave's key, and the key of a ur login into a network this device holds. The daemon acts on the
+// network --network names, or the only one it hosts, and the person chooses the sign-in's in the browser, so nothing but
+// this keeps a member from being invited to one network and signed into another:
 //
 //	ask     before anything is asked of the api, the daemon says which network its half will act on (admin.network)
 //	sign in the terminal names that network before the browser opens: the issuer takes no network from ur, and gives a
