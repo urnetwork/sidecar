@@ -842,6 +842,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			return nil, err
 		}
 	}
+	agent.answerCutCalls(ctx, path)
 	restoredWork := run.work.revision != 0
 	if restoredWork {
 		agent.restoreWorkProgress()

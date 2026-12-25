@@ -226,6 +226,47 @@ func TestStoreRemovalTellsItsNamingFromAPersons(t *testing.T) {
 	judged("a person's of another device, the removal's own overtaken", StorageRemovalNaming{ProposedAt: asked, Nonce: own}, 0, errStorageWholeNotNamed)
 }
 
+// A person's naming of a device is two statements. Between them the holder the removal was asked under still is the store
+// indexer, and the removal names its own device over nobody's word but its own: signed there, its naming would stand
+// beside the person's for good.
+func TestStoreRemovalSignsNoNamingOverAPersonsFirstHalf(t *testing.T) {
+	across := newStorageAcrossTestNet(t)
+	net, keeperId := across.net, across.next.sidecarId
+	other := net.device("another device", net.ownerMemberId)
+	net.admitDevice(net.owner, other, 0)
+	asked, _ := net.log.State().StoreIndexer()
+	for _, c := range []struct {
+		name   string
+		device testConfigDevice
+	}{
+		{name: "the device that keeps the store", device: across.next},
+		{name: "another device", device: other},
+	} {
+		designation := net.storeIndexerSet(c.device)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, designation)
+		state := net.log.State()
+		if indexer, named := state.StoreIndexer(); !named || indexer.At != asked.At {
+			t.Fatalf("%s: the store indexer after the first half is %+v", c.name, indexer)
+		}
+		if c.device.sidecarId == keeperId {
+			own := StorageRemovalNaming{ProposedAt: asked.At, Nonce: designation.GetHeader().GetNonce()}
+			if at, err := own.at(state, keeperId); at != 0 || err != nil {
+				t.Errorf("the removal's own first half: named at %d, %v", at, err)
+			}
+		}
+		persons := StorageRemovalNaming{ProposedAt: asked.At}
+		if at, err := persons.at(state, keeperId); at != 0 || !errors.Is(err, errStorageWholeNotNamed) {
+			t.Errorf("%s: a person's first half: named at %d, %v", c.name, at, err)
+		}
+		left := net.storeIndexerSet(c.device)
+		left.Store, left.Retire = false, true
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, left)
+		if at, err := persons.at(net.log.State(), keeperId); at != 0 || err != nil {
+			t.Errorf("%s: that naming taken back: named at %d, %v", c.name, at, err)
+		}
+	}
+}
+
 // The nonce of the naming a removal signs is kept before anything is posted, so a run that a stop cuts off right after
 // its post still knows its own word.
 func TestStoreRemovalKeepsTheNonceOfItsNaming(t *testing.T) {
@@ -306,6 +347,63 @@ func TestStoreRemovalStandsUnderItsOwnNamingAlone(t *testing.T) {
 			}
 			if recorded[0].removesStore() != (!c.person || c.running) || (recorded[0].MigrationId == migration.MigrationId) != c.begun {
 				t.Errorf("recorded is %+v", recorded[0])
+			}
+		}()
+	}
+}
+
+// A removal that nobody has started goes at the first half of a person's naming of a device, whichever it is: its start
+// would be refused for as long as that half stands, and asking for it again would answer the same record. A second
+// designation that stood as it was asked for takes nothing back.
+func TestStoreRemovalNobodyStartedGoesAtANamingsFirstHalf(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		keeper        bool
+		before, since bool
+	}{
+		{name: "another device, before it was asked for", before: true},
+		{name: "another device, since", since: true},
+		{name: "the device that keeps the store, since", keeper: true, since: true},
+		{name: "nobody"},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			across := newStorageAcrossTestNet(t)
+			net, held := across.net, across.store(across.holder)
+			named := net.device("another device", net.ownerMemberId)
+			net.admitDevice(net.owner, named, 0)
+			if c.keeper {
+				named = across.next
+			}
+			firstHalf := func() {
+				net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(named))
+			}
+			if c.before {
+				firstHalf()
+			}
+			asked, _ := net.log.State().StoreIndexer()
+			device := newStorageJoinTestDevice(t, net.networkId, across.next)
+			engine := newStorageMigrateDriverTestEngine(t)
+			migration := newStorageRemovalTest(across.holder.sidecarId, across.next.sidecarId)
+			migration.Source, migration.Destination, migration.StoreNamedAt = held, nil, 0
+			migration.Destinations[0].GenesisSha256 = held.GenesisSha256
+			migration.StoreProposedAt, migration.StoreProposedThrough = asked.At, net.log.State().Pin().GetVersion()
+			if err := engine.save(migration); err != nil {
+				t.Fatal(err)
+			}
+			if c.since {
+				firstHalf()
+			}
+			state := net.log.State()
+			if indexer, _ := state.StoreIndexer(); indexer.At != asked.At {
+				t.Fatalf("the store indexer after a first half is %+v", indexer)
+			}
+			standing, err := device.sidecar.standingStoreRemoval(engine, device.sidecar.currentIdentity(), held, state)
+			if err != nil || (standing == nil) != c.since {
+				t.Fatalf("what stands is %+v, %v", standing, err)
+			}
+			if recorded, err := engine.List(); err != nil || (len(recorded) == 0) != c.since {
+				t.Fatalf("%d moves are recorded, %v", len(recorded), err)
 			}
 		}()
 	}

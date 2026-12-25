@@ -100,8 +100,7 @@ var (
 	// The boot could not go on: a step failed, the broker refused the token, the bundle did not open, enrollment or
 	// the join failed.
 	ErrEnclaveBootFailed = errors.New("enclave boot failed")
-	// A nonce this guest answers no evidence for: another size, all zeros, answered before, or past the most an
-	// incarnation answers.
+	// A nonce this guest answers no evidence for: another size, all zeros, or one it remembers to have answered.
 	ErrEnclaveGuestNonce = errors.New("the enclave answers no evidence for that nonce")
 	// No quote or report: no TEE interface this guest can reach, or the TEE refused.
 	ErrEnclaveGuestQuote = errors.New("the enclave's TEE gave no quote")
@@ -126,8 +125,9 @@ type EnclaveGuestSettings struct {
 	SevGuestDevicePath string
 	// The certificate buffer SEV-SNP's device is first asked with, grown once to what the host names: 4 KiB, a page.
 	SnpCertificateTableFirstByteCount int
-	// The most nonces an incarnation answers, so a broker that sends nonces without end bounds what the init keeps of
-	// them: 4,096.
+	// The most answered nonces an incarnation remembers, so one that is sent nonces without end keeps no more of them:
+	// 4,096. Past it the oldest is forgotten and never a new one refused: an incarnation lives for months, and every SSH
+	// session and every device's check takes one.
 	NonceMaxCount int
 	// How long one post of the evidence long poll may wait for the broker's answer: 90 s, past the broker's own hold
 	// of a poll (§14.3).
@@ -532,8 +532,9 @@ type EnclaveGuest struct {
 	bootstrap       *protocol.EnclaveBootstrap
 	bootstrapSha256 [sha256.Size]byte
 	keys            *enclaveGuestKeys
-	// the nonces answered, by their bytes
-	nonces map[string]bool
+	// the nonces answered last, by their bytes, and in the order they came
+	nonces     map[string]bool
+	nonceOrder []string
 }
 
 // A guest that has not booted, refusing args it cannot boot on.
@@ -813,7 +814,7 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 }
 
 // Step 5's answer to nonce, and EVIDENCE's after the join: this TEE's quote or report on ur-enclave-v1's report data
-// over nonce, SHA-256(B) and H, with the five public keys; each nonce answered once (ErrEnclaveGuestNonce), and none
+// over nonce, SHA-256(B) and H, with the five public keys; none it remembers answered again (ErrEnclaveGuestNonce), and none
 // before the keys exist.
 func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	return self.evidence(ctx, nonce, nil)
@@ -851,10 +852,12 @@ func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte,
 		if self.nonces[string(nonce)] {
 			return fmt.Errorf("%w: answered already", ErrEnclaveGuestNonce)
 		}
-		if self.settings.NonceMaxCount <= len(self.nonces) {
-			return fmt.Errorf("%w: past %d nonces", ErrEnclaveGuestNonce, self.settings.NonceMaxCount)
+		if 0 < len(self.nonceOrder) && self.settings.NonceMaxCount <= len(self.nonceOrder) {
+			delete(self.nonces, self.nonceOrder[0])
+			self.nonceOrder = self.nonceOrder[1:]
 		}
 		self.nonces[string(nonce)] = true
+		self.nonceOrder = append(self.nonceOrder, string(nonce))
 		bootstrapSha256 = self.bootstrapSha256
 		if exchange == nil {
 			public = proto.Clone(self.keys.public).(*protocol.EnclavePublicKeys)
