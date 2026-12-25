@@ -401,9 +401,11 @@ func TestStoreHoldersServicesWaitForOneHolder(t *testing.T) {
 }
 
 // The end of the older holder's designation, left over by a stop or a lost answer, ends no newer naming of that device: it
-// would leave the network no store. With no newer naming it goes to the log as signed.
+// would leave the network no store, also where that device is suspended as the end is posted, once it serves again. With no
+// newer naming it goes to the log as signed.
 func TestStoreDesignationsLateEndEndsNoNewerNaming(t *testing.T) {
-	for _, newer := range []bool{false, true} {
+	for _, each := range []struct{ newer, suspended bool }{{}, {newer: true}, {newer: true, suspended: true}} {
+		newer := each.newer
 		log := newStoreDesignationLogTest(t)
 		log.follow()
 		log.deltaApi.answersNext("ok", "lost")
@@ -420,6 +422,11 @@ func TestStoreDesignationsLateEndEndsNoNewerNaming(t *testing.T) {
 			log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, retire)
 			log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.net.storeIndexerSet(log.holder))
 		}
+		if each.suspended {
+			log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+				Header: log.net.header(), Subject: log.holder.sidecarId.Bytes(), SuspendId: aclTestSuspendId("the holder"),
+			})
+		}
 		log.follow()
 		if err := log.sidecar.PostPendingStatements(t.Context()); err != nil {
 			t.Fatal(err)
@@ -429,7 +436,7 @@ func TestStoreDesignationsLateEndEndsNoNewerNaming(t *testing.T) {
 			want = 2
 		}
 		if pendings, err := log.sidecar.pendingStatements(); err != nil || len(pendings) != 0 || posts != want {
-			t.Errorf("a newer naming %t: %d posts, not %d, and %d wait, %v", newer, posts, want, len(pendings), err)
+			t.Errorf("%+v: %d posts, not %d, and %d wait, %v", each, posts, want, len(pendings), err)
 		}
 	}
 }
