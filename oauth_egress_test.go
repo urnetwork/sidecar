@@ -271,13 +271,16 @@ type testServiceDialer struct {
 
 	stateLock sync.Mutex
 	exits     []*testServiceExit
-	// exits whose window opens and whose lookups never answer, until their context ends
+	// exits whose window never opens, and exits whose lookups never answer, until their context ends
 	silentExits   map[sidecar.Id]bool
 	silentResolve map[sidecar.Id]bool
-	goneExits     map[sidecar.Id]bool
-	hostAddrs     map[string][]netip.Addr
-	sessionArgs   []*sidecar.ServiceEgressDialArgs
-	unavailable   bool
+	// exits whose lookups end by the egress's own bound of ten seconds on its clock, with this error
+	lookupErrs  map[sidecar.Id]error
+	clock       *sidecartest.FakeClock
+	goneExits   map[sidecar.Id]bool
+	hostAddrs   map[string][]netip.Addr
+	sessionArgs []*sidecar.ServiceEgressDialArgs
+	unavailable bool
 	// a silent exit's window or lookup sends here as it starts to wait, so a test moves the clock only once it waits
 	waiting chan string
 }
@@ -290,6 +293,7 @@ func newTestServiceDialer(name string, server *testServiceServer, events *testSe
 		exits:         exits,
 		silentExits:   map[sidecar.Id]bool{},
 		silentResolve: map[sidecar.Id]bool{},
+		lookupErrs:    map[sidecar.Id]error{},
 		goneExits:     map[sidecar.Id]bool{},
 		hostAddrs:     map[string][]netip.Addr{},
 		waiting:       make(chan string, 8),
@@ -408,13 +412,24 @@ func (self *testServiceDialSession) Exit() (sidecar.Id, string) {
 func (self *testServiceDialSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	self.dialer.events.add("%s resolve %s", self.dialer.name, self.dialer.exitName(self.exit.clientId))
 	var silent bool
+	var lookupErr error
 	var addrs []netip.Addr
 	func() {
 		self.dialer.stateLock.Lock()
 		defer self.dialer.stateLock.Unlock()
 		silent = self.dialer.silentResolve[self.exit.clientId]
+		lookupErr = self.dialer.lookupErrs[self.exit.clientId]
 		addrs, _ = self.dialer.hostAddrs[host]
 	}()
+	if lookupErr != nil {
+		ended := self.dialer.clock.After(10 * time.Second)
+		self.dialer.waiting <- "resolve " + self.dialer.exitName(self.exit.clientId)
+		select {
+		case <-ended:
+		case <-ctx.Done():
+		}
+		return nil, lookupErr
+	}
 	if silent {
 		self.dialer.waiting <- "resolve " + self.dialer.exitName(self.exit.clientId)
 		<-ctx.Done()
@@ -793,6 +808,79 @@ func TestServiceEgressFailoverOnSilentLookup(t *testing.T) {
 	}
 	if kept, _ := record.kept(); kept.ClientId != exitB.clientId || world.events.index("device dial A") != -1 {
 		t.Errorf("the record keeps %+v; events %q", kept, world.events.list())
+	}
+}
+
+// The egress ends a lookup by its own bound, half the exit's time. One in which nothing answered is asked again until the
+// exit's 20 s are over and the exit is replaced; one the exit answered, of a name whose servers are slow, fails its call
+// and changes nothing.
+func TestServiceEgressTellsASilentExitFromASlowName(t *testing.T) {
+	for _, silent := range []bool{true, false} {
+		world := newTestServiceWorld(t)
+		exitA := &testServiceExit{clientId: sidecar.NewId()}
+		exitB := &testServiceExit{clientId: sidecar.NewId()}
+		dialer := newTestServiceDialer("device", world.server, world.events, exitA, exitB)
+		dialer.clock = world.clock
+		dialer.lookupErrs[exitA.clientId] = sidecar.ErrServiceEgressUnresolved
+		if silent {
+			dialer.lookupErrs[exitA.clientId] = sidecar.ErrServiceEgressExitSilent
+		}
+		start := world.clock.Now()
+		record := &testServiceRecord{events: world.events, exit: &sidecar.ServiceExit{ClientId: exitA.clientId, ChosenMs: start.UnixMilli()}}
+		session, err := world.egress(t, dialer, nil, "", nil).Session(&sidecar.ServiceEgressSessionArgs{
+			Policy:   testServiceAutoPolicy(),
+			Route:    &sidecar.ServiceRoute{Exit: record.exit},
+			Hosts:    testServiceApiHosts(),
+			KeepExit: record.keep,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		answers := make(chan error, 1)
+		go func() {
+			_, _, err := testServiceGet(session, "https://"+testServiceApiHost+"/v1/items")
+			answers <- err
+		}()
+		guard, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if what := dialer.awaitWaiting(t, guard); what != "resolve A" {
+			t.Fatalf("silent %t: %s waited, want the lookup through A", silent, what)
+		}
+		// the exit's 20 s and the lookup's 10 s
+		if err := world.clock.AwaitTimers(guard, 2); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(10 * time.Second)
+		if silent {
+			// the exit's 20 s and the second before it is asked again
+			if err := world.clock.AwaitTimers(guard, 2); err != nil {
+				t.Fatal(err)
+			}
+			world.clock.Advance(time.Second)
+			if what := dialer.awaitWaiting(t, guard); what != "resolve A" {
+				t.Fatalf("%s waited, want a second lookup through A", what)
+			}
+			world.clock.Advance(9*time.Second - time.Millisecond)
+			if _, writes := record.kept(); writes != 0 || world.events.index("device session choose") != -1 {
+				t.Fatalf("the exit was replaced before 20 s: %q", world.events.list())
+			}
+			world.clock.Advance(time.Millisecond)
+		}
+		select {
+		case err = <-answers:
+		case <-guard.Done():
+			t.Fatalf("silent %t: the call did not finish", silent)
+		}
+		kept, writes := record.kept()
+		if silent {
+			if err != nil || kept.ClientId != exitB.clientId || len(kept.Changes) != 1 || kept.Changes[0].Reason != sidecar.ServiceExitReasonUnanswered ||
+				kept.Changes[0].AtMs != start.Add(20*time.Second).UnixMilli() {
+				t.Errorf("a silent exit: %v, the record keeps %+v", err, kept)
+			}
+		} else if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable || writes != 0 || len(dialer.sessions()) != 1 {
+			t.Errorf("a slow name: %v, %d writes, events %q", err, writes, world.events.list())
+		}
 	}
 }
 
@@ -1277,6 +1365,16 @@ func TestServiceEgressRefusesUnboundSessions(t *testing.T) {
 	unbound.ExitAnswerTimeout = 0
 	if _, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Settings: unbound, Dialer: dialer}); err == nil {
 		t.Error("an egress with no answer bound was made")
+	}
+	for _, field := range []func(settings *sidecar.ServiceEgressSettings) *time.Duration{
+		func(settings *sidecar.ServiceEgressSettings) *time.Duration { return &settings.ExitAnswerAgainTimeout },
+		func(settings *sidecar.ServiceEgressSettings) *time.Duration { return &settings.ExitAskAgainInterval },
+	} {
+		settings := sidecar.DefaultServiceEgressSettings()
+		*field(settings) = 0
+		if _, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Settings: settings, Dialer: dialer}); err == nil {
+			t.Error("an egress with no time for a silent exit was made")
+		}
 	}
 	unpinned := sidecar.DefaultServiceEgressSettings()
 	unpinned.PrivateKeyPinTimeout = 0
