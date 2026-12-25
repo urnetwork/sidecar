@@ -81,6 +81,15 @@ type testRealProofSystem interface {
 // The new method's binding, where real_proof_vole_test.go is built in.
 var testVoleRealProofs func() testRealProofSystem
 
+// Skips a test of real proofs where they are Groth16's and this leg compiles no circuit (testNeedCircuits). The new
+// proof compiles none, so its tests run in every leg.
+func ExportNeedRealProofs(t *testing.T) {
+	t.Helper()
+	if _, groth16 := testRealProofs(t).(*testProofSystem); groth16 {
+		testNeedCircuits(t)
+	}
+}
+
 func testRealProofs(t testing.TB) testRealProofSystem {
 	if os.Getenv("SMTPPROOF_PROOF_SYSTEM") != "groth16" && testVoleRealProofs != nil {
 		return testVoleRealProofs()
@@ -328,7 +337,7 @@ func ExportRealProofCapture(t *testing.T, kind string, legIndex int, data bool) 
 // proof is held against every other part's statement, which none may fit.
 func ExportProveHonest(t *testing.T, name string, capture *ExportedCapture) *ExportedHonestProofs {
 	t.Helper()
-	testNeedCircuits(t)
+	ExportNeedRealProofs(t)
 	proofs := testRealProofs(t)
 	honest := &ExportedHonestProofs{capture: capture, parts: map[int]*testProvenPart{}}
 	at := 0

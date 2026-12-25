@@ -353,7 +353,6 @@ func TestHonestMailOfEveryKindIsProvenAndAccepted(t *testing.T) {
 // that SMTPPROOF_REAL_PROOFS_LEGS names ("tls13_aes/bdat,tls12_aes/data"). -test.run takes the leg, the mode and the
 // message as subtests, so that the list goes in parts.
 func TestHonestMailOfEveryKindUnderTheNewProof(t *testing.T) {
-	testNeedCircuits(t)
 	proofs := testVoleProofs()
 	modes := map[string]uint32{"bdat": partModeBdat, "data": partModeData}
 	named := strings.Split(os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS"), ",")

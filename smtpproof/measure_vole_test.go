@@ -130,7 +130,6 @@ func TestMeasureMailBySize(t *testing.T) {
 	if os.Getenv("SMTPPROOF_MEASURE_SIZES") == "" {
 		t.Skip("a measurement, run on demand: SMTPPROOF_MEASURE_SIZES=1")
 	}
-	testNeedCircuits(t)
 	proofs := testVoleProofs()
 	type run struct {
 		mode  uint32

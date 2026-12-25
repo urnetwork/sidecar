@@ -369,6 +369,21 @@ func testProofLegCases(t *testing.T) []*testLegCase {
 	return cases
 }
 
+// Whether this run takes a table's row i: every one, or with SMTPPROOF_REAL_PROOFS_PART="2/3" each third from the
+// second on, so that a leg's rows go in runs beside each other.
+func testProofRowRuns(t *testing.T, i int) bool {
+	t.Helper()
+	named := os.Getenv("SMTPPROOF_REAL_PROOFS_PART")
+	if named == "" {
+		return true
+	}
+	part, parts := 0, 0
+	if _, err := fmt.Sscanf(named, "%d/%d", &part, &parts); err != nil || part < 1 || parts < part {
+		t.Fatalf("SMTPPROOF_REAL_PROOFS_PART %q", named)
+	}
+	return i%parts == part-1
+}
+
 // The honest connections a leg's forgeries start from, each with real proofs, proven once.
 type testHonestStarts struct {
 	c      *testLegCase
@@ -386,13 +401,13 @@ func (self *testHonestStarts) start(t *testing.T, kind string) (*smtpproof.Expor
 }
 
 func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
-	smtpproof.ExportNeedCircuits(t)
+	smtpproof.ExportNeedRealProofs(t)
 	t.Parallel()
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
 		refused, tried := map[string]int{}, 0
-		for _, forged := range testForgedMessages() {
-			if forged.applies != nil && !forged.applies(c) {
+		for i, forged := range testForgedMessages() {
+			if forged.applies != nil && !forged.applies(c) || !testProofRowRuns(t, i) {
 				continue
 			}
 			kind := ""
@@ -425,6 +440,7 @@ func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
 			}
 			refused[by] += 1
 			tried += forgery.Proofs
+			t.Logf("%s: refused by the %s at part %d; %d other proofs tried", name, by, forgery.Part, forgery.Proofs)
 		}
 		t.Logf("%s: %d forged messages refused by their proofs, %d for want of a circuit that holds them, %d by the gate; %d proofs made for something else tried", c.name, refused[forgedRefusedByProof], refused[forgedRefusedByShape], refused[forgedRefusedByGate], tried)
 	}
@@ -434,14 +450,14 @@ func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
 // refuse there, the prover cannot prove here. Z1's row of the key part needs the derivation, which every key part
 // of the new proof holds, and of Groth16's only the production shape.
 func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
-	smtpproof.ExportNeedCircuits(t)
+	smtpproof.ExportNeedRealProofs(t)
 	t.Parallel()
 	derived := smtpproof.ExportRealProofsDeriveKeys(t)
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
 		public, private, gate, left := 0, 0, 0, 0
-		for _, m := range testMutations() {
-			if m.applies != nil && !m.applies(c) {
+		for i, m := range testMutations() {
+			if m.applies != nil && !m.applies(c) || !testProofRowRuns(t, i) {
 				continue
 			}
 			if m.check == "Z1" && m.part(c).index == 1 && !derived {
@@ -502,7 +518,7 @@ func TestTheForgersCarriesAreTheProvers(t *testing.T) {
 }
 
 func TestEveryPublicInputCountsUnderRealProofs(t *testing.T) {
-	smtpproof.ExportNeedCircuits(t)
+	smtpproof.ExportNeedRealProofs(t)
 	t.Parallel()
 	for _, c := range testProofLegCases(t) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
