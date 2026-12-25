@@ -44,6 +44,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -154,6 +155,9 @@ func (self *urDaemonApiTransport) RoundTrip(request *http.Request) (*http.Respon
 	return nil, errors.New("no network runs on this daemon to pull a model through")
 }
 
+// The file beside the engine's and the models' folders that notes for which ur or app ur-engine's trial went well.
+const urEngineTriedName = "engine-tried"
+
 // The instance's local engine and pull over its engine and model files, kept outside stateDirectory in the instance's
 // folder of <ur>/_local (InferDesktopLocalDirectory), which the daemon closes at its end; nil, logged, where they do not
 // build, which leaves every network with no local engine.
@@ -170,6 +174,8 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		ModelDirectory:  sidecar.InferModelDirectory(files),
 		EngineDirectory: sidecar.InferEngineDirectory(files),
 		Device: func(ctx context.Context) (*sidecar.InferDeviceCapabilities, error) {
+			// before a download, which no list has to come before
+			local.engine.TryOnce(ctx)
 			return local.engine.Capabilities(ctx)
 		},
 		Settings: inferSettings,
@@ -186,6 +192,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		ModelDirectory:  sidecar.InferModelDirectory(files),
 		StateDirectory:  stateDirectory,
 		Models:          pull,
+		TriedPath:       filepath.Join(files, urEngineTriedName),
 		Settings:        inferSettings,
 		Clock:           settings.Clock,
 		Log:             log,
@@ -194,8 +201,6 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		log.Warningf("[ur]no local engine runs here: %s", err)
 		return nil
 	}
-	// asked now, so the answer is there before a page or a run needs it
-	engine.Check()
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
 	return local

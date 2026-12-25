@@ -338,11 +338,15 @@ func (self *Sidecar) inferCurrentPolicy() *ComputePolicy {
 
 // This Sidecar's list of models (§6.3, §15.1, §15.3): its router's catalog, as the checks list it, filtered, with the
 // newest verified policy's disclosure lines and, where pull is not nil, each local model's file state. TEE rows
-// must still have their signed selection and a current profile after projection.
+// must still have their signed selection and a current profile after projection. A list with a pull offers this device's
+// models for download, so the local engine is tried first (inferTriedEngine).
 func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
 	router, err := self.InferRouter()
 	if err != nil {
 		return nil, err
+	}
+	if local, ok := router.(*inferRouter); ok && pull != nil {
+		local.tryLocalEngine(ctx)
 	}
 	catalog, err := router.Catalog(ctx)
 	if err != nil {

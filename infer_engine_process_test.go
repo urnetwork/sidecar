@@ -268,6 +268,70 @@ func TestEngineProcessCheckSaysWhetherAHelperRuns(t *testing.T) {
 	}
 }
 
+// The helper is tried before this device's models are offered, once a version: a trial that went well is noted and the
+// next process makes none, one that failed is made again, and another version's note counts for nothing.
+func TestEngineProcessIsTriedOnceAVersion(t *testing.T) {
+	note := filepath.Join(t.TempDir(), "engine-tried")
+	// two lists, one after the other
+	try := func(helper string) (uint64, error) {
+		world := newTestInferEngineProcessWorld(t, true)
+		world.process.settings.EngineCheckTimeout = testInferWait
+		world.process.helperEnv = []string{testInferEngineHelperVariable + "=" + helper}
+		world.process.triedPath = note
+		world.process.TryOnce(t.Context())
+		world.process.TryOnce(t.Context())
+		_, err := world.process.Capabilities(t.Context())
+		return world.process.trials(), err
+	}
+	if trials, err := try("refuse"); trials != 1 || inferLocalNoneOf(err) != InferLocalNoneSystem {
+		t.Errorf("a helper that ends at its start: %d trials, %v", trials, err)
+	}
+	if trials, err := try("on"); trials != 1 || err != nil {
+		t.Errorf("after one that failed: %d trials, %v", trials, err)
+	}
+	if trials, err := try("on"); trials != 0 || err != nil {
+		t.Errorf("after one that went well: %d trials, %v", trials, err)
+	}
+	if err := os.WriteFile(note, []byte("another version\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []uint64{1, 0} {
+		if trials, err := try("on"); trials != want || err != nil {
+			t.Errorf("after another version's: %d trials, not %d, %v", trials, want, err)
+		}
+	}
+}
+
+// Reading the catalog, as a call to a remote model does, starts no trial; a list that offers downloads does, and the view
+// that was kept before it is judged again.
+func TestRouterJudgesTheLocalViewAgainAfterATrial(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, false)
+	world.process.settings.EngineCheckTimeout = testInferWait
+	world.process.helperEnv = []string{testInferEngineHelperVariable + "=refuse"}
+	router, err := newInferRouter(&inferRouterArgs{Settings: DefaultInferSettings(), Manifest: world.process.manifest, Checker: &testInferPassChecker{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.setLocalEngine(world.process)
+	for range 2 {
+		catalog, err := router.Catalog(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(catalog.Entries()) == 0 || catalog.LocalNone() != "" || world.process.trials() != 0 {
+			t.Errorf("before a trial: %d entries, %q, %d trials", len(catalog.Entries()), catalog.LocalNone(), world.process.trials())
+		}
+	}
+	router.tryLocalEngine(t.Context())
+	catalog, err := router.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Entries()) != 0 || catalog.LocalNone() != InferLocalNoneSystem {
+		t.Errorf("after it: %d entries, %q", len(catalog.Entries()), catalog.LocalNone())
+	}
+}
+
 // The app closes while a model loads: the helper ends, and the call that waits for it answers.
 func TestEngineProcessCloseEndsAHelperThatLoads(t *testing.T) {
 	world := newTestInferEngineProcessWorld(t, true)
