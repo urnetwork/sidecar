@@ -26,8 +26,6 @@ const (
 	kindAssert = "assertion"
 	// A wire the circuit computes, which is 0 instead.
 	kindWire = "wire"
-	// A public wire or a template position the edge assigns, left at its zero.
-	kindPublic = "public value"
 	// A refusal: its condition never holds.
 	kindRefusal = "refusal"
 	// A refusal that passes another check's error on: the error is dropped.
@@ -68,17 +66,15 @@ type mutatedGroup struct {
 }
 
 // The sources by what they are, in the report's order. A file a changed set of circuits adds belongs here, or
-// is found by its folder or its import: the new proof's packages are listed whole, so their files need no entry.
+// is found by its folder or its import: zk/f2 and zk/vole are listed whole, so their files need no entry.
 var mutatedGroups = []*mutatedGroup{
-	{name: "circuit", files: []string{"circuit_part.go", "circuit_message.go", "circuit_replies.go", "circuit_scan.go", "circuit_keys.go", "circuit_commit.go", "circuit_bits.go", "circuit_sha256.go", "circuit_cipher.go"}},
 	{name: "F2 gadgets", dir: "../zk/f2"},
 	{name: "part circuits", importing: f2Path},
 	{name: "proof system", dir: "../zk/vole", calls: true},
-	{name: "edge", files: []string{"edge.go", "verifier.go", "backend.go", "commit.go", "settings.go"}},
+	{name: "edge", files: []string{"edge.go", "verifier.go", "part_check.go", "part_statement.go", "part_kind.go", "settings.go"}},
 	{name: "TLS parsing", files: []string{"tls_wire.go", "tls_keys.go"}},
-	{name: "relation", files: []string{"relation.go"}},
-	{name: "key set", files: []string{"setup.go", "setup_keys.go", "setup_cache.go", "setup_fetch.go"}},
-	{name: "sender", files: []string{"prover.go", "tls_client.go"}},
+	{name: "relation", files: []string{"relation.go", "scan_state.go"}},
+	{name: "sender", files: []string{"prover.go", "prover_f2.go", "prover_plan.go", "prover_measure.go", "tls_client.go"}},
 }
 
 // The group's files in module, each as its folder takes it. A folder that isn't there yet has none, and a
@@ -275,41 +271,6 @@ func mayBeWire(expression ast.Expr) bool {
 		return true
 	}
 	return false
-}
-
-func (self *instrumenter) circuitFunction(function *ast.FuncDecl) {
-	assigning := strings.HasPrefix(self.function, "assign") || self.function == "partAssignment"
-	// an if's or a for's own statement is no statement a switch can go around
-	headers := map[ast.Stmt]bool{}
-	ast.Inspect(function.Body, func(node ast.Node) bool {
-		switch node := node.(type) {
-		case *ast.ForStmt:
-			headers[node.Init], headers[node.Post] = true, true
-		case *ast.ExprStmt:
-			if call, ok := node.X.(*ast.CallExpr); ok && isAssertion(calledName(call)) {
-				self.add(kindAssert, node, "if mutantOff(#) { ", " }")
-			}
-		case *ast.AssignStmt:
-			if headers[node] || strings.HasPrefix(self.function, "zero") {
-				return true
-			}
-			if assigning {
-				if _, local := node.Lhs[0].(*ast.Ident); !local && len(node.Lhs) == 1 && node.Tok == token.ASSIGN {
-					self.add(kindPublic, node, "if mutantOff(#) { ", " }")
-				}
-				return true
-			}
-			if len(node.Lhs) == 1 && len(node.Rhs) == 1 && (node.Tok == token.ASSIGN || node.Tok == token.DEFINE) && mayBeWire(node.Rhs[0]) {
-				self.add(kindWire, node.Rhs[0], "mutantWire(#, ", ")")
-			}
-		case *ast.IfStmt:
-			headers[node.Init] = true
-			if refuses(node.Body.List) {
-				self.condition(node.Cond)
-			}
-		}
-		return true
-	})
 }
 
 // Whether a function is F2 circuit code: it takes the Builder the circuits are written against.
@@ -529,8 +490,6 @@ func instrument(module string, directory string) ([]*mutant, map[string]string, 
 				}
 				instrumenter.function = function.Name.Name
 				switch {
-				case group.name == "circuit":
-					instrumenter.circuitFunction(function)
 				case takesBuilder(function):
 					instrumenter.f2CircuitFunction(function)
 				default:
@@ -573,8 +532,7 @@ const switchFileName = "mutate_switch.go"
 
 // The switch the copies of a package call. It is in the test binary alone, never in the tree. SMTPPROOF_MUTANT
 // names the mutation that is on; SMTPPROOF_REACHED names a file that takes the id of every mutation a run comes
-// to. A wire taken away is the zero of its kind: gnark's 0, or the F2 wire that is the constant 0 to the prover
-// and the verifier alike.
+// to. A wire taken away is the constant 0 to the prover and the verifier alike.
 func switchSource(name string, withF2 bool) string {
 	imports := []string{`"fmt"`, `"os"`, `"strconv"`, `"sync"`}
 	zeros := []string{}
@@ -584,10 +542,6 @@ func switchSource(name string, withF2 bool) string {
 	case withF2:
 		imports = append(imports, strconv.Quote(f2Path))
 		zeros = append(zeros, "case *f2.Wire:\n\t\t*wire = f2.Wire{}")
-	}
-	if name == "smtpproof" {
-		imports = append(imports, `"github.com/consensys/gnark/frontend"`)
-		zeros = append(zeros, "case *frontend.Variable:\n\t\t*wire = 0")
 	}
 	return strings.NewReplacer("PACKAGE", name, "IMPORTS", strings.Join(imports, "\n\t"), "ZEROS", strings.Join(zeros, "\n\t")).Replace(switchTemplate)
 }
