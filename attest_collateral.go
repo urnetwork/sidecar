@@ -723,7 +723,8 @@ type AttestCollateralClientArgs struct {
 	// The broker's base url, https://<host>[:port] with no path, whose compute/v1/collateral/ serves the cache; empty
 	// asks no cache, every item then fetched through the egress.
 	CacheUrl string
-	// How the cache is reached. nil: a client of the standard transport, with no proxy, that follows no redirect.
+	// How the cache is reached. nil: a client held to §6.9's rule for URnetwork's hosts, with no proxy, that follows no
+	// redirect.
 	CacheHttpClient *http.Client
 	// The device's own fetch: FETCH's auto egress (FETCH-M13-01). nil fetches nothing itself, so an item the cache does
 	// not give fresh and verified is refused.
@@ -774,7 +775,7 @@ func NewAttestCollateralClient(args *AttestCollateralClientArgs) (*AttestCollate
 	cacheClient := args.CacheHttpClient
 	if cacheClient == nil {
 		cacheClient = &http.Client{
-			Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true},
+			Transport: newServiceHttpTransport(serviceKeyExchangeGroups(nil)),
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -1049,9 +1050,18 @@ func (self *AttestCollateralClient) fetchOwn(ctx context.Context, ref *AttestCol
 	return answer, nil
 }
 
+// Google answered, and with no endorsement of the measurement asked for.
+var errAttestGceUnendorsed = errors.New("no endorsement of this firmware")
+
+// Whether status is a server's word that it answers later, not its answer.
+func attestStatusUnanswered(status int) bool {
+	return 500 <= status || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
+}
+
 // Google's launch endorsement of the firmware measurement on cpu (QD-1538), as Google publishes it, through the device's
 // own egress alone and never the broker's cache, which would learn the enclave exists (QD-1536). Its bytes are unread
-// here: attestVerifyGceEndorsement checks them.
+// here: attestVerifyGceEndorsement checks them. A fetch that got no answer is AttestCollateralCheckUnavailable, as a
+// maker's record's is; Google's answer that it has none is not.
 func (self *AttestCollateralClient) gceEndorsement(ctx context.Context, cpu string, measurement []byte) ([]byte, error) {
 	refuse := func(cause error) ([]byte, error) {
 		return nil, attestTeeRefusal(cpu, AttestTeeCheckCollateral, "Google's launch endorsement: %w", cause)
@@ -1069,8 +1079,11 @@ func (self *AttestCollateralClient) gceEndorsement(ctx context.Context, cpu stri
 	}
 	var endorsement []byte
 	read := func(response *http.Response) error {
-		if response.StatusCode != http.StatusOK {
+		if attestStatusUnanswered(response.StatusCode) {
 			return fmt.Errorf("status %d", response.StatusCode)
+		}
+		if response.StatusCode != http.StatusOK {
+			return fmt.Errorf("%w: status %d", errAttestGceUnendorsed, response.StatusCode)
 		}
 		maxByteCount := self.settings.GceEndorsementMaxByteCount
 		body, err := io.ReadAll(io.LimitReader(response.Body, int64(maxByteCount)+1))
@@ -1078,15 +1091,17 @@ func (self *AttestCollateralClient) gceEndorsement(ctx context.Context, cpu stri
 			return err
 		}
 		if len(body) == 0 || maxByteCount < len(body) {
-			return fmt.Errorf("%d bytes, outside 1 to %d", len(body), maxByteCount)
+			return fmt.Errorf("%w: %d bytes, outside 1 to %d", errAttestGceUnendorsed, len(body), maxByteCount)
 		}
 		endorsement = body
 		return nil
 	}
 	if _, err := waitForWork(ctx, self.clock, self.recordsWait(), func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, self.exchangeVendor(ctx, request, read)
-	}); err != nil {
+	}); errors.Is(err, errAttestGceUnendorsed) {
 		return refuse(err)
+	} else if err != nil {
+		return refuse(&AttestCollateralError{Item: "google/launch-endorsement", Check: AttestCollateralCheckUnavailable, Err: err})
 	}
 	return endorsement, nil
 }

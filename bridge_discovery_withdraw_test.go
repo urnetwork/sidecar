@@ -68,6 +68,19 @@ func (self *discoveryTestShareHost) awaitWithdrawn(ruleId []byte) {
 	}
 }
 
+// Has the phone announce phone-2 beside its first name, at the address it has, as a device does that another took its name
+// from.
+func (self *discoveryTestShareHost) renamePhone() {
+	self.t.Helper()
+	first := discoveryTestGathered("Synthetic Phone", "_remotepairing._tcp", 49152, "phone", "192.168.80.5")
+	second := discoveryTestGathered("Synthetic Phone (2)", "_remotepairing._tcp", 49152, "phone-2", "192.168.80.5")
+	for _, gathered := range []*BridgeDiscoveryGathered{first, second} {
+		gathered.Expires = discoveryTestNow.Add(30 * 24 * time.Hour)
+	}
+	self.gatherer.set(first, second)
+	self.awaitGathered("phone-2")
+}
+
 // Shares the phone, which files its /32 route, and answers the route's rule id.
 func (self *discoveryTestShareHost) sharePhone() []byte {
 	self.t.Helper()
@@ -254,10 +267,67 @@ func TestBridgeDiscoveryShareThatDoesNotSaveLeavesNoRoute(t *testing.T) {
 		t.Fatalf("the share whose route stays: %v", err)
 	}
 
+	// the host tries again by itself, so far for nothing
+	host.awaitWithdrawFailed()
+	if state := host.component.stateWithLockForTest(); state.share("phone") != nil || len(state.Withdrawals) != 1 {
+		t.Fatalf("while its route stays: %+v", state)
+	}
+
 	host.filer.refuse(nil)
 	store.failing.Store(false)
-	if ruleId := host.sharePhone(); !bytes.Equal(ruleId, route(3)) || len(host.filer.closed) != 0 {
-		t.Fatalf("the share once the settings save: %x, %d routes withdrawn", ruleId, len(host.filer.closed))
+	if ruleId := host.sharePhone(); !bytes.Equal(ruleId, route(3)) {
+		t.Fatalf("the share once the settings save: %x", ruleId)
+	}
+	host.awaitWithdrawn(route(2))
+	host.awaitOwed(0)
+	if share := host.component.stateWithLockForTest().share("phone"); share == nil || share.RuleId != hex.EncodeToString(route(3)) || len(host.filer.closed) != 0 {
+		t.Fatalf("the share that stands: %+v, %d more routes withdrawn", share, len(host.filer.closed))
+	}
+}
+
+// A route is not in this host's view the moment it is filed, so a share that does not save can seldom withdraw its own at
+// once: the host owes it, keeps it owed with whatever setting saves next, and withdraws it once the view shows it.
+func TestBridgeDiscoveryShareThatDoesNotSaveOwesARouteOnItsWay(t *testing.T) {
+	store := &discoveryTestFailingStore{SidecarStore: newDiscoveryTestStore()}
+	host := newDiscoveryTestShareHostOver(t, nil, store)
+	store.failing.Store(true)
+	host.filer.refuse(fmt.Errorf("%w: %w", ErrBridgeFileRefused, errBridgeFileNotHeld))
+	ruleId := append([]byte{1}, make([]byte, 31)...)
+	_, err := host.component.Share(context.Background(), host.confirmed, "phone")
+	if !errors.Is(err, errDiscoveryTestStoreFull) || !errors.Is(err, errBridgeFileNotHeld) || !strings.Contains(err.Error(), "ur bridge close "+hex.EncodeToString(ruleId)) {
+		t.Fatalf("the share: %v", err)
+	}
+	host.awaitWithdrawFailed()
+
+	store.failing.Store(false)
+	if err := host.component.commitState(func(state *bridgeDiscoveryState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if sealed, err := readBridgeDiscoveryState(store); err != nil || sealed.share("phone") != nil || len(sealed.Withdrawals) != 1 || sealed.Withdrawals[0].RuleId != hex.EncodeToString(ruleId) {
+		t.Fatalf("the sealed settings: %+v, %v", sealed, err)
+	}
+	host.filer.refuse(nil)
+	host.clock.Advance(DefaultBridgeDiscoverySettings().ShareUpkeepInterval)
+	host.awaitWithdrawn(ruleId)
+	host.awaitOwed(0)
+}
+
+// A device announces a second name at the address it is shared at, and its share under that name does not save: the route
+// is the first share's too, which goes on serving it.
+func TestBridgeDiscoveryShareThatDoesNotSaveLeavesAnothersRoute(t *testing.T) {
+	store := &discoveryTestFailingStore{SidecarStore: newDiscoveryTestStore()}
+	host := newDiscoveryTestShareHostOver(t, nil, store)
+	host.filer.ruleId = bytes.Repeat([]byte{0x7A}, 32)
+	ruleId := host.sharePhone()
+	host.renamePhone()
+	store.failing.Store(true)
+	if _, err := host.component.Share(context.Background(), host.confirmed, "phone-2"); !errors.Is(err, errDiscoveryTestStoreFull) {
+		t.Fatalf("the share under the second name: %v", err)
+	}
+	state := host.component.stateWithLockForTest()
+	if share := state.share("phone"); share == nil || share.RuleId != hex.EncodeToString(ruleId) || state.share("phone-2") != nil ||
+		len(state.Withdrawals) != 0 || len(host.filer.closed) != 0 {
+		t.Fatalf("the first share: %+v, %d routes withdrawn", state, len(host.filer.closed))
 	}
 }
 
@@ -282,4 +352,30 @@ func TestBridgeDiscoveryShareAtANewAddressWithdrawsTheOldRoute(t *testing.T) {
 	if share == nil || share.State != bridgeDiscoveryShareActive || share.Address != "192.168.80.6" || bytes.Equal(first, second) {
 		t.Fatalf("the share at the new address: %+v, route %x after %x", share, second, first)
 	}
+}
+
+// A device shared under two names it announced at one address is served by one route, the gate answering the second
+// share's filing with the first's rule: that route stands until the last of the two ends.
+func TestBridgeDiscoveryRouteOfTwoNamesStandsUntilBothEnd(t *testing.T) {
+	host := newDiscoveryTestShareHost(t)
+	host.filer.ruleId = bytes.Repeat([]byte{0x7A}, 32)
+	ruleId := host.sharePhone()
+	host.renamePhone()
+	second, err := host.component.Share(context.Background(), host.confirmed, "phone-2")
+	if err != nil || second.State != bridgeDiscoveryShareActive || !bytes.Equal(second.RuleId, ruleId) {
+		t.Fatalf("the share under the second name: %+v, %v", second, err)
+	}
+	if _, err := host.component.Unshare(context.Background(), host.confirmed, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	state := host.component.stateWithLockForTest()
+	if share := state.share("phone-2"); share == nil || share.RuleId != hex.EncodeToString(ruleId) || state.share("phone") != nil ||
+		len(state.Withdrawals) != 0 || len(host.filer.closed) != 0 {
+		t.Fatalf("once the first name is unshared: %+v, %d routes withdrawn", state, len(host.filer.closed))
+	}
+	if _, err := host.component.Unshare(context.Background(), host.confirmed, "phone-2"); err != nil {
+		t.Fatal(err)
+	}
+	host.awaitWithdrawn(ruleId)
+	host.awaitOwed(0)
 }

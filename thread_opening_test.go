@@ -119,6 +119,7 @@ type threadPullStore struct {
 	root string
 }
 
+// One open pull request, for the store's own folder.
 func (self *threadPullStore) OpenThreadPulls(ctx context.Context, folder string, limit int) ([]ThreadPull, error) {
 	if folder != self.root {
 		return nil, ErrThreadInvalid
@@ -359,6 +360,7 @@ type threadSlowStore struct {
 	released chan struct{}
 }
 
+// Tells of the listing, and lists once released.
 func (self *threadSlowStore) List(ctx context.Context) ([]*ThreadVersion, error) {
 	self.listing <- struct{}{}
 	select {
