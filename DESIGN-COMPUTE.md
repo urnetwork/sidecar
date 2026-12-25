@@ -14364,7 +14364,7 @@ It never scores a run against the agent's own estimate, which taught a model to 
 
 - Deadlines, passes, estimates, cuts, checkpoints and deliveries are entries of the run's record in the person's vault (§24), which only their own devices read; so is the duration log.
 - Hosts' resources reach only the person's own devices and enclaves, and no server (35.14).
-- "First pass ready" comes as a content-free wake, whose words the device writes (DESIGN.md owner decision 88), as Q-UI-99's notices do.
+- "First pass ready" comes as a content-free wake, whose words the device writes (DESIGN.md owner decision 88), as Q-UI-99's notices do. api wakes a device at most once an hour, for a notice or a HeadCheck alike (DESIGN.md §6.4), so a notice refused for that hour is asked for once more as it ends. By then the result is in the vault, so whatever woke the phone meanwhile showed it.
 - Placing work on an enclave sends what the work needs there: the person's own device (CO-43), under §7.8's gates.
 
 ### 35.23 Alternatives considered
