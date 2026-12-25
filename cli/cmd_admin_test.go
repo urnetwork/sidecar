@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -161,6 +162,8 @@ type testUrAdminMembersTarget struct {
 	plan    *sidecar.MemberRevokePlan
 	signs   []sidecar.Id
 	pending bool
+	// how long the person takes at the signature's presence prompt
+	promptTime time.Duration
 	// how often a plan was read, and a change to it before its second read
 	planCount  int
 	changePlan func(plan *sidecar.MemberRevokePlan)
@@ -185,10 +188,26 @@ func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memb
 		return nil, sidecar.ErrMemberPlanChanged
 	}
 	self.signs = append(self.signs, memberId)
+	time.Sleep(self.promptTime)
 	if self.pending {
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
 	}
 	return &sidecar.MemberRevocation{Entry: &bridge.AuthPin{Version: 42}}, nil
+}
+
+// The presence prompt may stand longer than a call takes: a removal whose person takes their time at it lands, and ur
+// never says that it is still owed.
+func TestAdminMembersRemoveWaitsForThePersonAtThePrompt(t *testing.T) {
+	target := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1}, promptTime: 2 * time.Second}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{"member_id":"x","signature_owed":true}` })
+	code := cli.main(t.Context(), []string{"ur", "admin", "members", "remove", sidecar.NewId().String()})
+	if code != urExitOk || len(target.signs) != 1 || !strings.Contains(stdout.String(), "landed at 42") {
+		t.Errorf("exit %d, signs %v: %q, %q", code, target.signs, stdout.String(), stderr.String())
+	}
 }
 
 // ur admin members remove: the plan on the terminal; a no runs nothing; a yes runs the server's denial once, saying

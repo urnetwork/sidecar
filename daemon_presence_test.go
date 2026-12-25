@@ -441,6 +441,55 @@ func TestPromptYieldsChannelPresence(t *testing.T) {
 	}
 }
 
+// An authenticator that runs asked before it answers, as a person who takes their time.
+type testAskedPresenceProvider struct {
+	*testPresenceProvider
+	asked func(ctx context.Context) error
+}
+
+func (self *testAskedPresenceProvider) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	if err := self.asked(ctx); err != nil {
+		return nil, err
+	}
+	return self.testPresenceProvider.Assert(ctx, keyId, message)
+}
+
+// A control request's prompt: a person who takes longer than the request may is answered, and a request that ended takes
+// its prompt down.
+func TestPromptWithinARequestIsOutsideItsBound(t *testing.T) {
+	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+	world.liveKey(world.sidecarId)
+	daemon := newDispatchTestDaemon(t)
+	clock := newPresenceActTestClock()
+	daemon.clock = clock
+	if daemon.PresencePromptWithin(t.Context(), world.sidecar) != nil {
+		t.Error("a prompt with no authenticator set")
+	}
+	daemon.SetPresenceProvider(&testAskedPresenceProvider{testPresenceProvider: world.provider, asked: func(ctx context.Context) error {
+		clock.advance(2 * daemon.settings.Local.RequestTimeout)
+		return ctx.Err()
+	}})
+	_, err, timedOut := daemon.runBounded(func(ctx context.Context) (any, error) {
+		if _, err := daemon.PresencePromptWithin(ctx, world.sidecar)([]byte("an act")); err != nil {
+			return nil, err
+		}
+		return nil, ctx.Err()
+	})
+	if err != nil || timedOut {
+		t.Errorf("a person who took twice the request's bound: timed out %t, %v", timedOut, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	daemon.SetPresenceProvider(&testAskedPresenceProvider{testPresenceProvider: world.provider, asked: func(ctx context.Context) error {
+		cancel()
+		<-ctx.Done()
+		return ctx.Err()
+	}})
+	if _, err := daemon.PresencePromptWithin(ctx, world.sidecar)([]byte("an act")); !errors.Is(err, context.Canceled) {
+		t.Errorf("a prompt whose request ended: %v", err)
+	}
+}
+
 // §16.6's countersign row: each act asks the authenticator afresh, one assertion per prompt, none reused across acts.
 func TestFreshContextEachAct(t *testing.T) {
 	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)

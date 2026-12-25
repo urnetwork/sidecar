@@ -540,7 +540,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, err
 				}
 				// Confirm let only a confirmed control call here; the origin says so to the act, which checks it again
-				return NewDaemonDevicesRevokeReply(daemonDevicesRevoke(ctx, call.Sidecar, params, revokeKeyIds, daemon.PresencePrompt(call.Sidecar)))
+				return NewDaemonDevicesRevokeReply(daemonDevicesRevoke(ctx, call.Sidecar, params, revokeKeyIds, daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
 		{
@@ -629,7 +629,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return newDaemonDevicesCosignReply(call.Sidecar.CosignRevokeProposal(ctx, proposalId, SidecarActConfirmed, daemon.PresencePrompt(call.Sidecar)))
+				return newDaemonDevicesCosignReply(call.Sidecar.CosignRevokeProposal(ctx, proposalId, SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
 		{
