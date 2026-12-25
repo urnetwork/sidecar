@@ -31,6 +31,9 @@
 //	         inference:<p> asks only where the policy labels p none (its direct line), so inference:local and TEE
 //	         providers never ask, and SayGM's -tee names ask under its none label (Q-PROV-8). A provider the policy names
 //	         nowhere asks, the closed side, though no model of it is usable
+//	page     where the policy carries models:tiers (§59), that one disclosure asks for search, enclave, harness and
+//	         inference:<p>, a TEE provider's included, and theirs ask nothing (OnPage). A policy from before it leaves
+//	         each asking as above, so there is always one or the other
 //	locale   the person's, matched by tag and then by language, else English, always one locale whole: never a summary
 //	         from one and lists from another. An acknowledgment covers its version in every locale (CTRUST-M12-01)
 //
@@ -76,6 +79,8 @@ const (
 	ComputeDisclosureFamilyPlan ComputeDisclosureFamily = "plan"
 	// A person's own provider key, key:<provider>, key:custom for every address (DESIGN-THIRD-PASS §56.9).
 	ComputeDisclosureFamilyKey ComputeDisclosureFamily = "key"
+	// The page of the privacy tiers, models:tiers (§59).
+	ComputeDisclosureFamilyModels ComputeDisclosureFamily = "models"
 )
 
 // The slugs §2.8 names for each family with a fixed set of ids.
@@ -85,6 +90,7 @@ var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
 	ComputeDisclosureFamilyApprovals: {"auto"},
 	ComputeDisclosureFamilySupport:   {"urnetwork"},
 	ComputeDisclosureFamilyHarness:   {"claude", "codex", "grok", "agy", "gemini", "copilot"},
+	ComputeDisclosureFamilyModels:    {"tiers"},
 	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok, PlanIdGoogle},
 	ComputeDisclosureFamilyKey: {ProviderKeyAnthropic, ProviderKeyOpenAi, ProviderKeyGemini, ProviderKeyXai,
 		ProviderKeyOpenRouter, ProviderKeyCustom},
@@ -195,6 +201,9 @@ type ComputeDisclosure struct {
 	PolicyVersion uint64
 	// Whether it waits for an acknowledgment before use (the file header's asks row).
 	Asks bool
+	// Its use waits for the acceptance of the tiers' page, models:tiers, instead of its own (§59.6): it asks nothing,
+	// and its text is what the page opens for it.
+	OnPage bool
 	// An inference: id's provider's label (local for inference:local, none for a direct provider, a TEE provider's
 	// own), an enclave: id's provider's, or none for a harness: or plan: id. Empty for other ids or an unnamed provider.
 	Label ComputeLabel
@@ -306,6 +315,17 @@ func computeDisclosureAsks(id ComputeDisclosureId, policy *ComputePolicy) (bool,
 		return true, ComputeLabelNone
 	}
 	return true, ""
+}
+
+// The families whose own question the tiers' page replaced (§59.6). A plan's and a key's text still asks as the person
+// connects one, which is that sign-in's own question.
+var computeDisclosurePageFamilies = []ComputeDisclosureFamily{
+	ComputeDisclosureFamilyInference, ComputeDisclosureFamilyEnclave, ComputeDisclosureFamilyHarness, ComputeDisclosureFamilySearch,
+}
+
+// Whether a use under id waits for the tiers' page: every such provider off this device, once policy carries the page.
+func computeDisclosureOnPage(id ComputeDisclosureId, policy *ComputePolicy) bool {
+	return policy.tiersPage() != nil && slices.Contains(computeDisclosurePageFamilies, id.Family) && id.String() != ComputeDisclosureIdLocal
 }
 
 // Why the registry refuses text as a disclosure's one locale, empty where it takes it.
@@ -475,11 +495,13 @@ func (self *ComputeDisclosureRegistry) take(policy *ComputePolicy) *computeDiscl
 			return nil, fault
 		}
 		asks, label := computeDisclosureAsks(id, policy)
+		onPage := computeDisclosureOnPage(id, policy)
 		return &ComputeDisclosure{
 			Id:            id,
 			Entry:         entry,
 			PolicyVersion: policyVersion,
-			Asks:          asks,
+			Asks:          asks && !onPage,
+			OnPage:        onPage,
 			Label:         label,
 			texts:         texts,
 			settings:      self.settings,
