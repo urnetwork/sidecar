@@ -117,6 +117,8 @@ type Sidecar struct {
 	apiRemovalRetry sidecarRetryLoop
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
+	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
+	pendingBindingRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,

@@ -501,3 +501,76 @@ func TestLogoutSignsOutWithABindingThatDoesNotFinish(t *testing.T) {
 		}
 	}
 }
+
+// Leaves the device with a pairing whose bind got no answer, and starts it again on its files with settings and
+// transport, nil for the world's api. Answers the child of the pairing.
+func (self *testEnrollWorld) startWithPendingPairing(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) Id {
+	t.Helper()
+	childId := NewId()
+	self.loseBind(false)
+	if err := self.sidecar.Pair(t.Context(), testPairChildToken(self.api.networkId, childId, true)); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	self.startAgain(t, settings, transport)
+	return childId
+}
+
+// Starts the device again on its files with settings and transport, nil for the world's api.
+func (self *testEnrollWorld) startAgain(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) {
+	t.Helper()
+	if err := self.sidecar.CloseAndWait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	self.instance.Close()
+	self.instance = newInstanceOn(t, self.backend, newFakeKeyStore())
+	self.sidecar = newTestRunningSidecar(t, self.instance, &self.api.networkId, settings)
+	if transport == nil {
+		transport = self.api
+	}
+	self.sidecar.sidecarApi.setTransport(transport)
+	if err := self.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An api that never answers a bind, until its request ends.
+type testHangingBinds struct {
+	http.RoundTripper
+}
+
+func (self testHangingBinds) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path != "/sidecar/bind" {
+		return self.RoundTripper.RoundTrip(request)
+	}
+	<-request.Context().Done()
+	return nil, request.Context().Err()
+}
+
+// A start whose pending binding api never answers doesn't wait for it without end, which held up a lock, a logout and an
+// enrollment, and it asks again by itself: once api answers, the device runs on the child with nobody's help.
+func TestAStartTriesItsPendingBindingAgainByItself(t *testing.T) {
+	world := newPairTestWorld(t)
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.PendingBindingTimeout = testScaled(200 * time.Millisecond)
+	settings.PendingBindingRetryInterval = testScaled(50 * time.Millisecond)
+	childId := world.startWithPendingPairing(t, settings, testHangingBinds{world.api})
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+	world.bindAgain(false, "")
+	world.sidecar.sidecarApi.setTransport(world.api)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 2))
+	if identity := world.sidecar.Identity(); identity == nil || identity.ClientId != childId {
+		t.Errorf("the device runs as %+v, not on the child %s", identity, childId)
+	}
+}
+
+// Settings that leave the pending binding's times out take the defaults' own, so the two never differ.
+func TestPendingBindingTimesLeftOutAreTheDefaults(t *testing.T) {
+	defaults := DefaultSidecarSettings()
+	left := &SidecarSettings{}
+	if left.pendingBindingTimeout() != defaults.PendingBindingTimeout || defaults.PendingBindingTimeout <= 0 {
+		t.Errorf("a start's try at a pending binding has %s, by default %s", left.pendingBindingTimeout(), defaults.PendingBindingTimeout)
+	}
+	if left.pendingBindingRetryInterval() != defaults.PendingBindingRetryInterval || defaults.PendingBindingRetryInterval <= 0 {
+		t.Errorf("a pending binding goes again after %s, by default %s", left.pendingBindingRetryInterval(), defaults.PendingBindingRetryInterval)
+	}
+}

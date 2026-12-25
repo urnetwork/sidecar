@@ -270,6 +270,40 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 	return VerifySidecarIdentityBinding(pending.Signed)
 }
 
+// The run loop's try at the binding an earlier enrollment left unfinished. The loop waits for it, and with the loop a lock,
+// a logout and an enrollment, and no transport of api's bounds an answer that never comes, so it has a time of its own.
+// Called with enrollLock held.
+func (self *Sidecar) recoverBinding(networkId *Id) (*SidecarIdentityBinding, error) {
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.pendingBindingTimeout())
+	defer cancel()
+	return self.resumeBinding(ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
+}
+
+// Has the run loop try the pending binding again after the retry interval: the device runs no client meanwhile, so
+// nothing else tells the loop that api, or the network, is back.
+func (self *Sidecar) retryPendingBinding() {
+	self.pendingBindingRetry.start(self, self.settings.pendingBindingRetryInterval(), func(context.Context) (bool, error) {
+		self.wake()
+		return false, nil
+	})
+}
+
+// The time a start's try at a pending binding has.
+func (self *SidecarSettings) pendingBindingTimeout() time.Duration {
+	if self.PendingBindingTimeout <= 0 {
+		return DefaultSidecarSettings().PendingBindingTimeout
+	}
+	return self.PendingBindingTimeout
+}
+
+// The retry interval of a pending binding.
+func (self *SidecarSettings) pendingBindingRetryInterval() time.Duration {
+	if self.PendingBindingRetryInterval <= 0 {
+		return DefaultSidecarSettings().PendingBindingRetryInterval
+	}
+	return self.PendingBindingRetryInterval
+}
+
 // Whether api's newest binding of this device is still the one secrets holds, asked with that one's own token. A candidate
 // whose client api refuses was never bound then, so the device goes on as before it, and the next enrollment goes past the
 // candidate. False where api bound it, refuses this token too or does not say.

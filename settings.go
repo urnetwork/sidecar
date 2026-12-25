@@ -225,6 +225,13 @@ type SidecarSettings struct {
 	// sign-out (§5.6; identity_remove_api.go): 10 s, a third of the 30 s a daemon's call has, so the sign-out has the
 	// rest. The removal is kept and goes again after it. Non-positive is the default.
 	ReplacedRemoveTimeout time.Duration
+	// How long a start waits for api's answer to a binding that an enrollment before it left unfinished (§5.6;
+	// identity_binding_retry.go): 10 s, as ReplacedRemoveTimeout, since a lock, a logout and an enrollment all wait for it.
+	// The binding is kept and goes again after it. Non-positive is the default.
+	PendingBindingTimeout time.Duration
+	// How long such a binding waits before it goes to api again, while the device runs no client: 30 s. Non-positive is
+	// the default.
+	PendingBindingRetryInterval time.Duration
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
 	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
@@ -1602,6 +1609,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ActFollowTimeout:              10 * time.Second,
 		PendingRemoveRetryInterval:    30 * time.Second,
 		ReplacedRemoveTimeout:         10 * time.Second,
+		PendingBindingTimeout:         10 * time.Second,
+		PendingBindingRetryInterval:   30 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {
