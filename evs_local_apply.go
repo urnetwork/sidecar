@@ -54,6 +54,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -811,11 +812,59 @@ func (self *EvsLocalRepo) ancestorOf(ctx context.Context, a *EvsGitOid, b *EvsGi
 	return self.reachedBy(ctx, peeledA, []EvsGitOid{peeledB})
 }
 
-// One `git update-ref --stdin` transaction of lines, every one or none applied.
+// One `git update-ref --stdin` transaction of lines, every one or none applied. A git killed with its caller or at its
+// bound leaves its lock of a ref behind, for which git refuses every later update of it: where git refuses, the locks
+// that no command still running can hold are removed, and the transaction runs once more.
 func (self *EvsLocalRepo) updateRefs(ctx context.Context, lines []string) error {
-	input := strings.Join(lines, "\n") + "\n"
-	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, Input: strings.NewReader(input), Args: []string{"update-ref", "--stdin"}})
-	return err
+	update := func() error {
+		input := strings.Join(lines, "\n") + "\n"
+		_, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, Input: strings.NewReader(input), Args: []string{"update-ref", "--stdin"}})
+		return err
+	}
+	err := update()
+	if !evsGitRefused(err) {
+		return err
+	}
+	if removed, removeErr := self.removeOldRefLocks(); removeErr != nil || !removed {
+		return err
+	}
+	return update()
+}
+
+// Removes each lock of the mount's refs older than GitCommandTimeout and GitLockMargin, longer than an update of a ref
+// runs (DESIGN-DETAILS 8.5's stuck lock row), and answers whether there was one. A start removes the younger ones too
+// (removeStaleLocks).
+func (self *EvsLocalRepo) removeOldRefLocks() (bool, error) {
+	settings := self.git.settings
+	before := self.git.clock.Now().Add(-settings.GitCommandTimeout - settings.GitLockMargin)
+	removed := false
+	remove := func(path string, entry os.DirEntry, err error) error {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".lock") {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(before) {
+			// one that went meanwhile holds nothing back
+			return nil
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		removed = true
+		return nil
+	}
+	for _, name := range []string{"refs", "packed-refs.lock"} {
+		if err := filepath.WalkDir(filepath.Join(self.BareDir, name), remove); err != nil {
+			return removed, err
+		}
+	}
+	return removed, nil
 }
 
 // The update-ref line moving gitRef from old to new: a create, an update or a delete, the old value checked, the

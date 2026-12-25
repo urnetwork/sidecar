@@ -313,9 +313,9 @@ func EvsRepoKindTeams(kind protocol.RepoKind) bool {
 
 // Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and those its kind
 // gives it (evsKindAdmin). In the network's admin inbox a row counts only while it names an untagged device of an Owner
-// or Admin, and in the Team record one its device filed for itself only while that writes config heads and is consented,
-// as aclRepoState.administeredBy has both (§15.8, §8.8), so one that outlived its member's role erases, drops, moves and
-// re-seeds nothing.
+// or Admin, and in a Team's record or directory one its device filed for itself only while that writes config heads and
+// is consented, as aclRepoState.administeredBy has both (§15.8, §8.8), so one that outlived its member's role erases,
+// drops, moves and re-seeds nothing.
 func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
 	if evsKindAdmin(state, repo, sidecarId) {
 		return true
@@ -323,7 +323,7 @@ func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool 
 	if !evsRepoAdminRowStands(repo, sidecarId) {
 		return false
 	}
-	if aclTeamRecordOwnRow(repo, sidecarId) {
+	if aclTeamOwnRow(repo, sidecarId) {
 		writers, ok := state.(evsKindAdminState)
 		if !ok {
 			// a state that holds no roles takes the row's word
@@ -355,8 +355,8 @@ func evsRepoAdminRowStands(repo *protocol.AclRepo, sidecarId Id) bool {
 }
 
 // EvsRepoAdminIn of the signer of a statement that was judged as it was made, at a pin the state no longer retains. In
-// the Team record its row answers whatever its role is now, as in any other repo: the record an Owner's device brought
-// to another store has to read on after that Owner's role ended.
+// a Team's record or directory its row answers whatever its role is now, as in any other repo: the record an Owner's device
+// brought to another store has to read on after that Owner's role ended.
 func EvsRepoAdminOnce(state GkmAuthView, repoId Id, sidecarId Id) bool {
 	if EvsRepoAdminIn(state, repoId, sidecarId) {
 		return true
@@ -365,7 +365,7 @@ func EvsRepoAdminOnce(state GkmAuthView, repoId Id, sidecarId Id) bool {
 		return false
 	}
 	repo := state.Repo(repoId)
-	return repo != nil && aclTeamRecordOwnRow(repo, sidecarId)
+	return repo != nil && aclTeamOwnRow(repo, sidecarId)
 }
 
 // A state that names its config writers and holds its repos' access: *ConfigState.

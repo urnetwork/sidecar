@@ -20,8 +20,9 @@ type templateToolTestGuest struct {
 	*testTemplateCheckGuest
 	// "breaks", "ends" or "revokes" is what goes wrong as the tool fixes.
 	tool string
-	// Whether the agent's work never passes.
+	// Whether the agent's work never passes, and whether the guard refuses each of it.
 	hopeless bool
+	refused  bool
 	verdicts []*HarnessReview
 	judged   []*ProgramTemplateReviewWork
 	commands [][]string
@@ -74,7 +75,17 @@ func (self *templateToolTestGuest) Fix(ctx context.Context, request ProgramTempl
 			tree[name] = strings.ReplaceAll(text, "hard", "easy\neasy")
 			continue
 		}
-		tree[name] = strings.NewReplacer("easy", "written", "hard", "written").Replace(text)
+		lines := strings.Split(text, "\n")
+		for i, line := range lines {
+			switch {
+			case line != "easy" && line != "hard":
+			case self.refused:
+				lines[i] = line + " //nolint:errcheck"
+			default:
+				lines[i] = "written"
+			}
+		}
+		tree[name] = strings.Join(lines, "\n")
 	}
 	return tree, ctx.Err()
 }
@@ -133,6 +144,8 @@ func TestProgramTemplateToolsFixFirst(t *testing.T) {
 			want: map[string]string{"api/a.go": "written\n", "api/b.go": "written\n"}, fixed: 2},
 		{name: "a tool that ends", files: map[string]string{"api/a.go": "easy\n"}, tool: "ends", asked: 1, failure: []string{"api/a.go"}, want: map[string]string{"api/a.go": "written\n"}, fixed: 1},
 		{name: "a full pull request", files: map[string]string{"api/a.go": "easy\n", "api/b.go": "easy\n"}, room: 1, want: map[string]string{"api/a.go": "done\n", "api/b.go": "easy\n"}, fixed: 1, left: 1},
+		{name: "a tool that rewrites a line with a suppression", files: map[string]string{"api/a.go": "easy\n", "api/b.go": "easy //nolint:errcheck\neasy\n"}, asked: 1, started: true, failure: []string{"api/b.go"},
+			want: map[string]string{"api/a.go": "done\n", "api/b.go": "easy //nolint:errcheck\nwritten\n"}, fixed: 2},
 		{name: "nothing a tool fixes", files: map[string]string{"api/b.go": "hard\n"}, asked: 1, failure: []string{"api/b.go"}, want: map[string]string{"api/b.go": "written\n"}, fixed: 1},
 	} {
 		func() {
@@ -203,6 +216,43 @@ func TestProgramTemplateToolsFixUnderTheRunsAuthority(t *testing.T) {
 	if request.Attempt != 1 || request.Start["api/a.go"] != "done\n" || request.Reviewer != fail.Model || request.Failure != fail.reasons() ||
 		!strings.Contains(templateAttemptPrompt(&request), "what these tools fixed by themselves") {
 		t.Fatalf("the agent was given %+v", request)
+	}
+}
+
+// Two refused changes end the agent's part of a run, not what the tools fixed by themselves: it goes on alone, the
+// result names both refusals, and a reviewer that fails it leaves it to the person rather than ask the agent a third time.
+func TestProgramTemplateToolsWorkOutlivesTwoRefusals(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	for _, row := range []struct {
+		name    string
+		verdict *HarnessReview
+		state   string
+	}{
+		{name: "without a reviewer", state: ProgramTemplateRunPassed},
+		{name: "a reviewer that passes it", verdict: templateTestVerdict(true), state: ProgramTemplateRunPassed},
+		{name: "a reviewer that fails it", verdict: templateTestVerdict(false), state: ProgramTemplateRunHeld},
+	} {
+		func() {
+			defer nameTestCase(t, row.name)()
+			run, guest, _ := newTemplateToolTest(map[string]string{"api/a.go": "easy\n", "api/b.go": "hard\n"})
+			guest.refused = true
+			if row.verdict != nil {
+				guest.verdicts = []*HarnessReview{row.verdict}
+				run.approval.Agents = []*ProgramStandingAgent{{Name: "fixer", Model: "example", Reviewer: ProgramStandingReviewer{Choice: "auto"}}}
+			}
+			result, err := run.run(ctx)
+			if err != nil || len(guest.requests) != 2 || result.fixed != 1 || result.left != 1 || result.tree["api/a.go"] != "done\n" || result.tree["api/b.go"] != "hard\n" {
+				t.Fatalf("the run came to %+v with %d requests: %v", result, len(guest.requests), err)
+			}
+			if row.verdict != nil && (len(guest.judged) != 1 || !guest.judged[0].Last || guest.judged[0].Tree["api/b.go"] != "hard\n") {
+				t.Fatalf("the reviewer judged %d works", len(guest.judged))
+			}
+			outcome := templateRunOutcome("Guardrails", result, err)
+			if outcome.State != row.state || len(outcome.Refusals) != 2 || !strings.Contains(outcome.Refusals[1], "`//nolint:errcheck` at api/b.go:1") {
+				t.Fatalf("the result is %s with the refusals %q", outcome.State, outcome.Refusals)
+			}
+		}()
 	}
 }
 

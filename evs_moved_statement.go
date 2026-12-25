@@ -388,6 +388,21 @@ func verifyEvsMovedPruned(state GkmAuthView, signedBytes []byte, refId Id) (*Evs
 	return boundary, nil
 }
 
+// VerifyEvsMovedInRepo for the store that a whole move carries an earlier merge's EvsMoved into, unchanged and on the same
+// log: one pinned before what state retains is taken as a reader takes it (verifyEvsMovedPruned), while its signer
+// administers the repo now. Bases pass every pin in time, and nobody signs a boundary again whose signer stands.
+func VerifyEvsMovedCarried(state GkmAuthView, signedBytes []byte, repoId Id) (*EvsMovedBoundary, error) {
+	boundary, err := VerifyEvsMovedInRepo(state, signedBytes, repoId)
+	if !errors.Is(err, ErrGkmAuthNotRetained) {
+		return boundary, err
+	}
+	_, carried, err := parseEvsMoved(signedBytes)
+	if err != nil {
+		return nil, err
+	}
+	return verifyEvsMovedPruned(state, signedBytes, carried.RefId)
+}
+
 // Checks a served Signed EvsMoved against the reader's verified authorization log and keeps its boundary on the client,
 // where the walk finds it. A boundary already kept with another head is never replaced: the merge's history has one
 // boundary per ref.
