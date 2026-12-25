@@ -419,6 +419,10 @@ type ConfigClient struct {
 	// while joining, a channel closed once the keychain next takes a generation of the config repo (watchConfigKey),
 	// taken by the follower's next wait
 	configKeyWait <-chan struct{}
+	// a joining device's keychain held no generation of the config repo when last asked, and has taken its first since the
+	// follower last looked, by whatever wake it came to be asked again
+	configKeyLacked bool
+	configKeyCame   bool
 	// the vetoes this device holds off the log (config_client_veto.go)
 	vetoes configVetoKeeper
 	// what the follows read past an activation the log refused, under followLock, and its newest state; nil for none
@@ -857,6 +861,10 @@ func (self *ConfigClient) run() {
 			return
 		}
 		self.noteFollowed(err)
+		if self.takeConfigKeyCame() {
+			// the follows until now failed for want of this key, so one that fails from here on is no more of the same
+			retry = 0
+		}
 		wait := self.settings.FollowInterval
 		if err != nil {
 			if self.log.V(1).Enabled() {
@@ -876,10 +884,20 @@ func (self *ConfigClient) run() {
 		case <-self.wake:
 		case <-self.clock.After(wait):
 		case <-self.takeConfigKeyWait():
-			// the follows until now failed for want of this key, so one that fails from here on is no more of the same
+			// the key a follow waited for, or one made since: what fails from here on is no more of the same
 			retry = 0
 		}
 	}
+}
+
+// Whether a joining device's first config key came since the last ask. A notice may wake the follower ahead of the key's
+// own channel, or the key come between a wake and the follow it starts, so the look at the keychain says it.
+func (self *ConfigClient) takeConfigKeyCame() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	came := self.configKeyCame
+	self.configKeyCame = false
+	return came
 }
 
 // Keeps what the last follow ended with (FollowError). A call that waited for another's follow until its own end ran
@@ -1246,9 +1264,11 @@ func (self *ConfigClient) watchConfigKey(configRepoId Id) bool {
 	defer self.stateLock.Unlock()
 	if held {
 		self.configKeyWait = nil
+		self.configKeyCame = self.configKeyCame || self.configKeyLacked
 	} else {
 		self.configKeyWait = changed
 	}
+	self.configKeyLacked = !held
 	return held
 }
 
