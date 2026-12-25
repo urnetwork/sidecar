@@ -194,6 +194,8 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		log.Warningf("[ur]no local engine runs here: %s", err)
 		return nil
 	}
+	// asked now, so the answer is there before a page or a run needs it
+	engine.Check()
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
 	return local
