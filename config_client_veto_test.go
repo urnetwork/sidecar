@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"maps"
 	"slices"
@@ -771,6 +772,47 @@ func TestAVetoReadAfterItsActivationAlarms(t *testing.T) {
 	testConfigRollbackFollow(t, client, nil)
 	if len(world.alarms) != 1 {
 		t.Errorf("the person heard %d times", len(world.alarms))
+	}
+}
+
+// The same where a base has folded the recovery before the veto reads: its rows name the recovered device alone, and the
+// person hears of it all the same. Where the log reversed it by then they hear nothing.
+func TestAVetoReadAfterABaseFoldedItsActivationAlarms(t *testing.T) {
+	for _, reversed := range []bool{false, true} {
+		world := newTestConfigVetoWorld(t)
+		record := &testConfigVetoRecord{}
+		world.record = record
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		if err := client.HoldOwnVeto(world.veto, false); err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+		world.locksVetoes(record, true)
+		client = world.phoneClient(true)
+		a := world.takesEffect()
+		if reversed {
+			world.revoke(testConfigCompromise, a)
+		}
+		world.net.fold(world.net.owner, world.net.n, 2)
+		world.publish()
+		testConfigRollbackFollow(t, client, nil)
+		if state := client.State(); state.Pin().GetVersion() != world.net.n || state.proposals[[sha256.Size]byte(world.proposal)] != nil || len(world.alarms) != 0 {
+			t.Fatalf("reversed %t: at %d of %d, %d alarms", reversed, state.Pin().GetVersion(), world.net.n, len(world.alarms))
+		}
+		world.locksVetoes(record, false)
+		testConfigRollbackFollow(t, client, nil)
+		if reversed {
+			if len(world.alarms) != 0 {
+				t.Errorf("the person heard of a recovery the log reversed: %+v", world.alarms[0])
+			}
+		} else if len(world.alarms) != 1 || world.alarms[0].Refused || world.alarms[0].Position != a || world.alarms[0].SidecarId == nil ||
+			*world.alarms[0].SidecarId != world.thief.sidecarId || world.alarms[0].MemberId != world.net.ownerMemberId {
+			t.Errorf("the person heard %+v", world.alarms)
+		}
+		if client.Fork() != nil || len(client.Vetoes()) != 0 || world.store.has(configVetoFileName) || len(record.encoded) != 0 {
+			t.Errorf("reversed %t: fork %v, %d vetoes held", reversed, client.Fork(), len(client.Vetoes()))
+		}
 	}
 }
 
