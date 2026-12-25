@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +34,8 @@ type tlsPublishTestEndpoint struct {
 	target   *TlsFrontTarget
 	settings *SocketListenSettings
 	closed   bool
+	// the visitors' sessions served with an older group
+	olderCount uint64
 }
 
 func (self *tlsPublishTestEndpoint) Close() error {
@@ -41,6 +45,10 @@ func (self *tlsPublishTestEndpoint) Close() error {
 
 func (self *tlsPublishTestEndpoint) isClosed() bool {
 	return self.closed
+}
+
+func (self *tlsPublishTestEndpoint) OlderTlsSessionCount() uint64 {
+	return self.olderCount
 }
 
 // What a publish runs on, scripted: a gate that waits for the test's approval, and records of each call.
@@ -567,6 +575,32 @@ func TestTlsPublishTcpShapes(t *testing.T) {
 	}
 	if _, err := os.Stat(result.ClientCertificateFile); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the client-certificate file outlived its publish: %v", err)
+	}
+}
+
+// The list says how many visitors a publish served without the post-quantum key exchange, for the person who published,
+// and tls.status passes it on: a count, left out while there is none (§13.7).
+func TestTlsPublishListCountsOlderTlsSessions(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: target, Tcp: true, Audience: TlsPublishAudienceLink}
+	if _, err := publisher.publish(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []uint64{0, 3} {
+		backend.endpoints[0].olderCount = count
+		listed := publisher.list()
+		if len(listed) != 1 || listed[0].OlderTlsSessionCount != count {
+			t.Fatalf("the list after %d older sessions: %+v", count, listed)
+		}
+		encoded, err := json.Marshal(newDaemonTlsPublishStatus(listed[0]))
+		if err != nil || strings.Contains(string(encoded), "older_tls_session_count") != (count != 0) {
+			t.Fatalf("the status after %d older sessions: %s, %v", count, encoded, err)
+		}
+	}
+	// the publisher's own row never holds a count that a later list would show as current
+	if row := publisher.publishes["tls/5671/db"]; row == nil || row.result.OlderTlsSessionCount != 0 {
+		t.Fatalf("the kept row: %+v", row)
 	}
 }
 
