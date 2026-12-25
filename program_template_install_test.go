@@ -529,6 +529,31 @@ func TestProgramTemplateUnreviewedPaths(t *testing.T) {
 	}
 }
 
+// A repository that can't take a first install says which of its files stands in the way and what to do, never only that
+// a program is invalid, and it is refused as before.
+func TestProgramTemplateStandingFilesAreNamed(t *testing.T) {
+	const again = " is already in the repository, from an earlier install of Guardrails. Update the program that wrote it, or delete the folder .ur/guardrails, then install again."
+	const alias = " are one file on a computer that doesn't tell capitals from small letters. Rename the first, then install again."
+	for _, row := range []struct {
+		files map[string]string
+		want  string
+	}{
+		{files: map[string]string{".ur/guardrails/baseline.json": "{}"}, want: ".ur/guardrails/baseline.json" + again},
+		{files: map[string]string{".golangci.yml": "personal: [", ".ur/guardrails/proposals/.golangci.yml": "theirs"}, want: ".ur/guardrails/proposals/.golangci.yml" + again},
+		{files: map[string]string{".UR/guardrails/Baseline.json": "{}"}, want: ".UR/guardrails/Baseline.json and .ur/guardrails/baseline.json" + alias},
+		{files: map[string]string{".GOLANGCI.YML": ""}, want: ".GOLANGCI.YML and .golangci.yml" + alias},
+		{files: map[string]string{"README.md": "one", "readme.md": "two"}, want: "README.md and readme.md" + alias},
+	} {
+		_, standing, host, request := templateService(t)
+		host.snapshot.Files = map[string]string{"go.mod": ""}
+		maps.Copy(host.snapshot.Files, row.files)
+		preview, err := standing.PreviewTemplate(t.Context(), request)
+		if preview != nil || !errors.Is(err, sidecar.ErrProgramInvalid) || err.Error() != row.want {
+			t.Errorf("%v: %v", row.files, err)
+		}
+	}
+}
+
 // Unknown hosts keep the exact proposal in EVS. No network push or CI job is permitted.
 func TestProgramTemplateNoHost(t *testing.T) {
 	world, standing, host, request := templateService(t)
