@@ -364,6 +364,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-23",
 				why:   "as cmd_evs_repo_test.go: a removal that outlasts urSettings.CallTimeout",
 			},
+			"cli/commands_timeout_test.go time.After": {
+				since: "2026-12-25",
+				why:   "as cmd_evs_repo_test.go: a request that waits past urSettings.CallTimeout, which stands still meanwhile",
+			},
 			"evs_heap_probe_test.go time.After": {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
