@@ -537,6 +537,11 @@ func (self *CalendarTools) planChange(ctx context.Context, client CalendarClient
 		item.fail(calendarErrorOf(err).Code)
 		return
 	}
+	if (item.operation == approvalComputeEventOperationChange || item.change.Occurrence != "") && !calendarIcsRewritable(read) {
+		// a write over its object would lose a part of it: refused before anybody is asked
+		item.fail(CalendarCodeInvalidEvent)
+		return
+	}
 	recurring := read.Recurrence != "" || 0 < len(read.RecurrenceDates) || 0 < len(read.Overrides)
 	if recurring && item.change.Occurrence == "" && !item.change.Series {
 		item.fail(CalendarCodeScopeRequired)
