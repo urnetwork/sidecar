@@ -2008,7 +2008,7 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             import --abandon deletes the helpers of an import that will not be finished; a large merge into a
             busy shared ref takes the seal lease (11.8); from v1 it
             first uploads, through the agent, each git-lfs object the imported tips require (R, below)
-            that <dir>'s own git-lfs store holds, wherever git-lfs keeps it for a linked worktree or by lfs.storage, and touches a stale one ur/lfs alone holds, so a prune
+            that <dir>'s own git-lfs store holds, wherever git-lfs keeps it for a linked worktree or by lfs.storage, the person's own git configuration's too, and touches a stale one ur/lfs alone holds, so a prune
             running meanwhile keeps it and the tip check refuses only what neither store holds; where they require any and the network is outside the format2 gate (§19.11), whose store
             takes none, the import is refused before any evs write, saying why, unless the repo's versioning
             is locked (8.8), and a device that does not know the gate yet waits for it up to 1 min; an import

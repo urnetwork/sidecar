@@ -209,6 +209,19 @@ func TestEvsQueueOfALeftDeviceKeepsABranchWhoseLfsObjectIsNowhere(t *testing.T) 
 // The git-lfs objects that the checkout a mount names holds go over with its branch, since this device holds them. A
 // broken copy is none, and one past the store's bound is never taken, so the branch stays.
 func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
+	ofWorktree := func(checkout string) string {
+		repository := filepath.Join(t.TempDir(), "repository")
+		evsTestGit(t, filepath.Dir(repository), "init", "-q", repository)
+		evsTestGit(t, repository, "-c", "user.name=a", "-c", "user.email=a@a.example", "commit", "-q", "--allow-empty", "-m", "first")
+		evsTestGit(t, repository, "worktree", "add", "-q", "--detach", checkout)
+		return filepath.Join(repository, ".git", "lfs")
+	}
+	byStorage := func(checkout string) string {
+		evsTestGit(t, checkout, "init", "-q")
+		storage := filepath.Join(t.TempDir(), "large files")
+		evsTestGit(t, checkout, "config", "lfs.storage", storage)
+		return storage
+	}
 	for _, c := range []struct {
 		name     string
 		content  string
@@ -216,24 +229,36 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 		stays    int
 		// where git-lfs keeps the checkout's objects, its own folder where nil
 		lfs func(checkout string) string
+		// a word of the git command that the system ends the first time, "" for none
+		ended string
 	}{
 		{name: "held", content: "a large object"},
-		{name: "held by the repository the checkout is a worktree of", content: "a large object", lfs: func(checkout string) string {
-			repository := filepath.Join(t.TempDir(), "repository")
-			evsTestGit(t, filepath.Dir(repository), "init", "-q", repository)
-			evsTestGit(t, repository, "-c", "user.name=a", "-c", "user.email=a@a.example", "commit", "-q", "--allow-empty", "-m", "first")
-			evsTestGit(t, repository, "worktree", "add", "-q", "--detach", checkout)
-			return filepath.Join(repository, ".git", "lfs")
+		{name: "held by the repository the checkout is a worktree of", content: "a large object", lfs: ofWorktree},
+		{name: "held by that repository, which git was cut off from naming", content: "a large object", lfs: ofWorktree, ended: "--git-common-dir"},
+		{name: "held by that repository, with an empty lfs.storage", content: "a large object", lfs: func(checkout string) string {
+			lfs := ofWorktree(checkout)
+			evsTestGit(t, filepath.Dir(lfs), "config", "lfs.storage", "")
+			return lfs
 		}},
-		{name: "held where lfs.storage says", content: "a large object", lfs: func(checkout string) string {
+		{name: "held where lfs.storage says", content: "a large object", lfs: byStorage},
+		{name: "held where lfs.storage says, which git was cut off from", content: "a large object", lfs: byStorage, ended: "lfs.storage"},
+		{name: "held where an lfs.storage with a ~ says, which git-lfs takes for a name", content: "a large object", lfs: func(checkout string) string {
 			evsTestGit(t, checkout, "init", "-q")
-			storage := filepath.Join(t.TempDir(), "large files")
-			evsTestGit(t, checkout, "config", "lfs.storage", storage)
+			evsTestGit(t, checkout, "config", "lfs.storage", "~/large files")
+			return filepath.Join(checkout, ".git", "~", "large files")
+		}},
+		{name: "held where the person's own configuration says", content: "a large object", lfs: func(checkout string) string {
+			evsTestGit(t, checkout, "init", "-q")
+			home, storage := t.TempDir(), filepath.Join(t.TempDir(), "large files")
+			evsTestGit(t, checkout, "config", "--file", filepath.Join(home, ".gitconfig"), "lfs.storage", storage)
+			t.Setenv("HOME", home)
 			return storage
 		}},
 		{name: "a broken copy", content: "a large abject", stays: 1},
 		{name: "past the store's bound", content: "a large object", maxBytes: 1, stays: 1},
 	} {
+		// no configuration of whoever runs the test
+		t.Setenv("HOME", t.TempDir())
 		importing := newEvsTestLfsImport(t, 0)
 		pointer, oid := evsTestLfsPointerOf(importing.content)
 		left := newEvsTestLeftPush(t, map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer}, importing.publisher)
@@ -251,6 +276,12 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 		left.receiver.mount.Dir = checkout
+		if c.ended != "" {
+			importing.publisher.mount.repo.git = evsTestGitFailingOnce(t, c.ended, "kill -9 $$")
+			if taken, stays, err := left.take(t); err == nil || taken || stays != 0 {
+				t.Errorf("%s: the cut off pass has the queue taken %t, %v, and %d pushes stay for good", c.name, taken, err, stays)
+			}
+		}
 		if taken, stays, err := left.take(t); err != nil || !taken || stays != c.stays {
 			t.Errorf("%s: taken %t, %v, and %d pushes stay", c.name, taken, err, stays)
 		}

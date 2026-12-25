@@ -678,14 +678,16 @@ func (self *EvsLocalRepo) bundledLfs(ctx context.Context, settings *EvsSettings,
 	if err != nil {
 		return []*storageLeftBundleLfs{{RefName: ref.refName, Err: fmt.Errorf("which of its files are git-lfs objects, of which the bundle has the pointers alone, is not known: %w", err)}}
 	}
-	objectsDirs := []string{}
+	objectsDirs, elsewhere := []string{}, "this device does not hold its content"
 	if 0 < len(required) && self.Dir != "" {
-		objectsDirs = evsLfsObjectsDirs(ctx, self.git, self.Dir)
+		if objectsDirs, err = evsLfsObjectsDirs(ctx, self.git, self.Dir); err != nil {
+			elsewhere = "whether this device holds its content is not known"
+		}
 	}
 	files := []*storageLeftBundleLfs{}
 	for _, requirement := range required {
 		text := requirement.Oid.String()
-		where := "this device does not hold its content"
+		where := elsewhere
 		if slices.ContainsFunc(objectsDirs, func(objectsDir string) bool {
 			stat, err := os.Stat(filepath.Join(objectsDir, text[0:2], text[2:4], text))
 			return err == nil && stat.Size() == requirement.Size
