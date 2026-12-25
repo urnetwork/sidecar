@@ -98,7 +98,7 @@ func judgeRecordMergeSigner(auth RecordAuthView, logId Id, boundary *EvsMovedBou
 		}
 	}
 	merge, ok := recordMergeEntryOf(auth, boundary.SourceGenesisSha256)
-	if ok && merge.GivesOver(signerId) && merge.MigrationId == boundary.MigrationId &&
+	if ok && merge.GivesOver(signerId) && merge.Brings(boundary.MigrationId) &&
 		boundary.Auth != nil && merge.At <= boundary.Auth.GetVersion() && recordOwnVault(auth, logId, signerId) {
 		if since, compromised := auth.CompromisedSince(signerId); compromised && since <= merge.At {
 			return nil, fmt.Errorf("%w: its signer's compromise revocation reaches the merge's entry", ErrRecordEntryRefused)

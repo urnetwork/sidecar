@@ -23,6 +23,10 @@
 //	(none)    -> arriving{migration}            the destination's PUT /evs/v1/repos/<id>?migration=
 //	(none)    -> whole arriving{migration}      a fresh whole destination, closed to intake until bound
 //	moved     -> arriving{migration'}           a move back up into a store that keeps the repo's tombstone (QD-1559)
+//	arriving  -> moved{migration, mode}         a hidden copy given up before it opened, a whole or a merged one too: the
+//	                                            mode of the store that keeps the repo
+//	moved     -> merge arriving{migration'}     a merged copy made anew, once the one given up is gone, under the id that
+//	                                            follows that one's (NextHostedMergeArrivalId)
 //	arriving  -> active                         activate, once its group and history have landed and verified
 //	active    -> moving{migration}              the source's cut-over (POST .../move {to: moving})
 //	moving    -> active                         an abort back from the cut-over, under the same migration
@@ -237,11 +241,11 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 	mergeActivation := from == protocol.EvsRepoState_EVS_REPO_MERGE_SEALED && to == protocol.EvsRepoState_EVS_REPO_ACTIVE
 	bindWholeSource := from == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && from == to &&
 		!EvsRepoWholeSourceBound(prior) && EvsRepoWholeSourceBound(next)
-	// a whole arrival that is given up leaves nothing of what it had bound, a pending registration neither
-	wholeTakenBack := EvsRepoWholeArrival(from) && to == protocol.EvsRepoState_EVS_REPO_MOVED
-	if wholeTakenBack {
+	// a protected arrival that is given up leaves nothing of what it had bound, a pending registration neither
+	protectedTakenBack := (EvsRepoWholeArrival(from) || EvsRepoMergeArrival(from)) && to == protocol.EvsRepoState_EVS_REPO_MOVED
+	if protectedTakenBack {
 		if next.GetMovedGkmFloor() != 0 {
-			return refuse("a whole arrival given up with a generation floor")
+			return refuse("a protected arrival given up with a generation floor")
 		}
 	} else if prior.GetMovedGkmFloor() != next.GetMovedGkmFloor() &&
 		((!mergeActivation && !bindWholeSource) || next.GetMovedGkmFloor() < prior.GetMovedGkmFloor()) {
@@ -315,7 +319,7 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		}
 		return nil
 	}
-	if !wholeTakenBack && len(prior.GetMigrationWitnessUpdate()) != 0 || len(next.GetMigrationWitnessUpdate()) != 0 {
+	if !protectedTakenBack && len(prior.GetMigrationWitnessUpdate()) != 0 || len(next.GetMigrationWitnessUpdate()) != 0 {
 		return refuse("a state change during a witness update")
 	}
 	receipt := next.GetMigrationActivationReceipt()
@@ -365,7 +369,7 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		if !bytes.Equal(prior.GetMigrationSourceCut(), next.GetMigrationSourceCut()) {
 			return refuse("a completion of another source cut")
 		}
-	case (from == protocol.EvsRepoState_EVS_REPO_ARRIVING || EvsRepoWholeArrival(from)) && to == protocol.EvsRepoState_EVS_REPO_MOVED:
+	case (from == protocol.EvsRepoState_EVS_REPO_ARRIVING || EvsRepoWholeArrival(from) || EvsRepoMergeArrival(from)) && to == protocol.EvsRepoState_EVS_REPO_MOVED:
 		// a hidden copy that never opened is given up: it isn't whole, so nothing arrives in what is left of it
 		if !bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
 			return refuse("an arrival given up by another migration")
@@ -374,7 +378,7 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 			return refuse("an arrival given up without its frees")
 		}
 	case from == protocol.EvsRepoState_EVS_REPO_MOVED &&
-		(to == protocol.EvsRepoState_EVS_REPO_ARRIVING || to == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING):
+		(to == protocol.EvsRepoState_EVS_REPO_ARRIVING || to == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING || to == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING):
 		if bytes.Equal(prior.GetMigrationId(), next.GetMigrationId()) {
 			return refuse("a move back up under the migration that moved it")
 		}
@@ -383,6 +387,13 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		}
 		if to == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && prior.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
 			return refuse("a whole arrival where the repo's history still stands")
+		}
+		if to == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+			givenUpId, err := IdFromBytes(prior.GetMigrationId())
+			if err != nil || prior.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE ||
+				!bytes.Equal(next.GetMigrationId(), NextHostedMergeArrivalId(givenUpId).Bytes()) {
+				return refuse("a cross-log arrival that doesn't follow a copy of the same move, given up and gone")
+			}
 		}
 	default:
 		return refuse("%s to %s", from, to)

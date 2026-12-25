@@ -70,6 +70,29 @@ func (self ConfigHostedMerge) GivesOver(sidecarId Id) bool {
 	return self.SidecarId == sidecarId
 }
 
+// How often a hidden copy of the store may be made anew, one repo's after the other's.
+const HostedMergeCopyMaxCount = 3
+
+// The id that a repo's hidden copy arrives under after the one that arrived under arrivalId was given up. The first one
+// arrives under the move's own. Each is another, so that nothing late of a copy given up can meet the next one, and each
+// follows from the last, so that the entry, which names the move alone, covers them all.
+func NextHostedMergeArrivalId(arrivalId Id) Id {
+	digest := sha256.Sum256(append([]byte("urnetwork/hosted-merge-arrival/v1\x00"), arrivalId.Bytes()...))
+	return Id(digest[:len(Id{})])
+}
+
+// Whether what arrived under arrivalId came by the entry's move: the first copy of a repo, or one made anew.
+func (self ConfigHostedMerge) Brings(arrivalId Id) bool {
+	ofMove := self.MigrationId
+	for range HostedMergeCopyMaxCount {
+		if ofMove == arrivalId {
+			return true
+		}
+		ofMove = NextHostedMergeArrivalId(ofMove)
+	}
+	return ofMove == arrivalId
+}
+
 // The identity key's hash the device vouched for, false for a sidecar it didn't name.
 func (self ConfigHostedMerge) Writer(sidecarId Id) ([bridge.SigningKeyHashSize]byte, bool) {
 	i, found := slices.BinarySearchFunc(self.Writers, sidecarId, func(writer ConfigHostedMergeWriter, sidecarId Id) int {
