@@ -239,7 +239,6 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 	return nil
 }
 
-
 // Discards the transaction.
 func (self *mailSubmissionSession) Reset() {
 	self.stateLock.Lock()
