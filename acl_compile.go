@@ -220,6 +220,24 @@ func newAclCompileInput(head *ConfigHead, rows *ConfigCompileRows, observeTags f
 	return input, nil
 }
 
+// The first word of the head's policy that this release does not know, as an ErrAclPolicyUnknownWord: in its document, or
+// in a block it keeps alone. Nil for none, and for any other fault, which a compile answers.
+func aclHeadUnknownWord(head *ConfigHead) error {
+	for _, path := range []string{ConfigHeadPolicyPath, ConfigHeadComputePath, ConfigHeadTlsPath} {
+		source, err := head.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if source == nil {
+			continue
+		}
+		if _, err := ParseAclPolicy(source); errors.Is(err, ErrAclPolicyUnknownWord) {
+			return fmt.Errorf("%w: %s: %w", ErrAclCompile, path, err)
+		}
+	}
+	return nil
+}
+
 // The newest ConfigRecord time in a head's folds, 0 for a head with none: from what the head keeps of each fold.
 func aclHeadTimeMs(head *ConfigHead) int64 {
 	for i := len(head.folds) - 1; 0 <= i; i -= 1 {
