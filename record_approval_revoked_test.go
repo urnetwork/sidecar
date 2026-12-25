@@ -2,7 +2,7 @@
 
 // §16.6 where a device that answered is revoked before the requester used or read its answer: a new approval stands in
 // every use the old one would have, a denial or a cancel stands, an approval lapsed in use ends its own request alone,
-// and an approval that never checked answers for nobody.
+// an approval that never checked answers for nobody, and the approvers' other devices are told that they are asked again.
 
 package sidecar
 
@@ -309,6 +309,60 @@ func TestDenialOfARevokedDeviceStandsUnderTheLog(t *testing.T) {
 		if !approvalFormerDenial(denial, state) || approvalFormerDenial(approval, state) || approvalFormerDenial(stranger, state) {
 			t.Errorf("the phone revoked %t: the phone's denial stands %t, its approval %t, another member's device's denial %t",
 				revoked, approvalFormerDenial(denial, state), approvalFormerDenial(approval, state), approvalFormerDenial(stranger, state))
+		}
+	}
+}
+
+// The requester's log, which hears what waits for its approvers again.
+type testAgainLog struct {
+	*testQuorumAnswers
+	asked []Id
+}
+
+func (self *testAgainLog) AskAgain(approvalId Id) {
+	self.asked = append(self.asked, approvalId)
+}
+
+// The approvers' devices are told once that a request waits for them again: where the requester kept the phone's approval
+// before the phone was revoked and where it read it only then, and again where the tablet that approved instead is
+// revoked too, before any use.
+func TestRevokedApproversOtherDevicesAreTold(t *testing.T) {
+	for _, keptBefore := range []bool{true, false} {
+		world := newTestApprovalWorld(t)
+		log := &testAgainLog{testQuorumAnswers: &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}}
+		world.args.Approvals = log
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		approvalId := request.ApprovalId()
+		approves := func(signerId Id) {
+			log.approvalIdLater[approvalId] = append(log.approvalIdLater[approvalId],
+				world.decision(request, signerId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1))
+		}
+		polls := func(name string, want ApprovalStatusState, askedCount int) {
+			t.Helper()
+			for range 2 {
+				if err := world.inbox.Poll(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := world.status(approvalId); got != want || len(log.asked) != askedCount {
+				t.Errorf("kept before %t, %s: status %s, told %d times, want %s and %d", keptBefore, name, got, len(log.asked), want, askedCount)
+			}
+		}
+		polls("before any answer", ApprovalStatusPending, 0)
+		approves(world.spend.phone)
+		if keptBefore {
+			polls("the phone's approval", ApprovalStatusApproved, 0)
+		}
+		tablet := world.admitTablet()
+		world.revokePhone()
+		polls("the phone revoked", ApprovalStatusPending, 1)
+		approves(tablet)
+		polls("the tablet's approval", ApprovalStatusApproved, 1)
+		delete(world.states.approvalCapable, [2]Id{tablet, world.spend.member})
+		polls("the tablet revoked", ApprovalStatusPending, 2)
+		if slices.ContainsFunc(log.asked, func(asked Id) bool { return asked != approvalId }) {
+			t.Errorf("kept before %t: another request was asked again", keptBefore)
 		}
 	}
 }
