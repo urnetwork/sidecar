@@ -135,6 +135,36 @@ func TestOutboxLandsWhatASendLeft(t *testing.T) {
 	}
 }
 
+// A message refused over a directory has not landed. It is written again, and where evs goes on refusing, the device
+// keeps it and tells its sender that it waits, never that it was sent.
+func TestMessageRefusedOverADirectoryIsWrittenAgain(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	world.refuseOverDirectory(1)
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := env.fileCount(sent.RepoId, sent.Message.Thread); count != 1 {
+		t.Fatalf("the sender was told of a message sent, and %d stand", count)
+	}
+	world.refuseOverDirectory(world.settings.MessageWriteAttemptCount)
+	if _, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "two"}); !errors.Is(err, ErrAgentMessageWaits) {
+		t.Fatalf("a message refused at each try: %v", err)
+	}
+	if landed, err := env.laptop.FlushOutbox(world.ctx); err != nil || len(landed) != 1 {
+		t.Fatalf("the flush landed %d messages: %v", len(landed), err)
+	}
+	standing := env.fixInbox(t)
+	slices.Sort(standing)
+	if !slices.Equal(standing, []string{"one", "two"}) {
+		t.Fatalf("the inbox holds %q", standing)
+	}
+	if waiting, err := env.laptop.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d messages still wait: %v", len(waiting), err)
+	}
+}
+
 // A run's thread takes each seq once, so its session alone writes its messages; once the offer it came by has expired no
 // session does, and what it left takes no place in the outbox any more.
 func TestOutboxLeavesARunsMessageToItsSession(t *testing.T) {
