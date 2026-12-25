@@ -297,7 +297,7 @@ type testMovedKeys struct {
 	vouchCount int
 }
 
-// Who vouches for repoId's form, and whether it still waits for somebody to.
+// Who vouches for repoId's form and whether it still waits for somebody, as the test set them, counting the question.
 func (self *testMovedKeys) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (voucherId Id, owed bool, err error) {
 	if repoId != self.repoId {
 		return Id{}, false, nil

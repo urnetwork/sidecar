@@ -1197,7 +1197,9 @@ func harnessEvsWriteFile(ctx context.Context, repo harnessEvsRepo, plan *harness
 		write.Content = bytes.NewReader(plan.content)
 		write.Options = &EvsWriteOptions{Versioning: plan.versioning}
 	}
-	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse})
+	written, err := repo.WritePaths(ctx, &EvsWritePathsArgs{
+		Writes: []*EvsPathWrite{write}, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse, saves: true,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -410,7 +410,8 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           by a device that may form the group in that state: C_g is of the key whose GenLinks open all the
           ladder carried. So beside the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's
           device turns the key once, where none that may has since, in the same turns, taking the form first
-          where it has not. A turn that a device that may not form the group made before it counts for nothing,
+          where it has not: at the form's pin, or past it by the oldest state it retains, as it proves the
+          history. A turn that a device that may not form the group made before it counts for nothing,
           and it turns the key again on top. No base waits for it, since no pin is asked. On the way from the
           group a device holds to the newest, a form counts by the one that re-forms its group: whoever signed
           that one took its ladder over. A store resolves statements by a form it took while its signer might
