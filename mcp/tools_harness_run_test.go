@@ -263,6 +263,17 @@ func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
 	if response := env.refusal("harness_run_steer", map[string]any{"run": second.Run, "text": "go on"}); !strings.Contains(response.Error.Message, "stopped") {
 		t.Fatalf("a steer after the stop: %s", response.Error.Message)
 	}
+	// a run that failed says why, as untrusted as its other words, in the field a connected harness's run uses
+	third := &mcpHarnessRunOut{}
+	env.data("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "a task that fails"}, third)
+	env.subagents.runs[2].progress = []*sidecar.HarnessSubagentProgress{{State: sidecar.HarnessSubagentDone, StopReason: sidecar.HarnessStopError,
+		Failure: "the model's context is full"}}
+	failed := map[string]any{}
+	env.data("harness_run_wait", map[string]any{"run": third.Run}, &failed)
+	if reason, _ := failed["reason"].(string); failed["stop_reason"] != sidecar.HarnessStopError || !strings.Contains(reason, "the model's context is full") ||
+		!strings.Contains(reason, McpUntrustedBegin) || failed["failure"] != nil {
+		t.Fatalf("the failed run: %+v", failed)
+	}
 	// a run id the session's agent didn't start is no run of its
 	if response := env.refusal("harness_run_wait", map[string]any{"run": sidecar.NewId().String()}); response.Error.Code != McpCodeRefused {
 		t.Fatalf("an unknown run: %+v", response.Error)

@@ -416,7 +416,7 @@ func TestHarnessRemoteControlDialog(t *testing.T) {
 	view.deliver(channel, event)
 	event.Agent = agent.String()
 	view.deliver(channel, event)
-	raw, err := view.read()
+	raw, _, err := view.read()
 	if err != nil || len(raw) != 1 {
 		t.Fatalf("%v %v", raw, err)
 	}
