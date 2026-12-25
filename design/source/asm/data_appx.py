@@ -240,7 +240,7 @@ PLAN_TRACE = [
 ("81", "\"load balancers forward *.ur.network to the tlsedge service\"", "§13.4 (D-TLS-2); §19.5 (W1)", "kept", "An ssl_preread SNI split on the shared lb addresses (owner decision 34)"),
 ("82", "\"tls edge opens a client on a network\"", "§13.6 (D-TLS-4); §6.15, §9.14, §13.14", "departed (Q-TLS-5, owner 11, 59)", "Platform clients in `urnetwork-edge` on Service contracts"),
 ("82", "\"sends traffic to any listener using subprotocol. does a find listener and accept handshake ... uses the abstract socket listeners\"", "§13.5; §9.6; §6.7", "kept", "—"),
-("84", "\"Certs are issued automatically for each listened TLS endpoint.\"", "§13.8 (D-TLS-6, D-TLS-7)", "refined (owner 39, 40)", "A per-device P-256 key and wildcard through a CSR proxy"),
+("84", "\"Certs are issued automatically for each listened TLS endpoint.\"", "§13.8 (D-TLS-6, D-TLS-7)", "refined (owner 39, 40)", "A per-device P-384 key and wildcard through a CSR proxy"),
 ("84", "\"ideally nginx lb would pass the tls unterminated to the tls edge\"", "§13.4; §19.5", "kept", "—"),
 ("84", "\"so that the tls edge can do its own certificate termination\"", "§13.14; §1.14; §2.16", "superseded by the owner directive", "X1 is decided: TLS ends in the listening sidecar"),
 ("89", "\"allow N outgoing connects per day for free, more for pro networks. N for free is small.\"", "§14.7; §20.4", "kept (Q-SMTP-2, owner 30)", "Outbound connections per day, with per-connection byte and duration caps"),
