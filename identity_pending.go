@@ -372,6 +372,11 @@ var resumeBundleStoreJoin func(self *Sidecar)
 // device than its signer had seen (storage_acts.go). Nil on a leg that names no holder.
 var storeDesignationNamedSince func(self *Sidecar, ctx context.Context, pending *sidecarPendingStatement) (bool, error)
 
+// What the team directory does once another post of a statement kept alone was answered, landed or refused: a grant that a
+// directory decision signed has the decision go on (directory_host.go). It must not wait for what its caller holds. Nil on
+// a leg that decides no directory request.
+var directoryGrantAnswered func(self *Sidecar, signed []byte)
+
 // The statement is posted by the device's store join, not here.
 var errSidecarPendingAwaitsStore = errors.New("the auth key's admission waits for this device's store")
 
@@ -793,6 +798,9 @@ func (self *Sidecar) postPendingStatements(ctx context.Context, pendings []*side
 			}
 			if err == nil {
 				_, err = self.postPendingInOrder(ctx, pending)
+				if pending.act == nil && directoryGrantAnswered != nil && (err == nil || errors.Is(err, ErrSidecarActRefused)) {
+					directoryGrantAnswered(self, pending.signed)
+				}
 			}
 			if err != nil && !errors.Is(err, ErrSidecarActRefused) {
 				if firstErr == nil {

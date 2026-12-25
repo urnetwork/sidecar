@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +41,107 @@ func TestDirectoryHostStatementAnswerLost(t *testing.T) {
 		if err != nil || (len(pending) == 1) != (want == ErrSidecarActPending) {
 			t.Errorf("a grant whose answer was %s leaves %d statements to post again: %v", answer, len(pending), err)
 		}
+	}
+}
+
+// A grant whose answer was lost is posted again by itself, and the directory hears of it once that post is answered, the
+// log having taken the grant or refused it: not while the answer is lost again, and of nothing that an act signed.
+func TestDirectoryHostHearsOnceItsGrantIsAnswered(t *testing.T) {
+	heard := [][]byte{}
+	goOn := directoryGrantAnswered
+	t.Cleanup(func() { directoryGrantAnswered = goOn })
+	directoryGrantAnswered = func(self *Sidecar, signed []byte) { heard = append(heard, signed) }
+	for _, answer := range []string{"ok", "refused"} {
+		sidecar, _, api := newActTestSidecar(t)
+		heard = heard[:0]
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		api.answersNext("lost", "lost", "lost", answer)
+		if _, err := (&directoryHost{sidecar: sidecar}).FileStatement(t.Context(), signed); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a grant whose answer was lost: %v", err)
+		}
+		act, err := sidecar.newAct(SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := act.Add(bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{RepoId: NewId().Bytes(), Subject: NewId().Bytes()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := act.Run(t.Context(), nil); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("an act whose answer was lost: %v", err)
+		}
+		// the act's goes first, and its answer is lost once more; the directory's grant is answered
+		if err := sidecar.PostPendingStatements(t.Context()); err == nil {
+			t.Fatal("a post whose answer is lost answered no error")
+		}
+		if len(heard) != 1 || !bytes.Equal(heard[0], signed) {
+			t.Fatalf("the directory hears of %d grants once the log answered %s", len(heard), answer)
+		}
+		if err := sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if pendings, err := sidecar.pendingStatements(); err != nil || len(pendings) != 0 || len(heard) != 1 {
+			t.Fatalf("%d statements pending, and the directory heard of %d: %v", len(pendings), len(heard), err)
+		}
+	}
+}
+
+// Ends a wait at the first line of a log that holds text.
+type testHeardLogger struct {
+	Logger
+	text  string
+	heard func()
+}
+
+func (self *testHeardLogger) Infof(format string, args ...any) {
+	if strings.Contains(format, self.text) {
+		self.heard()
+	}
+}
+
+// An app's host takes up, as it starts, a decision that its last run left unfinished: it reads the directory for it, here
+// one that no longer admits this device, which the log is told of. A daemon's host leaves that to its loop's first sync.
+func TestFollowDirectoryTakesUpDecisionsAtAnAppsStart(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	networkId := testNetworkId
+	ctx, cancel := context.WithTimeout(t.Context(), removeTestAwaitTimeout)
+	defer cancel()
+	heard := false
+	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings(), networkId: &networkId, log: &testHeardLogger{
+		Logger: NewNoopLogger(), text: "a decision made before this start", heard: func() {
+			heard = true
+			cancel()
+		},
+	}}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
+	ledger, err := sidecar.ApprovalLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := sidecar.settings.ClockOrReal().Now()
+	intent := &directoryDecideIntent{Outcome: uint32(DirectoryOutcomeDenied), NotAfterMillis: now.Add(time.Hour).UnixMilli()}
+	if err := NewDirectoryDecideJournal(ledger).append(NewId(), DirectoryDecideStepIntent, intent, NewId(), now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	world := newTestConfigClientWorld(t)
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: world.net.header(), RepoId: testConfigId("directory repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY,
+	})
+	world.publish()
+	config := world.client(nil)
+	world.caughtUp(config)
+	evs := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	if err := sidecar.FollowDirectory(ctx, &DirectoryHostArgs{Config: config, Evs: evs}); err != nil {
+		t.Fatal(err)
+	}
+	if !heard {
+		t.Fatal("the app's start left a decision of its last run to the next ask")
 	}
 }
 
