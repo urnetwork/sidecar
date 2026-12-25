@@ -38,6 +38,31 @@ func TestMailBlockStoreTakes(t *testing.T) {
 	}
 }
 
+// Core's answer may come while the store is asked. The choice then goes out or waits a little more, and comes back to the
+// person as refused only where the network's store does not take it.
+func TestMailBlockStoreTakesAnAnswerThatComesMeanwhile(t *testing.T) {
+	for _, admitted := range []bool{true, false} {
+		for heardAt := 1; heardAt <= 4; heardAt += 1 {
+			lookCount := 0
+			evs := &EvsClient{settings: DefaultEvsSettings(), format2Source: func() (bool, bool) {
+				lookCount += 1
+				return admitted && heardAt <= lookCount, heardAt <= lookCount
+			}}
+			err := mailBlockStoreTakes(evs)
+			switch {
+			case errors.Is(err, ErrEvsFormat2GateUnknown) && 1 < heardAt:
+			case err == nil && admitted:
+			case errors.Is(err, ErrMailBlockFormat) && !admitted:
+			default:
+				t.Errorf("a store heard at the %d. look to take blocks, %t: %v", heardAt, admitted, err)
+			}
+		}
+	}
+	if err := mailBlockStoreTakes(&EvsClient{settings: DefaultEvsSettings()}); !errors.Is(err, ErrMailUnbound) || errors.Is(err, ErrEvsFormat2GateUnknown) {
+		t.Errorf("a client with nobody to ask: %v", err)
+	}
+}
+
 // A receiver that was away for longer than its ReaderKey lasts, or has served none, is left out of the set the others
 // get, and is in it again under its new key.
 func TestMailBlockReadersLeaveOutAnAbsentReceiver(t *testing.T) {

@@ -15,12 +15,15 @@ type testForwardingPassedClock struct {
 	Clock
 }
 
+// Answers at once with the time it is.
 func (self testForwardingPassedClock) After(time.Duration) <-chan time.Time {
 	passed := make(chan time.Time, 1)
 	passed <- self.Now()
 	return passed
 }
 
+// A caller of the forwarding changes is answered at once with the change it has not heard of, waits for the next one,
+// and is let go as its session ends or the wait's bound passes.
 func TestForwardingChangesAnswersAtTheNextChange(t *testing.T) {
 	world := newTestForwardingWorld(t)
 	change := func(ctx context.Context, after uint64, session <-chan struct{}) (uint64, error) {

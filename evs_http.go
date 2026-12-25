@@ -61,6 +61,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -124,7 +125,8 @@ type EvsHolderOfflineError struct {
 	// have done what it was asked. False where the dial failed for the request itself, which then reached nobody.
 	Unanswered bool
 	// The holder is there, and serves this device nothing of a repo that is still on its way to the hosted store
-	// (storage_follow.go's joined row).
+	// (storage_follow.go's joined row), or the hosted store alone says that the repo is on its way (its arrives row), which
+	// names no holder.
 	Moving bool
 }
 
@@ -197,8 +199,9 @@ func askStoreAgain(request *http.Request) {
 	request.Header["Idempotency-Key"] = []string{}
 }
 
-// Whether err is an answer lost with a connection that stood: it ended, or its read or write failed. A store the dial
-// did not reach, and a call its caller or its deadline ended, are none.
+// Whether err is an answer lost with a connection that stood: it ended, or its read or write failed, or on HTTP/2, which
+// the lb speaks, the answer's stream alone was reset, or the lb went away under it. A store the dial did not reach, and
+// a call its caller or its deadline ended, are none.
 func storeAnswerLost(err error) bool {
 	var transport storeTransportFailure
 	if !errors.As(err, &transport) || errors.Is(err, ErrEvsHolderOffline) {
@@ -208,7 +211,34 @@ func storeAnswerLost(err error) bool {
 		return true
 	}
 	var operation *net.OpError
-	return errors.As(err, &operation) && (operation.Op == "read" || operation.Op == "write")
+	if errors.As(err, &operation) && (operation.Op == "read" || operation.Op == "write") {
+		return true
+	}
+	var stream storeStreamError
+	if errors.As(err, &stream) {
+		return stream.Code == storeStreamInternalError
+	}
+	return strings.Contains(transport.Error(), storeConnectionGoneText)
+}
+
+// RFC 9113's INTERNAL_ERROR, with which nginx and net/http's server end an answer whose upstream or handler died: what
+// closes the connection on HTTP/1.1. Every other code says something of the request, or net/http acts on it itself.
+const storeStreamInternalError = 0x2
+
+// How net/http says that a server which had said GOAWAY ended the connection with the answer outstanding. It exports no
+// type for it.
+const storeConnectionGoneText = "http2: server sent GOAWAY and closed the connection"
+
+// net/http's error for one HTTP/2 stream, which it does not export and hands to errors.As for a struct of these names.
+type storeStreamError struct {
+	StreamID uint32
+	Code     uint32
+	Cause    error
+}
+
+// The stream's code alone.
+func (self storeStreamError) Error() string {
+	return fmt.Sprintf("http2 stream error %d", self.Code)
 }
 
 // storeAnswerLost, and in a browser every call the network failed: fetch says "failed" alone, whether the connection ended
@@ -275,6 +305,8 @@ type EvsError struct {
 	// answered, which a device follows only to the store its tier or the store's designation names
 	// (Sidecar.FollowStoreMoved).
 	MovedTo protocol.EvsStoreMode
+	// REPO_KEYING's arriving: the move of its whole store has yet to bring the repo to the store that answered.
+	Arriving bool
 }
 
 // Only QD-1893's compute quota triggers this action. A transfer balance,
@@ -700,9 +732,19 @@ func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 	}
 }
 
+// Whether the client went over to another store since it took from, its endpoint then. Every store that a device holds has
+// the one url (StorageServiceUrl), so a held one is told from another by its endpoint alone.
+func (self *evsHttp) leftStore(from *evsHttpEndpoint) bool {
+	inUse := self.currentEndpoint()
+	return inUse.baseUrl != from.baseUrl || inUse.peerAuthenticated && inUse != from
+}
+
 // Whether err is the hosted store's refusal of a repo it does not hold yet, whose store is still moving up there: not there,
 // arriving, or moved at an earlier move down (storage_follow.go's reads row).
 func (self *evsHttp) repoToCome(err error) bool {
+	if offline, ok := EvsHolderOfflineOf(err); ok && offline.Moving {
+		return true
+	}
 	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) &&
 		!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
 		return false
@@ -839,19 +881,21 @@ func (self *evsHttp) callMessageFrom(ctx context.Context, call *evsCall, reply p
 
 // A protobuf call whose answer says something in its headers too.
 func (self *evsHttp) callMessageWithHeader(ctx context.Context, call *evsCall, reply proto.Message) (http.Header, error) {
-	response, err := self.send(ctx, call)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	body, err := readEvsResponseBody(response.Body, call.route, self.settings.ReplyMaxByteCount)
+	var header http.Header
+	var body []byte
+	err := self.sendRead(ctx, call, func(response *evsHttpResponse) error {
+		var err error
+		body, err = readEvsResponseBody(response.Body, call.route, self.settings.ReplyMaxByteCount)
+		header = response.Header
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	if err := proto.Unmarshal(body, reply); err != nil {
 		return nil, fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
 	}
-	return response.Header, nil
+	return header, nil
 }
 
 // Sends call, retrying as call.retry allows, and answers a 200's response with its body unread, or an *EvsError.
@@ -1190,6 +1234,7 @@ func evsErrorOfAnswer(response *http.Response, body []byte) *EvsError {
 		if evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
 			evsError.MovedTo = reply.GetMovedTo()
 		}
+		evsError.Arriving = evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING && reply.GetArriving()
 	}
 	if evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 		switch response.StatusCode {

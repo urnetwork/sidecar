@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -150,12 +151,10 @@ func TestBridgesReadTheKeptLogWhileAFollowHasIt(t *testing.T) {
 	}
 }
 
-// A follow under way on the world's client, whose page the test applies entry by entry, as a page does whose later base
-// waits for a head from a store that hangs. The returned function publishes what was applied since, as the page's end
-// does.
-func testBridgeFollowUnderWay(t *testing.T, world *testBridgeComponentWorld) (apply func(n uint64), publish func()) {
+// A follow of client under way, whose page the test applies entry by entry, as a page does whose later base waits for a
+// head from a store that hangs. The returned publish keeps what was applied since and tells of it, as the page's end does.
+func testConfigFollowUnderWay(t *testing.T, world *testConfigClientWorld, client *ConfigClient) (apply func(n uint64), publish func()) {
 	t.Helper()
-	client := world.client
 	client.followLock.Lock()
 	t.Cleanup(client.followLock.Unlock)
 	log := client.Log()
@@ -186,7 +185,7 @@ func TestTheBridgesTakeOnlyWhatTheClientKept(t *testing.T) {
 	kept := world.net.n
 	world.net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	n := world.net.n
-	apply, publish := testBridgeFollowUnderWay(t, world)
+	apply, publish := testConfigFollowUnderWay(t, world.testConfigClientWorld, world.client)
 	apply(n)
 	component := world.component()
 	if err := component.SetDeviceRole(world.sink); err != nil {
@@ -225,7 +224,7 @@ func TestTheBridgesActOnNoStateBeforeARefusedRecoverysReversal(t *testing.T) {
 	between := world.net.n
 	reversal := world.net.mustPost(world.host, bridge.SignedType_SIGNED_BRIDGE_EGRESS,
 		world.net.bridgeEgress(world.host.sidecarId, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, nil)).Pin
-	apply, publish := testBridgeFollowUnderWay(t, world)
+	apply, publish := testConfigFollowUnderWay(t, world.testConfigClientWorld, world.client)
 	fork := &ConfigForkError{N: between, Reason: "a recovery refused in a test"}
 	log := world.client.Log()
 	log.stopAtFork(fork)
@@ -309,4 +308,67 @@ func TestTheGateOpensWhileAFollowHasTheLog(t *testing.T) {
 	if world.events.index(func(event string) bool { return event == revoke }) == -1 {
 		t.Errorf("the revocation in the kept log is not held: %v", world.events.list())
 	}
+}
+
+// The approvals of a grant are read from the entries kept while another follow has the log: the requester's poll asks for
+// them, and its run waits.
+func TestGrantApprovalsAreReadWhileAFollowHasTheLog(t *testing.T) {
+	net := newTestBridgeGrantNet(t)
+	grantId := net.activate("read in a follow", net.routeGrantAction(&protocol.CanonicalActionDetail{Cidrs: []string{"192.168.7.0/25"}}, net.timeMs+60*60*1000, nil))
+	client := &ConfigClient{args: &ConfigClientArgs{}}
+	client.configLog.Store(net.log)
+	client.followLock.Lock()
+	defer client.followLock.Unlock()
+	if err := testConfigFollowHeld(t, "the approvals of a grant", func() error {
+		if approvals := client.grantApprovals(t.Context(), grantId); len(approvals) != 1 {
+			return fmt.Errorf("%d approvals, want one", len(approvals))
+		}
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
+// The answers sealed to a device are read from what it kept, while another follow has the log for up to FollowTimeout: the
+// person approved, and the run waits. None is lost to a page under way whose bases drop its entry before the page is kept.
+func TestDeliveriesAreReadWhileAFollowHasTheLog(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	requester := net.admitMemberDevice("requester")
+	delivery := aclTestDelivery(requester.sidecarId, 4)
+	delivery.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+	delivered := net.n
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	for version := uint64(2); version <= 3; version += 1 {
+		if verdict := net.fold(net.owner, net.n, version); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	world.publish()
+	apply, publish := testConfigFollowUnderWay(t, world, client)
+	read := func(what string, wantCount int, wantThrough uint64) {
+		t.Helper()
+		if err := testConfigFollowHeld(t, what, func() error {
+			deliveries, through, err := client.approvalDeliveries(t.Context(), requester.sidecarId, 0)
+			if err == nil && (len(deliveries) != wantCount || through != wantThrough || 0 < len(deliveries) && deliveries[0].n != delivered) {
+				err = fmt.Errorf("%d deliveries through %d, want %d through %d", len(deliveries), through, wantCount, wantThrough)
+			}
+			return err
+		}); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	read("the deliveries kept", 1, delivered)
+	for n := delivered + 1; n <= net.n; n += 1 {
+		apply(n)
+	}
+	if first := client.Log().keptEntries()[0].n; first <= delivered {
+		t.Fatalf("the log keeps its entries from %d, so the page dropped nothing", first)
+	}
+	read("the deliveries as a page drops their entries", 0, 0)
+	publish()
+	read("the deliveries a base folded", 1, net.n)
 }

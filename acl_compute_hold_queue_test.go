@@ -19,6 +19,7 @@ type evsHoldTestGkm struct {
 	device *Sidecar
 }
 
+// Waits for the device's own read of the log and its leave to seal before the key is asked for.
 func (self *evsHoldTestGkm) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	if err := self.device.awaitStartRead(ctx); err != nil {
 		return nil, err

@@ -440,6 +440,10 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 			// what the use did has ended since, so it speaks for no call made now (ApprovalGate.candidate)
 			outcome = nil
 		}
+		if again, ok := action.Effect.(SidecarReaskedEffect); ok && outcome != nil && outcome.State == ApprovalOutcomeNotDone && again.AsksAgain() {
+			// the use did nothing, and the person, asked again, says yes
+			outcome = nil
+		}
 		if outcome != nil && outcome.State != ApprovalOutcomeUncertain {
 			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef)}, nil
 		}

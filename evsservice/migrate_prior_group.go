@@ -53,11 +53,13 @@ func (self *EvsEngine) checkWholeMigrationGkmFloor(request *EvsRequest, arrival 
 					return sidecar.ErrEvsNoConfig
 				}
 			}
-			verified, move, err := sidecar.GkmVerifyMovedGroupForm(view, request.RepoId, raw)
-			if err != nil || bytes.Equal(move.MigrationId.Bytes(), arrival.GetMigrationId()) {
+			// an earlier merge's form, whose signer may be gone by now and its pin with the log before a base: the source
+			// took it while the signer might sign one, and the arrival is bound to the source's exact forms
+			facts, err := sidecar.GkmVerifyGroupForm(view, request.RepoId, raw)
+			if err != nil || facts.Moved == nil || bytes.Equal(facts.Moved.MigrationId.Bytes(), arrival.GetMigrationId()) {
 				return notReady
 			}
-			generation, err := self.checkMovedGenerationLadder(request, verified)
+			generation, err := self.checkMovedGenerationLadder(request, form)
 			if err != nil {
 				return err
 			}

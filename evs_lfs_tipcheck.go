@@ -231,22 +231,31 @@ func (self *EvsGitReceiver) lfsTipCheckAgain(ctx context.Context, checked *EvsLf
 	return again, err
 }
 
+// The code git config ends with where nothing sets what it was asked for.
+const evsGitConfigUnset = 1
+
 // The folders in which git-lfs may keep the objects of dir, a repository or a checkout: its own, and, by git's word, those of
 // the repository that a linked worktree is of, or where lfs.storage puts them. A dir that is gone has none. An error is no
 // word of git's on dir, and the folders beside it are not all.
 func evsLfsObjectsDirs(ctx context.Context, git *EvsGitRunner, dir string) ([]string, error) {
 	dirs := []string{filepath.Join(dir, ".git", "lfs", "objects"), filepath.Join(dir, "lfs", "objects")}
-	env := []string{}
+	// with none of the person's own configuration where git refuses that, one with a broken line, say
+	envs := [][]string{nil}
 	if home, err := os.UserHomeDir(); err == nil {
-		// git-lfs reads the person's own configuration, which may name one folder for all their repositories
-		env = append(env, "HOME="+home)
+		// git-lfs reads it, and it may name one folder for all their repositories
+		envs = [][]string{{"HOME=" + home}, nil}
 	}
 	asks := func(args ...string) (string, error) {
-		out, err := git.RunWith(ctx, &EvsGitRunArgs{Dir: dir, Args: args, Env: env})
-		if err != nil && !evsGitRefused(err) {
-			return "", err
+		for _, env := range envs {
+			out, err := git.RunWith(ctx, &EvsGitRunArgs{Dir: dir, Args: args, Env: env})
+			if err != nil && !evsGitRefused(err) {
+				return "", err
+			}
+			if code, _ := EvsGitExitCode(err); err == nil || code == evsGitConfigUnset {
+				return filepath.FromSlash(strings.TrimRight(string(out), "\r\n")), nil
+			}
 		}
-		return filepath.FromSlash(strings.TrimRight(string(out), "\r\n")), nil
+		return "", nil
 	}
 	within := func(base string, path string) string {
 		if filepath.IsAbs(path) {

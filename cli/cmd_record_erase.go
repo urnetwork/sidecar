@@ -287,11 +287,11 @@ func runUrRecordErase(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	if urOptionBool(options, "--dry-run") {
-		printUrRecordErasePlan(cli.stdout, plan)
+		printUrRecordErasePlan(cli.printed(), plan)
 		return nil
 	}
 	if len(plan.Items) == 0 {
-		printUrRecordErasePlan(cli.stdout, plan)
+		printUrRecordErasePlan(cli.printed(), plan)
 		cli.printf("nothing to erase\n")
 		return nil
 	}

@@ -33,10 +33,17 @@ import (
 type testCloudGceCollateral struct {
 	testCloudEgressCollateral
 	endorsements map[string][]byte
+	// what the next fetches of one fail with
+	errs []error
 }
 
 // See cloudAttestCollateralGetter.
 func (self *testCloudGceCollateral) gceEndorsement(ctx context.Context, cpu string, measurement []byte) ([]byte, error) {
+	if 0 < len(self.errs) {
+		err := self.errs[0]
+		self.errs = self.errs[1:]
+		return nil, attestTeeRefusal(cpu, AttestTeeCheckCollateral, "%w", err)
+	}
 	endorsement := self.endorsements[cpu+" "+hex.EncodeToString(measurement)]
 	if endorsement == nil {
 		return nil, attestTeeRefusal(cpu, AttestTeeCheckCollateral, "no endorsement of the measurement is published")
@@ -53,7 +60,8 @@ type testCloudReleaseWorld struct {
 	release      *testCloudRelease
 	measurements *CloudReleaseMeasurements
 	asked        []string
-	releaseErr   error
+	// what the next reads of the release fail with
+	releaseErrs []error
 }
 
 // A world of cpu: SEV-SNP is n2d-standard-2 on Milan, TDX c3-standard-4, each profile taking Google's endorsement and
@@ -116,7 +124,12 @@ func newTestCloudReleaseWorld(t *testing.T, cpu string) *testCloudReleaseWorld {
 	world.publish(t)
 	world.settings.Release = func(ctx context.Context, version string) (*CloudReleaseFiles, *CloudReleaseKeys, error) {
 		world.asked = append(world.asked, version)
-		return world.release.files, world.release.keys, world.releaseErr
+		if 0 < len(world.releaseErrs) {
+			err := world.releaseErrs[0]
+			world.releaseErrs = world.releaseErrs[1:]
+			return nil, nil, err
+		}
+		return world.release.files, world.release.keys, nil
 	}
 	return world
 }
@@ -201,7 +214,7 @@ func TestCloudEnclaveGoogleHeldToRelease(t *testing.T) {
 }
 
 // Each thing that does not hold refuses the Milan VM by its check, deletes it and admits nothing: this device reads no
-// release, the release cannot be read, is not signed, carries no measurements, measures another payload, another PCR
+// release, the release is not signed, carries no measurements, measures another payload, another PCR
 // event or another machine type; the answer has no vTPM quote or one for another nonce; Google publishes no endorsement;
 // and a region no custodian is named for, where Milan has no one to vouch for it, or one in a country of concern, whose
 // custodian's place refuses it.
@@ -217,9 +230,6 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 	}{
 		{name: "no release source", step: EnclaveVerifyCheckForm, edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
 			world.settings.Release = nil
-		}},
-		{name: "a release that cannot be read", check: AttestCheckRelease, edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
-			world.releaseErr = errors.New("no answer")
 		}},
 		{name: "a release not signed", check: AttestCheckRelease, cause: errCloudReleaseSignature, edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
 			world.release.files.MldsaSignature = nil
@@ -293,6 +303,45 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 	answer.VtpmQuote = newTestCloudReleaseWorld(t, ComputePolicyCpuSnp).answer(t).VtpmQuote
 	if verified, deletes, err := tdx.verifyAnswer(t, answer); verified != nil || deletes != 1 || !slices.Contains(AttestChecksOf(err), AttestTeeCheckFormat) {
 		t.Errorf("a TD quote beside a vTPM's: %v, %d deletions", err, deletes)
+	}
+}
+
+// Google's endorsement or the release's files that do not answer say nothing of the VM either: they are asked again, the
+// same evidence then passes, and where they never answer the VM stands, admitted by no one, until a later check passes.
+func TestCloudEnclaveGoogleStandsWhileItsReleaseGetsNoAnswer(t *testing.T) {
+	offline := errors.New("no route to host")
+	unavailable := &AttestCollateralError{Item: "google/launch-endorsement", Check: AttestCollateralCheckUnavailable, Err: offline}
+	many := 1 + int(DefaultCloudEnclaveSettings().EvidenceWaitTimeout/DefaultCloudEnclaveSettings().EvidencePollInterval)
+	for _, test := range []struct {
+		name            string
+		releaseErrs     []error
+		endorsementErrs []error
+		want            error
+	}{
+		{name: "each for a moment", releaseErrs: []error{offline, offline}, endorsementErrs: []error{unavailable}},
+		{name: "a release never read", releaseErrs: slices.Repeat([]error{offline}, many), want: ErrCloudEnclaveUnanswered},
+		{name: "an endorsement never read", endorsementErrs: slices.Repeat([]error{unavailable}, many), want: ErrCloudEnclaveUnanswered},
+	} {
+		for _, cpu := range []string{ComputePolicyCpuSnp, ComputePolicyCpuTdx} {
+			world := newTestCloudReleaseWorld(t, cpu)
+			answer := world.answer(t)
+			collateral := world.provider.collateral.(*testCloudGceCollateral)
+			world.releaseErrs, collateral.errs = test.releaseErrs, test.endorsementErrs
+			verified, deletes, err := world.verifyAnswer(t, answer)
+			if (verified == nil) != (test.want != nil) || !errors.Is(err, test.want) || deletes != 0 {
+				t.Fatalf("%s on %s: %v, %d deletions", test.name, cpu, err, deletes)
+			}
+			if test.want == nil {
+				continue
+			}
+			if len(world.admit.delta.postsSoFar()) != 0 {
+				t.Errorf("%s on %s: an unanswered check admitted the VM", test.name, cpu)
+			}
+			world.releaseErrs, collateral.errs = nil, nil
+			if verified, deletes, err := world.verifyAnswer(t, answer); verified == nil || err != nil || deletes != 0 {
+				t.Errorf("%s on %s: the check made again: %v, %d deletions", test.name, cpu, err, deletes)
+			}
+		}
 	}
 }
 
@@ -528,14 +577,29 @@ func TestAttestCollateralFetchesGceEndorsement(t *testing.T) {
 	if world.cache.requestCount() != 0 || world.egress.sessionCount() != 1 {
 		t.Fatalf("%d cache requests, %d sessions", world.cache.requestCount(), world.egress.sessionCount())
 	}
-	for name, answer := range map[string]*testCollateralAnswer{
-		"no file":          {status: http.StatusNotFound, body: want},
-		"an empty file":    {status: http.StatusOK},
-		"a file too large": {status: http.StatusOK, body: bytes.Repeat([]byte{0x0e}, 65)},
+	// what Google answered is a refusal, and what it did not answer is unavailable
+	for _, test := range []struct {
+		name       string
+		answer     *testCollateralAnswer
+		unanswered bool
+	}{
+		{name: "no file", answer: &testCollateralAnswer{status: http.StatusNotFound, body: want}},
+		{name: "an empty file", answer: &testCollateralAnswer{status: http.StatusOK}},
+		{name: "a file too large", answer: &testCollateralAnswer{status: http.StatusOK, body: bytes.Repeat([]byte{0x0e}, 65)}},
+		{name: "a server that is down", answer: &testCollateralAnswer{status: http.StatusServiceUnavailable}, unanswered: true},
+		{name: "a server too busy", answer: &testCollateralAnswer{status: http.StatusTooManyRequests}, unanswered: true},
+		{name: "no server", unanswered: true},
 	} {
-		world.vendor.answer(path, answer)
+		if test.answer == nil {
+			world.vendor.server.Close()
+		} else {
+			world.vendor.answer(path, test.answer)
+		}
 		_, err := world.client.gceEndorsement(context.Background(), ComputePolicyCpuSnp, measurement)
-		testGceWantCheck(t, name, err, AttestTeeCheckCollateral)
+		testGceWantCheck(t, test.name, err, AttestTeeCheckCollateral)
+		if unanswered := AttestCollateralCheckOf(err) == AttestCollateralCheckUnavailable; unanswered != test.unanswered {
+			t.Errorf("%s: unavailable %t: %v", test.name, unanswered, err)
+		}
 	}
 	_, err = newTestCollateralWorld(t, false).client.gceEndorsement(context.Background(), ComputePolicyCpuSnp, measurement)
 	testGceWantCheck(t, "no egress of its own", err, AttestTeeCheckCollateral)

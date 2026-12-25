@@ -132,7 +132,15 @@ func (self *leaseAttempt) run() *protocol.EvsRefusalReply {
 		if reply == nil && !settled {
 			var refusal *protocol.EvsRefusalReply
 			if repo, refusal = self.checkRepo(freshRepo); refusal != nil {
-				return refusal
+				if !head.Cached {
+					return refusal
+				}
+				// the push may have committed since the cached head: 5a rests on the cluster's before repo/ refuses
+				head, err = engine.heads.ReadCluster(ctx, cluster, self.repoId, self.refId)
+				if err != nil {
+					return self.unavailable()
+				}
+				continue
 			}
 			reply, write = self.decide(head)
 		}

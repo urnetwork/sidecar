@@ -28,6 +28,7 @@ type testPairedSshIsland struct {
 	keepErr error
 }
 
+// A device of a person's own with an ssh key, which signs and takes keys as it pairs.
 func newTestPairedSshIsland(world *islandPairTestWorld, label string) *testPairedSshIsland {
 	island := &testPairedSshIsland{islandPairTestIsland: world.island(label), public: testPairedSshPublic(label)}
 	island.onDeps = func(deps *islandPairingDeps) {

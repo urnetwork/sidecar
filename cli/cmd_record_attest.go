@@ -72,11 +72,8 @@ type urRecordAttestTarget interface {
 }
 
 func (self *urDaemonNetwork) recordAttest(ctx context.Context, params *urRecordAttestParams, pid int, confirmed bool) (*urRecordAttestReply, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, err
-	}
-	record, err := running.Record()
+	// before the log is read this device is no member's as far as it knows, and the statement would be refused
+	running, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, err
 	}

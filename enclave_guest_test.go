@@ -790,6 +790,31 @@ func testEnclaveGuestAtPoll(t *testing.T, quoter EnclaveGuestQuoter, settings *E
 	}
 }
 
+// An incarnation answers for as long as it runs: past the nonces it remembers it forgets the oldest and refuses no new
+// one, or the devices and SSH sessions of a few months would leave an enclave that nobody can verify or enter.
+func TestEnclaveGuestAnswersPastTheNoncesItRemembers(t *testing.T) {
+	settings := DefaultEnclaveGuestSettings()
+	settings.NonceMaxCount = 3
+	guest, _, end := testEnclaveGuestAtPoll(t, &testEnclaveGuestTableQuoter{provider: "tdx_guest"}, settings)
+	defer end()
+	nonce := func(number int) []byte {
+		return bytes.Repeat([]byte{byte(number)}, settings.Formats.NonceByteCount)
+	}
+	for number := 1; number <= 4*settings.NonceMaxCount; number += 1 {
+		if _, err := guest.Evidence(t.Context(), nonce(number)); err != nil {
+			t.Fatalf("nonce %d: %v", number, err)
+		}
+		for last := max(1, number-settings.NonceMaxCount+1); last <= number; last += 1 {
+			if _, err := guest.Evidence(t.Context(), nonce(last)); !errors.Is(err, ErrEnclaveGuestNonce) {
+				t.Errorf("nonce %d was answered again after nonce %d: %v", last, number, err)
+			}
+		}
+		if remembered := len(guest.nonces); settings.NonceMaxCount < remembered || remembered != len(guest.nonceOrder) {
+			t.Fatalf("after nonce %d the guest remembers %d nonces, %d in order", number, remembered, len(guest.nonceOrder))
+		}
+	}
+}
+
 // The host's certificate table reaches the evidence answer with a SEV-SNP report alone, as the host gave it: configfs-tsm's
 // auxblob read beside sev_guest's outblob, carried as certificate_table, and none with a TDX quote whatever came beside it;
 // a table past the evidence bound answers nothing, and a device's format check holds the answer to the same bound
@@ -954,6 +979,7 @@ func TestEnclaveGuestUnattestedAnswersKeysAlone(t *testing.T) {
 // A TEE that answers with nothing.
 type testEnclaveGuestSilentQuoter struct{}
 
+// An empty quote: hardware that vouches for nothing.
 func (testEnclaveGuestSilentQuoter) Quote(ctx context.Context, reportData [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
 	return &EnclaveGuestQuote{}, nil
 }
