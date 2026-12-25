@@ -815,6 +815,7 @@ type harnessRecordRun struct {
 	// a prompt is being worked on
 	running bool
 	model   string
+	// its first prompts, as a context entry holds them
 	prompts []string
 	// the run's entries' chain positions, for its coverage
 	firstSeq uint64
@@ -826,6 +827,23 @@ type harnessRecordRun struct {
 	responseKey string
 	attestation *protocol.AttestationResult
 	cost        *RecordRunCost
+}
+
+// The model's name as a context entry holds it: a catalog's name (InferSettings.NameMaxByteCount) can be longer, and the
+// record would refuse the entry whole.
+func (self *harnessRecordRun) contextModel() string {
+	return harnessRecordCut(self.model, DefaultRecordBodySettings().ModelByteCount)
+}
+
+// Keeps the run's first byteCount of prompts, none empty: a context entry holds no more of them (RECORD.md section 6.4),
+// and the record would refuse one with more whole, its model change with it.
+func (self *harnessRecordRun) addPrompt(prompt string, byteCount int) {
+	for _, held := range self.prompts {
+		byteCount -= len(held)
+	}
+	if cut := harnessRecordCut(prompt, max(0, byteCount)); cut != "" {
+		self.prompts = append(self.prompts, cut)
+	}
 }
 
 // The Harness's recorder of its runs' own entries (the file header's recorder row).
@@ -954,7 +972,7 @@ func (self *harnessRecorder) writeContextWithLock(ctx context.Context, runId Id,
 		run.model = model
 	}
 	body := &protocol.ContextBody{Stage: stage, Harness: harnessRecordHarness, HarnessVersion: self.args.Version,
-		AgentLabel: label, Model: run.model}
+		AgentLabel: label, Model: run.contextModel()}
 	if stage == 1 && 0 < len(run.prompts) {
 		body.Title = harnessRecordCut(run.prompts[0], 120)
 	}
@@ -1001,7 +1019,7 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 	message := node.Entry.Message()
 	switch message.Role() {
 	case HarnessPiRoleUser:
-		run.prompts = append(run.prompts, self.redact(node.RunId, harnessRecordRedactPlacePrompt, message.Text()))
+		run.addPrompt(self.redact(node.RunId, harnessRecordRedactPlacePrompt, message.Text()), DefaultRecordBodySettings().ContextPromptByteCount)
 		if !run.started {
 			run.started = true
 			self.writeContextWithLock(ctx, node.RunId, run, 1)
