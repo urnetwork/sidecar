@@ -152,7 +152,8 @@ tail     paths that versions after the map's source create, through the PATH_EPO
          every token path the window's versions after the source create (base_entry_version 0) against them, else
          409 naming the paths; creations between an older source and the window are the mapper's to cover, which
          the copy's end LIST and replaying readers catch (owner decision 228); so a creation costs the mapper a
-         longer tail, never a fresh map; a reader opens each sealed name and record of an unfolded version with the
+         longer tail, never a fresh map, and a tail past one part goes in parts (11.8), whose seal and no part is held
+         to the creations; a reader opens each sealed name and record of an unfolded version with the
          keys of the generation its own statement names, never the epoch's or a tail move's p_new, so a creation of
          a newer generation that a tail carried reads through its source before the copy runs, and every
          committed version stays readable across any cut-over (owner decision 381)
@@ -297,7 +298,7 @@ message EvsPush {                       // sidecar/protocol/evs.proto, inside §
   bytes repo_id = 1; bytes ref_id = 2; uint32 ref_kind = 3; bytes owner_sidecar_id = 4;
   bytes push_id = 5;                    // 16 random bytes; names this statement only (11.8)
   uint64 base_version = 6; bytes base_chain = 7;        // the head it read: v and C_v
-  repeated EvsChange changes = 8;       // every change, while the signed statement stays <= 1 KiB
+  repeated EvsChange changes = 8;       // every change, while the signed statement stays within its bound
   bytes sealed_metadata_sha256 = 9;     // commits, messages, provenance, epoch_authenticator, EvsImport
   uint64 generation = 10; uint64 path_epoch = 11;
   AuthPin auth = 12;                    // the authorization pin (n, A_n), §7.9
@@ -452,8 +453,8 @@ message EvsPlace {                      // where a batch record's bytes are (11.
 ```
 
 ```text
-size     a signed statement is at most 1 KiB, so log pages hold statements; big change lists move to the payload
-         under changes_root
+size     a signed statement is at most 4,334 B, 1 KiB grown by what the double signature adds (owner decision 821),
+         so log pages hold statements; big change lists move to the payload under changes_root
 payload  in the push's batch record for a one-part push, else spread over its parts and its seal: entry versions,
          sealed metadata, inline records, the change list when not inline, the part hashes, the new-objects list
          (segment id, padded size and the UTC day of its upload, from its receipt, or a staged mark for a staged
@@ -474,7 +475,7 @@ checks   at push time evs checks that each entry version hashes to its change's 
          drop_sha256, each drop list its listed_sha256 and count, sorted and unrepeated (409 DROP_LIST), a DROP's
          body within 256 KiB and its counts within 1,048,576 in all (owner decision 396), that each staged segment
          hashes to its id and names this push in its header, and that versionless versions keep 11.7's rules (409
-         VERSIONING); a statement over 1 KiB is refused
+         VERSIONING); a statement over its bound (size, above) is refused
 merkle   RFC 9162 hashing: leaf SHA-256(0x00 || bytes), node SHA-256(0x01 || left || right); changes sort by
          their token paths' bytes, each part a contiguous run in part order, so inclusion proofs of two adjacent
          leaves show that no path between them changed (11.9); every proof is repeated, part level last, the leaf
@@ -843,7 +844,7 @@ cli       ur history drop <repo>:<path>... [--ref r] [--follow] [--recursive] [-
           list mismatch, prints what frees and what stays, then asks for the typed path (and the word now with
           --now); --follow adds rename ancestors and --recursive a directory's files, each a lineage in one push;
           a head-mode device builds a DROP's list only by walking the path's versions through 11.9's history
-          reads, each statement verified, within HeadDropFetchByteCount (4 MiB, about 4,000 to 8,000 versions
+          reads, each statement verified, within HeadDropFetchByteCount (4 MiB, about 1,000 to 1,200 versions
           across the drop's lineages), taking only map_parts from the dry run, so the signed list stays the
           signer's own enumeration; a longer history answers EVS_DROP_TOO_LARGE, naming ur history drop on a
           device that mirrors the repo (owner decision 396);
@@ -1274,7 +1275,7 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
              record's statement prefix differs
           b  signature by the token's sidecar and client; time_ms within 10 min (parts and seal: 30 min), a time_ms
              further ahead of evs's clock getting 429 TIME_AHEAD with retry_after_ms, which refuses nothing, so a
-             refusal record lasts at most twice that bound and 1 s; statement <= 1 KiB; payload hashes (11.6)
+             refusal record lasts at most twice that bound and 1 s; statement within its bound; payload hashes (11.6)
           c  scope, ref kind and ref mode rules (the refs table below), 11.7's versioning refusals and lock, and the
              repo's format (11.6), else 409 VERSIONING, a format-2 evs's answer outside §19.11's gate, while
              format-1 evs answers a format-2 construct in a push, part or seal 409 FORMAT_UNSUPPORTED
@@ -1357,7 +1358,10 @@ evs    4  the head first: its verified cache entry (11.9) when that version is a
           step 7's 200 as its seen_ms (If-Match, retried on 412; owner decision 397) and its {evsd_} hint to
           taskworker (11.13), the fold of the oldest 64 if 96 are unfolded, and, 60 s later, the purge of its
           candidates (11.13), off the reply path
-parts     a push over 1 MiB or 1,024 entry writes goes in n <= 1,024 parts within both bounds, a part holding no
+parts     a push over 1 MiB or 1,024 entry writes goes in n <= 1,024 parts within both bounds, and so does one whose
+          payload leaves its statement no room, since evs appends a payload, or a part with its receipts, beside the
+          push's statement as one batch record of at most 1 MiB: a builder leaves each record that room, and evs
+          answers one past it 400 INVALID before its budget and slots, never 503; a part holding no
           change only when it holds a slice of a spilled section such as sealed metadata or, in format 2, a DROP's
           lists (owner decision 376): such parts come after
           every part that holds a change, carry no changes_root and are no leaf of the statement's root, and
@@ -1709,7 +1713,9 @@ reply     one framed stream of u32 length | EvsReadFrame, each frame one of thes
           that is (present, in place of the two leaves), and, for a path it serves no version, removal or base,
           the present of the path's own change, a write or a removal, and of a strict prefix's removal where such
           a statement holds one, from the record it reads for the leaves, one inclusion proof each, so the
-          reader's walk shows a removal under changes_root as it shows an inline one (owner decision 601); a
+          reader's walk shows a removal under changes_root as it shows an inline one (owner decision 601); a reader
+          pinned further below the window than an EvsSettings bound, 2,048 versions, which re-pins past its budget
+          and walks none of them, gets the proofs of the window's statements alone; a
           listing's deltas each with its inclusion proof
           (delta_proofs, empty for an inline statement),
           past the first each in a frame of its own (continues), so any directory within its 448 KiB lists in any
@@ -1844,7 +1850,7 @@ trusts    for a path it has never read or no longer remembers (its record evicte
 states    a path entry's state is EvsReadPathState {0 unspecified, 1 collected, 2 drop_pending, 3 dropped}, with the
           states' payloads (drop_id, not_before_ms, version) as ordinary fields of that entry; format-1 code
           refuses each as FORMAT_UNSUPPORTED {needs_format: 2}, and the enum joins D-PHASE-9's reservation lint
-budget    a mobile catch-up fetches at most 4 MiB of statements and proofs (4,000-8,000 versions); further behind,
+budget    a mobile catch-up fetches at most 4 MiB of statements and proofs (1,000-1,200 versions); further behind,
           the reader re-pins at the head and marks the gap, shown as "verified since <time>": the pin record
           holds the time of the newest re-pin past the budget, each such re-pin raises §5.4's evs_gap, and
           EvsRepo.VerifiedSince(refId) answers that time, zero when nothing was skipped (§18.5 mirrors it); a
