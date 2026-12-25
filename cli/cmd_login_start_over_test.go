@@ -23,6 +23,16 @@ type testUrStartOverTarget struct {
 	pids  []int
 }
 
+// The hosted network a login names, by its name.
+func (self *testUrStartOverTarget) adminNetwork(hello *sidecar.DaemonHello, network string) (*urAdminNetworkReply, error) {
+	for _, hosted := range self.networks {
+		if hosted.Name == network {
+			return &urAdminNetworkReply{NetworkId: &hosted.NetworkId, Name: network}, nil
+		}
+	}
+	return nil, &sidecar.DaemonNetworkError{Reason: "unknown"}
+}
+
 func (self *testUrStartOverTarget) startOver(ctx context.Context, network string, pid int) (*sidecar.SidecarStartOverResult, error) {
 	self.pids = append(self.pids, pid)
 	self.calls = append(self.calls, "start over "+network)

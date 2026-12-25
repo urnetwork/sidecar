@@ -1,8 +1,8 @@
 // The clients a host tells of (bridge_refused_client.go): a contract refused because the state binds its sealed client
 // to no device names that client and its delegation's device to the callbacks, at each refusal; one whose client the
 // state gives another device, whose delegation does not verify, or that passes names none. The refusals of a client a later
-// state binds to that device leave the principal_mismatch alarm, and no others do. A link whose contract failed the
-// destination check names its target's device.
+// state binds to that device leave the principal_mismatch alarm, and no others do. A link that was refused or got no
+// session names its target's device, within a bound, and a device that paired again is dialed at its new client.
 
 package device_test
 
@@ -11,11 +11,16 @@ import (
 	"crypto/ed25519"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar/device"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -123,8 +128,8 @@ func TestARefusedClientLaterBoundLeavesThePrincipalMismatchAlarm(t *testing.T) {
 		t.Error("another client no state binds was admitted, or raised no alarm")
 	}
 	bind(test, map[byte][]byte{egressTestUntagged: {pairedSeed}, egressTestTagged: {siblingSeed}})
-	if admits(test, siblingSeed) || !alarmed(test) {
-		t.Error("a client of another device than its delegation's was admitted, or its alarm left")
+	if !alarmed(test) || admits(test, siblingSeed) {
+		t.Error("the alarm of a client that is another device's than its delegation's left, or the client was admitted")
 	}
 
 	// two refused clients, and room for one
@@ -215,5 +220,188 @@ func TestAFailedDestinationCheckTellsTheLinksDevice(t *testing.T) {
 	}
 	if awaitDown(pinned.downs); pinnedTold != 0 {
 		t.Fatal("an app host's link asked for a binding the rules do not read")
+	}
+}
+
+// A device this host dials paired again. Its first client keeps the key it had, so no destination check fails: the
+// first failure of each other kind, on a link that had a session and on one that got none, names the device to the
+// callbacks, and once the state names its new client, as the sidecar role's next one does, the next packet is carried
+// to that client.
+func TestADevicePairedAgainIsDialedAtItsNewClientAfterEachFailure(t *testing.T) {
+	const link = device.BridgeLinkId(1)
+	const deviceSeed, pairedSeed = byte(4), byte(14)
+	settings := device.DefaultBridgeSettings()
+	for _, failure := range []struct {
+		name string
+		// whether the link had a session with the first client
+		sealed bool
+		fail   func(test *routeTest, links *device.BridgeLinkManager) bool
+	}{
+		{name: "a refused contract", sealed: true, fail: func(test *routeTest, links *device.BridgeLinkManager) bool {
+			return links.RefuseContractForTest(link, protocol.ContractError_NoPermission)
+		}},
+		{name: "no session in the connect timeout", fail: func(test *routeTest, links *device.BridgeLinkManager) bool {
+			test.awaitTimerAt(test.clock.Now().Add(settings.LinkConnectTimeout))
+			test.clock.Advance(settings.LinkConnectTimeout)
+			return true
+		}},
+		{name: "a later window client without a session", sealed: true, fail: func(test *routeTest, links *device.BridgeLinkManager) bool {
+			return links.EncryptionEventForTest(link, connect.EncryptionEventEstablishFailed)
+		}},
+	} {
+		fixture := routeTestFixture()
+		// one entry with a link, so that the bridge's one link is its target's
+		fixture.Entries = fixture.Entries[:3]
+		test := newRouteTest(t, fixture, func(settings *device.BridgeSettings) {
+			// the bindings of both clients, each the device's under its one identity key
+			settings.LinkTargetKey = func(ctx context.Context, targetSidecarId connect.Id, targetClientId connect.Id) ([]byte, error) {
+				identityKey := sidecartest.BridgeFixtureIdentityKey(deviceSeed)
+				return linkTestSignedBinding(t, routeTestNetworkId, targetClientId[1], identityKey, func(body *bridge.SidecarIdentityBinding) {
+					body.SidecarId = sidecartest.BridgeFixtureSidecarId(deviceSeed)
+					body.IdentityPublicKey = sidecartest.SigningKeyOf(identityKey).PublicKey()
+				}), nil
+			}
+		})
+		links := test.bridge.LinksForTest()
+		told := make(chan connect.Id, 16)
+		test.bridge.AddRefusedTargetCallback(func(targetSidecarId connect.Id) {
+			told <- targetSidecarId
+		})
+		packet := routeTestTcp(routeTestSource, "100.80.1.4", 443)
+		if client := test.awaitLink(packet); client.Target != sidecartest.BridgeFixtureClientId(deviceSeed) {
+			t.Fatalf("%s: the first link reaches %v", failure.name, client.Target)
+		}
+		if failure.sealed && !links.EncryptionEventForTest(link, connect.EncryptionEventSealed) {
+			t.Fatalf("%s: the target's link is not the bridge's first", failure.name)
+		}
+		if !failure.fail(test, links) {
+			t.Fatalf("%s: the link has no build", failure.name)
+		}
+		func() {
+			ctx, cancel := context.WithTimeout(context.Background(), sidecartest.Scaled(time.Minute))
+			defer cancel()
+			select {
+			case deviceId := <-told:
+				if deviceId != connect.Id(sidecartest.BridgeFixtureSidecarId(deviceSeed)) {
+					t.Fatalf("%s: told of %v", failure.name, deviceId)
+				}
+			case <-ctx.Done():
+				t.Fatalf("%s: nobody was told of the link's device", failure.name)
+			}
+		}()
+
+		rules := fixture.Rules()
+		pairedClientId := sidecartest.BridgeFixtureClientId(pairedSeed)
+		rules.Entries[2].Links[0].TargetClientId = pairedClientId.Bytes()
+		ruleBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(rules)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paired := proto.CloneOf(test.bridge.Decision().BridgeState)
+		paired.Rules = ruleBytes
+		if err := test.bridge.SetState(paired, nil); err != nil {
+			t.Fatal(err)
+		}
+		if client := test.awaitLink(packet); client.Target != pairedClientId {
+			t.Fatalf("%s: the packet went to %v after the state named %v", failure.name, client.Target, pairedClientId)
+		}
+	}
+}
+
+// A device that is only away. Its link gets no session, which names it once the connect timeout passed and not before;
+// with nothing more to carry, the link names it no more. While packets come it is named again, since it may come back as
+// another client, but never more than once a LinkDownTimeout, whether every packet's contract and establishment fails or
+// nothing at all is heard.
+func TestALinkToADeviceThatIsAwayAsksWithinItsBound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		settings := device.DefaultBridgeSettings()
+		test := newLinkTest(t, func(edited *device.BridgeSettings) {
+			// the passes of a bridge outside tests, which see the later packets
+			edited.ClockCheckInterval = settings.ClockCheckInterval
+		})
+		// written on the manager's goroutine, read once that waits
+		told := 0
+		test.manager.AddTargetRefusedCallback(func(target device.BridgeLinkTarget) {
+			if target != linkTestTarget(4) {
+				t.Errorf("told of %v", target)
+			}
+			told += 1
+		})
+		link := test.link(4)
+		test.manager.RouteForTest(link)
+		synctest.Wait()
+		send := func() {
+			t.Helper()
+			if _, route := test.manager.RouteForTest(link); route != "client" {
+				t.Fatalf("the link routes %s", route)
+			}
+			synctest.Wait()
+		}
+		advance := func(timeout time.Duration) {
+			test.clock.Advance(timeout)
+			synctest.Wait()
+		}
+
+		send()
+		test.manager.EncryptionEventForTest(link, connect.EncryptionEventEstablishFailed)
+		advance(settings.LinkConnectTimeout - time.Nanosecond)
+		if told != 0 {
+			t.Fatalf("told %d times before the link's time for a session passed", told)
+		}
+		advance(time.Nanosecond)
+		if told != 1 {
+			t.Fatalf("told %d times once the connect timeout passed, want once", told)
+		}
+		for range 4 {
+			advance(settings.LinkDownTimeout)
+		}
+		if told != 1 {
+			t.Fatalf("told %d times though the link carried nothing more, want once", told)
+		}
+
+		const packetInterval = 5 * time.Second
+		const packetCount = 60
+		bound := int(packetCount * packetInterval / settings.LinkDownTimeout)
+		for _, failing := range []bool{true, false} {
+			before := told
+			for range packetCount {
+				send()
+				if failing {
+					test.manager.EncryptionEventForTest(link, connect.EncryptionEventEstablishFailed)
+					test.manager.RefuseContractForTest(link, protocol.ContractError_NoPermission)
+					synctest.Wait()
+				}
+				advance(packetInterval)
+			}
+			if count := told - before; count < 2 || bound < count {
+				t.Fatalf("told %d times over %d packets, failing %t, want again and at most %d times", count, packetCount, failing, bound)
+			}
+		}
+	})
+}
+
+// On a real window client, the platform's refusal of a contract to the target, as to a client that is gone, names the
+// link's target before the link is reported down.
+func TestAContractThePlatformRefusesTellsTheLinksTarget(t *testing.T) {
+	test, host := newGeneratorTest(t, time.UnixMilli(linkTestTimeMs).Add(7*24*time.Hour))
+	// told and down are both written on the links' goroutine, told first
+	told := []device.BridgeLinkTarget{}
+	test.manager.AddTargetRefusedCallback(func(target device.BridgeLinkTarget) {
+		told = append(told, target)
+	})
+	link, window, err := test.buildWindow(host, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := linkTestTarget(4)
+	window.ContractManager().CreateContract(connect.ContractKey{Destination: connect.DestinationId(target.ClientId)}, 0, 0)
+	refusal := protocol.ContractError_NoPermission
+	resultBytes, err := proto.Marshal(&protocol.CreateContractResult{Error: &refusal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.inner.control.answer(0, []*protocol.Frame{{MessageType: protocol.MessageType_TransferCreateContractResult, MessageBytes: resultBytes}}, nil)
+	if down := test.awaitDown(); down != link || !slices.Equal(told, []device.BridgeLinkTarget{target}) {
+		t.Fatalf("link %d down, told of %v, want %d and its target once", down, told, link)
 	}
 }

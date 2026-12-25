@@ -287,7 +287,13 @@ func runUrAdminRoles(ctx context.Context, cli *urCli, options docopt.Opts) error
 		return err
 	}
 	if len(plan.NeedMembers) != 0 {
-		if params.Members, err = cli.aclMemberProposals(ctx, plan.NeedMembers); err != nil {
+		// a directory read from another network would put its people's ids in this one's role
+		directory, err := cli.adminNetwork(ctx, params.Network, true)
+		if err != nil {
+			return fmt.Errorf("nothing saved: %w", err)
+		}
+		params.Network = directory.networkId.String()
+		if params.Members, err = cli.aclMemberProposals(ctx, directory, plan.NeedMembers); err != nil {
 			return err
 		}
 		plan = &sidecar.TeamRolePlanAnswer{}

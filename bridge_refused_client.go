@@ -2,12 +2,12 @@
 
 // What the device role refused for a binding the host may hold too old, looked up at once (DESIGN-DETAILS 12.2.4;
 // QD-161): the clients a host's compiled state binds to no device yet (the by client row), and the targets of its own
-// links whose contracts failed ContractDestinationCheck (the current row).
+// links that were refused or got no session (the current row).
 //
 // A device that pairs again, as a laptop does whose desktop app opens over its running `ur daemon`, keeps its sidecar_id
 // and takes a new client. Nothing in the log says so, and a current binding is read again only each
 // BindingRefreshInterval, so until then every host refused all that the device's VPN component opened, and a link to the
-// device kept the client it was compiled with, however its contracts failed.
+// device kept the client it was compiled with, however it failed.
 //
 //	refused   the device role hands over each client it refused under a delegation that verified, with the
 //	          delegation's device (device/bridge_refused_client.go). It is kept, at most RefusedClientMaxCount of them,
@@ -22,8 +22,9 @@
 //	target    the device role hands over the device a link reaches, and GET /sidecar/identity/<sidecar_id>, the
 //	          device's current binding, is read again as at its refresh, waiting, bounded and tried again as a client is.
 //	          Another client than the link's is another target, so the compile that follows has the link built anew. The
-//	          same binding again, or one that does not verify, changes nothing: the link stays refused, and nothing is
-//	          raised, since the link's own health row has marked it down
+//	          same binding again, as of a device that is only away, or one that does not verify, changes nothing: the
+//	          link stays as it is, and nothing is raised, since the link's own health row tells of it. The device role
+//	          bounds how often a link asks
 //
 // The root never imports device/, so the device role is a BridgeRefusedClientSource here, which cli/ adapts
 // device.Bridge to as it does BridgeStateSink.
@@ -43,7 +44,7 @@ import (
 // Takes a client the device role refused, and the device whose delegation the refused contract carried.
 type BridgeRefusedClientFunction func(clientId Id, sidecarId Id)
 
-// Takes the device a link reaches, once a contract of the link failed its destination check.
+// Takes the device a link reaches, once the link was refused or got no session.
 type BridgeRefusedTargetFunction func(sidecarId Id)
 
 // What a device role is beside BridgeStateSink where it tells of what it refused. A sink that is none tells of nothing,

@@ -60,7 +60,7 @@ func TestDaemonOwnerConfirmsPolicyAndRetriesPreparedCommit(t *testing.T) {
 	path := testUrAclPolicyFile(t, policy)
 	old := urAdminRunCommand
 	t.Cleanup(func() { urAdminRunCommand = old })
-	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
+	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
 		if command.Method != "GET" || command.Path != "/network/members" || len(command.Body) != 0 {
 			t.Fatalf("unexpected directory read: %+v", command)
 		}

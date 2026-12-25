@@ -142,14 +142,15 @@ type urEnclaveKeyGrant struct {
 	erase func()
 }
 
-// Asks an Owner or Admin to allow command, in the browser or with device by RFC 8628's device grant, and runs nothing
-// yet. Tests replace it.
-var urEnclaveKeyConsent = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) (*urEnclaveKeyGrant, error) {
+// Asks an Owner or Admin of network to allow command, in the browser or with device by RFC 8628's device grant, and runs
+// nothing yet. Tests replace it.
+var urEnclaveKeyConsent = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) (*urEnclaveKeyGrant, error) {
 	if device {
 		env, err := newUrcliDeviceEnv(cli)
 		if err != nil {
 			return nil, err
 		}
+		env.network = network
 		grant, err := urcliDeviceToken(ctx, env, command)
 		if err != nil {
 			return nil, err
@@ -163,6 +164,7 @@ var urEnclaveKeyConsent = func(ctx context.Context, cli *urCli, command *sidecar
 	if err != nil {
 		return nil, err
 	}
+	env.network = network
 	grant, err := urcliAdminToken(ctx, env, command)
 	if err != nil {
 		return nil, err
@@ -174,14 +176,15 @@ var urEnclaveKeyConsent = func(ctx context.Context, cli *urCli, command *sidecar
 }
 
 // Gets the consent for enclaveId's key, stands by for it while launch runs, and answers what launch does. A key that
-// could not be made is the error the person sees, since the launch then only says that none came.
-func urEnclaveLaunchWithKey(ctx context.Context, cli *urCli, options docopt.Opts, network string, enclaveId sidecar.Id, launch func(ctx context.Context) error) error {
+// could not be made is the error the person sees, since the launch then only says that none came. The sign-in must be for
+// networkId, the reviewed launch's: another's key would enroll the enclave there.
+func urEnclaveLaunchWithKey(ctx context.Context, cli *urCli, options docopt.Opts, network string, networkId sidecar.Id, enclaveId sidecar.Id, launch func(ctx context.Context) error) error {
 	command, err := sidecar.EnclaveIndexerKeyCommand(enclaveId, nil)
 	if err != nil {
 		return err
 	}
 	cli.printf("The indexer's key takes an Owner's or Admin's sign-in, for that one command.\n")
-	grant, err := urEnclaveKeyConsent(ctx, cli, command, urOptionBool(options, "--device"))
+	grant, err := urEnclaveKeyConsent(ctx, cli, command, &urAdminNetwork{networkId: networkId, name: network}, urOptionBool(options, "--device"))
 	if err != nil {
 		return err
 	}

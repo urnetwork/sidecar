@@ -187,7 +187,8 @@ func urcliDeviceUnanswered(err error) bool {
 }
 
 // Gets an admin token for command by RFC 8628's device grant: the authorization with its consent code shown on the
-// terminal, then polls with proofs by a DPoP key made here. The caller runs the command and erases the grant.
+// terminal, then polls with proofs by a DPoP key made here. A token for another network than env's is refused unused. The
+// caller runs the command and erases the grant.
 func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
 	metadata, err := env.discoverDevice(ctx)
 	if err != nil {
@@ -250,6 +251,7 @@ func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar
 		return nil, errors.New("ur-cli: the device authorization names no https page or no code to show")
 	}
 
+	env.sayNetwork()
 	fmt.Fprintf(env.out, "On a device with a browser, open:\n\n  %s\n\nand enter the code:\n\n  %s\n\n", authorization.VerificationUri, authorization.UserCode)
 	fmt.Fprintf(env.out, "Approve only if the page shows this code:\n\n  %s\n\n", consentCode)
 
@@ -280,6 +282,9 @@ func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar
 		var httpErr *urcliHttpError
 		switch {
 		case err == nil:
+			if err := env.network.checkToken(tokenResponse.AccessToken); err != nil {
+				return nil, err
+			}
 			grant.accessToken = tokenResponse.AccessToken
 			grant.expireTime = env.now().Add(time.Duration(tokenResponse.ExpiresIn) * time.Second)
 			ok = true
@@ -365,6 +370,7 @@ func urcliDeviceLogin(ctx context.Context, cli *urCli, invite string) (authKey s
 	if err != nil {
 		return "", nil, err
 	}
+	env.network = cli.loginNetwork
 	command, err := urcliLoginCommand()
 	if err != nil {
 		return "", nil, err
