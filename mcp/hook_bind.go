@@ -707,9 +707,22 @@ func (self *RunBinder) replaySpooledTaint(ctx context.Context, network McpNetwor
 	return nil
 }
 
-// The taint handler RECORD-M3-02's SidecarRecord.SetSpoolHandlers takes, once a daemon composes the record component,
-// so its drain applies the binder's spooled taint as a replay does; from then its drain, not the binder's, empties the
-// spool. An error when the network's runs cannot be read.
+// Has running's record apply the taints its spool took while Locked, as a replay does, whichever of the two comes first
+// after the unlock. The replay stops at the first capture and the record's drain at the first taint nobody applies, so
+// without this a spool that held both would never empty, and the record would seal nothing more. A host calls it once
+// for each Sidecar beside the server.
+func (self *RunBinder) TakeSpooledTaint(running *sidecar.Sidecar) {
+	running.SetSpoolTaintHandler(func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
+		apply, err := self.SpoolTaintHandler(context.Background(), running)
+		if err != nil {
+			return err
+		}
+		return apply(id, record)
+	})
+}
+
+// The taint handler RECORD-M3-02's SidecarRecord.SetSpoolHandlers takes, which applies the binder's spooled taint as a
+// replay does. An error when the network's runs cannot be read.
 func (self *RunBinder) SpoolTaintHandler(ctx context.Context, network McpNetwork) (func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error, error) {
 	runs, err := network.Runs()
 	if err != nil {
