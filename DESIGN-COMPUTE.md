@@ -16549,6 +16549,8 @@ runs      as on macOS and Linux: `ur.exe uninstall --all --yes`, then `ur.exe un
 removes   the folder, `git-remote-ur.exe` with it, and the user's PATH entry naming it, the value kept as
           `REG_EXPAND_SZ` with every other entry as it was, then `WM_SETTINGCHANGE` broadcast so new programs
           see the change (findings §4); no administrator's rights, since each is the person's own
+keeps     the folder where a daemon's removal failed, since Windows deletes no program that runs and `ur.exe` is
+          what tries again; any other step that fails is named and holds up nothing, as on macOS and Linux
 by path   when `ur.exe` won't run: the task (`schtasks /End`, then `/Delete`), and the HKCU
           `NativeMessagingHosts` keys naming ur's launcher; `<state>` named and never deleted, as above
 how       `irm https://ur.io/app/uninstall.ps1 | iex`, which runs under Windows' default execution policy,
@@ -16569,7 +16571,7 @@ what      each instance's `<state>`: its keys, the record's spool and what waits
           ur's item in the system's key store, which wraps U (DESIGN §5.9)
 ask       once, on /dev/tty, after the removal's own question: "Also delete ur's data on this computer?
           [y/N]", above it each instance's folder and size, its store and its local models apart; Enter, or
-          anything but y, keeps it
+          anything but y, keeps it; not asked where `ur` won't run, since the data then stays (38.14)
 --purge   answers yes: for each instance `ur uninstall-daemon --purge` signs the device out of each network,
           which revokes its client and `sidecar_id`, then deletes `<state>` and the key store's item
 store     a store held only on this device is deleted only after owner decision 816's confirmation on
