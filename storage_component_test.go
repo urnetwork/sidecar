@@ -128,6 +128,51 @@ func newTestStorageComponent(t *testing.T, sidecar *Sidecar, appHost bool) *stor
 	return component
 }
 
+// The Sidecar's clock check reaches the pairing window through its storage component, so a device that slept past the
+// window's end stops listing its island as it wakes.
+func TestStorageComponentChecksThePairingWindowsClock(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	device := newTestStorageSidecar(t, instance, thisId)
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: thisId, NetworkId: testNetworkId})
+	at := time.Now()
+	clock := newIslandPairTestClock()
+	clock.set(at)
+	device.clock = clock
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}})
+	component := newTestStorageComponent(t, device, false)
+	listens := make(chan bool, 16)
+	device.islandPairings().deps.listen = func(_ context.Context, wanted bool) error {
+		listens <- wanted
+		return nil
+	}
+	until, err := device.OpenIslandPairing(SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := false
+	for 0 < len(listens) {
+		listed = <-listens
+	}
+	if !listed {
+		t.Fatal("an open window did not list the island")
+	}
+	leg := &sidecarConnectLeg{}
+	if err := leg.addComponent(component); err != nil {
+		t.Fatal(err)
+	}
+	clock.set(testClockSlept(t, at, time.Second, until.Sub(at)))
+	(&Sidecar{leg: leg}).CheckClock()
+	select {
+	case listed = <-listens:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the check did not reach the pairing window")
+	}
+	if listed {
+		t.Fatal("an island whose window the device slept past is listed again")
+	}
+}
+
 // Opened at Unlock, before any generation, the island opens from the last mode kept; Locked closes it, and it opens
 // again at the next Open.
 func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
