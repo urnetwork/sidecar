@@ -13,6 +13,11 @@ import (
 	"sync"
 )
 
+// What a job's crossing answers. Its run goes on from the entry the person's yes would be for (QD-2062), so they are not
+// asked for one that could not count.
+var errHarnessCrossingJob = fmt.Errorf("%w. This call is a job and its run goes on, so its person's yes could not hold. "+
+	"Call it again without background, and it waits for them", ErrConnectionPrivateContainer)
+
 // Installed only on the measured container. The same role checks the
 // sponsor and route before presenting and immediately before spending.
 type harnessCrossingRole interface {
@@ -119,6 +124,9 @@ func (self *HarnessRun) enterContainer(ctx context.Context, role harnessCrossing
 // to read the file or its authoritative reasons grants no isolated path.
 func (self *HarnessRun) crossing(ctx context.Context, role harnessCrossingRole, private bool) error {
 	err := self.cross(ctx, role, private)
+	if errors.Is(err, errHarnessCrossingJob) {
+		return err
+	}
 	if errors.Is(err, ErrConnectionPrivateContainer) {
 		// the agent learns that it may not cross, and no more
 		self.harness.log.Infof("[harness]a crossing between private data and the container was refused: %v", err)
@@ -164,5 +172,43 @@ func (self *HarnessRun) cross(ctx context.Context, role harnessCrossingRole, pri
 	if !ok || !self.validCrossingCall(call) {
 		return refuse("its call was not dispatched by the enclave")
 	}
-	return self.askCrossing(ctx, call, role, view, private)
+	var changed []string
+	if yes := call.crossed; yes != nil && !private && !call.crossingAhead {
+		call.crossed = nil
+		if changed = yes.changedTo(view); len(changed) == 0 {
+			return ctx.Err()
+		}
+	}
+	if call.job.published() {
+		return errHarnessCrossingJob
+	}
+	if read, ok := ctx.Value(harnessEarlyJobKey{}).(*harnessEarlyRead); ok {
+		// the response's own entry is still to come, and a yes given before it would be for the one before
+		if err := read.awaitResponse(ctx, call); err != nil {
+			return err
+		}
+	}
+	return self.askCrossing(ctx, call, role, view, private, changed)
+}
+
+// A tool of the agents' container, whose call crosses as it starts.
+type harnessContainerTool interface {
+	// Whether a call with args gets as far as the container.
+	entersContainer(args []byte) bool
+}
+
+// Asks the person for a private run's crossing into the agents' container before the call takes room on a host, which
+// other runs' calls wait for, and before a call with background: true becomes a job, whose run goes on. The tool still
+// crosses as it starts, and takes this yes there while the enclave is as they saw it.
+func (self *HarnessCall) crossAhead(ctx context.Context, tool HarnessTool, args []byte) error {
+	container, ok := tool.(harnessContainerTool)
+	if !ok || self.run.crossingRole() == nil || !container.entersContainer(args) {
+		return nil
+	}
+	if marks, err := self.run.Marks(); err != nil || marks&HarnessMarkPrivate == 0 {
+		return nil
+	}
+	self.crossingAhead = true
+	defer func() { self.crossingAhead = false }()
+	return self.run.Taint(harnessCallContext(ctx, self), harnessContainerTaint)
 }

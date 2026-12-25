@@ -88,6 +88,8 @@ type AgentThreadMessage struct {
 	SenderName      AgentName              `json:"sender_name,omitempty"`
 	SenderPerson    bool                   `json:"sender_person,omitempty"`
 	Trust           AgentMessageTrustClass `json:"trust"`
+	// Its sender's card or key was not given, so its trust may change (AgentMessageTrust.SenderUnread).
+	SenderUnread bool `json:"sender_unread,omitempty"`
 	// To every agent, else the agent named.
 	ToAll   bool      `json:"to_all,omitempty"`
 	ToName  AgentName `json:"to_name,omitempty"`
@@ -103,7 +105,7 @@ func agentThreadMessageOf(read *AgentMessageRead) *AgentThreadMessage {
 		RepoId: read.RepoId, Thread: message.Thread, ThreadHex: message.Thread.String(), MessageId: message.Id,
 		IdHex: message.Id.String(), Seq: message.Seq, Kind: message.Kind, Subject: message.Subject, Body: message.Body,
 		SenderSidecarId: read.Trust.Sender.SidecarId, SenderName: read.Trust.Sender.Name, Trust: read.Trust.Class,
-		ToAll: message.ToAll(), Created: message.Created, Support: message.Support,
+		SenderUnread: read.Trust.SenderUnread, ToAll: message.ToAll(), Created: message.Created, Support: message.Support,
 	}
 	view.SenderPerson = read.isOwnPerson()
 	if message.To != nil {
@@ -278,6 +280,8 @@ type AgentInboxWatch struct {
 	// The messages the pass under way found waiting, and those the pass before it did: the pass's goroutine's alone.
 	held     map[agentInboxReceiptKey]*HarnessWaitRecord
 	heldLast map[agentInboxReceiptKey]*HarnessWaitRecord
+	// its alone too: the cards it keeps between its passes
+	cards *agentCardsKept
 }
 
 // Keeps key's message as waiting, since the first pass that found it so.
@@ -333,7 +337,7 @@ func (self *AgentsClient) Watch(ctx context.Context, args *AgentWatchArgs) (*Age
 	watch := &AgentInboxWatch{
 		client: self, args: args, taken: args.Taken, limiter: args.Limiter, ctx: watchCtx, cancel: cancel,
 		wake: make(chan struct{}, 1), done: make(chan struct{}), settings: self.settings, clock: self.clock,
-		subscriptions: map[Id]*EvsSubscription{},
+		subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(self),
 	}
 	if watch.taken == nil {
 		watch.taken = &agentsStoreTaken{client: self}
@@ -388,6 +392,9 @@ func (self *AgentInboxWatch) run() {
 	if self.stopTeamChanges != nil {
 		defer self.stopTeamChanges()
 	}
+	// ends the wait for the read after a pass that went on without a card its store would not give
+	stopAgain := func() bool { return false }
+	defer func() { stopAgain() }()
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
 	// end
 	for self.ctx.Err() == nil {
@@ -395,9 +402,11 @@ func (self *AgentInboxWatch) run() {
 		case <-self.ctx.Done():
 		case <-self.wake:
 		}
+		stopAgain()
 		if self.ctx.Err() != nil {
 			return
 		}
+		started := self.clock.Now()
 		err := self.pass()
 		if self.args.Passed != nil {
 			self.args.Passed(err)
@@ -411,6 +420,8 @@ func (self *AgentInboxWatch) run() {
 			// the next pass tries again, after the retry wait
 			wait = self.settings.WatchRetryWait
 			self.signal()
+		} else if 0 < len(self.client.goneWithout(started)) {
+			stopAgain = self.clock.AfterFunc(self.settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
 			paused := make(chan struct{})
@@ -568,7 +579,7 @@ func (self *AgentInboxWatch) pass() error {
 		return err
 	}
 	// each card once a pass: every open agent's names its parent, and the member's repos are named by all of them
-	readCard := self.client.cardReader(ctx, place)
+	readCard := self.cards.cardReader(ctx, place)
 	targets, firstErr := self.targets(place, readCard)
 	if len(targets) == 0 {
 		return firstErr

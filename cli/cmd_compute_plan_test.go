@@ -204,7 +204,7 @@ func TestUrComputePlanSaysWhyAChangeIsRefused(t *testing.T) {
 		if exit := cli.main(t.Context(), []string{"ur", "compute", "plan", "pro"}); exit == urExitOk {
 			t.Errorf("%s: exit ok", code)
 		}
-		if printed := out.stderr.String(); !strings.HasSuffix(printed, want) || out.stdout.Len() != 0 || len(out.opened) != 0 {
+		if printed := out.stderr.String(); !strings.HasSuffix(printed, want) || out.stdout.String() != "" || len(out.opened) != 0 {
 			t.Errorf("%s printed %q and %q, opened %v", code, printed, out.stdout.String(), out.opened)
 		}
 	}

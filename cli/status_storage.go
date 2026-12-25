@@ -1,7 +1,7 @@
 // `ur status`'s storage line (§5.4's SidecarStorageState; owner decision 816): where the network's content lives, as
 // the daemon's network sees it, and the quiet sync status, so a person learns from ur status alone that an island holds
-// the data or that changes wait for an offline holder. Nothing when the daemon hosts several networks and none is
-// named, or answers no storage state.
+// the data, that its holder is offline or that changes wait for it. Nothing when the daemon hosts several networks and
+// none is named, or answers no storage state.
 
 package main
 
@@ -29,6 +29,10 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 	line := "storage:    " + state.Mode
 	if state.Mode != "hosted" {
 		line += " on " + urStorageHolderText(state)
+		if !state.HolderThis && !state.HolderReachable {
+			// so git and the tools answer from what this device holds, which may be old (§11.11's offline row)
+			line += ", offline"
+		}
 		if state.Full {
 			line += ", full"
 		}

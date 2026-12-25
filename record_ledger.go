@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -121,6 +122,9 @@ type ApprovalReserve struct {
 	// no caller alive: a template's use is not the request's own action. Empty in a row written before it was kept,
 	// whose use is the request's action.
 	Canonical []byte `json:"canonical,omitempty"`
+	// The SHA-256 of each kept approval, its Signed as stored, that this use did not spend on, its device revoked by
+	// then and another approval in its place, so what is looked up or shown of the use later names what it spent on.
+	SetAside [][]byte `json:"set_aside,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -199,6 +203,8 @@ type ApprovalLedgerState struct {
 	Rests []byte
 	// Each decision row's Signed, in order.
 	Decisions [][]byte
+	// Every Reserve's SetAside: the decisions among them that no use spends on.
+	SetAside [][]byte
 	// In use_index order, each action once.
 	Reserves []*ApprovalReserve
 	// Every outcome row, in order.
@@ -212,6 +218,9 @@ type ApprovalLedgerState struct {
 func (self *ApprovalLedgerState) checkReserve(reserve *ApprovalReserve) error {
 	if len(reserve.ActionId) != sha256.Size || len(reserve.PayloadSha256) != sha256.Size ||
 		len(reserve.EffectKey) != sha256.Size || reserve.UseIndex != uint32(len(self.Reserves)) {
+		return errApprovalLedgerRow
+	}
+	if slices.ContainsFunc(reserve.SetAside, func(decisionSha256 []byte) bool { return len(decisionSha256) != sha256.Size }) {
 		return errApprovalLedgerRow
 	}
 	if len(reserve.Canonical) != 0 {
@@ -253,6 +262,7 @@ func foldApprovalLedger(approvalId Id, encodedRows [][]byte) (*ApprovalLedgerSta
 			}
 			if err == nil {
 				state.Reserves = append(state.Reserves, body)
+				state.SetAside = append(state.SetAside, body.SetAside...)
 			}
 		case ApprovalLedgerOutcome:
 			body := &ApprovalOutcome{}
@@ -519,6 +529,11 @@ func (self *ApprovalHold) Reserve(actionId []byte, payloadSha256 []byte, effectK
 // Reserve, keeping canonical, the use's CanonicalAction as stored, in the row (ApprovalReserve.Canonical), whose
 // SHA-256 must be payloadSha256. nil keeps none.
 func (self *ApprovalHold) ReserveUse(canonical []byte, actionId []byte, payloadSha256 []byte, effectKey []byte, uses uint32) (*ApprovalReserve, bool, error) {
+	return self.reserveUse(canonical, actionId, payloadSha256, effectKey, uses, nil)
+}
+
+// ReserveUse, keeping in the row the decisions the use sets aside (ApprovalReserve.SetAside).
+func (self *ApprovalHold) reserveUse(canonical []byte, actionId []byte, payloadSha256 []byte, effectKey []byte, uses uint32, setAside [][]byte) (*ApprovalReserve, bool, error) {
 	if len(actionId) != sha256.Size || len(payloadSha256) != sha256.Size || len(effectKey) != sha256.Size {
 		return nil, false, errors.New("a reserve needs three 32-byte hashes")
 	}
@@ -547,6 +562,7 @@ func (self *ApprovalHold) ReserveUse(canonical []byte, actionId []byte, payloadS
 		EffectKey:      bytes.Clone(effectKey),
 		ReservedMillis: self.ledger.clock.Now().UnixMilli(),
 		Canonical:      bytes.Clone(canonical),
+		SetAside:       setAside,
 	}
 	if err := self.ledger.appendRow(self.approvalId, reserve); err != nil {
 		return nil, false, err

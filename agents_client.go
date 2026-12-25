@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -123,6 +124,9 @@ type AgentsClient struct {
 	// Serializes Team inbox provision and resume on this device, and protects teamInboxReady.
 	teamInboxToken chan struct{}
 	teamInboxReady Id
+	// Held by the registration that reads a child's parent through parentCards (parentRepo).
+	parentCardsToken chan struct{}
+	parentCards      *agentCardsKept
 }
 
 // A client over args: Self, Authority and Repo are required.
@@ -141,8 +145,10 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
-		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1)}, nil
+	client := &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
+		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1)}
+	client.parentCards = newAgentCardsKept(client)
+	return client, nil
 }
 
 // Registers the client on every Sidecar of a compute leg.
@@ -369,7 +375,12 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 
 // A card as a reader takes it, at place.
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	read, err := agentsReaderCheck(ctx, evsLooked(ctx, place.agentsRepo), place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+	return self.readCardFrom(ctx, place, evsLooked(ctx, place.agentsRepo), name)
+}
+
+// readCard, of place's agents repo as repo reads it.
+func (self *AgentsClient) readCardFrom(ctx context.Context, place *agentsPlace, repo AgentsRepoAccess, name AgentName) (*AgentCardRead, error) {
+	read, err := agentsReaderCheck(ctx, repo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
 		self.alarm(place.agentsRepoId, version)
 	})
 	if err == nil || errors.Is(err, ErrAgentCardWithheld) {
@@ -403,6 +414,8 @@ type agentsUnreadKey struct {
 type agentsUnread struct {
 	first time.Time
 	last  time.Time
+	// a reader went on without what it did not get
+	without bool
 }
 
 // Whether the read of key that just failed is to be waited for no more, since its reads have failed for
@@ -422,7 +435,30 @@ func (self *AgentsClient) unreadTooLong(ctx context.Context, key agentsUnreadKey
 		self.unread[key] = unread
 	}
 	unread.last = now
-	return self.settings.CardUnreadTimeout <= now.Sub(unread.first)
+	unread.without = self.settings.CardUnreadTimeout <= now.Sub(unread.first)
+	return unread.without
+}
+
+// What readers went on without at or after since, which no change of a repo announces once its store gives it again: a
+// watch whose pass went on so reads again after WatchRetryWait, though nothing failed.
+func (self *AgentsClient) goneWithout(since time.Time) []agentsUnreadKey {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	keys := []agentsUnreadKey{}
+	for key, unread := range self.unread {
+		if unread.without && !unread.last.Before(since) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// Whether readers still go on without key.
+func (self *AgentsClient) isWithout(key agentsUnreadKey) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	unread := self.unread[key]
+	return unread != nil && unread.without
 }
 
 // Ends the wait for keys, which were read.
@@ -436,19 +472,26 @@ func (self *AgentsClient) wasRead(keys ...agentsUnreadKey) {
 
 // readCard at place for one pass: each name is read once, and the pass answers it again from that read.
 func (self *AgentsClient) cardReader(ctx context.Context, place *agentsPlace) func(name AgentName) (*AgentCardRead, error) {
+	return agentCardsOnce(func(name AgentName) (*AgentCardRead, error) {
+		if place.agentsRepo == nil {
+			return nil, ErrAgentsRepoAbsent
+		}
+		return self.readCard(ctx, place, name)
+	})
+}
+
+// read, asked once for each name and answered again from that.
+func agentCardsOnce(read func(name AgentName) (*AgentCardRead, error)) func(name AgentName) (*AgentCardRead, error) {
 	type answer struct {
 		read *AgentCardRead
 		err  error
 	}
 	answers := map[AgentName]*answer{}
 	return func(name AgentName) (*AgentCardRead, error) {
-		if place.agentsRepo == nil {
-			return nil, ErrAgentsRepoAbsent
-		}
 		held := answers[name]
 		if held == nil {
 			held = &answer{}
-			held.read, held.err = self.readCard(ctx, place, name)
+			held.read, held.err = read(name)
 			answers[name] = held
 		}
 		return held.read, held.err
@@ -490,48 +533,71 @@ func (self *AgentsClient) Card(ctx context.Context, name AgentName) (*AgentCardV
 
 // Every card in this member's agents repo, by name, held to its writers: retired ones only where includeRetired, a path
 // withheld left out, and one its store will not give (unreadTooLong), at most SkillSettings.CardListMaxCount names read.
+// It is a list to show: a caller that acts on a card's absence asks cardsLeaving which were left out.
 func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*AgentCardView, error) {
+	views, _, err := self.cardsLeaving(ctx, includeRetired)
+	return views, err
+}
+
+// Cards, and the cards it left out.
+func (self *AgentsClient) cardsLeaving(ctx context.Context, includeRetired bool) ([]*AgentCardView, agentsCardsLeft, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return self.cardsAt(ctx, place, includeRetired)
+	return self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+}
+
+// The cards a list went on without, by name: ErrAgentCardWithheld, or what their store failed with.
+type agentsCardsLeft map[AgentName]error
+
+// The first by name of those the store did not give, nil where it gave each or withheld it.
+func (self agentsCardsLeft) unread() error {
+	for _, name := range slices.Sorted(maps.Keys(self)) {
+		if err := self[name]; !errors.Is(err, ErrAgentCardWithheld) {
+			return fmt.Errorf("the card of %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // The verified cards in the member's repo selected by place.
 func (self *AgentsClient) cardsAt(ctx context.Context, place *agentsPlace, includeRetired bool) ([]*AgentCardView, error) {
-	return self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+	views, _, err := self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+	return views, err
 }
 
-// cardsAt, each card as the pass's cardReader answers it.
+// cardsAt, each card as the pass's cardReader answers it, and the cards it left out.
 func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, includeRetired bool,
-	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, error) {
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, agentsCardsLeft, error) {
 	names, err := self.cardNames(ctx, place)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	views := []*AgentCardView{}
-	failed := map[AgentName]error{}
+	left := agentsCardsLeft{}
 	answered := false
 	for _, name := range names {
 		read, err := readCard(name)
-		if err != nil && !errors.Is(err, ErrAgentCardWithheld) {
-			if ctx.Err() != nil {
-				return nil, err
+		if err != nil {
+			if errors.Is(err, ErrAgentCardWithheld) {
+				answered = true
+			} else if ctx.Err() != nil {
+				return nil, nil, err
 			}
-			failed[name] = err
+			left[name] = err
 			continue
 		}
 		answered = true
-		if err != nil || read.Card == nil || (read.Card.IsRetired() && !includeRetired) {
+		if read.Card == nil || (read.Card.IsRetired() && !includeRetired) {
 			continue
 		}
 		views = append(views, self.view(read))
 	}
 	var firstErr error
 	for _, name := range names {
-		err := failed[name]
-		if err == nil {
+		err := left[name]
+		if err == nil || errors.Is(err, ErrAgentCardWithheld) {
 			continue
 		}
 		if answered && self.unreadTooLong(ctx, agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard}) {
@@ -543,9 +609,9 @@ func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, inc
 		}
 	}
 	if firstErr != nil {
-		return nil, firstErr
+		return nil, nil, firstErr
 	}
-	return views, nil
+	return views, left, nil
 }
 
 // The names cards/ holds, sorted: each file <name>.json whose name is one, at most CardListMaxCount.

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 )
@@ -20,6 +21,52 @@ type harnessEarlyRead struct {
 	entryId   string
 	finished  sync.WaitGroup
 	result    *harnessCallResult
+	// whether the response stands or was cut, and what a read that waits for that reads (awaitResponse)
+	settled bool
+	cut     bool
+	known   chan struct{}
+}
+
+// The response's own entry stands, or the response was cut.
+func (self *harnessEarlyRead) settle(cut bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.settled {
+		return
+	}
+	self.settled, self.cut = true, cut
+	if self.known != nil {
+		close(self.known)
+	}
+}
+
+// Waits until the response stands, for a read that must ask its person first. A cut response discards the read, so
+// nobody is asked for it and the agent does not wait for them.
+func (self *harnessEarlyRead) awaitResponse(ctx context.Context, call *HarnessCall) error {
+	known := func() <-chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.settled {
+			return nil
+		}
+		if self.known == nil {
+			self.known = make(chan struct{})
+		}
+		return self.known
+	}()
+	if known != nil {
+		wait := &HarnessWait{Row: "K-20", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the model's response to end",
+			RunId: call.run.runId, AgentId: call.AgentId(), CallId: call.ToolCallId()}
+		if err := call.run.harness.Wait(ctx, wait, known, nil); err != nil {
+			return err
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.cut {
+		return fmt.Errorf("%w: its response was cut", ErrConnectionPrivateContainer)
+	}
+	return nil
 }
 
 // Advance in response order, even when several calls' argument chunks interleave.
@@ -103,6 +150,7 @@ type harnessReadOnlyKey struct{}
 
 // Preserve the actual result beside the speculative call, off the context path.
 func (self *harnessEarlyRead) keepAside(ctx context.Context, agent *harnessAgent) error {
+	self.settle(true)
 	self.finished.Wait()
 	defer self.routeJob(nil, harnessEarlyCut)
 	return self.journalAside(ctx, agent, self.result)

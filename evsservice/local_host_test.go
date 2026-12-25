@@ -441,6 +441,59 @@ func TestLocalEvsTurnOnPassWaitsForAnUnsureClock(t *testing.T) {
 	}
 }
 
+// A store at home that starts again while a version replaced just now waits for its readers has lost the pass queued for
+// it, and its purge's queue. The pass of its next open leaves that version too, and has one queued again.
+func TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	ref := newRecomputeRef(fixture)
+	host := installFixtureLocalWriteOrder(t, fixture.pushFixture)
+	fixture.engine.Close()
+	fixture.writeRepo(fixture.fullRepo(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.EvsRepoFormat2))
+	gates := sidecar.DefaultStorageGatesSettings()
+	gates.Format2Purge = sidecar.Format2On
+	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, gates)
+	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	x := checkTestPath("x")
+	s1, s2 := fixture.recomputeSegment("s1", 300), fixture.recomputeSegment("s2", 300)
+	ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
+		return []*sidecar.EvsPlannedChange{{TokenPath: x, EntryVersion: recomputeTestEntry(t, plan, 1, true, nil, 0, recomputeTestKind5(s1))}}
+	}, nil)
+	version := ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
+		return []*sidecar.EvsPlannedChange{{TokenPath: x, BaseEntryVersion: 1, EntryVersion: recomputeTestEntry(t, plan, 2, true, &ref.pushIds[0], 1, recomputeTestKind5(s2))}}
+	}, &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{TokenPath: x.Components(), ReplacedVersion: 1, SegmentIds: [][]byte{s1}}}})
+	readableUntil := collectedFrom(ref.places[version-1], settings.Engine.ReadCollectedAfter)
+	var tasks *sidecartest.FakeTasks
+	var opened *LocalEvs
+	for range 2 {
+		if opened != nil {
+			opened.Close()
+		}
+		// a holder's queue is in memory, so each open has a new one
+		tasks = sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+		host.Tasks = tasks
+		var err error
+		if opened, err = NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host)); err != nil {
+			t.Fatal(err)
+		}
+		defer opened.Close()
+		fixture.clock.Advance(time.Second)
+		if _, err := tasks.RunDue(fixture.ctx); err != nil {
+			t.Fatal(err)
+		}
+		waiting := slices.DeleteFunc(tasks.Pending(), func(request *sidecar.TaskRequest) bool { return request.Name != EvsSweepTaskName })
+		if !fixture.recomputeStored(s1) || len(waiting) != 1 || !waiting[0].RunAt.Equal(readableUntil) {
+			t.Fatalf("the pass at the open: the version just replaced stored %t, and %+v waits, not one pass at %s", fixture.recomputeStored(s1), waiting, readableUntil)
+		}
+	}
+	fixture.clock.Advance(readableUntil.Sub(fixture.clock.Now()))
+	if _, err := tasks.RunDue(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.recomputeStored(s1) || !fixture.recomputeStored(s2) {
+		t.Fatalf("after the readers' allowance: the replaced version stored %t, the newest %t", fixture.recomputeStored(s1), fixture.recomputeStored(s2))
+	}
+}
+
 func TestLocalDropCheckpointKeepsUsageInsideTheHolder(t *testing.T) {
 	fixture := newDropDeleteFixture(t)
 	world := fixture.world

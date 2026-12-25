@@ -179,10 +179,15 @@ func (self *AgentsClient) IngestDeposits(ctx context.Context, args *AgentIngestA
 	if err != nil {
 		return nil, err
 	}
-	repoIds, err := self.ingestRepos(ctx, place, args)
+	repoIds, err := self.ingestRepos(ctx, place, args, self.cardReader(ctx, place))
 	if err != nil {
 		return nil, err
 	}
+	return self.ingestAll(ctx, place, repoIds)
+}
+
+// IngestDeposits of repoIds.
+func (self *AgentsClient) ingestAll(ctx context.Context, place *agentsPlace, repoIds []Id) (*AgentIngestResult, error) {
 	result := &AgentIngestResult{}
 	labeled := self.labeler(ctx, place)
 	var firstErr error
@@ -194,8 +199,9 @@ func (self *AgentsClient) IngestDeposits(ctx context.Context, args *AgentIngestA
 	return result, firstErr
 }
 
-// The repos args names that this sidecar ingests: see IngestDeposits.
-func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, args *AgentIngestArgs) ([]Id, error) {
+// The repos args names that this sidecar ingests, each card as the pass's reader answers it: see IngestDeposits.
+func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, args *AgentIngestArgs,
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]Id, error) {
 	untagged := place.authority.UntaggedConsented(place.sidecarId, place.memberId)
 	repoIds := []Id{}
 	add := func(card *AgentCard) {
@@ -211,7 +217,7 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		repoIds = append(repoIds, repoId)
 	}
 	for _, name := range args.Agents {
-		read, err := self.readCard(ctx, place, name)
+		read, err := readCard(name)
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +227,7 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		add(read.Card)
 	}
 	if args.Me && untagged {
-		views, err := self.Cards(ctx, false)
+		views, _, err := self.cardsRead(ctx, place, false, readCard)
 		if err != nil {
 			return nil, err
 		}
@@ -463,7 +469,9 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) (*AgentMess
 	if from.MemberId == self.memberId {
 		if self.card != nil {
 			card, err := self.card(from.Name)
-			if err != nil {
+			if errors.Is(err, errAgentSenderUnread) {
+				trust.SenderUnread = true
+			} else if err != nil {
 				return nil, err
 			}
 			if card != nil && !card.Person() && card.SidecarId == from.SidecarId && card.AgentId == from.AgentId {
@@ -472,7 +480,9 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) (*AgentMess
 		}
 	} else if self.labeled != nil {
 		labeled, err := self.labeled(from.MemberId, from.Name, from.RepoId)
-		if err != nil {
+		if errors.Is(err, errAgentSenderUnread) {
+			trust.SenderUnread = true
+		} else if err != nil {
 			return nil, err
 		}
 		repoHolds = labeled
@@ -513,6 +523,9 @@ type AgentDepositWatch struct {
 
 	stateLock     sync.Mutex
 	subscriptions map[Id]*EvsSubscription
+
+	// the pass's goroutine's alone
+	cards *agentCardsKept
 }
 
 // Starts a deposit watch over args, its first pass at once.
@@ -525,7 +538,7 @@ func (self *AgentsClient) WatchDeposits(ctx context.Context, args *AgentDepositW
 	}
 	watchCtx, cancel := context.WithCancel(context.Background())
 	watch := &AgentDepositWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
-		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}}
+		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(self)}
 	watch.signal()
 	go watch.run()
 	return watch, nil
@@ -603,14 +616,14 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	if self.args.AgentsNow != nil {
 		ingest.Agents = slices.Concat(ingest.Agents, self.args.AgentsNow())
 	}
-	repoIds, err := self.client.ingestRepos(self.ctx, place, &ingest)
+	repoIds, err := self.client.ingestRepos(self.ctx, place, &ingest, self.cards.cardReader(self.ctx, place))
 	if err != nil {
 		return nil, err
 	}
 	for _, repoId := range repoIds {
 		self.lease(repoId)
 	}
-	return self.client.IngestDeposits(self.ctx, &ingest)
+	return self.client.ingestAll(self.ctx, place, repoIds)
 }
 
 // Leases repoId whole, every ref, once: a deposit ref's change signals the watch.

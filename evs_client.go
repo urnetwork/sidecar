@@ -346,6 +346,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			settings:           args.Settings,
 			clock:              clock,
 			fetches:            runtime.GOOS == "js",
+			offline:            browserOffline,
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},

@@ -304,6 +304,19 @@ func (self *HarnessCall) heldToCard(request *HarnessAuthorizeRequest) {
 	effect.askedWith(card)
 }
 
+// authorizeStanding for an ask that holds agent while its person decides, which a parked call does not (§34.6): the run's
+// limit ends it, as it ends the run's other waits (§35.9), so that the run still ends when its person asked it to.
+func (self *HarnessRun) authorizeHolding(ctx context.Context, agent *harnessAgent, told []string,
+	build func(ctx context.Context) (*HarnessAuthorizeRequest, error)) (*SidecarOutcome, error) {
+	asking, answered := agent.withinRunLimit(ctx)
+	defer answered()
+	outcome, err := self.authorizeStanding(asking, nil, told, func([]string) (*HarnessAuthorizeRequest, error) { return build(asking) })
+	if err != nil && ctx.Err() == nil && context.Cause(asking) == errHarnessWaitRunLimit {
+		err = errHarnessWaitRunLimit
+	}
+	return outcome, err
+}
+
 // Asks for one use of the action that build makes, and asks again with a new card, which says what changed, where the
 // effect refused the person's yes for that. build makes the action from what holds then, or refuses, and told is what
 // changed since a card before the first, nil for none. The outcome is the last card's: after

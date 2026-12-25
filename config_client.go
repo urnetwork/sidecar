@@ -1163,10 +1163,15 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 // Drops the hold a restart kept once this log has applied an entry at or past its base with no hold of its own: the base
 // there is another. A store that serves less, as one that lags does, says nothing of that base. Under followLock.
 func (self *ConfigClient) endKeptHold() {
-	hold, log := self.keptHold.Load(), self.configLog.Load()
-	if hold != nil && log != nil && hold.N <= log.Pin().GetVersion() {
+	if hold := self.keptHold.Load(); hold != nil && self.passedHold(hold) {
 		self.keptHold.Store(nil)
 	}
+}
+
+// Whether the confirmed log applied an entry at or past hold's base.
+func (self *ConfigClient) passedHold(hold *ConfigForkError) bool {
+	log := self.configLog.Load()
+	return log != nil && hold.N <= log.Pin().GetVersion()
 }
 
 // Ends the coverage until a follow's terminal page mints it again.

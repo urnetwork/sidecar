@@ -276,6 +276,16 @@ func (self *harnessJob) limitForeground(ctx context.Context, since time.Time) {
 	})
 }
 
+// Whether the call is a job, whose run goes on. Nil is none.
+func (self *harnessJob) published() bool {
+	if self == nil {
+		return false
+	}
+	self.agent.jobs.stateLock.Lock()
+	defer self.agent.jobs.stateLock.Unlock()
+	return self.id != ""
+}
+
 // Keeps the call in the foreground until the answered func it returns is called once, from where its limit starts
 // again. For a crossing (§7.8): the person's yes is for the entry the run stands at, and the run goes on from there
 // when the call becomes a job, which would void a yes they took longer than the limit to give. Nil stays too, for a
