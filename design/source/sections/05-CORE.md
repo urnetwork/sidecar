@@ -263,6 +263,11 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // status, never the migration bar
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
+	Refused         int    // queued files and deposits that ended refused in the last 7 days with no caller to hear of
+	                       // it: this device sends none of them again
+	RefusedRepo     string // the newest's repo by the name it has here, its path, "" for a deposit, and its code
+	RefusedPath     string
+	RefusedCode     string
 	MovingRepo      string // a repo whose branches come over from a store that left this device, which its file
 	                       // changes wait for (§11.13.1's left row); "": none
 	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
