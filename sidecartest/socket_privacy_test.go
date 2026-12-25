@@ -132,8 +132,8 @@ func TestSocketCanaryLeakedIntoEachClassIsCaught(t *testing.T) {
 		if leak == nil {
 			t.Fatalf("%s has no leak", class)
 		}
-		// a subtest, whose end closes the world: a Net holds the process's test hooks, one at a time
-		t.Run(string(class), func(t *testing.T) {
+		// a test of its own, whose end closes the world: a Net holds the process's test hooks, one at a time
+		if !t.Run(string(class), func(t *testing.T) {
 			world := newSocketSuiteWorld(t, nil)
 			names := socketPrivacyRun(t, world)
 			if findings := world.net.Capture().Scan(); len(findings) != 0 {
@@ -149,7 +149,9 @@ func TestSocketCanaryLeakedIntoEachClassIsCaught(t *testing.T) {
 			if !caught {
 				t.Errorf("a canary name leaked into %s was not found", class)
 			}
-		})
+		}) {
+			t.Errorf("%s: the leak of a canary name went uncaught", class)
+		}
 	}
 }
 
@@ -357,8 +359,8 @@ func TestSocketCustomNameLeakedIntoEachClassIsCaught(t *testing.T) {
 		if leak == nil {
 			t.Fatalf("%s has no leak", c.class)
 		}
-		// a subtest, whose end closes the world: a Net holds the process's test hooks, one at a time
-		t.Run(string(c.class), func(t *testing.T) {
+		// a test of its own, whose end closes the world: a Net holds the process's test hooks, one at a time
+		if !t.Run(string(c.class), func(t *testing.T) {
 			world := newSocketSuiteCustomWorld(t)
 			names := socketPrivacyCustomRun(t, world)
 			if findings := world.net.Capture().Scan(); len(findings) != 0 {
@@ -378,7 +380,9 @@ func TestSocketCustomNameLeakedIntoEachClassIsCaught(t *testing.T) {
 			if !caught {
 				t.Errorf("the %s leaked into %s was not found", c.kind, c.class)
 			}
-		})
+		}) {
+			t.Errorf("%s: the leak of the %s went uncaught", c.class, c.kind)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -134,8 +135,9 @@ func advanceUntilSignalled[T any](t *testing.T, clock *tokenTestClock, signalled
 			return value
 		case <-deadline:
 			t.Fatal(absent)
-		case <-time.After(10 * time.Millisecond):
+		default:
 			clock.Advance(5 * time.Second)
+			runtime.Gosched()
 		}
 	}
 }

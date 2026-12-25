@@ -343,9 +343,11 @@ func (self *parkedStoreReads) requireWithin(bound int, parkedCount int) {
 }
 
 // Lets the parked reads on in turns until total have gone on, each turn once as many are parked as bound lets in
-// flight or as remain. More than bound parked at any park fails the test, as does done closing first.
+// flight or as remain. More than bound parked at any park fails the test, as does done closing first, and as does a turn
+// that never fills, as when a request reads one entry after another.
 func (self *parkedStoreReads) deliverInTurns(bound int, total int, done <-chan struct{}) {
 	self.t.Helper()
+	guard := time.After(sidecartest.Scaled(time.Minute))
 	delivered := 0
 	for delivered < total {
 		select {
@@ -353,6 +355,9 @@ func (self *parkedStoreReads) deliverInTurns(bound int, total int, done <-chan s
 			self.requireWithin(bound, parkedCount)
 		case <-done:
 			self.t.Fatalf("done with %d of %d reads let on", delivered, total)
+		case <-guard:
+			self.t.Fatalf("%d of %d reads let on, and only %d at the store where %d go at once", delivered, total,
+				self.blobs.DelayedCount(), min(bound, total-delivered))
 		}
 		parkedCount := self.blobs.DelayedCount()
 		self.requireWithin(bound, parkedCount)
@@ -453,10 +458,6 @@ func TestReadTakesTheSlotsItNamesTogether(t *testing.T) {
 	slotIds[absent], slotBodies[absent] = testId("no slot").Bytes(), nil
 	token := fixture.token(fixture.check.signerId, "r")
 	parked := parkStoreReads(t, fixture, "slot/")
-	// slots read one after another never fill a turn: past the bound every parked read is let on, and the answer comes
-	// before its turns
-	timer := time.AfterFunc(sidecartest.Scaled(10*time.Second), parked.stop)
-	defer timer.Stop()
 	done := make(chan struct{})
 	var recorder *httptest.ResponseRecorder
 	go func() {

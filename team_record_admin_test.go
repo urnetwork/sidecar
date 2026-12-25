@@ -193,16 +193,15 @@ func TestTeamRecordAdminEndsWithItsRole(t *testing.T) {
 	}
 	for _, by := range []string{"its role", "its own row", "its creation"} {
 		for _, one := range ends {
-			t.Run(by+" until the end of "+one.name, func(t *testing.T) {
-				testTeamRecordAdminEnds(t, by, one.rowStays && by != "its role", one.end)
-			})
+			testTeamRecordAdminEnds(t, by, one.name, one.rowStays && by != "its role", one.end)
 		}
 	}
 }
 
-// An admin of the team record whose role ends as end has it, by the act named by, keeps the record's admin's rights
-// exactly where stays says so.
-func testTeamRecordAdminEnds(t *testing.T, by string, stays bool, end func(net *testConfigNet, adminId Id, admin testConfigDevice)) {
+// An admin of the team record by the act named by, whose right ends as end has it and ending names it, keeps the record's
+// admin's rights exactly where stays says so.
+func testTeamRecordAdminEnds(t *testing.T, by string, ending string, stays bool, end func(net *testConfigNet, adminId Id, admin testConfigDevice)) {
+	of := by + " until the end of " + ending
 	net := newTestConfigNetOf(t, "whose role ends")
 	adminId, admin := net.consentedMember("an admin")
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
@@ -239,36 +238,36 @@ func testTeamRecordAdminEnds(t *testing.T, by string, stays bool, end func(net *
 	for judge, admits := range judged(before) {
 		// one that has it by its role alone erases once its row is filed, while the record's maker keeps it
 		if want := judge != "the eraser" || by != "its role"; admits != want {
-			t.Errorf("before the end, %s takes the device for an admin: %t", judge, admits)
+			t.Errorf("%s: before the end, %s takes the device for an admin: %t", of, judge, admits)
 		}
 	}
 	end(net, adminId, admin)
 	after := net.apiAtTip().State()
 	for judge, admits := range judged(after) {
 		if admits != stays {
-			t.Errorf("after the end, %s takes the device for an admin: %t", judge, admits)
+			t.Errorf("%s: after the end, %s takes the device for an admin: %t", of, judge, admits)
 		}
 	}
 	if row := evsRepoAdminRowStands(after.Repo(recordId), admin.sidecarId); row != (by != "its role") || EvsRepoAdminOnce(after, recordId, admin.sidecarId) != row {
-		t.Errorf("the device's row stands: %t, and vouches for what it brought here: %t", row, EvsRepoAdminOnce(after, recordId, admin.sidecarId))
+		t.Errorf("%s: the device's row stands: %t, and vouches for what it brought here: %t", of, row, EvsRepoAdminOnce(after, recordId, admin.sidecarId))
 	}
 	auth := newConfigRecordAuth(after, time.UnixMilli(after.TimeMs()))
 	if keeps := recordKeepsStream(auth, admin.sidecarId, recordId); keeps != stays {
-		t.Errorf("after the end, the device keeps the record: %t", keeps)
+		t.Errorf("%s: after the end, the device keeps the record: %t", of, keeps)
 	}
 	if keeps := recordKeepsStream(auth, net.owner.sidecarId, recordId); keeps != (by != "its creation" || !stays) {
-		t.Errorf("after the end, the Owner's device keeps the record: %t", keeps)
+		t.Errorf("%s: after the end, the Owner's device keeps the record: %t", of, keeps)
 	}
 	for _, pushed := range []*ConfigState{before, after} {
 		entry := &RecordReadEntry{LogId: recordId, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{WriterSidecarId: admin.sidecarId.Bytes()}},
 			Copies: []*RecordEntryCopy{{StreamSidecarId: admin.sidecarId, AuthPin: pushed.Pin()}}}
 		if stands := recordErasureStands(auth, recordId, entry); stands != (pushed == before || stays) {
-			t.Errorf("the erasure pushed at %d stands: %t", pushed.Pin().GetVersion(), stands)
+			t.Errorf("%s: the erasure pushed at %d stands: %t", of, pushed.Pin().GetVersion(), stands)
 		}
 	}
 	deletion := &protocol.RepoDelete{Header: net.header(), RepoId: recordId.Bytes(), DeletionId: NewId().Bytes()}
 	if net.post(admin, bridge.SignedType_SIGNED_REPO_DELETE, deletion).Accepted() != stays {
-		t.Errorf("after the end, the device deletes the record: %t", !stays)
+		t.Errorf("%s: after the end, the device deletes the record: %t", of, !stays)
 	}
 }
 

@@ -488,8 +488,8 @@ func TestTlsCanaryHostLeakedIntoEachClassIsCaught(t *testing.T) {
 		if leak == nil {
 			t.Fatalf("%s has no leak", class)
 		}
-		// a subtest, whose end closes the world: a Net holds the process's test hooks, one at a time
-		t.Run(string(class), func(t *testing.T) {
+		// a test of its own, whose end closes the world: a Net holds the process's test hooks, one at a time
+		if !t.Run(string(class), func(t *testing.T) {
 			edge := newTlsSuiteEdgeBare(t)
 			canaries := tlsPrivacyPlant(t, edge)
 			tlsPrivacyVisit(t, edge, canaries, nil, nil)
@@ -506,7 +506,9 @@ func TestTlsCanaryHostLeakedIntoEachClassIsCaught(t *testing.T) {
 			if !caught {
 				t.Errorf("the host leaked into %s was not found", class)
 			}
-		})
+		}) {
+			t.Errorf("%s: the leak of the host canary went uncaught", class)
+		}
 	}
 }
 
