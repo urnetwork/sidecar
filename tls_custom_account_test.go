@@ -386,3 +386,35 @@ func TestTlsCustomAccountCreateLeavesAFileItCannotRead(t *testing.T) {
 		t.Errorf("over a later build's file: %v, the CA has %d accounts", err, len(world.ca.accounts))
 	}
 }
+
+// The domain's account outlives its secret repo in this desktop's own copy of its key file: a creation into another repo
+// goes on from that copy, and asks the CA for a new account only once it takes neither of its keys.
+func TestTlsCustomAccountCreateGoesOnFromTheLocalCopy(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	first, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := slices.Clone(world.keys.locals[tlsCustomAccountTestDomain])
+	// the domain was removed with its row, and its repo went with the member who owned it
+	delete(world.keys.files, world.repoId)
+	world.api.row, world.repoId = nil, NewId()
+	world.ca.outage = context.DeadlineExceeded
+	if _, err := world.create(); !errors.Is(err, world.ca.outage) || !bytes.Equal(world.keys.locals[tlsCustomAccountTestDomain], local) {
+		t.Fatalf("a CA that does not answer: %v, or the local copy changed", err)
+	}
+	world.ca.outage = nil
+	again, err := world.create()
+	if err != nil || again.AccountUri != first.AccountUri || len(world.ca.accounts) != 1 {
+		t.Fatalf("%+v, %v, the CA has %d accounts", again, err, len(world.ca.accounts))
+	}
+	if key, _ := world.file(t).KeyFor(again); key == nil {
+		t.Error("the new repo's file does not hold the account's key")
+	}
+	// ended at the CA, it is no account to go on from
+	delete(world.keys.files, world.repoId)
+	world.api.row, world.ca.accounts[first.AccountUri] = nil, nil
+	if account, err := world.create(); err != nil || account.AccountUri == first.AccountUri {
+		t.Fatalf("after the account ended: %+v, %v", account, err)
+	}
+}

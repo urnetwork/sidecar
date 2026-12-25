@@ -1489,9 +1489,10 @@ type TlsCustomKeyRepos interface {
 
 // Makes the account (17.2.13's creation) for a verified domain with no account row, with this admin's own secret
 // repo repoId, whose holders_shrunk_at is shrunkAt: the key file before the CA hears of the key, the account URI in
-// it before the row, and the row last. A key file an earlier run left there is gone on from (resumeKeyFile), one with
-// no URI, from a crash after newAccount, with onlyReturnExisting. 409 exists answers the account when it is this one,
-// which an earlier run made, and ErrTlsCustomAccountExists when it is another's, this one deactivated.
+// it before the row, and the row last. A key file an earlier run left there, or this desktop's own copy of one, is gone
+// on from (resumeKeyFile), one with no URI, from a crash after newAccount, with onlyReturnExisting. 409 exists answers
+// the account when it is this one, which an earlier run made, and ErrTlsCustomAccountExists when it is another's, this
+// one deactivated.
 func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomAccount, error) {
 	file, key, err := self.resumeKeyFile(ctx, domain, repoId)
 	if err != nil {
@@ -1555,21 +1556,48 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 
 // The key file in repoId a creation goes on from, and the key of it the CA takes for its account: a run's that ended
 // before its row, or the domain's own where its row is one this desktop is not shown, whose keys a new file would
-// overwrite. nil for no file, and for one whose account takes neither of its keys, a creation's that lost to another
+// overwrite. With none of use there, this desktop's own copy of one (17.2.3), which a new file would overwrite as well
+// and which may be all that is left of the account's keys, once its repo went with its owner say: it is put in repoId
+// first, where the row will name it. nil for no file, and for one whose account takes neither of its keys, a creation's that lost to another
 // admin say. A CA that does not say, a repo that does not read and a file this build does not, a later one's say, are
 // the error: the file may hold the only keys of a live account.
 func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain string, repoId Id) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
 	data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain)
-	if errors.Is(err, ErrTlsCustomKeyFileAbsent) {
-		return nil, nil, nil
-	}
-	if err != nil {
+	switch {
+	case err == nil:
+		file, err := ParseTlsCustomKeyFile(data, domain)
+		if err != nil {
+			return nil, nil, fmt.Errorf("your secret repo's key file for the domain may hold a live account's keys: %w", err)
+		}
+		key, err := self.liveKeyOf(ctx, file)
+		if key != nil || err != nil {
+			return file, key, err
+		}
+	case !errors.Is(err, ErrTlsCustomKeyFileAbsent):
 		return nil, nil, fmt.Errorf("whether your secret repo holds a key file of the domain's already isn't known: %w", err)
 	}
-	file, err := ParseTlsCustomKeyFile(data, domain)
-	if err != nil {
-		return nil, nil, fmt.Errorf("your secret repo's key file for the domain may hold a live account's keys: %w", err)
+	local := self.deps.Keys.LocalKeyFile(domain)
+	if local == nil || bytes.Equal(local, data) {
+		return nil, nil, nil
 	}
+	file, err := ParseTlsCustomKeyFile(local, domain)
+	if err != nil || file.AccountUri == "" {
+		// a creation's that ended before its account was named, whose repo file is gone or another's
+		return nil, nil, nil
+	}
+	key, err := self.liveKeyOf(ctx, file)
+	if key == nil || err != nil {
+		return nil, nil, err
+	}
+	if err := self.deps.Keys.WriteKeyFile(ctx, repoId, domain, local); err != nil {
+		return nil, nil, err
+	}
+	return file, key, nil
+}
+
+// The key of file's the CA takes for its account, the current one or the next, or the current one of a file that names
+// no account yet. nil where the CA refuses both.
+func (self *TlsCustomDomainOrderer) liveKeyOf(ctx context.Context, file *TlsCustomKeyFile) (*ecdsa.PrivateKey, error) {
 	ders := [][]byte{file.Key}
 	if file.Next != nil {
 		ders = append(ders, file.Next.Key)
@@ -1577,20 +1605,20 @@ func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain st
 	for _, der := range ders {
 		key, err := tlsCustomParseKey(der)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if file.AccountUri == "" {
-			return file, key, nil
+			return key, nil
 		}
 		err = self.deps.Acme.Account(ctx, key, file.AccountUri)
 		if err == nil {
-			return file, key, nil
+			return key, nil
 		}
 		if !tlsAcmeAccountRefused(err) {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	return nil, nil, nil
+	return nil, nil
 }
 
 // What a creation refused for the domain's existing account answers. That account is accountUri itself after a run
