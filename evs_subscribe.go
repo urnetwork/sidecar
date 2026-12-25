@@ -1099,7 +1099,7 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			}
 			return
 		}
-		if self.client.http.currentEndpoint().baseUrl != endpoint.baseUrl && (err == nil || ctx.Err() == nil) {
+		if self.client.http.leftStore(endpoint) && (err == nil || ctx.Err() == nil) {
 			// the store left gave it, or refused it, as with the moved answer that brought the client over: the one in use now
 			// is asked for its own in the next round
 			obsolete = true
@@ -1705,7 +1705,8 @@ func (self *evsSubscriber) refDiscoveryRetryWait(repoId Id, err error) time.Dura
 		return 0
 	}
 	var transportError net.Error
-	if errors.As(err, &transportError) || errors.Is(err, io.EOF) || errors.Is(err, ErrEvsReplyCut) {
+	if errors.As(err, &transportError) || errors.Is(err, io.EOF) || errors.Is(err, ErrEvsReplyCut) ||
+		self.client.http.answerLost(err) {
 		return wait
 	}
 	return 0

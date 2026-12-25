@@ -175,7 +175,7 @@ func TestEvsErasuresNamesWhoMayHoldACopy(t *testing.T) {
 		"every device that could read it has read past the erasure since, and UR deletes its copies there as that sync ends\n",
 		" by Laptop: waiting, next try 2026-12-22 11:00:00Z\n  its content is not destroyed yet\n",
 		": stalled; ur evs erasures on a repo admin's device goes on with it; if it stays stalled there, erase the path again, which erases the file there now too\n",
-		" by Tablet: stalled; a repo admin's device ends it by itself once one is online\n",
+		" by Tablet: stalled; a device of the person who erased it ends it by itself once one is online, as does any other device that may finish it\n",
 		"which devices have synced since is not known now", sidecar.SidecarErasureUnknownCopies,
 	} {
 		if !strings.Contains(stdout.String(), want) {
