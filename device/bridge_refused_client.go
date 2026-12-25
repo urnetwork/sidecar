@@ -12,9 +12,10 @@
 // principal_mismatch alarm of Bridge.Status, which goes on naming those of every other client (refusedContracts). The
 // hook's own counts keep them all.
 //
-// The other direction is a device this one dials: a link whose contract fails ContractDestinationCheck names its
-// target's device to the callbacks of AddRefusedTargetCallback, and the sidecar role reads that device's current binding
-// again (the same section's current row).
+// The other direction is a device this one dials: a link that is refused, its contract, its destination check or its
+// target's identity, or that gets no sealed session names its target's device to the callbacks of
+// AddRefusedTargetCallback, and the sidecar role reads that device's current binding again (the same section's current
+// row). A device that paired again fails no destination check, since its first client keeps the key it had.
 
 package device
 
@@ -28,8 +29,8 @@ import (
 // inside a contract's first flow, so it must not block.
 type BridgeRefusedClientFunction func(clientId connect.Id, subjectSidecarId connect.Id)
 
-// Takes the device a link reaches, once a contract of the link failed its destination check. Called on the links' own
-// goroutine, so it must not block.
+// Takes the device a link reaches, once the link was refused or got no session. Called on the links' own goroutine, so it
+// must not block.
 type BridgeRefusedTargetFunction func(targetSidecarId connect.Id)
 
 // Calls callback with each client a contract was refused for because the state in force binds it to no device (the
@@ -42,9 +43,9 @@ func (self *Bridge) AddRefusedClientCallback(callback BridgeRefusedClientFunctio
 	}
 }
 
-// Calls callback with the device of each link whose contract failed the link's destination check, at most once each
-// LinkDownTimeout for one build of a link; the returned function removes it. An app host's link is not told of: the
-// rules pin its client's key themselves, which no binding names.
+// Calls callback with the device of each link that was refused or got no session, at most once each LinkDownTimeout for
+// one build of a link; the returned function removes it. An app host's link is not told of: the rules pin its client's
+// key themselves, which no binding names.
 func (self *Bridge) AddRefusedTargetCallback(callback BridgeRefusedTargetFunction) func() {
 	return self.links.AddTargetRefusedCallback(func(target BridgeLinkTarget) {
 		callback(target.SidecarId)
