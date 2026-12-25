@@ -198,6 +198,8 @@ type MailReceiverArgs struct {
 	Asks *mailReceiverAsks
 	// Called once a key serves, so the zone watch holds its TLSA (DnsWatch.WatchMailHost); nil for none.
 	Watch func(host string, spkiSha256 []byte)
+	// Called where Status says something else than at the last call; it must not block. Nil for nobody to tell.
+	Changed func()
 	// Each stream past its handshake, on its own goroutine, until ctx ends: §15.5's session (MAIL-M7-14), which owns
 	// the stream. Nil closes every stream after its handshake.
 	Serve func(ctx context.Context, stream *MailReceiverStream)
@@ -234,6 +236,9 @@ type MailReceiverStatus struct {
 	Listening bool
 	// A key is live, so the registration takes tickets.
 	Serving bool
+	// While none is, when the first one goes live: its TLSA has to be known everywhere first (§15.8). Zero where that
+	// isn't known, as before its publication.
+	ServeTime time.Time
 	// The listen waits on this approval (§5.4), nil when it does not.
 	ApprovalId *Id
 	// A person said no to it receiving, or took the grant back: it asks nothing more until chosen again
@@ -285,9 +290,12 @@ type MailReceiver struct {
 	indexerDraining chan struct{}
 	indexerDrained  bool
 	served          *mailReceiverServedKey
+	serveTime       time.Time
 	approvalId      *Id
 	refused         bool
 	problem         string
+	// what Changed was last called for
+	told mailReceiverTold
 	// the store the held listen was admitted from under Community's rule, nil where the rule did not hold for it
 	communityStore *MailCommunityStore
 	// the held listen withdrew, or its mail repos moved out: it serves nothing more
@@ -430,6 +438,41 @@ func (self *MailReceiver) noteSenderHandshake(state tls.ConnectionState) {
 	}
 }
 
+// What of a status its follower hears of, to compare.
+type mailReceiverTold struct {
+	listening, serving, refused bool
+	serveTimeMillis             int64
+	approvalId                  Id
+	problem                     string
+}
+
+// Calls Changed where Status says something else than at the last call.
+func (self *MailReceiver) tellChanged() {
+	if self.args.Changed == nil {
+		return
+	}
+	status := self.Status()
+	told := mailReceiverTold{listening: status.Listening, serving: status.Serving, refused: status.Refused, problem: status.Problem}
+	if !status.ServeTime.IsZero() {
+		told.serveTimeMillis = status.ServeTime.UnixMilli()
+	}
+	if status.ApprovalId != nil {
+		told.approvalId = *status.ApprovalId
+	}
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.told == told {
+			return false
+		}
+		self.told = told
+		return true
+	}()
+	if changed {
+		self.args.Changed()
+	}
+}
+
 // What the receiver says of itself now.
 func (self *MailReceiver) Status() MailReceiverStatus {
 	self.stateLock.Lock()
@@ -449,6 +492,8 @@ func (self *MailReceiver) Status() MailReceiverStatus {
 	}
 	if self.served != nil {
 		status.SpkiSha256 = bytes.Clone(self.served.spkiSha256[:])
+	} else if self.listener != nil {
+		status.ServeTime = self.serveTime
 	}
 	return status
 }
@@ -494,6 +539,7 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.approvalId = nil
+		self.serveTime = time.Time{}
 		self.refused = refused
 		self.problem = ""
 		var pending *ApprovalPendingError
@@ -516,6 +562,7 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 		self.prePostKeys(ctx)
 	}
 	if err != nil {
+		self.tellChanged()
 		return nil, err
 	}
 	return listener, nil
@@ -644,6 +691,7 @@ func (self *MailReceiver) serveListener(ctx context.Context, listener MailReceiv
 		self.served = nil
 		self.communityStore = nil
 	}()
+	self.tellChanged()
 	group.Wait()
 	if ctx.Err() == nil {
 		self.log.Infof("[mail]the receiver's listen ended; it serves nothing until a listen goes through again")
@@ -724,6 +772,7 @@ func (self *MailReceiver) runKeys(ctx context.Context, listener MailReceiverList
 		if ctx.Err() != nil {
 			return
 		}
+		self.tellChanged()
 		passAt := self.clock.Now().Add(wait)
 		if !liveAt.IsZero() && liveAt.Before(passAt) {
 			passAt = liveAt
@@ -762,6 +811,7 @@ func (self *MailReceiver) keyPass(ctx context.Context, listener MailReceiverList
 			return
 		}
 		self.problem = problem
+		self.serveTime = liveAt
 	}()
 
 	// Revoke serving even during a failure reading the keychain or the published records.

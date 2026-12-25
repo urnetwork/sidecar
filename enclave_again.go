@@ -379,6 +379,8 @@ func (self *EnclaveLauncher) again(ctx context.Context, id Id) (*EnclaveAgainOff
 	}
 	offer.RegionClaim, offer.HourNanoUsd, offer.ReserveNanoUsd = review.RegionClaim, review.HourNanoUsd, review.ReserveNanoUsd
 	offer.DisclosureVersion = review.DisclosureVersion
+	tier, _ := self.device.enclaveTiers(ctx).of(review.Provider, ComputeLabel(review.Label))
+	offer.Tier = string(tier)
 	switch {
 	case review.NeedsDisclosure || review.DisclosureVersion != accepted.DisclosureVersion:
 		return form(offer, EnclaveFormDisclosure)

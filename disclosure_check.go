@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -68,6 +69,10 @@ type DisclosureRequiredError struct {
 func (self *DisclosureRequiredError) Error() string {
 	if self.cause != nil {
 		return fmt.Sprintf("%s: %s cannot be acknowledged: %v", ComputeDisclosureCodeRequired, self.Id, self.cause)
+	}
+	if self.Id == ComputeDisclosureIdModelTiers {
+		return fmt.Sprintf("%s: the page on who can read your work, %s version %d, is not accepted yet; %s", ComputeDisclosureCodeRequired,
+			self.Id, self.Version, self.Fix())
 	}
 	return fmt.Sprintf("%s: %s version %d is not acknowledged (%s); %s", ComputeDisclosureCodeRequired, self.Id,
 		self.Version, self.Summary, self.Fix())
@@ -112,11 +117,29 @@ type ComputeDisclosureVerdict struct {
 	Askable bool
 	// The id's lines are marked changed.
 	Changed bool
+	// The verdict on the tiers' page, where the use waits for that instead (ComputeDisclosure.OnPage): this one is then
+	// covered as the page is, at the id's own current version, and nobody is asked for the id itself.
+	Page *ComputeDisclosureVerdict
+	// The enclave provider's tier, where the check is a launch's (Sidecar.enclaveCheck).
+	tier ModelTier
 }
 
-// The refusal for a caller that may not ask, in locale.
+// What the person is asked for: the page where the use waits for that, else the id itself.
+func (self *ComputeDisclosureVerdict) Asked() *ComputeDisclosureVerdict {
+	if self.Page != nil {
+		return self.Page
+	}
+	return self
+}
+
+// The refusal for a caller that may not ask, in locale. summary is the id's own line, which the page's refusal, naming
+// the page, leaves out.
 func (self *ComputeDisclosureVerdict) Required(summary string) *DisclosureRequiredError {
-	return &DisclosureRequiredError{Id: self.Id, Version: self.Version, Summary: summary, Scope: self.Scope}
+	asked := self.Asked()
+	if asked != self {
+		summary = ""
+	}
+	return &DisclosureRequiredError{Id: asked.Id, Version: asked.Version, Summary: summary, Scope: asked.Scope}
 }
 
 // Whether acknowledged covers disclosure at now, and where only the previous version's grace does, when it ends (the
@@ -226,6 +249,9 @@ func (self *ComputeDisclosureCheck) checkCoveredBy(
 		}
 		return nil, &DisclosureRequiredError{Id: id, cause: err}
 	}
+	if disclosure.OnPage {
+		return self.checkOnPage(ctx, disclosure, covering)
+	}
 	if scheduled, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun); scheduled != nil {
 		if verdict, applies := scheduled.disclosure(ctx, disclosure); applies {
 			return verdict, nil
@@ -250,6 +276,27 @@ func (self *ComputeDisclosureCheck) checkCoveredBy(
 	verdict.Covered, verdict.GraceEnd = computeDisclosureCovered(verdict.Acknowledged, disclosure, self.now())
 	verdict.InGrace = verdict.Covered && verdict.Acknowledged < verdict.Version
 	verdict.Askable = !verdict.Covered && scope == ComputeDisclosureScopePerson
+	return verdict, nil
+}
+
+// The verdict of a use that waits for the tiers' page. No standing approval stands in for the page.
+func (self *ComputeDisclosureCheck) checkOnPage(ctx context.Context, disclosure *ComputeDisclosure,
+	covering func(context.Context) (ComputeDisclosureScope, map[string]uint32, error),
+) (*ComputeDisclosureVerdict, error) {
+	page, err := self.checkCoveredBy(ctx, ComputeDisclosureIdModelTiers, covering)
+	if err != nil {
+		return nil, err
+	}
+	verdict := &ComputeDisclosureVerdict{
+		Id: disclosure.Id.String(), Version: disclosure.Version(), Asks: true, Scope: page.Scope,
+		Covered: page.Covered, InGrace: page.InGrace, GraceEnd: page.GraceEnd, Askable: page.Askable, Page: page,
+	}
+	if verdict.Covered {
+		verdict.Acknowledged = verdict.Version
+	}
+	if self.marks != nil {
+		verdict.Changed = self.marks.changed([]*ComputeDisclosure{disclosure}, nil)[verdict.Id]
+	}
 	return verdict, nil
 }
 
@@ -290,6 +337,7 @@ func newComputeDisclosureParts(sidecar *Sidecar, registry *ComputeDisclosureRegi
 			return sidecar.LocalStore().Directory(computeDisclosureMarksDirectory, computeDisclosureMarksClass)
 		},
 		settings: settings,
+		clock:    sidecar.clock,
 	}
 	check, err := NewComputeDisclosureCheck(&ComputeDisclosureCheckArgs{
 		Registry: registry,
@@ -390,9 +438,15 @@ func (self *computeDisclosureComponent) withAcks(ctx context.Context, list *Comp
 			idNetworks[entry.Id] = entry
 		}
 	}
+	pageCovered := false
+	if i := slices.IndexFunc(disclosures, func(disclosure *ComputeDisclosure) bool {
+		return disclosure.Id.String() == ComputeDisclosureIdModelTiers
+	}); 0 <= i && scope != "" {
+		pageCovered, _ = computeDisclosureCovered(versions[ComputeDisclosureIdModelTiers], disclosures[i], now)
+	}
 	for i, view := range list.Disclosures {
 		view.Scope, view.Acknowledged, view.Changed = scope, versions[view.Id], idChanged[view.Id]
-		view.Covered = !view.Asks
+		view.Covered = !view.Asks && !view.OnPage || view.OnPage && pageCovered
 		if view.Asks && scope != "" {
 			view.Covered, _ = computeDisclosureCovered(view.Acknowledged, disclosures[i], now)
 		}

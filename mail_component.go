@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
 // The mail SidecarComponent (§5.4, §15.5-§15.7; MAIL-M7-17): MailClient on a Sidecar's client generations, Name()
-// "mail". Each pass, at attach, at each change the client hears of (an enable, the network's status turning mail on)
-// and every CheckInterval:
+// "mail". Each pass, at attach, at each change the client hears of (an enable, the network's status turning mail on, a
+// policy change, the receiver's own state) and every CheckInterval:
 //
 //	bind      what the Sidecar holds as it stands (MailBinding): the evs component's EvsClient, with its key client
 //	          and statement poster, the config follower's AclEngine, the zone's row from the DnsClient with the
@@ -104,6 +104,8 @@ type mailReceiverFactoryArgs struct {
 	// The signed network-scope mail designation of this daemon, checked before each direct bind.
 	DirectMxEligible func() bool
 	recordsWake      chan<- struct{}
+	// The receiver says something else of itself (MailReceiverArgs.Changed).
+	receiverWake chan<- struct{}
 	// A phone's: its listener doesn't hold off the idle lock (MailClient.Active).
 	YieldsToIdleLock bool
 	Evs              *EvsClient
@@ -116,6 +118,14 @@ type mailReceiverFactoryArgs struct {
 	Log              Logger
 }
 
+// The receiver's Changed: asks the component's next pass, once however often it is called before that.
+func (self *mailReceiverFactoryArgs) receiverChanged() {
+	select {
+	case self.receiverWake <- struct{}{}:
+	default:
+	}
+}
+
 // One generation's running parts, under the client's stateLock.
 type mailComponentRun struct {
 	env    *SidecarEnv
@@ -125,6 +135,8 @@ type mailComponentRun struct {
 	verifyRecords chan struct{}
 	// A changed live key or DNS push requests a local verification.
 	recordsWake chan struct{}
+	// The receiver says something else of itself, so the next pass takes its status at once.
+	receiverWake chan struct{}
 	// A fill read installed the verified read dependencies while this run was waiting for its regular bind.
 	fillBinding *MailBinding
 	// the ingestor running and its repo
@@ -159,6 +171,8 @@ type mailComponentSeams struct {
 	eligible func() bool
 	// serves the receiver's MTA-STS system publish; nil serves through the client's Sidecar
 	mtaSts mailMtaStsPublisher
+	// closed at the next state policy is judged by; nil follows the client's Sidecar
+	policyChanged func() <-chan struct{}
 }
 
 // "mail".
@@ -172,7 +186,8 @@ func (self *MailClient) Attach(env *SidecarEnv) error {
 		return fmt.Errorf("%w: mail needs a generation of its own network", ErrMailClientInvalid)
 	}
 	ctx, cancel := context.WithCancel(env.Ctx)
-	run := &mailComponentRun{env: env, ctx: ctx, cancel: cancel, verifyRecords: make(chan struct{}, 1), recordsWake: make(chan struct{}, 1)}
+	run := &mailComponentRun{env: env, ctx: ctx, cancel: cancel, verifyRecords: make(chan struct{}, 1), recordsWake: make(chan struct{}, 1),
+		receiverWake: make(chan struct{}, 1)}
 	previous := func() *mailComponentRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -405,6 +420,27 @@ func (self *MailClient) Reregister(ctx context.Context) error {
 	return receiver.Reregister(ctx)
 }
 
+// Closed once policy is judged by another state than now, as after an admin's rule or grant: what this device may
+// receive changes then (follow's and receive's rows). Nil where the client follows none.
+func (self *MailClient) policyChanged() <-chan struct{} {
+	if seams := self.seams(); seams != nil && seams.policyChanged != nil {
+		return seams.policyChanged()
+	}
+	if self.sidecar == nil {
+		return nil
+	}
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil {
+		return nil
+	}
+	acl := follower.AclFollower()
+	if acl == nil {
+		return nil
+	}
+	_, changed := acl.GrantsChanged()
+	return changed
+}
+
 // The client's seams, nil for none.
 func (self *MailClient) seams() *mailComponentSeams {
 	self.stateLock.Lock()
@@ -454,6 +490,8 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			defer self.stateLock.Unlock()
 			return self.changed
 		}()
+		// taken before the pass, so a policy that changes while it runs brings the next
+		policyChanged := self.policyChanged()
 		wait := self.settings.CheckInterval
 		if verifyServer && run.env != nil && run.env.SidecarApi != nil {
 			verifyServer = false
@@ -483,6 +521,8 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		select {
 		case <-run.ctx.Done():
 		case <-changed:
+		case <-policyChanged:
+		case <-run.receiverWake:
 		case <-run.verifyRecords:
 			verifyServer = true
 			nextRecords = time.Time{}
@@ -1051,6 +1091,7 @@ func (self *MailClient) passReceive(run *mailComponentRun, binding *MailBinding)
 		Running:      true,
 		Listening:    status.Listening,
 		Serving:      status.Serving,
+		ServeTime:    status.ServeTime,
 		GrantEndTime: status.GrantEndTime,
 		ApprovalId:   status.ApprovalId,
 		Refused:      status.Refused,
@@ -1081,6 +1122,7 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 	}
 	args := &mailReceiverFactoryArgs{
 		recordsWake:      run.recordsWake,
+		receiverWake:     run.receiverWake,
 		YieldsToIdleLock: self.Profile().YieldsToIdleLock(),
 		Evs:              binding.Evs,
 		Config:           config,
