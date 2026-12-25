@@ -9,7 +9,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 type streamAddr string
