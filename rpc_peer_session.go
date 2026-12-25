@@ -8,11 +8,11 @@
 // rejected INVALID goes once more under a fresh one (stream_open.go), as a call answers the gate's UNAUTHENTICATED.
 // An edge runs no Hello and keeps no subscription.
 //
-// A peer that restarted holds none of the streams this side had open with it either. It says so, with a reset, once a
-// fresh Hello proved its new session and a frame of such a stream reaches it (stream_peer.go); one of an earlier release
-// drops the frame, and its answers to this side's other calls count as its traffic, so the keepalive's silence never
-// comes. Connect's report alone does not tell that peer from one that kept its streams and let an idle session go, so it
-// ends at once only the streams whose opener asked for that (StreamOpenRequest.EndsWithSession), with PEER_TIMEOUT, as for a peer that went silent:
+// A peer that restarted holds none of the streams this side had open with it either, and nothing on the wire says so: it
+// drops a frame of a stream it does not know, and its answers to this side's other calls count as its traffic, so the
+// keepalive's silence never comes and a read of such a stream waits for as long as its caller does. Connect's report
+// alone does not tell that peer from one that kept its streams and let an idle session go, so it ends only the streams
+// whose opener asked for that (StreamOpenRequest.EndsWithSession), with PEER_TIMEOUT, as for a peer that went silent:
 // a store's, which its caller opens again at no loss. One still opening is left to its open, which meets the peer's
 // INVALID with a fresh Hello.
 //

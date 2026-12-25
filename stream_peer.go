@@ -7,12 +7,7 @@
 // Stream frames never ride the per-peer queue: the inline handler routes each straight to its stream
 // (stream bytes cannot be dropped and skipped, connect/CODESTYLE.md:123), where streamState holds them in
 // a buffer its window bounds. A frame that breaks §6.7's rules resets its stream with PROTOCOL; one for a
-// stream this side does not hold, a late frame after a reset among them, is dropped and counted. Where a sidecar's
-// frame names a stream that was opened before this side started, the answer is a StreamReset, PEER_TIMEOUT as for a
-// peer that went silent: this side restarted and will never serve it, and nothing else would tell the peer, whose
-// other calls keep the pair alive. Ids only grow, so one below the first that either side opened here is such a
-// stream's, and a stream that ended here is never taken for one. A peer that restarted is asked the same way, by the
-// opener's window sent again once a Hello proves a new epoch of its session (stream_session.go). A frame
+// stream this side does not hold, a late frame after a reset among them, is dropped and counted. A frame
 // of a sidecar stream already open must carry the C15 key the stream opened under, and a frame under another
 // key resets every stream with that peer with IDENTITY (§6.4); it must also ride the session the stream's open
 // went on, at an epoch a Hello proved, and one at an epoch no Hello has proved yet waits for one
@@ -98,8 +93,6 @@ type streamPeer struct {
 	credit *streamCredit
 	// the streams running now, by id
 	streams map[uint64]*SubprotocolStream
-	// the first id this side opened to the peer, zero for none
-	firstOpenedId uint64
 	// opens whose accept function has not answered
 	pendingAcceptCount int
 	// the keepalive (stream_keepalive.go): the last frame from the peer that passed the inline checks, and
@@ -118,8 +111,6 @@ type streamStats struct {
 	localResetCount atomic.Uint64
 	// frames for no stream this side holds, chunked, malformed or of the wrong source
 	droppedFrameCount atomic.Uint64
-	// resets answering frames of streams opened before this side started
-	forgottenResetCount atomic.Uint64
 	// streams reset IDENTITY and PEER_TIMEOUT
 	identityResetCount    atomic.Uint64
 	peerTimeoutResetCount atomic.Uint64
@@ -193,7 +184,6 @@ type SubprotocolStreamStats struct {
 	RejectedCount         uint64
 	LocalResetCount       uint64
 	DroppedFrameCount     uint64
-	ForgottenResetCount   uint64
 	IdentityResetCount    uint64
 	PeerTimeoutResetCount uint64
 	PingCount             uint64
@@ -216,7 +206,6 @@ func (self *Subprotocol) StreamStats() SubprotocolStreamStats {
 		RejectedCount:            stats.rejectedCount.Load(),
 		LocalResetCount:          stats.localResetCount.Load(),
 		DroppedFrameCount:        stats.droppedFrameCount.Load(),
-		ForgottenResetCount:      stats.forgottenResetCount.Load(),
 		IdentityResetCount:       stats.identityResetCount.Load(),
 		PeerTimeoutResetCount:    stats.peerTimeoutResetCount.Load(),
 		PingCount:                stats.pingCount.Load(),
@@ -294,9 +283,6 @@ func (self *Subprotocol) addStream(stream *SubprotocolStream) bool {
 		streams.stateLock.Lock()
 		defer streams.stateLock.Unlock()
 		stream.peer.streams[stream.streamId] = stream
-		if stream.state.role == streamRoleOpener && stream.peer.firstOpenedId == 0 {
-			stream.peer.firstOpenedId = stream.streamId
-		}
 		if len(stream.peer.streams) == 1 {
 			// silence counts from the first stream, not from whenever the peer was last heard
 			stream.peer.lastInboundTime = self.clock.Now()
@@ -410,9 +396,6 @@ func (self *Subprotocol) receiveStreamFrame(
 	stream := self.streamOf(sourceId, envelope.StreamId)
 	if stream == nil || stream.edge != edge {
 		self.streams.stats.droppedFrameCount.Add(1)
-		if stream == nil && !edge && hasClientPublicKey {
-			self.answerForgottenStream(sourceId, envelope, peer, clientPublicKey, session)
-		}
 		return
 	}
 	if !edge && (!hasClientPublicKey || clientPublicKey != stream.clientPublicKey) {
@@ -461,98 +444,6 @@ func (self *Subprotocol) receiveStreamFrame(
 		return
 	}
 	stream.receiveOnSession(message, peer.ReceiveCarrier(), session.epoch)
-}
-
-// Answers a frame of a stream opened before this side started with a StreamReset (see the file header), through the
-// stream sender: only to a sidecar whose standing Hello proved the session the frame came on, one waiting for each
-// stream, and no more waiting for one peer than it may queue messages here.
-func (self *Subprotocol) answerForgottenStream(
-	peerId connect.Id,
-	envelope *protocol.Envelope,
-	peer connect.Peer,
-	clientPublicKey [ed25519.PublicKeySize]byte,
-	session subprotocolSession,
-) {
-	switch protocol.MessageType(envelope.Type) {
-	case protocol.MessageType_STREAM_RESET, protocol.MessageType_STREAM_REJECT:
-		// the peer holds the stream no more either
-		return
-	}
-	now := self.clock.Now()
-	proved := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		identity, ok := self.sourceIdIdentities[peerId]
-		if !ok || !now.Before(identity.expireTime) || identity.clientPublicKey != clientPublicKey || !session.ok {
-			return false
-		}
-		proven, has := identity.sessions[session.slot]
-		return has && proven.epoch == session.epoch
-	}()
-	if !proved {
-		return
-	}
-	ids, err := newStreamIds(Id(self.selfClientId()), Id(peerId))
-	if err != nil {
-		return
-	}
-	// the lane an acceptor's stream rides, or an opener's
-	peerOpened := envelope.StreamId%2 == ids.peerNext%2
-	var opts []any
-	if peerOpened {
-		opts = []any{self.replyLane(peer.TransferKey)}
-	} else {
-		opts = self.peerLaneOpts(peerId)
-	}
-	body, err := proto.Marshal(&protocol.StreamReset{Code: uint32(protocol.StreamResetCode_RST_PEER_TIMEOUT)})
-	if err != nil {
-		// two integers always encode
-		panic(err)
-	}
-	start := false
-	queued := func() bool {
-		streams := &self.streams
-		streams.stateLock.Lock()
-		defer streams.stateLock.Unlock()
-		if standing := streams.peers[peerId]; standing != nil {
-			first := standing.firstOpenedId
-			if peerOpened {
-				first = standing.ids.peerFirst
-			}
-			if first != 0 && first <= envelope.StreamId {
-				return false
-			}
-		}
-		waiting := 0
-		for _, outbound := range streams.outbound {
-			if outbound.destinationId != peerId || outbound.stream != nil || outbound.envelope.StreamId == 0 {
-				continue
-			}
-			if outbound.envelope.StreamId == envelope.StreamId {
-				return false
-			}
-			waiting += 1
-		}
-		if self.settings.PeerQueueMessageCount <= waiting {
-			return false
-		}
-		if !streams.loopsStarted {
-			streams.loopsStarted = true
-			start = true
-		}
-		return true
-	}()
-	if !queued {
-		return
-	}
-	self.streams.stats.forgottenResetCount.Add(1)
-	self.queueStreamOutbound(&streamOutbound{destinationId: peerId, opts: opts, envelope: &protocol.Envelope{
-		Version: WireVersionMajor, Type: uint32(protocol.MessageType_STREAM_RESET), Flags: EnvelopeFlagNoReply,
-		StreamId: envelope.StreamId, Body: body,
-	}})
-	if start {
-		self.startStreamLoops()
-	}
 }
 
 // Resets with code every stream with peerId that match keeps, sending each reset through the stream
