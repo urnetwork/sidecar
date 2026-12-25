@@ -596,8 +596,8 @@ func (self *AgentsClient) Card(ctx context.Context, name AgentName) (*AgentCardV
 
 // Every card in this member's agents repo, by name, held to its writers: retired ones only where includeRetired, a path
 // withheld left out, and one its store will not give (unreadTooLong), at most SkillSettings.CardListMaxCount names read.
-// It is a list to show: a caller that acts on a card's absence asks cardsLeaving, which reads past that count and says
-// which were left out.
+// It is a list to show: a caller that acts on a card's absence asks cardsLeaving or everyCardRead, which read past that
+// count and say which were left out.
 func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*AgentCardView, error) {
 	place, err := self.placeWithRepo()
 	if err != nil {
@@ -613,12 +613,18 @@ func (self *AgentsClient) cardsLeaving(ctx context.Context, includeRetired bool)
 	if err != nil {
 		return nil, nil, err
 	}
+	return self.everyCardRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+}
+
+// cardsLeaving at place, each card as the pass's cardReader answers it.
+func (self *AgentsClient) everyCardRead(ctx context.Context, place *agentsPlace, includeRetired bool,
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, agentsCardsLeft, error) {
 	names, err := self.allCardNames(ctx, place)
 	if err != nil {
 		return nil, nil, err
 	}
 	slices.Sort(names)
-	return self.cardsNamed(ctx, place, names, includeRetired, self.cardReader(ctx, place))
+	return self.cardsNamed(ctx, place, names, includeRetired, readCard)
 }
 
 // The cards a list went on without, by name: ErrAgentCardWithheld, or what their store failed with.
@@ -636,21 +642,15 @@ func (self agentsCardsLeft) unread() error {
 
 // The verified cards in the member's repo selected by place.
 func (self *AgentsClient) cardsAt(ctx context.Context, place *agentsPlace, includeRetired bool) ([]*AgentCardView, error) {
-	views, _, err := self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+	names, err := self.cardNames(ctx, place)
+	if err != nil {
+		return nil, err
+	}
+	views, _, err := self.cardsNamed(ctx, place, names, includeRetired, self.cardReader(ctx, place))
 	return views, err
 }
 
-// cardsAt, each card as the pass's cardReader answers it, and the cards it left out.
-func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, includeRetired bool,
-	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, agentsCardsLeft, error) {
-	names, err := self.cardNames(ctx, place)
-	if err != nil {
-		return nil, nil, err
-	}
-	return self.cardsNamed(ctx, place, names, includeRetired, readCard)
-}
-
-// cardsRead of the cards at names, in their order.
+// The cards at names, in their order, each as the pass's cardReader answers it, and those it left out.
 func (self *AgentsClient) cardsNamed(ctx context.Context, place *agentsPlace, names []AgentName, includeRetired bool,
 	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, agentsCardsLeft, error) {
 	views, left, answered, err := self.cardsGiven(ctx, names, includeRetired, readCard)
