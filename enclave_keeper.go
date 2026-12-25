@@ -71,6 +71,8 @@ type EnclaveKeeperCard struct {
 	AskPerson       bool
 	MakeBeforeBreak bool
 	replacement     EnclaveProfileReplacement
+	// When the broker's view entered its state, 0 where it doesn't say.
+	stateMs int64
 }
 
 // A pass uses the verified store's authority and settings. A failed read
@@ -145,7 +147,7 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		view.Role != bootstrap.Role || view.Provider != file.Provider || !bytes.Equal(view.BootstrapSha256, hash[:]) {
 		return nil, ErrEnclaveSettingsConflict
 	}
-	card := &EnclaveKeeperCard{Target: target, Stop: facts.Stop, CatalogOut: facts.CatalogOut, Expires: facts.Expires}
+	card := &EnclaveKeeperCard{Target: target, Stop: facts.Stop, CatalogOut: facts.CatalogOut, Expires: facts.Expires, stateMs: view.StateMs}
 	indexer := view.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
 	authority := place.authority.ApprovalCapable(place.sidecarId) && (!indexer || facts.Administrator)
 	finished := current.Step == EnclaveStepRunning
@@ -205,9 +207,54 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 	return card, nil
 }
 
+// Saves that an admitted incarnation runs, where the device that started it stopped after the broker's word and before
+// its own: until then no list, session or keeper takes the room, though it runs and is charged. It starts nothing and
+// writes no running entry in the record, since this device didn't see the room's answer itself: who opens a session
+// there still checks the room's keys and its admission. The broker's view must be of this same incarnation and bootstrap
+// (Card), and the starting device has had its time to save it. False where nothing was to do.
+func (self *EnclaveKeeper) finishStart(ctx context.Context, enclaveId Id) (bool, error) {
+	if self == nil || self.Store == nil || self.Clock == nil {
+		return false, ErrEnclaveSettingsUnavailable
+	}
+	read, err := self.Store.Read(ctx, enclaveId)
+	if err != nil {
+		return false, err
+	}
+	target, _, err := enclaveAdmittedTarget(read.File, self.Store.settings)
+	if err != nil {
+		return false, err
+	}
+	current := read.File.Incarnation(target.Incarnation)
+	if current.Step == EnclaveStepRunning {
+		return false, nil
+	}
+	card, err := self.Card(ctx, enclaveId)
+	if err != nil || !card.Running || !card.CanStop {
+		return false, err
+	}
+	if target != card.Target {
+		return false, ErrEnclaveSettingsConflict
+	}
+	now := self.Clock.Now()
+	if now.Before(time.UnixMilli(max(current.StepMs, card.stateMs)).Add(self.Store.settings.UnreachableAfter)) {
+		return false, nil
+	}
+	if !enclaveHousekeepCurrent(ctx) {
+		return false, ErrSidecarGateDenied
+	}
+	current.Step, current.StepMs = EnclaveStepRunning, now.UnixMilli()
+	if _, err := self.Store.Write(ctx, read, read.File); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // A sponsor's next device handles a confirmed loss even if another device
 // keeps the enclave. A later pass may take over once revocation is visible.
 func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*EnclaveKeeperCard, error) {
+	if _, err := self.finishStart(ctx, enclaveId); err != nil {
+		return nil, err
+	}
 	card, err := self.Card(ctx, enclaveId)
 	if err != nil {
 		return nil, err
