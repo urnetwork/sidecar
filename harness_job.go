@@ -205,7 +205,6 @@ func (self *harnessJob) begin(ctx context.Context) error {
 		return err
 	}
 	jobs := &self.agent.jobs
-	settings := self.agent.harness.settings
 	jobs.stateLock.Lock()
 	if self.queuedAt.IsZero() {
 		self.queuedAt = self.agent.harness.clock.Now()
