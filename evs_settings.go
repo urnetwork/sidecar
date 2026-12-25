@@ -348,7 +348,8 @@ type EvsSettings struct {
 	GroupFormWait      time.Duration
 	GroupFormWaitCount int
 	// A Team's directory and team record (team_repos.go): the network's first Owner device files them at once, and any
-	// other device that may waits TeamRepoOtherWait, 1 min, first, so that two do not file at once. A filing that fails
+	// other device that may waits TeamRepoOtherWait, 1 min, first, so that two do not file at once; as long after it
+	// first sees one another device filed, it asks evs whether that one stands and goes on with it if not. What fails
 	// goes again after TeamRepoRetryWait, 10 s, doubled to at most TeamRepoMaxRetryWait, 10 min. Where the log shows
 	// members and api's last word is no Team, this device asks api again as the log moves, TeamRepoTierWait, 1 min,
 	// apart.
