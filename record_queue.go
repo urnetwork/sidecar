@@ -561,7 +561,10 @@ func (self *evsQueue) postRecord(
 		return nil, err
 	}
 	refusal, refused := EvsErrorOf(err)
-	if uncertain || evsPushMayHaveCommitted(err) || refused && refusal.PushId != nil && *refusal.PushId != attempt.PushId {
+	// A depositor reads no history, so only evs's own answer ends an attempt it lost: without that, a deposit whose holder
+	// stayed away past the statement's time would be refused at each round, and hold every later change of this device.
+	if !evsRefusalSettlesPush(err, attempt.PushId) &&
+		(uncertain || evsPushMayHaveCommitted(err) || refused && refusal.PushId != nil && *refusal.PushId != attempt.PushId) {
 		return nil, &evsUnsettledPushError{cause: err}
 	}
 	if errors.Is(err, errEvsQueueFirst) || errors.Is(err, errEvsQueueStoreChanged) || !refused || refusal.RefusesNothing() ||
