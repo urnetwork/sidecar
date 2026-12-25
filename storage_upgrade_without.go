@@ -88,6 +88,17 @@ type storageWithoutRecord struct {
 	Named bool `json:"named,omitempty"`
 }
 
+// Whether a call for migrationId goes on from the record, without asking our servers again whether the device is lost. Of a
+// device that gave its store over it does only after a yes that named what can't be kept: until then nothing was given up,
+// and the person may have turned that device on again instead.
+func (self *storageWithoutRecord) goesOn(state *ConfigState, migrationId Id) bool {
+	if self == nil || self.MigrationId != migrationId {
+		return false
+	}
+	_, given := state.HostedStoreMerge(self.SidecarId)
+	return self.Named || !given
+}
+
 // Takes in what the person's yes names in leave, and says whether that and the yes before it name everything in left.
 func (self *storageWithoutRecord) takesIn(left *StorageMoveLeftError, leave []Id) bool {
 	if !self.Named {
@@ -133,12 +144,14 @@ func (self *storageTeamMover) goOnWithout(ctx context.Context, migrationId Id, l
 	if err != nil {
 		return err
 	}
-	if record == nil || record.MigrationId != migrationId {
+	if !record.goesOn(state, migrationId) {
 		if record, err = self.beginWithout(ctx, state, migrationId); err != nil {
 			return err
 		}
-		if err := evsCacheWriteJson(store, storageWithoutFileName, record); err != nil {
-			return err
+		if record.goesOn(state, migrationId) {
+			if err := evsCacheWriteJson(store, storageWithoutFileName, record); err != nil {
+				return err
+			}
 		}
 	}
 	if hostedStorageComesFrom(state, record.SidecarId) {
@@ -304,7 +317,8 @@ func (self *storageGivenOpener) openAll(ctx context.Context, state *ConfigState,
 }
 
 // The repos that sidecarId brought, that this device may read, and whose keys nobody handed to it, those left out that
-// are closed. Our servers take a merged repo's keys for others only once it's open, from the device that brought it.
+// are closed or that another device may have the keys of. Our servers take a merged repo's keys for others only once it's
+// open, from the device that brought it.
 func (self *storageGivenOpener) keyless(ctx context.Context, state *ConfigState, sidecarId Id, closed []Id) ([]Id, error) {
 	acl, err := state.Acl()
 	if err != nil {
@@ -318,12 +332,23 @@ func (self *storageGivenOpener) keyless(ctx context.Context, state *ConfigState,
 			continue
 		}
 		if _, err := self.key(ctx, repoId); errors.Is(err, ErrGkmKeyMissing) {
-			keyless = append(keyless, repoId)
+			if !self.heldElsewhere(state, repo, sidecarId) {
+				keyless = append(keyless, repoId)
+			}
 		} else if err != nil {
 			return nil, err
 		}
 	}
 	return keyless, nil
+}
+
+// Whether a device that stands, neither this one nor goneId, is an admin of the repo. It may have the keys and only be off:
+// each of a person's devices files itself as an admin of their vault and mailbox once it has them.
+func (self *storageGivenOpener) heldElsewhere(state *ConfigState, repo *protocol.AclRepo, goneId Id) bool {
+	return slices.ContainsFunc(state.SidecarIds(), func(sidecarId Id) bool {
+		_, standing := state.standingSidecar(sidecarId, max(state.timeMs, self.now.UnixMilli()))
+		return standing && sidecarId != self.ownId && sidecarId != goneId && storageRepoAdminIs(repo, sidecarId)
+	})
 }
 
 // Files this device as the repo's admin, whose word the hosted store takes, and waits for the log to say so.
