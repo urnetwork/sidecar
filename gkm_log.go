@@ -219,10 +219,16 @@ func (self *GkmGroupClient) checkCarrier(repoId Id, form *gkmVerifiedForm) (GkmA
 	if err := form.signedBy(publicKey); err != nil {
 		return nil, err
 	}
-	if own && gkmRowStanding(source.SidecarRow(form.signerId)) {
-		return source, nil
+	return source, self.carrierAllowed(source, repoId, form.signerId)
+}
+
+// Whether the sidecar may take the repo's keys out of the log that source is a state of: as one that may form the repo's
+// group there, or as this device, which stands there. ErrGkmNotWriter or ErrGkmNoRepo for any other.
+func (self *GkmGroupClient) carrierAllowed(source GkmAuthView, repoId Id, carrierId Id) error {
+	if carrierId == self.args.SidecarId && gkmRowStanding(source.SidecarRow(carrierId)) {
+		return nil
 	}
-	return source, GkmFormSignerAllowed(source, repoId, form.signerId)
+	return GkmFormSignerAllowed(source, repoId, carrierId)
 }
 
 // ErrGkmNotWriter unless publicKey verifies the form.

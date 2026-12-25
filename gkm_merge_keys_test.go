@@ -309,3 +309,97 @@ func TestStorageMergeForgetsOnlyInItsLog(t *testing.T) {
 		t.Errorf("a log's name of one byte: %v", err)
 	}
 }
+
+// A shred in the log that a store was given over to takes the store's keys of the repo too, as long as the entry stands,
+// and only where the entry's device could have brought those keys along.
+func TestStorageMergeShredTakesTheKeysGivenOver(t *testing.T) {
+	signer := newGkmTestSigner("merge shred")
+	keys, generations := gkmTestLadder(t, signer)
+	repoId := keys[0].RepoId()
+	set := bridge.SignedType_SIGNED_INDEXER_SET
+	for _, c := range []struct {
+		name string
+		// the device is another one than the entry's
+		other bool
+		// what the device keeps of the store's log: nothing, or its tip, where the entry's device stands or doesn't
+		knows, admitted bool
+		none, ended     bool
+		goes            bool
+	}{
+		{name: "this device's entry", goes: true},
+		{name: "this device's entry, and the store's log here", knows: true, admitted: true, goes: true},
+		{name: "no entry", none: true},
+		{name: "an entry whose designation ended", ended: true},
+		{name: "another device's entry", other: true},
+		{name: "another device's entry, by the store's log", other: true, knows: true, admitted: true, goes: true},
+		{name: "an entry of a device that the store's log doesn't hold", other: true, knows: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old, merged := newTestConfigNetOf(t, "merge shred from"), newTestConfigNetOf(t, "merge shred into")
+			laptop := merged.designated("merge laptop")
+			if c.admitted {
+				old.admitDevice(old.owner, old.device("merge laptop", old.ownerMemberId), 0)
+			}
+			for _, net := range []*testConfigNet{old, merged} {
+				net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+					Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+				})
+			}
+			oldLog, newLog := old.log.State().GenesisSha256(), merged.log.State().GenesisSha256()
+			if !c.none {
+				entry := merged.hostedMergeSet(laptop, "laptop")
+				entry.Merge.SourceGenesisSha256 = oldLog
+				merged.mustPost(laptop, set, entry)
+			}
+			if c.ended {
+				merged.mustPost(laptop, set, merged.hostedMergeEnd(laptop, "laptop"))
+			}
+
+			own := laptop
+			if c.other {
+				own = merged.device("merge tablet", merged.ownerMemberId)
+			}
+			instance, _ := scratchTestOsInstance(t, t.TempDir(), newFakeKeyStore())
+			open := func(namespace string) *GkmGroupClient {
+				t.Helper()
+				client, err := NewGkmGroupClient(&GkmGroupClientArgs{
+					SidecarId: own.sidecarId, NetworkId: testNetworkId, Api: &gkmClientRecordsTestApi{}, Sign: signer.sign,
+					IdentityPublicKey: own.publicKey(),
+					Secrets:           instance.secrets(testNetworkId, namespace),
+					SourceAuth: func(genesisSha256 []byte) GkmAuthView {
+						if !c.knows || !bytes.Equal(genesisSha256, oldLog) {
+							return nil
+						}
+						return old.log.State()
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := client.putRecordsLog(repoId, oldLog); err != nil {
+					t.Fatal(err)
+				}
+				if err := client.putHeldGeneration(repoId, &gkmHeldGeneration{generation: generations[0], key: keys[0]}); err != nil {
+					t.Fatal(err)
+				}
+				return client
+			}
+			network, moved := open(gkmUpkeepSecretsNamespace), open(gkmMigrationSecretsNamespace("0a"))
+			network.AuthAdvanced(merged.log.State())
+			if err := network.ForgetRepoIn(t.Context(), repoId, newLog); err != nil {
+				t.Fatal(err)
+			}
+			for name, client := range map[string]*GkmGroupClient{"the device's": network, "a move's copy": moved} {
+				held, err := client.heldGeneration(repoId, 1)
+				if c.goes && !errors.Is(err, ErrGkmKeyMissing) || !c.goes && (err != nil || held.key == nil) {
+					t.Errorf("%s: the key after the shred: %v, wanted it gone: %v", name, err, c.goes)
+				}
+				if c.goes {
+					if err := client.putRecordsLog(repoId, oldLog); !errors.Is(err, ErrGkmKeyMissing) {
+						t.Errorf("%s: the old log's records begun again: %v", name, err)
+					}
+				}
+			}
+		})
+	}
+}
