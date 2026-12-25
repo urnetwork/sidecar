@@ -34,8 +34,10 @@ type goAppNetwork interface {
 	approvals() (HarnessApprovals, error)
 	// writes an entry into the record
 	record(draft *RecordDraft) error
-	// keeps the grant that a publish runs under beside the file's permission for it
-	noteGrant(sha256 string, permissionKey string, grantId []byte)
+	// keeps the grant that a publish runs under beside the file's permission for it, false where that was taken back
+	noteGrant(sha256 string, permissionKey string, grantId []byte) (stands bool, err error)
+	// ends a grant of this device's
+	endGrant(ctx context.Context, grantId []byte) error
 	// a repo's files as this device reads and writes them, nil while there is no storage client
 	evsRepo(repoId Id) goAppEvsRepo
 	// the person's vault as such a repo, for the files built from folders that are git repositories
@@ -158,16 +160,20 @@ func (self *goAppSidecarNetwork) record(draft *RecordDraft) error {
 	return err
 }
 
-func (self *goAppSidecarNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) {
-	// a grant that isn't kept ends by itself; until then withdrawing the permission closes the name and not the grant
-	_, _ = changeGoAppFile(self.sidecar.ctx, self.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
+func (self *goAppSidecarNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) (bool, error) {
+	stands := false
+	_, err := changeGoAppFile(self.sidecar.ctx, self.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
 		permission := grants.permission(permissionKey)
-		if permission == nil {
-			return false, nil
+		if stands = permission != nil; stands {
+			permission.GrantId = grantId
 		}
-		permission.GrantId = grantId
-		return true, nil
+		return stands, nil
 	})
+	return stands, err
+}
+
+func (self *goAppSidecarNetwork) endGrant(ctx context.Context, grantId []byte) error {
+	return self.sidecar.EndTlsPublishGrant(ctx, grantId)
 }
 
 func (self *goAppSidecarNetwork) evsRepo(repoId Id) goAppEvsRepo {

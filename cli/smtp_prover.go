@@ -17,11 +17,16 @@ import (
 // smtpproof's smtpShapeDigests; none before the first production setup.
 var smtpKeySetPins [][]byte
 
+// Whether this ur can send mail to addresses outside the network.
+func smtpProverPinned() bool {
+	return 0 < len(smtpKeySetPins)
+}
+
 // The prover a host runs, or nil when the release pins no key set. directory holds the sets' fetched files
 // and this host's cache of its checks. keysUrl comes from §18.9's service host table. An empty URL restricts the
 // host to the sets already in its directory.
 func newSmtpProver(directory string, keysUrl string) sidecar.SmtpProver {
-	if len(smtpKeySetPins) == 0 {
+	if !smtpProverPinned() {
 		return nil
 	}
 	keySettings := smtpproof.DefaultKeySettings()
