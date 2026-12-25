@@ -91,6 +91,11 @@ func (self *SidecarConfigFollower) Attach(env *SidecarEnv) error {
 			}
 			hints.Resync()
 		}
+		lowerTeam := func(version uint64) bool {
+			client := env.Subprotocol.pushClient.Load()
+			return client != nil && client.feed.lowerTo(PushTopicTeam, version)
+		}
+		self.lowerTeam.Store(&lowerTeam)
 		if unsubscribe, err := env.Subprotocol.Subscribe(PushTopicTeam, self.receiveNotice); err == nil {
 			context.AfterFunc(env.Ctx, unsubscribe)
 		}

@@ -737,6 +737,29 @@ func TestThreadContainerDropKeepsTheScansBounds(t *testing.T) {
 	}
 }
 
+// A drop that waited for the enclave and then meets a file larger than an archive holds asks the person again, and waits
+// no longer.
+func TestThreadContainerWaitingDropOfALargeFileAsksAgain(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	linked := filepath.Join(world.container.root, "linked")
+	threadTestGit(t, world.work, "worktree", "add", "-q", "-b", "linked", linked)
+	threadTestWrite(t, linked, "capture.bin", strings.Repeat("0123456789abcdef", 256))
+	filed := world.file(t, "worktree:linked")
+	world.store.Settings().Scan.Git.FileByteCount = 1024
+	world.away = true
+	world.decide(t, filed, ThreadDrop)
+	world.away = false
+	if err := world.device.threads.work.carryDrops(t.Context()); err != nil {
+		t.Errorf("the drop goes on waiting: %v", err)
+	}
+	if after := world.thread(t, filed); after.State != ThreadStateOpen || after.DropMillis != 0 || !strings.Contains(after.Next, "more work than an archive takes") {
+		t.Errorf("the thread %+v", after)
+	}
+	if _, err := os.Lstat(filepath.Join(linked, "capture.bin")); err != nil || len(world.archive.body) != 0 {
+		t.Errorf("the file %v, archived %d bytes", err, len(world.archive.body))
+	}
+}
+
 // The container's agents can answer for its worker. An inventory that is no scan's is archived nowhere and asks for no
 // removal.
 func TestThreadContainerDropRefusesForgedInventories(t *testing.T) {

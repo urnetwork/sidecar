@@ -591,6 +591,17 @@ func TestHarnessRemoteWatchTakenUpAgain(t *testing.T) {
 	}
 	emit(second, 1)
 	expect("beside a refused view", map[Id][]uint64{second: {11}})
+
+	redial("with an agent that came to rest past what the host keeps", func() {
+		emit(second, 6)
+		if err := h.Emit(second, NewHarnessAgentSettledEvent(false, HarnessStopEnded)); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Emit(second, NewHarnessQueueUpdateEvent(nil, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}, 1)
+	expect("with an agent that came to rest past what the host keeps", map[Id][]uint64{second: {18, 19}})
 }
 
 // The surface reads what was kept for it before it is told that the host dropped what came next.

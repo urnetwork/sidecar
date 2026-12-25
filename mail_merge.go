@@ -209,7 +209,7 @@ func MailMerge(ctx context.Context, args *MailMergeArgs) (*StorageMergeResult, e
 	}
 	for _, path := range savedPaths {
 		content, _, err := args.Source.Read(ctx, path, settings.VaultEntryMaxByteCount)
-		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing) {
+		if mailMergeGone(err) {
 			// gone since its listing, or erased: it stays so
 			continue
 		}
@@ -244,9 +244,11 @@ var (
 	mailMergeRecordFiles    = []string{MailForwardPath, MailInboxPreferencesPath}
 )
 
-// Whether err says what stood at a source's path is gone: nothing to carry.
+// Whether err says what stood at a source's path is gone: nothing to carry. A path whose key an ERASE destroyed can
+// stand, its remover having stopped between the ERASE and the path's removal.
 func mailMergeGone(err error) bool {
-	return errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing)
+	return errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsErased) || errors.Is(err, ErrEvsSealInvalid) ||
+		errors.Is(err, ErrEvsObjectMissing)
 }
 
 // The file header's records row.
@@ -447,7 +449,7 @@ func mailMergeMonth(ctx context.Context, args *MailMergeArgs, settings *MailMerg
 			return nil
 		}
 		message, _, err := args.Source.ReadBlob(ctx, path, settings.DepositMaxByteCount)
-		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing) {
+		if mailMergeGone(err) {
 			// a row whose message is gone, an erasure's since the read: nothing to carry
 			return nil
 		}

@@ -601,7 +601,16 @@ func (self *evsMirrorRun) syncRef(
 		} else if fell {
 			return nil, ErrEvsReadStale
 		}
-		client.verifier.alarmFork(mirror.repoId, refId, &EvsPin{RepoId: mirror.repoId, RefId: refId, Version: fromVersion, Chain: fromChain}, summary.GetVersion(), headChain)
+		// one settled there may have taken what is held and lowered no pin: a sync that found a later version's objects
+		// missing raised the ref past its pin
+		if ok {
+			if lost, err = self.importTook(ctx, held, ask, summary.GetVersion(), headChain, forked); err != nil {
+				return nil, err
+			}
+		}
+		if !lost {
+			client.verifier.alarmFork(mirror.repoId, refId, &EvsPin{RepoId: mirror.repoId, RefId: refId, Version: fromVersion, Chain: fromChain}, summary.GetVersion(), headChain)
+		}
 	}
 	if forked && lost {
 		// the import took what the mirror held, not what this device read of the store in use since

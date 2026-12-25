@@ -385,6 +385,55 @@ func TestDirectoryDecideInAnAppGoesOnAfterARestart(t *testing.T) {
 	}
 }
 
+// A sync that panics over what a member wrote stops neither an app's own upkeep, which nothing stands around, nor what its
+// person asks: the ask shows the copy as it stands, and the decision goes on at the next answer.
+func TestDirectoryDecideInAnAppOutlivesASyncThatPanics(t *testing.T) {
+	env := newTestDecideEnv(t)
+	client := env.approver.client
+	sidecar.SetDirectorySyncOnAsk(client)
+	filed := env.mustFile(env.requester, env.ask())
+	statements := env.statements[env.approver.writer.sidecarId]
+	statements.fileErr, statements.fileErrors = fmt.Errorf("%w: the answer was lost", sidecar.ErrSidecarActPending), 1
+	if _, err := env.decide(env.approver, filed.RequestId, true); !errors.Is(err, sidecar.ErrSidecarActPending) {
+		t.Fatalf("an approval whose answer was lost: %v", err)
+	}
+	cards := &testPanickingCards{DirectoryCards: env.world.cardsFor(env.approver.writer.sidecarId)}
+	client.Bind(cards, nil)
+	survives := func(of string, act func() error) error {
+		t.Helper()
+		defer func() {
+			if panicked := recover(); panicked != nil {
+				t.Errorf("%s panicked: %v", of, panicked)
+			}
+		}()
+		cards.panicked.Store(false)
+		err := act()
+		if !cards.panicked.Load() {
+			t.Errorf("%s made no sync, so this test shows nothing", of)
+		}
+		return err
+	}
+	if err := survives("a grant's answer", func() error { return sidecar.TakeUpDirectoryGrant(t.Context(), client, statements.signed[0]) }); err == nil {
+		t.Error("a decision whose sync panicked went on")
+	}
+	env.world.clock.Advance(sidecar.DefaultSidecarSettings().Directory.ViewCoalesce)
+	if err := survives("the person's ask", func() error {
+		views, err := client.GetRequests(t.Context(), &sidecar.DirectoryRequestFilter{RequestId: &filed.RequestId})
+		if err == nil && len(views) != 1 {
+			err = fmt.Errorf("%d requests", len(views))
+		}
+		return err
+	}); err != nil {
+		t.Errorf("the ask after a sync that panicked: %v", err)
+	}
+	if err := sidecar.TakeUpDirectoryGrant(t.Context(), client, statements.signed[0]); err != nil {
+		t.Fatal(err)
+	}
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved || statements.signCount != 1 {
+		t.Errorf("the requester reads its request as %s, on %d grants signed", view.State, statements.signCount)
+	}
+}
+
 // An approval whose grant goes again by itself is a decision made: this device asks its person about the request no more,
 // though nobody else reads it as decided yet. One whose grant the log refused is asked about again, and an approval then
 // signs another grant.
@@ -593,6 +642,43 @@ func TestDirectoryDecideAfterABreachOfANoticeAlreadyRead(t *testing.T) {
 		}},
 	})
 	env.upkeep(env.requester)
+	if decided := env.mustDecide(env.approver, filed.RequestId, true); decided.Outcome != sidecar.DirectoryOutcomeApproved || decided.Ended != sidecar.DirectoryDecideWritten {
+		t.Fatalf("the approval after the breach: %+v", decided)
+	}
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved {
+		t.Fatalf("the requester reads %s", view.State)
+	}
+}
+
+// A decided notice written while nobody could decide the request, its repo being deleted then, is a breach like any other:
+// it alarms, and once the repo is back the requester writes its pending notice again and the approver decides.
+func TestDirectoryDecideAfterABreachWhileNobodyDecides(t *testing.T) {
+	env := newTestDecideEnv(t)
+	intruderWriter := env.world.memberWriter(sidecar.NewId())
+	env.world.publish()
+	intruder := env.device(intruderWriter)
+	filed := env.mustFile(env.requester, env.ask())
+	env.upkeep(env.requester)
+	repo := env.world.directoryFixture.Repos[env.repoId]
+	repo.Deleted = true
+	env.world.publish()
+	testPutNotice(t, env.testRequestsEnv, intruder, filed.NoticePath, &protocol.DirectoryNotice{
+		RequestId:          filed.RequestId.Bytes(),
+		RequesterSidecarId: env.requester.writer.sidecarId.Bytes(),
+		EntrySeq:           filed.EntrySeq,
+		NotAfterMillis:     filed.NotAfterMillis,
+		State:              uint32(sidecar.DirectoryNoticeStateDecided),
+		Outcome:            uint32(sidecar.DirectoryOutcomeDenied),
+		Decisions: []*protocol.DecisionRef{{
+			DeciderSidecarId: intruderWriter.sidecarId.Bytes(), Seq: 1, HeaderSha256: make([]byte, sha256.Size),
+		}},
+	})
+	repo.Deleted = false
+	env.world.publish()
+	env.upkeep(env.requester)
+	if count := testAlarmCount(env.requester, sidecar.SidecarRecordAlarmPathRule); count != 1 {
+		t.Errorf("%d path_rule alarms for a decision nobody could make", count)
+	}
 	if decided := env.mustDecide(env.approver, filed.RequestId, true); decided.Outcome != sidecar.DirectoryOutcomeApproved || decided.Ended != sidecar.DirectoryDecideWritten {
 		t.Fatalf("the approval after the breach: %+v", decided)
 	}

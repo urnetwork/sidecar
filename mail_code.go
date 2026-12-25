@@ -140,6 +140,18 @@ func (self *MailSignInSettings) mailCodeBrought(subject string, text string) str
 	return ""
 }
 
+// Whether text is an index entry's snippet, as long as its cap, that ends inside what may be the code its subject says the
+// message brings (CodeSubjectWords): no run of a code's shape is left there, but its first digits are.
+func (self *MailSignInSettings) mailCodeCut(subject string, text string) bool {
+	if len(text) <= mailIndexSnippetMaxByteCount-utf8.UTFMax || mailIndexSnippetMaxByteCount < len(text) || !self.says(subject, self.CodeSubjectWords) {
+		return false
+	}
+	// the cut may fall between a split code's halves
+	text = strings.TrimRight(text, " -")
+	last := strings.LastIndexFunc(text, func(character rune) bool { return !unicode.IsLetter(character) && !unicode.IsDigit(character) })
+	return strings.ContainsAny(text[last+1:], "0123456789")
+}
+
 // The code finder takes the first accepted candidate. The search index must mask every one.
 func (self *MailSignInSettings) mailCodeAccepted(lower string, wordSpans [][2]int, candidate mailCodeCandidate) bool {
 	for _, span := range wordSpans {

@@ -496,8 +496,8 @@ credentials are throwaway keys, never from vault; every knob is a settings field
   Community network whose one device holds its own. Its devices are the sdk as the apps bind it and stock `ur`
   processes. `newUserSdkWorld` (`user_world_fixture_test.go`) is the sdk through a TLS ingress for `*.s12.localhost`.
 - **The shared close** (`case_close_test.go`, over `sidecartest.CaseClose`) makes 10.3's ten checks at the end of a
-  case. A scheduled test that does not end in it yet has a line in `scheduled-close-owed.txt`, and
-  `TestEveryScheduledUserTestMakesTheSharedClose` lets no other go without.
+  case. `TestEveryScheduledUserTestMakesTheSharedClose` lets no scheduled user test go without it but those
+  `scheduled_close_test.go` gives a reason for; `scheduled-close-owed.txt`, which named those still to do, is empty.
 - **Tests.** Each of the 623 cases has a `TestE2eUser<Family><N>`, and many have further tests, named after the case's,
   for an "also" case that needs another world. `user-tests.tsv` lists the cases with their variants. A test that
   can't run yet skips and names what is missing. Section 11 has them all.
@@ -522,7 +522,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 21 | 246 |
+| `sidecare2e` | 23 | 249 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -3158,8 +3158,8 @@ itself (10.1).
 
 | | What it means | Tests |
 |---|---|---:|
-| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 261 |
-| P1 | every other use case, at its milestone | 295 |
+| P0 | the spine: 12 of DESIGN §3.7's 14 flows, 17 of DESIGN-COMPUTE §3's 23, and every service. Built first, run first | 293 |
+| P1 | every other use case, at its milestone | 309 |
 | P2 | depth, variants and rare cases. Built last, and they gate too | 21 |
 
 **The order to build them in.** First the harness (10.8), proven by START-1 and START-2. Then by the milestone whose
@@ -3246,8 +3246,8 @@ missing stands at the end.
    (`case_device_test.go`). No Mac and no Windows computer runs a test.
 3. **People.** `newCasePerson` (`case_person_test.go`) approves, declines, reads and answers through a device's own
    surface and takes no approval id, so a test can't approve in a person's place.
-4. **The checks of 10.3.** The shared close (`case_close_test.go`) runs all ten. `scheduled-close-owed.txt` names the
-   scheduled tests that do not end in it yet.
+4. **The checks of 10.3.** The shared close (`case_close_test.go`) runs all ten. Every scheduled user test ends in it, or
+   has its reason in `scheduled_close_test.go`: `scheduled-close-owed.txt` has no line left (2026-12-25).
 5. **The stand-ins of 10.2.** All built: the TEE half of `FakeInferenceProvider` with GPU evidence, `FakeGammaChain`
    with its venue and prices, `FakeEnclaveProvider`, `FakeTeeEvidence`, the plan issuer and API (in `computetest`), the
    cloud fakes, `FakeSupport`, the audit webhook sink, the SIEM sink, the retrying MTA and the reports feed (in
@@ -3316,10 +3316,10 @@ also dropped CTEST-M13-07's Playwright suite.
 | 8 | Does a test keep 10.5's map? | "Yes, it fails the check" | 10.8, item 9. A design that adds a use case then adds its row and its test in the same change. |
 | 9 | Is `ur proxy` in version 0? DESIGN §5.6 and §20.8 name it, and §4.7 cites the owner's `ur` command sketch for it (`cli/UI.md:39-41`), which is in no checkout (owner decision 265, QD-024). | "Not until its spec is in" | No command and no test unless the sketch is added. It then gets a test beside NET-7. |
 
-#### The build's questions, 22 to 24 December 2026
+#### The build's questions, 22 to 25 December 2026
 
-Building the tests raised 77 questions. The owner answered 1 to 6 and 8 one at a time on 2026-12-22, each by the option
-in quotation marks. For the rest the owner's standing word holds: "Accept default and recommended choices from here on
+Building the tests raised 103 questions, 78 to 103 of them between the evening of 24 December and noon of the 25th. The
+owner answered 1 to 6 and 8 one at a time on 2026-12-22, each by the option in quotation marks. For the rest the owner's standing word holds: "Accept default and recommended choices from here on
 out, until i say otherwise" (2026-12-22 14:10), and again "Accept the default/recommended answer to all questions until i
 say otherwise." (2026-12-23). *Taken* below is what the build chose under that word. The owner has not read each one, and
 may turn any of them around. **Owner** marks a row that asks for the owner's own answer or reading before a release. A
@@ -3350,7 +3350,7 @@ number without a row of its own was replaced by the one its row names.
 | 21 | May a device approve a message's files that it doesn't hold? | Taken: no. The bytes don't travel for an approval | DESIGN-COMPUTE §28.8; [HELP-1](#help-1) |
 | 22 | Has a program a question timeout of its own? | Yes, `question_timeout`. The first answer, no, was replaced when the field was built | DESIGN-COMPUTE §29.4, §29.8, §29.13; [PAR-1](#par-1) |
 | 23 | Where does the open thread of a template's run that cannot run go? | Taken: nowhere yet. The record refuses an enclave's threads in its sponsor's vault. **Not built** | DESIGN-COMPUTE §41.8, §42.15; [TMPL-6](#tmpl-6) |
-| 24 | Are there cache writes of 12 hours on Responses? | Taken: not until a provider that speaks Responses ships | D-CACHE-13; `TestE2eUserCache10LongerWrites` is not scheduled |
+| 24 | Are there cache writes of 12 hours on Responses? | Taken: not until a provider that speaks Responses ships. On Messages they are bought and charged as billed | D-CACHE-13; `TestE2eUserCache10LongerWrites` ([CACHE-10](#cache-10)) |
 | 25 | How does the compute broker serve a Pro network whose store is at home? | Taken: as Community, as in 5. Otherwise it refused every model call, search and enclave for good | D-TEAM-38, D-CACL-9; [TIER-21](#tier-21) |
 | 26 | What does a custom host's unit pay for? | Taken: the port-443 endpoint it maps to as well | DESIGN-COMPUTE §48.4, CO-130 |
 | 28 | How long does a program editor's review stand? | Taken: under later configurations too, while the enrollment, the admission and the vault stand | DESIGN-COMPUTE §29.7; [SCOPE-10](#scope-10) |
@@ -3398,6 +3398,32 @@ number without a row of its own was replaced by the one its row names.
 | 75 | Can a relay drop a sealed message and write its receipt itself? (replaces 71) | Not between two devices of this branch, whose receipts of sealed messages go sealed. With any older device, yes, as on main. **Owner**: read it before connect is pushed | DESIGN §6.3; connect's `transfer_sealed_receipts.go`, on its `sidecar` branch alone |
 | 76 | How soon do devices talk again after an outage? | Taken: the daemon dials when the system says that the network changed, and a device with a just verified session with the holder dials it at once | DESIGN §5.4, §9.9 |
 | 77 | Does a removed device go on keeping an enclave? | Taken: no. Every device reads its card so at once, and the next write of the settings clears the name | DESIGN-COMPUTE §11.7, QD-1990 |
+| 78 | May a Team have two directories, and who files the next one once it is deleted? | Taken: one at a time, and only a person files the next, with `ur admin directory new`. Who made it has no right of its own by that. **Owner**: confirm, since it narrows owner decision 171 | DESIGN §7.5, D-TEAM-28 |
+| 79 | What ends with a person whose identity provider ends their access? | Taken: every invitation made before that they could still accept, an Owner's too; one made after stands. A SCIM group replaced with null members is emptied | DESIGN §7.6 |
+| 80 | What does a payment do whose plan has ended by the time its word comes? | Taken: it credits its money and records no plan. A Team's month from a store, given back after its refund, is whole where its grant was already deleted | DESIGN-COMPUTE §48.6, DESIGN §20.9 |
+| 81 | When does an enclave's create whose answer was lost count as lost? | Taken: 10 minutes after it failed, once the provider's list shows no such machine | DESIGN-COMPUTE §11.6 |
+| 82 | Does a visitor stay signed in on another desktop that serves the same name? | Taken: no, they sign in there once more, since each desktop keeps its own session key | DESIGN §13.7 |
+| 83 | Does "always use extenders" cover the Sidecar's own requests? | Taken: its platform connection, yes. Its requests to api, evs and gkm still go direct, since an extender forwards only the hosts it allows | DESIGN §6.9 |
+| 84 | How long may saving an attachment take? | Taken: as long as it needs. 30 s bound each wait for the receiver, and nothing bounds the whole | DESIGN §18.5, B12 |
+| 85 | When is a kept exit replaced, and how many prompts may wait? | Taken: after 20 s in which nothing answers through it. At most 64 of a harness's prompts wait for the person; one past them is denied and the harness is told | DESIGN-COMPUTE §25.8, §43.11 |
+| 86 | Does a device hold a new configuration base while the store is away? | Taken: yes, also for a row that counted only with a role that has ended | DESIGN §11.13.1's base row |
+| 87 | Can `ur approve` list approvals on a daemon that hosts several networks? | **Not built**: such a daemon refuses `approvals.list` | seen on 2026-12-24 |
+| 88 | Can a removed member come back by a second invitation they had not used? | At the server, yes, where an admin removed them. **Not repaired** | seen on 2026-12-24 |
+| 89 | What does the key origin serve of the compute policy, and what of an import's statement that the new store refuses? | Taken: the policy's files by an exact name pattern, nothing else beside them. A statement refused as invalid stays behind and the move goes on | DESIGN-COMPUTE §5.4, DESIGN §11.13.1; [DEC-10](#dec-10) |
+| 90 | How often is a job's result given to the model? | Taken: once. After `job_read` or `job_wait` gave it, the job's own message only names that tool | DESIGN-COMPUTE §34.6; [CACHE-15](#cache-15), [PAR-16](#par-16) |
+| 91 | Can a network without a storage limit be past it? | Taken: no, whatever its row says | DESIGN §21.7 |
+| 92 | Whom does a kill of an address count for? | Taken: the trusted flagger its action names, and nobody where it names none. Rows from before that column count by their case's opening report | DESIGN §21.8 |
+| 93 | Does a tool call that failed link to the files it named? | Taken: no. What its command's text mentions is still a mention | DESIGN-COMPUTE §39.8 |
+| 94 | How far does a device say it has looked through the history after new rules? | Taken: to the newest push of history it read, redactions' own entries left out | DESIGN-COMPUTE §37.5 |
+| 95 | Does a cancelled deletion still hide a kept version while the holder is away? | Taken: no, once the mirror has verified the cancel | DESIGN §11.11 |
+| 96 | What answers a new stream from a peer whose admission has ended? | Taken: a refusal at once, and the peer opens again after a fresh Hello | DESIGN §6.4 |
+| 97 | What is an agents' enclave told when it may not read? | Taken: what stopped it, suspended, parked, revoked or expired, and not "unadmitted" | DESIGN §8.6 |
+| 98 | Does a confirmed message to support go while the list of hidden words can't be read? | Taken: no, it waits | DESIGN-COMPUTE §28.6; [HELP-1](#help-1) |
+| 99 | May a worktree be dropped after a merge or a stash taken back in it? | Taken: yes, and Restore puts git's own marks back. An index with unmerged entries is still refused | DESIGN-COMPUTE §36.13; [THR-12](#thr-12) |
+| 100 | When does the device that moved a repo have its keys? | Taken: before it says that the move is done, by its own clients. Where its key client can't take the new group, the move still counts, and it follows at its next sync | DESIGN §10.5; [HOME-7](#home-7) |
+| 101 | Where does a record push go that was unanswered when its store moved? | Taken: to the store its pin and Genesis name. An entry no store took is dropped at once and its push built anew | DESIGN §11.11; [HOME-4](#home-4) |
+| 102 | By whose time does an attached session's offer age? | Taken: the sequencer's, so a device with a wrong clock offers what it has open | DESIGN-COMPUTE §7.12; [SCOPE-7](#scope-7) |
+| 103 | May the fetch interval of the compute policy be 0? | Not yet: a Sidecar's settings refuse it, though its comment says that 0 runs no schedule. **Not repaired** | `AttestSettings.FetchInterval` |
 
 ### 10.10 The tests
 
@@ -22689,12 +22715,13 @@ model that caches by itself.
 
 ## 11. The schedule, area by area
 
-*Generated 2026-12-24 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
+*Generated 2026-12-25 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
 server revision that holds the script. These tables replace the build targets of 2026-12-16, whose assessment of each
 test (what it drives, its harness, what it waited on) is in this file at sidecar `ff4c68448`.*
 
 **They say what is scheduled, not what has passed.** The pass counts come from the qualifying campaign of
-`tests/RUN-ALL.md` (10.7) and are added at its end.
+`tests/RUN-ALL.md` (10.7) and are added at its end. A pass over the whole schedule was still running on 2026-12-25, so
+no count of passes stands here.
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the cases, variants and tests by area.
@@ -22720,39 +22747,39 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 <!-- schedule: counts -->
 | Area | Cases | P0 | P1 | P2 | Variants planned | Variants scheduled | Further tests scheduled | Not scheduled | Live legs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| START | 7 | 4 | 3 | 0 | 13 | 13 | 25 | 0 | 1 |
+| START | 7 | 4 | 3 | 0 | 13 | 13 | 27 | 0 | 1 |
 | STORE | 5 | 1 | 3 | 1 | 10 | 9 | 11 | 1 | 0 |
-| HOME | 11 | 3 | 7 | 1 | 16 | 16 | 48 | 0 | 0 |
-| TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 20 | 0 | 3 |
+| HOME | 11 | 3 | 7 | 1 | 16 | 16 | 51 | 0 | 0 |
+| TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 23 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
 | MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 14 | 1 | 3 |
-| NET | 7 | 3 | 4 | 0 | 11 | 11 | 9 | 0 | 0 |
+| NET | 7 | 3 | 4 | 0 | 11 | 11 | 11 | 0 | 0 |
 | REC | 7 | 2 | 5 | 0 | 12 | 12 | 14 | 0 | 6 |
 | FIND | 4 | 2 | 2 | 0 | 7 | 7 | 11 | 0 | 0 |
 | MODEL | 10 | 4 | 5 | 1 | 11 | 11 | 19 | 0 | 5 |
 | GATE | 4 | 1 | 3 | 0 | 4 | 4 | 3 | 0 | 2 |
 | PAY | 7 | 2 | 5 | 0 | 7 | 7 | 40 | 0 | 4 |
-| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 30 | 0 | 5 |
+| BOT | 14 | 5 | 8 | 1 | 21 | 21 | 31 | 0 | 5 |
 | ENC | 7 | 2 | 5 | 0 | 7 | 6 | 31 | 5 | 4 |
 | TOOL | 4 | 2 | 2 | 0 | 4 | 4 | 19 | 0 | 4 |
 | SAFE | 4 | 3 | 1 | 0 | 6 | 6 | 6 | 0 | 0 |
 | PROG | 3 | 0 | 3 | 0 | 4 | 4 | 3 | 0 | 0 |
 | HELP | 1 | 0 | 1 | 0 | 1 | 1 | 3 | 0 | 1 |
 | SITE | 7 | 1 | 4 | 2 | 9 | 7 | 4 | 2 | 0 |
-| LIFE | 7 | 1 | 5 | 1 | 9 | 9 | 19 | 2 | 0 |
+| LIFE | 7 | 1 | 5 | 1 | 9 | 9 | 20 | 1 | 0 |
 | DAY | 4 | 0 | 2 | 2 | 4 | 4 | 2 | 0 | 0 |
 | TEEP | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 4 | 3 |
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
 | DUE | 30 | 7 | 21 | 2 | 30 | 30 | 29 | 0 | 0 |
 | THR | 17 | 8 | 9 | 0 | 17 | 17 | 5 | 0 | 0 |
 | SCRUB | 18 | 7 | 11 | 0 | 18 | 16 | 11 | 2 | 0 |
-| HUMAN | 10 | 4 | 6 | 0 | 10 | 6 | 19 | 4 | 0 |
+| HUMAN | 10 | 4 | 6 | 0 | 10 | 6 | 20 | 4 | 0 |
 | INST | 27 | 10 | 16 | 1 | 30 | 29 | 3 | 2 | 0 |
-| FILE | 11 | 5 | 6 | 0 | 11 | 11 | 5 | 0 | 0 |
+| FILE | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 0 | 0 |
 | OPEN | 11 | 6 | 5 | 0 | 11 | 11 | 10 | 0 | 0 |
 | MAILDNS | 23 | 11 | 12 | 0 | 34 | 34 | 5 | 1 | 3 |
 | PICK | 18 | 10 | 8 | 0 | 19 | 19 | 2 | 0 | 1 |
-| TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 30 | 1 | 0 |
+| TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 31 | 1 | 0 |
 | HSTR | 19 | 10 | 9 | 0 | 20 | 20 | 8 | 0 | 0 |
 | IMP | 23 | 12 | 11 | 0 | 23 | 22 | 14 | 1 | 0 |
 | OVR | 10 | 7 | 3 | 0 | 10 | 9 | 7 | 1 | 0 |
@@ -22760,17 +22787,17 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 | GPLAN | 10 | 4 | 6 | 0 | 10 | 0 | 5 | 10 | 1 |
 | BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
 | FL | 10 | 5 | 4 | 1 | 13 | 13 | 0 | 0 | 0 |
-| TEE | 14 | 10 | 4 | 0 | 14 | 14 | 9 | 14 | 0 |
+| TEE | 14 | 10 | 4 | 0 | 14 | 14 | 10 | 14 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
 | TIER | 30 | 19 | 10 | 1 | 30 | 28 | 16 | 2 | 3 |
-| IREV | 12 | 7 | 4 | 1 | 12 | 12 | 6 | 0 | 0 |
-| CACHE | 25 | 11 | 13 | 1 | 25 | 25 | 5 | 1 | 0 |
-| DEC | 16 | 11 | 5 | 0 | 16 | 16 | 7 | 1 | 0 |
-| MERGE | 17 | 14 | 3 | 0 | 17 | 17 | 1 | 0 | 0 |
+| IREV | 12 | 7 | 4 | 1 | 12 | 12 | 8 | 0 | 0 |
+| CACHE | 25 | 11 | 13 | 1 | 25 | 25 | 6 | 0 | 0 |
+| DEC | 16 | 11 | 5 | 0 | 16 | 16 | 8 | 0 | 0 |
+| MERGE | 17 | 14 | 3 | 0 | 17 | 17 | 3 | 0 | 0 |
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **623** | **293** | **309** | **21** | **713** | **685** | **597** | **61** | **52** |
+| **All** | **623** | **293** | **309** | **21** | **713** | **685** | **619** | **58** | **52** |
 <!-- /schedule -->
 
 ### 11.3 The tables by area
@@ -22784,7 +22811,7 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 | [START-2](#start-2) | P0 | hosted, store | `RefusesASwappedKey` (hosted, store); `RefusesForgedKeys`, `SelfAdmitOffNeedsAnAdmin` (hosted) | — |
 | [START-3](#start-3) | P1 | hosted, store | `HostedTaggedRunner`, `ReapsASilentRunner`, `RefusesAKeyWhoseMakerLostTheRole` (hosted); `PreApprovedKeyAdmitsItsDevice` (hosted, store) | live leg: a CI provider |
 | [START-4](#start-4) | P0 | hosted, store | `AdminsPhoneNeedsSigners`, `DevicesAgreeAtEachStart`, `RefusedBeforeItHears`, `RemovesTheGeneration`, `ReplacesWhatThePhoneHeld`, `WithheldRemoval` (hosted); `ClosesWhatThePhoneHadOpen` (store); `EndsWhatTheDesktopServed` (hosted, store) | — |
-| [START-5](#start-5) | P0 | hosted, island | `ForkedLog`, `Team`, `Terminal`, `Thief` (hosted) | — |
+| [START-5](#start-5) | P0 | hosted, island | `ForkedLog`, `KeptVeto`, `Team`, `Terminal`, `Thief`, `ToldVeto` (hosted) | — |
 | [START-6](#start-6) | P1 | hosted, store | `OtherHardware`, `Removed` (hosted, store); `QueuedEdit` (hosted) | — |
 | [START-7](#start-7) | P1 | hosted | `Revoked` (hosted) | — |
 <!-- /schedule -->
@@ -22808,10 +22835,10 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 | --- | --- | --- | --- | --- |
 | [HOME-1](#home-1) | P0 | island | `BrowserIsland`, `EachDeviceItsOwnIsland`, `OfflineDisk`, `ReceivesMail` (island) | — |
 | [HOME-2](#home-2) | P1 | island | `BrowserIsNotOffered`, `NothingAdmitted`, `PairedAgent`, `PairedService`, `ReadsLaptopMail` (island); `DaemonBinding` (hosted) | — |
-| [HOME-3](#home-3) | P0 | store | `IslandsMoveIn`, `OlderHead`, `SignedDiskHolder`, `StoreFull`, `TwoClaimants` (store) | — |
-| [HOME-4](#home-4) | P0 | store, hosted | `MailMerges`, `ReposOfOneName`, `RoomRunsOut`, `StoreMovesPastAnErasure`, `StoreMovesToAnotherComputer` (store); `Page`, `SignedHistoryMove` (hosted); `StopsHoldingStorage` (hosted, store) | — |
+| [HOME-3](#home-3) | P0 | store | `IslandsMoveIn`, `OlderHead`, `PhoneVpnMovesOver`, `SignedDiskHolder`, `StoreFull`, `TwoClaimants` (store) | — |
+| [HOME-4](#home-4) | P0 | store, hosted | `MailMerges`, `RemovalGivenUp`, `ReposOfOneName`, `RoomRunsOut`, `StoreMovesPastAnErasure`, `StoreMovesToAnotherComputer` (store); `Page`, `SignedHistoryMove` (hosted); `StopsHoldingStorage` (hosted, store) | — |
 | [HOME-5](#home-5) | P1 | store, island | `HostedMailQuotaCustody` (hosted); `MailWaitsWhileFull` (island, store) | — |
-| [HOME-6](#home-6) | P1 | store, island | `ExportComesBack` (island); `ExportIntoTheStore`, `Restore`, `SignedHistoryRestore`, `ThroughTheHolder` (store) | — |
+| [HOME-6](#home-6) | P1 | store, island | `ExportComesBack` (island); `ExportIntoTheStore`, `OlderThanTheLaptopRead`, `Restore`, `SignedHistoryRestore`, `ThroughTheHolder` (store) | — |
 | [HOME-7](#home-7) | P1 | store-to-hosted | `HeldStoreMovesUp`, `IslandsFollowTheNasUp`, `Move`, `MovesDownAndUpAgain`, `ReserveFails`, `TeamMovesUp` (store-to-hosted) | — |
 | [HOME-8](#home-8) | P1 | hosted-to-store | `Mail`, `MoveDown`, `MovesHomePastAnErasure`, `OnCredits`, `ProMovesHome`, `Suspended`, `TeamOnCredits` (hosted-to-store) | — |
 | [HOME-9](#home-9) | P1 | island, store | `IndexerAway` (store); `PhoneReceives`, `ReceiverMoves`, `TwoReceivers`, `Wake` (island) | — |
@@ -22824,15 +22851,15 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 <!-- schedule: TEAM -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [TEAM-1](#team-1) | P0 | hosted | `DesktopJoins`, `FilesItsRepos`, `InTheApp`, `TwoDevicesFileAtOnce` (hosted) | — |
+| [TEAM-1](#team-1) | P0 | hosted | `DeskFinishesTheRecord`, `DesktopJoins`, `FilesItsRepos`, `InTheApp`, `TwoDevicesFileAtOnce` (hosted) | — |
 | [TEAM-2](#team-2) | P1 | hosted | `MovesDeeAndCutsOffEd` (hosted) | live leg: Okta or Entra test tenants |
-| [TEAM-3](#team-3) | P1 | hosted | `EnclaveJoinsUnderBen`, `EveryWayInWaitsForBen` (hosted) | — |
+| [TEAM-3](#team-3) | P1 | hosted | `EnclaveJoinsUnderBen`, `EveryWayInWaitsForBen`, `OwnRole` (hosted) | — |
 | [TEAM-4](#team-4) | P0 | hosted | `NarrowsAContractor` (hosted) | — |
 | [TEAM-5](#team-5) | P0 | hosted | `AppAndTerminal`, `LyingKeyServer` (hosted) | — |
 | [TEAM-6](#team-6) | P1 | hosted | `AgentAsks`, `Terminals` (hosted) | — |
 | [TEAM-7](#team-7) | P1 | hosted | `HostedStrongCaaConfiguration` (hosted) | live leg: a test domain |
 | [TEAM-8](#team-8) | P1 | hosted | `GilReadsEveryAct`, `HostedAuditCursorRoleRevocation`, `HostedAuditRecovery`, `HostedSharedSessionReceipts` (hosted) | live leg: a SIEM sink |
-| [TEAM-9](#team-9) | P2 | hosted | `EnclavesEnd`, `MailEnds`, `SchedulesEnd` (hosted) | — |
+| [TEAM-9](#team-9) | P2 | hosted | `EnclavesEnd`, `MailEnds`, `OwnerThroughIdp`, `SchedulesEnd` (hosted) | — |
 <!-- /schedule -->
 
 #### 11.3.5 WEB: Publishing, sockets and links
@@ -22868,7 +22895,7 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 <!-- schedule: NET -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [NET-1](#net-1) | P0 | hosted, store, island | `Names`, `Tun` (hosted); `Phone` (hosted, store) | — |
+| [NET-1](#net-1) | P0 | hosted, store, island | `Desktop`, `PhoneJoinsAnotherStore` (store); `Names`, `Tun` (hosted); `Phone` (hosted, store) | — |
 | [NET-2](#net-2) | P0 | hosted | `Offices` (hosted) | — |
 | [NET-3](#net-3) | P1 | hosted, store | `Database` (hosted) | — |
 | [NET-4](#net-4) | P1 | hosted | `Traffic` (hosted) | — |
@@ -22952,7 +22979,7 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 | [BOT-1](#bot-1) | P0 | hosted, store, island | `HostedFiles` (hosted) | — |
 | [BOT-2](#bot-2) | P1 | default | `ChildLoop`, `HostedFanout`, `HostedHiring` (default) | — |
 | [BOT-3](#bot-3) | P0 | hosted, store | `Asked`, `Conversation`, `Team` (hosted) | — |
-| [BOT-4](#bot-4) | P0 | hosted, store, island | `OtherWriter`, `Shared`, `Storage`, `Terminal` (hosted) | — |
+| [BOT-4](#bot-4) | P0 | hosted, store, island | `DesktopApp`, `OtherWriter`, `Shared`, `Storage`, `Terminal` (hosted) | — |
 | [BOT-5](#bot-5) | P1 | node | `DeskSession`, `OtherMember`, `Page`, `Terminal` (node) | — |
 | [BOT-6](#bot-6) | P0 | recorded-harnesses | `EveryHarness`, `HostedRecorded` (recorded-harnesses) | live leg: each vendor's release |
 | [BOT-7](#bot-7) | P1 | scripted-model, lean-test-policy | `Backstops`, `HostedRecordAndTaint`, `OnPlan` (scripted-model) | live leg: one model the harness bench measured lean |
@@ -23041,7 +23068,7 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 | [LIFE-1](#life-1) | P1 | hosted | `RegistrarNotice`, `RepeatOffence`, `RoleMailbox` (hosted) | — |
 | [LIFE-2](#life-2) | P2 | hosted | `BurnerReported`, `ForgedReport` (hosted) | — |
 | [LIFE-3](#life-3) | P1 | hosted, store | `PendingDrop` (hosted) | — |
-| [LIFE-4](#life-4) | P1 | hosted, store | `EnclavesEnd`, `HostedColdReturnAfterDelete`, `HostedDataGone`, `TeamDeletion` (hosted) | `ConnectionsEnd`: nothing revokes a deleted account's connections at their providers |
+| [LIFE-4](#life-4) | P1 | hosted, store | `ConnectionsEnd`, `EnclavesEnd`, `HostedColdReturnAfterDelete`, `HostedDataGone`, `TeamDeletion` (hosted) | — |
 | [LIFE-5](#life-5) | P1 | hosted | `RolledBackLog`, `SiteLoss`, `SiteLossPastAnErasure` (hosted) | — |
 | [LIFE-6](#life-6) | P0 | two-versions | `EveryBlock`, `FormatTurnOn` (two-versions) | `HostedEvsProcessRollback`: TestE2eUserLife6 runs it itself; life6-stock-private.sh runs it alone |
 | [LIFE-7](#life-7) | P1 | default | `EachNotice`, `HostedRetiredPhones`, `TwoNetworks`, `WrongClock` (default) | — |
@@ -23182,7 +23209,7 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 | [HUMAN-7](#human-7) | P1 | none | `Console`, `Presence` (default) | every variant: a stand-in's dialog does not follow the person to another device yet (QD-2000) |
 | [HUMAN-8](#human-8) | P0 | default | — | — |
 | [HUMAN-9](#human-9) | P1 | none | `Schedule`, `Unattended` (default) | every variant: an enclave's run cannot ask on the person's phone for a stand-in yet (QD-2000) |
-| [HUMAN-10](#human-10) | P0 | none | `AttachedRecord`, `Enclave`, `Page`, `Service` (default) | every variant: an enclave's bash has no dialog yet (QD-2000) and the bench no log audit and no lures |
+| [HUMAN-10](#human-10) | P0 | none | `AttachedRecord`, `Enclave`, `Lures`, `Page`, `Service` (default) | every variant: an enclave's bash has no dialog yet (QD-2000). The tests below hold the rest |
 <!-- /schedule -->
 
 #### 11.3.27 INST: Getting started: `ur setup`, the harness checklist, the uninstall script and `ur doctor`
@@ -23224,7 +23251,7 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 <!-- schedule: FILE -->
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
-| [FILE-1](#file-1) | P0 | default | `Restart` (default) | — |
+| [FILE-1](#file-1) | P0 | default | `IndexedAfterLongAway`, `Restart` (default) | — |
 | [FILE-2](#file-2) | P1 | default | — | — |
 | [FILE-3](#file-3) | P0 | default | — | — |
 | [FILE-4](#file-4) | P0 | default | — | — |
@@ -23340,7 +23367,7 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 | [TMPL-5](#tmpl-5) | P0 | default | `Agent`, `Limit` (default) | — |
 | [TMPL-6](#tmpl-6) | P0 | default | `Notes` (default) | — |
 | [TMPL-7](#tmpl-7) | P0 | default | `Pins`, `Refused` (default) | — |
-| [TMPL-8](#tmpl-8) | P1 | default | `Attempts` (default) | — |
+| [TMPL-8](#tmpl-8) | P1 | default | `Attempts`, `ToolFixes` (default) | — |
 | [TMPL-9](#tmpl-9) | P1 | default | `Marks`, `Update` (default) | — |
 | [TMPL-10](#tmpl-10) | P1 | default | `Guardrails` (default) | — |
 | [TMPL-11](#tmpl-11) | P1 | default | `Gate`, `Weekly` (default) | — |
@@ -23514,7 +23541,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
 | [TEE-1](#tee-1) | P0 | default | — | — |
-| [TEE-2](#tee-2) | P0 | default | `ThreeMachines` (default) | `NamedCustodians`: no device names the custodian of a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
+| [TEE-2](#tee-2) | P0 | default | `ColdBroker`, `ThreeMachines` (default) | `NamedCustodians`: no device names the custodian of a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
 | [TEE-3](#tee-3) | P0 | default | `CreateSheet`, `OwnCloudEnclave` (default) | — |
 | [TEE-4](#tee-4) | P0 | default | — | `CustodyEvidence`: no device accepts custody evidence for a seller's machine yet: the custody verifier is held (DESIGN-COMPUTE.md 19, attest-m15-02) |
 | [TEE-5](#tee-5) | P0 | default | — | `AnyVerifiedSeller`: nothing starts a run at another verified seller (DESIGN-COMPUTE.md 19, infer-m15-02) |
@@ -23601,7 +23628,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [IREV-7](#irev-7) | P0 | default | — | — |
 | [IREV-8](#irev-8) | P0 | default | — | — |
 | [IREV-9](#irev-9) | P1 | default | — | — |
-| [IREV-10](#irev-10) | P1 | default | `Switches`, `Template` (default) | — |
+| [IREV-10](#irev-10) | P1 | default | `Agent`, `Setups`, `Switches`, `Template` (default) | — |
 | [IREV-11](#irev-11) | P1 | default | — | — |
 | [IREV-12](#irev-12) | P2 | default | — | — |
 <!-- /schedule -->
@@ -23620,7 +23647,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [CACHE-7](#cache-7) | P0 | default | `Messages` (default) | — |
 | [CACHE-8](#cache-8) | P0 | default | `Direct` (default) | — |
 | [CACHE-9](#cache-9) | P1 | default | `Direct` (default) | — |
-| [CACHE-10](#cache-10) | P0 | default | `Gemini` (default) | `LongerWrites`: nothing tells the broker which cache writes were bought for 12 hours, and how it learns that is for the owner to decide (D-CACHE-13) |
+| [CACHE-10](#cache-10) | P0 | default | `Gemini`, `LongerWrites` (default) | — |
 | [CACHE-11](#cache-11) | P0 | default | — | — |
 | [CACHE-12](#cache-12) | P1 | default | — | — |
 | [CACHE-13](#cache-13) | P1 | default | — | — |
@@ -23652,7 +23679,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [DEC-7](#dec-7) | P0 | default | — | — |
 | [DEC-8](#dec-8) | P1 | default | — | — |
 | [DEC-9](#dec-9) | P0 | default | — | — |
-| [DEC-10](#dec-10) | P0 | default | `Browser`, `Island` (default) | `BrowserPolicy`: ur.io's page cannot fetch a newer policy, and which origin serves it one is for the owner to decide (DESIGN-COMPUTE.md 5.4) |
+| [DEC-10](#dec-10) | P0 | default | `Browser`, `BrowserPolicy`, `Island` (default) | — |
 | [DEC-11](#dec-11) | P1 | default | — | — |
 | [DEC-12](#dec-12) | P0 | default | — | — |
 | [DEC-13](#dec-13) | P0 | default | — | — |
@@ -23673,7 +23700,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [MERGE-5](#merge-5) | P0 | default | — | — |
 | [MERGE-6](#merge-6) | P0 | default | `Interrupted` (default) | — |
 | [MERGE-7](#merge-7) | P0 | default | — | — |
-| [MERGE-8](#merge-8) | P0 | default | — | — |
+| [MERGE-8](#merge-8) | P0 | default | `ApproverGone`, `TwoApprovers` (default) | — |
 | [MERGE-9](#merge-9) | P0 | default | — | — |
 | [MERGE-10](#merge-10) | P1 | default | — | — |
 | [MERGE-11](#merge-11) | P0 | default | — | — |

@@ -1006,6 +1006,24 @@ func (self *EvsPinStore) reseedCount(repoId Id, refId Id) uint64 {
 	return self.refReseedCounts[evsRefKey{repoId: repoId, refId: refId}]
 }
 
+// How often history of the repo that this device knew went since the store opened: each time an EvsReseed or an import
+// lowered one of its refs, and each import it took, which may lower none. What a reader keeps of the repo in memory is
+// of a history that may be gone once this moved.
+func (self *EvsPinStore) repoLossCount(repoId Id) uint64 {
+	if !self.bound.Load() {
+		return 0
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	count := uint64(len(self.repoIdImports[repoId]))
+	for key, reseeds := range self.refReseedCounts {
+		if key.repoId == repoId {
+			count += reseeds
+		}
+	}
+	return count
+}
+
 // Whether a verified EvsReseed or an import lowered the ref's pin since ask: a head below the pin asked at is no fork then,
 // and the read is stale.
 func (self *EvsPinStore) fellSince(repoId Id, refId Id, ask *evsPinAsk) bool {

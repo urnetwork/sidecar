@@ -354,6 +354,50 @@ func TestTlsHttpStripsTheVisitorsCredentialsPerMode(t *testing.T) {
 	}
 }
 
+// A service reads more than an underscore as the dash: PHP turns a dot in a header's name into an underscore, and an
+// older CGI server every character but a letter or a digit, so a visitor's X.Forwarded.Host is HTTP_X_FORWARDED_HOST
+// too, beside the front's own. No such spelling of an X-Forwarded- name reaches the service on any route, nor one of an
+// Ur- name on a sign-in audience's optional route; a name that only resembles them does.
+func TestTlsHttpStripsEverySpellingAServiceReadsAsOneName(t *testing.T) {
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		grant := fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		grant.OpenRoutes = true
+		fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}, {Prefix: "/maybe", Mode: AclTlsRouteModeOptional},
+			{Prefix: "/open", Mode: AclTlsRouteModePublic}}, nil)
+	})
+	client := fixture.httpClient(tlsAlpnHttp11)
+	for _, c := range []struct {
+		path string
+		want []string
+	}{
+		{path: "/maybe", want: []string{"urgent.note", "x.forwarder.name"}},
+		{path: "/open/x", want: []string{"ur.network", "ur~user", "urgent.note", "x.forwarder.name"}},
+	} {
+		request := tlsAudienceTestRequest(t, c.path, "", false)
+		for _, name := range []string{"X.Forwarded.Host", "x.forwarded-proto", "X-Forwarded.Port", "X~Forwarded!For", "Ur.Network", "ur~user",
+			"Urgent.Note", "X.Forwarder.Name"} {
+			request.Header[name] = []string{"visitor"}
+		}
+		if response, _ := tlsFrontTestDo(t, client, request); response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", c.path, response.StatusCode)
+		}
+		header := fixture.backend.nextRequest(t).header
+		marked := []string{}
+		for name := range header {
+			if strings.ContainsAny(name, ".~!") {
+				marked = append(marked, strings.ToLower(name))
+			}
+		}
+		slices.Sort(marked)
+		if !slices.Equal(marked, c.want) {
+			t.Errorf("%s: the service got %q, want %q", c.path, marked, c.want)
+		}
+		if values := header.Values("X-Forwarded-Host"); !slices.Equal(values, []string{tlsFrontTestServerName}) {
+			t.Errorf("%s: X-Forwarded-Host %q", c.path, values)
+		}
+	}
+}
+
 // §13.9's system publish with built-in routes (the seam for DESIGN-COMPUTE §29.11's share page): its component handler
 // reads the signed-in visitor from the request's context, with no token and no Authorization header, on a required
 // route; on a public route it reads none, though the visitor is signed in; and the visitor's own Authorization never
