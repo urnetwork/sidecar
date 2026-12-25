@@ -22,7 +22,8 @@
 //	          refs table), so one another sidecar signed is consumed unrecorded
 //	erased    a signed ERASE consumes its deposit without a message. If a deposit-only ERASE races the mailbox push,
 //	          the post-commit check withholds callbacks. Readers mask the signed message id and a repo admin's next
-//	          pass destroys any new body and index slots under the original erasure id (mail_erase_late.go)
+//	          pass destroys any new body and index slots under the original erasure id (mail_erase_late.go). An
+//	          erasure that fails there holds back no mail: the pass goes on, and answers its error at its end
 //	trailer   the plaintext splits into the message and its MailDeposit (mail_ingest_reader.go); one that does not
 //	          split, or names no recipient, is consumed unrecorded, and one of an unknown version or past this
 //	          reader's bound stands for a reader that knows it
@@ -712,29 +713,38 @@ func (self *MailIngestor) Ingest(ctx context.Context) (*MailIngestPass, error) {
 	if _, err := self.erased.refresh(ctx, self.repo.Erasures); err != nil {
 		return pass, err
 	}
-	if err := self.reconcileErased(ctx); err != nil {
-		return pass, err
+	// An erasure that cannot be finished, as one in a month with an i/ segment that does not parse, holds back no mail:
+	// the read above names what it erased, so none of that is written again. Its error is answered once the mail is in,
+	// and the next pass takes it up again after RetryInterval.
+	erasedErr := self.reconcileErased(ctx)
+	if err := self.ingestRefs(ctx, pass); err != nil {
+		return pass, errors.Join(err, erasedErr)
 	}
+	self.eraseTrash(ctx)
+	return pass, erasedErr
+}
+
+// Every depositor's ref, in id order. The first failure stops the walk.
+func (self *MailIngestor) ingestRefs(ctx context.Context, pass *MailIngestPass) error {
 	// a person's verdict since the last pass, on this device or another, is taught by a scorer of its own
 	self.scorer.Refresh()
 	depositorIds, err := self.repo.Depositors(ctx)
 	if err != nil {
-		return pass, err
+		return err
 	}
 	for _, depositorId := range depositorIds {
 		if err := ctx.Err(); err != nil {
-			return pass, err
+			return err
 		}
 		if self.authority.DepositorClass(self.repoId, depositorId, nil) == MailDepositorReceipts {
 			// an owner-bound repo's reader's receipt ref, which the record ingests: never opened here
 			continue
 		}
 		if err := self.ingestRef(ctx, depositorId, pass); err != nil {
-			return pass, err
+			return err
 		}
 	}
-	self.eraseTrash(ctx)
-	return pass, nil
+	return nil
 }
 
 // Erases what has stood in trash for its retention, at most once a TrashInterval: see the file header's trash row. An

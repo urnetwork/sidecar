@@ -488,6 +488,44 @@ func TestHarnessRunWaitsAlikeOnBothHarnesses(t *testing.T) {
 	}
 }
 
+// Why a run was cut short can hold a secret, as the output of a test that failed does. The wait then answers all but those
+// words, and says so: a refusal of the whole result would tell the asker at every wait nothing of its run's end. A secret
+// in the run's own result still refuses it.
+func TestHarnessRunWaitLeavesOutAReasonWithASecret(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	env.connected.choices = testAttachedChoices("codex", "gpt-5", "laptop", "mmm", false)
+	run := &mcpHarnessRunOut{}
+	env.data("harness_run", map[string]any{"harness": "codex", "model": "gpt-5", "task": "t"}, run)
+	token := "ur_sk_" + "synthetic0value"
+	ended := func(result string, reason string) {
+		env.connected.setProgress(run.Run, sidecar.AttachedTaskProgress{Reason: reason, HarnessSubagentProgress: &sidecar.HarnessSubagentProgress{
+			State: sidecar.HarnessSubagentDone, Result: result, StopReason: sidecar.HarnessStopCheckFailed}})
+	}
+	for _, c := range []struct {
+		reason   string
+		withheld bool
+	}{
+		{reason: "tests failed\nwant 3 rows, got 2"},
+		{reason: "tests failed\n" + token + " is not the key that was asked for", withheld: true},
+		{reason: "tests failed\nservice_token = 9f4kQ2x7Lm1Zp8Rt5Vw3\n", withheld: true},
+	} {
+		ended("two findings", c.reason)
+		waited := &mcpHarnessRunWaitOut{}
+		env.data("harness_run_wait", map[string]any{"run": run.Run}, waited)
+		if waited.State != sidecar.HarnessSubagentDone || waited.StopReason != sidecar.HarnessStopCheckFailed || !strings.Contains(waited.Result, "two findings") {
+			t.Errorf("%q: the wait answers %+v", c.reason, waited.HarnessSubagentProgress)
+		}
+		if shown := strings.HasPrefix(waited.Reason, McpUntrustedBegin) && strings.Contains(waited.Reason, c.reason); shown == c.withheld ||
+			c.withheld && waited.Reason != mcpHarnessReasonWithheld {
+			t.Errorf("%q: the wait says why with %q", c.reason, waited.Reason)
+		}
+	}
+	ended("the key is\n"+token, "")
+	if response := env.refusal("harness_run_wait", map[string]any{"run": run.Run}); response.Error.Code != McpCodeResultRefused {
+		t.Errorf("a result with a token: %+v", response.Error)
+	}
+}
+
 // One timeout, in either unit: none takes the default, 0 reads the progress now, a long one is cut to the most a wait
 // may take and to what the call's own timeout leaves; two, or a negative one, are refused.
 func TestHarnessRunWaitTakesOneTimeout(t *testing.T) {
