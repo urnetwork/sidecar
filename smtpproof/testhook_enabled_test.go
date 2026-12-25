@@ -154,7 +154,7 @@ func TestAServerRecordDuringVerificationHoldsTheMessage(t *testing.T) {
 		}()
 		<-reached
 
-		late := tlsFrameRecord(tlsRecordApplicationData, tlsVersion12, make([]byte, 64))
+		late := testLateServerRecord(1, 64)
 		if err := open.gate.ServerRecord(late); err != nil {
 			t.Fatalf("%s: %v", leg.name, err)
 		}
