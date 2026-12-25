@@ -247,7 +247,7 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 		if kept == nil || kept.n != j {
 			return nil, fmt.Errorf("no kept entry at %d", j)
 		}
-		next := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs())
+		next, waiting := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()), state.waitingCodes()
 		if kept.verdict.Accepted() {
 			switch kept.entry.GetKind() {
 			case bridge.AuthEntryKindStatement:
@@ -257,6 +257,7 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 				if err := configApplyStatement(next, kept.statement, false); err != nil {
 					return nil, fmt.Errorf("the statement at %d: %w", j, err)
 				}
+				configCloseWaitingCodes(next, waiting)
 				configAdvanceShrinks(state, next, configEntryEffects(kept.statement, nil))
 				next.addRing(kept.n, kept.statement.id)
 			case bridge.AuthEntryKindTick:
@@ -266,6 +267,7 @@ func (self *configStateHistory) rebuild(view *configHistoryView, k uint64) (*Con
 				if err := configApplyTick(next, kept.tick, kept.activations); err != nil {
 					return nil, fmt.Errorf("the tick at %d: %w", j, err)
 				}
+				configCloseWaitingCodes(next, waiting)
 				configAdvanceShrinks(state, next, configEntryEffects(nil, kept.activations))
 			default:
 				return nil, fmt.Errorf("a base at %d, which the window keeps", j)

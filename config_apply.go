@@ -755,8 +755,9 @@ func (self *ConfigLog) applyStatement(state *ConfigState, kept *configKeptEntry)
 		kept.verdictHeld = false
 	}
 	if err == nil {
-		next := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs())
+		next, waiting := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()), state.waitingCodes()
 		if err = configApplyStatement(next, statement, false); err == nil {
+			configCloseWaitingCodes(next, waiting)
 			kept.statement = statement
 			if statement.completes != nil {
 				kept.verdict.CompletedProposalId = configCompletedProposalId(statement)
@@ -1011,10 +1012,12 @@ func (self *ConfigLog) applyTick(state *ConfigState, kept *configKeptEntry) (*Co
 	if err := self.heldVetoFork(kept, activations); err != nil {
 		return nil, err
 	}
+	waiting := state.waitingCodes()
 	if err := configApplyTick(next, tick, activations); err != nil {
 		kept.verdict.Refusal = err
 		return newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()).finish(), nil
 	}
+	configCloseWaitingCodes(next, waiting)
 	configAdvanceShrinks(state, next, configEntryEffects(nil, activations))
 	kept.tick, kept.activations = tick, activations
 	return next.finish(), nil

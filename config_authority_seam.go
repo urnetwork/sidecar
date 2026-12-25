@@ -36,6 +36,13 @@ type SidecarAuthorityProposals interface {
 	Settings() *bridge.ProjectionSettings
 }
 
+// What an authority says of a recovery code that others still have to sign (config_recovery_ask.go). Optional beside
+// SidecarAuthority: without it none is known to wait.
+type SidecarAuthorityCodes interface {
+	// The hash of its signing key, nil for none: the newest that a device of the member's own proposed.
+	WaitingRecoveryKey(memberId Id) []byte
+}
+
 // Whether an authority's log carried one statement at an entry, for who has to know that what the state shows is that
 // statement's doing and no other's. Optional beside SidecarAuthority; one without it can't say so.
 type SidecarAuthorityEntries interface {
@@ -350,6 +357,15 @@ func (self *ConfigAuthority) PendingProposal(proposalId []byte) *bridge.Proposal
 		return nil
 	}
 	return proto.Clone(proposal.row).(*bridge.ProposalRow)
+}
+
+// See SidecarAuthorityCodes; none before the first read.
+func (self *ConfigAuthority) WaitingRecoveryKey(memberId Id) []byte {
+	state := self.client.State()
+	if state == nil {
+		return nil
+	}
+	return state.WaitingRecoveryKey(memberId)
 }
 
 // What signerId's signature is worth on an admission of sidecarId under memberId; nothing before the first read.

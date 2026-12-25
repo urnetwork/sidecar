@@ -125,7 +125,8 @@ const (
 	// a RecoveryVeto
 	ConfigProposalVetoed
 	// a RecoveryRebind of its subject or of a member whose key signed it, an AdminSet change, its subject's removal,
-	// a cascade that voided the binding of a key that signed it, or an Owner's newer recovery that let its device in
+	// a cascade that voided the binding of a key that signed it, or an Owner's newer recovery that let its device in; and
+	// what ends a recovery code that waits (config_recovery_ask.go)
 	ConfigProposalVoided
 )
 
@@ -232,44 +233,58 @@ func configRecoveryBindingFields(body proto.Message) (memberBytes []byte, prevSh
 // A RecoveryBind or RecoveryRebind: a member of this state; a 32-byte key hash no other member ever bound; prev_sha256
 // the binding in effect, empty for a first binding and for the one that follows a cascade's void, which left none
 // (QD-1034); for a rebind a binding to replace and a reason; signed by the member's consented device (§8.5), with
-// authority for an AdminSet member.
+// authority for an AdminSet member and for one who holds a right by an own role, who asks for it first
+// (config_recovery_ask.go).
 func configCheckRecoveryBinding(state *ConfigState, statement *configStatement) error {
-	memberBytes, prevSha256, keySha256, reason, rebind := configRecoveryBindingFields(statement.body)
-	memberId, err := IdFromBytes(memberBytes)
+	memberId, signer, err := state.checkBinding(statement)
 	if err != nil {
-		return fmt.Errorf("%w: a member_id of %d bytes", ErrConfigRule, len(memberBytes))
-	}
-	member := state.members[memberId]
-	switch {
-	case member == nil:
-		return fmt.Errorf("%w: no such member", ErrConfigRule)
-	case len(keySha256) != sha256.Size:
-		return fmt.Errorf("%w: a key hash of %d bytes", ErrConfigRule, len(keySha256))
-	case !bytes.Equal(prevSha256, member.GetRecoveryKeySha256()):
-		return fmt.Errorf("%w: prev_sha256 is not the binding in effect", ErrConfigRule)
-	case rebind && len(member.GetRecoveryKeySha256()) == 0:
-		return fmt.Errorf("%w: a rebind with no binding to replace", ErrConfigRule)
-	case rebind && (reason < bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE || bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE < reason):
-		return fmt.Errorf("%w: a rebind's reason %d", ErrConfigRule, reason)
-	}
-	if boundTo, bound := state.recoveryKeyMember(keySha256); bound && boundTo != memberId {
-		return fmt.Errorf("%w: another member's recovery key", ErrConfigRule)
-	}
-	acl, err := state.aclOf(statement.signers)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrConfigRule, err)
-	}
-	signer, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return signerMemberId == memberId && acl.ConsentedFor(signerId, memberId)
-	})
-	if !ok {
-		return fmt.Errorf("%w: a recovery binding needs its member's consented device", ErrConfigAuthority)
+		return err
 	}
 	if state.memberProtected(memberId) && !state.authorityAt(statement.signers, ConfigTargets{}, statement.timeMs) {
 		return fmt.Errorf("%w: the recovery binding of an AdminSet member, or of one who holds rights, without authority", ErrConfigAuthority)
 	}
 	statement.rowSigner = signer
 	return nil
+}
+
+// A RecoveryBind or RecoveryRebind but the authority it takes: whose it is, and which of its signers is the member's
+// consented device.
+func (self *ConfigState) checkBinding(statement *configStatement) (Id, ConfigSigner, error) {
+	refused := func(reason error, format string, args ...any) (Id, ConfigSigner, error) {
+		return Id{}, ConfigSigner{}, fmt.Errorf("%w: "+format, append([]any{reason}, args...)...)
+	}
+	memberBytes, prevSha256, keySha256, reason, rebind := configRecoveryBindingFields(statement.body)
+	memberId, err := IdFromBytes(memberBytes)
+	if err != nil {
+		return refused(ErrConfigRule, "a member_id of %d bytes", len(memberBytes))
+	}
+	member := self.members[memberId]
+	switch {
+	case member == nil:
+		return refused(ErrConfigRule, "no such member")
+	case len(keySha256) != sha256.Size:
+		return refused(ErrConfigRule, "a key hash of %d bytes", len(keySha256))
+	case !bytes.Equal(prevSha256, member.GetRecoveryKeySha256()):
+		return refused(ErrConfigRule, "prev_sha256 is not the binding in effect")
+	case rebind && len(member.GetRecoveryKeySha256()) == 0:
+		return refused(ErrConfigRule, "a rebind with no binding to replace")
+	case rebind && (reason < bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE || bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE < reason):
+		return refused(ErrConfigRule, "a rebind's reason %d", reason)
+	}
+	if boundTo, bound := self.recoveryKeyMember(keySha256); bound && boundTo != memberId {
+		return refused(ErrConfigRule, "another member's recovery key")
+	}
+	acl, err := self.aclOf(statement.signers)
+	if err != nil {
+		return refused(ErrConfigRule, "%w", err)
+	}
+	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
+		return signerMemberId == memberId && acl.ConsentedFor(signerId, memberId)
+	})
+	if !ok {
+		return refused(ErrConfigAuthority, "a recovery binding needs its member's consented device")
+	}
+	return memberId, signer, nil
 }
 
 // A RecoveryBind or RecoveryRebind's effect: the binding, newest first, with its signer and position, in effect from

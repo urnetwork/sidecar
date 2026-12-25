@@ -964,6 +964,7 @@ func (self *ConfigLog) reapplyStatement(next *configStateBuilder, view *ConfigSt
 	if err != nil {
 		return nil, fmt.Errorf("the tail's entry %d took effect and is no statement this log reads: %w", kept.n, err)
 	}
+	waiting := view.waitingCodes()
 	var effectErr error
 	switch body := statement.body.(type) {
 	case *protocol.AuthorityProposal:
@@ -1007,6 +1008,7 @@ func (self *ConfigLog) reapplyStatement(next *configStateBuilder, view *ConfigSt
 	if effectErr != nil {
 		self.log.Infof("[config]%s entry %d's effect ends at the base: %v", self.networkId, kept.n, effectErr)
 	}
+	configCloseWaitingCodes(next, waiting)
 	configAdvanceShrinks(view, next, configEntryEffects(statement, nil))
 	next.addRing(statement.n, statement.id)
 	return statement, nil
@@ -1035,9 +1037,11 @@ func (self *ConfigLog) reapplyTick(next *configStateBuilder, view *ConfigState, 
 		configDeriveStatement(view, &statement)
 		activations = append(activations, configActivation{proposalId: [sha256.Size]byte(proposalId), statement: &statement})
 	}
+	waiting := view.waitingCodes()
 	if err := configApplyTick(next, tick, activations); err != nil {
 		self.log.Infof("[config]%s tick %d's effect ends at the base: %v", self.networkId, kept.n, err)
 	}
+	configCloseWaitingCodes(next, waiting)
 	configAdvanceShrinks(view, next, configEntryEffects(nil, activations))
 	return tick, activations, nil
 }
