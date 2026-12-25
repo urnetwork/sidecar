@@ -13228,11 +13228,11 @@ ahead     any call may start as one with background: true, an argument every too
           becomes a job only once it has started, so its approval and keys hold as for any call
 tools     job_read(id, from?, lines?): its output so far, or its result once it ended
           job_wait(ids, any|all, timeout): returns when one or all have ended, or at the timeout with those
-          ended so far, for an agent with nothing else to do; the ended jobs' own messages come with its answer,
-          never as one more turn after it
-once      a job's message whose whole result a job tool's answer in the same run already gave names the job, its
-          call, how it ended and the tool that gave it, and not the result again
+          ended so far, for an agent with nothing else to do
           job_stop(id): ends it as its tool's own stop does, keeping its output so far
+once      an ended job's own message comes with the answer of job_wait or job_read that gives its result, never as
+          one more turn after it. A job's message whose whole result a job tool's answer in the same run already
+          gave names the job, its call, how it ended and the tool that gave it, and not the result again
 limits    the hosts' capacity admits each job (§35.15), and a backstop stops runaway launches: 8 jobs at once
           per agent, or the logical cores of the hosts the agent may place work on if that is more (Q-PAR-6);
           the next is queued, shown in the run and the agent's card, and starts as one ends, first-pass work
