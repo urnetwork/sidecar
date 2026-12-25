@@ -149,6 +149,11 @@ type MailBinding struct {
 	// Retires a burner's DKIM selector at its burn (SmtpDkimKeys.Retire, MAIL-M9-03): nil retires nothing here, and
 	// the device that published the selector retires its own once it reads the burn.
 	BurnerSelectors MailBurnerSelectors
+	// Has DNS refuse mail at burned labels for good, answering those it now refuses at (mail_burner_bounce.go): at most
+	// MailBurnedLabelsMaxCount a call. Nil publishes none.
+	PublishBurned func(ctx context.Context, labels []string) ([]string, error)
+	// The labels the zone read at this binding refuses mail at, those it shows this device.
+	BouncingLabels []string
 	// §5.4's search, which *Sidecar answers on its installed engine (Sidecar.Search): nil searches nothing, so a mail
 	// search and IMAP's text terms answer unavailable (mail_search.go).
 	Search func(ctx context.Context, request *SearchRequest) (*SearchStream, error)
@@ -460,6 +465,10 @@ type MailClient struct {
 	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
 	// closed with the client (mail_remote_wake.go)
 	pairedWake any
+	// when api last answered that DNS refuses mail at a burned label, and until when the next publish waits, under
+	// stateLock (mail_burner_bounce.go)
+	burnedKnownTimes map[string]time.Time
+	burnedWaitTime   time.Time
 }
 
 // The unsubscribe requests this device sends (mail_unsubscribe.go).

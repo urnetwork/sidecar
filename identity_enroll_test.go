@@ -313,7 +313,7 @@ func newTestEnrollWorldOn(t *testing.T, backend SidecarStoreBackend) *testEnroll
 	settings.Log = world.log
 	world.sidecar = newTestRunningSidecar(t, instance, nil, settings)
 	world.sidecar.sidecarApi.setTransport(world.api)
-	world.sidecar.hostStores = func() []SidecarHostCredentialStore { return nil }
+	world.sidecar.hostStores = func(bool) []SidecarHostCredentialStore { return nil }
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 	return world
 }
@@ -420,7 +420,7 @@ func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 	start := func(instance *SidecarInstance, api *testEnrollApi, networkId *Id) *Sidecar {
 		running := newTestRunningSidecar(t, instance, networkId, testSidecarSettings(newTestSidecarPlatform()))
 		running.sidecarApi.setTransport(api)
-		running.hostStores = func() []SidecarHostCredentialStore { return nil }
+		running.hostStores = func(bool) []SidecarHostCredentialStore { return nil }
 		return running
 	}
 	apis := []*testEnrollApi{newTestEnrollApi(t), newTestEnrollApi(t)}
@@ -755,10 +755,10 @@ func TestHostStoreRefusesEnroll(t *testing.T) {
 		kinds []string
 	}{
 		{name: "empty", goos: "darwin", files: map[string]string{}, kinds: nil},
-		{name: "empty by_jwt", goos: "darwin", files: map[string]string{
+		{name: "empty by_jwt", goos: "linux", files: map[string]string{
 			"Documents/.by/.auth_state": `{"version":1,"by_jwt":"","by_client_jwt":"synthetic"}`,
 		}, kinds: nil},
-		{name: "documents", goos: "darwin", files: map[string]string{
+		{name: "documents", goos: "linux", files: map[string]string{
 			"Documents/.by/.auth_state": `{"version":1,"by_jwt":"synthetic.network.jwt"}`,
 		}, kinds: []string{"app"}},
 		{name: "container", goos: "darwin", files: map[string]string{
@@ -785,7 +785,7 @@ func TestHostStoreRefusesEnroll(t *testing.T) {
 		for name, content := range c.files {
 			writeFile(filepath.Join(home, name), content)
 		}
-		roots := &hostStoreRoots{goos: c.goos, home: home}
+		roots := &hostStoreRoots{goos: c.goos, home: home, mayAsk: true}
 		stores := hostCredentialStoresIn(roots)
 		kinds := []string{}
 		for _, store := range stores {
@@ -796,7 +796,7 @@ func TestHostStoreRefusesEnroll(t *testing.T) {
 		}
 		if 0 < len(c.kinds) {
 			world := newTestEnrollWorld(t)
-			world.sidecar.hostStores = func() []SidecarHostCredentialStore {
+			world.sidecar.hostStores = func(bool) []SidecarHostCredentialStore {
 				return hostCredentialStoresIn(roots)
 			}
 			if err := world.enroll(context.Background()); !errors.Is(err, ErrSidecarHostCredentialStore) {
@@ -823,7 +823,10 @@ func TestEnrolledSidecarAlarmsForHostStore(t *testing.T) {
 		}
 	})
 	defer remove()
-	world.sidecar.hostStores = func() []SidecarHostCredentialStore {
+	world.sidecar.hostStores = func(mayAsk bool) []SidecarHostCredentialStore {
+		if mayAsk {
+			t.Error("the alarm lets the system ask the person")
+		}
 		return []SidecarHostCredentialStore{{Kind: "app"}}
 	}
 	world.sidecar.alarmHostCredentialStores()

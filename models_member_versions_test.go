@@ -49,8 +49,9 @@ func TestMemberFileIsReadPastARemovedDevicesVersions(t *testing.T) {
 				t.Fatal(err)
 			}
 			readCount += 1
-			// the newest version again, the bound's, and the bytes of the one that counts
-			if rounds := world.vault.roundCount - before; bound+2 < rounds {
+			// the newest version again, the bound's, each with its bytes since a removed device's settings still say
+			// something (owner decision 1135), and the bytes of the one that counts
+			if rounds := world.vault.roundCount - before; 2*bound+2 < rounds {
 				t.Fatalf("read %d over %d versions took %d rounds", readCount, looseCount, rounds)
 			}
 			if read.Source == MemberHarnessConfigSourceFile {
@@ -537,7 +538,8 @@ func TestMemberFileWalkGoesOnBelowNewerVersions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rounds := world.vault.roundCount - before; bound+3 < rounds {
+		// a version of the phone costs its bytes too
+		if rounds := world.vault.roundCount - before; 2*bound+3 < rounds {
 			t.Fatalf("read %d took %d rounds", readCount, rounds)
 		}
 		if read.Source == MemberHarnessConfigSourceFile {

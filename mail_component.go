@@ -556,6 +556,10 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 			self.log.Warningf("[mail]burned labels' selectors did not all retire: %v", err)
 		}
 	}
+	// a burn made offline, by another device or at a rotation's end has DNS refuse its label's mail (mail_burner_bounce.go)
+	if _, err := self.PublishBurnedLabels(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]burned labels are not all refused in dns yet: %v", err)
+	}
 	return true
 }
 
@@ -681,6 +685,9 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	binding.Sign = func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return sidecar.Sign(purpose, signedType, body, nil)
 	}
+	if env != nil && env.SidecarApi != nil {
+		binding.PublishBurned = mailBurnedPublisher(env.SidecarApi, self.networkId, self.sidecarId, binding.Sign)
+	}
 	binding.RunTainted = sidecar.RunTainted
 	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
 	binding.Grace = func() *MailGrace {
@@ -700,6 +707,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		// what a burner label must not shadow, as this pass read it
 		publishedHosts := mailBurnerPublishedLabels(zone)
 		binding.PublishedHosts = func() []string { return publishedHosts }
+		binding.BouncingLabels = mailBouncingLabels(zone)
 	}
 	binding.Network = self.networkRow
 	binding.Config = sidecar.configState
