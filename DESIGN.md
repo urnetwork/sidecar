@@ -9726,7 +9726,10 @@ team_record (one live per team network; owner decision 303): filed, and a RepoDe
   tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only, and each
   Owner's or Admin's sidecar that writes config heads, while consented (8.5) and not read_only, so a Team
   whose creator's device is gone still administers its record; a Network or IT admin's sidecar is none by
-  being a config writer, unlike in the directory, since 8.5 lets neither role read the record. While a
+  being a config writer, unlike in the directory, since 8.5 lets neither role read the record. A row a
+  sidecar filed for itself, by the RepoCreate or a RepoAdmin{add}, counts only while it writes config heads
+  and is consented, so what a person's device administers as an Owner or Admin ends with that role, at the
+  AdminSet's position and with no RepoAdmin{remove}; one that another sidecar filed stands until removed. While a
   sidecar that a row has administer the record stands, one that is an admin by role alone files its own
   entries as deposits; once none stands, each keeps the record: its own stream, ingest and expiry (§16.8). One
   that a row lets only write takes deposits in and expires nothing, so it relieves none of them
