@@ -7,6 +7,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,4 +120,71 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 			t.Errorf("the ref the index names for a push of %s has %s, want %s", name, got, want)
 		}
 	}
+}
+
+// Of a branch with many pushes that broke at one of them, those before it come out and those from it on do not, and the
+// history is read for few of them, for each read takes as long as the repository is large.
+func TestStorageLeftJudgesFewOfABranchsPushes(t *testing.T) {
+	own, _ := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "push 0"}, own)
+	dir, tips := left.receiver.clone(), []EvsGitOid{left.tip}
+	for i := 1; i < 9; i += 1 {
+		tips = append(tips, left.receiver.commit(dir, map[string]string{"edit.txt": fmt.Sprint("push ", i)}))
+		if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+	}
+	const broken = 5
+	mount := left.receiver.mount
+	blob := strings.TrimSpace(evsTestGit(t, mount.BareDir, "rev-parse", tips[broken].String()+":edit.txt"))
+	if err := os.Remove(filepath.Join(mount.BareDir, "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	records, _, err := left.queue.leftBehind([32]byte{3}, false)
+	if err != nil || len(records) != len(tips) {
+		t.Fatalf("%d pushes stay, %v", len(records), err)
+	}
+	reads := filepath.Join(t.TempDir(), "reads")
+	mount.git = evsTestGitNoting(t, "--verify-objects", reads)
+	path := filepath.Join(t.TempDir(), "kept.bundle")
+	bundle, err := left.receiver.mounts.bundleGit(t.Context(), path, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloned := filepath.Join(t.TempDir(), "cloned")
+	evsTestGit(t, filepath.Dir(cloned), "clone", "-q", "--mirror", path, cloned)
+	for i, record := range records {
+		at := slices.IndexFunc(tips, func(tip EvsGitOid) bool { return tip.String() == record.Git.New })
+		if at < 0 || (bundle.Unread[i] == nil) != (at < broken) {
+			t.Errorf("push %d comes out with %v", at, bundle.Unread[i])
+			continue
+		}
+		if at < broken {
+			evsTestGit(t, cloned, "merge-base", "--is-ancestor", record.Git.New, bundle.Refs[i])
+		}
+	}
+	noted, err := os.ReadFile(reads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the branch, then the middle of what is not answered yet: push 4, push 6 and push 5
+	if count := strings.Count(string(noted), "\n"); count != 4 {
+		t.Errorf("the history was read %d times", count)
+	}
+}
+
+// The system git, which adds a line to the file at path for each command with argument.
+func evsTestGitNoting(t *testing.T, argument string, path string) *EvsGitRunner {
+	t.Helper()
+	wrapper := filepath.Join(t.TempDir(), "git")
+	text := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = " + argument + " ]; then\n\t\techo noted >> '" + path + "'\n\tfi\ndone\nexec '" +
+		evsTestGitRunner(t).Path() + "' \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewEvsGitRunner(t.Context(), wrapper, t.TempDir(), DefaultEvsSettings(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner
 }
