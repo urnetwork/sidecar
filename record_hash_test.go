@@ -639,20 +639,27 @@ func TestRecordHashesRefuseWhatTheirFormulasCannotHold(t *testing.T) {
 
 // What an approver and a spender refuse in a request: an unknown version or field, a risk SidecarRisk does not name,
 // no expiry, a payload_sha256 or action_id that is not its action's, and an action ParseStoredCanonicalAction refuses.
-// Version 3 is known from QD-2011, so 4 stands for a version this build does not know; its uses rules are
-// TestParseStoredApprovalRequestHoldsUsesToItsVersion's.
+// Version 3 is known from QD-2011 and version 4 names an earlier act, so 5 stands for one this build does not know; the
+// uses rules are TestParseStoredApprovalRequestHoldsUsesToItsVersion's.
 func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 	storedAction := testRecordStored(t, testRecordDnsAction())
 	cases := map[string]struct {
 		change func(request *protocol.ApprovalRequest)
 		err    error
 	}{
-		"version 4": {
+		"version 5": {
+			change: func(request *protocol.ApprovalRequest) {
+				request.Version = 5
+				request.Uses = 1
+			},
+			err: ErrApprovalVersionUnknown,
+		},
+		"version 4 without its earlier act": {
 			change: func(request *protocol.ApprovalRequest) {
 				request.Version = 4
 				request.Uses = 1
 			},
-			err: ErrApprovalVersionUnknown,
+			err: ErrRecordStoredInvalid,
 		},
 		"version 2 without its uses": {change: func(request *protocol.ApprovalRequest) { request.Version = 2 }, err: ErrRecordStoredInvalid},
 		"version 0":                  {change: func(request *protocol.ApprovalRequest) { request.Version = 0 }, err: ErrApprovalVersionUnknown},

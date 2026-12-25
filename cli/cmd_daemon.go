@@ -110,8 +110,10 @@ type urStatusReply struct {
 	// How long until another pass is taken, after too many wrong ones.
 	PassRetryAfterMs int64 `json:"pass_retry_after_ms,omitempty"`
 	// app, extension: stores on this host holding a network credential (D-TRUST-3), by kind alone.
-	CredentialStores []string              `json:"credential_stores,omitempty"`
-	Stats            *sidecar.SidecarStats `json:"stats,omitempty"`
+	CredentialStores []string `json:"credential_stores,omitempty"`
+	// The same stores in a person's words, with what to do about each (SidecarHostCredentialStore.Advice).
+	CredentialStoreAdvice []string              `json:"credential_store_advice,omitempty"`
+	Stats                 *sidecar.SidecarStats `json:"stats,omitempty"`
 	// Each network the daemon hosts, a failed one among them (CORE-M6-01).
 	Networks []urNetworkStatus `json:"networks,omitempty"`
 	// The local services' listeners, those the LAN reaches marked (§22.5).
@@ -815,6 +817,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				}
 				for _, store := range hostStores() {
 					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
+					reply.CredentialStoreAdvice = append(reply.CredentialStoreAdvice, store.Advice())
 				}
 				if networks, ok := target.(urNetworksTarget); ok {
 					reply.Networks = networks.networkStatuses()

@@ -431,7 +431,7 @@
 # joined yet.
 # v98, updated 2026-12-24 for the files of the models that run on a device (owner decision 1278). compute-12: they stand
 # in config as a dated version, and the api serves them from there. The object family in the blob store and the taskworker's
-# job go. The code still has both.
+# job go, and the code has neither any more (2026-12-25).
 # v99, updated 2026-12-25 for what a preservation hold keeps of a repo whose copy on our servers is removed (owner decision
 # 1284). evs-19 gains held/, where such objects stand until no hold covers the repo, and evs-1 how far the removal has
 # come. Moving a network's storage home isn't switched on, so held/ is empty.

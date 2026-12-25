@@ -194,6 +194,15 @@ message MailBurner {               // mailcfg burner/<h>/<blabel>, created only 
                                    //   rotated itself for stop now; 0 until rotated
 }
 
+message MailBurned {               // the body of a Signed, SIGNED_MAIL_BURNED, purpose mail-burned, by the burning
+                                   //   device's identity key, in POST /mail/burned (15.9): what api publishes a null
+                                   //   MX at. It holds no site, name, category or time, and api keeps none of it but
+                                   //   the records
+  bytes network_id = 1;
+  bytes sidecar_id = 2;            // the signer
+  repeated string labels = 3;      // word-number labels, sorted, none twice
+}
+
 message IndexEntry {               // one message in an i/ segment; every value is sealed and most are the sender's
   bytes id = 1;                    // the message id, which is the deposit id: 16 B
   string address = 2;              // the first of the deposit's recipients in this repo

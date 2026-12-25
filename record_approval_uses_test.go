@@ -134,8 +134,12 @@ func TestParseStoredApprovalRequestHoldsUsesToItsVersion(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	if _, err := parse(single, 4, 1); !errors.Is(err, ErrApprovalVersionUnknown) {
+	// version 4 names the act it repeats, which this one lacks (approvalRequestEarlierCheck)
+	if _, err := parse(single, 4, 1); !errors.Is(err, ErrRecordStoredInvalid) {
 		t.Errorf("version 4: %v", err)
+	}
+	if _, err := parse(single, 5, 1); !errors.Is(err, ErrApprovalVersionUnknown) {
+		t.Errorf("version 5: %v", err)
 	}
 }
 

@@ -1,7 +1,7 @@
 //go:build !sidecar_http && !js && !ios_extension
 
 // MAIL-M8-01's burners on MAIL-M7-17's client world: S10's receive-only half (a burner receives, a burned label gets
-// 550 5.1.1 with no DNS or server change, and a receive-only burner makes no child); a kill after the record's push,
+// 550 5.1.1 from the device, its record in DNS being mail_burner_bounce_test.go's); a kill after the record's push,
 // then a retry, leaving one burner and one vault entry; a burned label never drawn again; the local limits on a fake
 // clock; the first burner's copy under each coverage value; a label shadowing a published host skipped; and the label
 // DRBG drawing the same candidates from the same key.
@@ -144,9 +144,8 @@ func (self *mailBurnerTestWorld) resolve(address string) *MailAddressLookup {
 var testMailBurnerLabelPattern = regexp.MustCompile(`^[a-z]+-[0-9]{4}$`)
 
 // S10's receive-only half: a burner receives under the network's label, a burned label gets 550 5.1.1 (unknown to
-// mailcfg) with no call to the server and no record of its own beyond mailcfg's, and the vault entry reads burned. A
-// receive-only burner is no replying one, so it makes no child.
-func TestMailBurnerReceivesThenABurnedLabelGets550WithNoDnsChange(t *testing.T) {
+// mailcfg) with no call to the routes a creation reads, and the vault entry reads burned.
+func TestMailBurnerReceivesThenABurnedLabelGets550(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
 	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "https://shop.example.org/signup"})

@@ -9,6 +9,7 @@
 //	                          smtpedge's own check (§14.5), wired with M9's SMTP tasks
 //	receivers, local server   mail:<alias> for send or listen through AclEngine.AllowAlias, which reads the aliases
 //	                          AclLocalPolicy keeps on the device (§15.10)
+//	/mail/burned              a member's own device that may write mailcfg's burner records: MayBurnMailAddress
 //	mailcfg records           a receiver honors a creator-signed record for an alias only while policy grants its
 //	                          creator mail:<alias>#listen (§15.10): AclEngine.HonorsMailcfgRecord
 //
@@ -111,6 +112,38 @@ func (self *AclGateView) MaySendMail(networkId Id, subject AclSubject, now time.
 		return aclGateLocalDecision(&subject)
 	}
 	return state.MaySend(subject, now)
+}
+
+// Whether a sidecar may have DNS refuse a burned address's mail for good (POST /mail/burned; §15.9): one that writes the
+// burner records, which is a member's own device (§15.8's mailcfg row). An agent's, a page's, a tagged or a read_only
+// device may not. Whose label it is stands in a sealed record, which no gate reads.
+func (self *AclGateView) MayBurnMailAddress(networkId Id, sidecarId Id, now time.Time) AclDecision {
+	state, local, deny := self.state(networkId)
+	if deny != 0 {
+		return aclDeny(deny)
+	}
+	if local {
+		subject := AclSidecarSubject(sidecarId)
+		return aclGateLocalDecision(&subject)
+	}
+	return state.mayBurnMailAddress(sidecarId, now)
+}
+
+func (self *AclState) mayBurnMailAddress(sidecarId Id, now time.Time) AclDecision {
+	sidecar := self.sidecarState(sidecarId)
+	if sidecar == nil {
+		return aclDeny(AclReasonUnadmitted)
+	}
+	if reason := sidecar.hardDeny(now.UnixMilli()); reason != 0 {
+		return aclDeny(reason)
+	}
+	if sidecar.class != AclSubjectClassMemberDevice {
+		return aclDeny(AclReasonNotMemberDevice)
+	}
+	if sidecar.readOnly {
+		return aclDeny(AclReasonNoGrant)
+	}
+	return AclDecision{Allowed: true, Reason: AclReasonKindDefault}
 }
 
 // The send grant and From-domain scope labels at the same verified position. An unavailable projection

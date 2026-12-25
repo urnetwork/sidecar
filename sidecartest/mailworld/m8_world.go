@@ -86,6 +86,9 @@ type M8WorldSettings struct {
 	Admission *sidecartest.AdmissionNet
 	// The stores each of the MailWorld's services runs on (MailWorldSettings.Stores): nil for the host's own.
 	Stores func(service string) *sidecar.ServiceHost
+	// Has DNS refuse mail at burned labels, as POST /mail/burned does for the device named (MailBinding.PublishBurned);
+	// nil binds none, and a burn then writes no DNS.
+	PublishBurned func(ctx context.Context, sidecarId sidecar.Id, labels []string) ([]string, error)
 }
 
 // GET /sidecar/limits, GET /mail/status and POST /mail/enable as api answers them, counted. Safe for concurrent use.
@@ -300,6 +303,8 @@ type M8World struct {
 	ReceiverEngine *sidecar.AclEngine
 	ReceiverConfig *sidecar.MailConfig
 
+	publishBurned func(ctx context.Context, sidecarId sidecar.Id, labels []string) ([]string, error)
+
 	stateLock sync.Mutex
 	// every other device's engine, which Install keeps at the tip too
 	engines []*sidecar.AclEngine
@@ -343,18 +348,20 @@ func NewM8World(t testing.TB, net *sidecartest.Net, settings *M8WorldSettings) *
 		t.Fatalf("the %s is not consented", settings.ReceiverName)
 	}
 	self := &M8World{
-		t:            t,
-		ctx:          admission.Context(),
-		Net:          net,
-		Admission:    admission,
-		Owner:        owner,
-		Receiver:     receiver,
-		Root:         settings.Root,
-		Label:        settings.Label,
-		MailboxId:    admission.Id("mailbox"),
-		MailConfigId: admission.Id("mailcfg"),
-		Api:          newM8Api(admission.Clock()),
-		Gate:         newM8Gate(),
+		t:         t,
+		ctx:       admission.Context(),
+		Net:       net,
+		Admission: admission,
+		Owner:     owner,
+		Receiver:  receiver,
+		Root:      settings.Root,
+		Label:     settings.Label,
+
+		publishBurned: settings.PublishBurned,
+		MailboxId:     admission.Id("mailbox"),
+		MailConfigId:  admission.Id("mailcfg"),
+		Api:           newM8Api(admission.Clock()),
+		Gate:          newM8Gate(),
 	}
 	// the member's mailbox, created by its consented laptop, and the network's mailcfg, by its config writer (§8.8)
 	for _, created := range []struct {
@@ -438,6 +445,12 @@ func (self *M8World) MailClient(sidecarId sidecar.Id, evs *sidecar.EvsClient, en
 		self.t.Fatal(err)
 	}
 	self.t.Cleanup(client.Close)
+	var publishBurned func(ctx context.Context, labels []string) ([]string, error)
+	if self.publishBurned != nil {
+		publishBurned = func(ctx context.Context, labels []string) ([]string, error) {
+			return self.publishBurned(ctx, sidecarId, labels)
+		}
+	}
 	client.Bind(&sidecar.MailBinding{
 		Evs:             evs,
 		Engine:          engine,
@@ -454,6 +467,7 @@ func (self *M8World) MailClient(sidecarId sidecar.Id, evs *sidecar.EvsClient, en
 		ConfigKey: func(ctx context.Context) (*sidecar.EvsRepoKey, error) {
 			return self.ConfigKey, nil
 		},
+		PublishBurned: publishBurned,
 	})
 	return client
 }

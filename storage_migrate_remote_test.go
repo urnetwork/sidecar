@@ -14,6 +14,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 )
@@ -219,6 +220,56 @@ func TestStorageMigrateDriverDrivesTheMoversEngine(t *testing.T) {
 	transport.peer = &StoragePeer{SidecarId: NewId(), IdentityPublicKey: []byte{1}, Class: StoragePeerAdmitted}
 	if _, err := driver.Migrations(ctx); !errors.Is(err, ErrStorageRefused) {
 		t.Fatalf("a peer that is no driver: %v", err)
+	}
+}
+
+// An iPhone's or iPad's answer gives no room of its own store, which follows from its disk's free space: another device
+// reads it as not known. The hosted store's room, api's word, stays.
+func TestStorageMigrateDriverKeepsAPhonesRoom(t *testing.T) {
+	holderId, driverId := NewId(), NewId()
+	engine := newStorageMigrateDriverTestEngine(t)
+	route := newStorageMigrateDriverTestRoute(engine, driverId, nil)
+	defer route.close()
+	driver, err := NewStorageMigrateDriver(StorageEndpoint{Url: StorageServiceUrl, Transport: &storageMigrateDriverTestTransport{
+		route: route,
+		peer:  &StoragePeer{SidecarId: driverId, IdentityPublicKey: []byte{1}, Class: StoragePeerAdmitted},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	island, hosted := StorageStoreRef{Mode: StorageModeIsland, HolderId: &holderId}, StorageStoreRef{Mode: StorageModeHosted}
+	for _, test := range []struct {
+		source, destination StorageStoreRef
+		stays               bool
+		room                int64
+	}{
+		{source: hosted, destination: island, stays: false, room: 4096},
+		{source: hosted, destination: island, stays: true, room: -1},
+		{source: island, destination: hosted, stays: true, room: 4096},
+	} {
+		migration, err := engine.Propose(t.Context(), &StorageMigrationProposal{
+			MigrationId: NewId(), Reason: SidecarMigrationDesignated, Source: test.source,
+			Destinations: []StorageStoreRef{test.destination}, Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		migration.Destination, migration.RoomByteCount = &test.destination, 4096
+		if err := engine.save(migration); err != nil {
+			t.Fatal(err)
+		}
+		route.diskStaysHere = test.stays
+		migrations, err := driver.Migrations(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(migrations, func(listed *SidecarMigration) bool { return listed.MigrationId == migration.MigrationId })
+		if index < 0 || migrations[index].RoomByteCount != test.room {
+			t.Errorf("into %s, kept %t: %+v", test.destination.Mode, test.stays, migrations)
+		}
+		if held, err := engine.Get(migration.MigrationId); err != nil || held.RoomByteCount != 4096 {
+			t.Errorf("the phone's own record: %+v, %v", held, err)
+		}
 	}
 }
 
