@@ -22,6 +22,8 @@
 //	log       the snapshot's log is replayed whole before anything is written, as an import will replay it, and held
 //	          to the tip the manifest names: a log caught half written (an adoption's objects landing) has no export,
 //	          and the export run again takes a new snapshot
+//	inside    the folder is never an export's own directory, which an import reads as that export and nothing else
+//	          (storageImportFolder): refused before anything is written there
 //	limits    StorageExportSettings, which a holder's service carries in its tuning (StorageServiceTuning.Export), and
 //	          the hold's bound in the backend's settings (StorageBackendSettings.ExportHoldMaxCount)
 //
@@ -129,6 +131,10 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 	tip := source.Tip()
 	if tip == nil || len(source.GenesisSha256()) != sha256.Size {
 		return nil, fmt.Errorf("%w: a store with no log", ErrStorageExportInvalid)
+	}
+	if _, _, err := readStorageExportManifest(args.Folder, StorageExportManifestName, settings); err == nil {
+		// an import holds that export to its own files alone, and the names of this one's would read as objects added to it
+		return nil, &StorageRefusalError{Code: StorageRefusalFolder, Message: storageRefusedInsideExport}
 	}
 	resumeName := storageExportResumeName(networkId, args.ExporterId)
 	exportId, resumed, err := storageExportBegin(args.Folder, networkId, resumeName)

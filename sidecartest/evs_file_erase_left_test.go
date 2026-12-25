@@ -655,3 +655,51 @@ func TestEvsFileEraseOfADroppedInboxFileEndsEndToEnd(t *testing.T) {
 		}
 	}
 }
+
+// As the held case above, in a repo that is locked as the device looks again: a lock lasts a while, and only this device
+// takes its erasure off the search index's erasure set. It keeps the record until the lock ends, and lists the erasure
+// there no longer than that.
+func TestEvsFileEraseOfALockedRepoLeavesTheIndexOnceTheLockEndsEndToEnd(t *testing.T) {
+	path := "team/secret.txt"
+	readers := []string{"w", "v", "m", "r", "d"}
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == w && fileEraseIsErase(request) {
+			return errors.New("the ERASE was not sent")
+		}
+		return nil
+	})
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose ERASE fails: %v", err)
+	}
+	world.setIntercept(nil)
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if _, err := w.client.ResumeFileErasures(world.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if erased, err := world.format2Device("w").eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+		t.Fatalf("the later erasure: %+v, %v", erased, err)
+	}
+
+	world.lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+	world.advance(readers, 0, nil)
+	if _, err := w.client.ResumeFileErasures(world.ctx); err != nil || w.fileEraseRecordCount() != 1 {
+		t.Fatalf("while the repo is locked: %v, %d records", err, w.fileEraseRecordCount())
+	}
+	world.lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_UNLOCKED
+	world.advance(readers, 0, nil)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 0 {
+		t.Fatalf("once the lock ended: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
+	}
+	// the later one may stay listed until the next CUT, complete
+	if count := w.indexErasureCount(); 1 < count {
+		t.Fatalf("%d erasures wait in the search index", count)
+	}
+}

@@ -393,7 +393,9 @@ func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.A
 // head holds none, or the block every reader holds signed again where its signer no longer stands
 // (ConfigWriterArgs.BridgeBlock; QD-1205), and K_sock rotated where that is due (§9.4), as a revocation this device made
 // needs at once (Sidecar.saveBridgeBlockAfter). Nil, with nothing saved, where neither needs a head, so it publishes no
-// fold of its own; where no BridgeBlock is installed the block never does. Up to
+// fold of its own; where no BridgeBlock is installed the block never does. A head that waits for its base gets it all the
+// same: a try that was held, refused or cut off after its push leaves the block in one, which no reader takes before a
+// base names it, and ur daemon's writer runs no loop that would publish it. Up to
 // BridgeBlockAttemptCount tries, each bounded by PublishTimeout: another writer's head landing at the ref first is read
 // and planned on again at once, and an answer that refuses nothing, gkm's or evs's 429 or 503, or gkm's wait for a
 // covering generation or for the log, is tried again after BridgeBlockRetryWait, since right after a revocation their
@@ -481,7 +483,7 @@ type configWriterRequest struct {
 	// the head a confirmed save previewed, which the plan must stand on; nil for whichever is current
 	expected *ConfigHeadTip
 	// the first plan saves a head only where the bridge block step or K_sock's changes it (SaveBridgeBlock), answering
-	// ErrConfigWriterNothing otherwise, whatever the fold would do
+	// ErrConfigWriterNothing otherwise, whatever the fold would do, unless the head that stands still waits for its base
 	blockOnly bool
 	// the first plan folds only where the network's mail waits for its indexers' rules (FoldForMailIndexers), answering
 	// ErrConfigWriterNothing otherwise
@@ -738,8 +740,9 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		}
 		keepsSocketKey = true
 	}
-	if request.blockOnly && configHeadsEqual(next, edited) {
-		// neither needs a head: the save asked for one only for them
+	if request.blockOnly && configHeadsEqual(next, edited) && version == base.GetConfigVersion() {
+		// neither needs a head, and the newest base names the one that stands: the save asked for one only for them. A
+		// head past it may hold the block or the key of a try that was held, refused or cut off before its base
 		return nil, ErrConfigWriterNothing
 	}
 	if ledgerFold != nil {

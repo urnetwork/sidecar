@@ -69,6 +69,7 @@ const (
 	storageRefusedBackupIsland    = "only the island this phone holds goes into its OS backup"
 	storageRefusedDiskFull        = "that disk is full: make room there and start again, to go on from where it stopped"
 	storageRefusedFolderAccess    = "this device may not use that folder"
+	storageRefusedInsideExport    = "that folder is itself an export of a store: choose another, as the folder that holds it"
 	storageRefusedNaming          = "the device that holds the network's storage did not take this change: it may be taking the storage back into its own. Look at the storage there, and choose the device again"
 )
 
