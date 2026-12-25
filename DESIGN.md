@@ -4859,6 +4859,7 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // changes wait for (§11.13.1's left row); "": none
 	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
 	HolderReachable bool   // the holder answered within Storage.HolderRetryInterval
+	HolderUnasked   bool   // no dial of the holder ended since this device started: offline is not known yet
 	MigrationBytes  int64  // local content outside the current store, which the migration bar shows; 0: no bar
 	Migrations      int    // migrations listed (5.8's storage.migrations), the bar's count
 	Migration       string // the newest's state: "": none; pending, running, paused, clash (waiting on a
@@ -25257,6 +25258,7 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	Holder             string // the holder's config device name; "" when hosted
 	HolderThis         bool   // this device holds the store
 	HolderReachable    bool   // the holder answers now; hosted: evs does
+	HolderUnasked      bool   // nobody asked the holder since the app started: not shown as offline yet
 	HolderEnclave      bool   // the network's indexer enclave holds it, on its provider's persistent volume
 	                          // (DESIGN-COMPUTE.md §11.10)
 	HolderProvider     string // that enclave's provider, by its catalog label; "" otherwise

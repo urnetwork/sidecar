@@ -459,6 +459,7 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	Holder             string // the holder's config device name; "" when hosted
 	HolderThis         bool   // this device holds the store
 	HolderReachable    bool   // the holder answers now; hosted: evs does
+	HolderUnasked      bool   // nobody asked the holder since the app started: not shown as offline yet
 	HolderEnclave      bool   // the network's indexer enclave holds it, on its provider's persistent volume
 	                          // (DESIGN-COMPUTE.md §11.10)
 	HolderProvider     string // that enclave's provider, by its catalog label; "" otherwise
