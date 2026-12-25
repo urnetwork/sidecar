@@ -963,7 +963,7 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 }
 
 // Saves what plan answers, which refuses one that isn't what the person confirmed. In a browser the person's presence
-// key confirms the document over the exact head it takes the place of, right before the save (owner decision 1165),
+// key confirms the plan and its document over the exact head it takes the place of, right before the save (owner decision 1165),
 // since whoever runs the page could change the rules otherwise. An app's own confirmation stands before the save.
 func (self *Sidecar) aclSaveAsked(ctx context.Context, plan func() (*ConfigWriter, *AclSavePlan, error)) (*bridge.AuthPin, error) {
 	writer, planned, err := plan()
@@ -975,9 +975,13 @@ func (self *Sidecar) aclSaveAsked(ctx context.Context, plan func() (*ConfigWrite
 		return nil, err
 	}
 	if asked {
-		// the network can have gone on while the person was asked
+		// the network can have gone on while the person was asked, and a new name can mean somebody else by now
+		confirmed := planned.Digest
 		if writer, planned, err = plan(); err != nil {
 			return nil, err
+		}
+		if planned.Digest != confirmed {
+			return nil, ErrAclSaveUnconfirmed
 		}
 	}
 	return AclSave(ctx, writer, planned)
@@ -992,14 +996,14 @@ func (self *Sidecar) confirmAclSave(ctx context.Context, plan *AclSavePlan) (ask
 	if err != nil {
 		return false, err
 	}
-	return self.confirmAclDocument(ctx, document, plan.ref)
+	return self.confirmAclDocument(ctx, document, plan.ref, plan.Digest)
 }
 
 // Asks whether document takes its place at tip, by the presence key: ErrSidecarActPresence for every answer but the
-// person's yes.
-func (self *Sidecar) confirmAclDocument(ctx context.Context, document []byte, tip *ConfigHeadTip) (asked bool, err error) {
+// person's yes. digest is the plan's, which says whom each name of the document stands for.
+func (self *Sidecar) confirmAclDocument(ctx context.Context, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte) (asked bool, err error) {
 	content := binary.BigEndian.AppendUint64(nil, tip.Version)
-	content = append(content, tip.Chain[:]...)
+	content = append(append(content, tip.Chain[:]...), digest[:]...)
 	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveAccessRule, content: append(content, document...)})
 	if err != nil || !gate.waits(nil) {
 		return false, err

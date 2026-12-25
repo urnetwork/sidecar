@@ -45,6 +45,10 @@ const (
 	AclPolicyEffectResource = "resource"
 	// asking for what To names, by Actions
 	AclPolicyEffectAsk = "ask"
+	// owning the tag that To names: letting devices in as it, and delegating for them
+	AclPolicyEffectTag = "tag"
+	// approving what others ask for: what To names, by Actions
+	AclPolicyEffectApprove = "approve"
 )
 
 // What the person should think of twice (AclPolicyWarning.Id).
@@ -73,13 +77,14 @@ type AclPolicyEffect struct {
 	Gains bool `json:"gains,omitempty"`
 	// an AclPolicyEffect* value
 	Kind string `json:"kind"`
-	// whole people, and single devices: a tagged one, or some of a person's
+	// whole people, and single devices: a tagged one, or some of a person's. A tag's owners and approvers are people
+	// alone, also ones who have no device.
 	Members []Id `json:"members,omitempty"`
 	Devices []Id `json:"devices,omitempty"`
 	// of reach and route
 	ToMembers []Id `json:"to_members,omitempty"`
 	ToDevices []Id `json:"to_devices,omitempty"`
-	// of resource and ask, as §8.4 writes it
+	// of resource, ask, tag and approve, as §8.4 writes it
 	To      string   `json:"to,omitempty"`
 	Actions []string `json:"actions,omitempty"`
 	// the ports gained or lost, none for every port
@@ -111,6 +116,14 @@ type aclPolicyEffectSide struct {
 	asks    []aclPolicyEffectAsk
 	// what devices may ask for, by their atoms
 	asked map[string][]aclPolicyEffectKey
+	// the owners of each tag
+	tags []aclPolicyEffectPower
+}
+
+// What people may do by who they are and with no device: keys of one tag or one request rule.
+type aclPolicyEffectPower struct {
+	memberIds []Id
+	keys      []aclPolicyEffectKey
 }
 
 // What a rule names beside devices, one action of it.
@@ -122,8 +135,9 @@ type aclPolicyEffectKey struct {
 }
 
 type aclPolicyEffectAsk struct {
-	row  *protocol.AclRequestRule
-	keys []aclPolicyEffectKey
+	row *protocol.AclRequestRule
+	// its approvers, with what they approve
+	power aclPolicyEffectPower
 }
 
 // The actions that mean something on a kind of resource. A rule's others there compile to nothing.
@@ -222,8 +236,13 @@ func newAclPolicyEffectSide(input *AclCompileInput, acl *AclState, local *AclLoc
 		}
 		if at, found := requests[ruleId]; found {
 			request := &self.policy.Requests[at]
-			self.asks = append(self.asks, aclPolicyEffectAsk{row: row, keys: aclPolicyEffectKeys(request.Dst, request.Allow, nil, true)})
+			self.asks = append(self.asks, aclPolicyEffectAsk{row: row, power: aclPolicyEffectPower{
+				memberIds: compiler.namedMembers(request.Approver), keys: aclPolicyEffectKeys(request.Dst, request.Allow, nil, true)}})
 		}
+	}
+	for _, entry := range self.policy.TagOwners {
+		self.tags = append(self.tags, aclPolicyEffectPower{memberIds: compiler.namedMembers(entry.Owners),
+			keys: []aclPolicyEffectKey{{resource: AclResource{Kind: AclResourceSubject, Subject: entry.Tag}, text: entry.Tag.String()}}})
 	}
 	return self, nil
 }
@@ -492,6 +511,15 @@ func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *ac
 		self.compareKeys(asker, AclPolicyEffectAsk, asker.asks)
 	}
 
+	self.comparePowers(AclPolicyEffectTag, func(side *aclPolicyEffectSide) []aclPolicyEffectPower { return side.tags })
+	self.comparePowers(AclPolicyEffectApprove, func(side *aclPolicyEffectSide) []aclPolicyEffectPower {
+		powers := make([]aclPolicyEffectPower, 0, len(side.asks))
+		for _, ask := range side.asks {
+			powers = append(powers, ask.power)
+		}
+		return powers
+	})
+
 	effects := make([]*AclPolicyEffect, 0, len(self.effects))
 	for key, effect := range self.effects {
 		who := make([]Id, 0, len(self.who[key]))
@@ -499,7 +527,11 @@ func aclPolicyEffects(state *ConfigState, before *aclPolicyEffectSide, after *ac
 			who = append(who, id)
 		}
 		slices.SortFunc(who, Id.Cmp)
-		effect.Members, effect.Devices = self.people(who)
+		if effect.Kind == AclPolicyEffectTag || effect.Kind == AclPolicyEffectApprove {
+			effect.Members = who
+		} else {
+			effect.Members, effect.Devices = self.people(who)
+		}
 		effects = append(effects, effect)
 	}
 	slices.SortFunc(effects, func(a *AclPolicyEffect, b *AclPolicyEffect) int {
@@ -603,7 +635,7 @@ func (self *aclPolicyEffectSide) mayAsk(device *aclSidecarState) []aclPolicyEffe
 		}) {
 			continue
 		}
-		for _, key := range ask.keys {
+		for _, key := range ask.power.keys {
 			if !held[key] {
 				held[key], keys = true, append(keys, key)
 			}
@@ -636,13 +668,52 @@ func (self *aclPolicyComparison) compareKeys(asker *aclPolicyEffectClass, kind s
 			actions[at] = append(actions[at], key.action)
 		}
 		for _, at := range order {
-			effect := AclPolicyEffect{Gains: gains, Kind: kind, To: at[0], Actions: actions[at]}
-			slices.Sort(effect.Actions)
+			effect := AclPolicyEffect{Gains: gains, Kind: kind, To: at[0]}
+			if kind != AclPolicyEffectTag {
+				effect.Actions = actions[at]
+				slices.Sort(effect.Actions)
+			}
 			if at[1] != "" {
 				effect.Ports = strings.Split(at[1], " ")
 			}
 			self.note(asker.devices, effect, nil)
 		}
+	}
+}
+
+// Notes what people may do by who they are, those who have the same powers on both sides at once.
+func (self *aclPolicyComparison) comparePowers(kind string, powersOf func(side *aclPolicyEffectSide) []aclPolicyEffectPower) {
+	held := [2]map[Id][]byte{}
+	members := map[Id]bool{}
+	for side := range held {
+		held[side] = map[Id][]byte{}
+		for i, power := range powersOf(self.sides[side]) {
+			for _, memberId := range power.memberIds {
+				held[side][memberId], members[memberId] = binary.LittleEndian.AppendUint32(held[side][memberId], uint32(i)), true
+			}
+		}
+	}
+	classes := map[[2]string]*aclPolicyEffectClass{}
+	for memberId := range members {
+		at := [2]string{string(held[0][memberId]), string(held[1][memberId])}
+		if classes[at] == nil {
+			class := &aclPolicyEffectClass{}
+			for side := range held {
+				powers, found := powersOf(self.sides[side]), map[aclPolicyEffectKey]bool{}
+				for indexes := []byte(at[side]); len(indexes) != 0; indexes = indexes[4:] {
+					for _, key := range powers[binary.LittleEndian.Uint32(indexes)].keys {
+						if !found[key] {
+							found[key], class.keys[side] = true, append(class.keys[side], key)
+						}
+					}
+				}
+			}
+			classes[at] = class
+		}
+		classes[at].devices = append(classes[at].devices, memberId)
+	}
+	for _, class := range classes {
+		self.compareKeys(class, kind, class.keys)
 	}
 }
 

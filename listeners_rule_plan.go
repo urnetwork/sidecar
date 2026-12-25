@@ -266,7 +266,7 @@ func (self *ListenersComponent) AddRule(ctx context.Context, origin SidecarActOr
 	err := self.args.Rules.Save(ctx, held.document, &held.base)
 	switch {
 	case errors.Is(err, ErrListenersRuleStale), errors.Is(err, ErrConfigHeadMismatch), errors.Is(err, ErrAclSaveStale),
-		errors.Is(err, ErrConfigHeadConflict):
+		errors.Is(err, ErrConfigHeadConflict), errors.Is(err, ErrAclSaveUnconfirmed):
 		return result, nil
 	case errors.Is(err, ErrConfigWriterNotWriter):
 		result.Result = ListenersRuleMayNotEdit

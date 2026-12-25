@@ -349,16 +349,6 @@ func (self *AclPolicyEditPlan) nameEveryone(policy *AclPolicy, source []byte, ed
 		named = before.MemberEmails()
 	}
 	for _, email := range policy.MemberEmails() {
-		if _, found := held.members[email]; found {
-			continue
-		}
-		if memberId, found := editing.Members[email]; found && state.Member(memberId) != nil {
-			continue
-		}
-		if slices.Contains(named, email) {
-			self.Departed = append(self.Departed, email)
-			continue
-		}
 		refusal := &AclPolicyEditRefusal{Edit: -1, Reason: AclPolicyRefusedPerson, Value: email}
 		for i, edit := range editing.Edits {
 			if field, names := edit.names(email); names {
@@ -366,10 +356,29 @@ func (self *AclPolicyEditPlan) nameEveryone(policy *AclPolicy, source []byte, ed
 				break
 			}
 		}
+		proposed, found := editing.Members[email]
+		if memberId, holds := held.members[email]; holds {
+			// the head's member stands, so an edit that means another one by the address would give it to the wrong person
+			if found && proposed != memberId && 0 <= refusal.Edit {
+				refusal.Text = aclPolicyOtherMemberText
+				self.Refusals = append(self.Refusals, refusal)
+			}
+			continue
+		}
+		if found && state.Member(proposed) != nil {
+			continue
+		}
+		if slices.Contains(named, email) {
+			self.Departed = append(self.Departed, email)
+			continue
+		}
 		self.Refusals = append(self.Refusals, refusal)
 	}
 	return nil
 }
+
+// The words of an address that the policy in force holds for somebody else than the edit means.
+const aclPolicyOtherMemberText = "the rules in force use this address for another person"
 
 // The field of the edit that names email.
 func (self *AclPolicyEdit) names(email string) (string, bool) {
