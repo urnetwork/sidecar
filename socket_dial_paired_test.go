@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A dial to a listener on a paired island.
+
 import (
 	"errors"
 	"testing"

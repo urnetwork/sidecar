@@ -14,8 +14,9 @@
 //	            tainted, run_file_missing (RECORD.md's binding row); a resume in another process moves the run there
 //	new run     a session never seen opens one: a SessionStart reporting a fresh start untainted; one reporting a
 //	            resume, or any first event of a harness that reports starts, tainted, since this daemon holds none of
-//	            its history; a harness that reports none opens one at its first event; and every new run starts with
-//	            its members' taint, fsynced
+//	            its history; any event of a caller with no live harness ancestor, a fresh start among them, tainted,
+//	            since no harness process answers for what it reports (owner decision 448); a harness that reports none
+//	            opens one at its first event; and every new run starts with its members' taint, fsynced
 //	MCP session joins its relay's harness process's runs, found through the peer pid's ancestry, acting in the newest;
 //	            until a hook opens one there it is unbound, under a placeholder run id the store never saw, which
 //	            reads tainted, and a call made then is a coverage lapse (hook_coverage.go)
@@ -23,9 +24,10 @@
 //	            catches its run up to any member's taint; binding carries a placeholder's recorded taint to the runs it
 //	            joins, so a session never moves to a less tainted state; SessionEnd clears nothing
 //
-// While a network is Locked its run files cannot be read or written, so a taint goes to the spool, fsynced, naming the
-// run where the index knows it and the session and harness process besides, and the first call or event after unlock
-// applies every such record before anything else runs.
+// While a network is Locked its run files cannot be read or written, so a taint goes to this process's memory and then
+// to the spool, fsynced, naming the run where the index knows it and the session and harness process besides, and the
+// first call or event after unlock applies every such record before anything else runs. A record of a session no run
+// holds yet opens its run, tainted, since the session's next event would open one that knows nothing of it.
 //
 // Safe for concurrent use. Each index's bindLock orders binds on its store and is held across their fsyncs, never
 // across a call out; stateLock guards the maps alone.
@@ -281,7 +283,9 @@ func (self *RunBinder) taintMembers(ctx context.Context, runs *sidecar.RunStore,
 }
 
 // Catches members up to each other: when any reads tainted, each that holds no taint yet is tainted, inherited,
-// fsynced. So a run reads the taint of every harness above its caller before anything acts in it.
+// fsynced. So a run reads the taint of every harness above its caller before anything acts in it. A member whose own
+// taint's write failed is written again: it reads tainted here already, so a failure refuses nothing and is tried at
+// the next event or call.
 func (self *RunBinder) syncMembers(ctx context.Context, runs *sidecar.RunStore, members []sidecar.Id) error {
 	if !slices.ContainsFunc(members, runs.Tainted) {
 		return nil
@@ -290,6 +294,8 @@ func (self *RunBinder) syncMembers(ctx context.Context, runs *sidecar.RunStore, 
 	for _, member := range members {
 		if !runs.TaintRecorded(member) {
 			errs = append(errs, runs.Taint(ctx, member, sidecar.RunTaintInherited))
+		} else if err := runs.RewriteTaint(ctx, member); err != nil {
+			self.server.log.Warningf("[mcp]a taint whose write failed is still not written: %s", err)
 		}
 	}
 	return errors.Join(errs...)
@@ -332,6 +338,11 @@ func (self *RunBinder) bindEvent(ctx context.Context, runs *sidecar.RunStore, in
 		}
 	}
 	switch {
+	case !caller.harness.Known():
+		// no live harness ancestor: a resume under a harness process moves this run there, so an untainted one would
+		// open that session's outward actions on the word of a process that left the harness's tree
+		taint(sidecar.RunTaintCoverageLapse)
+		run.Gaps = append(run.Gaps, sidecar.RecordCoverageGapMissedEvent)
 	case event.Kind == HookEventSessionStart && event.Start == HookStartFresh:
 	case event.Kind == HookEventSessionStart, adapter.ReportsSessionStart():
 		// a resume, or a session whose start this daemon missed: none of its history is here
@@ -553,22 +564,23 @@ type hookSpooledTaint struct {
 	SessionId string                    `json:"session_id"`
 	Ancestors []sidecar.ProcessIdentity `json:"ancestors"`
 	Reason    sidecar.RunTaintReason    `json:"reason"`
+	// the hook's harness process and working directory, for the run a replay opens; absent in a record from before the
+	// fields
+	Process sidecar.ProcessIdentity `json:"process,omitzero"`
+	Cwd     string                  `json:"cwd,omitempty"`
+	// a coverage gap to count for each run the record taints, as a payload no adapter could read is; absent for none,
+	// and in a record from before the field
+	Gap string `json:"gap,omitempty"`
 }
 
 // Spools a taint, fsynced, while network is Locked: the ack's precondition (§16.6's write-ahead row), applied at the
 // next replay.
-func (self *RunBinder) spoolTaint(network McpNetwork, runId sidecar.Id, event *HookEvent, caller mcpCallerProcess, reason sidecar.RunTaintReason) error {
+func (self *RunBinder) spoolTaint(network McpNetwork, runId sidecar.Id, spooled *hookSpooledTaint) error {
 	spool, err := network.Spool()
 	if err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(&hookSpooledTaint{
-		Version:   hookSpooledTaintVersion,
-		Harness:   event.Harness,
-		SessionId: event.SessionId,
-		Ancestors: caller.ancestors,
-		Reason:    reason,
-	})
+	encoded, err := json.Marshal(spooled)
 	if err != nil {
 		return err
 	}
@@ -659,7 +671,86 @@ func (self *RunBinder) spoolTaintHandler(ctx context.Context, runs *sidecar.RunS
 			}()
 		}
 		members := self.members(index, runId, mcpCallerProcess{ancestors: spooled.Ancestors})
-		return self.taintMembers(ctx, runs, members, reason)
+		if runId == (sidecar.Id{}) && (spooled.SessionId != "" || len(members) == 0 && spooled.Process.Known()) {
+			opened, err := self.openSpooledRun(ctx, runs, index, spooled, reason)
+			if err != nil {
+				return err
+			}
+			members = append([]sidecar.Id{opened}, members...)
+		}
+		if err := self.taintMembers(ctx, runs, members, reason); err != nil {
+			return err
+		}
+		if spooled.Gap != "" {
+			for _, member := range members {
+				self.addSpooledGap(ctx, runs, member, spooled.Gap)
+			}
+		}
+		return nil
+	}
+}
+
+// Opens the run of a spooled taint no run answers for, tainted by reason: its session's, or for a record that names no
+// session its harness process's alone. Its retention starts at once, since a session that never comes back never ends.
+func (self *RunBinder) openSpooledRun(ctx context.Context, runs *sidecar.RunStore, index *runIndex, spooled *hookSpooledTaint, reason sidecar.RunTaintReason) (sidecar.Id, error) {
+	index.bindLock.Lock()
+	defer index.bindLock.Unlock()
+	key := runSessionKey{harness: spooled.Harness, sessionId: spooled.SessionId}
+	runId, known := func() (sidecar.Id, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		runId, known := index.sessionRunIds[key]
+		return runId, known && spooled.SessionId != ""
+	}()
+	if known {
+		return runId, nil
+	}
+	run := &sidecar.RunFile{
+		RunId:              sidecar.NewId(),
+		Harness:            spooled.Harness,
+		SessionIds:         []string{},
+		Worktree:           spooled.Cwd,
+		Tainted:            true,
+		TaintReasons:       []sidecar.RunTaintReason{reason},
+		ProcessId:          spooled.Process.Pid,
+		ProcessStartMillis: spooled.Process.StartMillis,
+	}
+	if spooled.SessionId != "" {
+		run.SessionIds = append(run.SessionIds, spooled.SessionId)
+	}
+	if err := runs.Create(ctx, run); err != nil {
+		return sidecar.Id{}, err
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if spooled.SessionId != "" {
+			self.addRunWithLock(index, run.RunId, key, spooled.Process)
+		} else {
+			self.addProcessRunWithLock(index, run.RunId, spooled.Process)
+		}
+	}()
+	if err := runs.Covered(ctx, run.RunId, 0, 0, self.server.clock.Now().UnixMilli()); err != nil {
+		self.server.log.Warningf("[mcp]a run opened from the spool has no retention: %s", err)
+	}
+	return run.RunId, nil
+}
+
+// Notes a gap taken while Locked on a run, once: a taint record comes again until the spool's captures are drained.
+// The taint is on disk by now, so a gap that is not counted refuses nothing that waits on the replay.
+func (self *RunBinder) addSpooledGap(ctx context.Context, runs *sidecar.RunStore, runId sidecar.Id, gap string) {
+	run, err := runs.Get(runId)
+	if err == nil && slices.ContainsFunc(run.Gaps, func(counted string) bool {
+		code, _, ok := sidecar.RecordCoverageGapParse(counted)
+		return ok && code == gap
+	}) {
+		return
+	}
+	if err == nil {
+		err = runs.AddGap(ctx, runId, gap)
+	}
+	if err != nil {
+		self.server.log.Warningf("[mcp]a gap taken while Locked was not counted: %s", err)
 	}
 }
 

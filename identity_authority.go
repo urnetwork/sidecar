@@ -17,6 +17,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"slices"
 	"sync"
 	"time"
 
@@ -115,6 +116,14 @@ type SidecarAuthorityEntry struct {
 	AdmissionCap   int
 	// The AdminSet's members after the entry, whose devices admissions_near_cap alarms.
 	AdminMemberIds []Id
+}
+
+// Whether the entry admits sidecarId by a recovery this device refused and applies only with its reversal: its person was
+// told of the refusal and the device is revoked, so nothing asks about it again (§7.9's precedence row).
+func (self *SidecarAuthorityEntry) admitsReversed(sidecarId Id) bool {
+	return slices.ContainsFunc(self.Windows, func(window SidecarRecoveryWindow) bool {
+		return window.Reversed && window.SidecarId != nil && *window.SidecarId == sidecarId
+	})
 }
 
 // Called once per applied entry, in log order, on the follower's goroutine. It must not block or call back into the

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Helping work on a host's idle room (harness_deadline_idle.go).
+
 import (
 	"testing"
 )
@@ -63,7 +65,7 @@ func TestHarnessHostWiderWorkComesBeforeLater(t *testing.T) {
 	harness := testHarnessHostPool(t, clock, &sample)
 	// two jobs nobody measured never share a host
 	for _, kind := range []string{"bash go test", "bash go build", "bash go vet"} {
-		if err := harness.hosts.measure(sample.SidecarId, kind, 1<<20, 1, false); err != nil {
+		if err := harness.hosts.measure(sample.SidecarId, kind, 1024*1024, 1, false); err != nil {
 			t.Fatal(err)
 		}
 	}

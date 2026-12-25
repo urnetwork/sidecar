@@ -14,8 +14,8 @@ import (
 	"testing"
 )
 
-// RedactCorpusForTest is sidecartest/scrubcorpus as these tests use it. The external test package installs it, since the
-// root and its internal tests import no sidecartest (§4.4).
+// What these tests use of sidecartest/scrubcorpus. The external test package installs it, since the root and its
+// internal tests import no sidecartest (§4.4).
 type RedactCorpusForTest struct {
 	// The matches in the benign texts a rule may have before its allowlist has to grow.
 	FalsePositiveCap int
@@ -27,13 +27,13 @@ type RedactCorpusForTest struct {
 	Forms func(text string) map[string][]byte
 }
 
-// RedactSpecimenForTest is one text that holds a secret of Rule's kind between « and ».
+// One text that holds a secret of Rule's kind between « and ».
 type RedactSpecimenForTest struct {
 	Rule string
 	Text string
 }
 
-// LoadRedactCorpusForTest reads the corpus (record_redact_corpus_test.go).
+// Reads the corpus (record_redact_corpus_test.go).
 var LoadRedactCorpusForTest func() (*RedactCorpusForTest, error)
 
 // The corpus, which must decode.

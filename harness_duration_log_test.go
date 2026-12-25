@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The log of how long runs, reviews and steps took (harness_duration_log.go).
+
 import (
 	"fmt"
 	"testing"

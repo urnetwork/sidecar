@@ -1467,7 +1467,9 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              alone, with no limit per file (owner decision 815), its authlog/ store and
              gkm's keys; components, the bridge among them, read through it and build no follower of their
              own, and until the head reader and the network's evs and gkm clients are composed the follower
-             withholds every base
+             withholds every base; it reads the log at its start, at each team hint or resync (§6.8, whose
+             pages stand in for hints where a browser's socket is refused) and hourly, a failed read tried
+             again after a wait that doubles
   STATEMENT  its header, its type's signer rule and 7.9's presence row at S(my.n); apply
   TICK       every reaped id is an ephemeral admission (7.7); every activated proposal meets the window
   my.(n, A) := (e.n, A_n)
@@ -1920,8 +1922,9 @@ going on    a device that refuses a stands before it and reads the log past it r
             person's recovery_unseen, which says that the device refuses the recovery and offers to revoke the
             recovered device from a, signed at the position it stands at; ur status's line; and the reversal.
             At the reversal's entry r it applies a through r, held to the A_r it saw, and nothing (no commit,
-            wrap, sealed write or push) acts on a state between; its FORK toward itself ends there (§6.4).
-            Of several refused recoveries each is told, and it stands until every one is reversed
+            wrap, sealed write or push) acts on a state between, nor does admission_alarm ask about the device
+            just revoked; its FORK toward itself ends there (§6.4). Of several refused recoveries each is told,
+            and it stands until every one is reversed
 time        entry times are the sequencer's, api's or on Community the store's holder's: a device applying
             the activation under 72 h - 10 min after it applied p
             raises recovery_unseen, and every admin device offers to revoke the recovered device; a server

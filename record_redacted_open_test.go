@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -39,5 +40,35 @@ func TestRecordErasuresOpenAfterALateCopy(t *testing.T) {
 	}
 	if taken := reader.redactionsTaken(logId); len(taken) != 1 || taken[0] != redactionId {
 		t.Fatalf("the redactions' erasures read: %v", taken)
+	}
+}
+
+// Who goes on with the search index's part of an erasure, as the person reads it: its eraser while that one may erase, and
+// each device that may once the eraser is gone or may no more, on a device that goes on itself as on any other.
+func TestRedactionWaitsForWhoGoesOnWithAnErasure(t *testing.T) {
+	laptop, desktop, phone, gone := NewId(), NewId(), NewId(), NewId()
+	holders := []scrubHolder{{id: laptop, admin: true}, {id: desktop, admin: true}, {id: phone}}
+	for _, step := range []struct {
+		eraserId Id
+		waits    []Id
+	}{
+		{laptop, []Id{laptop}},
+		{gone, []Id{laptop, desktop}},
+		{phone, []Id{laptop, desktop}},
+	} {
+		for _, deviceId := range []Id{laptop, phone} {
+			progress := &RedactionProgress{}
+			progress.waits([]recordOpenErasure{{erasureId: NewId(), eraserId: step.eraserId, redaction: true}}, holders, deviceId)
+			waits := []Id{}
+			for _, holder := range progress.WaitingFor {
+				if !holder.Indexing {
+					t.Fatalf("the person reads of %s without the search index", holder.SidecarId)
+				}
+				waits = append(waits, holder.SidecarId)
+			}
+			if !slices.Equal(waits, step.waits) || progress.NoneErases {
+				t.Fatalf("the redaction waits for %v, want %v", waits, step.waits)
+			}
+		}
 	}
 }

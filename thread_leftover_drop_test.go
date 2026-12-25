@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The drop of work a run left with no repository.
+
 import (
 	"slices"
 	"testing"

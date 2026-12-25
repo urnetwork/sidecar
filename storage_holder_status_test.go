@@ -49,6 +49,8 @@ func (self *storageHolderStatusTestHandler) ServeHTTP(writer http.ResponseWriter
 	_, _ = writer.Write(body)
 }
 
+// A device shows the figures its store's holder reports. A full store is asked again until there is room, and one whose
+// holder is away keeps its last figures and reads unreachable.
 func TestStorageStatusShowsWhatTheHolderReports(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
