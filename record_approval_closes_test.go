@@ -278,3 +278,37 @@ func TestAskedMembersCancelEndsWhatStillGathers(t *testing.T) {
 		}
 	}
 }
+
+// A sidecar that reads no log of its request's is delivered its own member's cancel, whom the request does not ask, before
+// anybody decided. Every list holds the request no more, so it stops waiting. A cancel by a member with no part in it, and one
+// of another request, change nothing.
+func TestRequestersMembersDeliveredCancelEndsItsWait(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		signer  func(spend *testSpendWorld) Id
+		another bool
+		want    ApprovalStatusState
+	}{
+		{name: "its own member", signer: func(spend *testSpendWorld) Id { return spend.phone }, want: ApprovalStatusCancelled},
+		{name: "its own member, of another request", signer: func(spend *testSpendWorld) Id { return spend.phone }, another: true, want: ApprovalStatusPending},
+		{name: "a third member", signer: func(spend *testSpendWorld) Id { return spend.adminDevice }, want: ApprovalStatusPending},
+	} {
+		world := newTestDeliveredWorld(t)
+		spend := world.spend
+		world.states.approvers, world.states.rule.named = []Id{spend.other}, []Id{spend.other}
+		world.args.States = func() (ApprovalStates, error) {
+			return &testRequesterStates{testApprovalStates: world.states, memberIds: map[Id]Id{spend.laptop: spend.member}}, nil
+		}
+		world.request = world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("another@example.com")), nil))
+		approvalId := world.request.ApprovalId()
+		cancelledId := approvalId
+		if test.another {
+			cancelledId = NewId()
+		}
+		world.deliver(testDeliveryCancel(t, spend, cancelledId, test.signer(spend)), true)
+		world.poll()
+		if got := world.status(approvalId); got != test.want {
+			t.Errorf("%s: status %s, want %s", test.name, got, test.want)
+		}
+	}
+}
