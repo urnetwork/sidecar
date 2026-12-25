@@ -10794,6 +10794,7 @@ secrets     the record's redaction patterns (DESIGN §16.7) with the person's re
             message that waited is scanned once more as it leaves, and one with what its person hid meanwhile stays
             not_sent, hold secret_in_message, until they send it again themselves.
             What they decided to send goes while no more of it is hidden than they were told of.
+            A person's enumerated report has no words, and goes unscanned.
             A match refuses an agent's message, secret_in_message, naming the pattern's class and the span, never the match,
             nothing sent or queued; a person's own message is warned and the person decides, as FB section 10.1 has it
 gate        W, or kind 27 (28.8)

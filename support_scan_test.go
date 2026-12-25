@@ -231,6 +231,21 @@ func TestSupportScanAsksAgainOnceMoreOfAConfirmedMessageIsHidden(t *testing.T) {
 	}
 }
 
+// A person's enumerated report holds nobody's words, so it goes from a device whose list does not read, which may be what it
+// reports.
+func TestSupportReportGoesWithNoListToAsk(t *testing.T) {
+	world := newTestSupportWorld(t)
+	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
+	world.log.Event(SupportLogCodeSupportTokenFailed, SupportLogFieldPostResult(SupportLogPostResultUnauthorized))
+	if _, err := world.client.Report(t.Context(), &SupportReportArgs{Surface: SupportSurfacePerson, Code: "support.token_failed"}); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if codes := world.postedCodes(); !slices.Equal(codes, []string{"support.token_failed"}) {
+		t.Fatalf("with no list to ask the codes %q left, and the outbox holds %+v", codes, world.outbox())
+	}
+}
+
 // A sign-in code or link refuses an agent's message (§28.6, §28.13), and the numbers and links a report about a program
 // is full of do not.
 func TestSupportScanFindsSignInCodesAndLinks(t *testing.T) {

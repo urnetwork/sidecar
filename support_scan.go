@@ -164,9 +164,10 @@ func (self *SupportClient) scanner(secrets SupportSecretSource) (*supportScanner
 
 // Refuses a message that waited where it holds what the person hid since it was written, as Send would now: it stays on
 // this device as not sent, for the person to remove or to send again as it is. One they decided to send goes while nothing
-// is found beside what they were told of. An automatic report has nobody's words.
+// is found beside what they were told of. An enumerated report, a person's own too, has nobody's words and needs no list:
+// that the list does not read may be the very failure it reports.
 func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOutboxItem) error {
-	if item.Auto != nil {
+	if item.Tier == SupportTierAuto {
 		return nil
 	}
 	body := &SupportBody{}
