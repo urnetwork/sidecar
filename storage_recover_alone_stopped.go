@@ -53,7 +53,7 @@ func (self *Sidecar) storageRestoreAloneRoom(offer *StorageImportOffer, writtenB
 	if err != nil {
 		return nil, err
 	}
-	root, err := storageFs.OpenStorageRoot(StorageStoreDirectoryName(identity.NetworkId, nil))
+	root, err := storageFs.OpenStorageRoot(storePlaceName(identity.NetworkId, storage.storePlaceId(identity.NetworkId)))
 	if err != nil {
 		return nil, err
 	}

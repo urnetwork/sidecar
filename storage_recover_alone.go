@@ -57,6 +57,9 @@ var (
 	ErrStorageRecoverCodeUnknown = errors.New("storage: the export's log does not know the recovery code")
 )
 
+// ErrStorageRecoveryUnfinished of a restore alone, which whatever device comes next on this disk goes on with or gives up.
+var errStorageRecoveryAloneUnfinished = fmt.Errorf("%w: a device alone began it", ErrStorageRecoveryUnfinished)
+
 // Who restores a store alone (StorageRecoverRestoreArgs.Alone), as its record keeps it.
 type StorageRecoverAlone struct {
 	// This device, which holds the store from now on.
@@ -195,6 +198,8 @@ func openStorageAloneLock(ctx context.Context, control storageRecoveryControl, n
 		return nil, nil
 	case err != nil:
 		return nil, err
+	case record.Phase != StorageRecoveryRestored && record.Alone != nil:
+		return nil, errStorageRecoveryAloneUnfinished
 	case record.Phase != StorageRecoveryRestored:
 		return nil, ErrStorageRecoveryUnfinished
 	case record.Alone == nil:
@@ -213,6 +218,15 @@ func (self *storageAloneLock) isOn() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.on
+}
+
+// Whom the lock-down waits for, nil where none stands.
+func (self *storageAloneLock) waitsFor() *StorageRecoverAlone {
+	if !self.isOn() {
+		return nil
+	}
+	alone := self.alone
+	return &alone
 }
 
 // Whether the store serves peer: any, once no lock-down stands, else this device alone, in process.

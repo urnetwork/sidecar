@@ -4,7 +4,9 @@
 // a storage here (1187). The old device's storage stays there with its log:
 //
 //	stays      another device stands in that log: it still uses the storage, and it can let the new device in, so this
-//	           one goes on there. So does a storage whose log knows this device already, and one that never began
+//	           one goes on there. So does a storage whose log knows this device already, and one that never began. A
+//	           restore alone that stopped there goes on or is given up by this device, and one that waits locked for
+//	           another device takes this one by the 12 words (storage_recover_alone_act.go)
 //	own place  nobody stands in it but devices that a start over keeps here, or whose keys the sign-out took, or it
 //	           doesn't read: no one could ever let the new device in. It starts a storage of its own beside the old
 //	           one, which it neither serves nor writes, and which KeptStorage lists until the person deletes it
@@ -89,12 +91,18 @@ func (self *storageComponent) canJoinStoreAt(ctx context.Context, networkId Id, 
 		return true, nil
 	}
 	service, err := self.openStoreToRead(networkId, placeId)
-	if errors.Is(err, ErrStorageHeld) {
+	switch {
+	case errors.Is(err, ErrStorageHeld):
 		return false, err
-	}
-	if err != nil {
+	case errors.Is(err, errStorageRecoveryAloneUnfinished):
+		// a restore stopped there, and nobody used the store before it
+		return true, nil
+	case err != nil:
 		self.sidecar.log.Warningf("[storage]the old device's store doesn't open, so this device starts its own: %s", err)
 		return false, nil
+	}
+	if service.alone.isOn() {
+		return true, service.Close()
 	}
 	state, err := service.ConfigSequencer().State(ctx, networkId)
 	if err := errors.Join(ctx.Err(), service.Close()); err != nil {

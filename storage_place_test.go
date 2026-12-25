@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A network's stores at two places are apart: one goes and is counted without the other, a removal cut short or asked for
@@ -465,5 +467,135 @@ func TestADeviceThatCameBackKeepsOutOfTheOtherOnesStorage(t *testing.T) {
 	}
 	if content, err := os.ReadFile(file); err != nil || !bytes.Equal(content, []byte("the newer device's")) {
 		t.Fatalf("the newer device's storage holds %q, %v", content, err)
+	}
+}
+
+// Writes the store at the first place as a restore alone left it for sidecarId in phase, with one object.
+func (self *testStorePlaceWorld) leaveRestore(t *testing.T, phase StorageRecoveryPhase, sidecarId Id) *StorageRecoveryRecord {
+	t.Helper()
+	backend, err := OpenStorageBackend(self.component.fs, storePlaceName(testNetworkId, Id{}), self.component.sidecar.clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	record := (&storageStoppedTest{}).record(phase, sidecarId)
+	if err := writeStorageRecovery(t.Context(), backend, record); err != nil {
+		t.Fatal(err)
+	}
+	cluster, err := backend.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cluster.PutIfNoneMatch(t.Context(), "seg/restored", []byte("restored"), nil); err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+// What a device leaves behind that signed out, or that lost its keys and was started over.
+func testStorePlaceBefore(oldSidecarId Id) map[string]func(document *sidecarStateDocument) {
+	return map[string]func(document *sidecarStateDocument){
+		"after a sign-out": func(document *sidecarStateDocument) {
+			document.LeftStores = append(document.LeftStores,
+				sidecarLeftStores{NetworkId: testNetworkId, Kept: true, Elsewhere: true, LeftAtMillis: 7, SidecarIds: []Id{oldSidecarId}})
+		},
+		"after a start over": func(document *sidecarStateDocument) {
+			document.RetainedNetworks = append(document.RetainedNetworks,
+				sidecarRetainedNetwork{NetworkId: testNetworkId, OldSidecarId: oldSidecarId, ReplacementCommitted: true})
+		},
+	}
+}
+
+// A restore stopped, and the device after the one that began it finds it in its place: it is shown as stopped, the same
+// words and export go on with it there, and a give-up empties the store that this device goes on in.
+func TestANewDeviceFindsTheRestoreThatStopped(t *testing.T) {
+	oldSidecarId := NewId()
+	for name, before := range testStorePlaceBefore(oldSidecarId) {
+		t.Run(name, func(t *testing.T) {
+			world := newTestStorePlaceWorldAfter(t, before)
+			sidecar := world.component.sidecar
+			sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: world.record.SidecarId, NetworkId: testNetworkId})
+			left := world.leaveRestore(t, StorageRecoveryRestoring, oldSidecarId)
+			if service := world.open(); service != nil {
+				t.Fatalf("a store opened at %s", service.Directory())
+			}
+			if phase, _, err := sidecar.StorageRestoreAloneStatus(t.Context()); err != nil || phase != StorageRestoreAloneStopped {
+				t.Fatalf("the restore is %q, %v", phase, err)
+			}
+			if unfinished, err := sidecar.StorageRestoreAloneUnfinished(t.Context()); err != nil || unfinished.WrittenByteCount <= 0 {
+				t.Fatalf("what stopped: %+v, %v", unfinished, err)
+			}
+			if err := world.component.restoreAlone(t.Context(), testNetworkId, func(backend *StorageBackend) error {
+				record, err := readStorageRecovery(t.Context(), backend, testNetworkId)
+				if err == nil && record.RecoveryId != left.RecoveryId {
+					t.Errorf("a restore here would go on with %s", record.RecoveryId)
+				}
+				return err
+			}); err != nil {
+				t.Fatalf("where a restore goes on: %v", err)
+			}
+			if kept := world.instance.KeptStorage(); len(kept) != 0 {
+				t.Errorf("listed as kept beside this device's: %+v", kept)
+			}
+			if err := sidecar.StorageRestoreAloneGiveUp(t.Context(), SidecarActConfirmed); err != nil {
+				t.Fatal(err)
+			}
+			world.requirePlace(t, world.component.Service(), Id{})
+			if objects, _, err := world.component.Service().Backend().ListObjects(t.Context(), "", 1); err != nil || len(objects) != 0 {
+				t.Errorf("after the give-up: %+v, %v", objects, err)
+			}
+		})
+	}
+}
+
+// A restored storage waits locked for a device that is gone. The one after it goes on in it, and is asked for the words as
+// one that filed nothing; a plan bought meanwhile hides none of it.
+func TestANewDeviceFindsTheRestoredStorageThatWaits(t *testing.T) {
+	oldSidecarId := NewId()
+	for name, before := range testStorePlaceBefore(oldSidecarId) {
+		t.Run(name, func(t *testing.T) {
+			world := newTestStorePlaceWorldAfter(t, before)
+			sidecar := world.component.sidecar
+			sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: world.record.SidecarId, NetworkId: testNetworkId})
+			world.leaveRestore(t, StorageRecoveryRestored, oldSidecarId)
+			world.requirePlace(t, world.open(), Id{})
+			for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted} {
+				if err := sidecar.updateStorageStateRecord(func(state *StorageStateRecord) { state.LastMode = string(mode) }); err != nil {
+					t.Fatal(err)
+				}
+				phase, status, err := sidecar.StorageRestoreAloneStatus(t.Context())
+				if err != nil || phase != StorageRestoreAloneLocked || *status != (StorageAloneStatus{Locked: true}) {
+					t.Fatalf("on %s the restore is %q, %+v, %v", mode, phase, status, err)
+				}
+			}
+			if kept := world.instance.KeptStorage(); len(kept) != 0 {
+				t.Errorf("listed as kept beside this device's: %+v", kept)
+			}
+		})
+	}
+}
+
+// The room of an export is asked where this device's storage is, and no other place is made for it.
+func TestTheRoomOfAnExportIsAskedInTheDevicesOwnPlace(t *testing.T) {
+	world := newTestStorePlaceWorld(t)
+	sidecar := world.component.sidecar
+	sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: world.record.SidecarId, NetworkId: testNetworkId})
+	first := filepath.Join(world.directory, storePlaceName(testNetworkId, Id{}))
+	if err := os.MkdirAll(filepath.Join(first, "seg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(first, "seg", "object"), []byte("no store"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	world.requirePlace(t, world.open(), world.record.SidecarId)
+	if err := os.RemoveAll(first); err != nil {
+		t.Fatal(err)
+	}
+	offer := &StorageImportOffer{Reader: &StorageExportReader{byteCount: 1, manifest: &protocol.EvsStoreManifest{ObjectCount: 1}}}
+	if room, err := sidecar.storageRestoreAloneRoom(offer, 0); err != nil || room.NeedByteCount <= 0 {
+		t.Fatalf("the room: %+v, %v", room, err)
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Errorf("the first place was made again: %v", err)
 	}
 }

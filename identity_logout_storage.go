@@ -109,8 +109,8 @@ func (self *Sidecar) agreedLogoutStorage(ctx context.Context, networkId Id, args
 		return storage, func() {}, nil
 	}
 	release, ended := sidecarLogoutStorageStill(self)
-	if ended {
-		// it may have finished just before
+	if ended || storage.State == SidecarLogoutStorageUnknown {
+		// one may have finished just before
 		if err := read(); err != nil {
 			release()
 			return nil, nil, err
