@@ -140,6 +140,9 @@ func (self *harnessThreads) close() {
 	if self.endDrops != nil {
 		self.endDrops()
 	}
+	if self.work.unregister != nil {
+		self.work.unregister()
+	}
 	if monitor != nil {
 		monitor.cancel()
 		<-monitor.done
