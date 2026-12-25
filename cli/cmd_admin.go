@@ -342,14 +342,14 @@ func (self *urDaemonNetwork) planMemberRevoke(memberId sidecar.Id) (*sidecar.Mem
 	return running.PlanMemberRevoke(memberId)
 }
 
-// A confirmed control call, the person having answered on /dev/tty. The daemon's presence prompt is §16's, so an act
-// the log covers is refused until it lands, never signed without the check.
+// A confirmed control call, the person having answered on /dev/tty. The log covers a MemberRevoke, so the act runs the
+// daemon's presence prompt (presenceCheck).
 func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id, planId string) (*sidecar.MemberRevocation, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.SignMemberRevoke(ctx, memberId, planId, sidecar.SidecarActConfirmed, nil)
+	return running.SignMemberRevoke(ctx, memberId, planId, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 }
 
 // admin.members.plan's and admin.members.act's params.
@@ -534,7 +534,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	}
 	act := &urMemberRevokeActReply{}
 	params.PlanId = plan.PlanId
-	if err := cli.callDaemon(ctx, urMethodAdminMemberAct, params, true, act); err != nil {
+	if err := cli.callDaemonPresence(ctx, urMethodAdminMemberAct, params, act); err != nil {
 		return fmt.Errorf("the MemberRevoke is still owed, and members still encrypt to the member's devices: %w", err)
 	}
 	switch {

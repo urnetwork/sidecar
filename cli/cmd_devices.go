@@ -382,8 +382,8 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return nil
 	}
 	reply := &sidecar.DaemonDevicesRevokeReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesRevoke,
-		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep}, true, reply); err != nil {
+	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesRevoke,
+		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep}, reply); err != nil {
 		return err
 	}
 	for _, item := range reply.Joined {

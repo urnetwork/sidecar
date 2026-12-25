@@ -48,13 +48,14 @@ func (self *urDaemonNetwork) delegationStates() ([]*sidecar.DelegationState, err
 	return running.DelegationStates()
 }
 
-// A confirmed control call, the person having answered on /dev/tty.
+// A confirmed control call, the person having answered on /dev/tty. The log covers a leaked key's revocation from a
+// position, which runs the daemon's presence prompt (presenceCheck).
 func (self *urDaemonNetwork) revokeDelegation(ctx context.Context, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return err
 	}
-	_, err = running.SignDelegationRevoke(ctx, delegationId, leaked, sinceN, since, sidecar.SidecarActConfirmed, nil)
+	_, err = running.SignDelegationRevoke(ctx, delegationId, leaked, sinceN, since, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 	return err
 }
 
@@ -243,7 +244,7 @@ func runUrAdminDelegations(ctx context.Context, cli *urCli, options docopt.Opts)
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodAdminDelegationRevoke, params, true, nil); err != nil {
+	if err := cli.callDaemonPresence(ctx, urMethodAdminDelegationRevoke, params, nil); err != nil {
 		return err
 	}
 	cli.printf("Delegation %s: revoked\n", params.DelegationId)
