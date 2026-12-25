@@ -24,7 +24,7 @@ import (
 var testRegexpsAtStart = map[string][]string{
 	".":            {},
 	"device":       {},
-	"mcp":          {"attachedClaudeFileModel", "attachedSubagentToken", "mcpCatalogMilestonePattern", "mcpMarkerPattern", "mcpMarkerSpacePattern"},
+	"mcp":          {"attachedClaudeFileModel", "attachedSubagentToken", "mcpMarkerPattern", "mcpMarkerSpacePattern"},
 	"model":        {"computeBudgetNamePattern", "computeChargePartitionNamePattern", "computeFrontierLinePattern"},
 	"searchsigner": {"coinbaseSearchFloatIdPattern", "searchListNamePattern"},
 	"smtpedgeservice": {"smtpBurnerLabelPattern", "smtpDkimSelectorPattern", "smtpFeedbackIdPattern", "smtpFeedbackTypePattern",
