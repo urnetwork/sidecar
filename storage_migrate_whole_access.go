@@ -19,6 +19,9 @@
 //	alone     a tip handed over alone leaves no trace in what api holds, and api refuses the same tip again once the
 //	          plan has fallen since or the log it goes on with admits this device no longer. A log of api's that went on
 //	          past the tip was handed over; else this store's goes on only once api has stopped at that tip
+//	reserve   an island's repos are placed at the hosted store as soon as the log is handed over, and one left behind there
+//	          is given back as moved to the island (storage_migrate_whole.go's reserve row). The log of a network's store
+//	          names its holder, whom a device that joins asks itself (storage_follow.go's joined row)
 //	repo      after the repo's cut, its key service takes no write while one snapshot of the store is read: the
 //	          destination reserves the arrival, is bound to the source's exact generation floor and group forms, and
 //	          takes the repo's key objects byte for byte
@@ -68,6 +71,19 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 		return nil, err
 	}
 	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
+	if source.Mode == StorageModeIsland && storageRefHosted(destination) {
+		access.GiveBack = func(ctx context.Context, migrationId Id, repoId Id) error {
+			hosted, err := sidecar.storageMigrationClient(ctx, destination)
+			if err != nil {
+				return errors.Join(errStorageMigrateRetryPending, err)
+			}
+			err = hosted.Repo(repoId).GiveBackWholeMigration(ctx, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+			if err != nil {
+				sidecar.log.Infof("[storage]the hosted store did not take back the place of a repo left behind: %s", err)
+			}
+			return err
+		}
+	}
 	if !sourceNeeded {
 		access.SourceOver = sidecar.wholeStoreSwitched(destination)
 		return access, nil
@@ -116,6 +132,15 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	access.Source, access.Destination = whole.from, whole.to
 	access.Repos, access.HandOver, access.Arrive = whole.repos, whole.handOver, whole.arrive
 	access.Administer = sidecar.administerWholeRepo
+	if access.GiveBack != nil {
+		access.Reserve = func(ctx context.Context, migrationId Id, repoId Id) error {
+			err := whole.to.Repo(repoId).PlaceWholeMigration(ctx, migrationId)
+			if err != nil {
+				sidecar.log.Infof("[storage]a repo still to move is not announced at the hosted store: %s", err)
+			}
+			return err
+		}
+	}
 	return access, nil
 }
 

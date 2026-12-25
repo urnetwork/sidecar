@@ -31,14 +31,17 @@ type testEnclaveResolverSession struct {
 	closed    chan struct{}
 }
 
+// The world's answer for host.
 func (self *testEnclaveResolverSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	return self.world.resolve(ctx, host)
 }
 
+// Refused: the resolver only looks names up.
 func (self *testEnclaveResolverSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	return nil, errors.New("the resolver dials nothing public")
 }
 
+// Notes the session's end, once.
 func (self *testEnclaveResolverSession) Close() error {
 	self.closeOnce.Do(func() { close(self.closed) })
 	return nil
@@ -59,6 +62,7 @@ type testEnclaveResolverTimer struct {
 	stopped bool
 }
 
+// Keeps the timer for the test to fire.
 func (self *testEnclaveResolverClock) AfterFunc(wait time.Duration, fire func()) func() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -95,6 +99,7 @@ type testEnclaveResolverWorld struct {
 	private   *EnclaveResolverPrivate
 }
 
+// A resolver in mode, its overlay and public answers the test's to set.
 func newTestEnclaveResolverWorld(t *testing.T, mode WebFetchEnclaveMode) *testEnclaveResolverWorld {
 	t.Helper()
 	self := &testEnclaveResolverWorld{t: t, clock: &testEnclaveResolverClock{}, sessions: make(chan *testEnclaveResolverSession, 16)}
@@ -133,6 +138,7 @@ func newTestEnclaveResolverWorld(t *testing.T, mode WebFetchEnclaveMode) *testEn
 	return self
 }
 
+// Notes the host and gives the answer set last.
 func (self *testEnclaveResolverWorld) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	answer := func() func(context.Context, string) ([]netip.Addr, error) {
 		self.stateLock.Lock()
@@ -153,12 +159,14 @@ func (self *testEnclaveResolverWorld) setMode(mode WebFetchEnclaveMode) {
 	}
 }
 
+// Has public lookups answered by answer from now on.
 func (self *testEnclaveResolverWorld) setAnswer(answer func(ctx context.Context, host string) ([]netip.Addr, error)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.answer = answer
 }
 
+// The hosts looked up so far.
 func (self *testEnclaveResolverWorld) looked() []string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -62,10 +62,12 @@ func (self *testDaemonBridgeFilerShares) ActivateShare(ctx context.Context, orig
 	return self.filer.ActivateShare(ctx, origin, preview, lifetime)
 }
 
+// One address released, or the test's error.
 func (self *testDaemonBridgeShareBackend) EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error) {
 	return &BridgeShareEnded{ReleasedAliasCount: 1}, self.err
 }
 
+// The filer's own end of a share.
 func (self *testDaemonBridgeFilerShares) EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error) {
 	return self.filer.EndShare(ctx, origin, shareId)
 }

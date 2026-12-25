@@ -1249,3 +1249,36 @@ func TestSidecarRaisesBridgeAlarms(t *testing.T) {
 	default:
 	}
 }
+
+// The bridges route a rule as soon as its key arrives, with no entry after it: a network that changes nothing for days
+// would leave the subnet unreached all that time.
+func TestTheBridgesRouteARuleOnceItsKeyArrives(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	keys := &testConfigHeldKeys{keys: []*EvsRepoKey{testConfigSealKey(1)}, taken: make(chan struct{})}
+	world.client.Close()
+	world.client = world.clientWith(nil, func(args *ConfigClientArgs) {
+		args.Joiner, args.HeldRepoKey = keys, keys.held
+	})
+	world.caughtUp(world.client)
+	world.repoKeyAt = func(generation uint64) *EvsRepoKey { return keys.held(Id{}, generation) }
+	world.servedRoutes = func(servedRoutes *AclServedRoutes) {
+		world.events.add(fmt.Sprint("routes ", servedRoutes.Prefixes(world.peer.sidecarId)))
+	}
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	route := world.net.bridgeRouteAt(world.peer, testBridgeRuleId("home"), testBridgeSubnet(testBridgePrefix(192, 168, 7, 0, 24), "home site"), 2)
+	n := world.post(world.peer, bridge.SignedType_SIGNED_BRIDGE_ROUTE, route)
+	world.events.waitFor(t, "a state at the route", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d of ", n)) })
+	world.awaitRunTurn(component)
+	routed := func(event string) bool { return event == "routes [192.168.7.0/24]" }
+	if world.events.index(routed) != -1 {
+		t.Fatalf("the subnet is routed before its key came: %v", world.events.list())
+	}
+	keys.take(testConfigSealKey(2))
+	world.events.waitFor(t, "the route once its key came", routed)
+	if pin := world.sink.Decision().StatePin.GetVersion(); pin != n {
+		t.Errorf("the device role stands at %d, not at the route's %d", pin, n)
+	}
+}

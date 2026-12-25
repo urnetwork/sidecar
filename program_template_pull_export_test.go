@@ -54,6 +54,7 @@ type TemplateDeliveredForTest struct {
 	State, Reason, Branch, Head, Pull, Ci string
 }
 
+// A run's pull request with nothing kept yet, for tests outside the package.
 func NewTemplatePullForTest(t *testing.T, args *TemplatePullArgsForTest) *TemplatePullForTest {
 	return &TemplatePullForTest{t: t, args: *args, Kept: map[string]string{}, objects: map[EvsGitOid]*templatePullTestObject{}}
 }
@@ -95,6 +96,7 @@ type templatePullTestClock struct {
 	wait func()
 }
 
+// Does what the test set, and is over.
 func (self *templatePullTestClock) After(timeout time.Duration) <-chan time.Time {
 	if self.wait != nil {
 		self.wait()
@@ -109,10 +111,12 @@ type templatePullTestHost struct {
 	granted map[Id]*programPullPermit
 }
 
+// The state of the host as the run's services open it.
 func (self *templatePullTestHost) State(ctx context.Context) (*templateHostState, error) {
 	return self.open(ctx, self.world.args.Services)
 }
 
+// Asks for the pull request under the run's request, which the test's person answers.
 func (self *templatePullTestHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
 	if self.host == nil || self.remote == nil {
 		return nil, errTemplateNoHost
@@ -148,6 +152,7 @@ func (self *templatePullTestHost) Deliver(ctx context.Context, args *templateDel
 	return &templateDelivered{Pull: view.OpenPull, Request: permit.Request}, nil
 }
 
+// Marks the request ready under the permit it was granted.
 func (self *templatePullTestHost) Ready(ctx context.Context, delivery *ProgramTemplateRunDelivery) error {
 	permit := self.granted[*delivery.Request]
 	if permit == nil {

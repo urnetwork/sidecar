@@ -124,7 +124,8 @@ type EvsHolderOfflineError struct {
 	// have done what it was asked. False where the dial failed for the request itself, which then reached nobody.
 	Unanswered bool
 	// The holder is there, and serves this device nothing of a repo that is still on its way to the hosted store
-	// (storage_follow.go's joined row).
+	// (storage_follow.go's joined row), or the hosted store alone says that the repo is on its way (its arrives row), which
+	// names no holder.
 	Moving bool
 }
 
@@ -275,6 +276,8 @@ type EvsError struct {
 	// answered, which a device follows only to the store its tier or the store's designation names
 	// (Sidecar.FollowStoreMoved).
 	MovedTo protocol.EvsStoreMode
+	// REPO_KEYING's arriving: the move of its whole store has yet to bring the repo to the store that answered.
+	Arriving bool
 }
 
 // Only QD-1893's compute quota triggers this action. A transfer balance,
@@ -703,6 +706,9 @@ func (self *evsHttp) defaultEndpoint() *evsHttpEndpoint {
 // Whether err is the hosted store's refusal of a repo it does not hold yet, whose store is still moving up there: not there,
 // arriving, or moved at an earlier move down (storage_follow.go's reads row).
 func (self *evsHttp) repoToCome(err error) bool {
+	if offline, ok := EvsHolderOfflineOf(err); ok && offline.Moving {
+		return true
+	}
 	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) && !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) &&
 		!IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
 		return false
@@ -1190,6 +1196,7 @@ func evsErrorOfAnswer(response *http.Response, body []byte) *EvsError {
 		if evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
 			evsError.MovedTo = reply.GetMovedTo()
 		}
+		evsError.Arriving = evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING && reply.GetArriving()
 	}
 	if evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 		switch response.StatusCode {

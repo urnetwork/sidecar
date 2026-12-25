@@ -3840,8 +3840,10 @@ older     an import merges a store as old as its export, so a device that went o
           the export, with no alarm, however far the store in use goes on; its other refs sync on. `ur storage status`
           says when the export was taken, how many changes are kept aside, and how many the device had read and no
           longer holds. Each ERASE it holds that the export predates it sends to the destination again before that
-          first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. A repo of more refs than one statement covers, 1 MiB of rows,
-          some 18,000, comes in without one
+          first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. Each
+          store numbers its ERASEs past its own export's, so after a second import a held one's version says nothing
+          past where the lower of the two exports' erasure refs ended, and each past there goes again. A repo of more
+          refs than one statement covers, 1 MiB of rows, some 18,000, comes in without one
 vouch     a device that starts at a newer base than an EvsMoved's pin takes it only while its signer stands as a repo
           admin (11.9's judged row), so what a person moved in with a phone would be lost to them with the phone.
           Before its signer stops being one, another repo admin's device signs the same boundary again: the same ref,
@@ -4211,7 +4213,8 @@ give up   any device that may name a store indexer names one: the removal ends a
           The removal goes on under its own naming alone, whose nonce it keeps before the post, so a stop right after it
           takes no later naming of a person's for its own. A person who names a device drops what the same device still
           has waiting of an older naming. A removal nobody has started goes with any naming made since it was asked for,
-          and one that starts signs no naming of its own while the first statement of a person's stands without its second
+          and one that starts signs no naming of its own while the first statement of a person's since then stands
+          without its second
           While the last step runs, the store's log refuses a naming, so its person is told at once instead of naming a
           device whose store ends in the same moment. One whose first statement landed since the removal was asked for
           gives the removal up, though the keeper is the store indexer until its second lands; a second designation
