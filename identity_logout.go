@@ -16,7 +16,8 @@
 // signed removal. Where neither reached api, nobody holds a token of it any more, and it goes by the network's list of
 // clients or by the reaper. A generation a confirmed rejection already ended has no client of its own to remove, and no
 // token to post with, so its state is wiped once a replaced client's removal has gone, by that one's own token, and its
-// devices see it revoked only when another device revokes it as lost.
+// devices see it revoked only when another device revokes it as lost. The client of a re-enrollment whose binding never
+// finished (identity_binding_retry.go) goes the same way, last: until the sign-out landed, a retry could still bind it.
 // Nor has a device the log holds removed, by another device or by a sign-out whose answer was lost: on hosted api ended
 // its client on that entry and refuses its token, so nothing more is posted, and the refusal ends the removal. Off
 // hosted api reads no log, and the signed removal may not have reached it, so a refused token ends the removal there only
@@ -98,6 +99,10 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+	if record != nil {
+		// only once nothing keeps the device signed in: until then a retry may still bind it
+		self.removePendingBindingClient(ctx, secrets)
 	}
 	func() {
 		self.stateLock.Lock()

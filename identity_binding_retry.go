@@ -184,6 +184,33 @@ func (self *Sidecar) bindingAfterRefused(ctx context.Context, refused *sidecarPe
 	return signed, binding.Generation, nil
 }
 
+// Removes the client of a candidate that no bind finished, by its own token, before a logout's wipe takes that token. No
+// sign-out ends a client that api bound to nothing, and after a confirmed rejection none is signed. Whatever comes of
+// it, the logout goes on. A candidate journaled on another machine is that machine's to finish. Called with enrollLock
+// held.
+func (self *Sidecar) removePendingBindingClient(ctx context.Context, secrets SidecarSecrets) {
+	pending, err := loadSidecarPendingBinding(secrets)
+	if err != nil {
+		self.log.Infof("[identity]the pending binding did not read before the wipe: %s", err)
+		return
+	}
+	if pending == nil {
+		return
+	}
+	defer clear(pending.ClientKeySeed)
+	if pending.MachineIdHash != stateMachineIdHash(self.instance.currentDocument().InstanceId, self.instance.machineId) {
+		return
+	}
+	if err := self.removeReplacedClient(ctx, pending.ByJwt); err != nil {
+		self.log.Infof("[identity]the removal of a pending binding's client did not reach api before the wipe: %s", err)
+		return
+	}
+	// where the wipe fails, no later start binds a client that is gone
+	if err := secrets.Delete(sidecarPendingBindingName); err != nil {
+		self.log.Infof("[identity]the pending binding of a removed client was not deleted: %s", err)
+	}
+}
+
 // Continues the exact candidate a previous process may have posted. An enrollment, unlike the lifecycle's recovery, goes
 // past one whose client's token api refuses, with nothing bound and no error: no bind of it can land, so waiting for it
 // would keep the person from ever enrolling again. Called with enrollLock held.
