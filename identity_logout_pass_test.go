@@ -149,3 +149,32 @@ func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
 		t.Errorf("the logout left %d network files", len(files))
 	}
 }
+
+// While a logout posts with the keychain's token, a pass of the run loop starts no client: one that does not start takes
+// the token away with it, and the logout's next request had none.
+func TestNoPassTakesTheTokenOfALogoutAway(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	identity := world.sidecar.currentIdentity()
+	world.startAgain(t, testSidecarSettings(testShutPlatform{newTestSidecarPlatform()}), nil)
+	running := world.sidecar
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
+	if err := running.awaitPassEnded(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	running.enrollLock.Lock()
+	defer running.enrollLock.Unlock()
+	release := running.holdForSignOut(identity.NetworkId, world.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace), identity)
+	defer release()
+	if running.sidecarApi.currentByJwt() == "" {
+		t.Fatal("the logout holds no token")
+	}
+	// a pass, while the run loop is in none
+	running.reconcileOpen()
+	if running.sidecarApi.currentByJwt() == "" {
+		t.Error("a pass took the logout's token away")
+	}
+}
