@@ -565,6 +565,27 @@ func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefCameToKeepFiles(t *testing.T) 
 	}
 }
 
+// What a failed command left of a pack while another wrote one goes once that one ends, however it ends: the fetch of a
+// store left may write for days, and each try beside it takes room on a full disk.
+func TestEvsHalfWrittenPackGoesAfterTheWriterBesideIt(t *testing.T) {
+	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
+	partial := filepath.Join(mount.BareDir, "objects", "pack", "tmp_pack_cut")
+	if err := mount.writePack(func() error {
+		if err := mount.writePack(func() error {
+			return errors.Join(os.WriteFile(partial, []byte("part"), 0o600), ErrEvsGitFailed)
+		}); !errors.Is(err, ErrEvsGitFailed) {
+			t.Fatalf("the command that failed: %v", err)
+		}
+		_, err := os.Stat(partial)
+		return err
+	}); err != nil {
+		t.Fatalf("the pack went while another was being written: %v", err)
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Errorf("the pack left half written: %v", err)
+	}
+}
+
 // What git had written of a pack as a stop cut it off goes at the mount's next start, and no whole pack does.
 func TestEvsMountStartRemovesHalfWrittenPacks(t *testing.T) {
 	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
