@@ -28,7 +28,9 @@
 //
 // The mirror moves only forward: a head below the version it holds, or the same version on another chain, is evs's
 // lie, alarmed and kept out (I-16). Where an import took the versions held (evs_imported.go) no head is a lie, and each
-// is kept out: the mirror goes on holding what the store in use does not. A ref is raised to the last version whose
+// is kept out: the mirror goes on holding what the store in use does not. A head past what is held tells which history
+// it is by the statement the store has at the version held, since the clock may have been set between the two; one below
+// it, which cannot, by whether the mirror held it before the import. A ref is raised to the last version whose
 // every named object is held; an object evs answers missing stays named in the mirror's state, which coverage reports
 // (evs_mirror_coverage.go). A hash check (Check) rereads everything held, so a mirror that rotted on disk is reported
 // partial.
@@ -467,6 +469,52 @@ func (self *EvsPinStore) importTookMirrored(repoId Id, held *EvsMirrorRef) (bool
 	}), err
 }
 
+// Whether a settled import took what the mirror holds of the ref, whose head is version head with headChain, forked where
+// it does not reach what is held. The statement the store has at the version held is the mirror's own where the store
+// goes on from it, and another where it does not, whatever the clock said at either; for a head that does not reach it
+// there is the clock alone. Where the clock says the mirror held the version since the import, another statement there is
+// the import's only while the head goes on from this device's pin, else it is the broken chain it was.
+func (self *evsMirrorRun) importTook(
+	ctx context.Context, held *EvsMirrorRef, ask *evsPinAsk, head uint64, headChain [sha256.Size]byte, forked bool,
+) (bool, error) {
+	mirror := self.mirror
+	client := mirror.client
+	if held.Version == 0 {
+		return false, nil
+	}
+	before, err := client.pins.importTookMirrored(mirror.repoId, held)
+	if err != nil || forked || head == held.Version {
+		return before && forked, err
+	}
+	if _, _, imported, err := client.pins.importedErasures(mirror.repoId); err != nil || !imported {
+		return false, err
+	}
+	own, err := self.heldBytes(EvsMirrorStatementKey(held.RefId, held.Version))
+	if err != nil || own == nil {
+		return before, err
+	}
+	statements, err := client.readLogWithin(ctx, mirror.repoId, held.RefId, held.Version, held.Version, client.verifier.movedFoldReplyByteCount())
+	if err != nil {
+		return false, err
+	}
+	if len(statements) != 1 {
+		return false, fmt.Errorf("%w: a log with no version %d below its head", ErrEvsChainBroken, held.Version)
+	}
+	if bytes.Equal(statements[0].GetStatement(), own) {
+		return false, nil
+	}
+	if !before && ask.pin != nil {
+		reached, err := client.verifier.foldMoved(ctx, mirror.repoId, held.RefId, ask.pin.Version, ask.pin.Chain, head, nil)
+		if err != nil {
+			return false, err
+		}
+		if reached != headChain {
+			return false, fmt.Errorf("%w: the log does not chain to the head", ErrEvsChainBroken)
+		}
+	}
+	return true, nil
+}
+
 // One ref to its head, held to this device's pin of it at ask: the statements past what the mirror holds, walked and
 // verified, then each version's objects, the ref raised to the last version held whole.
 func (self *evsMirrorRun) syncRef(
@@ -489,9 +537,16 @@ func (self *evsMirrorRun) syncRef(
 		fromVersion, fromChain = held.Version, held.Chain
 	}
 	forked := summary.GetVersion() < fromVersion || (summary.GetVersion() == fromVersion && headChain != fromChain)
+	if !forked {
+		// this device's own pin holds the head too, as the listing asked at it, the head the mirror holds among them: a
+		// head below it is a fork, alarmed
+		if err := client.verifier.checkAsked(ctx, mirror.repoId, refId, ask, summary.GetVersion(), headChain); err != nil {
+			return nil, err
+		}
+	}
 	lost := false
 	if ok {
-		if lost, err = client.pins.importTookMirrored(mirror.repoId, held); err != nil {
+		if lost, err = self.importTook(ctx, held, ask, summary.GetVersion(), headChain, forked); err != nil {
 			return nil, err
 		}
 	}
@@ -510,11 +565,6 @@ func (self *evsMirrorRun) syncRef(
 		refState.Lower = true
 		self.result.LowerRefIds = append(self.result.LowerRefIds, refId)
 		return refState, nil
-	}
-	// this device's own pin holds the head too, as the listing asked at it, the head the mirror holds among them: a
-	// head below it is a fork, alarmed
-	if err := client.verifier.checkAsked(ctx, mirror.repoId, refId, ask, summary.GetVersion(), headChain); err != nil {
-		return nil, err
 	}
 	head := &EvsVerifiedHead{
 		RepoId: mirror.repoId, RefId: refId, Head: summary, Version: summary.GetVersion(), Chain: headChain,

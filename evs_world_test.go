@@ -267,6 +267,8 @@ type evsTestWorld struct {
 	nextBaseVersion uint64
 	// the ref is its signer's owned ref, as a record-class stream is, rather than the shared main
 	owned bool
+	// what sets the push ids of another history of the ref, or of another ref, apart from this one's at the same versions
+	pushLabel string
 	// the auth version the world's pushes pin, 0 for 1, and the next push's index_epoch, which builds it as format 2
 	authVersion    uint64
 	nextIndexEpoch uint64
@@ -675,7 +677,7 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 		self.nextBaseVersion = 0
 	}
 	self.stateLock.Unlock()
-	pushId := evsTestId(fmt.Sprint("world push ", version, " ", self.generation))
+	pushId := evsTestId(fmt.Sprint("world push ", version, " ", self.generation) + self.pushLabel)
 	keys := evsTestKeys(self.t, self.repoId, self.generation)
 	self.stateLock.Lock()
 	current := self.currentWithLock()
