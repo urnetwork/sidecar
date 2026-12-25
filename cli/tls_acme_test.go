@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -265,5 +266,30 @@ func TestUrTlsAccountViewShowsAChangeTheRowDoesNotRecord(t *testing.T) {
 		if view := newUrTlsAccountView(&sidecar.TlsCustomAccountStatus{Account: account, KeySeq: 2, InFlight: inFlight}); view.NextInFlight != inFlight {
 			t.Errorf("a status in flight %t shows %t", inFlight, view.NextInFlight)
 		}
+	}
+}
+
+// A secret repo whose store is on another computer that is away: a read that may wait for it does not come back.
+type testUrTlsAwayRepo struct {
+	urTlsKeyFileRepo
+	waited bool
+}
+
+func (self *testUrTlsAwayRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
+	if !args.NoWait {
+		self.waited = true
+		return nil, context.DeadlineExceeded
+	}
+	return nil, &sidecar.EvsHolderOfflineError{}
+}
+
+// While the store's holder is away the key file is one this desktop cannot read now, at once, and no absent one: the
+// pass goes on with this desktop's own copy, and a creation writes nothing.
+func TestUrTlsKeyFileOfAnAwayStoreIsAnsweredAtOnce(t *testing.T) {
+	away := &testUrTlsAwayRepo{}
+	files := &urTlsCustomRepoFiles{repo: func(repoId sidecar.Id) urTlsKeyFileRepo { return away }, settings: sidecar.DefaultTlsCustomSettings()}
+	_, err := files.ReadKeyFile(t.Context(), sidecar.NewId(), "customer.example")
+	if away.waited || !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) {
+		t.Errorf("%v, the read waits for the holder %t", err, away.waited)
 	}
 }
