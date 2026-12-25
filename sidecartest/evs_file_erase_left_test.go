@@ -329,6 +329,51 @@ func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T
 	}
 }
 
+// A removed file whose versions wait for their drop opens until its time, and any admin may cancel that drop. evs takes
+// the erasure's DROP over the waiting one: no version opens from then on, nor once the first drop is cancelled.
+func TestEvsFileEraseDropsOverAWaitingDropEndToEnd(t *testing.T) {
+	path := "secret.txt"
+	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.allowDrops()
+	w := world.format2Device("w")
+	for _, content := range [][]byte{[]byte("one"), []byte("two"), nil} {
+		if _, err := w.write(path, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	preview, err := w.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := w.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// evs keeps a repo's drop table for some seconds
+	world.clock.Advance(time.Minute)
+	history, err := world.format2Device("r").repo.History(world.ctx, &sidecar.EvsReadArgs{Path: path, Fresh: true})
+	if err != nil || len(history.Versions) != 3 || history.Versions[1].State != sidecar.EvsVersionStateDropPending {
+		t.Fatalf("a history that waits for its drop: %+v, %v", history, err)
+	}
+	erased, err := w.eraseFile(path)
+	if err != nil || erased.State != sidecar.SidecarErasureRewriting {
+		t.Fatalf("erased while its drop waits: %+v, %v", erased, err)
+	}
+	world.clock.Advance(time.Minute)
+	world.requireNoVersionOpens("erased", path, 3)
+	if _, err := w.repo.CancelDrop(world.ctx, &sidecar.EvsCancelDropArgs{DropId: waiting.Pushes[0].DropId}); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Minute)
+	world.requireNoVersionOpens("the first drop cancelled", path, 3)
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
+		t.Fatalf("erased again: %v", err)
+	}
+	if states := w.erasureStates(path); states != "[rewriting]" {
+		t.Fatalf("the erasure is listed %s", states)
+	}
+}
+
 // evs withholds what a dropped version of a small file names, its slot with it, so there is no key for an erasure to
 // name: the file is erased already, and no erasure of it is begun.
 func TestEvsFileEraseOfADroppedInboxFileReadsErasedEndToEnd(t *testing.T) {
