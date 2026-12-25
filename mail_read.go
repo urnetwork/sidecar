@@ -239,7 +239,12 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 	}
 	viewEntry, err := view.Entry(ctx, args.Month, args.Id)
 	if errors.Is(err, ErrMailViewEntryAbsent) {
-		return self.readWaitingMessage(ctx, binding, args)
+		waiting, waitingErr := self.readWaitingMessage(ctx, binding, args)
+		if errors.Is(waitingErr, ErrMailViewEntryAbsent) {
+			// the month's own word, which says whether all of it was read
+			return nil, err
+		}
+		return waiting, waitingErr
 	}
 	if err != nil {
 		return nil, err

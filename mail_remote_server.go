@@ -115,7 +115,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge, statements EvsFileS
 				// the paired device reads the code alone, so what was wrong with its call is told here
 				self.log.Infof("[mail]a paired device's %s call was refused: %v", call, err)
 			}
-			writeMailRemoteError(w, status, code)
+			writeMailRemoteRefusal(w, status, &mailRemoteError{Code: code, Part: errors.Is(err, errMailViewMonthPart)})
 			return
 		}
 		recordPoll()
