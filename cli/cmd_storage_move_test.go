@@ -92,7 +92,7 @@ func TestUrStorageMoveOffersThenStopsAtThePayment(t *testing.T) {
 func TestUrStorageMoveOfAPaidPlan(t *testing.T) {
 	scene := newTestUrMigrationScene()
 	offer := scene.move(sidecar.SidecarMigrationPending, false, sidecar.StorageMoveOffer)
-	offer.IncludedByteCount, offer.MonthNanoUsd, offer.EstimateMs, offer.InApp = 1<<30, 1_000_000, 0, true
+	offer.IncludedByteCount, offer.MonthNanoUsd, offer.EstimateMs, offer.InApp = 10_000_000_000, 1_000_000, 0, true
 	offer.Devices = []*sidecar.StorageMoveDevice{
 		{This: true, State: sidecar.StorageMoveDeviceWaiting},
 		{Name: "nas\u202e", State: sidecar.StorageMoveDeviceWaiting},
@@ -114,7 +114,7 @@ func TestUrStorageMoveOfAPaidPlan(t *testing.T) {
 		urStorageMoveEncrypted + " They're on this computer now (3 MiB).\n",
 		"  Your mail, sessions and files follow right after. You can use everything meanwhile.\n",
 		"  " + urStorageMoveInAppWords + "\n",
-		"  1 GiB of storage with URnetwork is included in your plan.\n  What's above that is paid from your credit: less than $0.01 a month.\n",
+		"  10 GB of storage with URnetwork is included in your plan.\n  What's above that is paid from your credit: less than $0.01 a month.\n",
 		"  What's on nas follows as soon as URnetwork is open there.",
 		"  sam-tablet gets full access: it can then read all your mail, sessions and files. To take that back, you remove the device. Paired on 2027-01-15T08:00:00Z.\n",
 		"  Another admin has to approve it too.\n",

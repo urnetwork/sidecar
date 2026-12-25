@@ -197,6 +197,12 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 				description = fmt.Sprintf("Pro, mail enclave and %d compute credits a month", plan.ComputeCredits)
 			}
 		}
+		if 0 < plan.StorageByteCount {
+			description += fmt.Sprintf(", %s of storage with URnetwork", urStorageGbText(plan.StorageByteCount))
+			if plan.Plan == "team" {
+				description += " for each seat"
+			}
+		}
 		cli.printf("%s %-16s %-30s %s\n", marker, plan.Name, price, description)
 	}
 	if plans.Period != nil {

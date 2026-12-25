@@ -211,6 +211,11 @@ func urParseStorageSize(size string) (int64, error) {
 	return count * unit, nil
 }
 
+// The storage that a plan includes, in the decimal GB it is sold in.
+func urStorageGbText(byteCount int64) string {
+	return strconv.FormatFloat(math.Round(float64(byteCount)/1e8)/10, 'f', -1, 64) + " GB"
+}
+
 // A byte count as a person reads it, in the largest binary unit it reaches.
 func urStorageSizeText(byteCount int64) string {
 	units := []struct {

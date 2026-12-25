@@ -64,14 +64,14 @@ func TestAdminTeamShowsThePlan(t *testing.T) {
 		never   []string
 	}{
 		"a team with a plan": {
-			billing: `{"team":true,"subscriptions":[{"market":"stripe","term":"year","seats":5,"next_seats":4,"renews":true,"period_end_time":"2027-03-04T05:06:07Z"}],"seats":{"paid":5,"used":5,"waiting":2}}`,
-			says:    []string{"Team plan by the year, 5 seats, billed by ur.io, renews on 2027-03-04", "Seats from 2027-03-04: 4", "5 of 5 seats used", "Waiting for a seat: 2", "ur admin team seats"},
+			billing: `{"team":true,"subscriptions":[{"market":"stripe","term":"year","seats":5,"next_seats":4,"renews":true,"period_end_time":"2027-03-04T05:06:07Z"}],"seats":{"paid":5,"used":5,"waiting":2,"storage_byte_count":50000000000},"seat_storage_byte_count":10000000000}`,
+			says:    []string{"Storage with URnetwork: 50 GB included, 10 GB for each seat\n", "Team plan by the year, 5 seats, billed by ur.io, renews on 2027-03-04", "Seats from 2027-03-04: 4", "5 of 5 seats used", "Waiting for a seat: 2", "ur admin team seats"},
 			never:   []string{"$", "ur admin team buy"},
 		},
 		"a plan that ends, with a payment due": {
 			billing: `{"team":true,"subscriptions":[{"market":"google","term":"month","seats":3,"renews":false,"period_end_time":"2027-03-04T05:06:07Z"}],"seats":{"paid":3,"used":1},"payment_due":true}`,
 			says:    []string{"billed by Google Play, ends on 2027-03-04", "1 of 3 seats used", "The last payment failed", urAdminTeamPageUrl},
-			never:   []string{"Seats from", "Waiting", "ur admin team seats"},
+			never:   []string{"Seats from", "Waiting", "ur admin team seats", "torage"},
 		},
 		"a plan from before seats": {
 			billing: `{"team":true,"subscriptions":[{"market":"stripe","term":"month","seats":3,"next_seats":3,"renews":true,"period_end_time":"2027-03-04T05:06:07Z"}],"seats":{"paid":3,"used":3,"fixed":true}}`,
@@ -79,8 +79,9 @@ func TestAdminTeamShowsThePlan(t *testing.T) {
 			never:   []string{"ur admin team seats"},
 		},
 		"a team without a plan": {
-			billing: `{"team":true,"subscriptions":[],"offer":` + testAdminTeamOffer + `,"pro":[{"market":"stripe","credit_usd":3.5}]}`,
-			says: []string{"This team has no plan. It has the limits of Community.",
+			billing: `{"team":true,"subscriptions":[],"offer":` + testAdminTeamOffer + `,"pro":[{"market":"stripe","credit_usd":3.5}],"seat_storage_byte_count":10000000000}`,
+			says: []string{"Each seat includes 10 GB of storage with URnetwork.",
+				"This team has no plan. It has the limits of Community.",
 				"by the month: the first 3 seats together $30.00 a month, each further seat $10.50 a month", "transfer goes on at $2.00 a TiB",
 				"by the year: the first 3 seats together $300.00 a year, each further seat $105.00 a year", "With the monthly plan it goes on, at $2.00 a TiB",
 				"Its unused time, $3.50, comes off your next Team bill", "ur admin team buy"},
@@ -239,7 +240,7 @@ func TestAdminTeamSeatsAsksFirst(t *testing.T) {
 		"removed": {
 			seats: "3", quote: removed, answer: `{"seats":5,"next_seats":3}`, lines: []string{"yes"}, commands: 2,
 			body:  `{"from_seats":5,"from_next_seats":5,"seats":3,"amount_now":0,"currency":""}`,
-			asks:  []string{"Nothing is charged now.", "Removed seats stay until 2027-03-04. Nothing is refunded.", "Change the seats to 3? [y/N] "},
+			asks:  []string{"Nothing is charged now.", "Removed seats stay until 2027-03-04. Nothing is refunded.\nFrom 2027-03-04 on, your plan includes less storage with URnetwork. More than that is paid from your credit.\n", "Change the seats to 3? [y/N] "},
 			never: []string{"Pay ", "billed with the plan"},
 			says:  []string{"Seats now: 5", "Seats from 2027-03-04: 3"},
 		},
@@ -281,6 +282,26 @@ func TestAdminTeamSeatsAsksFirst(t *testing.T) {
 				t.Errorf("%s: %s %s", name, change.Method, change.Path)
 			}
 			checkTestUrAdminTeamBody(t, name, (*runs)[1].command.Body, test.body)
+		}
+	}
+}
+
+// Fewer seats say what they take of the storage that the plan includes, in the daemon's numbers. Where a seat includes none
+// nothing is said of it.
+func TestAdminTeamFewerSeatsIncludeLessStorage(t *testing.T) {
+	for _, test := range []struct {
+		seat int64
+		says string
+	}{
+		{seat: 10_000_000_000, says: "Your plan includes 50 GB of storage with URnetwork now, and 30 GB from 2027-03-04 on. More than that is paid from your credit.\n"},
+		{},
+	} {
+		stand := newTestUrComputeStand()
+		stand.replies[sidecar.DaemonMethodComputeTiers][0] = &sidecar.ComputeTiers{Plans: []*sidecar.ComputePlan{
+			{Plan: "network_pro", StorageByteCount: 10_000_000_000}, {Plan: "team", StorageByteCount: test.seat}}}
+		cli, _ := testUrComputeCli(t, stand)
+		if says := urAdminTeamStorageAfter(t.Context(), cli, 5, 3, "2027-03-04"); says != test.says {
+			t.Errorf("%d for each seat: %q", test.seat, says)
 		}
 	}
 }

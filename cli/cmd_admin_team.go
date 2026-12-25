@@ -93,10 +93,14 @@ type urAdminTeamBilling struct {
 		Waiting int64 `json:"waiting"`
 		// the plan is from before seats were sold
 		Fixed bool `json:"fixed"`
+		// what the paid seats include with URnetwork, 0 for nothing
+		StorageByteCount int64 `json:"storage_byte_count"`
 	} `json:"seats"`
-	PaymentDue bool              `json:"payment_due"`
-	Offer      *urAdminTeamOffer `json:"offer"`
-	Pro        []*urAdminTeamPro `json:"pro"`
+	// what each paid seat includes
+	SeatStorageByteCount int64             `json:"seat_storage_byte_count"`
+	PaymentDue           bool              `json:"payment_due"`
+	Offer                *urAdminTeamOffer `json:"offer"`
+	Pro                  []*urAdminTeamPro `json:"pro"`
 	// why nothing is for sale to this network, "" for no reason of its own
 	NotForSale string `json:"not_for_sale"`
 	// its storage can move to URnetwork, which takes that reason away
@@ -151,6 +155,9 @@ func printUrAdminTeamBilling(out io.Writer, billing *urAdminTeamBilling) {
 		}
 		offered := printUrAdminTeamOffer(out, billing.Offer, "")
 		if offered {
+			if 0 < billing.SeatStorageByteCount {
+				fmt.Fprintf(out, "Each seat includes %s of storage with URnetwork. More than that is paid from your credit.\n", urStorageGbText(billing.SeatStorageByteCount))
+			}
 			printUrAdminTeamPros(out, billing.Pro)
 		}
 		if ownStorage {
@@ -185,6 +192,9 @@ func printUrAdminTeamBilling(out io.Writer, billing *urAdminTeamBilling) {
 		fmt.Fprintf(out, "%d of %d seats used\n", seats.Used, seats.Paid)
 		if 0 < seats.Waiting {
 			fmt.Fprintf(out, "Waiting for a seat: %d\n", seats.Waiting)
+		}
+		if 0 < seats.StorageByteCount && 0 < billing.SeatStorageByteCount {
+			fmt.Fprintf(out, "Storage with URnetwork: %s included, %s for each seat\n", urStorageGbText(seats.StorageByteCount), urStorageGbText(billing.SeatStorageByteCount))
 		}
 	}
 	switch {
@@ -340,7 +350,7 @@ func runUrAdminTeamSeats(ctx context.Context, cli *urCli, options docopt.Opts) e
 		fmt.Fprintln(tty, "Nothing is charged now.")
 	}
 	if seats < quote.FromSeats {
-		fmt.Fprintf(tty, "Removed seats stay until %s. Nothing is refunded.\n", renews)
+		fmt.Fprintf(tty, "Removed seats stay until %s. Nothing is refunded.\n%s", renews, urAdminTeamStorageAfter(ctx, cli, quote.FromSeats, seats, renews))
 	}
 	if quote.FromNextSeats < seats {
 		fmt.Fprintf(tty, "From %s on, they're billed with the plan.\n", renews)
@@ -374,6 +384,22 @@ func runUrAdminTeamSeats(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("%d who waited have a seat now\n", changed.AdmittedCount)
 	}
 	return nil
+}
+
+// What fewer seats take of the storage that the plan includes, from the plans the daemon reads: one more question to the
+// server would ask for the person's agreement once more. "" where a seat includes none.
+func urAdminTeamStorageAfter(ctx context.Context, cli *urCli, seats int64, after int64, renews string) string {
+	plans := &sidecar.ComputeTiers{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{}, false, plans); err != nil {
+		return fmt.Sprintf("From %s on, your plan includes less storage with URnetwork. More than that is paid from your credit.\n", renews)
+	}
+	for _, plan := range plans.Plans {
+		if seat := plan.StorageByteCount; plan.Plan == "team" && 0 < seat && seats <= math.MaxInt64/seat {
+			return fmt.Sprintf("Your plan includes %s of storage with URnetwork now, and %s from %s on. More than that is paid from your credit.\n",
+				urStorageGbText(seats*seat), urStorageGbText(after*seat), renews)
+		}
+	}
+	return ""
 }
 
 // A refusal in the apps' words, the server's own for a code they have none for. Where the server may have acted and its

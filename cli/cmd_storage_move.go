@@ -342,7 +342,7 @@ func (self *urStorageWizard) offerMove(ctx context.Context, reply *sidecar.Daemo
 		lines = append(lines, "  "+line)
 	}
 	if 0 < migration.IncludedByteCount {
-		lines = append(lines, fmt.Sprintf("  %s of storage with URnetwork is included in your plan.", urStorageSizeText(migration.IncludedByteCount)))
+		lines = append(lines, fmt.Sprintf("  %s of storage with URnetwork is included in your plan.", urStorageGbText(migration.IncludedByteCount)))
 	}
 	if 0 < migration.MonthNanoUsd {
 		what, cost := "Storage with URnetwork", "about "+urComputeEstimateUsd(migration.MonthNanoUsd)
