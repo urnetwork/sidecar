@@ -30,7 +30,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 )
 
@@ -155,7 +154,7 @@ type inferEngineToolBody struct {
 
 // The control tokens of the models a manifest lists, by their form: Gemma 4's <|turn>, <turn|>, <|tool_response>, <|"|>,
 // <|image|> and their like, Gemma 3's <start_of_turn> and <end_of_turn>, and the ends of a text.
-var inferEngineControlTokenPattern = regexp.MustCompile(`<\|[A-Za-z_"]+\|?>|<[A-Za-z_]+\|>|<(?:start|end)_of_[a-z]+>|<(?:bos|eos)>`)
+var inferEngineControlTokenPattern = &lazyRegexp{expression: `<\|[A-Za-z_"]+\|?>|<[A-Za-z_]+\|>|<(?:start|end)_of_[a-z]+>|<(?:bos|eos)>`}
 
 // text with every control token broken by a space after its <, so the tokenizer reads it as the text it is.
 func inferEngineDefused(text string) string {
@@ -377,7 +376,7 @@ func inferEngineFault(text string) *InferError {
 }
 
 // How LiteRT-LM says that a conversation is past its window.
-var inferEngineWindowFullPattern = regexp.MustCompile(`(?i)context window is full|maximum number of tokens|max number of tokens`)
+var inferEngineWindowFullPattern = &lazyRegexp{expression: `(?i)context window is full|maximum number of tokens|max number of tokens`}
 
 // A hash of a conversation as the engine holds it, so a call that continues it is told from one that does not: what it
 // opened with, whose tools, thinking and sampling the engine takes only then, and each turn's JSON, reasoning left out as

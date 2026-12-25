@@ -17,7 +17,6 @@ package sidecar
 
 import (
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -331,7 +330,7 @@ func jjArgsFlag(command *gitArgsCommand, name string) *gitArgsFlag {
 }
 
 // Stock jj's file patterns, none of which is taken.
-var jjArgsPathPatterns = regexp.MustCompile(`^(~|all\(\)|none\(\)|((root|cwd|prefix|root-prefix|cwd-prefix)-)?(glob|file|root|cwd)(-i)?:)`)
+var jjArgsPathPatterns = &lazyRegexp{expression: `^(~|all\(\)|none\(\)|((root|cwd|prefix|root-prefix|cwd-prefix)-)?(glob|file|root|cwd)(-i)?:)`}
 
 // The path an operand names, "" for the whole worktree.
 func jjCleanPath(operand string) (string, error) {
