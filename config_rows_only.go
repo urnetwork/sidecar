@@ -395,7 +395,8 @@ var ErrConfigTipMoved = errors.New("config tip moved")
 // ascending repo ids of the rows, or a change its signer's member may not make (config_base_changes.go), as an
 // ErrConfigRefused. shrunk_repo_ids well formed that are not the repos the base's
 // own change shrinks at timeMs answer ErrConfigTipMoved too: its writer computed them at its own clock, since only api
-// knows the time, and signs again (QD-746); every reader then computes the list api checked, at the entry's time.
+// knows the time, and signs again (QD-746); every reader then computes the list api checked, at the entry's time. So does
+// a base that turns team_roles on and has a tail (turnsTeamRolesOn).
 // Nothing is kept and no state changes, so a refused base is no fork here: it never reached the log. A rows-only
 // reader cannot read the config head, so its descent is CheckConfigPushes's, from the pushes the base carries
 // (plan-TEAM-api-config-head-reach). For the goroutine that applies, as Apply is.
@@ -436,6 +437,9 @@ func (self *ConfigLog) CheckBase(signedHeader []byte, rows []byte, timeMs int64)
 	// a feature api's own release lacks, or bits the rows clear (§16.6)
 	if err := configCheckBaseAuthFeatures(state, header, rows, self.authFeatures); err != nil {
 		return err
+	}
+	if state.turnsTeamRolesOn(AuthFeature(header.GetAuthFeatures())) && header.GetFoldedThrough() != state.n {
+		return fmt.Errorf("%w: a base that turns team_roles on folds through %d, not the tip at %d", ErrConfigTipMoved, header.GetFoldedThrough(), state.n)
 	}
 	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
 	if err != nil {
