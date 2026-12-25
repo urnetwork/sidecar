@@ -408,10 +408,13 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           state, by the same rule (10.6). Once that signer may form the group no more, its device lost, the ladder counts for
           such a reader where a generation after it, linked to C_g by the parent commitments between, was signed
           by a device that may form the group in that state: C_g is of the key whose GenLinks open all the
-          ladder carried. So with the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's device
-          that took the form turns the key once, where none that may has since, in the same turns. No base
-          waits for it, since no pin is asked. A store resolves statements by a form it took while its signer
-          might sign one. The
+          ladder carried. So beside the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's
+          device turns the key once, where none that may has since, in the same turns, taking the form first
+          where it has not. A turn that a device that may not form the group made before it counts for nothing,
+          and it turns the key again on top. No base waits for it, since no pin is asked. On the way from the
+          group a device holds to the newest, a form counts by the one that re-forms its group: whoever signed
+          that one took its ladder over. A store resolves statements by a form it took while its signer might
+          sign one. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id. Each reading member's

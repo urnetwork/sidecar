@@ -388,11 +388,11 @@ type testMovedKeysAway struct {
 }
 
 // Counts the question, which nobody answers.
-func (self *testMovedKeysAway) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error) {
+func (self *testMovedKeysAway) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (voucherId Id, owed bool, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.askCount += 1
-	return false, context.DeadlineExceeded
+	return Id{}, false, context.DeadlineExceeded
 }
 
 // Fails, as nothing is known to be owed.
