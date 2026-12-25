@@ -93,7 +93,8 @@ func TestStoreRemovalsLastStepTakesNoNaming(t *testing.T) {
 		if err := naming(); !errors.Is(err, ErrConfigRule) {
 			t.Errorf("a naming beside the removal's last step: %v", err)
 		}
-		if _, err := service.sequencer.AppendStatement(t.Context(), net.networkId, landed); err != nil {
+		// as the log's holder takes a device's post, at the newest entry
+		if _, err := service.sequencer.appendStatement(t.Context(), net.networkId, landed, func(*ConfigState) error { return nil }); err != nil {
 			t.Errorf("a naming the log holds already: %v", err)
 		}
 		retire := net.storeIndexerSet(keeper)
