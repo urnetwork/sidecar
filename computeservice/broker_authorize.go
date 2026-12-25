@@ -705,9 +705,20 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 		if err != nil {
 			return NewComputeRefusal(ComputeRefusalUnavailable)
 		}
-		if state != controller.ComputeReleaseReleased {
-			// a settlement charged it first, and its row may be booked and gone: the lookup is behind, or the provider
-			// has forgotten the call, and signing again would have the network pay for the request twice
+		charged := state == controller.ComputeReleaseSettled
+		if state == controller.ComputeReleaseGone {
+			// booked, or released minutes ago by a broker that stopped before it forgot the call: the charge tells
+			sidecarId, err := sidecar.ParseId(record.SidecarId)
+			if err != nil {
+				return NewComputeRefusal(ComputeRefusalUnavailable)
+			}
+			if charged, err = self.ledger().ChargedTo(request.Ctx, networkId, opKey, sidecarId); err != nil {
+				return NewComputeRefusal(ComputeRefusalUnavailable)
+			}
+		}
+		if charged {
+			// a settlement charged it first: the lookup is behind, or the provider has forgotten the call, and signing
+			// again would have the network pay for the request twice
 			return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}
 		}
 		flights.forget(request.Ctx, earlierNonce, networkId, call.requestId)

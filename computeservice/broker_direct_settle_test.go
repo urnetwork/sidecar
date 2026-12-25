@@ -21,6 +21,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -273,6 +274,30 @@ func TestAuthorizeRetryOfAChargedCallIsRefused(t *testing.T) {
 		if holds, _, openCount := world.ledger.state(); len(holds) != 1 || openCount != 0 {
 			t.Errorf("booked %t: %d holds, %d open", booked, len(holds), openCount)
 		}
+	}
+}
+
+// An earlier call that was released at no charge, by a broker that stopped before it forgot the call, is signed again also
+// once its row is deleted, as a charged call's row is: nobody was charged, so the retry is no second payment.
+func TestAuthorizeRetryOfAReleasedCallWhoseRowIsGoneIsSigned(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	requestId := testComputeId("request-1")
+	first, authorized := world.admit(requestId, `{}`, 1)
+	opKey, err := sidecar.IdFromBytes(authorized.GetOpKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := world.ledger.Release(t.Context(), sidecar.Id{}, opKey); err != nil || state != controller.ComputeReleaseReleased {
+		t.Fatalf("the first release: %v, %v", state, err)
+	}
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+	world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageUnknown})
+	world.answer(world.authorize(world.request(requestId, `{}`)))
+	if holds, _, openCount := world.ledger.state(); len(holds) != 2 || openCount != 1 {
+		t.Errorf("%d holds, %d open", len(holds), openCount)
+	}
+	if _, inFlight := world.where(first.GetNonce()); inFlight {
+		t.Error("the released call is still recorded")
 	}
 }
 
