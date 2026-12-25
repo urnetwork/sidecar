@@ -195,7 +195,7 @@ func (self *harnessDaemonRemote) terminalOwner(call *DaemonCall) func(context.Co
 		call.Hello.Mode != DaemonModeControl || call.Hello.fromContainer || int64(peer) != call.Hello.PeerPid {
 		return func(context.Context) bool { return false }
 	}
-	table := SystemProcessTable()
+	table := call.Sidecar.settings.Ingest.processTable()
 	depth := call.Sidecar.settings.Ingest.AncestorDepthCount
 	chain := sshProcessChain(table, peer, depth)
 	if len(chain) == 0 || !call.Hello.PeerIs(chain[0]) {
