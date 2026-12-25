@@ -17,7 +17,8 @@
 // decision 1166) reaches each device by GET /mail/status, over the device's own enable: its receiver, its MTA-STS publish
 // and its sender end with the pass that reads it, and it gives its permission back. What a receiver accepted before that
 // is filed as ever, since filing asks nothing of whether mail is on. The device stays chosen, so once mail is on again it
-// asks a person again and receives at the same addresses.
+// asks a person again and receives at the same addresses. No device turns it on again meanwhile, this one's Enable
+// included (ErrMailTurnedOff): that is an Owner's or Admin's act, as turning it off was (owner decision 1257).
 
 package sidecar
 
@@ -68,12 +69,7 @@ func (self *MailClient) giveBackReceiving(ctx context.Context) error {
 	if self.DisabledHere() {
 		return self.revokeReceiverGrants(ctx)
 	}
-	off := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.networkOff
-	}()
-	if !off {
+	if !self.readsNetworkOff() {
 		return nil
 	}
 	if granted, err := self.receiverAsks.anyGranted(); err != nil || !granted {
@@ -110,6 +106,7 @@ func (self *MailClient) revokeReceiverGrants(ctx context.Context) error {
 	return revokeErr
 }
 
+// The IDs of a sidecar's rule-made listen grants whose targets are all names of the mail receiver.
 func mailReceiverGrantIds(engine *AclEngine, sidecarId Id, now time.Time) [][]byte {
 	grantIds := [][]byte{}
 	for _, grant := range engine.Grants(AclSidecarSubject(sidecarId), now) {

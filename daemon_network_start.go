@@ -39,6 +39,7 @@ func (self *Daemon) NetworkStartMethod() *DaemonMethod {
 	return &DaemonMethod{Name: DaemonMethodNetworkStart, Network: true, Confirm: true, Handler: self.networkStart}
 }
 
+// Starts the network for the expected member, asking for a client when it needs one and was given none.
 func (self *Daemon) networkStart(ctx context.Context, call *DaemonCall) (any, error) {
 	defer clear(call.Params)
 	if call.Sidecar == nil {

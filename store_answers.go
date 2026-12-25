@@ -45,6 +45,7 @@ type storeSilence struct {
 	duration  time.Duration
 }
 
+// Takes the store as silent for duration from now.
 func (self *storeSilence) begin(now time.Time, duration time.Duration) {
 	if self == nil {
 		return
@@ -54,6 +55,7 @@ func (self *storeSilence) begin(now time.Time, duration time.Duration) {
 	self.until, self.duration = now.Add(duration), duration
 }
 
+// Ends the silence.
 func (self *storeSilence) end() {
 	if self == nil {
 		return
@@ -63,6 +65,7 @@ func (self *storeSilence) end() {
 	self.duration = 0
 }
 
+// Whether the silence still holds at now.
 func (self *storeSilence) lasts(now time.Time) bool {
 	if self == nil {
 		return false
@@ -74,6 +77,7 @@ func (self *storeSilence) lasts(now time.Time) bool {
 	return 0 < left && left <= self.duration
 }
 
+// The context key under which requests note a refusal.
 type storeAnswersKey struct{}
 
 // The first refusal among the requests made under one context.

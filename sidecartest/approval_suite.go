@@ -460,11 +460,11 @@ func (self *ApprovalWorldLog) Decision(ctx context.Context, approvalId sidecar.I
 	return nil, sidecar.ErrRecordApprovalPending
 }
 
-func (self *ApprovalWorldLog) Cancel(ctx context.Context, approvalId sidecar.Id) ([]byte, error) {
+func (self *ApprovalWorldLog) Cancels(ctx context.Context, approvalId sidecar.Id) ([][]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if cancel, ok := self.cancels[approvalId]; ok {
-		return bytes.Clone(cancel), nil
+		return [][]byte{bytes.Clone(cancel)}, nil
 	}
 	return nil, sidecar.ErrRecordApprovalPending
 }

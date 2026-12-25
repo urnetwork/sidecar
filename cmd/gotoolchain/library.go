@@ -18,7 +18,9 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -170,39 +172,49 @@ func buildLibrary(libraryRoot string, moduleDirectory string, pattern string, ou
 // rewrites quoted paths of the root module to its versioned one, and a Go app's source keeps this one.
 const bridgeImportPath = "github.com/urnetwork/" + "sidecar/ur"
 
-// Adds the bridge's package to the library, from its folder in the release's source. It imports the standard library
-// alone, so it is built as a module of its own, and the root's requirements stay out of it.
-func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory string, outputDirectory string, library []manifestPackage) (manifestPackage, error) {
+// The package that it imports in turn, by whichever path a release gave it.
+var bridgeWirePath = regexp.MustCompile(`"github\.com/urnetwork/sidecar(/v[0-9]+)?/ur/wire"`)
+
+// Adds the bridge's two packages to the library, ur and ur/wire, from their folder in the release's source. They import
+// the standard library alone, so they are built as a module of their own, and the root's requirements stay out of it.
+func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory string, outputDirectory string, library []manifestPackage) ([]manifestPackage, error) {
 	files := map[string][]byte{"go.mod": []byte("module " + bridgeImportPath + "\n\ngo " + strings.TrimPrefix(goVersion, "go") + "\n")}
-	entries, err := os.ReadDir(bridgeDirectory)
-	if err != nil {
-		return manifestPackage{}, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
+	for _, folder := range []string{"", "wire"} {
+		entries, err := os.ReadDir(filepath.Join(bridgeDirectory, folder))
+		if err != nil {
+			return nil, err
 		}
-		if files[entry.Name()], err = os.ReadFile(filepath.Join(bridgeDirectory, entry.Name())); err != nil {
-			return manifestPackage{}, err
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+				continue
+			}
+			content, err := os.ReadFile(filepath.Join(bridgeDirectory, folder, entry.Name()))
+			if err != nil {
+				return nil, err
+			}
+			files[path.Join(folder, entry.Name())] = bridgeWirePath.ReplaceAll(content, []byte(`"`+bridgeImportPath+`/wire"`))
 		}
 	}
 	moduleDirectory := filepath.Join(workDirectory, "bridge")
 	if err := writeTree(moduleDirectory, files); err != nil {
-		return manifestPackage{}, err
+		return nil, err
 	}
-	packages, err := buildLibrary(libraryRoot, moduleDirectory, ".", outputDirectory)
+	packages, err := buildLibrary(libraryRoot, moduleDirectory, "./...", outputDirectory)
 	if err != nil {
-		return manifestPackage{}, err
+		return nil, err
 	}
-	if len(packages) != 1 {
-		return manifestPackage{}, fmt.Errorf("%s holds %d packages", bridgeDirectory, len(packages))
+	if len(packages) != 2 {
+		return nil, fmt.Errorf("%s holds %d packages", bridgeDirectory, len(packages))
 	}
-	for _, importPath := range packages[0].Imports {
-		if !slices.ContainsFunc(library, func(manifestPackage manifestPackage) bool { return manifestPackage.ImportPath == importPath }) {
-			return manifestPackage{}, fmt.Errorf("%s imports %s, which is not in the standard library", bridgeImportPath, importPath)
+	known := slices.Concat(library, packages)
+	for _, bridgePackage := range packages {
+		for _, importPath := range bridgePackage.Imports {
+			if !slices.ContainsFunc(known, func(manifestPackage manifestPackage) bool { return manifestPackage.ImportPath == importPath }) {
+				return nil, fmt.Errorf("%s imports %s, which is not in the standard library", bridgePackage.ImportPath, importPath)
+			}
 		}
 	}
-	return packages[0], nil
+	return packages, nil
 }
 
 // The length of an archive up to the end of its first member, the export data, which is all that a compile of an

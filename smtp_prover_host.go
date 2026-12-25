@@ -6,7 +6,7 @@
 // (plan-MAIL-format-bytes#5), which SmtpMailbox's implementations encode through MailProverRecord and
 // SmtpProverRecordFromMail, so a record means the same on every device.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 
@@ -113,7 +113,9 @@ type SmtpProverHostArgs struct {
 // SmtpProver.Measure when a family has become ready, when the key set changes, and each ProverMeasureInterval;
 // and p/<sidecar_id> rewritten after each measure, with the key set and its ready suites. A host with no ready
 // family, or whose Measure fails, only queues. Once measured, a send's HoldForSend cancels idle work and keeps it
-// off until the send ends, so a send never waits on a shape check. A measure whose record was not written, in a
+// off until the send ends, so a send never waits on a shape check. A host that starts again takes the measure it
+// recorded before, while it is not due again: an app is opened many times a day, and a measure costs a proof. A measure
+// whose record was not written, in a
 // grace that holds the hosted mailbox read-only (SmtpProverHostArgs.Waits) or for a write that failed, is written at
 // the next idle step that may write. Safe for concurrent use.
 type SmtpProverHost struct {
@@ -276,6 +278,9 @@ func (self *SmtpProverHost) Idle(ctx context.Context) error {
 	if !due {
 		return self.record(idleCtx)
 	}
+	if taken, err := self.takeRecorded(idleCtx, keySet, suites); taken || err != nil {
+		return err
+	}
 	measure, err := self.args.Prover.Measure(idleCtx)
 	if err != nil {
 		if idleCtx.Err() == nil {
@@ -294,6 +299,36 @@ func (self *SmtpProverHost) Idle(ctx context.Context) error {
 		self.unrecorded = true
 	}()
 	return self.record(idleCtx)
+}
+
+// Takes the measure p/<sidecar_id> holds where this host has none yet, it was taken under keySet and suites, and it is
+// not due again. false leaves the host to measure.
+func (self *SmtpProverHost) takeRecorded(ctx context.Context, keySet []byte, suites []uint16) (bool, error) {
+	if self.Measure() != nil {
+		return false, nil
+	}
+	records, err := self.args.Mailbox.ListProverRecords(ctx)
+	if err != nil {
+		return false, err
+	}
+	record := records[self.args.SidecarId]
+	if record == nil || !bytes.Equal(record.KeySet, keySet) || !slices.Equal(record.ReadySuites, suites) {
+		return false, nil
+	}
+	now := self.clock.Now()
+	if now.Before(record.Measure.MeasureTime) || !now.Before(record.Measure.MeasureTime.Add(self.settings.ProverMeasureInterval)) {
+		return false, nil
+	}
+	measure := record.Measure
+	// the prover before the host, so that no send the host admits finds the prover unmeasured
+	self.args.Prover.TakeMeasure(&measure)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.measure = &measure
+	self.measuredKeySet = keySet
+	self.measuredSuites = suites
+	self.unrecorded = false
+	return true, nil
 }
 
 // Writes p/<sidecar_id> for the last measure where its record is not written yet, and nothing while the mailbox is

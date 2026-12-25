@@ -72,6 +72,7 @@ type configReplaySaved struct {
 	keys [][]byte
 }
 
+// The saved form of a base's position, chain value and time.
 type configSavedBasePin struct {
 	N      uint64 `json:"n"`
 	Chain  []byte `json:"chain"`
@@ -294,6 +295,7 @@ func (self *configRecordsReplay) take(base *configBase) error {
 	return nil
 }
 
+// Writes the JSON head line, then the rows and the keys.
 func (self *configReplaySaved) writeTo(writer io.Writer) error {
 	head, err := json.Marshal(self)
 	if err != nil {
@@ -307,6 +309,7 @@ func (self *configReplaySaved) writeTo(writer io.Writer) error {
 	return nil
 }
 
+// Reads back a saved replay, refusing a first line over the size limit.
 func readConfigReplaySaved(reader io.Reader) (*configReplaySaved, error) {
 	buffered := bufio.NewReader(reader)
 	head := []byte{}
@@ -377,6 +380,7 @@ func (self *ConfigClient) keepReplay(replay *configRecordsReplay) {
 	}
 }
 
+// Removes the saved replay, if there is a store.
 func (self *ConfigClient) dropReplay() {
 	if store := self.args.Store; store != nil {
 		_ = store.Remove(configReplaySavedFileName)

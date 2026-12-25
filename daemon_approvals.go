@@ -81,12 +81,6 @@ const (
 	daemonPresenceKindKeysPresence    = "keys.presence"
 )
 
-// §16.6's profile names as the keys methods carry a key's algorithm.
-const (
-	DaemonPresenceAlgWebAuthnEs256   = "webauthn-es256"
-	DaemonPresenceAlgEcdsaP256Sha256 = "ecdsa-p256-sha256"
-)
-
 var (
 	// No held act has that id for this call: it finished, lapsed, was superseded or never began, or another
 	// network's, session's or family's call began it. This call signed nothing.
@@ -158,9 +152,9 @@ type DaemonKeysPresenceBeginParams struct {
 	Network string `json:"network,omitempty"`
 	// The authenticator's name for it, at most 64 bytes.
 	KeyId []byte `json:"key_id"`
-	// webauthn-es256 or ecdsa-p256-sha256.
+	// webauthn-es256, webauthn-rs256 or ecdsa-p256-sha256.
 	Alg string `json:"alg"`
-	// A SEC 1 uncompressed point, 65 bytes.
+	// A SEC 1 uncompressed point, 65 bytes, or for webauthn-rs256 the RSA modulus.
 	PublicKey []byte `json:"public_key"`
 	// For webauthn-es256, the attestation map its client answered (QD-730); empty for none.
 	Attestation []byte `json:"attestation,omitempty"`
@@ -753,17 +747,6 @@ func (self *daemonAppPresenceProvider) Assert(ctx context.Context, keyId []byte,
 // Nothing: the key is the app's to take off its own authenticator.
 func (self *daemonAppPresenceProvider) Remove(keyId []byte) error {
 	return nil
-}
-
-// The key algorithm a keys call names.
-func daemonPresenceKeyAlg(name string) (bridge.KeyAlg, bool) {
-	switch name {
-	case DaemonPresenceAlgWebAuthnEs256:
-		return bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, true
-	case DaemonPresenceAlgEcdsaP256Sha256:
-		return bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, true
-	}
-	return 0, false
 }
 
 // A finished KeyRegister as keys.presence.finish answers it.

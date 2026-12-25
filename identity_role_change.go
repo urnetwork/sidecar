@@ -249,6 +249,7 @@ func (self *Sidecar) SignRoleChange(ctx context.Context, memberId Id, role bridg
 	return self.runRoleAct(ctx, act, check)
 }
 
+// Runs a role change that needs a presence check where it is countersigned; pending is a result, not an error.
 func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	if _, covered, err := act.CountersignedBytes(); err != nil {
 		return nil, err

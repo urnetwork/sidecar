@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// ur.io's serving path on a local TLS server: files by path, changed by a test as the ticket host and the pipeline
+// ur.io's serving path on a local TLS server: files by path, changed by a test as the signers and the pipeline
 // publish.
 type testAttestPolicyServer struct {
 	server *httptest.Server
@@ -146,7 +146,7 @@ func TestComputePolicyFetcherAgainstATestServer(t *testing.T) {
 	}
 	fresh.wantLapsed(t, revocationAt.Add(time.Hour+time.Minute), ComputeRemoteLapsePolicyNewerSeen)
 	server.put("5.json", testAttestPolicyVersion(t, 5))
-	server.put("5.json.sig", testAttestSign(t, world.keys.policy, ComputePolicyNamespace, testAttestPolicyVersion(t, 5)))
+	server.put("5.json.sig", testAttestSign(t, world.keys.release, ComputePolicyNamespace, testAttestPolicyVersion(t, 5)))
 	gate, err := NewComputePolicyGate(&ComputePolicyGateArgs{
 		Store: fresh.policyStore, Verifier: world.verifier, Settings: DefaultAttestSettings(), Refresh: fetcher.Fetch,
 	})
@@ -223,7 +223,7 @@ func TestTicketFromAnySourceVerifies(t *testing.T) {
 	good := testAttestTicketAt(t, batch, today)
 	tampered := append([]byte{}, good.file...)
 	tampered[len(tampered)/3] ^= 0x01
-	staging := testAttestSignTicket(t, world.keys.staging, ComputePolicyStagingNamespace, good.ticket)
+	staging := testAttestSignTicket(t, world.keys.release, ComputePolicyStagingNamespace, good.ticket)
 	failing := &testAttestMemorySource{failure: errors.New("unreachable")}
 	forged := &testAttestMemorySource{tickets: map[string][]byte{"2026-12-03": tampered}}
 	stagingSource := &testAttestMemorySource{tickets: map[string][]byte{"2026-12-03": staging}}

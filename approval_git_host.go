@@ -99,6 +99,7 @@ func (self *GitRepositoryUse) Lines() []string {
 	return append(lines, gitHostAlsoReadLines(self.AlsoRead)...)
 }
 
+// The action a device is asked to approve: letting agents use a repository.
 func (self *GitRepositoryUse) deviceAction() (*protocol.DeviceActionFields, error) {
 	if err := self.check(DefaultGitHostSettings()); err != nil {
 		return nil, err
@@ -147,6 +148,7 @@ func (self *GitHostPush) title() string {
 	return "Push to a git host"
 }
 
+// The action a device is asked to approve: a push to a git host.
 func (self *GitHostPush) deviceAction() (*protocol.DeviceActionFields, error) {
 	if err := self.check(DefaultGitHostSettings()); err != nil {
 		return nil, ErrCanonicalActionInvalid

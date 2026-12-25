@@ -114,9 +114,12 @@ type SidecarIngestSettings struct {
 	// the Team requires the record (DESIGN-COMPUTE §53.10's Q-MANY-5, decided 2026-12-23: on). Off, every answer waits
 	// for its entry too.
 	HookAnswersFirst bool
-	// The entries that may follow their hooks' answers at once, past which a hook waits for its own: 256, a reading,
-	// which bounds the payloads held.
+	// The entries that may follow their hooks' answers at once, over every run, past which a hook waits for its own: 256,
+	// a reading.
 	HookFollowCount int
+	// The bytes of the payloads those entries hold until then, past which a hook waits for its own too: 64 MiB, a
+	// reading, a quarter of what that many payloads of PayloadByteCount hold.
+	HookFollowByteCount int64
 	// How long the daemon's presence prompt may wait for the person, and ur hook on a PermissionRequest it answers by
 	// one, past which the hook gives no decision and the call returns pending: 60 s (plan-MCP-presence-hook-timing).
 	PresencePromptTimeout time.Duration
@@ -408,6 +411,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HookExitTimeout:        300 * time.Millisecond,
 		HookAnswersFirst:       true,
 		HookFollowCount:        256,
+		HookFollowByteCount:    64 * 1024 * 1024,
 		PresencePromptTimeout:  60 * time.Second,
 		HookPathTimeout:        10 * time.Second,
 		HookLapseTimeout:       60 * time.Second,
