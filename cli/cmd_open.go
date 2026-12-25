@@ -600,7 +600,18 @@ func (self *urFileEditor) report(result *sidecar.FileEditorResult, elapsed time.
 // A conflict is a human decision. Showing the diff never authorizes a
 // second merge, an overwrite or removal of the person's draft.
 func (self *urFileEditor) save(ctx context.Context, text, choice string) error {
-	answer, err := self.call(ctx, "files.save", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text, Choice: choice})
+	send := func() (*sidecar.FileEditorAnswer, error) {
+		return self.call(ctx, "files.save", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Text: text, Choice: choice})
+	}
+	if choice == "" {
+		self.given.add(text)
+	}
+	answer, err := send()
+	if err != nil && choice == "" && self.reattach(ctx) {
+		// The daemon restarted since the last draft. A choice is for a conflict it told of, which went with it, so one of
+		// those is not sent again, and the draft it chose for stays.
+		answer, err = send()
+	}
 	if err != nil {
 		return err
 	}

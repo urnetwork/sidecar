@@ -33,6 +33,7 @@ type testUrFileDaemon struct {
 	status func() (*sidecar.FileEditorAnswer, error)
 	// Each draft the daemon took.
 	drafts chan string
+	saves  []string
 }
 
 // Answers one call of the terminal's.
@@ -59,8 +60,12 @@ func (self *testUrFileDaemon) call(_ context.Context, method string, args *sidec
 	if args.SessionId != self.session {
 		return nil, errors.New("the daemon has no such editor")
 	}
-	if method == "files.draft" {
+	switch method {
+	case "files.draft":
 		self.drafts <- args.Text
+	case "files.save":
+		self.saves = append(self.saves, args.Text)
+		return &sidecar.FileEditorAnswer{Editor: &sidecar.FileEditorResult{SessionId: args.SessionId, Path: "notes.md", State: "saved"}}, nil
 	}
 	return &sidecar.FileEditorAnswer{Editor: &sidecar.FileEditorResult{SessionId: args.SessionId, State: "draft"}}, nil
 }
@@ -212,5 +217,27 @@ func TestUrOpenOpensAFileThatMovedOnOnce(t *testing.T) {
 	}
 	if status := editor.status(view); !strings.Contains(status, "unsaved, no draft") {
 		t.Errorf("the editor says %q", status)
+	}
+}
+
+// Ctrl-S after the daemon restarted, with nothing typed since the last draft, saves the text and doesn't end the editor
+// with a refusal. A choice goes to no new daemon: that one told of no conflict, and the draft holds what it was for.
+func TestUrOpenSavesAfterTheDaemonRestarts(t *testing.T) {
+	for choice, saved := range map[string]bool{"": true, "mine": false, "theirs": false, "copy": false, "resolve": false} {
+		daemon := &testUrFileDaemon{version: "one", draft: "mine"}
+		editor := &urFileEditor{call: daemon.call, console: true, selection: sidecar.FileOpenArgs{Path: "notes.md"},
+			opened: &sidecar.FileEditorResult{SessionId: "before", Path: "notes.md", Version: "one", State: "opened"}}
+		editor.given.took("mine")
+		err := editor.save(t.Context(), "mine", choice)
+		if (err == nil) != saved || (len(daemon.saves) == 1) != saved || (daemon.opens == 1) != saved {
+			t.Errorf("choice %q: %v, saved %q after %d opens", choice, err, daemon.saves, daemon.opens)
+		}
+	}
+	// a version another wrote meanwhile is never saved over
+	daemon := &testUrFileDaemon{version: "two"}
+	editor := &urFileEditor{call: daemon.call, console: true, selection: sidecar.FileOpenArgs{Path: "notes.md"},
+		opened: &sidecar.FileEditorResult{SessionId: "before", Path: "notes.md", Version: "one", State: "opened"}}
+	if err := editor.save(t.Context(), "mine", ""); err == nil || len(daemon.saves) != 0 {
+		t.Errorf("over a later version: %v, saved %q", err, daemon.saves)
 	}
 }
