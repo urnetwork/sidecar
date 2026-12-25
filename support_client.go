@@ -1451,13 +1451,16 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if err == nil {
 		err = self.checkApprovedFiles(owner, item)
 	}
+	var answer *supportEntryAnswer
 	if err == nil {
-		err = self.checkHidden(owner, item)
+		err = self.checkHidden(owner, item, false)
+		if SupportRefusalOf(err) == SupportRefusalSecretInMessage && (item.Recorded || 0 < item.Attempts) {
+			answer, err = self.arrived(owner, item, host, token, err)
+		}
 	}
 	if owner.current(self.ctx) != nil {
 		return
 	}
-	var answer *supportEntryAnswer
 	if err == nil {
 		// the vault's entry as the message first leaves (§28.6's outbox row, §28.12): its entry the item it continues or
 		// none and its seq 0, until the service's acknowledgment, which its client_ref joins
@@ -1467,7 +1470,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		}
 		host, err = self.postScope(item)
 	}
-	if err == nil {
+	if err == nil && answer == nil {
 		answer, err = self.service.postMessage(self.ctx, host, token, item.ClientRef, item.Entry, item.Body, item.Tier, item.approved())
 	}
 	if err == nil {
@@ -1492,8 +1495,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		if waitErr != nil {
 			return
 		}
-		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || SupportRefusalOf(err) == SupportRefusalSecretInMessage ||
-			held.Over(now)
+		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || held.Over(now)
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if givenUp && item.Auto != nil {
 			// nobody waits for it, so it is dropped and no one is told (FEEDBACK-SYSTEM.md section 11)
@@ -1552,6 +1554,22 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		return
 	}
 	self.noteSent(owner, records, item, answer)
+}
+
+// What support answers of a message that is refused now for what the person hid, and that an earlier try may have brought
+// there, its answer lost. Where support holds its words they cannot stay here any more, and a message shown as not sent
+// would tell the person that they had: it is taken as posted, and only what a file of it holds is refused still. refused
+// is the answer where support holds nothing. While support cannot be asked the message waits, and nothing of it leaves.
+func (self *SupportClient) arrived(owner supportWriteOwner, item *supportOutboxItem, host string, token string, refused error) (*supportEntryAnswer, error) {
+	answer, err := self.service.lookup(self.ctx, host, token, item.ClientRef)
+	switch {
+	case err != nil && supportServiceRetryable(err):
+		return nil, err
+	case err != nil || answer == nil:
+		return nil, refused
+	}
+	answer.Replayed = true
+	return answer, self.checkHidden(owner, item, true)
 }
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.

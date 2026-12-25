@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -228,6 +229,72 @@ func TestSupportScanAsksAgainOnceMoreOfAConfirmedMessageIsHidden(t *testing.T) {
 				t.Errorf("message %d sent again came to %d posts and %d files", i, len(posts), len(world.service.attachments))
 			}
 		}
+	}
+}
+
+// A message support took, its answer lost, is not shown as not sent once its person hides what it holds: support has its
+// words already. The device asks, and until it knows it neither sends the message again nor says that it did not leave.
+// What a file of it holds has not left yet, and stays until the person sends it.
+func TestSupportScanKnowsAMessageSupportHoldsAlready(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	world := newTestSupportWorld(t)
+	// the results of the tries that failed, as the support log says them
+	results := func() []string {
+		results := []string{}
+		for _, event := range testSupportLogEvents(testSupportLogBundle(t, world.log, nil).Document, "support.post_failed") {
+			results = append(results, fmt.Sprint(event.Fields["post_result"]))
+		}
+		return results
+	}
+	lose := func(args *SupportSendArgs) string {
+		t.Helper()
+		world.host.scanShared = nil
+		world.service.loseAnswerNext = 1
+		sent, err := world.send(args)
+		if err != nil || sent.Outcome != SupportOutcomeQueued {
+			t.Fatalf("a message before its value was hidden: %+v, %v", sent, err)
+		}
+		world.pass()
+		world.hide(hidden)
+		world.clock.advance(world.client.settings.RetryMaxInterval)
+		return sent.ClientRef
+	}
+
+	words := lose(testSupportPersonArgs("the sync stops at " + hidden))
+	world.service.failLookupNext = 1
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), words); message == nil || message.State != "sending" || message.Hold != "" {
+		t.Fatalf("while support cannot say what it holds the message is %+v", message)
+	}
+	world.clock.advance(world.client.settings.RetryMaxInterval)
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), words); message != nil || len(world.service.snapshot()) != 1 {
+		t.Fatalf("a message support holds is %+v after %d posts", message, len(world.service.snapshot()))
+	}
+	if stubs, err := world.client.List(&SupportListArgs{}); err != nil || len(stubs) != 1 || stubs[0].Status != "received" || stubs[0].Messages != 1 {
+		t.Fatalf("the conversation shows %+v, %v", stubs, err)
+	}
+	if failed := results(); !slices.Equal(failed, []string{"server_error", "server_error"}) {
+		t.Fatalf("the support log says of the tries %q", failed)
+	}
+
+	inFile := testSupportPersonArgs("see the log")
+	inFile.Files = []*SupportFile{{Name: "one.txt", Data: []byte("it stops at " + hidden)}}
+	file := lose(inFile)
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), file); message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret ||
+		len(world.service.attachments) != 0 {
+		t.Fatalf("a message whose file holds the value is %+v after %d files", message, len(world.service.attachments))
+	}
+	if failed := results(); !slices.Equal(failed, []string{"server_error", "server_error", "server_error", "client_error"}) {
+		t.Fatalf("the support log says of the tries %q", failed)
+	}
+	if _, err := world.client.Resend(t.Context(), file); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), file); message != nil || len(world.service.attachments) != 1 {
+		t.Fatalf("sent again by its person it is %+v after %d files", message, len(world.service.attachments))
 	}
 }
 

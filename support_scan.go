@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -165,8 +166,9 @@ func (self *SupportClient) scanner(secrets SupportSecretSource) (*supportScanner
 // Refuses a message that waited where it holds what the person hid since it was written, as Send would now: it stays on
 // this device as not sent, for the person to remove or to send again as it is. One they decided to send goes while nothing
 // is found beside what they were told of. An enumerated report, a person's own too, has nobody's words and needs no list:
-// that the list does not read may be the very failure it reports.
-func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOutboxItem) error {
+// that the list does not read may be the very failure it reports. arrived says that support holds the message's words and
+// its files' names, so that what its text files hold is all that is looked at.
+func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOutboxItem, arrived bool) error {
 	if item.Tier == SupportTierAuto {
 		return nil
 	}
@@ -186,7 +188,11 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 		data, err := self.readOutboxAttachment(item.ClientRef, index+1, owner.store.Open)
 		return data, func() { clear(data) }, err
 	}
-	found, err := scanner.scan(body.Text, names, item.FileTypes, read)
+	text, scannedNames := body.Text, names
+	if arrived {
+		text, scannedNames = "", nil
+	}
+	found, err := scanner.scan(text, scannedNames, item.FileTypes, read)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
 	}
@@ -202,7 +208,8 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 	}
 	// what the person is told of now, which their Resend decides about
 	item.SecretConfirmed, item.SecretPlaces = false, places
-	return found
+	// refused here and not by the service: its class says that no other try mends it
+	return errors.Join(&supportServiceError{result: SupportLogPostResultClientError}, found)
 }
 
 // What may stand between a code and the phrase before it: "(OTP) is ", " for Example is ", " - ", "\": \"". And between a
