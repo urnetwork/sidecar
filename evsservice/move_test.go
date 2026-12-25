@@ -839,6 +839,30 @@ func TestMoveGivesUpAMergedCopyUntilItsStoreIsGivenOver(t *testing.T) {
 		requireRefusal(t, giveUp(nextId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		requireArriving(place(nextId), nextId)
 	}
+	// deleting the repo doesn't take it away either for as long as that can be undone
+	deletion := EvsRepoDeletionFacts{DeletionId: testId("deletion"), SignerSidecarId: admin, Time: fixture.clock.Now()}
+	for _, c := range []struct {
+		passed   time.Duration
+		restored bool
+		state    protocol.EvsRepoState
+	}{
+		{passed: 0, state: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING},
+		{passed: evsShredStartAfter - time.Minute, state: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING},
+		{passed: time.Minute, restored: true, state: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING},
+		{passed: 0, state: protocol.EvsRepoState_EVS_REPO_MOVED},
+	} {
+		fixture.clock.Advance(c.passed)
+		projected := deletion
+		projected.Restored = c.restored
+		fixture.projectDeletion(repoId, &projected)
+		counts, err := RunReconcile(fixture.ctx, host, &EvsReconcileDeps{Deletions: &fixtureDeletions{auth: fixture.auth}})
+		if err != nil || counts.Failed != 0 {
+			t.Fatalf("reconcile: %+v %v", counts, err)
+		}
+		if state := fixture.repoObject(repoId).GetState(); state != c.state {
+			t.Fatalf("%s after the deletion, undone %t: the copy is %s", fixture.clock.Now().Sub(deletion.Time), c.restored, state)
+		}
+	}
 
 	// a repo of this network's own that moved away takes nothing of another log
 	views.entry = nil
