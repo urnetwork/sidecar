@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An ephemeral sidecar's end at the platform (identity_ephemeral_close.go).
+
 import (
 	"bytes"
 	"context"

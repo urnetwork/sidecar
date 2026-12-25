@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The updates a watch of support hears (support_updates.go).
+
 import (
 	"context"
 	"testing"

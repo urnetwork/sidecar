@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The code owner in a CI gate's approved install.
+
 import (
 	"errors"
 	"slices"

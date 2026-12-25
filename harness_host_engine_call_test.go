@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Model calls admitted by the host they run on.
+
 import (
 	"context"
 	"testing"
@@ -110,16 +112,18 @@ func TestHarnessHostsEveryEngineCallIsAdmitted(t *testing.T) {
 				if marked, _ := ctx.Value(inferLaterCallKey{}).(bool); marked != later {
 					t.Errorf("a %s with later %t reached the engine marked %t", name, later, marked)
 				}
-				pool.stateLock.Lock()
-				defer pool.stateLock.Unlock()
-				if len(host.active) != 1 {
-					t.Errorf("a %s with later %t holds %d places", name, later, len(host.active))
-				}
-				for lease := range host.active {
-					if work := lease.request.work; !work.localEngine || work.kind != "model/"+local.Name || (work.rank == harnessHostLater) != later {
-						t.Errorf("a %s with later %t was admitted as %+v", name, later, work)
+				func() {
+					pool.stateLock.Lock()
+					defer pool.stateLock.Unlock()
+					if len(host.active) != 1 {
+						t.Errorf("a %s with later %t holds %d places", name, later, len(host.active))
 					}
-				}
+					for lease := range host.active {
+						if work := lease.request.work; !work.localEngine || work.kind != "model/"+local.Name || (work.rank == harnessHostLater) != later {
+							t.Errorf("a %s with later %t was admitted as %+v", name, later, work)
+						}
+					}
+				}()
 				world.clock.Advance(time.Second)
 			}
 			router.script(answer())

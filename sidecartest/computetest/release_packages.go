@@ -2,9 +2,11 @@
 
 // The archives and packages of a test release (INTEGRATION.md §10.8 item 16), laid out as build makes the real ones:
 //
-//	linux tar.gz    ur, git-remote-ur a link to it, ur-engine, LICENSE and NOTICE (all/build-ur.sh)
+//	linux tar.gz    ur, git-remote-ur and git-credential-ur links to it, ur-engine, LICENSE and NOTICE
+//	                (all/build-ur.sh)
 //	darwin tar.gz   ur.app with its Info.plist and executable, LICENSE and NOTICE (all/build-ur-macos.sh)
-//	windows zip     ur.exe, git-remote-ur.exe a copy of it, LICENSE, NOTICE and README.txt (all/build-ur-windows.sh)
+//	windows zip     ur.exe, git-remote-ur.exe and git-credential-ur.exe copies of it, LICENSE, NOTICE and README.txt
+//	                (all/build-ur-windows.sh)
 //	deb, rpm,       /usr/lib/ur/<version>/ holding ur and ur-engine, /usr/bin/ur a link to it with git-remote-ur and
 //	pacman          git-credential-ur links to that, and /usr/share/doc/ur (all/ur/nfpm.yaml), maintained by URnetwork
 //
@@ -138,6 +140,7 @@ func NewFakeReleasePackage(ctx context.Context, args *FakeReleasePackageArgs) ([
 		return fakeTarGz(append([]*fakeArchiveEntry{
 			{name: "ur", mode: 0o755, body: args.Program.Ur},
 			{name: "git-remote-ur", link: "ur"},
+			{name: "git-credential-ur", link: "ur"},
 			{name: "ur-engine", mode: 0o755, body: args.Program.Engine},
 		}, documents...))
 	case args.Form == FakeReleaseTarGz:
@@ -146,6 +149,7 @@ func NewFakeReleasePackage(ctx context.Context, args *FakeReleasePackageArgs) ([
 		return fakeZip(append([]*fakeArchiveEntry{
 			{name: "ur.exe", mode: 0o755, body: args.Program.Ur},
 			{name: "git-remote-ur.exe", mode: 0o755, body: args.Program.Ur},
+			{name: "git-credential-ur.exe", mode: 0o755, body: args.Program.Ur},
 			{name: "README.txt", mode: 0o644, body: []byte("Unpack this folder and add it to your PATH.\r\n")},
 		}, documents...))
 	case args.Form == FakeReleaseDeb:

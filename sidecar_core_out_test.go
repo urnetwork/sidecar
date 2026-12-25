@@ -1,5 +1,7 @@
 package sidecar
 
+// Which devices are out of their network, and which are only away.
+
 import "testing"
 
 // A device is out once it is removed or refused by the platform, never while it is only away or its sign-in ran out

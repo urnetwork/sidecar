@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The end of a log that a whole move stopped, for the tests outside the package.
+
 import "context"
 
 // The run of a log stopped as moved says, as a whole move up reads it.

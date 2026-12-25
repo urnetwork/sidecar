@@ -1,5 +1,7 @@
 package sidecar
 
+// The pins' read records kept beside their whole file (evs_pin_read_changes.go).
+
 import (
 	"errors"
 	"fmt"
@@ -20,6 +22,8 @@ type evsPinCommitStore struct {
 	lostCount        int
 }
 
+// A writer that counts its directory's commits, and loses a commit's answer after the bytes are in while the store has
+// any to lose.
 type evsPinCommitWriter struct {
 	SidecarStoreWriter
 	store     *evsPinCommitStore

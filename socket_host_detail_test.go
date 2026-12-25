@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Open streams across a save of the config and a new socket key.
+
 import (
 	"errors"
 	"testing"

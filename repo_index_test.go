@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A repo's index kept up with its pushes and git moves (repo_index.go).
+
 import (
 	"errors"
 	"fmt"

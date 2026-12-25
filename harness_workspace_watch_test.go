@@ -43,6 +43,8 @@ func awaitHarnessTestName(t *testing.T, workspace *harnessWorkspace, name string
 	return row
 }
 
+// A file that another program writes in the workspace is indexed, the agent's own is not indexed anew, and a file keeps
+// its id through a move, also where the system dropped the events.
 func TestHarnessWorkspaceFindsAnotherProgramsFiles(t *testing.T) {
 	workspace, event, stopped := newHarnessTestWatchedWorkspace(t)
 	host := func(name string) string { return filepath.Join(workspace.HostPath(), filepath.FromSlash(name)) }

@@ -17,6 +17,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// An agents' enclave files the RepoCreate of its own agent's repo by itself, with no person asked, while its admission
+// stands, and nothing else.
 func TestEnclaveFilesItsAgentReposCreateAlone(t *testing.T) {
 	ctx := t.Context()
 	net := newTestEnclaveAgentsNet(t)

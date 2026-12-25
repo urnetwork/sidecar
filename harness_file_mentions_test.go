@@ -64,6 +64,8 @@ func testMentionLinks(t *testing.T, agent *harnessAgent, message *HarnessPiMessa
 	return agent.workspaceNames().linkIndex().links(fileVisibleWords(item), nil, 16)
 }
 
+// A repo's ur:// name in an agent's words links the file it names, read once however often it is written. Words with no
+// such name ask no repo.
 func TestHarnessLinksAWrittenRepoName(t *testing.T) {
 	network := &testMentionNetwork{harnessTestNetwork: newHarnessTestNetwork()}
 	fileId := NewId()

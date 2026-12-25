@@ -281,6 +281,7 @@ func TestMovedAgainIsSignedInTurn(t *testing.T) {
 // The keys a merge carried in, which wait for one of the admins to vouch for them.
 type testMovedKeys struct {
 	GkmClient
+	repoId     Id
 	voucherId  Id
 	owed       bool
 	owedErr    error
@@ -290,6 +291,9 @@ type testMovedKeys struct {
 }
 
 func (self *testMovedKeys) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (voucherId Id, owed bool, err error) {
+	if repoId != self.repoId {
+		return Id{}, false, nil
+	}
 	self.askCount += 1
 	return self.voucherId, self.owed, self.owedErr
 }
@@ -310,7 +314,7 @@ func TestMovedKeysAreVouchedForInTurn(t *testing.T) {
 	state := net.log.State()
 	start := time.UnixMilli(state.TimeMs())
 	for turn, ownId := range state.movedSigners(repoId, nil) {
-		keys := &testMovedKeys{owed: true, vouchErr: errTestMovedAgainAway}
+		keys := &testMovedKeys{repoId: repoId, owed: true, vouchErr: errTestMovedAgainAway}
 		client := (&testMovedAgainStore{repoId: repoId, signerId: second.sidecarId, state: net.log.State}).client(ownId)
 		client.args = &EvsClientArgs{Gkm: keys}
 		due := time.Duration(turn) * client.settings.MovedAgainTurnWait
@@ -340,7 +344,7 @@ func TestMovedKeysAreVouchedForWhateverBecomesOfTheHistory(t *testing.T) {
 	state := net.log.State()
 	now := time.UnixMilli(state.TimeMs())
 	for _, signErr := range []error{ErrEvsMovedAgainUnsupported, ErrEvsMovedUnproven} {
-		keys := &testMovedKeys{owed: true}
+		keys := &testMovedKeys{repoId: repoId, owed: true}
 		client := (&testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State, signErr: signErr}).client(net.owner.sidecarId)
 		client.args = &EvsClientArgs{Gkm: keys}
 		for range 2 {
@@ -351,7 +355,7 @@ func TestMovedKeysAreVouchedForWhateverBecomesOfTheHistory(t *testing.T) {
 	}
 
 	// the second admin signed the history, and a base looked at that before the keeper's pass
-	keys := &testMovedKeys{owed: true}
+	keys := &testMovedKeys{repoId: repoId, owed: true}
 	store := &testMovedAgainStore{repoId: repoId, signerId: second.sidecarId, state: net.log.State}
 	client := store.client(net.owner.sidecarId)
 	client.args = &EvsClientArgs{Gkm: keys}
@@ -391,7 +395,7 @@ func TestMovedKeysThatWaitTouchNoBase(t *testing.T) {
 	repoId := net.movedRepo(net.owner, "a repo moved in")
 	net.repoAdmin(net.owner, repoId, phone.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
 	start := time.UnixMilli(net.log.State().TimeMs())
-	keys := &testMovedKeys{}
+	keys := &testMovedKeys{repoId: repoId}
 	store := &testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
 	client := store.client(net.owner.sidecarId)
 	client.args = &EvsClientArgs{Gkm: keys}

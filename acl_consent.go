@@ -252,8 +252,12 @@ func (self *AclState) judgeShares() {
 // §8.5's consented(d, M) now, M being the member d's admission names: the replayed consent, d admitted and
 // neither revoked, ephemeral nor parked, and its member still a member.
 func (self *AclState) sidecarConsented(sidecar *aclSidecarState) bool {
-	return sidecar.hasConsent && sidecar.valid && !sidecar.paired && !sidecar.tagged && !sidecar.ephemeral && !sidecar.parked &&
-		!sidecar.revoked && !sidecar.memberGone
+	return sidecar.consented()
+}
+
+func (self *aclSidecarState) consented() bool {
+	return self.hasConsent && self.valid && !self.paired && !self.tagged && !self.ephemeral && !self.parked &&
+		!self.revoked && !self.memberGone
 }
 
 // §8.5's consented(d, M) for the member d's admission names, the one predicate every caller uses (D-ACL-22).

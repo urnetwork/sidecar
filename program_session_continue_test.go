@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// Which continued sessions a reviewer watches.
+
 import (
 	"bytes"
 	"context"

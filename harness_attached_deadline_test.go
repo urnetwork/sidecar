@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An attached session's run at its deadline (harness_attached_deadline.go).
+
 import (
 	"context"
 	"testing"

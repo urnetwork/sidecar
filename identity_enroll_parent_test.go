@@ -153,6 +153,8 @@ func TestSdkChildFirstEnrollmentMintsAgainWithItsKeyAfterALostMint(t *testing.T)
 	}
 }
 
+// An enrollment whose bind got no answer leaves a client behind. Another device's credential takes a child of its own
+// and removes that client alone.
 func TestSdkChildFirstEnrollmentOfAnotherDeviceStartsOver(t *testing.T) {
 	world := newTestEnrollWorld(t)
 	world.api.stateLock.Lock()

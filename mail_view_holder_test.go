@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A mailbox listed while the device that holds it is away.
+
 import (
 	"context"
 	"errors"

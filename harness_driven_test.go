@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Claude Code and Codex driven in a container for a person's agent (harness_driven.go).
+
 import (
 	"bufio"
 	"context"
