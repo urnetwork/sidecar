@@ -330,6 +330,9 @@ type BridgeFiling struct {
 	Address netip.Addr
 	// Whether this call filed the address: a host's first map, or a claim.
 	AddressFiled bool
+	// A remapped route's exposed prefix in the block in force, by which senders reach its subnet; invalid for none, and
+	// for a route filed before that this device's view does not show yet.
+	Exposed netip.Prefix
 }
 
 // The filer (the file's comment).
@@ -707,8 +710,7 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 	if err != nil {
 		return nil, err
 	}
-	filing := effect.result(ruleId)
-	return filing, nil
+	return self.exposed(ctx, effect, ruleId)
 }
 
 // The §8 route rules of the head that hold route for this advertiser, each one alone by the predicate every reader
@@ -909,7 +911,40 @@ func (self *BridgeFiler) ExposeMap(ctx context.Context, origin *BridgeFileOrigin
 	if err != nil {
 		return nil, err
 	}
-	return effect.result(ruleId), nil
+	return self.exposed(ctx, effect, ruleId)
+}
+
+// What an exposure answers, with a remapped route's exposed prefix. The gate knows a use by its action's bytes, which
+// name no remap, site, weight, drain or range of ports, so the exposure asked with another of those answers the rule
+// filed before: that is refused with the rule's id, since the person would read that what they asked for is served. A
+// rule the view does not show yet, or a state that does not read, answers the id as the gate gave it.
+func (self *BridgeFiler) exposed(ctx context.Context, effect *bridgeRuleEffect, ruleId []byte) (*BridgeFiling, error) {
+	filing := effect.result(ruleId)
+	view, err := self.view(ctx)
+	if err != nil {
+		return filing, nil
+	}
+	route := effect.filedRoute
+	if rule := view.ledger.Rule(ruleId); rule != nil && rule.Owner == effect.owner {
+		asked := effect.StandingRule()
+		// the route rules of the policy when each was asked
+		asked.RouteRuleIds = rule.RouteRuleIds
+		askedKey, askedOk := bridgeStandingEffectKey(asked)
+		if heldKey, ok := bridgeStandingEffectKey(rule); ok && askedOk && heldKey != askedKey {
+			id := hex.EncodeToString(ruleId)
+			return nil, fmt.Errorf("%w: this device exposes this already as rule %s, but not with the remap, site or other options asked now; ur bridge close %s ends it, and exposing it again files it as asked", ErrBridgeFileRefused, id, id)
+		}
+		if rule.Route != nil {
+			route = rule.Route
+		}
+	}
+	if exposed := route.GetExposedPrefix(); exposed != nil && view.block != nil {
+		if first, _, err := bridgeUpperRangeOf(exposed); err == nil {
+			block := bridgePrefix{address: view.block.GetIpv4Prefix().GetAddress(), length: view.block.GetIpv4Prefix().GetLength()}
+			filing.Exposed = netip.PrefixFrom(bridgeAddressOf(bridgeCompileInBlock(block, first)), int(exposed.GetLength()))
+		}
+	}
+	return filing, nil
 }
 
 // The bridge component's effect for one exposure (§16.6's bridge row): a route or a map under the rule id the spend
@@ -933,6 +968,8 @@ type bridgeRuleEffect struct {
 	approvalId   Id
 	address      netip.Addr
 	addressFiled bool
+	// the route's body this run filed, nil for a map and for a rule filed before
+	filedRoute *bridge.BridgeRouteBody
 }
 
 // What the call filed, with the rule id the gate answered.
@@ -1112,6 +1149,7 @@ func (self *bridgeRuleEffect) Run(ctx context.Context, effectKey []byte) ([]byte
 		return nil, err
 	}
 	filer.payRoute(owed)
+	self.filedRoute = self.route
 	return ruleId, nil
 }
 

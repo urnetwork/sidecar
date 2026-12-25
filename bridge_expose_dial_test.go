@@ -1,13 +1,15 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !windows && !sidecar_http && !ios_extension
 
 // What a person's yes to an exposure opens (§17.9's permissions; I-8, D-MCP-17): the request names the machine, the
-// protocol and the port a map dials, so a yes for a port of this device opens no other machine's. The world is
+// protocol and the port a map dials, so a yes for a port of this device opens no other machine's, and an exposure asked
+// again with a remap or a site its rule does not have is refused rather than answered as done. The world is
 // record_effect_bridge_test.go's, whose gate is the one a daemon runs.
 
 package sidecar
 
 import (
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -74,6 +76,40 @@ func TestBridgeExposeYesOpensOnlyTheMachineItNamed(t *testing.T) {
 	ask("once the yes is spent")
 	if len(asked) != 3 || world.api.postCount() != postedCount {
 		t.Errorf("%d requests and %d more statements for three exposures, one approved", len(asked), world.api.postCount()-postedCount)
+	}
+}
+
+// A subnet exposed and asked again with a remap, or for a site, is refused with its rule's id: the rule in force has
+// neither, so an answer that reads as done would leave the overlap the person meant to end. Asked as it was, it answers
+// its rule; once closed, the remap takes a yes of its own, and its filing and each repeat name the prefix that reaches it.
+func TestBridgeExposeAskedAnotherWayIsRefusedNotAnswered(t *testing.T) {
+	world := newTestBridgeEffectWorld(t)
+	plain := &DaemonBridgeExposeParams{Prefixes: []string{"192.168.7.0/24"}}
+	remapped := &DaemonBridgeExposeParams{Prefixes: []string{"192.168.7.0/24"}, Remap: true}
+	world.approve(world.pendingRequest(world.expose(plain)))
+	filed, err := world.expose(plain)
+	if err != nil || filed.Exposed != "" {
+		t.Fatalf("the plain route: %+v, %v", filed, err)
+	}
+	for _, params := range []*DaemonBridgeExposeParams{remapped, {Prefixes: []string{"192.168.7.0/24"}, Site: "lab"}} {
+		if reply, err := world.expose(params); !errors.Is(err, ErrBridgeFileRefused) || !strings.Contains(err.Error(), "ur bridge close "+filed.RuleId) {
+			t.Errorf("%+v over the plain route: %+v, %v", params, reply, err)
+		}
+	}
+	if again, err := world.expose(plain); err != nil || again.RuleId != filed.RuleId || world.api.postCount() != 1 {
+		t.Fatalf("the plain route asked again: %+v, %v, %d statements", again, err, world.api.postCount())
+	}
+
+	ruleId, _ := hex.DecodeString(filed.RuleId)
+	if _, err := world.close(ruleId); err != nil {
+		t.Fatal(err)
+	}
+	world.approve(world.pendingRequest(world.expose(remapped)))
+	for range 2 {
+		reply, err := world.expose(remapped)
+		if err != nil || reply.Exposed != "100.80.128.0/24" || reply.RuleId == filed.RuleId {
+			t.Fatalf("the remapped route: %+v, %v", reply, err)
+		}
 	}
 }
 
