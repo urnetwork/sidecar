@@ -171,7 +171,7 @@ func TestSafetyComponentFetchesAtTheFirstTaintedRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	component.settings.FetchRetryInterval = 0
+	component.settings.FetchRetryInterval, component.settings.FetchLookInterval = 0, 0
 	asked, wanted := 0, false
 	component.wantsFetch = func(ctx context.Context) bool {
 		asked += 1
@@ -227,6 +227,44 @@ func TestSafetyComponentFetchesAtTheFirstTaintedRun(t *testing.T) {
 	}
 	if requests := host.taken(); len(requests) != 0 {
 		t.Fatalf("files in place were asked for again: %q", requests)
+	}
+}
+
+// A tainted run in ask mode has the mode read once a while, and nothing fetched. The first one after the person turns
+// auto on brings the files, though it comes well within the wait that follows a fetch.
+func TestSafetyComponentFetchesSoonAfterAutoIsTurnedOn(t *testing.T) {
+	sidecar := newTestSafetySidecar(t)
+	component, err := sidecar.Safety()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newIdentityTestClock()
+	component.clock = clock
+	asked, wanted := 0, false
+	component.wantsFetch = func(ctx context.Context) bool {
+		asked += 1
+		return wanted
+	}
+	host := newTestSafetyReleaseHost(t)
+	store := newTestSafetyStore(t, host, testSafetyStoreManifest(t, host, "linux/amd64", true), "ios/arm64", InferDeviceClassPhone, t.TempDir())
+	if err := component.SetRuntime(&testSafetyScriptedScorer{}, store); err != nil {
+		t.Fatal(err)
+	}
+	look := func() int {
+		component.fetchForRun()
+		component.fetches.Wait()
+		return asked
+	}
+	if first, second := look(), look(); first != 1 || second != 1 {
+		t.Fatalf("two inputs of a run in ask mode had the mode read %d and %d times", first, second)
+	}
+	wanted = true
+	clock.advance(component.settings.FetchLookInterval)
+	if component.settings.FetchRetryInterval <= component.settings.FetchLookInterval {
+		t.Fatal("a look waits as long as a fetch that failed")
+	}
+	if count := look(); count != 2 || len(host.taken()) == 0 || !store.Ready() {
+		t.Fatalf("after auto was turned on the mode was read %d times and the files are here: %t", count, store.Ready())
 	}
 }
 

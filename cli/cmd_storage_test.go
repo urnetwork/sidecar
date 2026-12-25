@@ -81,6 +81,27 @@ func testUrStorageIsland() *sidecar.DaemonStorageReply {
 	}}
 }
 
+// ur storage left names the storage in use as what it is, hosted or at home: ur storage status sends a person on hosted
+// storage here too, whose device holds no store of its own that could refuse what is left.
+func TestUrStorageLeftSpeaksOfTheStorageInUse(t *testing.T) {
+	reply := &sidecar.DaemonStorageLeftReply{Items: []*sidecar.DaemonStorageLeftItem{{Kind: "message", Count: 1, MadeMs: 1767225600000}}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodStorageLeft,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) { return reply, nil }}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "left"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	want := "2026-01-01 00:00  message\n" +
+		"this device made these for storage it used before, and the storage it uses now does not hold them. They go there should this device use that storage again; ur storage left <folder> writes them out.\n"
+	if stdout.String() != want {
+		t.Errorf("got %q, want %q", stdout.String(), want)
+	}
+}
+
 // ST3 (§48.11): a hosted store on credits says what it holds, what is set aside for it and why, and what an unfunded
 // reserve stops, under the status lines; a store with no reserve yet says nothing more.
 // While the network is suspended it names the day its files are deleted and the way out, to a person who may take it.
@@ -256,6 +277,11 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 * 1024})
 	if len(upgraded) != 3 || upgraded[2] != "migrations: 1, the newest pending; 2 KiB of local content waits to move" {
 		t.Errorf("hosted with a store still to move: %q", upgraded)
+	}
+	// that store serves until it has moved, so the person learns that it is not open, on whichever plan
+	closed := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", NotOpen: sidecar.StorageNotOpenDiskFull})
+	if want := "store:      the one on this device, in use until it has moved, is not open: this device's disk is full. Make room, and it opens by itself"; !slices.Contains(closed, want) {
+		t.Errorf("hosted with its store closed: %q", closed)
 	}
 	// and what waits for a store used before, and what an import took, which no hosted store takes either
 	hosted = urStorageStatusLines(&sidecar.DaemonStorageState{

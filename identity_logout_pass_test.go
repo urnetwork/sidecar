@@ -8,7 +8,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 )
 
 // A platform that opens no client until release is closed, and closes opening once it is asked for one.
@@ -26,7 +28,7 @@ func (self *testHeldPlatform) OpenClient(ctx context.Context, args *SidecarPlatf
 }
 
 // A logout while the loop is still starting the generation wipes nothing under it: one that is given up then has wiped
-// nothing, and one that goes on wipes once the generation has started and ended.
+// nothing, and the next one signs the device out, and one that goes on wipes once the generation has started and ended.
 func TestLogoutWaitsForThePassThatStartsAGeneration(t *testing.T) {
 	for _, givenUp := range []bool{true, false} {
 		world := newTestEnrollWorld(t)
@@ -69,6 +71,12 @@ func TestLogoutWaitsForThePassThatStartsAGeneration(t *testing.T) {
 			if !errors.Is(err, context.Canceled) || files == 0 {
 				t.Errorf("a logout given up while a generation starts: %v, with %d files of the network left", err, files)
 			}
+			if err := running.Logout(t.Context()); err != nil {
+				t.Fatalf("the next logout: %v", err)
+			}
+			if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || running.Identity() != nil {
+				t.Errorf("the next logout left %d network files and the identity %+v", len(files), running.Identity())
+			}
 			continue
 		}
 		close(platform.release)
@@ -102,5 +110,72 @@ func TestALateKeychainReadBringsNoSignedOutIdentityBack(t *testing.T) {
 	}
 	if world.sidecar.setIdentityOf(identity.NetworkId, secrets, identity) || world.sidecar.Identity() != nil {
 		t.Error("a read that ended after the logout put the signed-out identity back")
+	}
+}
+
+// A platform that opens no client.
+type testShutPlatform struct {
+	*testSidecarPlatform
+}
+
+func (testShutPlatform) OpenClient(context.Context, *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
+	return nil, errors.New("synthetic: no client opens")
+}
+
+// A device whose client does not start, as over a damaged subprotocol store, holds its identity and no token. Its logout
+// posts the sign-out with the token of its keychain, where each one was told to try again once api answers.
+func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	identity := world.sidecar.currentIdentity()
+	world.startAgain(t, testSidecarSettings(testShutPlatform{newTestSidecarPlatform()}), nil)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if err := world.sidecar.awaitPassEnded(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if world.sidecar.currentIdentity() == nil || world.sidecar.runningGeneration() != nil || world.sidecar.sidecarApi.currentByJwt() != "" {
+		t.Fatal("the fixture's client started")
+	}
+	installTestRevocationAuthority(t, world.sidecar, identity.SidecarId, testAdmissionRow(identity.SidecarId, 0))
+	if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if count, removed := world.api.deltaPostCount(), world.api.removedSoFar(); count != 1 || !slices.Equal(removed, []Id{identity.ClientId}) {
+		t.Errorf("%d statements posted, removed %v, want one and the client %s", count, removed, identity.ClientId)
+	}
+	if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 {
+		t.Errorf("the logout left %d network files", len(files))
+	}
+}
+
+// While a logout posts with the keychain's token, a pass of the run loop starts no client: one that does not start takes
+// the token away with it, and the logout's next request had none.
+func TestNoPassTakesTheTokenOfALogoutAway(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	identity := world.sidecar.currentIdentity()
+	world.startAgain(t, testSidecarSettings(testShutPlatform{newTestSidecarPlatform()}), nil)
+	running := world.sidecar
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
+	if err := running.awaitPassEnded(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	running.enrollLock.Lock()
+	defer running.enrollLock.Unlock()
+	release := running.holdForSignOut(identity.NetworkId, world.instance.secrets(identity.NetworkId, sidecarCoreSecretsNamespace), identity)
+	defer release()
+	if running.sidecarApi.currentByJwt() == "" {
+		t.Fatal("the logout holds no token")
+	}
+	// a pass, while the run loop is in none
+	running.reconcileOpen()
+	if running.sidecarApi.currentByJwt() == "" {
+		t.Error("a pass took the logout's token away")
 	}
 }

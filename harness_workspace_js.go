@@ -7,6 +7,8 @@
 
 package sidecar
 
+import "context"
+
 // The workspace on this leg: memory.
 type harnessWorkspace = harnessMemoryWorkspace
 
@@ -19,6 +21,18 @@ func harnessLegWorkspaceByteCount(settings *HarnessSettings) int64 {
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
 	return newHarnessMemoryWorkspace(args), nil
 }
+
+// A page's files end with the page, so a run it takes up again starts with none.
+func (self *Harness) reopenedWorkspace(ctx context.Context, open *harnessOpenRun, profile HarnessProfile) (*harnessWorkspace, bool, error) {
+	workspace, err := self.agentWorkspace(ctx)
+	return workspace, false, err
+}
+
+// No path holds them.
+func (self *harnessMemoryWorkspace) keptPath() string { return "" }
+
+// Nothing of them can be left behind.
+func (self *harnessMemoryWorkspace) leave() error { return self.Remove() }
 
 // The browser has no on-disk worktrees.
 func (self *harnessAgent) closeThreadWorkspace() error {

@@ -39,7 +39,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"time"
 )
 
 // How a login ends at its company, as a plan or a result shows it: identifiers.
@@ -132,8 +131,7 @@ func (self *planEnder) renewing(connection *Connection) bool {
 	if connection.Refresh == nil || connection.State != ConnectionStateActive && connection.State != ConnectionStateLimited {
 		return false
 	}
-	lostAt := time.UnixMilli(connection.Refresh.AtMs).Add(self.store.connections.settings.StrictAttemptWait)
-	return self.clock.Now().Before(lostAt)
+	return connection.Refresh.underWay(self.clock.Now(), self.store.connections.settings.StrictAttemptWait)
 }
 
 // This device's copy of entry's renewal token, which the caller clears: PlanEndNoCopyError where none is sealed to it.

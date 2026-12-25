@@ -807,62 +807,91 @@ type EnclaveStartAuthority interface {
 // A new approved profile or any tool call still needs a full kind 19.
 // The standing form can only restart an unchanged, already placed room.
 func (self *EnclaveProvisioner) restart(ctx context.Context, target EnclaveLifecycleTarget, mode uint32) (EnclaveLifecycleTarget, error) {
-	none := EnclaveLifecycleTarget{}
+	attempt, err := self.prepareRestart(ctx, target, mode)
+	if err != nil {
+		return EnclaveLifecycleTarget{}, &enclaveStartUnaskedError{cause: err}
+	}
+	if err = attempt.run(ctx, &protocol.EnclaveCreateRequest{StartAuthority: mode}); err != nil {
+		return EnclaveLifecycleTarget{}, err
+	}
+	return attempt.target, nil
+}
+
+// A start that ended before the provider was asked for a room, so nothing runs or is charged. It reads as its cause.
+type enclaveStartUnaskedError struct {
+	cause error
+}
+
+// The cause's words.
+func (self *enclaveStartUnaskedError) Error() string {
+	return self.cause.Error()
+}
+
+// The cause.
+func (self *enclaveStartUnaskedError) Unwrap() error {
+	return self.cause
+}
+
+// Whether err ended a start before the provider was asked for a room.
+func enclaveStartAskedNothing(err error) bool {
+	var unasked *enclaveStartUnaskedError
+	return errors.As(err, &unasked)
+}
+
+// Everything of a restart that precedes its first request for a room, by the same checks as its approval's.
+func (self *EnclaveProvisioner) prepareRestart(ctx context.Context, target EnclaveLifecycleTarget, mode uint32) (*enclaveAttempt, error) {
 	source, ok := enclaveProvisionSourceAs[EnclaveStartAuthority](self.EnclaveProvisionSource)
 	if !ok || (mode != EnclaveStartPerson && mode != EnclaveStartKeeper) {
-		return none, ErrSidecarGateDenied
+		return nil, ErrSidecarGateDenied
 	}
 	card, err := self.lifecycle.Keeper.Card(ctx, target.EnclaveId)
 	if err != nil || card == nil || card.Target != target || !card.CanStart || mode == EnclaveStartKeeper && !card.Restart {
-		return none, ErrSidecarGateDenied
+		return nil, ErrSidecarGateDenied
 	}
 	read, err := self.store.Read(ctx, target.EnclaveId)
 	if err != nil || read.File == nil {
-		return none, ErrEnclaveSettingsUnavailable
+		return nil, ErrEnclaveSettingsUnavailable
 	}
 	actual, _, err := enclaveKeeperTarget(read.File, self.store.settings)
 	if err != nil || actual != target {
-		return none, ErrEnclaveSettingsConflict
+		return nil, ErrEnclaveSettingsConflict
 	}
 	launch, err := self.device.EnclaveLauncher()
 	if err != nil || launch.host != self {
-		return none, ErrEnclaveNoProvider
+		return nil, ErrEnclaveNoProvider
 	}
 	reserve := false
 	spec := EnclaveLaunchSpec{StartId: target.EnclaveId, Name: read.File.Name, ReserveMonth: &reserve}
 	review, err := launch.plan(ctx, spec, target.EnclaveId)
 	if err != nil {
-		return none, err
+		return nil, err
 	}
 	if review.Incarnation != target.Incarnation+1 || review.ReserveMonth || review.NeedsDisclosure {
-		return none, ErrEnclaveLaunchChanged
+		return nil, ErrEnclaveLaunchChanged
 	}
 	attempt, err := self.prepare(ctx, *review)
 	if err != nil {
-		return none, err
+		return nil, err
 	}
 	key, err := EnclaveStartEffectKey(mode, attempt.state.Bootstrap)
 	if err != nil {
-		return none, err
+		return nil, err
 	}
 	if !enclaveHousekeepCurrent(ctx) {
-		return none, ErrSidecarGateDenied
+		return nil, ErrSidecarGateDenied
 	}
 	if err = source.AuthorizeEnclaveStart(ctx, target, *review, mode, key); err != nil {
-		return none, err
+		return nil, err
 	}
 	if err = launch.recheck(ctx, spec, *review); err != nil {
-		return none, err
+		return nil, err
 	}
 	fresh, err := self.lifecycle.Keeper.Card(ctx, target.EnclaveId)
 	if err != nil || fresh == nil || !enclaveHousekeepCurrent(ctx) || fresh.Target != target || !fresh.CanStart || mode == EnclaveStartKeeper && !fresh.Restart {
-		return none, ErrSidecarGateDenied
+		return nil, ErrSidecarGateDenied
 	}
 	attempt.state.EffectKey = enclaveWireKey(key[:])
-	if err = attempt.run(ctx, &protocol.EnclaveCreateRequest{StartAuthority: mode}); err != nil {
-		return none, err
-	}
-	return attempt.target, nil
+	return attempt, nil
 }
 
 // The network designation follows the standing admission and names

@@ -807,8 +807,8 @@ func urStorageWhatMovesLines(migration *sidecar.DaemonStorageMigration) []string
 	}
 	if 0 < migration.EstimateMs {
 		total += fmt.Sprintf(", about %s", (time.Duration(migration.EstimateMs) * time.Millisecond).Round(time.Second))
-		if 0 < migration.FinishedRepoCount {
-			// the total is the whole move's, and the time is what is left of it
+		if migration.State != string(sidecar.SidecarMigrationPending) && (!migration.NeedsReview || migration.Reviewed) {
+			// the total is the whole move's, and once it began the time is what is left of it, with no repo freed yet too
 			total += " left"
 		}
 	}

@@ -546,15 +546,20 @@ func TestRunEndedByIdlingStartsAgainWhenItMoves(t *testing.T) {
 
 // §16.11's where for a run in an evs repo: with the repo not announced its item names the repo's id and private, and
 // one whose repo this device cannot tell names no repo, project or branch; neither the repo's name nor the branch is
-// in any entry, though the start of the first carries them to DirectoryRuns for the day the repo is announced.
+// in any entry, though the start of the first carries them to DirectoryRuns for the day the repo is announced. A repo the
+// config gives no name yet is handed on with none, never with its folder's or its remote's.
 func TestLifecycleNamesAnEvsRepoByItsIdAlone(t *testing.T) {
 	repoId := sidecar.NewId()
-	for _, known := range []bool{true, false} {
+	for _, repo := range []struct {
+		known bool
+		name  string
+	}{{known: true, name: "canary-launch-plan"}, {known: true}, {}} {
+		known := repo.known
 		env := newDirectoryLifecycleEnv(t, sidecar.SidecarClaimsAuto)
 		env.resolution.EvsRepo = true
-		env.resolution.ProjectLabel = ""
+		env.resolution.ProjectLabel = repo.name
 		if known {
-			env.resolution.RepoId, env.resolution.ProjectLabel = &repoId, "canary-launch-plan"
+			env.resolution.RepoId = &repoId
 		}
 		runId := sidecar.NewId()
 		env.lifecycle.RunStarted(withHookHello(t.Context(), &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Cwd: env.cwd}), env.networkId, &RunLifecycleStart{
@@ -580,7 +585,7 @@ func TestLifecycleNamesAnEvsRepoByItsIdAlone(t *testing.T) {
 			t.Errorf("known %t: a name of the repo reached an entry: %v", known, items[0])
 		}
 		starts := env.runs.started()
-		if len(starts) != 1 || (known && (starts[0].RepoId == nil || starts[0].Project != "canary-launch-plan")) ||
+		if len(starts) != 1 || (known && (starts[0].RepoId == nil || starts[0].Project != repo.name)) ||
 			(!known && (starts[0].RepoId != nil || starts[0].Project != "" || starts[0].Branch != "")) {
 			t.Errorf("known %t: the starts %+v", known, *starts[0])
 		}

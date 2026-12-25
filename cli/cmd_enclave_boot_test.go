@@ -168,3 +168,20 @@ func TestUrEnclaveBootBrokerClientHoldsTheBrokerToTheServiceRule(t *testing.T) {
 		}
 	}
 }
+
+// An enclave takes nothing inbound but over the overlay, so its Sidecar opens no port of its own to the internet; a host
+// table that does not read stops the boot.
+func TestUrEnclaveBootSettingsAreEgressOnly(t *testing.T) {
+	cli, _, _ := newTestUrCli("")
+	if settings, err := urEnclaveBootSettings(cli, sidecar.NewNoopLogger()); err == nil || settings != nil {
+		t.Errorf("without the service urls: %v", err)
+	}
+	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return nil }
+	settings, err := urEnclaveBootSettings(cli, sidecar.NewNoopLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !settings.LocalSettings.EgressOnly {
+		t.Error("the enclave's Sidecar may open a port of its own to the internet")
+	}
+}

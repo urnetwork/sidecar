@@ -44,6 +44,10 @@ func (self *webSearchSidecarBudget) Hold(ctx context.Context, holdId Id, agentId
 	if errors.As(err, &exceeded) && slices.ContainsFunc(runBudgets, func(budget *ComputeBudget) bool {
 		return budget.Name == exceeded.Budget && budget.Period == exceeded.Period
 	}) {
+		if exceeded.Budget == ComputeBudgetNameOwn {
+			return fmt.Errorf("%w: this agent's budget for the %s, or that of an agent it was launched from, has no room for the search",
+				ErrBudgetExceeded, exceeded.Period)
+		}
 		// it may be the budget of a run this one was launched from, whose room a refusal never states
 		return fmt.Errorf("%w: this run's budget, or that of a run it was launched from, has no room for the search", ErrBudgetExceeded)
 	}

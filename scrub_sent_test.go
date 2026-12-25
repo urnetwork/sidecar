@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -135,5 +136,56 @@ func TestRedactorNotesWhereListedValuesWent(t *testing.T) {
 	decided, err := list.Decide([]*RedactionDecision{{EntryId: view.Entries[0].Id, Answer: RedactionAnswerRedact}})
 	if err != nil || len(decided.Caveats) != 2 || !decided.Caveats[0].Rotate {
 		t.Fatalf("the person's answer says where the value had gone: %+v, %v", decided, err)
+	}
+}
+
+// Two devices listed one value before they shared a key, so it stands under two, each entry with what its own device
+// sent it to. The preview and the redaction name every destination of both, each once.
+func TestRedactionNamesWhereEveryDeviceSentAValue(t *testing.T) {
+	list := newTestRedactionList(t, &testRedactionListStore{}, 11)
+	value := []byte("the violet lantern of the boathouse")
+	if _, err := list.Redact(value); err != nil {
+		t.Fatal(err)
+	}
+	if err := list.Rotate(); err != nil {
+		t.Fatal(err)
+	}
+	run := NewId()
+	both := RedactionSentTo{Kind: RedactionSentToModel, Provider: "both", Model: "model", RunId: &run}
+	perhaps := both
+	perhaps.Possible = true
+	func() {
+		list.stateLock.Lock()
+		defer list.stateLock.Unlock()
+		first := list.lookupWithLock(value)
+		epoch := list.newestWithLock()
+		// the other device's entry, as a share of the two lists brings it
+		second := &RedactionEntry{Id: hex.EncodeToString(redactionMac(epoch.Key, value)), Epoch: epoch.Epoch, Rule: first.Rule, Class: ScrubClassVendor, State: RedactionStateKept}
+		first.SentTo = []RedactionSentTo{both, {Kind: RedactionSentToModel, Provider: "first", Model: "model"}}
+		second.SentTo = []RedactionSentTo{perhaps, {Kind: RedactionSentToPush, Provider: "example.test"}}
+		if first.Epoch == second.Epoch || !list.windowWithLock(second, value) {
+			t.Fatal("the value is not under two keys")
+		}
+		list.entries[second.Id] = second
+	}()
+	preview, err := list.Preview(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided, err := list.Redact(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, caveats := range map[string][]RedactionCaveat{"preview": preview.Caveats, "redaction": decided.Caveats} {
+		sent := map[string]int{}
+		for _, caveat := range caveats {
+			sent[caveat.Sent.Provider] += 1
+			if caveat.Sent.Provider == "both" && (caveat.Possible || !caveat.Rotate) {
+				t.Errorf("the %s says of what one device knows: %+v", name, caveat)
+			}
+		}
+		if len(caveats) != 3 || sent["both"] != 1 || sent["first"] != 1 || sent["example.test"] != 1 {
+			t.Errorf("the %s names %v", name, sent)
+		}
 	}
 }

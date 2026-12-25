@@ -96,14 +96,14 @@ func TestDaemonConnectionsListRefusesWithdrawnConsent(t *testing.T) {
 	}
 }
 
-// The acts are a person's: an unconfirmed control call of connect, disconnect or the route is refused before its
+// The acts are a person's: an unconfirmed control call of connect, disconnect, replace or the route is refused before its
 // handler runs; confirmed on a Sidecar with no connected services' components, each refuses unavailable and changes
 // nothing; and a Sidecar that is not enrolled answers not_enrolled to a list.
 func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	read := newTestConnectionStatusRead(t)
 	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
 	for _, method := range []string{DaemonMethodConnectionsDisconnect, DaemonMethodConnectionsConnect, DaemonMethodConnectionsEgress, DaemonMethodConnectionsLeave,
-		DaemonMethodConnectionsAnswer} {
+		DaemonMethodConnectionsAnswer, DaemonMethodConnectionsReplace, DaemonMethodConnectionsReplaceDismiss} {
 		var rpcErr *DaemonRpcError
 		err := client.Call(t.Context(), method, map[string]any{}, false, nil)
 		if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcConfirmationRequired {
@@ -133,6 +133,12 @@ func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	raw = callTestConnections(t, client, DaemonMethodConnectionsAnswer, &DaemonConnectionAnswerParams{RequestId: "a-card",
 		Answer: ConnectionRequestAnswer{Answer: ConnectionRequestDeclined}}, true)
 	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	raw = callTestConnections(t, client, DaemonMethodConnectionsReplaceLs, &DaemonConnectionsParams{}, false)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	for _, method := range []string{DaemonMethodConnectionsReplace, DaemonMethodConnectionsReplaceDismiss} {
+		raw = callTestConnections(t, client, method, &DaemonConnectionLabelParams{Label: "personal"}, true)
+		requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	}
 	if after, err := read.core.ConnectionViewByLabel(t.Context(), "personal"); err != nil || after.Egress != view.Egress {
 		t.Fatalf("a refused route change changed the connection: %v, %v", after, err)
 	}

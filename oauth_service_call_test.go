@@ -1895,3 +1895,23 @@ func TestServiceComponentDeadlineNeverResent(t *testing.T) {
 		t.Fatal("a retry settled or repeated the expired write")
 	}
 }
+
+// A connection another device gave up over this one's refresh, which spent nothing, serves this device's next call: the
+// call is not refused for a state its own token puts right.
+func TestServiceCallPutsBackAConnectionGivenUp(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	repoId := calls.connectOwn(calls.desktop).Entry.RepoId
+	laptop := calls.testConnect.world.Device(nil)
+	calls.share(repoId, calls.desktop, laptop)
+	calls.giveUpUnspent(calls.desktop, laptop, repoId, false)
+	calls.testConnect.world.SetEgress(calls.egress)
+	calls.refused(`{"connection":"own","method":"GET","path":"/files"}`, sidecar.ServiceCodeUnreachable)
+	calls.desktop.FailWrites(nil)
+	calls.must(`{"connection":"own","method":"GET","path":"/files"}`)
+	if requests := calls.api.taken(); len(requests) != 1 || requests[0].host != testServiceOwnHost || requests[0].path != "/files" {
+		t.Errorf("the requests: %+v", requests)
+	}
+	if connection := calls.testConnect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+		t.Errorf("the record: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
+	}
+}

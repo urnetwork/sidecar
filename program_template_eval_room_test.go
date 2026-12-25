@@ -1,7 +1,8 @@
 //go:build sidecar_testhooks && (darwin || linux) && !ios_extension && !sidecar_http
 
 // The room of a measured agent as a command in it finds it (DESIGN-COMPUTE §31.14.1, §41.19): its own tree and home, no
-// other room, and no way out. On macOS the host's own sandbox stands in for the container's namespaces.
+// other room, and no way out. On macOS the host's own sandbox stands in for the container's namespaces, and in the
+// end-to-end tests' container Landlock does; local/rooms.sh runs these tests where the product's own rooms are made.
 package sidecar
 
 import (
@@ -19,11 +20,18 @@ import (
 	"testing"
 )
 
+// Set, a test of the rooms fails where the host can't make the product's own, instead of running on what stands in for
+// one or skipping (local/rooms.sh).
+const testTemplateOwnRoomsEnv = "UR_TEST_OWN_ROOMS"
+
 // Each run of an evaluation has a room of its own with what the suites fetched and nothing they built of the merged
 // commits, and no run reaches another's.
 func TestProgramTemplateEvalRoom(t *testing.T) {
 	if runtime.GOOS != "darwin" && os.Getuid() != 0 {
 		t.Skip("only a container's root makes a room")
+	}
+	if own := runtime.GOOS == "linux" && harnessTestRooms(); !own && os.Getenv(testTemplateOwnRoomsEnv) != "" {
+		t.Fatalf("%s asks for the product's own rooms, and this host makes no namespace", testTemplateOwnRoomsEnv)
 	}
 	ctx, settings := t.Context(), testTemplateNativeSettings(t)
 	sandbox := newProgramTemplateSandbox(NewHarnessProcessContainerForTest(t, t.TempDir()), nil, settings, "")

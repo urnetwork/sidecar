@@ -547,7 +547,8 @@ func mailConfigEntryOf(name *mailConfigName, replay *mailConfigReplay) *mailConf
 }
 
 // Reads the repo and brings the table up to it: see the file header. One Sync runs at a time, and a second waits
-// for the first. A path that fails to read fails the Sync, leaving the table as it was.
+// for the first. A read that fails fails the Sync, leaving the table as it was; a path that is read and does not open
+// leaves its own entry as it was.
 func (self *MailConfig) Sync(ctx context.Context) error {
 	select {
 	case self.syncToken <- struct{}{}:
@@ -646,14 +647,21 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 				continue
 			case errors.Is(err, ErrMailStoreTooLarge):
 				headVersion = 0
+			case mailStoreUnopened(err):
+				next[name.key] = self.unopenedEntry(name, entry)
+				continue
 			case err != nil:
 				return nil, err
 			}
-			if entry != nil && entry.standing && headVersion != 0 && entry.headVersion == headVersion {
+			if entry != nil && entry.standing && !entry.unopened && headVersion != 0 && entry.headVersion == headVersion {
 				next[name.key] = entry
 				continue
 			}
 			replayed, err := self.replayEntry(ctx, name, entry)
+			if mailStoreUnopened(err) {
+				next[name.key] = self.unopenedEntry(name, entry)
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -678,6 +686,10 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 			continue
 		}
 		replayed, err := self.replayEntry(ctx, name, entry)
+		if mailStoreUnopened(err) {
+			next[key] = self.unopenedEntry(name, entry)
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -686,6 +698,32 @@ func (self *MailConfig) syncFamily(ctx context.Context, family string, held map[
 		}
 	}
 	return next, nil
+}
+
+// The entry of a path with a version that does not open: held as it was, nil for a path this table never read, whose
+// lookups then answer ErrMailConfigUnopened (pathUnopened).
+func (self *MailConfig) unopenedEntry(name *mailConfigName, held *mailConfigEntry) *mailConfigEntry {
+	self.alarm(name.path, &MailConfigAlarm{Reason: MailConfigAlarmInvalid, Burner: name.burner})
+	entry := &mailConfigEntry{path: name.path}
+	if held != nil {
+		*entry = *held
+	}
+	entry.unopened = true
+	return entry
+}
+
+// ErrMailConfigUnopened where the newest versions of name's path do not open, so that a record which is not known to
+// take mail is not known to be gone either. Nil for a nil name.
+func (self *MailConfig) pathUnopened(name *mailConfigName) error {
+	if name == nil {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if entry := self.entriesWithLock(name)[name.key]; entry != nil && entry.unopened {
+		return ErrMailConfigUnopened
+	}
+	return nil
 }
 
 // One path replayed into its table entry, nil for none; a path past the replay bound is kept as unreadable, so it
@@ -817,8 +855,8 @@ func (self *MailConfig) lookupOf(name *mailConfigName, record *mailConfigRecord)
 
 // Where a recipient's mail goes (§15.8): Known with the mailbox's repo, or unknown, which burned and paused labels,
 // records policy no longer grants, and recipients of another zone all are. A miss asks for one more Sync when the
-// last is older than MissRefreshInterval; an error is that Sync's, or ErrMailConfigNotSynced before the first, and
-// a receiver answers it as a temporary failure.
+// last is older than MissRefreshInterval; an error is that Sync's, ErrMailConfigNotSynced before the first, or
+// ErrMailConfigUnopened for a record that does not open, and a receiver answers it as a temporary failure.
 func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*MailAddressLookup, error) {
 	name, ok := self.recipientName(recipient)
 	record, synced := (*mailConfigRecord)(nil), false
@@ -841,6 +879,9 @@ func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*
 	// one Sync for the misses of an interval: the rest take the table as it is, and that Sync's error while it failed
 	wait, missErr := self.takeMissSync()
 	if 0 < wait {
+		if missErr == nil {
+			missErr = self.pathUnopened(name)
+		}
 		return lookup, missErr
 	}
 	if err := self.syncMiss(ctx, synced); err != nil {
@@ -850,7 +891,10 @@ func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*
 		return lookup, nil
 	}
 	record, _ = self.heldRecord(name)
-	return self.lookupOf(name, record), nil
+	if lookup = self.lookupOf(name, record); lookup.Known {
+		return lookup, nil
+	}
+	return lookup, self.pathUnopened(name)
 }
 
 // The interval's one Sync for a miss: 0 for the caller that takes it, which then calls syncMiss, else how long until
@@ -921,7 +965,7 @@ func (self *MailConfig) resolveSince(ctx context.Context, recipient MailRecipien
 			return lookup, nil
 		}
 		if syncCount < syncedBegin {
-			return lookup, nil
+			return lookup, self.pathUnopened(name)
 		}
 		wait, missErr := self.takeMissSync()
 		if 0 < wait {
@@ -982,7 +1026,7 @@ func (self *MailConfig) groupInboxes(repos []*protocol.AclRepo) (map[Id]bool, er
 		}
 	}
 	for _, entry := range self.addressEntries {
-		if entry.unreadable || entry.standing && entry.record == nil {
+		if entry.unreadable || entry.unopened || entry.standing && entry.record == nil {
 			return nil, ErrMailConfigNotSynced
 		}
 		if record := entry.record; record != nil && record.address.GetKind() == protocol.MailAddressKind_MAIL_ADDRESS_GROUP {

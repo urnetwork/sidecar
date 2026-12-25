@@ -117,6 +117,9 @@ type attachedVault struct {
 	// a harness's words with each value the person hides from their history as its marker, read whole before they are cut
 	// (DESIGN-COMPUTE §37.8's cut row); nil hides none
 	redact func(text string) string
+	// what the device's own file is dated by and the files read are judged by, the sequencer's time as every device of the
+	// person reads it (statementClock); nil is the client's clock
+	fileClock Clock
 	// where the member's me reads answers, once person found it
 	personName   AgentName
 	personRepoId Id
@@ -179,7 +182,15 @@ func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths, redact: self.attachedRedact}, nil
+	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths, redact: self.attachedRedact, fileClock: self.statementClock()}, nil
+}
+
+// The time the offer files go by (fileClock).
+func (self *attachedVault) fileTime() time.Time {
+	if self.fileClock == nil {
+		return self.agents.clock.Now()
+	}
+	return self.fileClock.Now()
 }
 
 // attachedVault.redact on this Sidecar. Where the check cannot be made nothing of text is left but the marker that says so,
@@ -227,7 +238,7 @@ func (self *attachedVault) publish(ctx context.Context, device string, sessions 
 	if sessions == nil {
 		sessions = []*attachedSession{}
 	}
-	data, err := json.Marshal(&attachedOffersFile{V: 1, Device: device, Updated: agentCardTimeText(self.agents.clock.Now()), Sessions: sessions})
+	data, err := json.Marshal(&attachedOffersFile{V: 1, Device: device, Updated: agentCardTimeText(self.fileTime()), Sessions: sessions})
 	if err != nil || len(data) > settings.Attached.OfferMaxByteCount {
 		return errAttachedSession
 	}
@@ -293,9 +304,10 @@ func (self *attachedVault) readOffers(ctx context.Context, hostId Id, info *EvsF
 		return nil
 	}
 	updated, err := parseAgentCardTime(file.Updated, "updated", false)
-	// The writer's clock is not this device's, and one a little ahead had every session of its device gone after each
-	// write. A file from ahead is as old as it is far from now, so one a clock dates wrongly still greys and goes.
-	age := self.agents.clock.Now().Sub(updated).Abs()
+	// The writer's clock is not this device's where neither has read the sequencer's yet or an older build wrote the file,
+	// and one a little ahead had every session of its device gone after each write. A file from ahead is as old as it is
+	// far from now, so one a clock dates wrongly still greys and goes.
+	age := self.fileTime().Sub(updated).Abs()
 	if err != nil || age >= settings.Attached.OfferExpiry {
 		return nil
 	}

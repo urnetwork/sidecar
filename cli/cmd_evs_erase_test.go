@@ -102,6 +102,35 @@ func TestEvsEraseAsksForThePathAndTheWord(t *testing.T) {
 	}
 }
 
+// A file whose name holds a control is erased by the name the question shows: no terminal shows the name itself, and what
+// it shows for one that is not quoted could be another file's.
+func TestEvsEraseTakesAPathATerminalDoesNotShow(t *testing.T) {
+	const path = "team/secret\x1b[2K\nteam/plan.md"
+	target := &testUrEvsEraseTarget{reply: &urEvsErasePreviewReply{PreviewId: sidecar.NewId().String(), Path: path, VersionCount: 1}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	args := []string{"ur", "evs", "erase", sidecar.NewId().String(), path}
+	const shown = `"team/secret\x1b[2K\nteam/plan.md"`
+	for _, lines := range [][]string{{"team/plan.md", "erase"}, {"team/secret[2K", "erase"}} {
+		tty := &testTty{lines: lines}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), args); code != urExitFailed || len(target.erasures) != 0 {
+			t.Fatalf("typed %q: exit %d, %d erasures", lines, code, len(target.erasures))
+		}
+	}
+	tty := &testTty{lines: []string{shown, "erase"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), args); code != urExitOk || len(target.erasures) != 1 {
+		t.Fatalf("typed as shown: exit %d, %d erasures: %s", code, len(target.erasures), stderr.String())
+	}
+	if target.erasures[0].ConfirmPath != path {
+		t.Errorf("the daemon was given %q", target.erasures[0].ConfirmPath)
+	}
+	if !strings.Contains(tty.written.String(), shown+": ") || !strings.Contains(stdout.String(), shown+" is erased") {
+		t.Errorf("the name is shown as %q and %q", tty.written.String(), stdout.String())
+	}
+}
+
 // Only the erasure is a Confirm method, and a target that runs no Sidecar serves none of the three.
 func TestEvsEraseMethodsConfirm(t *testing.T) {
 	confirm := map[string]bool{}
@@ -146,7 +175,7 @@ func TestEvsErasuresNamesWhoMayHoldACopy(t *testing.T) {
 		"every device that could read it has read past the erasure since, and UR deletes its copies there as that sync ends\n",
 		" by Laptop: waiting, next try 2026-12-22 11:00:00Z\n  its content is not destroyed yet\n",
 		": stalled; ur evs erasures on a repo admin's device goes on with it; if it stays stalled there, erase the path again, which erases the file there now too\n",
-		" by Tablet: stalled; a repo admin's device ends it by itself once one is online\n",
+		" by Tablet: stalled; a device of the person who erased it ends it by itself once one is online, as does any other device that may finish it\n",
 		"which devices have synced since is not known now", sidecar.SidecarErasureUnknownCopies,
 	} {
 		if !strings.Contains(stdout.String(), want) {

@@ -34,6 +34,8 @@ func TestOauthSettingsDefaults(t *testing.T) {
 		{name: "a connection standing at a revocation", got: settings.ReplaceClockMargin, want: 24 * time.Hour},
 		{name: "an offer to replace kept", got: settings.ReplaceOfferKeepTimeout, want: 90 * 24 * time.Hour},
 		{name: "an exit's answer", got: settings.Egress.ExitAnswerTimeout, want: 20 * time.Second},
+		{name: "a silent exit's next call", got: settings.Egress.ExitAnswerAgainTimeout, want: 10 * time.Second},
+		{name: "a silent lookup asked again", got: settings.Egress.ExitAskAgainInterval, want: time.Second},
 		{name: "the changes counted", got: settings.Egress.ExitChangeWindow, want: 30 * 24 * time.Hour},
 		{name: "a private name's key read at save", got: settings.Egress.PrivateKeyPinTimeout, want: 20 * time.Second},
 	}
