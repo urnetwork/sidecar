@@ -11,8 +11,9 @@
 //	          viewer asks only a host §8.10's reach(viewer, host) admits; the answer holds while the view equals since,
 //	          up to the asked hold and WatchHoldTimeout, and carries what the hook passes for the viewer
 //	viewer    while this device runs ur tun or the advertising proxy (Viewing), each generation watches the hosts its
-//	          own rules reach, its own member's first, at most WatchHostCount, calling again at once after each answer,
-//	          but no sooner than WatchMinInterval after the last call to that host began;
+//	          own rules reach, its own member's first, at most WatchHostCount, each at the client its links reach now,
+//	          calling again at once after each answer, but no sooner than WatchMinInterval after the last call to that
+//	          host began;
 //	          it keeps an instance only at an address its host serves by the config, a /32 of the host or a prefix or
 //	          exposed prefix it advertises, and only where its own router sends that address to the host, a LAN prefix
 //	          of its own winning; it withdraws a host's instances once its watch has failed for HostLossTimeout, at
@@ -581,8 +582,9 @@ func (self *BridgeDiscoveryComponent) handleWatch(ctx context.Context, request *
 // The viewer (the file's viewer row) on one generation's dispatcher: a watch per host while Viewing, until ctx ends.
 func (self *BridgeDiscoveryComponent) viewer(ctx context.Context, dispatcher bridgeDiscoveryDispatcher) {
 	type watching struct {
-		host   BridgeDiscoveryHost
-		cancel context.CancelFunc
+		// the host's client the watch asks
+		clientId Id
+		cancel   context.CancelFunc
 	}
 	watchers := map[Id]*watching{}
 	defer func() {
@@ -604,14 +606,19 @@ func (self *BridgeDiscoveryComponent) viewer(ctx context.Context, dispatcher bri
 				self.withdrawHost(hostId)
 				continue
 			}
-			watcher.host = hosts[index]
+			if hosts[index].ClientId != watcher.clientId {
+				// the sidecar runs under a new client, enrolled again or paired (§5.8): it is asked there from now on,
+				// and what it answered under the last one stands until it answers or is lost
+				watcher.cancel()
+				delete(watchers, hostId)
+			}
 		}
 		for _, host := range hosts {
 			if _, held := watchers[host.SidecarId]; held {
 				continue
 			}
 			watchCtx, cancel := context.WithCancel(ctx)
-			watchers[host.SidecarId] = &watching{host: host, cancel: cancel}
+			watchers[host.SidecarId] = &watching{clientId: host.ClientId, cancel: cancel}
 			go self.watch(watchCtx, dispatcher, host)
 		}
 		// the checks again: a route the router no longer sends to a host withdraws what it held there

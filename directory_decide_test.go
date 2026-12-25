@@ -316,7 +316,8 @@ func TestDirectoryDecideInAnAppEndsTheNotice(t *testing.T) {
 }
 
 // An approval whose grant goes again by itself is a decision made: this device asks its person about the request no more,
-// though nobody else reads it as decided yet. One whose grant the log refused is asked about again.
+// though nobody else reads it as decided yet. One whose grant the log refused is asked about again, and an approval then
+// signs another grant.
 func TestDirectoryDecideAsksNoMoreWhileItsGrantGoesAgain(t *testing.T) {
 	for _, row := range []struct {
 		fileErr error
@@ -338,16 +339,58 @@ func TestDirectoryDecideAsksNoMoreWhileItsGrantGoesAgain(t *testing.T) {
 		if waiting := env.requests(env.approver, &sidecar.DirectoryRequestFilter{Decidable: true}); (len(waiting) == 1) != row.asks {
 			t.Errorf("%v: %d requests wait for this device's person", row.fileErr, len(waiting))
 		}
-		// the filing answers again
+		// the filing answers again: a grant that waited lands by itself, and a refused one never does, so its person
+		// approves with another
 		statements.fileErrors = 0
+		grants := 1
+		if row.asks {
+			env.upkeep(env.approver)
+			if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestPending || statements.fileCount != 0 {
+				t.Errorf("%v: a refused grant went again: the request reads %s after %d filings", row.fileErr, view.State, statements.fileCount)
+			}
+			if _, err := env.decide(env.approver, filed.RequestId, true); err != nil {
+				t.Fatalf("%v: approved anew: %v", row.fileErr, err)
+			}
+			grants = 2
+		}
 		for range 2 {
 			env.upkeep(env.approver)
 		}
 		if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved {
 			t.Errorf("%v: the request reads %s once the grant landed", row.fileErr, view.State)
 		}
-		if statements.signCount != 1 {
+		if statements.signCount != grants {
 			t.Errorf("%v: %d grants signed", row.fileErr, statements.signCount)
+		}
+	}
+}
+
+// A grant that the log refused ends the decision that signed it, over a restart too: its person is asked about the
+// request again, may deny it, and nothing files the refused grant against that denial.
+func TestDirectoryDecideAnewOnceItsGrantWasRefused(t *testing.T) {
+	for _, restarts := range []bool{false, true} {
+		env := newTestDecideEnv(t)
+		filed := env.mustFile(env.requester, env.ask())
+		statements := env.statements[env.approver.writer.sidecarId]
+		statements.fileErr, statements.fileErrors = fmt.Errorf("%w: its not_after passed before it landed", sidecar.ErrSidecarActRefused), 1
+		if _, err := env.decide(env.approver, filed.RequestId, true); !errors.Is(err, sidecar.ErrSidecarActRefused) {
+			t.Fatalf("a refused grant's approval answered %v", err)
+		}
+		if restarts {
+			env.bind(env.approver)
+		}
+		for range 2 {
+			env.upkeep(env.approver)
+		}
+		if view := env.request(env.approver, filed.RequestId); view.State != sidecar.DirectoryRequestPending || !view.Decidable || statements.fileCount != 0 {
+			t.Fatalf("restarted %t: the request reads %s, decidable %t, after %d filings of a refused grant", restarts, view.State, view.Decidable, statements.fileCount)
+		}
+		if decided := env.mustDecide(env.approver, filed.RequestId, false); decided.Outcome != sidecar.DirectoryOutcomeDenied || decided.Ended != sidecar.DirectoryDecideWritten {
+			t.Fatalf("restarted %t: the denial after a refused grant: %+v", restarts, decided)
+		}
+		env.upkeep(env.approver)
+		if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestDenied || len(env.log.positions) != 0 || statements.signCount != 1 {
+			t.Fatalf("restarted %t: the requester reads %s with %d grants in the log and %d signed", restarts, view.State, len(env.log.positions), statements.signCount)
 		}
 	}
 }
