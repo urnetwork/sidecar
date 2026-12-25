@@ -429,6 +429,33 @@ func TestSchedulerPlanRefusalStopsWithoutRetry(t *testing.T) {
 	}
 }
 
+// A run its plan stopped says so in the signed schedule, where the person reads it the next morning: the runner's notice
+// of it is long gone. The schedule goes on with the next occurrence.
+func TestSchedulerKeepsWhyThePlanStoppedARun(t *testing.T) {
+	for want, refusal := range map[string]error{
+		sidecar.ProgramScheduleStoppedPlanLimit: sidecar.ErrScheduledPlanLimit,
+		sidecar.ProgramScheduleStoppedPlanEnded: sidecar.ErrScheduledPlanEnded,
+	} {
+		r := newTestProgramRunner(t, 0)
+		run := r.scheduler.Run
+		r.scheduler.Run = func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
+			return errors.Join(run(ctx, start), refusal)
+		}
+		r.world.records.clock.AdvanceTo(r.activated.Add(time.Hour))
+		if result, err := r.scheduler.RunDue(t.Context(), r.schedule); !errors.Is(err, refusal) || result.Outcome != want {
+			t.Fatal(want, result, err)
+		}
+		rows, err := sidecar.NewProgramSchedules(r.world.standing, r.world.records.clock, nil, nil).List(t.Context())
+		if err != nil || len(rows) != 1 || rows[0].LastOutcome != want {
+			t.Fatalf("%s: the schedule reads %+v, %v", want, rows, err)
+		}
+		r.scheduler.Run = run
+		if next := r.at(2 * time.Hour); next.Outcome != sidecar.ProgramScheduleCompleted {
+			t.Fatalf("%s: the next occurrence came to %+v", want, next)
+		}
+	}
+}
+
 // A run's words and refusals stay in the signed schedule: its end holds them, the next claim starts without, a skipped
 // occurrence and an approved edit keep them, and the program's page shows the last finished run's while one is going.
 func TestSchedulerKeepsTemplateResult(t *testing.T) {
