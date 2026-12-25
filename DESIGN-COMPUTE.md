@@ -20950,7 +20950,9 @@ ahead     a clock ahead of the api's time by more than a day can't fake a freeze
           expired statement, and judges age by the api's time; with no api time from the last day, the
           clock alone counts
 schedule  the daily check keeps its rhythm by the monotonic clock, so a jump of the wall clock neither skips
-          a check nor runs a burst of them
+          a check nor runs a burst of them. The person's state keeps each time by the computer's clock, and a
+          daemon puts it on its own schedule once, as it first reads it, so daemons that started under
+          different clocks agree on the next check
 never     no time makes ur take an older release or refuse a newer one: the floor and the signatures don't
           depend on the clock
 ```
