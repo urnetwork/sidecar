@@ -81,6 +81,9 @@ func (self *ApprovalApprover) deliveryBinding(waiting *RecordPendingApproval, re
 	case channel == ApprovalChannelUnlock && self.host == ApprovalHostAppRemote && ownRequest:
 		// the app shows the card by it, and approves by the review that an unlock takes (record_approval_unlock.go)
 		proof.channel = 3
+	case channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && self.host == ApprovalHostAppRemote && ownRequest:
+		// the same, with a key held here after the unlock (record_approval_key.go)
+		proof.channel = 4
 	case channel != ApprovalHostChannel(self.host, ownRequest):
 		return ""
 	case channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && self.host == ApprovalHostAppLocal:
