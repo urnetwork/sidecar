@@ -293,7 +293,7 @@ func (self *scrubRewrite) current(log *recordReadLog, revision uint64, values ma
 
 // Makes one erasure, kept as unmade until it is through: a refused one leaves its entries' keys standing while this
 // device's reader counts them erased already. False with no error for one the search index has no room for, as in a run
-// of more turns than one CUT lists: it holds up no other, is tried again a RetryInterval on, and the person reads of it.
+// of more turns than one erasure takes: it holds up no other, is tried again a RetryInterval on, and the person reads of it.
 func (self *scrubRewrite) erase(ctx context.Context, args *RecordEraseArgs) (bool, error) {
 	self.leaveUnmade(args)
 	eraser := self.record.Eraser()

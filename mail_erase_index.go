@@ -69,6 +69,8 @@ type mailIndexEraser interface {
 	// The erasure's CUT; called again with nothing new it pushes nothing. ErrIndexErasureSetFull where the set cannot
 	// hold it yet.
 	Cut(ctx context.Context, args *IndexCutArgs) (*IndexCutResult, error)
+	// IndexEraser.CutParts, which a file erasure of many chunks takes.
+	CutParts(ctx context.Context, args *IndexCutPartsArgs) (*IndexCutPartsResult, error)
 	// The CUT where it is missing, then the erasure's index files' rewrite, from evs's state.
 	Resume(ctx context.Context, args *IndexResumeArgs) (*IndexResumeResult, error)
 }

@@ -298,7 +298,8 @@ func indexRecordIndexesEntry(logKind protocol.RepoKind, kind RecordKind) bool {
 // Whether erasures, as this device holds them, have a CUT below the push's epoch (15.2.2's erased at E), and what each
 // names. Built from the log's ERASEs and the index's erasure set at the push's base, which together fix E's side: an
 // erasure the set lists had its CUT below E, and one the set does not list had its CUT below E only if it is complete,
-// since a CUT drops only a complete erasure.
+// since a CUT drops only a complete erasure; one of several CUTs had its first below E where the set lists a part of it
+// or an ERASE ended one (evs_index_parts.go).
 type indexRecordErasures struct {
 	// The erasures, by id, that have a CUT below E.
 	cut map[Id]bool
@@ -320,8 +321,9 @@ func newIndexRecordErasures(erasures []*RecordStreamErasure, set *protocol.Index
 		}
 	}
 	complete := recordEraseCompleteByNewest(erasures, (*RecordStreamErasure).completionState)
+	parts := indexErasuresInParts(erasures, listed)
 	for _, erasure := range erasures {
-		if listed[erasure.ErasureId] || complete[erasure.ErasureId] {
+		if listed[erasure.ErasureId] || complete[erasure.ErasureId] || parts[erasure.ErasureId] {
 			self.cut[erasure.ErasureId] = true
 		}
 		for _, key := range erasure.destroyedKeys() {

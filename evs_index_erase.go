@@ -166,6 +166,8 @@ type indexEraseProgress struct {
 	erases   []*indexEraseErased
 	// A key this erasure named first and no ERASE of the whole ref named again (QD-1137).
 	completionKey *EvsErasedKey
+	// What the ref's ERASEs say of the erasure's parts (evs_index_parts.go).
+	parts indexErasePartProgress
 }
 
 // One committed CLOSURE of the erasure on the index's ref.
@@ -295,8 +297,7 @@ type indexEraseWork struct {
 // Raises the erasure's event where the eraser has a sink.
 func (self *IndexEraser) raise(erasure *SidecarErasure) {
 	if self.args.events != nil && erasure != nil {
-		copied := *erasure
-		self.args.events(&copied)
+		self.args.events(self.shown(erasure))
 	}
 }
 
@@ -903,6 +904,11 @@ type IndexResumeArgs struct {
 	// The erasure's documents as its caller reads them from its ERASEs' notes, which the CUT lists where a crash or a
 	// full set left it missing; nil where the caller cannot, and then a missing CUT is ErrIndexEraseNotCut.
 	Documents []*IndexCutDocument
+	// Every document of the erasure where it costs a look at the index to tell, asked for only when a CUT is this
+	// device's to make: it takes Documents' place. Nil where Documents are all.
+	Find func(ctx context.Context) ([]*IndexCutDocument, error)
+	// The most of Documents the set holds at once, as IndexCutPartsArgs'; 0 for one CUT of all.
+	DocumentCount int
 	// As IndexRewriteArgs'.
 	Complete   bool
 	Note       []byte
@@ -914,7 +920,10 @@ type IndexResumeResult struct {
 	// Not yet this device's: another device of the member resumes only from then.
 	NotBefore time.Time
 	// The CUT it committed, nil where the set listed the erasure.
-	Cut     *IndexCutResult
+	Cut *IndexCutResult
+	// Every document of the erasure was listed. False where a part of it waits (evs_index_parts.go), which Rewrite then
+	// tells of.
+	Listed  bool
 	Rewrite *IndexRewriteResult
 }
 
@@ -937,12 +946,16 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 	}
 	result := &IndexResumeResult{}
 	erasure := indexErasureOf(view.erasureSet, args.ErasureId)
-	if erasure == nil && len(progress.erases) == 0 && len(progress.closures) == 0 && args.Role != IndexResumeEraser {
+	parts := indexErasurePartsListed(view.erasureSet, args.ErasureId)
+	if erasure == nil && len(parts) == 0 && len(progress.erases) == 0 && len(progress.closures) == 0 && args.Role != IndexResumeEraser {
 		// an erasure that committed nothing never began: only its own device's journal retries it
 		return result, ErrIndexErasureNotBegun
 	}
 	if args.Role == IndexResumeMember {
-		lastMs := progress.lastEraseMs()
+		lastMs := max(progress.lastEraseMs(), progress.parts.lastMs)
+		for _, part := range parts {
+			lastMs = max(lastMs, part.GetCutMs())
+		}
 		if erasure != nil {
 			lastMs = max(lastMs, erasure.GetCutMs())
 		}
@@ -952,16 +965,32 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 			return result, nil
 		}
 	}
-	if erasure == nil && !progress.complete() {
+	if (erasure == nil || 0 < len(parts)) && !progress.complete() {
 		if len(args.Documents) == 0 {
 			return result, ErrIndexEraseNotCut
 		}
-		cut, err := self.Cut(ctx, &IndexCutArgs{ErasureId: args.ErasureId, Documents: args.Documents})
-		result.Cut = cut
+		documents := args.Documents
+		if args.Find != nil {
+			if documents, err = args.Find(ctx); err != nil {
+				return result, err
+			}
+		}
+		cut, err := self.CutParts(ctx, &IndexCutPartsArgs{
+			ErasureId: args.ErasureId, Documents: documents, DocumentCount: args.DocumentCount, Relisted: erasure != nil,
+		})
+		if cut != nil {
+			result.Cut = cut.Cut
+		}
 		if err != nil {
 			return result, err
 		}
+		if !cut.Through {
+			// a part waits, or could not be proven rewritten: the rest follows it
+			result.Rewrite = cut.Rewrite
+			return result, nil
+		}
 	}
+	result.Listed = true
 	result.Rewrite, err = self.Rewrite(ctx, &IndexRewriteArgs{
 		ErasureId: args.ErasureId, Complete: args.Complete, Note: args.Note, Completion: args.Completion,
 	})
@@ -1101,6 +1130,18 @@ func (self *IndexEraser) reenterAttempt(ctx context.Context, args *IndexReenterA
 		return 0, err
 	}
 	var held *indexHeldKeys
+	// each stream's head is read once, after the index's, and a run is folded once, however many of its turns are listed
+	heads := map[Id]uint64{}
+	type runAt struct {
+		refId Id
+		runId Id
+	}
+	type runFold struct {
+		card  *IndexDocument
+		err   error
+		turns map[[indexIdByteCount]byte]*IndexDocument
+	}
+	folds := map[runAt]*runFold{}
 	// 3 and 4: each card folded at its stream's head, read after the index's
 	pending := []*indexPendingDocument{}
 	for _, card := range args.Cards {
@@ -1117,18 +1158,28 @@ func (self *IndexEraser) reenterAttempt(ctx context.Context, args *IndexReenterA
 			result.SkippedCount += 1
 			continue
 		}
-		head, err := card.Head(ctx)
-		if err != nil {
-			return 0, err
+		head, read := heads[card.Stream.RefId()]
+		if !read {
+			if head, err = card.Head(ctx); err != nil {
+				return 0, err
+			}
+			heads[card.Stream.RefId()] = head
 		}
-		document, _, err := searchRunCard(ctx, card.Stream, card.RunId, head, epoch, erasedAtEpoch, recordSettings, self.args.format)
+		run := runAt{refId: card.Stream.RefId(), runId: card.RunId}
+		fold := folds[run]
+		if fold == nil {
+			fold = &runFold{}
+			fold.card, _, fold.err = searchRunCard(ctx, card.Stream, card.RunId, head, epoch, erasedAtEpoch, recordSettings, self.args.format)
+			folds[run] = fold
+		}
+		document := fold.card
 		switch {
-		case errors.Is(err, errIndexCardBlocked), errors.Is(err, errIndexCardVersionSpace), errors.Is(err, errIndexCardFetchBound):
+		case errors.Is(fold.err, errIndexCardBlocked), errors.Is(fold.err, errIndexCardVersionSpace), errors.Is(fold.err, errIndexCardFetchBound):
 			// entered later by an again unit of the stream's writer or a mirror
 			result.SkippedCount += 1
 			continue
-		case err != nil:
-			return 0, err
+		case fold.err != nil:
+			return 0, fold.err
 		case document == nil:
 			// a fold with no entry is no document, and the card is gone from search
 			result.SkippedCount += 1
@@ -1138,27 +1189,26 @@ func (self *IndexEraser) reenterAttempt(ctx context.Context, args *IndexReenterA
 			if card.Stream.LogKind() != protocol.RepoKind_REPO_KIND_VAULT {
 				return 0, errIndexEraseArgs
 			}
-			entries, err := card.Stream.Entries(ctx, head)
-			if err != nil {
-				return 0, err
-			}
-			turns, err := indexTurnDocuments(&indexRunCardArgs{logKind: card.Stream.LogKind(), entries: entries, runId: card.RunId, epoch: epoch, erasedAtEpoch: erasedAtEpoch, settings: recordSettings, format: self.args.format}, document)
-			if err != nil {
-				return 0, err
-			}
-			document = nil
-			for _, turn := range turns {
-				turnKey, err := indexDocKey(self.args.refKey, card.Stream.RefId(), turn.Name, turn.Chunk)
+			if fold.turns == nil {
+				entries, err := card.Stream.Entries(ctx, head)
 				if err != nil {
 					return 0, err
 				}
-				if turnKey == card.Key {
-					document = turn
-					break
+				turns, err := indexTurnDocuments(&indexRunCardArgs{logKind: card.Stream.LogKind(), entries: entries, runId: card.RunId, epoch: epoch, erasedAtEpoch: erasedAtEpoch, settings: recordSettings, format: self.args.format}, document)
+				if err != nil {
+					return 0, err
+				}
+				fold.turns = map[[indexIdByteCount]byte]*IndexDocument{}
+				for _, turn := range turns {
+					turnKey, err := indexDocKey(self.args.refKey, card.Stream.RefId(), turn.Name, turn.Chunk)
+					if err != nil {
+						return 0, err
+					}
+					fold.turns[turnKey] = turn
 				}
 			}
-			if document == nil {
-				result.SkippedCount++
+			if document = fold.turns[card.Key]; document == nil {
+				result.SkippedCount += 1
 				continue
 			}
 		}

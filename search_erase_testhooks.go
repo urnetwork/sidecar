@@ -560,6 +560,9 @@ func (self *searchTestEraseStore) Progress(ctx context.Context, erasureId Id) (*
 	progress.completionKey, _ = evsCompletionKeyOf(self.erasure.erases, erasureId, func(erase *searchTestErasureErase) (Id, []*EvsErasedKey) {
 		return erase.erasureId, erase.erased.keys
 	})
+	progress.parts = indexEraseParts(self.erasure.erases, erasureId, func(erase *searchTestErasureErase) (Id, bool, int64) {
+		return erase.erasureId, erase.erased.complete, erase.erased.timeMs
+	})
 	for _, closure := range self.erasure.closures {
 		if closure.erasureId == erasureId {
 			progress.closures = append(progress.closures, closure.closed)

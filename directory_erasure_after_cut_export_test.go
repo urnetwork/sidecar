@@ -113,7 +113,7 @@ func (self *directoryErasureTestSharedStore) Progress(ctx context.Context, erasu
 	if err != nil {
 		return nil, err
 	}
-	return &indexEraseProgress{closures: own.closures, erases: shared.erases, completionKey: shared.completionKey}, nil
+	return &indexEraseProgress{closures: own.closures, erases: shared.erases, completionKey: shared.completionKey, parts: shared.parts}, nil
 }
 
 // One ref's eraser as a device's pass holds it, its CUTs noted.

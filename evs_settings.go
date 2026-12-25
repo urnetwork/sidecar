@@ -502,10 +502,13 @@ type EvsSettings struct {
 	DropDeleteStartAfter time.Duration
 	// The erasure previews a client keeps for EraseFile to name: 16, the oldest out first.
 	FileErasePreviewKeepCount int
-	// The most a file's indexed text outgrows its stored bytes by, 4, and the most search documents one file erasure
-	// cuts, 256, both as mail's erasures read them (MailEraseSettings).
+	// The most a file's indexed text outgrows its stored bytes by, 4, and the most search documents of one file erasure
+	// its ref's erasure set holds at once, 256, both as mail's erasures read them (MailEraseSettings). An erasure of more
+	// goes out in parts, a CUT each (evs_index_parts.go), at most FileErasePartMaxCount of them, 64: 16,384 documents,
+	// twice what a file of EvsFileMaxByteCount gives.
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
+	FileErasePartMaxCount     int
 	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
 	// not yet: 30 s.
 	FileEraseGateWaitTimeout time.Duration
@@ -756,6 +759,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileErasePreviewKeepCount:      16,
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
+		FileErasePartMaxCount:          64,
 		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,

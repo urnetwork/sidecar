@@ -67,7 +67,8 @@ var (
 	ErrEvsFileErased = errors.New("evs: EVS_ERASED: this file is erased already")
 	// The file is removed and its content still stands. Erasing the same path again finishes it.
 	ErrEvsFileEraseUnfinished = errors.New("evs: EVS_ERASE_UNFINISHED: the file is removed and its older versions still stand; erase the same path again")
-	// More search documents than one erasure cuts (EvsSettings.FileEraseDocumentMaxCount). Nothing was erased.
+	// More search documents than one erasure cuts (EvsSettings.FileErasePartMaxCount CUTs of FileEraseDocumentMaxCount).
+	// Nothing was erased.
 	ErrEvsFileEraseTooLarge = errors.New("evs: EVS_ERASE_TOO_LARGE: a file of more search documents than one erasure takes")
 )
 
@@ -600,7 +601,10 @@ func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarg
 	}
 	if index != nil {
 		// a full set makes the CUT wait, which Resume commits, and holds back no key (§11.12's cut row)
-		if _, err := index.eraser.Cut(ctx, &IndexCutArgs{ErasureId: erasureId, Documents: index.cut}); err != nil && !errors.Is(err, ErrIndexErasureSetFull) {
+		// of a CUT in parts the first, which Resume follows
+		if _, err := index.eraser.CutParts(ctx, &IndexCutPartsArgs{
+			ErasureId: erasureId, Documents: index.cut, DocumentCount: self.client.settings.FileEraseDocumentMaxCount, FirstOnly: true,
+		}); err != nil && !errors.Is(err, ErrIndexErasureSetFull) {
 			return nil, err
 		}
 	}
@@ -781,7 +785,8 @@ func (self *EvsRepo) fileEraseIndex(ctx context.Context, target *evsFileEraseTar
 func (self *EvsRepo) fileEraseRewrite(ctx context.Context, index *evsFileEraseIndex, erasureId Id, note []byte) *EvsFileErased {
 	erased := &EvsFileErased{ErasureId: erasureId, Route: EvsFileEraseKeys, State: SidecarErasureDone}
 	resumed, err := index.eraser.Resume(ctx, &IndexResumeArgs{
-		ErasureId: erasureId, Role: index.role, Documents: index.cut, Complete: true, Note: note, Completion: true,
+		ErasureId: erasureId, Role: index.role, Documents: index.cut, DocumentCount: self.client.settings.FileEraseDocumentMaxCount,
+		Complete: true, Note: note, Completion: true,
 	})
 	switch {
 	case errors.Is(err, ErrIndexErasureSetFull):
@@ -850,7 +855,8 @@ func (self *EvsRepo) fileEraseHistory(ctx context.Context, target *evsFileEraseT
 // mail's are (mailIndexChunkBound).
 func (self *EvsRepo) fileEraseChunkCount(target *evsFileEraseTarget) (uint32, error) {
 	count := mailIndexChunkBound(target.paddedSize(), self.client.settings.FileEraseTextGrowthFactor, DefaultIndexFormatSettings())
-	if uint64(max(0, self.client.settings.FileEraseDocumentMaxCount)) < uint64(count) {
+	settings := self.client.settings
+	if uint64(max(0, settings.FileEraseDocumentMaxCount))*uint64(max(1, settings.FileErasePartMaxCount)) < uint64(count) {
 		return 0, ErrEvsFileEraseTooLarge
 	}
 	return count, nil

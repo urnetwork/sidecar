@@ -210,19 +210,49 @@ func TestRedactionEndsWhereThePersonErasesTheEntryMeanwhile(t *testing.T) {
 	}
 }
 
-// A run of more turns than one CUT of the search index lists: the erasure of an entry of it is refused. That holds up no
+// Writes a run of turnCount turns in one entry, each naming the violet key.
+func testRedactionRun(world *testRecordWorld, device *testShareDevice, turnCount int) *sidecar.RecordEntryRef {
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	lines := strings.Builder{}
+	for turn := range turnCount {
+		fmt.Fprintf(&lines, `{"type":"user","message":{"role":"user","content":"prompt %d of the violet key"}}`+"\n", turn)
+	}
+	return device.write(&sidecar.RecordDraft{Kind: sidecar.RecordKindTranscript, Source: sidecar.RecordSourceHook, RunId: &runId,
+		Body: &protocol.TranscriptBody{FirstLine: 1, LineCount: uint32(turnCount), Lines: []byte(lines.String())}})[0]
+}
+
+// A redaction in a run of more turns than the search index's erasure set holds of one erasure, 257 of them: the erasure
+// goes out in parts, the old words close, and the person reads that it is done.
+func TestRedactionOfARunOfMoreTurnsThanOneCutEnds(t *testing.T) {
+	world, index, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	long := testRedactionRun(world, laptop, sidecar.DefaultRecordEraserSettings().CutDocumentCount+1)
+	laptop.redact("violet key")
+	for range 6 {
+		laptop.attempt(1)
+		desktop.attempt(1)
+	}
+	if item := testEraseStored(world, laptop.sidecarId)[long.EntryId]; item == nil || item.body != nil {
+		t.Fatal("the old words of the long run still open")
+	}
+	if progress := laptop.progress(); !progress.Done {
+		t.Fatalf("the person reads %q: %+v", progress.Text(), progress)
+	}
+	index.Sweep()
+}
+
+// A run of more turns than one erasure takes of the search index: the erasure of an entry of it is refused. That holds up no
 // other entry's, the redaction is not done while the old words still open, and the person reads that one place is left.
 func TestRedactionSaysWhatTheIndexHasNoRoomFor(t *testing.T) {
 	world, _, devices, taps := testShareIndexed(t)
 	laptop, desktop := devices[0], devices[1]
-	runId := sidecar.NewId()
-	world.runs.StartRun(runId)
-	lines := strings.Builder{}
-	for turn := range sidecar.DefaultRecordEraserSettings().CutDocumentCount + 1 {
-		fmt.Fprintf(&lines, `{"type":"user","message":{"role":"user","content":"prompt %d of the violet key"}}`+"\n", turn)
+	settings := sidecar.DefaultRecordEraserSettings()
+	settings.CutDocumentCount, settings.CutPartCount = 4, 2
+	for _, device := range devices {
+		device.record.SetEraserSettingsForTest(settings)
 	}
-	laptop.write(&sidecar.RecordDraft{Kind: sidecar.RecordKindTranscript, Source: sidecar.RecordSourceHook, RunId: &runId,
-		Body: &protocol.TranscriptBody{FirstLine: 1, LineCount: uint32(sidecar.DefaultRecordEraserSettings().CutDocumentCount + 1), Lines: []byte(lines.String())}})
+	testRedactionRun(world, laptop, settings.CutDocumentCount*settings.CutPartCount+1)
 	notes := laptop.write(testRecordNote(nil, "the violet key"), testRecordNote(nil, "again the violet key"))
 	laptop.redact("violet key")
 	for range 6 {

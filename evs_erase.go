@@ -436,11 +436,18 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	last := map[Id]time.Time{}
 	order := []Id{}
 	marks := map[Id]*evsErasureMark{}
+	heads := map[indexErasurePartHead]Id{}
 	for _, erasure := range erasures {
 		id, complete, applies := erasure.completionState()
 		if !applies {
 			continue
 		}
+		if whole, ok := heads[indexErasurePartHead(id[:indexErasurePartHeadByteCount])]; ok {
+			// a part of an erasure's search documents is none of its own: it says the erasure moved
+			last[whole] = erasure.Time
+			continue
+		}
+		heads[indexErasurePartHeadOf(id)] = id
 		state := byId[id]
 		if state == nil {
 			state = &SidecarErasure{ErasureId: id}

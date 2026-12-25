@@ -981,3 +981,46 @@ func TestEvsFileEraseOfAFormat1NetworkEndsOnlyOnceItsKeysAreGoneEndToEnd(t *test
 	}
 	w.requireErased("a format-1 network", 1)
 }
+
+// A file of more search documents than the erasure set holds of one erasure (evs_index_parts.go) is erased all the
+// same, with one erasure listed, and one of more than an erasure's parts take is refused before anything changed.
+func TestEvsFileEraseOfMoreDocumentsThanOneCutEndsEndToEnd(t *testing.T) {
+	path := "team/secret.bin"
+	content := versionlessContent("a long file", 2*1024)
+	world := newFileEraseWorld(t)
+	bound := func(partCount int) func(settings *sidecar.EvsSettings) {
+		return func(settings *sidecar.EvsSettings) {
+			// 2 KiB that may give 8 chunks of text, two a CUT
+			settings.FileEraseTextGrowthFactor, settings.FileEraseDocumentMaxCount, settings.FileErasePartMaxCount = 4*1024, 2, partCount
+		}
+	}
+	device := func(label string, partCount int) *epochDevice {
+		device := world.device(label, bound(partCount))
+		device.client.SetFormat2Source(func() bool { return true })
+		device.client.EnableFormat2Reader()
+		return device
+	}
+	before := world.slotKeys()
+	w := device("w", 8)
+	if _, err := w.write(path, content); err != nil {
+		t.Fatal(err)
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	if _, err := device("w", 3).eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseTooLarge) {
+		t.Fatalf("a file past an erasure's parts: %v", err)
+	}
+	world.requireReads("after the refusal", path, content)
+
+	erased, err := w.eraseFile(path)
+	if err != nil || erased.State != sidecar.SidecarErasureDone {
+		t.Fatalf("the erasure %+v, %v", erased, err)
+	}
+	for _, slotId := range slots {
+		if count := world.slotKeyCount(slotId); 0 < count {
+			t.Fatalf("slot %s holds %d keys after the erasure", slotId, count)
+		}
+	}
+	if listed := world.format2Device("m").onlyErasure(); listed.ErasureId != erased.ErasureId || listed.State != sidecar.SidecarErasureDone {
+		t.Fatalf("the erasure as another device lists it: %+v", listed)
+	}
+}

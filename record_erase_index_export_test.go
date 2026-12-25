@@ -138,6 +138,13 @@ func (self *recordEraseTestIndexHandle) Cut(ctx context.Context, args *IndexCutA
 	return self.RecordEraseIndex.Cut(ctx, args)
 }
 
+func (self *recordEraseTestIndexHandle) CutParts(ctx context.Context, args *IndexCutPartsArgs) (*IndexCutPartsResult, error) {
+	if err := self.bridge.call("cut"); err != nil {
+		return nil, err
+	}
+	return self.RecordEraseIndex.CutParts(ctx, args)
+}
+
 func (self *recordEraseTestIndexHandle) Reenter(ctx context.Context, args *IndexReenterArgs) (*IndexReenterResult, error) {
 	if err := self.bridge.call("reenter"); err != nil {
 		return nil, err

@@ -1,0 +1,200 @@
+//go:build !sidecar_http && !ios_extension
+
+// A record erasure of more search documents than the erasure set holds of it at once (record_erase.go; evs_index_parts.go;
+// §11.12's cut row; DESIGN-DETAILS 15.2.13), on the record erase tests' streams and index: an entry of a long run a
+// person erases leaves the index with every turn that began in it, though the erased body no longer tells their names;
+// the erasure reads done only after its last CUT; one that stops at a part goes on at the same device's next try, and
+// where that device went away another ends it with no turn left; and one past the bound of the whole is refused with
+// nothing erased.
+
+package sidecar_test
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// A transcript entry of runId with turnCount turns, each its own prompt and answer.
+func testEraseTurnsDraft(runId *sidecar.Id, turnCount int) *sidecar.RecordDraft {
+	lines := strings.Builder{}
+	for turn := range turnCount {
+		fmt.Fprintf(&lines, `{"type":"user","message":{"role":"user","content":"prompt %d of the quokkazebra"}}`+"\n", turn)
+		fmt.Fprintf(&lines, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"answer %d"}]}}`+"\n", turn)
+	}
+	return &sidecar.RecordDraft{Kind: sidecar.RecordKindTranscript, Source: sidecar.RecordSourceHook, RunId: runId,
+		Body: &protocol.TranscriptBody{FirstLine: 1, LineCount: uint32(2 * turnCount), Lines: []byte(lines.String())}}
+}
+
+// A vault with two of its owner's devices and a run of turnCount turns in one entry, all of it indexed.
+type testEraseTurnsWorld struct {
+	*testRecordWorld
+	index           *sidecar.RecordEraseTestIndex
+	laptop, desktop *sidecar.SidecarRecord
+	tap             *testEraseIndexTap
+	entry           *sidecar.RecordEntryRef
+	turns           [][16]byte
+}
+
+func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *testEraseTurnsWorld {
+	t.Helper()
+	ctx := t.Context()
+	world := &testEraseTurnsWorld{testRecordWorld: newTestRecordWorld(t)}
+	laptop, _ := world.eraserDevice()
+	desktop, _ := world.eraserDevice()
+	world.index = sidecar.NewRecordEraseTestIndex(t, protocol.RepoKind_REPO_KIND_VAULT, laptop.sidecarId, desktop.sidecarId)
+	world.tap = testEraseIndexTapOn(laptop, world.index)
+	testEraseIndexTapOn(desktop, world.index)
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	world.laptop, world.desktop = testEraseIndexOpen(laptop, world.index), testEraseIndexOpen(desktop, world.index)
+	settings := sidecar.DefaultRecordEraserSettings()
+	settings.CutDocumentCount = documentCount
+	settings.CutPartCount = 6
+	for _, record := range []*sidecar.SidecarRecord{world.laptop, world.desktop} {
+		record.SetEraserSettingsForTest(settings)
+	}
+	world.entry = testRecordAppend(t, world.laptop, testEraseTurnsDraft(&runId, turnCount))
+	testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
+	if err := world.laptop.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.laptop.Reader().Sync(ctx, world.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	refId := sidecartest.FakeRecordStreamRefId(world.vaultId, laptop.sidecarId)
+	world.turns = world.index.PushRun(world.laptop.Reader(), world.vaultId, laptop.sidecarId, refId, runId, laptop.sidecarId)
+	if len(world.turns) != turnCount {
+		t.Fatalf("%d turns indexed", len(world.turns))
+	}
+	return world
+}
+
+func (self *testEraseTurnsWorld) args() *sidecar.RecordEraseArgs {
+	return &sidecar.RecordEraseArgs{LogId: self.vaultId, EntryIds: []sidecar.Id{self.entry.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true}
+}
+
+// How many of the entry's turns the index still holds.
+func (self *testEraseTurnsWorld) held() int {
+	count := 0
+	for _, key := range self.turns {
+		if 0 < len(self.index.Entries(key)) {
+			count += 1
+		}
+	}
+	return count
+}
+
+// The turns that began in an erased entry leave the index, few as they are, though its body goes before the CUT names
+// them.
+func TestRecordEraseTakesTheErasedEntrysTurns(t *testing.T) {
+	world := newTestEraseTurnsWorld(t, 3, 256)
+	result, err := world.laptop.Eraser().Erase(t.Context(), world.args())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held := world.held(); held != 0 {
+		t.Fatalf("the index still holds %d turns of the erased entry", held)
+	}
+	if result.Index == nil || !result.Index.Completed {
+		t.Fatalf("the erasure did not end: %+v", result.Index)
+	}
+	world.index.Sweep()
+}
+
+func TestRecordEraseOfMoreTurnsThanTheSetHolds(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEraseTurnsWorld(t, 11, 3)
+	result, err := world.laptop.Eraser().Erase(ctx, world.args())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held := world.held(); held != 0 {
+		t.Fatalf("the index still holds %d turns of the erased entry", held)
+	}
+	if result.Index == nil || !result.Index.Completed || result.Index.DocumentCount != 12 {
+		t.Fatalf("the erasure did not end: %+v", result.Index)
+	}
+	if documentCount, idCount := world.index.ErasureParts(result.ErasureId); documentCount != 3 || idCount != 1 || world.index.ErasureDocs(result.ErasureId) == nil {
+		t.Fatalf("the set lists %d documents under %d ids", documentCount, idCount)
+	}
+	world.index.Sweep()
+}
+
+// The allowance is spent within the first part. The erasure is not done, and its next try ends it.
+func TestRecordEraseInPartsGoesOnAtItsNextTry(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEraseTurnsWorld(t, 11, 3)
+	world.index.RefuseClosures(1)
+	result, err := world.laptop.Eraser().Erase(ctx, world.args())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Index == nil || !result.Index.Waiting || result.Index.Completed || result.Index.Erasure == nil || result.Index.Erasure.ErasureId != result.ErasureId {
+		t.Fatalf("an erasure whose part waits: %+v", result.Index)
+	}
+	if _, complete := world.index.Erases(result.ErasureId); complete || world.held() == 0 {
+		t.Fatal("the erasure read done at its first part")
+	}
+	if err := world.laptop.Eraser().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, complete := world.index.Erases(result.ErasureId); !complete || world.held() != 0 {
+		t.Fatalf("after its next try: complete %t, %d turns held", complete, world.held())
+	}
+	world.index.Sweep()
+}
+
+// The device that began it goes away after its first part. 25 hours on another device of its person ends the erasure: it
+// never read the entry, and the index's own rows tell it the turns.
+func TestRecordEraseInPartsTakenUpByAnotherDevice(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEraseTurnsWorld(t, 11, 3)
+	world.index.RefuseClosures(1)
+	result, err := world.laptop.Eraser().Erase(ctx, world.args())
+	if err != nil {
+		t.Fatal(err)
+	}
+	results, err := world.desktop.Eraser().ResumeOthers(ctx, world.vaultId)
+	if err != nil || len(results) != 1 || results[0].Index == nil || !results[0].Index.Waiting || results[0].Index.Fenced {
+		t.Fatalf("before 25 h: %+v, %v", results, err)
+	}
+	world.index.Advance(25*time.Hour + time.Minute)
+	if results, err = world.desktop.Eraser().ResumeOthers(ctx, world.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].ErasureId != result.ErasureId || results[0].Index == nil || !results[0].Index.Completed {
+		t.Fatalf("after 25 h: %+v", results)
+	}
+	if held := world.held(); held != 0 {
+		t.Fatalf("the index still holds %d turns", held)
+	}
+	world.index.Sweep()
+	if err := world.laptop.Eraser().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if documentCount, idCount := world.index.ErasureParts(result.ErasureId); documentCount > 3 || idCount != 1 {
+		t.Fatalf("the first device, back again, lists %d documents under %d ids", documentCount, idCount)
+	}
+}
+
+// Past the bound of the whole nothing is erased, the entry's own turns counted, and the refusal names the bound.
+func TestRecordEraseRefusesMoreThanItsParts(t *testing.T) {
+	world := newTestEraseTurnsWorld(t, 11, 3)
+	settings := sidecar.DefaultRecordEraserSettings()
+	settings.CutDocumentCount, settings.CutPartCount = 3, 3
+	world.laptop.SetEraserSettingsForTest(settings)
+	_, err := world.laptop.Eraser().Erase(t.Context(), world.args())
+	if !errors.Is(err, sidecar.ErrRecordEraseTooLarge) || !strings.Contains(err.Error(), "12 documents, at most 9") {
+		t.Fatalf("an erasure past its parts: %v", err)
+	}
+	if count := len(world.tap.committed()); count != 0 || world.held() != 11 {
+		t.Fatalf("a refused erasure sent %d ERASEs and left %d turns", count, world.held())
+	}
+}

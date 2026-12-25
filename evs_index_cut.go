@@ -21,6 +21,8 @@
 //	epoch    the CUT names the head's index_epoch, and evs moves the epoch to the CUT's own version (11.8's 5d), so no
 //	         index push but a CLOSURE built before it commits after it (the epoch guard); 409 INDEX_EPOCH, or a 409 on
 //	         x, means another CUT landed first: the set is read again and the CUT built again under a new push id
+//	parts    an erasure of more documents than its caller lets the set hold at once goes out in several CUTs, one part
+//	         after the other (evs_index_parts.go)
 //	full     a set that cannot hold this erasure once every complete one is dropped makes the CUT wait while pending
 //	         erasures finish: ErrIndexErasureSetFull, and the caller tries again; its first ERASE does not wait
 //	after    the CUT's own device masks what it lists at once through applyCut (CORE-M10-04's SearchCache.ApplyCut);
@@ -42,6 +44,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -140,13 +143,20 @@ type IndexCutDocument struct {
 	Version uint64
 	// A run card, listed through the epoch the CUT names (DESIGN-DETAILS 15.2.10's step 4).
 	ThroughEpoch bool
+	// The index held it when its caller looked, so no part before took it: CutParts lists it however far the parts reach.
+	Held bool
 }
 
 // What one CUT lists.
 type IndexCutArgs struct {
-	// The erasure's 16 random bytes, which its CLOSUREs' and ERASEs' notes name.
+	// The erasure's 16 random bytes, which its CLOSUREs' and ERASEs' notes name, or a part's id (evs_index_parts.go).
 	ErasureId Id
 	Documents []*IndexCutDocument
+	// The erasure a part belongs to; zero where ErasureId is the erasure's own.
+	Whole Id
+	// The erasure's parts its caller rewrote to their end, which the CUT drops. It takes along the documents of any other
+	// part of it the set lists.
+	Ended []Id
 }
 
 // What a CUT did.
@@ -216,6 +226,9 @@ type IndexEraser struct {
 	allowance     int64
 	allowanceUsed int64
 	allowanceDay  int64
+	// The part of an erasure being rewritten and the erasure, which the events name (evs_index_parts.go); zero for none.
+	partId Id
+	partOf Id
 }
 
 // An eraser of one index ref.
@@ -316,7 +329,12 @@ func (self *IndexEraser) attempt(ctx context.Context, args *IndexCutArgs, result
 		CutMs:           signedTime.UnixMilli(),
 		Docs:            docs,
 	}
-	if indexCutListed(view.erasureSet, added) {
+	whole := args.Whole
+	if whole == (Id{}) {
+		whole = args.ErasureId
+	}
+	taken := indexCutTakeParts(view.erasureSet, added, whole, args.Ended)
+	if len(taken) == 0 && indexCutListed(view.erasureSet, added) {
 		result.Pushed, result.Version, result.Epoch, result.Set = false, 0, epoch, view.erasureSet
 		return true, nil
 	}
@@ -333,10 +351,16 @@ func (self *IndexEraser) attempt(ctx context.Context, args *IndexCutArgs, result
 			}
 		}
 		if 0 < len(erasureIds) {
-			if complete, err = self.args.complete(ctx, erasureIds); err != nil {
+			held, err := self.args.complete(ctx, erasureIds)
+			if err != nil {
 				return false, err
 			}
+			maps.Copy(complete, held)
+			indexCompleteParts(erasureIds, complete)
 		}
+	}
+	for _, partId := range taken {
+		complete[partId] = true
 	}
 	next, file, droppedCount, err := indexCutSet(view.erasureSet, added, complete, self.args.format)
 	if err != nil {
