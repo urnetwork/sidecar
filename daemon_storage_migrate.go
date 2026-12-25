@@ -36,7 +36,8 @@
 // Held: a device whose store another holds lists that holder's migrations beside its own, each naming the holder, and
 // sends an act on one its own records do not hold to the holder over evs/store (§9.9; storage_migrate_remote.go), which
 // answers the record or its refusal; storage.migrations names why the holder's are missing where it did not answer
-// (holder_error). A whole move's start is refused at once, here or on the holder (storage_migrate_whole.go).
+// (holder_error). A whole move's start is refused at once, here or on the holder (storage_migrate_whole.go), but for the
+// move to a Team's storage (daemon_storage_move.go).
 //
 // A person who has no other device left restores an export by daemon_storage_restore.go's methods.
 //
@@ -209,6 +210,25 @@ type DaemonStorageMigration struct {
 	// The device whose records hold it, where that is the store's holder and not this device: its acts go there
 	// (storage_migrate_remote.go).
 	Holder *Id `json:"holder,omitempty"`
+
+	// A move to a Team's storage alone (daemon_storage_move.go). Before its files: offer, account or unpaid, "" once they
+	// move.
+	LogStep string `json:"log_step,omitempty"`
+	// What it waits for (StorageMoveWait), and the credit that is missing.
+	WaitsFor    string `json:"waits_for,omitempty"`
+	NeedNanoUsd int64  `json:"need_nano_usd,omitempty"`
+	// What the files cost a month out of the network's credit, 0 for nothing or not known.
+	MonthNanoUsd int64 `json:"month_nano_usd,omitempty"`
+	// The repos that move, for a move whose repos another device alone can name.
+	RepoCount int `json:"repo_count,omitempty"`
+	// Of another device's: when our servers last heard from it in unix milliseconds, whether it is a phone, and whether
+	// the person may go on without it (storage.go_on_without) and would miss changes of the network then.
+	HeardAtMs   int64 `json:"heard_at,omitempty"`
+	HolderPhone bool  `json:"holder_phone,omitempty"`
+	Lost        bool  `json:"lost,omitempty"`
+	LostChanges bool  `json:"lost_changes,omitempty"`
+	// The app itself is the daemon, so the move goes on only while the app is open.
+	InApp bool `json:"in_app,omitempty"`
 }
 
 // storage.migrations's reply.
@@ -272,6 +292,8 @@ type DaemonStorageImportReply struct {
 type daemonStorageJobs struct {
 	// The daemon's context: its end stops every job, as a kill would.
 	ctx context.Context
+	// The daemon is an app's own.
+	inApp bool
 	// The export a job runs and the folder it writes to; tests replace them.
 	export    func(ctx context.Context, running *Sidecar, folder StorageFolder, progress func(StorageExportProgress)) (*StorageExportResult, error)
 	newFolder func(dir string) (StorageFolder, error)
@@ -323,7 +345,8 @@ func daemonStorageJobsOf(daemon *Daemon) *daemonStorageJobs {
 		ctx = context.Background()
 	}
 	jobs := &daemonStorageJobs{
-		ctx: ctx,
+		ctx:   ctx,
+		inApp: daemon.settings.InApp,
 		export: func(ctx context.Context, running *Sidecar, folder StorageFolder, progress func(StorageExportProgress)) (*StorageExportResult, error) {
 			return running.StorageExport(ctx, folder, progress)
 		},
@@ -346,7 +369,7 @@ func (self *Daemon) storageJobsActive() bool {
 	daemonStorageJobsLock.Lock()
 	jobs := daemonStorageJobsByKey[weak.Make(self)]
 	daemonStorageJobsLock.Unlock()
-	return jobs != nil && jobs.active()
+	return jobs != nil && jobs.active() || self.storageMoveOpen()
 }
 
 // Whether any job runs.
@@ -439,6 +462,13 @@ func newDaemonStorageMigration(migration *SidecarMigration, driverId *Id, job *d
 		}
 		wire.Repos = append(wire.Repos, wireRepo)
 	}
+	if migration.Stage != "" {
+		wire.LogStep, wire.RepoCount = migration.Stage.LogStep(), len(wire.Repos)
+		if migration.Stage == StorageMoveStageCleaning && migration.State == SidecarMigrationRunning {
+			// everything has moved: what is left to clean here is nobody's concern
+			wire.State = string(SidecarMigrationDone)
+		}
+	}
 	for _, clash := range migration.Clashes {
 		wireClash := &DaemonStorageMigrationClash{
 			Clash: clash.RepoId.String(), Detected: clash.ClashId != nil, RepoId: clash.RepoId, Reason: clash.Reason,
@@ -467,7 +497,7 @@ func newDaemonStorageMigration(migration *SidecarMigration, driverId *Id, job *d
 // beside DaemonStorageMethods. See the file header.
 func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 	jobs := daemonStorageJobsOf(daemon)
-	return []*DaemonMethod{
+	return append(jobs.moveMethods(), []*DaemonMethod{
 		{
 			Name:    DaemonMethodStorageMigrations,
 			Network: true,
@@ -545,7 +575,7 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 				return jobs.resume(ctx, call.Sidecar, call.NetworkId, params, daemonStorageOrigin(call))
 			},
 		},
-	}
+	}...)
 }
 
 // The act's origin: confirmed only for a control call the person confirmed, which Confirm alone lets through. The act
@@ -612,8 +642,11 @@ func (self *daemonStorageJobs) listMigrations(ctx context.Context, running *Side
 	driverId := daemonStorageDriver(running)
 	reply := &DaemonStorageMigrationsReply{Migrations: []*DaemonStorageMigration{}}
 	for _, migration := range migrations {
-		reply.Migrations = append(reply.Migrations, newDaemonStorageMigration(migration, driverId, self.migrationJob(running, migration.MigrationId)))
+		wire := newDaemonStorageMigration(migration, driverId, self.migrationJob(running, migration.MigrationId))
+		self.showMove(running, wire)
+		reply.Migrations = append(reply.Migrations, wire)
 	}
+	reply.Migrations = append(reply.Migrations, daemonStorageMovesElsewhere(ctx, running)...)
 	// a device whose store another holds shows that holder's migrations too, driven from here (§11.13.1's bar row)
 	var driver *StorageMigrateDriver
 	var holderId Id
@@ -847,6 +880,9 @@ func (self *daemonStorageJobs) migrate(ctx context.Context, running *Sidecar, ne
 	if migrationId == nil || params.Choice != "" {
 		return nil, errDaemonStorageParams
 	}
+	if moves := running.StorageMoves(); moves.Holds(*migrationId) {
+		return self.migrateMove(ctx, running, moves, *migrationId, params.Destination, origin)
+	}
 	migration, err := engine.Get(*migrationId)
 	if errors.Is(err, ErrStorageMigrationUnknown) {
 		// one the holder of the store this device uses holds: driven there (storage_migrate_remote.go)
@@ -1037,6 +1073,10 @@ func (self *daemonStorageJobs) pause(ctx context.Context, running *Sidecar, netw
 	if err != nil {
 		return nil, errDaemonStorageParams
 	}
+	if moves := running.StorageMoves(); moves.Holds(migrationId) {
+		migration, err := moves.Pause(migrationId, origin)
+		return self.moveReply(running, migration, err)
+	}
 	migration, err := engine.Pause(migrationId, origin)
 	if errors.Is(err, ErrStorageMigrationUnknown) {
 		driver, holderId, held, heldErr := self.heldMigration(ctx, running, func(candidate *SidecarMigration) bool {
@@ -1065,6 +1105,10 @@ func (self *daemonStorageJobs) resume(ctx context.Context, running *Sidecar, net
 	migrationId, err := ParseId(params.Migration)
 	if err != nil {
 		return nil, errDaemonStorageParams
+	}
+	if moves := running.StorageMoves(); moves.Holds(migrationId) {
+		migration, err := moves.Resume(migrationId, origin)
+		return self.moveReply(running, migration, err)
 	}
 	migration, err := engine.Get(migrationId)
 	if errors.Is(err, ErrStorageMigrationUnknown) {

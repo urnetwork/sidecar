@@ -1,0 +1,135 @@
+//go:build !ios_extension && !sidecar_http
+
+// What our servers know of a network's moves to its hosted storage (owner decision 1322): the device that does the
+// moving says how far it is, because nobody can ask a phone whose app is closed, and every other device and ur.io read
+// it from our servers. Counts and sizes alone, no repo's name and no repo's id. A device says nothing before the person
+// agreed to the move.
+//
+//	POST /network/storage/move   the moving device's report, at its start, as it moves, at a pause and at its end
+//	GET  /network/storage/move   the network's moves, where its log is, and whether its files may be sent
+
+package sidecar
+
+import (
+	"context"
+	"time"
+)
+
+// Where the network's log is (StorageServedMoves.Log).
+const (
+	StorageServedLogDevices = "devices"
+	StorageServedLogHosted  = "hosted"
+)
+
+// Whether the network's files may be sent to our servers (StorageServedMoves.Files).
+const (
+	// The plan that keeps them isn't paid.
+	StorageServedFilesUnpaid = "unpaid"
+	// The network's credit doesn't cover them.
+	StorageServedFilesCredit = "credit"
+	StorageServedFilesGo     = "go"
+)
+
+// A device's report of its move.
+type StorageMoveReport struct {
+	MigrationId Id `json:"migration_id"`
+	// account, unpaid, moving, paused, failed or done.
+	State          string          `json:"state"`
+	WaitsFor       StorageMoveWait `json:"waits_for"`
+	RepoCount      int64           `json:"repo_count"`
+	MovedRepoCount int64           `json:"moved_repo_count"`
+	ByteCount      int64           `json:"byte_count"`
+	MovedByteCount int64           `json:"moved_byte_count"`
+}
+
+// One move as our servers answer it: the last report, and whose it is.
+type StorageServedMove struct {
+	StorageMoveReport
+	// The device that does the moving, as the account knows it.
+	ClientId   Id     `json:"client_id"`
+	DeviceName string `json:"device_name,omitempty"`
+	Phone      bool   `json:"phone,omitempty"`
+	// When it was last heard, in unix milliseconds.
+	HeardAtMs int64 `json:"heard_at"`
+	// It hasn't been heard for so long that the person may go on without it, and whether the network's log lacks what
+	// it changed since.
+	Lost        bool `json:"lost,omitempty"`
+	LostChanges bool `json:"lost_changes,omitempty"`
+}
+
+// The move as every screen but the moving device's shows it: its state and step as a migration's, and what it waits
+// for as somebody else can help with it. A device that isn't heard from, or has no connection to move over, is away.
+func (self *StorageServedMove) Shown(now time.Time) (state SidecarMigrationState, logStep string, waitsFor StorageMoveWait) {
+	switch self.State {
+	case string(SidecarMigrationPaused), string(SidecarMigrationFailed), string(SidecarMigrationDone):
+		return SidecarMigrationState(self.State), "", StorageMoveWaitNone
+	case StorageMoveUnpaid:
+		// nothing waits for the device there
+		return SidecarMigrationRunning, StorageMoveUnpaid, StorageMoveWaitNone
+	case StorageMoveAccount:
+		logStep = StorageMoveAccount
+	}
+	waitsFor = self.WaitsFor
+	switch {
+	case waitsFor == StorageMoveWaitConnection, waitsFor == StorageMoveWaitUnmetered,
+		storageMoveAwayInterval < now.Sub(time.UnixMilli(self.HeardAtMs)):
+		waitsFor = StorageMoveWaitDevice
+	}
+	return SidecarMigrationRunning, logStep, waitsFor
+}
+
+// GET /network/storage/move's body.
+type StorageServedMoves struct {
+	Moves []*StorageServedMove `json:"moves"`
+	// A StorageServedLog.
+	Log string `json:"log"`
+	// Where the log is on a device: which, where our servers know it.
+	LogClientId   *Id    `json:"log_client_id,omitempty"`
+	LogDeviceName string `json:"log_device_name,omitempty"`
+	LogPhone      bool   `json:"log_phone,omitempty"`
+	// Our servers looked at the log and can't take it over.
+	LogRefused bool `json:"log_refused,omitempty"`
+	// A StorageServedFiles, and the credit that is missing.
+	Files       string `json:"files"`
+	NeedNanoUsd int64  `json:"need_nano_usd,omitempty"`
+	// What a decimal GB costs a month out of the credit, 0 for nothing.
+	MonthNanoUsdPerGb int64 `json:"month_nano_usd_per_gb,omitempty"`
+}
+
+// Our servers' route of a network's moves.
+const storageServedMovePath = "/network/storage/move"
+
+// The network's moves as our servers have them.
+func (self *SidecarApi) StorageMoves(ctx context.Context) (*StorageServedMoves, error) {
+	reply := &StorageServedMoves{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     "GET " + storageServedMovePath,
+		operation: "storage_moves",
+		method:    "GET",
+		url:       self.settings.ApiUrl + storageServedMovePath,
+		bearer:    true,
+	}, nil, reply)
+	if err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
+// Says how far this device's move is.
+func (self *SidecarApi) ReportStorageMove(ctx context.Context, report *StorageMoveReport) error {
+	return self.sendJson(ctx, &sidecarApiRequest{
+		route:     "POST " + storageServedMovePath,
+		operation: "storage_move_report",
+		method:    "POST",
+		url:       self.settings.ApiUrl + storageServedMovePath,
+		bearer:    true,
+	}, report, nil)
+}
+
+// What byteCount costs a month at a price of a decimal GB, 0 for nothing.
+func StorageMonthNanoUsd(byteCount int64, nanoUsdPerGb int64) int64 {
+	if byteCount <= 0 || nanoUsdPerGb <= 0 {
+		return 0
+	}
+	return int64(float64(byteCount) / 1e9 * float64(nanoUsdPerGb))
+}

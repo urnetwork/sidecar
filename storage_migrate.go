@@ -290,6 +290,8 @@ type SidecarMigration struct {
 	// A whole move (storage_migrate_whole.go): the store with its log and config into a destination with no log of
 	// its own, which continues the source's Genesis. Its run fails closed until the log's handover is wired.
 	Whole bool `json:"whole,omitempty"`
+	// Where a move to a Team's storage is, "" for every other migration (storage_move_run.go).
+	Stage StorageMoveStage `json:"stage,omitempty"`
 }
 
 // A deep copy, which a caller may change without changing the engine's record.
