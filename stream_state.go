@@ -592,7 +592,9 @@ type streamIds struct {
 	// the next id this side opens
 	next uint64
 	// the least id the peer may open next
-	peerNext      uint64
+	peerNext uint64
+	// the first id the peer opened here, zero for none: one below it is of a stream it opened before this side started
+	peerFirst     uint64
 	exhausted     bool
 	peerExhausted bool
 }
@@ -627,6 +629,9 @@ func (self *streamIds) open() (uint64, error) {
 func (self *streamIds) accept(streamId uint64) error {
 	if self.peerExhausted || streamId%2 != self.peerNext%2 || streamId < self.peerNext {
 		return errStreamIdReused
+	}
+	if self.peerFirst == 0 {
+		self.peerFirst = streamId
 	}
 	if math.MaxUint64-2 < streamId {
 		self.peerExhausted = true

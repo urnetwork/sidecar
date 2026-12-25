@@ -353,6 +353,56 @@ func TestStreamHeldEpochLeftUnprovedResets(t *testing.T) {
 	}
 }
 
+// Forgets every stream side holds with peerId, as a process that started anew under the same client id does.
+func testStreamsForgotten(side *testRpcSide, peerId connect.Id) {
+	streams := &side.subprotocol.streams
+	streams.stateLock.Lock()
+	defer streams.stateLock.Unlock()
+	delete(streams.peers, peerId)
+}
+
+// A read of a stream whose peer restarted ends, though the pair's other calls go on: once a Hello proves the new
+// session, the opener's window goes again and the peer answers that it holds no such stream.
+func TestStreamOfAPeerThatRestartedEnds(t *testing.T) {
+	pair, opener, acceptor, opened, _ := newTestStreamSessionPair(t, nil)
+	testStreamsForgotten(acceptor, opener.clientId)
+	pair.rekey(opener.clientId, acceptor.clientId)
+	opener.moveSessions()
+	if reset := testStreamAwaitReset(t, opened); reset.Local || reset.Code != protocol.StreamResetCode_RST_PEER_TIMEOUT {
+		t.Fatalf("the read ended with %v", reset)
+	}
+	if count := acceptor.subprotocol.StreamStats().ForgottenResetCount; count != 1 {
+		t.Fatalf("%d resets answered the one window", count)
+	}
+}
+
+// Only a stream from before this side started is answered so. A late frame of one that ended here is dropped, or it
+// would cut short what its peer still reads; so are a reset, which would be answered without end, and a frame on a
+// session no Hello proved.
+func TestStreamThatEndedHereIsNoForgottenOne(t *testing.T) {
+	pair, opener, acceptor, opened, accepted := newTestStreamSessionPair(t, nil)
+	late := func(messageType protocol.MessageType, message proto.Message, epoch connect.Id) {
+		t.Helper()
+		dropped := acceptor.subprotocol.StreamStats().DroppedFrameCount
+		testStreamFrameFrom(t, opener, acceptor, opened, messageType, message, testRpcPeerAtEpoch(opener, acceptor, epoch))
+		if got := acceptor.subprotocol.StreamStats().DroppedFrameCount; got != dropped+1 {
+			t.Fatalf("%d frames dropped, want 1", got-dropped)
+		}
+	}
+	proved := pair.epochOf(opener.clientId, acceptor.clientId)
+	window := &protocol.StreamWindow{MaxOffset: 1 << 20}
+	if err := accepted.Reset(protocol.StreamResetCode_RST_CANCELLED); err != nil {
+		t.Fatal(err)
+	}
+	late(protocol.MessageType_STREAM_WINDOW, window, proved)
+	testStreamsForgotten(acceptor, opener.clientId)
+	late(protocol.MessageType_STREAM_WINDOW, window, connect.NewId())
+	late(protocol.MessageType_STREAM_RESET, &protocol.StreamReset{Code: uint32(protocol.StreamResetCode_RST_CANCELLED)}, proved)
+	if count := acceptor.subprotocol.StreamStats().ForgottenResetCount; count != 0 {
+		t.Fatalf("%d of the three late frames were answered", count)
+	}
+}
+
 // A stream keeps the epoch it is held to itself, so it outlives HelloCacheTimeout, which ends the gate's record, while
 // that epoch holds: its frames go both ways past it with no Hello run and nothing held.
 func TestStreamOutlivesHelloCacheTimeoutWhileItsEpochHolds(t *testing.T) {

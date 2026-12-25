@@ -27,6 +27,11 @@
 // epoch for another key or peer. A frame on another of the pair's sessions than its stream's, or on none, is dropped
 // and counted, and never reaches the stream (stream_peer.go).
 //
+// Once a Hello proves a new epoch of the opener's session, the opener sends each stream's window again, unchanged: a
+// peer that kept the stream reads nothing new in it, and one that restarted answers that it holds no such stream
+// (stream_peer.go), which ends it with PEER_TIMEOUT. Without it a read of a stream whose peer restarted would wait for
+// as long as its caller did, while the pair's other calls kept the peer from going silent.
+//
 // A stream keeps its epoch itself, so it outlives HelloCacheTimeout and any ending of the gate's record while its
 // session's epoch holds: only a moved epoch asks for a Hello. One opened to end with its session ends when connect
 // reports that the peer lost it (rpc_peer_session.go). Edge streams run no Hello and are not held (stream_edge.go).
@@ -259,6 +264,13 @@ func (self *SubprotocolStream) releaseSession(epoch connect.Id) {
 		}
 		if self.session.epoch != epoch {
 			self.session.epoch = epoch
+			if self.session.slot == ownSessionSlot() && self.state.phase == streamPhaseOpen {
+				// a peer that restarted holds the stream no more, and a reader here would send it nothing: the window it
+				// has already, sent again, has such a peer answer with a reset (stream_peer.go)
+				if self.pendingWindow == nil {
+					self.queueWindowWithLock(&protocol.StreamWindow{ConsumedOffset: self.state.consumedOffset, MaxOffset: self.state.maxOffset})
+				}
+			}
 			// what waits on the stream looks again, a test's wait for the epoch among them
 			self.notifyWithLock()
 		}
