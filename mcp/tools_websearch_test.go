@@ -264,18 +264,28 @@ func TestMcpWebSearchQueryRefusals(t *testing.T) {
 	}
 }
 
-// The broker admits a search after the unpaid question for its price has left: its search_off says nothing was paid,
-// never that nothing was sent, and names the clause's fix where the clause is what is missing.
+// A search_off the broker gave before the query left says that nothing was sent, one it gave at the authorization only
+// that nothing was paid, and each names the clause's fix where the clause is what is missing.
 func TestMcpWebSearchOffAtAdmission(t *testing.T) {
 	off := &sidecar.WebSearchError{Code: sidecar.WebSearchCodeSearchOff}
 	if refusal := mcpWebSearchError(off).Error(); !strings.HasPrefix(refusal, "search_off:") || !strings.Contains(refusal, "Nothing was sent") {
 		t.Errorf("a search this device refused reads %s", refusal)
 	}
 	for _, reason := range []string{sidecar.WebSearchOffReasonClause, "policy"} {
-		refusal := mcpWebSearchError(errors.Join(off, &sidecar.ComputeServiceError{Code: "search_off", Reason: reason})).Error()
-		if !strings.HasPrefix(refusal, "search_off:") || !strings.Contains(refusal, "Nothing was paid") || strings.Contains(refusal, "Nothing was sent") ||
-			strings.Contains(refusal, "ur compute terms accept") != (reason == sidecar.WebSearchOffReasonClause) {
-			t.Errorf("a search the broker refused for %q reads %s", reason, refusal)
+		broker := &sidecar.ComputeServiceError{Code: "search_off", Reason: reason}
+		for _, c := range []struct {
+			err  error
+			says string
+			not  string
+		}{
+			{err: errors.Join(off, broker, sidecar.ErrWebSearchNotSent), says: "Nothing was sent", not: "Nothing was paid"},
+			{err: errors.Join(off, broker), says: "Nothing was paid", not: "Nothing was sent"},
+		} {
+			refusal := mcpWebSearchError(c.err).Error()
+			if !strings.HasPrefix(refusal, "search_off:") || !strings.Contains(refusal, c.says) || strings.Contains(refusal, c.not) ||
+				strings.Contains(refusal, "ur compute terms accept") != (reason == sidecar.WebSearchOffReasonClause) {
+				t.Errorf("a search the broker refused for %q reads %s, want %q", reason, refusal, c.says)
+			}
 		}
 	}
 }
