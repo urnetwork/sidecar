@@ -441,6 +441,49 @@ func TestEvsQueueOfALeftDeviceBringsAPushWhoseRefAPowerFailureTookBack(t *testin
 	}
 }
 
+// An import that a stop cut off goes on after a power failure took the branch's ref back, and once the ref stands again: the
+// commit is the same, whatever it is fetched by.
+func TestEvsQueueOfALeftDeviceGoesOnWithAnImportByAnotherNameOfItsCommit(t *testing.T) {
+	for _, taken := range []string{"while the import is cut off", "before the import begins"} {
+		own, _ := newEvsTestImporter(t)
+		// a push for each commit
+		own.writer.test.client.settings.ImportCommitEstimate = int64(DefaultEvsFormatSettings().PartMaxByteCount)
+		left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+		dir := left.receiver.clone()
+		tip := left.receiver.commit(dir, map[string]string{"edit.txt": "a second push"})
+		if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+		left.leave(t)
+		refFile := filepath.Join(left.receiver.mount.BareDir, "refs", "heads", "main")
+		contents := [][]byte{[]byte(tip.String() + "\n"), nil}
+		if taken == "before the import begins" {
+			slices.Reverse(contents)
+		}
+		if err := os.WriteFile(refFile, contents[0], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		resume := evsTestStopImportAfter(t, 1)
+		if done, stays, err := left.take(t); err == nil || done || stays != 0 {
+			t.Fatalf("%s: the cut off pass has the queue taken %t, %v, and %d pushes stay", taken, done, err, stays)
+		}
+		resume()
+		if err := os.WriteFile(refFile, contents[1], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if done, stays, err := left.take(t); err != nil || !done || stays != 0 {
+			t.Errorf("%s: taken %t, %v, and %d pushes stay", taken, done, err, stays)
+		}
+		if _, exported := own.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
+			t.Errorf("%s: main stands on the island at %+v, want %v", taken, exported.Refs, tip)
+		}
+		status, err := own.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), own.writer.world.repoId)
+		if err != nil || len(status.Unfinished) != 0 {
+			t.Errorf("%s: the island's imports are %+v, %v", taken, status, err)
+		}
+	}
+}
+
 // A mount its record names holds its commits though this start has not opened it, so its pushes wait for it. Without a
 // record nothing holds them.
 func TestEvsQueueOfALeftDeviceWaitsForAMountNotOpened(t *testing.T) {
@@ -522,6 +565,27 @@ func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefCameToKeepFiles(t *testing.T) 
 	}
 }
 
+// What a failed command left of a pack while another wrote one goes once that one ends, however it ends: the fetch of a
+// store left may write for days, and each try beside it takes room on a full disk.
+func TestEvsHalfWrittenPackGoesAfterTheWriterBesideIt(t *testing.T) {
+	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
+	partial := filepath.Join(mount.BareDir, "objects", "pack", "tmp_pack_cut")
+	if err := mount.writePack(func() error {
+		if err := mount.writePack(func() error {
+			return errors.Join(os.WriteFile(partial, []byte("part"), 0o600), ErrEvsGitFailed)
+		}); !errors.Is(err, ErrEvsGitFailed) {
+			t.Fatalf("the command that failed: %v", err)
+		}
+		_, err := os.Stat(partial)
+		return err
+	}); err != nil {
+		t.Fatalf("the pack went while another was being written: %v", err)
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Errorf("the pack left half written: %v", err)
+	}
+}
+
 // What git had written of a pack as a stop cut it off goes at the mount's next start, and no whole pack does.
 func TestEvsMountStartRemovesHalfWrittenPacks(t *testing.T) {
 	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
@@ -545,6 +609,39 @@ func TestEvsMountStartRemovesHalfWrittenPacks(t *testing.T) {
 	}
 	if !slices.Equal(names, whole) {
 		t.Errorf("the pack folder holds %v", names)
+	}
+}
+
+// What git writes into a mount is on the disk once it answers, its objects and its refs, in a mount that an older build made
+// too: what the queue says of a push waiting for the holder holds after a power failure.
+func TestEvsMountHasGitSyncWhatItWrites(t *testing.T) {
+	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
+	flushes := func(input string, args ...string) (string, int) {
+		trace := filepath.Join(t.TempDir(), "trace.json")
+		out, err := mount.git.RunWith(t.Context(), &EvsGitRunArgs{Dir: mount.BareDir, Input: strings.NewReader(input), Env: []string{"GIT_TRACE2_EVENT=" + trace}, Args: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out)), strings.Count(string(lines), `"category":"fsync","name":"hardware-flush"`)
+	}
+	for _, build := range []string{"this", "an older"} {
+		if build == "an older" {
+			for _, key := range []string{"core.fsync", "core.fsyncMethod"} {
+				evsTestGit(t, mount.BareDir, "config", "--unset", key)
+			}
+			if err := mount.sync.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		oid, objects := flushes("written by a mount of "+build+" build", "hash-object", "-w", "--stdin")
+		_, refs := flushes("", "update-ref", evsLocalDaemonRefPrefix+"/synced", oid)
+		if objects == 0 || refs == 0 {
+			t.Errorf("in a mount of %s build git synced %d objects and %d refs", build, objects, refs)
+		}
 	}
 }
 

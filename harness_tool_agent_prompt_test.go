@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The agent prompt tool, to an enclave's agent and from a tainted run (harness_tool_agent_prompt.go).
+
 import (
 	"context"
 	"errors"
@@ -270,6 +272,21 @@ func TestAgentCallsKeyAChildElsewhereByItsId(t *testing.T) {
 		if lead.childIdFree(id) != free {
 			t.Errorf("a child elsewhere that comes with the id %s is taken %v, want %v", id, !free, free)
 		}
+	}
+	// a session opened again after the launch has the id a host gave its child: the id is the session's
+	reopened := world.agent(t, &HarnessAgentSpec{Name: "reopened"}).(*harnessAgent)
+	impostor := childOf("box", "impostor")
+	impostor.registration.Agent = reopened.Id()
+	func() {
+		lead.stateLock.Lock()
+		defer lead.stateLock.Unlock()
+		lead.remoteChildren[impostor.registration.Agent] = impostor
+	}()
+	if child, err := lead.linkedChild(reopened.Id().String()); child != nil || err != nil {
+		t.Errorf("a stop of the session %s meets the child of another host, %v", reopened.Id(), err)
+	}
+	if child, err := lead.linkedChild("box/impostor"); child != harnessRemoteReference(impostor) || err != nil {
+		t.Errorf("the child is not met by its own name: %v, %v", child, err)
 	}
 	// an agent here named as the child is spelled: each call keys the one it meets
 	for _, spelled := range []string{helperId, "box/helper"} {

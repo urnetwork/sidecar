@@ -1,5 +1,7 @@
 package sidecar
 
+// A log's name before the device has read its network's config.
+
 import (
 	"errors"
 	"testing"

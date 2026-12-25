@@ -171,11 +171,25 @@ type SupportSettings struct {
 	AutoReportRetention time.Duration
 
 	// The phrases, in lower case, that make a number or a word right beside them a sign-in code, which a message does not
-	// carry (§28.6), and how far around one the scan looks. Bare "code" is not one: an error code is what a report is about.
+	// carry (§28.6), and how far around one the scan looks. A space in one stands for a hyphen, an underscore or nothing
+	// too, as a program's keys join words. Bare "code" is not one: an error code is what a report is about.
 	SignInCodeWords            []string
 	SignInCodeContextByteCount int
-	// The fewest characters of a part of a sign-in link's path that is taken for its secret.
-	SignInPathSecretMinCharacterCount int
+	// The words that, between "4821 is" and such a phrase, make the number no code: "4821 is where my code ends".
+	SignInCodeNotWords []string
+	// The words that, right before a number, say where something is, and right after one what it counts: no code either.
+	// Only such as do not follow a code: "493021 times out" is one.
+	SignInCodePlaceWords []string
+	SignInCodeUnitWords  []string
+	// The fewest characters of a part of a sign-in link's path that is taken for its secret, and of its longest run with a
+	// digit, for words may end in "v2". And the parts, in lower case, that say a page of a repository follows, whose hashes
+	// and numbers are none.
+	SignInPathSecretMinCharacterCount    int
+	SignInPathSecretRunMinCharacterCount int
+	SignInPathSourceWords                []string
+	// The keys of a link's query that hold no secret, beside mail's own (MailSignInSettings.PlainKeys): what an OAuth
+	// request and its error say openly.
+	SignInLinkPlainKeys []string
 }
 
 // The release embeds one immutable manifest. Parse it once even when the
@@ -265,14 +279,21 @@ func DefaultSupportSettings() *SupportSettings {
 		AutoRefusalMaxCount:        3,
 		AutoReportRetention:        90 * 24 * time.Hour,
 		SignInCodeWords: []string{
-			"passcode", "otp", "one-time password", "one time password", "your code", "my code", "your pin", "my pin",
-			"verification code", "security code", "login code", "log-in code", "sign-in code", "signin code", "sign in code",
-			"access code", "confirmation code", "authentication code", "authenticator code", "auth code", "recovery code",
-			"one-time code", "one time code", "2fa code", "mfa code", "backup code",
-			"bestätigungscode", "sicherheitscode", "code de vérification", "código de verificación", "codice di verifica",
-			"код подтверждения", "验证码", "認証コード", "確認コード", "인증번호",
+			"passcode", "otp", "otp code", "totp", "totp code", "one time password", "your code", "my code", "your pin", "my pin",
+			"verification code", "security code", "login code", "log in code", "sign in code", "access code", "confirmation code",
+			"authentication code", "authenticator code", "auth code", "recovery code", "one time code", "2fa code", "mfa code",
+			"backup code", "bestätigungscode", "sicherheitscode", "code de vérification", "código de verificación",
+			"codice di verifica", "код подтверждения", "验证码", "認証コード", "確認コード", "인증번호",
 		},
-		SignInCodeContextByteCount:        128,
-		SignInPathSecretMinCharacterCount: 12,
+		SignInCodeNotWords:                   []string{"where", "when", "before", "after", "than", "because"},
+		SignInCodePlaceWords:                 []string{"line", "lines", "column", "port", "pid", "offset", "byte"},
+		SignInCodeUnitWords:                  []string{"lines", "rows", "bytes", "characters", "kb", "mb", "gb", "kib", "mib", "gib", "ms", "milliseconds", "%"},
+		SignInCodeContextByteCount:           128,
+		SignInPathSecretMinCharacterCount:    12,
+		SignInPathSecretRunMinCharacterCount: 8,
+		SignInPathSourceWords: []string{"commit", "commits", "blob", "tree", "raw", "blame", "compare", "runs", "job", "jobs", "issues", "pull",
+			"releases", "merge_requests"},
+		SignInLinkPlainKeys: []string{"client_id", "redirect_uri", "response_type", "response_mode", "grant_type", "scope", "audience",
+			"error", "error_description", "error_uri", "code_challenge_method", "v", "version", "page"},
 	}
 }

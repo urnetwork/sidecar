@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A run's outcome checks: started together, waited for, aborted.
+
 import (
 	"context"
 	"errors"

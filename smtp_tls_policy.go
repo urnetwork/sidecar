@@ -119,6 +119,10 @@ type SmtpTlsRefusal struct {
 	Level SmtpTlsLevel
 	// The pin's level, for a refused downgrade.
 	PinLevel SmtpTlsLevel
+	// Whether the MX lacked only TL3's half that this device's own MX lookup gives, which had no usable answer: PKIX
+	// holds for its name, and an answer naming it would have been enough. The refusal stands for this connection; a
+	// later one may have the answer, so the sender holds the message on its schedule rather than end it (§14.4).
+	MxUnanswered bool
 }
 
 // The kind in words, with the levels where they say why.
@@ -253,16 +257,20 @@ func (self *smtpTlsMxView) agrees(domain string, mxHost string) bool {
 }
 
 // The domain's MX view by the device's own DoH, nil when no usable answer came or the domain does not
-// exist: then nothing agrees, and TL3 is out of reach for the send.
-func (self *SmtpTlsPolicy) lookupMx(ctx context.Context, domain string) *smtpTlsMxView {
+// exist: then nothing agrees, and TL3 is out of reach for the send. unanswered is the first of the two, which a later
+// send may find answered.
+func (self *SmtpTlsPolicy) lookupMx(ctx context.Context, domain string) (view *smtpTlsMxView, unanswered bool) {
 	if self.doh == nil {
-		return nil
+		return nil, false
 	}
 	answer, ok := smtpDohLookup(ctx, self.doh, self.clock, self.settings.TlsLookupTimeout, dnsmessage.TypeMX, domain)
-	if !ok || !answer.exists {
-		return nil
+	if !ok {
+		return nil, true
 	}
-	view := &smtpTlsMxView{implicit: len(answer.resources) == 0}
+	if !answer.exists {
+		return nil, false
+	}
+	view = &smtpTlsMxView{implicit: len(answer.resources) == 0}
 	for _, resource := range answer.resources {
 		mx, ok := resource.Body.(*dnsmessage.MXResource)
 		if !ok {
@@ -277,7 +285,7 @@ func (self *SmtpTlsPolicy) lookupMx(ctx context.Context, domain string) *smtpTls
 			view.hosts = append(view.hosts, host)
 		}
 	}
-	return view
+	return view, false
 }
 
 // Readies one connection's check: the names held to their form, the recipient domain's pin on the host
@@ -315,7 +323,7 @@ func (self *SmtpTlsPolicy) Authenticate(ctx context.Context, request *SmtpTlsReq
 		authentication.mtaStsPolicy, policyErr = self.mtaSts.Policy(ctx, domain)
 	})
 	lookups.Go(func() {
-		authentication.mxView = self.lookupMx(ctx, domain)
+		authentication.mxView, authentication.mxUnanswered = self.lookupMx(ctx, domain)
 	})
 	lookups.Wait()
 	if policyErr != nil {
@@ -480,6 +488,8 @@ type SmtpTlsAuthentication struct {
 	mtaStsPolicy *SmtpMtaStsPolicy
 	// TL3's view, nil when no usable answer came
 	mxView *smtpTlsMxView
+	// whether it is nil since no usable answer came, not since the domain does not exist
+	mxUnanswered bool
 
 	stateLock sync.Mutex
 	checked   bool
@@ -536,13 +546,22 @@ func (self *SmtpTlsAuthentication) VerifyPeer(chain []*x509.Certificate) error {
 	if !first {
 		return errSmtpTlsCheckedTwice
 	}
+	now := self.policy.clock.Now()
 	refuse := func(refusal *SmtpTlsRefusal) error {
+		// an answer naming the MX makes TL3 where PKIX holds, which is enough for all but a stronger pin, REQUIRETLS and
+		// an MX that failed outright
+		switch refusal.Kind {
+		case SmtpTlsRefusalUnauthenticated:
+			refusal.MxUnanswered = self.mxUnanswered && self.policy.pkixHolds(chain, self.mxHost, now)
+		case SmtpTlsRefusalBelowPin:
+			refusal.MxUnanswered = self.mxUnanswered && SmtpTlsLevelIndependentMx <= refusal.PinLevel && self.policy.pkixHolds(chain, self.mxHost, now)
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.refusal = refusal
 		return refusal
 	}
-	level, refusal := self.reach(chain, self.policy.clock.Now())
+	level, refusal := self.reach(chain, now)
 	if refusal != nil {
 		return refuse(refusal)
 	}

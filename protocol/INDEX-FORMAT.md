@@ -145,6 +145,8 @@ unchanged           a file holding nothing listed is its replaced bytes, rewritt
 
 A ref tombstone names a ref_id, never a document, so no rewrite takes one. `clean` is a function of the replaced file and the set at the base, so a reproducer rebuilds a CLOSURE's files and raises `index_mismatch` naming its signer on one that left a listed entry in a file it rewrote. The erasure's list is every live slot, large entry and shard holding an entry, row or tombstone of one of its documents at or below L(k), and every path whose retained version holds one (a version a hold kept, a slot reused after a merge, a shard the document left, a removed bucket): a live one is rewritten, its live bytes where they hold nothing listed, and a removed one only loses its keys to the ERASE.
 
+An eraser may list an erasure's documents in several CUTs, by `doc_key` (§11.12's cut row; DESIGN-DETAILS 15.2.13). Each but the last is under a part's `erasure_id`, `SHA-256("UR evs 1.0 erasure part" || erasure_id)[:12] || the first 4 bytes of the last doc_key it lists`, and its CLOSUREs and ERASEs are the part's. The set, the notes and the epoch are as for any erasure, and a reader needs to know nothing of parts.
+
 ## Shards
 
 ```text

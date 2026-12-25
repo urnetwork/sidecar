@@ -66,6 +66,8 @@ type testHeadCheckDevice struct {
 
 	stateLock sync.Mutex
 	pin       *bridge.AuthPin
+	// what its log stands stopped at, nil for a log that goes on
+	fork *ConfigForkError
 	// the digests kept, from keptFrom to the pin
 	chains map[uint64][]byte
 	gens   map[Id]*protocol.GenHead
@@ -134,6 +136,20 @@ func (self *testHeadCheckDevice) Pin() *bridge.AuthPin {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.pin
+}
+
+// Stops its log at fork, or lets it go on with nil.
+func (self *testHeadCheckDevice) stopAt(fork *ConfigForkError) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.fork = fork
+}
+
+// The fork its log stands stopped at, as ConfigClient's.
+func (self *testHeadCheckDevice) Fork() *ConfigForkError {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.fork
 }
 
 // Clears the pin, as a device with no verified state has none.

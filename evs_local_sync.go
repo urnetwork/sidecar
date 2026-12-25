@@ -260,14 +260,21 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 }
 
 // The engine's restart steps (DESIGN-DETAILS 8.2.9's restart row, the parts that are the sync engine's): stale git
-// lock files and half written packs removed with no git child of this mount alive, settle for each ref whose applied_tip
-// is not its tip, one that fails holding back no other and settled at its next replay, and each branch's name index
-// registered. The receive path's steps (RECEIVED entries, resolve) are its own.
+// lock files and half written packs removed with no git child of this mount alive, git's own writes synced from here on,
+// settle for each ref whose applied_tip is not its tip, one that fails holding back no other and settled at its next
+// replay, and each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
 func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 	if err := self.mount.removeStaleLocks(); err != nil {
 		return err
 	}
 	self.mount.removePartialPacks()
+	if err := self.mount.hardenGit(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// as on a full disk, which is no reason to keep the mount from what it does without
+		self.client.log.Warningf("[evs]the git settings of repo %s: %v", self.mount.RepoId, err)
+	}
 	refs, err := self.state.gitRefs()
 	if err != nil {
 		return err

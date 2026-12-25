@@ -235,9 +235,6 @@ func readConfigHeadForCheck(ctx context.Context, heads ConfigHeadReader, check *
 type ConfigClientSettings struct {
 	// How often the client follows with no hint: hourly (§7.9's follow row), the pass that recovers a lost team hint.
 	FollowInterval time.Duration
-	// How often a client whose arguments say that no hint reaches it now (ConfigClientArgs.Hinted) follows: 15 s, so a
-	// person who waits at it sees soon what another device just wrote. Non-positive leaves it to FollowInterval.
-	UnhintedFollowInterval time.Duration
 	// How long one follow may run before it gives up until the next hint or interval: 60 s, past a page of 1,024
 	// entries and a base's 4 MiB of rows on a slow link.
 	FollowTimeout time.Duration
@@ -275,11 +272,10 @@ type ConfigClientSettings struct {
 	Log Logger
 }
 
-// §7.9's values: hourly, 15 s with no hint to come, a 60 s follow, 10 s retries, a full disk asked again each minute, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
+// §7.9's values: hourly, a 60 s follow, 10 s retries, a full disk asked again each minute, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
 		FollowInterval:          time.Hour,
-		UnhintedFollowInterval:  15 * time.Second,
 		FollowTimeout:           60 * time.Second,
 		RetryInterval:           10 * time.Second,
 		DiskRetryMaxInterval:    1 * time.Minute,
@@ -328,11 +324,8 @@ type ConfigClientArgs struct {
 	RefusalEnded func(proposalIds [][]byte)
 	// Where this device's own vetoes are kept beside Store's. Nil for nowhere else.
 	OwnVetoes ConfigVetoRecord
-	// Whether a team hint can reach this device now. While it says no the client follows every UnhintedFollowInterval.
-	// Nil for a device that only its hints and FollowInterval call.
-	Hinted   func() bool
-	Clock    Clock
-	Settings *ConfigClientSettings
+	Clock     Clock
+	Settings  *ConfigClientSettings
 	// A foreground-only member parks its recurring follows between items.
 	beforeWork sidecarWorkWait
 	// This device's own sidecar, whose signed removal the refusal of a read may carry (config_removed.go). Zero takes
@@ -712,6 +705,12 @@ func (self *ConfigClient) WaitFor(ctx context.Context, n uint64) (*ConfigState, 
 	return self.waitApplied(ctx, n)
 }
 
+// Waits until the log has applied a position past n, for whoever follows the log's changes: unlike WaitFor it asks no
+// follow and hints at no entry api holds, since none may exist yet. Ends otherwise as WaitFor does.
+func (self *ConfigClient) WaitPast(ctx context.Context, n uint64) (*ConfigState, error) {
+	return self.waitApplied(ctx, n+1)
+}
+
 // Waits until the log applied the newest position this device was told api holds. The answer is false where the log
 // applied it already, where api withholds it, and where ctx ends or a fork stops the client first.
 func (self *ConfigClient) waitHinted(ctx context.Context) bool {
@@ -765,8 +764,7 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 }
 
 // SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log. One
-// that ended because its call did says nothing of the log. One that failed after a follow that ended well has the
-// follower follow again: it ended the coverage, and the follower would wait out its hour before the next.
+// that ended because its call did says nothing of the log.
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
@@ -775,10 +773,16 @@ func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	if err == nil || ctx.Err() == nil {
 		self.noteFollowed(err)
 	}
+	self.followAfterCall(err, stood)
+	return err
+}
+
+// Has the follower follow again after a call's own follow that failed, where the last one noted ended well: the failed
+// one ended the coverage, and the follower would wait out its hour before the next.
+func (self *ConfigClient) followAfterCall(err error, stood bool) {
 	if err != nil && stood && !errors.Is(err, errConfigFollowBusy) {
 		self.requestFollow()
 	}
-	return err
 }
 
 // The verified state once a follow found nothing after it, neither served nor named by a hint or a held pin: a row it
@@ -867,8 +871,8 @@ func (self *ConfigClient) AddEntryCallback(callback SidecarAuthorityEntryFunctio
 	}
 }
 
-// The follower: a follow at start, then on each wake and every FollowInterval (awaitFollow), backing off after a failure, and, while
-// a joining device waits for its config key, as soon as the keychain takes one.
+// The follower: a follow at start, then on each wake and every FollowInterval (awaitFollow), backing off after a
+// failure, and, while a joining device waits for its config key, as soon as the keychain takes one.
 func (self *ConfigClient) run() {
 	retry := time.Duration(0)
 	for {
@@ -912,31 +916,17 @@ func (self *ConfigClient) run() {
 	}
 }
 
-// Waits until a follow is due: at a wake, once wait has passed, at the config key the last follow waited for, which it
-// answers true for, and, while no hint can reach this device, every UnhintedFollowInterval. It ends with the client too.
+// Waits until a follow is due: at a wake, once wait has passed, and at the config key the last follow waited for, which
+// it answers true for. It ends with the client too.
 func (self *ConfigClient) awaitFollow(wait time.Duration) bool {
-	due := self.clock.After(wait)
-	keyCame := self.takeConfigKeyWait()
-	for {
-		var unhinted <-chan time.Time
-		if self.args.Hinted != nil && 0 < self.settings.UnhintedFollowInterval {
-			unhinted = self.clock.After(self.settings.UnhintedFollowInterval)
-		}
-		select {
-		case <-self.ctx.Done():
-			return false
-		case <-self.wake:
-			return false
-		case <-due:
-			return false
-		case <-keyCame:
-			return true
-		case <-unhinted:
-			if !self.args.Hinted() {
-				return false
-			}
-		}
+	select {
+	case <-self.ctx.Done():
+	case <-self.wake:
+	case <-self.clock.After(wait):
+	case <-self.takeConfigKeyWait():
+		return true
 	}
+	return false
 }
 
 // Whether a joining device's first config key came since the last ask. A notice may wake the follower ahead of the key's
@@ -2374,10 +2364,13 @@ func (self *ConfigClient) ChainAt(version uint64) ([]byte, bool) {
 	return bytes.Clone(chain[:]), true
 }
 
-// HeadCheckAuthSource's FetchAuth: a follow through through's position.
+// HeadCheckAuthSource's FetchAuth: a follow through through's position. The follower may have applied that position
+// while this one waited for it, and then no hint has it follow again where this one fails.
 func (self *ConfigClient) FetchAuth(ctx context.Context, through *bridge.AuthPin) error {
 	self.noteHint(through.GetVersion())
-	return self.follow(ctx)
+	err := self.follow(ctx)
+	self.followAfterCall(err, self.FollowError() == nil)
+	return err
 }
 
 // HeadCheckAuthSource's AuthProof: the entries after position after through this device's pin, verbatim, a base as its

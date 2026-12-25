@@ -1,5 +1,5 @@
 // `ur status`'s storage line (§5.4's SidecarStorageState; owner decision 816): where the network's content lives, as
-// the daemon's network sees it, and the quiet sync status, so a person learns from ur status alone that an island holds
+// the daemon's network sees it, the quiet sync status and the queued changes that ended refused, so a person learns from ur status alone that an island holds
 // the data, that its holder is offline or that changes wait for it. Nothing when the daemon hosts several networks and
 // none is named, or answers no storage state.
 
@@ -45,6 +45,9 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 		if text := urStorageMovingText(state); text != "" {
 			line += "\n            " + text
 		}
+	}
+	if text := urStorageRefusedText(state); text != "" {
+		line += "\n            " + text
 	}
 	return line
 }

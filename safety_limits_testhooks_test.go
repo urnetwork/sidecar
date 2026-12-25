@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A test's own clock for the safety limits (safety_limits_testhooks.go).
+
 import (
 	"context"
 	"errors"

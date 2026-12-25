@@ -2,7 +2,10 @@
 
 package sidecar
 
+// One request in two logs, counted once.
+
 import (
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -17,9 +20,18 @@ type testBothLogsAuth struct {
 	memberId     Id
 	vaultId      Id
 	teamRecordId Id
+	// whose device a sidecar is, where it is not memberId's, and the keys that sign their answers
+	otherMemberIds map[Id]Id
+	identityKeys   map[Id][]byte
 }
 
-func (self *testBothLogsAuth) Member(sidecarId Id) (Id, bool)         { return self.memberId, true }
+func (self *testBothLogsAuth) IdentityKey(sidecarId Id) []byte { return self.identityKeys[sidecarId] }
+func (self *testBothLogsAuth) Member(sidecarId Id) (Id, bool) {
+	if memberId, ok := self.otherMemberIds[sidecarId]; ok {
+		return memberId, true
+	}
+	return self.memberId, true
+}
 func (self *testBothLogsAuth) Vault(memberId Id) (Id, bool)           { return self.vaultId, true }
 func (self *testBothLogsAuth) Consented(repoId Id, sidecarId Id) bool { return repoId == self.vaultId }
 func (self *testBothLogsAuth) Reads(repoId Id, sidecarId Id) bool     { return true }
@@ -29,12 +41,20 @@ func (self *testBothLogsAuth) Logs() *RecordLogIds {
 }
 
 // An owner's device takes a request that its vault and the team record hold once, with the approval an admin filed in the
-// team record alone, and no more once it is cancelled there.
+// team record alone, and no more once it is cancelled there. A denial or a cancel by a colleague whom the
+// request does not ask, in the admin's name or their own, takes nothing from the list.
 func TestApprovedCountsTheAnswersOfEveryLog(t *testing.T) {
 	spend := newTestSpendWorld(t)
 	world := newTestApproverWorld(t)
 	ownId, adminId := world.sidecar.currentIdentity().SidecarId, spend.admin
-	auth := &testBothLogsAuth{memberId: world.memberId, vaultId: world.vaultId, teamRecordId: NewId()}
+	auth := &testBothLogsAuth{
+		memberId: world.memberId, vaultId: world.vaultId, teamRecordId: NewId(),
+		otherMemberIds: map[Id]Id{spend.adminDevice: adminId, spend.otherDevice: spend.other},
+		identityKeys: map[Id][]byte{
+			spend.adminDevice: testIdentityPublicKey(spend.keys[spend.adminDevice]),
+			spend.otherDevice: testIdentityPublicKey(spend.keys[spend.otherDevice]),
+		},
+	}
 	stored := world.put(world.requesterId, testDeliverPublish(t, world.requesterId), "").Request
 	stored.Approvers = [][]byte{world.memberId.Bytes(), adminId.Bytes()}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(stored)
@@ -76,10 +96,26 @@ func TestApprovedCountsTheAnswersOfEveryLog(t *testing.T) {
 	team = append(team, row(RecordKindApprovalDecision, spend.adminDevice, 3, approve))
 	reader.readLog(auth.teamRecordId).ordered = team
 	lists("after an admin's approval", 1, 1)
-	cancel := testRecordStored(t, &bridge.Signed{
-		Body: testRecordStored(t, &protocol.ApprovalCancel{ApprovalId: request.Request.GetApprovalId()}),
-		Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
-	})
-	reader.readLog(auth.teamRecordId).ordered = append(team, row(RecordKindApprovalCancel, spend.adminDevice, 4, cancel))
+	cancel := testDeliveryCancel(t, spend, request.ApprovalId(), spend.adminDevice)
+	// a colleague the request does not ask answers in their own name, or in the admin's
+	forgedCancel := &bridge.Signed{}
+	if err := proto.Unmarshal(testDeliveryCancel(t, spend, request.ApprovalId(), spend.otherDevice), forgedCancel); err != nil {
+		t.Fatal(err)
+	}
+	forgedCancel.SignerId = spend.adminDevice.Bytes()
+	for _, colleagues := range []*RecordReadEntry{
+		row(RecordKindApprovalDecision, spend.otherDevice, 4, testQuorumDecision(t, spend, request, adminId, spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)),
+		row(RecordKindApprovalCancel, spend.otherDevice, 5, testRecordStored(t, forgedCancel)),
+		row(RecordKindApprovalDecision, spend.otherDevice, 6, testQuorumDecision(t, spend, request, spend.other, spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)),
+		row(RecordKindApprovalCancel, spend.otherDevice, 7, testDeliveryCancel(t, spend, request.ApprovalId(), spend.otherDevice)),
+	} {
+		team = append(team, colleagues)
+		reader.readLog(auth.teamRecordId).ordered = team
+		lists("after a colleague's answer", 1, 1)
+	}
+	reader.readLog(auth.teamRecordId).ordered = append(slices.Clone(team), row(RecordKindApprovalCancel, spend.adminDevice, 8, cancel))
 	lists("after a cancel there", 0, 0)
+	denial := testQuorumDecision(t, spend, request, adminId, spend.adminDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+	reader.readLog(auth.teamRecordId).ordered = append(slices.Clone(team), row(RecordKindApprovalDecision, spend.adminDevice, 8, denial))
+	lists("after a denial there", 0, 0)
 }

@@ -146,11 +146,17 @@ func DefaultScrubSettings() *ScrubSettings {
 	}
 }
 
+// The shortest run the decoders try, the default's where none is set.
+func (self *ScrubSettings) decodeMinRun() int {
+	if self.DecodeMinRunByteCount <= 0 {
+		return DefaultScrubSettings().DecodeMinRunByteCount
+	}
+	return self.DecodeMinRunByteCount
+}
+
 // Lower a private decoder's minimum to include a known short value.
 func (self *ScrubSettings) includeLength(length int) {
-	if self.DecodeMinRunByteCount <= 0 {
-		self.DecodeMinRunByteCount = DefaultScrubSettings().DecodeMinRunByteCount
-	}
+	self.DecodeMinRunByteCount = self.decodeMinRun()
 	if length > 0 && length < self.DecodeMinRunByteCount {
 		self.DecodeMinRunByteCount = min(self.DecodeMinRunByteCount, (length*8+5)/6)
 	}

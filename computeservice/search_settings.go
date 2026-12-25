@@ -153,6 +153,10 @@ type ComputeSearchSettings struct {
 	// (1%), pages.
 	ReconcileUnattributedPageNanoUsd     int64
 	ReconcileUnattributedPageBasisPoints int
+	// A broker reads a day's balance ReconcileAfterDay past the day's end, 4 hours, so at 04:00 UTC, and again each
+	// ReconcileRepeatInterval, an hour, until the next day's, since an answer that an outage held up can come later.
+	ReconcileAfterDay       time.Duration
+	ReconcileRepeatInterval time.Duration
 
 	// {cmpa}'s instance must keep nothing (§14.4): the engine asks its persistence at start within
 	// PersistenceCheckTimeout, 5 s, and, while the answer was not sure, again at an admission at most each
@@ -223,6 +227,8 @@ func DefaultComputeSearchSettings() *ComputeSearchSettings {
 
 		ReconcileUnattributedPageNanoUsd:     10 * 1000 * 1000 * 1000,
 		ReconcileUnattributedPageBasisPoints: 100,
+		ReconcileAfterDay:                    4 * time.Hour,
+		ReconcileRepeatInterval:              1 * time.Hour,
 
 		PersistenceCheckTimeout:    5 * time.Second,
 		PersistenceRecheckInterval: 1 * time.Minute,
@@ -290,6 +296,8 @@ func (self *ComputeSearchSettings) Validate() error {
 	case self.FailurePageMinCount <= 0 || self.FailurePageBasisPoints <= 0 || self.FailureReviewBasisPoints <= 0 ||
 		self.FailureReviewPageHours <= 0 || self.FailureReviewWeek <= 0:
 		return fmt.Errorf("compute search: the failure rate's thresholds are positive")
+	case self.ReconcileAfterDay < 0 || computeSearchDay <= self.ReconcileAfterDay || self.ReconcileRepeatInterval <= 0:
+		return fmt.Errorf("compute search: a day is balanced within the day after it, and again each positive interval")
 	case self.PersistenceCheckTimeout <= 0:
 		return fmt.Errorf("compute search: the persistence check's bound is positive")
 	}

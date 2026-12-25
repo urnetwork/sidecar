@@ -2,6 +2,8 @@
 
 package sidecar
 
+// How often a list of attached runs reads the member's cards (harness_attached_card.go).
+
 import (
 	"context"
 	"testing"

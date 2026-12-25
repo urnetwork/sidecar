@@ -155,6 +155,7 @@ func TestAgentToolsErrorsAreConstant(t *testing.T) {
 		sidecar.ErrApprovalSpent:          errMcpAgentsNotApproved,
 		sidecar.ErrAgentCardAbsent:        errMcpAgentsNoAgent,
 		sidecar.ErrAgentThreadAbsent:      errMcpAgentsNoThread,
+		sidecar.ErrAgentMessageWaits:      errMcpAgentsWaits,
 		sidecar.ErrAgentToolArguments:     errMcpAgentsArguments,
 		sidecar.ErrAgentFindScope:         errMcpAgentsScope,
 		sidecar.ErrAgentsTaintFirst:       errMcpAgentsTaint,

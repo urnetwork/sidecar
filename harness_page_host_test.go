@@ -360,8 +360,9 @@ func TestPageHostShowsWaitingDialogs(t *testing.T) {
 		}
 	}
 	answers := make(chan *HarnessUiResponse, 1)
+	runId, agentId := mustParseId(t, agent.Run), mustParseId(t, agent.Agent)
 	go func() {
-		answer, err := world.harness.UiBroker().Ask(t.Context(), mustParseId(t, agent.Run), mustParseId(t, agent.Agent),
+		answer, err := world.harness.UiBroker().Ask(t.Context(), runId, agentId,
 			&HarnessUiRequest{Id: "ask-1", Method: HarnessUiSelect, Title: "Which plan?", Options: []string{"First", "Second"}})
 		if err != nil {
 			t.Error(err)

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What still holds a Sidecar once it closed.
+
 import (
 	"context"
 	"runtime"

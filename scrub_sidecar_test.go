@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A shared write held to its person's redaction list (scrub_sidecar.go).
+
 import (
 	"crypto/rand"
 	"errors"
@@ -79,6 +81,24 @@ func TestScanSharedWriteRefusesWithoutTheList(t *testing.T) {
 	}
 }
 
+// One that does not read is an error too and no match, which a person may confirm: their message to support would go out
+// with a value nothing looked for.
+func TestScanSharedWriteAnswersNoMatchOfAListThatDoesNotRead(t *testing.T) {
+	host, _, _ := testPinSession(t, Id{7})
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		list.stateLock.Lock()
+		defer list.stateLock.Unlock()
+		list.store, list.loaded = &testRedactionListStore{data: []byte("no list")}, false
+	}()
+	if matches, err := host.ScanSharedWrite([]byte("plain words")); !errors.Is(err, ErrRedactionListUnavailable) || matches != nil {
+		t.Fatalf("a shared write with a list that does not read answered %d matches and %v", len(matches), err)
+	}
+}
+
 // An attached harness's words are read with the person's list before a part of them shows, and without the list nothing of
 // them does (§37.8's cut row).
 func TestAttachedRedactReadsTheList(t *testing.T) {
@@ -95,7 +115,7 @@ func TestAttachedRedactReadsTheList(t *testing.T) {
 		t.Errorf("the words read %q", text)
 	}
 	host.networkId = nil
-	if text := host.attachedRedact("it stops at " + hidden); text != "" {
+	if text := host.attachedRedact("it stops at " + hidden); text != "[REDACTED:list-unavailable]" {
 		t.Errorf("with no list to ask the words read %q", text)
 	}
 }

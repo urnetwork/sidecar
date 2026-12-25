@@ -15,10 +15,15 @@ func (self *harnessAgent) linkedChild(name string) (harnessRemoteReference, erro
 	return child, err
 }
 
-// linkedChild, with the child's id.
+// linkedChild, with the child's id. The id of an agent that is open here is that agent's and no child's, for a session may
+// be opened again after another host gave its child the session's id: the child is then met as <where>/<name> alone.
 func (self *harnessAgent) linkedChildById(name string) (Id, harnessRemoteReference, error) {
 	if self == nil {
 		return Id{}, nil, nil
+	}
+	held := false
+	if id, err := ParseId(name); err == nil {
+		_, held = self.harness.agentOf(id)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -26,7 +31,7 @@ func (self *harnessAgent) linkedChildById(name string) (Id, harnessRemoteReferen
 	var result harnessRemoteReference
 	for id, child := range self.remoteChildren {
 		registered := child.agentResult("")
-		if name != id.String() && name != registered.Where+"/"+registered.Name {
+		if (held || name != id.String()) && name != registered.Where+"/"+registered.Name {
 			continue
 		}
 		if result != nil {

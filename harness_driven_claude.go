@@ -371,9 +371,11 @@ func (self *harnessClaudeLink) finished(event *harnessClaudeEvent) {
 func (self *harnessClaudeLink) asked(event *harnessClaudeEvent) {
 	id, request := event.RequestId, event.Request
 	if request == nil || request.Subtype != "can_use_tool" {
-		go self.log(self.driven.write(map[string]any{"type": "control_response", "response": map[string]any{
-			"subtype": "error", "request_id": id, "error": "sidecar answers permission prompts alone",
-		}}))
+		self.answer(func() error {
+			return self.driven.write(map[string]any{"type": "control_response", "response": map[string]any{
+				"subtype": "error", "request_id": id, "error": "sidecar answers permission prompts alone",
+			}})
+		})
 		return
 	}
 	decide := func(allowed bool, input any, why string) error {
@@ -388,10 +390,12 @@ func (self *harnessClaudeLink) asked(event *harnessClaudeEvent) {
 	turn := self.current()
 	switch {
 	case turn == nil:
-		go self.log(decide(false, nil, "No message is being worked on, so nobody was asked and it was denied."))
+		self.answer(func() error {
+			return decide(false, nil, "No message is being worked on, so nobody was asked and it was denied.")
+		})
 	case harnessClaudeOwnTool(request.ToolName):
 		// sidecar's own tools ask the person themselves, at the socket they act through
-		go self.log(decide(true, request.Input, ""))
+		self.answer(func() error { return decide(true, request.Input, "") })
 	case request.ToolName == "AskUserQuestion":
 		turn.ask(self.questions(id, request.Input, turn.agent.run.checkedText, decide))
 	default:
@@ -399,6 +403,12 @@ func (self *harnessClaudeLink) asked(event *harnessClaudeEvent) {
 			return decide(allowed, request.Input, why)
 		}))
 	}
+}
+
+// Answers a request nobody is asked about. It never holds up receive: while the harness waits for its output to be read
+// it reads no answer.
+func (self *harnessClaudeLink) answer(write func() error) {
+	go func() { self.log(write()) }()
 }
 
 // Notes an answer that did not reach the harness, whose end says so to the person.
