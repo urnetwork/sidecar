@@ -265,3 +265,45 @@ func TestMailClientBindAfterFillBuildsConfigAgain(t *testing.T) {
 		t.Errorf("the same bind built another mailcfg reader: %v", err)
 	}
 }
+
+// The component's bind comes while a use of a fill's builds the mailcfg reader. What was built over the fill's binding
+// is closed, and the use answers one built over the whole binding, which the client keeps.
+func TestMailClientBindDuringABuildAfterAFillBuildsConfigAgain(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	world.enable()
+	client := world.newClient()
+	whole, _, err := client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Bind(&MailBinding{Evs: whole.Evs, Engine: whole.Engine})
+	changed := func() chan struct{} {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		return client.changed
+	}()
+	arrived, releases := testHoldMailBarrier(t, "mail.client.config.install.before", 1)
+	answers := make(chan testMailConfigAnswer, 1)
+	go func() {
+		config, err := client.mailConfig()
+		answers <- testMailConfigAnswer{config: config, err: err}
+	}()
+	testAwait(t, arrived, "the build at its install")
+	client.Bind(whole)
+	close(releases[0])
+	answer := testAwait(t, answers, "the build's answer")
+	if answer.err != nil {
+		t.Fatal(answer.err)
+	}
+	if answer.config.gate == nil || answer.config.network == nil {
+		t.Error("the use answered a mailcfg reader with no gate or no label")
+	}
+	if kept, err := client.mailConfig(); err != nil || kept != answer.config {
+		t.Errorf("the client keeps another mailcfg reader: %v", err)
+	}
+	select {
+	case <-changed:
+	default:
+		t.Error("the whole bind woke nobody who waited on the fill's")
+	}
+}

@@ -159,6 +159,10 @@ func (self *testMemberConfigAuthority) FormerConfigWriter(sidecarId Id, memberId
 	return found && owner == memberId && !self.consented[sidecarId] && !self.enclaves[sidecarId] && authPosition < self.removedAt[sidecarId]
 }
 
+func (self *testMemberConfigAuthority) Removed(sidecarId Id) bool {
+	return self.removedAt[sidecarId] != 0
+}
+
 func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 	return self.approvalCapable[sidecarId] && !self.enclaves[sidecarId]
 }
@@ -691,6 +695,36 @@ func TestMemberHarnessConfigAuthorityFormerWriter(t *testing.T) {
 			t.Errorf("%s: a compromised device's word still counts", reason)
 		}
 	}
+}
+
+// The log alone says that a device is out of the network for good: not that it is suspended, nor that this copy of the
+// log doesn't know it.
+func TestMemberHarnessConfigAuthorityRemoved(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, first := net.consentedMember("m")
+	check := func(when string, device testConfigDevice, want bool) {
+		t.Helper()
+		authority, err := NewMemberHarnessConfigAuthority(net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authority.Removed(device.sidecarId) != want {
+			t.Errorf("%s: removed is %t", when, !want)
+		}
+	}
+	desktop := net.device("m desktop", member)
+	check("before the log names it", desktop, false)
+	net.admitDevice(first, desktop, 0)
+	check("admitted", desktop, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: desktop.sidecarId.Bytes(), SuspendId: aclTestSuspendId("m desktop"),
+	})
+	check("suspended", desktop, false)
+	net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(desktop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	check("removed", desktop, true)
+	check("the member's other device", first, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: member.Bytes()})
+	check("with its member removed", first, true)
 }
 
 // A vault whose histories each wait for an answer, or for their caller to end.

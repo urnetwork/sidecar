@@ -161,10 +161,15 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 		Pin:           &sidecarConfigPinReply{N: state.n, Chain: bytes.Clone(state.chain[:])},
 		AuthFeatures:  uint32(log.authFeatures),
 	}
-	hold := self.Fork()
+	hold, kept := self.Fork(), self.keptHold.Load()
 	if !hold.lacksFeatures() {
 		// another stop answers first, as a re-derivation's wait does, while the hold a restart kept still stands
-		hold = self.keptHold.Load()
+		hold = kept
+	}
+	if hold != nil && hold == kept && self.passedHold(kept) {
+		// the follow that applied this ends it (endKeptHold) and writes nothing more: a restart that cannot follow, as
+		// one with no network, would stand held for good at a base the log no longer has
+		hold = nil
 	}
 	if hold.lacksFeatures() {
 		document.HoldAt, document.HoldLacks = hold.N, uint32(hold.UpgradeRequired)

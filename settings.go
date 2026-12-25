@@ -256,6 +256,9 @@ type SidecarAlarmSettings struct {
 	ProposalLapseMargin time.Duration
 	// How long one such read may take, and how long after one that failed the next runs: 10 min.
 	ProposalLapseRetryInterval time.Duration
+	// How many of the acts that waited for others and ended stay in the approvals until the person takes them away, the
+	// newest: 32.
+	EndedProposalMaxCount int
 	// How long a read of GET /sidecar/limits's config_admissions stands before an entry the log applies reads it
 	// again, off the follower's goroutine, so admissions_near_cap judges the count against a cap no older: 1 h, a
 	// reading (QD-250 names the route and no cadence; a tier changes the cap rarely, and every cleanup preview and
@@ -1542,6 +1545,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RecoveryUnseenTolerance:    10 * time.Minute,
 			ProposalLapseMargin:        1 * time.Minute,
 			ProposalLapseRetryInterval: 10 * time.Minute,
+			EndedProposalMaxCount:      32,
 			AdmissionCapTimeout:        1 * time.Hour,
 		},
 		AclWriter: &SidecarAclWriterSettings{

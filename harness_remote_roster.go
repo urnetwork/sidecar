@@ -274,8 +274,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 	} else {
 		enclaves, err := host.Enclaves(ctx, member)
 		if errors.Is(err, errRemoteHarnessUnread) && !strings.HasPrefix(selected, "enclave:") {
-			// the devices are listed without them; only an enclave that was asked for is an error
+			// the devices are listed without them, and the list says so; only an enclave that was asked for is an error
 			enclaves, err = nil, nil
+			list.NotBuilt = append(list.NotBuilt, "enclaves")
 		}
 		if err != nil {
 			return nil, nil, nil, err

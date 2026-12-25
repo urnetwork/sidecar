@@ -278,6 +278,51 @@ func TestMovedAgainIsSignedInTurn(t *testing.T) {
 	}
 }
 
+// The keys a merge carried in, which wait for one of the admins to vouch for them.
+type testMovedKeys struct {
+	GkmClient
+	repoId     Id
+	owed       bool
+	vouchErr   error
+	vouchCount int
+}
+
+func (self *testMovedKeys) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error) {
+	return self.owed && repoId == self.repoId, nil
+}
+
+func (self *testMovedKeys) VouchMovedForm(ctx context.Context, repoId Id) error {
+	self.vouchCount += 1
+	self.owed = self.owed && self.vouchErr != nil
+	return self.vouchErr
+}
+
+// The keys a merge carried in are vouched for in the same turns, again after a failure, also where another admin signed
+// every EvsMoved already.
+func TestMovedKeysAreVouchedForInTurn(t *testing.T) {
+	net := newTestConfigNet(t)
+	second := net.admitAdmin("second admin")
+	repoId := net.movedRepo(net.owner, "a repo moved in")
+	net.repoAdmin(net.owner, repoId, second.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	state := net.log.State()
+	start := time.UnixMilli(state.TimeMs())
+	for turn, ownId := range state.movedSigners(repoId, nil) {
+		keys := &testMovedKeys{repoId: repoId, owed: true, vouchErr: errTestMovedAgainAway}
+		client := (&testMovedAgainStore{repoId: repoId, signerId: second.sidecarId, state: net.log.State}).client(ownId)
+		client.args = &EvsClientArgs{Gkm: keys}
+		due := time.Duration(turn) * client.settings.MovedAgainTurnWait
+		if wait, err := client.signMovedAgainPass(t.Context(), state, ownId, start, false); keys.vouchCount != 1-turn || wait != due || (err == nil) != (turn == 1) {
+			t.Errorf("turn %d: vouched %d times, waits %s: %v", turn, keys.vouchCount, wait, err)
+		}
+		keys.vouchErr, keys.vouchCount = nil, 0
+		for range 2 {
+			if wait, err := client.signMovedAgainPass(t.Context(), state, ownId, start.Add(due), false); keys.vouchCount != 1 || wait != 0 || err != nil {
+				t.Errorf("turn %d when due: vouched %d times, waits %s: %v", turn, keys.vouchCount, wait, err)
+			}
+		}
+	}
+}
+
 // What a removal's review says of a repo the leaving phone moved in, as the device that asks sees it, and that the
 // removal of a member is held for it: nothing where this device signs for it, and otherwise who could.
 func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
@@ -323,6 +368,12 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	requireRow("the one device that may sign, which never read it", net.owner.sidecarId, &member, InboxKeysWaiting, true)
 	store.proofErr, store.lookErr = nil, errTestMovedAgainAway
 	requireRow("a store that is away", net.owner.sidecarId, &member, InboxKeysWaiting, true)
+	// and where the caller's time is over the repo is still named
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if rows, err := client.movedRowsAfter(ended, net.log.State(), net.owner.sidecarId, leavingIds, &member); !errors.Is(err, context.Canceled) || len(rows) != 1 || rows[0].Keys != InboxKeysWaiting {
+		t.Errorf("a plan whose time is over names %d repos, %v", len(rows), err)
+	}
 	store.lookErr = nil
 
 	// the removal's own signing, before it: the member's plan is held where the store takes none

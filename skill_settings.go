@@ -55,6 +55,9 @@ type SkillSettings struct {
 	CardUnreadTimeout time.Duration
 	// How many cards one listing reads (AgentsClient.Cards): 1,024, a member's agents with room to spare. Positive.
 	CardListMaxCount int
+	// The most bytes of cards a watch keeps from one pass to the next (agents_cards_kept.go): 8 MiB, some ten thousand
+	// agents' cards. One past them is read from evs at each pass; 0 keeps none. Not negative.
+	CardKeptByteCount int64
 	// How many times a card's write is tried when another write lands first, each try on a fresh read: 3, since only
 	// the member's own devices and agents write the repo. Positive.
 	CardWriteAttemptCount int
@@ -293,6 +296,7 @@ func DefaultSkillSettings() *SkillSettings {
 		CardHistoryMaxCount:   256,
 		CardUnreadTimeout:     time.Minute,
 		CardListMaxCount:      1024,
+		CardKeptByteCount:     8 * 1024 * 1024,
 		CardWriteAttemptCount: 3,
 		AncestorWalkMaxCount:  16,
 		EnclaveRepoWait:       2 * time.Second,

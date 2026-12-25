@@ -180,6 +180,12 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	if len(network) != 9 {
 		t.Errorf("network: %q", network)
 	}
+	// what waits for a store this device used before is not the network's to take
+	left := strings.Join(urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", Queued: 1, Left: 2}), "\n")
+	if !strings.Contains(left, "queued:     1 change waiting for nas") ||
+		!strings.Contains(left, "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them") {
+		t.Errorf("a network's store beside changes for another: %q", left)
+	}
 	// this device as the store indexer, its cache not shown
 	this := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", HolderThis: true, CacheBytes: 1})
 	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {

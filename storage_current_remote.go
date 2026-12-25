@@ -60,6 +60,7 @@ import (
 func init() {
 	storageRemoteStoreHandle = storageRemoteHandle
 	storageHolderReconnected = (*Sidecar).redialStoreHolder
+	storagePeerHeard = (*Sidecar).storeHolderHeard
 }
 
 // A dial of holder's evs/store in place of the socket's: a test's holder.
@@ -221,6 +222,17 @@ func (self *Sidecar) redialStoreHolder() {
 	}
 	store.link.Await()
 	// the dial's end is the link's state, and the link's close ends the dial
+	go store.retry(store.link.ctx)
+}
+
+// A peer of this network spoke on its verified session (SubprotocolEnv.PeerHeard). Where it is the holder of the store in
+// use, and the link takes it for away, the link redials as its schedule for a holder that speaks allows
+// (StorageHolderLink.heard). A device that held the store before, and every other peer, moves nothing.
+func (self *Sidecar) storeHolderHeard(sidecarId Id, answer bool) {
+	store := self.storageRemoteInUse()
+	if store == nil || store.holder.SidecarId != sidecarId || !store.link.heard(answer) {
+		return
+	}
 	go store.retry(store.link.ctx)
 }
 
