@@ -212,6 +212,7 @@ This document refers to it rather than repeating it.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
+  SITE-8 gates it too. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -1088,6 +1089,9 @@ leg-runs and hours don't count them either.
 The privacy tiers (DESIGN-COMPUTE.md §59) add PMT-1 to PMT-5, which gate this release. 10.7's leg-runs and hours don't count
 them yet.
 
+The owner's design of 2026-12-24 (DESIGN-UI.md) adds SITE-8 to SITE-10, MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2,
+LOGIN-DONE-1 and BOUNCE-1, which aren't counted there yet either.
+
 ### 10.1 What a test is, and is not
 
 - **One use case, end to end.** It follows one person, or a few, from the act that starts the use case to the result
@@ -1445,6 +1449,9 @@ parentheses.
 | [SITE-5](#site-5) | The team, read in a browser | P1 | M6; the whole member device at M13a | stack (Node) |
 | [SITE-6](#site-6) | A throwaway address on ur.io | P2 | M8; Community at M13a | stack (Node) |
 | [SITE-7](#site-7) | The CLI page says what you get, its number projected until measured | P2 | M13a | stack (Node, headless) |
+| [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
+| [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
+| [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -2209,6 +2216,12 @@ parentheses.
 | [PMT-3](#pmt-3) | Off means off | P0 | version 1, on M12b and M14 | stack, every app |
 | [PMT-4](#pmt-4) | The admin's limit | P0 | version 1, on M12b and M14 | stack |
 | [PMT-5](#pmt-5) | Old settings carry over | P1 | version 1, on M12b and M14 | stack and package tests |
+| [MAIL-RULE-1](#mail-rule-1) | A rule unsubscribes | P0 | with the feature, on M8 | stack, every app |
+| [BR-ENC-1](#br-enc-1) | An enclave in one tap | P0 | with the feature, on M14 | stack, every app |
+| [FILE-MAIL-1](#file-mail-1) | A file found by an email | P1 | with the feature, on M13a | stack, every app |
+| [FILE-MAIL-2](#file-mail-2) | Deleted mail and strangers | P1 | with the feature, on M13a | stack |
+| [LOGIN-DONE-1](#login-done-1) | Done with a login | P0 | with the feature, on M8 | stack, every app |
+| [BOUNCE-1](#bounce-1) | A deleted address bounces at once | P0 | with the feature, on M8 | stack (FakeDns, a stock Postfix) |
 
 ### 10.5 The map: every use case, and its tests
 
@@ -2590,6 +2603,50 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-135 | A Team's access rules edited, and its own roles made, in every app | [TEAM-4](#team-4) |
 | UI-136 | A Team pays exactly the price shown at checkout | [PAY-6](#pay-6) |
 | UI-137 | A Team's own roles give chosen management rights, and never more than their holder has | [TEAM-4](#team-4) |
+| UI-138 | The privacy page opens with "Post-AI Privacy" | [SITE-8](#site-8) |
+| UI-139 | Real app screens on the products page's stack | [SITE-9](#site-9) |
+| UI-140 | A mockup of each slice, and the top layers left as they are | [SITE-9](#site-9) |
+| UI-141 | The models' slice shows the harness at work, with text coming in | [SITE-9](#site-9) |
+| UI-142 | The models' slice reads the lease from the person's own inbox | [SITE-9](#site-9) |
+| UI-143 | The models' slice adds the inbox's events to the calendar | [SITE-9](#site-9) |
+| UI-144 | Mail under the models in the stack, and a rule on the device that unsubscribes | [SITE-9](#site-9), [MAIL-RULE-1](#mail-rule-1) |
+| UI-145 | Storage says private to you, and accessible to all your devices and models | [SITE-9](#site-9) |
+| UI-146 | The private enclaves layer leaves the stack | [SITE-9](#site-9) |
+| UI-147 | A sentence on launching apps from your devices, gone with its layer | [SITE-9](#site-9) |
+| UI-148 | "Quickly use your data": search speed, and fully encrypted | [SITE-9](#site-9) |
+| UI-149 | "100% open source" | [SITE-9](#site-9) |
+| UI-150 | The products page opens with "Post-AI Privacy" | [SITE-9](#site-9) |
+| UI-151 | The TLS edge and harnesses layers leave the stack | [SITE-9](#site-9) |
+| UI-152 | Post-quantum encryption, with keys that only the person holds | [SITE-9](#site-9) |
+| UI-153 | The whole network on Bridge's screen, and a new enclave in one tap | [SITE-9](#site-9), [BR-ENC-1](#br-enc-1) |
+| UI-154 | "Trustless model based on encryption" | [SITE-9](#site-9) |
+| UI-155 | A file found by words in an email, its preview, then the editor | [SITE-9](#site-9), [FILE-MAIL-1](#file-mail-1) |
+| UI-156 | An "Audited" seal on the open source slice | [SITE-9](#site-9) |
+| UI-157 | A new identity for a login, and one step that ends it | [SITE-9](#site-9), [LOGIN-DONE-1](#login-done-1) |
+| UI-158 | The privacy line at the foot of the stack, round each device | [SITE-9](#site-9) |
+| UI-159 | Devices as islands, joined securely | [SITE-9](#site-9) |
+| UI-160 | The callouts read left to right | [SITE-9](#site-9) |
+| UI-161 | "Fully auditable and safe" | [SITE-9](#site-9) |
+| UI-162 | "Flexible routing options" | [SITE-9](#site-9) |
+| UI-163 | Our repositories with their lines of code, changing and growing | [SITE-9](#site-9), [SITE-10](#site-10) |
+| UI-164 | "Your own private cloud" | [SITE-9](#site-9) |
+| UI-165 | No "Made in the USA" | [SITE-9](#site-9) |
+| UI-166 | The default security rules, named | [SITE-9](#site-9) |
+| UI-167 | Accessible to all your devices, models and connected harnesses | [SITE-9](#site-9) |
+| UI-168 | Mail to a deleted address bounces at once | [BOUNCE-1](#bounce-1) |
+| UI-169 | Whose mail may find files, and deleted mail under a fold | [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2) |
+| UI-170 | The other answers on the slices and the features | [SITE-9](#site-9), [MAIL-RULE-1](#mail-rule-1), [LOGIN-DONE-1](#login-done-1), [BR-ENC-1](#br-enc-1) |
+| UI-171 | Local models fully run the app's sandboxes | [SITE-9](#site-9) |
+| UI-172 | Files linked to the conversations about them | [SITE-9](#site-9) |
+| UI-173 | Links out of each island to where its traffic leaves | [SITE-9](#site-9) |
+| UI-174 | Devices that leave through other devices of the network | [SITE-9](#site-9) |
+| UI-175 | A visitor's link into a private device | [SITE-9](#site-9) |
+| UI-176 | The API's name on the home server | [SITE-9](#site-9) |
+| UI-177 | The app's name on the desktop | [SITE-9](#site-9) |
+| UI-178 | "Simple to use and scales with you" | [SITE-9](#site-9) |
+| UI-179 | The view of the devices shifts as the page scrolls, a trial | [SITE-9](#site-9) |
+| UI-180 | The view lowers to the plane, with many devices on the horizon, a trial | [SITE-9](#site-9) |
+| UI-181 | The islands lie flat on the plane | [SITE-9](#site-9) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3354,6 +3411,8 @@ itself (10.1).
 | Git on outside hosts | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-9](#gith-9), [GITH-17](#gith-17), [GITH-18](#gith-18) |
 | Go apps | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-4](#wasm-4), [WASM-6](#wasm-6), [WASM-8](#wasm-8), [WASM-14](#wasm-14), [WASM-16](#wasm-16), [WASM-17](#wasm-17) |
 | Privacy tiers | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
+| Five features of 2026-12-24 | [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
+| ur.io's privacy and products pages | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10) |
 
 ### 10.7 Order, cadence and gates
 
@@ -3382,6 +3441,7 @@ features a test needs, P0 before P1 before P2:
 | 10 | The skills' opening check (DESIGN-COMPUTE §54), before launch; it waits on no other wave | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14), [WASM-15](#wasm-15), [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
 | 12 | The privacy tiers (DESIGN-COMPUTE §59), part of version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
+| 13 | The new privacy and products pages, and the five features of 2026-12-24 (DESIGN-UI.md) | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10), [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -3419,6 +3479,7 @@ and fewer once the first runs measure real times.
 - GITH-1 to GITH-20 gate the third pass, and their P0 entries the first build that shows git on outside hosts.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. They are being written, and none has run (2026-12-25).
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
+- SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -7658,6 +7719,32 @@ results (none, then one).
 
 *In* `user_site_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE §40.16,
 Q-PICK-4.
+
+The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The privacy page and the products page's new stack"). They are being written, and none has run (2026-12-25).
+
+<a id="site-8"></a>
+
+##### SITE-8. The privacy page is still the policy
+
+*P1 · this release · stack (Node, headless) · from UI-138; DESIGN-UI.md, ur.io*
+
+**It holds when** — In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source. The terms and the vulnerability policy are unchanged.
+
+<a id="site-9"></a>
+
+##### SITE-9. Real screens on the stack
+
+*P1 · with the new products page · stack (Node, headless) · from UI-139, UI-144 to UI-181; DESIGN-UI.md, ur.io*
+
+**It holds when** — The page's heading is "Post-AI Privacy" or its translation, once. The stack has its eight layers in its new order. Read left to right, row by row, the callouts run from L8 to L1, then the privacy line, whose ring is under L1 and round every device. Each of the five slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on an app screen is an app string or sample data. A string removed from the app fails the build, and a price changed in the catalog changes on the slice. They move only while selected and on screen, and are still with reduced motion.
+
+<a id="site-10"></a>
+
+##### SITE-10. True line counts
+
+*P1 · with the new products page · package tests · from UI-163; DESIGN-UI.md, ur.io*
+
+**It holds when** — Every number on the open source slice comes from the script: a second count at the same commits gives the same. Only public repositories appear. Each commit shown is in the repository, with those additions and deletions.
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -23929,6 +24016,58 @@ model that caches by itself.
 *P1 · version 1, on M12b and M14 · stack and package tests · from CO-204; §59.5*
 
 **It holds when** — `tee_only` becomes Not private off. A network that set `anonymous_private` to false keeps mail from unnamed holders until an admin has seen the new switches.
+
+#### Five features of 2026-12-24
+
+*From DESIGN-UI.md's section of that name. The features are being built, and none of these tests has run (2026-12-25).*
+
+<a id="mail-rule-1"></a>
+
+##### MAIL-RULE-1. A rule unsubscribes
+
+*P0 · with the feature, on M8 · stack, every app · from UI-144, UI-170; DESIGN §15.9, §15.9.2*
+
+**It holds when** — With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent.
+
+<a id="br-enc-1"></a>
+
+##### BR-ENC-1. An enclave in one tap
+
+*P0 · with the feature, on M14 · stack, every app · from UI-153, UI-170; DESIGN-UI.md, BR1 and T3*
+
+**It holds when** — After one enclave made through T3, New enclave makes the next with one tap and the device's own confirmation, on the same machine, seller and price, which stood beside the button. A higher price, a changed disclosure, a missing machine or a low balance opens T3, and nothing is made. The first time always opens T3. An agent can't use it.
+
+<a id="file-mail-1"></a>
+
+##### FILE-MAIL-1. A file found by an email
+
+*P1 · with the feature, on M13a · stack, every app · from UI-155, UI-169; DESIGN-COMPUTE.md §39.8, §39.11, §39.12*
+
+**It holds when** — Words from an email find the file attached to it, linked in it or named in it, with the line that says who wrote them and when. The same words in spam find nothing, and a stranger's email ranks as FILE-MAIL-2 says. An agent whose run may not read mail gets no such result, and one that may is marked `private`. Nothing leaves the device.
+
+<a id="file-mail-2"></a>
+
+##### FILE-MAIL-2. Deleted mail and strangers
+
+*P1 · with the feature, on M13a · stack · from UI-169; DESIGN-COMPUTE.md §39.11*
+
+**It holds when** — Spam finds nothing. A file matched only by deleted mail is under the fold, closed, and gone once Trash is emptied. A stranger's email that quotes a file's name and the searched words never ranks above another match.
+
+<a id="login-done-1"></a>
+
+##### LOGIN-DONE-1. Done with a login
+
+*P0 · with the feature, on M8 · stack, every app · from UI-157, UI-170; DESIGN §15.9*
+
+**It holds when** — One tap and the device's confirmation unsubscribe from the site's own signed lists, even one that has mailed once, and from no other sender's, burn the address and put the login in Trash, in that order, each shown. A failed unsubscribe doesn't stop the burn. An address that another login uses is kept. Put back restores the login for 30 days. An agent can't do it.
+
+<a id="bounce-1"></a>
+
+##### BOUNCE-1. A deleted address bounces at once
+
+*P0 · with the feature, on M8 · stack (FakeDns, a stock Postfix) · from UI-168; DESIGN §15.9, §12.7*
+
+**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site.
 
 ## 11. Build targets (2026-12-16)
 

@@ -166,6 +166,7 @@ Asked one at a time, in the architecture reviewer's priority order. Each answer 
     - Burners live inside the network's zone (PLAN.md:25): `<name>@<word-number>.<me>.ur.network`. <me> is the opaque network label, or the opt-in alias. <word-number> is a generated label such as otter-4821. <name> is any local part.
     - Design: a wildcard MX `*.<me>.ur.network → mx.<me>.ur.network` gives burners zero DNS entries and no DNS-quota use.
     - Burning a label = receivers reject mail for it (5xx).
+    - Amended by the owner on 2026-12-24 (1301): “When an email is deleted, sends to that email bounce immediately.” Burning also publishes a record at the label that says it takes no mail. That is the one change of DNS at a burn.
     - One DANE TLSA record at `_25._tcp.mx.<me>.ur.network` holds device keys. SNI is always mx.<me>.ur.network, so the edge routes by network.
     - A wildcard cannot be enumerated; no compact denial needed.
     - Trade-off (accepted): burners of one network share <me>, so correspondents can link them to each other. With an alias they reveal the network name. Q-MAIL-10's "unlinkable" copy must change accordingly.

@@ -5941,6 +5941,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur plan ls [--json]`, `connect chatgpt\|grok\|google [--on <machine>]`, `disconnect <id> [--on <machine>]`, `replace <id>` | the person's plans: account, state, limit and its reset, exit, which harnesses may use it, and for `google` each machine that runs Antigravity, with its account, version, limits' shares and runs; signing in, out and again (§30.5, §30.6, §46.6), each confirmed on /dev/tty, `google`'s at the machine itself or by the sign-in relay |
 | `ur plan gateway <id> --harness <h> on\|off` | lets a harness use a plan through the gateway, off at first, the warning shown on /dev/tty (§30.10); refused for `google`, whose terms bar it (§46.9) |
 | `ur provider-key [ls]`, `usage [<key>]`, `add <provider>`, `models <key>`, `choose <key> [<model>…]`, `limit <key> (<usd> \| --no-limit)`, `price <key> <model> <in> <out>`, `answer <key> (keep \| drop)`, `keep <key>`, `gateway <key> --harness=<h> (on \| off)`, `rm <key>` | §56: the person's own keys at model providers. `add` reads the key from the terminal with the echo off, never from an argument, a variable or a pipe. Each is refused to a caller under an agent program |
+| `ur models tiers [<tier> on\|off]` | the page of the privacy tiers: each tier's pill, what it means, the companies under it now and whether it is on; at a terminal its Continue is the permission, and with a tier's name it switches that tier (§59.4, §59.5; being built, 2026-12-25). `ur models` and `ur enclave ls` have a column for the tier |
 | `ur models pull <id>` | download a local model and its engine |
 | `ur models show <combination> [--task <type>] [--json]` | a row's detail line and the numbers behind it, for one type or all seven: its tag, projected or measured, its success, cost and minutes per finished task against the baseline's, the price date, and for a measurement the bench release, the tasks and rounds and the results file it came from (§40.12, §40.15); and each member's harness strength, `harness: weak (frontier-class, not yet measured)` or `harness: strong (measured 2026-12-14)`, with the line "More structure for smaller models, less for strong ones" (§42.5) |
 | `ur models settings`, `ur models set [--default <name>] [--tee-only on\|off] [--sign-in-mail withhold\|allow] [--allow <glob>…] [--egress device\|auto[:<country>]\|exit:<name>\|enclave:<name> [--provider <p>]] [--harness <h> --tier <t> <name>] [--alternate <model>=<entry>[,<entry>…]] [--task <type> --pick <combination>]` | the person's `models` key (§16.4): the default model, each task type's pick (§40.14), TEE-only, sign-in mail's withholding (§23.4), the models and providers allowed, each harness's tiers, and each model's alternates (§34.9); `set` confirmed on /dev/tty and refused to a caller with a harness process among its ancestors (DESIGN §5.8), as `ur disclosures ack` is |
@@ -8611,7 +8612,7 @@ Without a tainted read first ("add lunch Friday at noon"), the add is W and goes
 
 | Event | Fields that matter | App component |
 |---|---|---|
-| `mail_summary` | after a turn whose tools read mail: the messages read (id, sender, subject, time, labels, trust), as the daemon lists them, the ids the summary cites, and the assistant message that closes the turn | the mail-summary card: the agent's summary with each cited message linked into the app's mail view, and each message read but not cited listed as "not in the summary"; "Mark these read", for the cited messages only, the person's own act (23.4) |
+| `mail_summary` | after a turn whose tools read mail: the messages read (id, sender, subject, time, labels, trust), as the daemon lists them, the ids the summary cites, and the assistant message that closes the turn | the mail-summary card: the agent's summary with each cited message linked into the app's mail view, and each message read but not cited listed as "not in the summary"; "Mark these read", for the cited messages only, the person's own act (23.4). A mail read by itself shows the inbox's address, `ur://mail/<address>`, with the sender and the subject, in the apps, the console and ur.io, in place of the message's id (Q-UI-147; being built, 2026-12-25) |
 | `calendar_event` | one event read, proposed, waiting, written, declined or uncertain: the link's label, uid, title, start, end, zone, location, attendees, recurrence, state, the source the agent cites | an event card with its state and the cited source as the agent's claim; the approver and "Open in calendar" after a write; for a proposal, "Add with my phone's calendar"; for an uncertain write, Applied and Not applied (23.9) |
 
 **Corrections.** The card names the approver and opens the event in the calendar app for correction. A write involving others always asks first. Calendar Undo is deferred (QD-1662). **Proposals** are for a person with no writable link: the card hands the event to the phone's own add sheet, EventKitUI's editor on iOS, which needs no calendar access [https://developer.apple.com/documentation/technotes/tn3152-migrating-to-the-latest-calendar-access-levels], or the calendar app's insert intent on Android, which needs no permission [https://developer.android.com/identity/providers/calendar-provider], and the person saves it there; on a desktop the card offers the event as an `.ics` file.
@@ -16574,6 +16575,8 @@ reach     a mention of a file the run can't read is linked by its identity alone
           reader who can (39.9)
 ```
 
+**Links from mail to files** (being built, 2026-12-25; the owner's design of 2026-12-24, [owner decision 1301](DESIGN.md#od-1301); DESIGN-UI.md's UI-155). An email is linked to a file where the file was attached to it and saved, where the email holds the file's `ur://` link, or where it names a file that the person has, by the same rule as a mention above. The link is kept as a session's is, on the person's devices, and no model reads the mail to make one.
+
 ### 39.9 Where links live, and how they move
 
 Links are kept with the text they belong to, so they go where it goes (R-FILE-3, R-FILE-7 to R-FILE-9; D-FILE-5, D-FILE-8):
@@ -16658,6 +16661,15 @@ coverage  what wasn't searched is said, as `search`'s coverage says it: partitio
 order     names answer at once, and history's results join as they come, within 39.21's targets
 ```
 
+**Mail as a source** (being built, 2026-12-25; DESIGN-UI.md's UI-155 and UI-169, INTEGRATION.md's FILE-MAIL-1 and FILE-MAIL-2). The words are looked up in the mail index too, and each matched email's links give its files. They join the one list, under names and the person's own sessions, each with its line: Dana wrote "the hotel by the river" on Dec 14.
+
+- **Which mail:** all but spam. A match from somebody the person has never written to is kept, and ranks under every other match, so a stranger can't lift a file up the list by writing.
+- **Deleted mail** can match until Trash is emptied. Its files come last, under a closed fold, unless they match in another way as well.
+- **Where:** on the person's own devices, over their own mail alone. A device that doesn't hold the mail says so.
+- **Names answer at each letter;** contents, and the words in mail, are searched when the typing stops or Search is pressed (Q-UI-151).
+
+**Who changed a file** (being built, 2026-12-25; Q-UI-160). A result and a file's card name the writer and the device, "by Codex on laptop". For a file on a disk the core has no writer yet, and for one in a repository it sends a device's id, so it has to send both names first.
+
 ### 39.12 The agent's `find`
 
 The agent finds files with `find`, which this extends rather than adding a tool, since the Freehand findings favor few tools (§7.4's strengths; Q-FILE-4; D-FILE-7):
@@ -16674,6 +16686,8 @@ answers   with `pattern` alone, Pi's output as before, the matching paths one a 
 trust     as `rg`'s: a file from an untrusted writer, and a turn of a tainted run, are counted and withheld
           unless `untrusted: include`, which taints the run first; a link into the vault, the mailbox or a
           marked node gives the run the `private` mark (§7.8)
+mail      a result that comes from an email (39.11) is left out unless the run may read mail, and gives a
+          run that may the `private` mark (being built, 2026-12-25)
 set       `find` joins the small set (§7.4), beside `ls`, `rg` and `read`; in a weak harness it runs as `ur
           find`, the same call (§42.7)
 elsewhere `ur find <glob or words>` at a terminal; `evs_find` through MCP, for external harnesses, over
