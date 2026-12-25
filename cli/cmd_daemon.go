@@ -915,7 +915,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	stopping := ctx
 	// ends last, after everything this daemon runs has said what it had to
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
-	defer func() { logFile.end(runErr, urSupportStopReason(stopping, runErr, autoSpawned)) }()
+	// the daemon's own word once it runs: an auto-spawned one also ends by another ur's
+	idledOut := func() bool { return false }
+	defer logFile.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+		return runErr, urSupportStopReason(stopping, runErr, idledOut())
+	})
 	log := newUrDaemonLogger(cli.stderr, logFile)
 	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
@@ -1054,6 +1058,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}
 		return err
 	}
+	idledOut = daemon.IdledOut
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
 	if gateway != nil {
@@ -1073,7 +1078,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	closeSupportLog := sync.OnceFunc(func() {
-		stopSupportLog(urSupportStopReason(ctx, errors.Join(runErr, daemon.Err()), autoSpawned))
+		stopSupportLog(urSupportStopReason(ctx, errors.Join(runErr, daemon.Err()), daemon.IdledOut()))
 	})
 	defer closeSupportLog()
 	// §16.6's presence prompt: the host's authenticator, nil where it has none (presence.go)
