@@ -118,6 +118,10 @@ func TestE2eUserSite4(t *testing.T) {
 	if laptopIdentity == nil {
 		t.Fatal("the laptop enrolled without an identity")
 	}
+	// a device is in one daemon at a time: ur's takes the laptop from the one the world made for it
+	if laptop.Daemon.RemoveSidecar(admission.NetworkId()) != running {
+		t.Fatal("the world's daemon did not hold the laptop")
+	}
 	daemonDirectory := shortTestDirectory(t)
 	start := func() *testUrDaemon {
 		t.Helper()
