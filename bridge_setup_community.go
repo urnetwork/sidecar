@@ -11,6 +11,8 @@
 //	          component has followed what the role holds when its pin arrives; never on hosted, where api serves the
 //	          component's pages (Pro and Team unchanged), and never once the component answers that api serves them
 //	standing  an empty page first: the component's tip, its heads, its newest generation and its page bound
+//	store     every page names the log of the store it was read from. A component still anchored in the log of the store
+//	          this device left refuses the first, so nothing goes before the hand-off that moves it (owner decision 816)
 //	log       the store's projection after the component's tip, a page at a time, each base with its rows, split to the
 //	          role's page bytes and the component's: a long log goes a page at a time and none is held past it
 //	gkm       the config repo's GroupForms, and the GenRotates past the component's newest generation in the active
@@ -59,6 +61,9 @@ var ErrForwardingCommunityIncomplete = errors.New("forwarding community: part of
 // The directory, under the forwarding setup's, a run's head read keeps its pins and spilled answers in, emptied before
 // and after each read.
 const forwardingCommunityScratchDirectory = "community"
+
+// The hand's part that carries the log, as ForwardingCommunityHandResult.Incomplete names it.
+const forwardingCommunityLogPart = "log"
 
 // What a frame's fields take beyond its data: a base, a key, an offset and a total, with their tags.
 const forwardingCommunityFrameOverhead = 128
@@ -118,6 +123,12 @@ type ForwardingCommunityHandResult struct {
 	PairedCount    int
 	// The parts that did not go. Peer and provider errors stay off the device channel and logs.
 	Incomplete []string
+}
+
+// Whether the component took what this role's store holds of the log, whatever other part did not go. A pin of that log
+// goes to the component only then: it would judge one past what it was handed as withheld from it.
+func (self *ForwardingCommunityHandResult) LogHanded() bool {
+	return self != nil && self.Standing != nil && self.Standing.Community && !slices.Contains(self.Incomplete, forwardingCommunityLogPart)
 }
 
 // One run's state.
@@ -188,7 +199,7 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 		name string
 		hand func(ctx context.Context, handle *StorageStoreHandle) error
 	}{
-		{name: "log", hand: run.handLog},
+		{name: forwardingCommunityLogPart, hand: run.handLog},
 		{name: "gkm", hand: run.handGkm},
 		{name: "head", hand: run.handHead},
 		{name: "paired", hand: run.handPaired},
@@ -214,7 +225,16 @@ func (self *forwardingCommunityRun) incomplete(part string) {
 	self.sidecar.log.Warningf("[bridge]the Community %s did not go to the VPN component", part)
 }
 
-// Hands one page and keeps the standing it answers.
+// The Genesis chain of the log the run reads: the store's, where it is known, since a device's config follows a store it
+// joined a moment after its clients do; the verified state's otherwise.
+func (self *forwardingCommunityRun) genesisSha256() []byte {
+	if genesisSha256 := self.handle.ref.GenesisSha256; len(genesisSha256) == sha256.Size {
+		return bytes.Clone(genesisSha256)
+	}
+	return self.state.GenesisSha256()
+}
+
+// Hands one page, naming the log it is of, and keeps the standing it answers.
 func (self *forwardingCommunityRun) send(ctx context.Context, page *ForwarderCommunityPage) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -233,7 +253,9 @@ func (self *forwardingCommunityRun) send(ctx context.Context, page *ForwarderCom
 			return fmt.Errorf("%w: a page exceeds the component's current bound", ErrForwardingCommunityIncomplete)
 		}
 	}
-	standing, err := self.hand(ctx, page)
+	named := *page
+	named.GenesisSha256 = self.genesisSha256()
+	standing, err := self.hand(ctx, &named)
 	if err != nil {
 		return err
 	}

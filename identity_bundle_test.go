@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -610,8 +611,11 @@ func TestAKilledEnrollmentLeavesTheNextKeyNothing(t *testing.T) {
 			t.Fatalf("plain %t: %v", plain, err)
 		}
 		awaitTestBundleRepost(t, world)
-		state := log.net.log.State()
-		if state.Delegation(killed.id).GetAdmissions() != 0 || state.Delegation(next.id).GetAdmissions() != admitted || len(world.api.deltaPosts) != int(admitted) {
+		// the enrollment and its generation's start may each post the admission, the same bytes, which the log takes once
+		state, posts := log.net.log.State(), world.api.deltaPosts
+		otherPosted := slices.ContainsFunc(posts, func(post []byte) bool { return !bytes.Equal(post, posts[0]) })
+		if state.Delegation(killed.id).GetAdmissions() != 0 || state.Delegation(next.id).GetAdmissions() != admitted ||
+			len(posts) < int(admitted) || 2*int(admitted) < len(posts) || otherPosted {
 			t.Errorf("plain %t: %d killed and %d next admissions of %d posts", plain, state.Delegation(killed.id).GetAdmissions(),
 				state.Delegation(next.id).GetAdmissions(), len(world.api.deltaPosts))
 		}

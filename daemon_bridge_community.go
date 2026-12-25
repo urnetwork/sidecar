@@ -39,6 +39,7 @@ var ErrDaemonForwardingCommunityRun = errors.New("no such hand of the Community 
 
 // ForwarderCommunityPage on the control socket.
 type DaemonForwardingCommunityPage struct {
+	GenesisSha256 []byte   `json:"genesis_sha256,omitempty"`
 	SignedGenesis []byte   `json:"signed_genesis,omitempty"`
 	Entries       [][]byte `json:"entries,omitempty"`
 	Rows          [][]byte `json:"rows,omitempty"`
@@ -296,6 +297,7 @@ func (self *daemonForwardingCommunityRuns) next(ctx context.Context, sidecar *Si
 	select {
 	case page := <-run.pages:
 		return &DaemonForwardingCommunityReply{Run: run.id, Page: &DaemonForwardingCommunityPage{
+			GenesisSha256: page.GenesisSha256,
 			SignedGenesis: page.SignedGenesis,
 			Entries:       page.Entries,
 			Rows:          page.Rows,

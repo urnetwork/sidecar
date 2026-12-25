@@ -234,7 +234,7 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 		stays    int
 		// where git-lfs keeps the checkout's objects, its own folder where nil
 		lfs func(checkout string) string
-		// a word of the git command that the system ends the first time, "" for none
+		// a word of the git command that the system ends throughout the first pass, "" for none
 		ended string
 	}{
 		{name: "held", content: "a large object"},
@@ -290,10 +290,13 @@ func TestEvsQueueOfALeftDeviceBringsTheLfsObjectsOfItsCheckout(t *testing.T) {
 		}
 		left.receiver.mount.Dir = checkout
 		if c.ended != "" {
-			importing.publisher.mount.repo.git = evsTestGitFailingOnce(t, c.ended, "kill -9 $$")
+			// each time in the pass: it asks for what the import leaves in the folder too, and goes on where that is not told
+			whole := importing.publisher.mount.repo.git
+			importing.publisher.mount.repo.git = evsTestGitFailingOnce(t, c.ended, "rm \"${0%/*}/failed\"; kill -9 $$")
 			if taken, stays, err := left.take(t); err == nil || taken || stays != 0 {
 				t.Errorf("%s: the cut off pass has the queue taken %t, %v, and %d pushes stay for good", c.name, taken, err, stays)
 			}
+			importing.publisher.mount.repo.git = whole
 		}
 		if taken, stays, err := left.take(t); err != nil || !taken || stays != c.stays {
 			t.Errorf("%s: taken %t, %v, and %d pushes stay", c.name, taken, err, stays)

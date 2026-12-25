@@ -595,6 +595,59 @@ func TestForwarderCommunityRefusesAForgedPageWhole(t *testing.T) {
 	}
 }
 
+// A device that joined another store of its network reads that store's log, and its component follows the log it left
+// until the hand-off (owner decision 816). A page that names the other log is refused, one that carries nothing too, and
+// nothing of it is kept or judged, so no fork is raised; the same entries in the name of the anchored log are a fork.
+func TestForwarderCommunityRefusesAnotherStoresPage(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	community := newTestForwarderCommunity(t, world, &testForwarderLocalStoreApi{})
+	feed, forwarder, net := community.feed, community.forwarder, world.net
+	community.run()
+	tip := forwarder.Status().Tip
+	if tip.GetVersion() != net.n {
+		t.Fatalf("CONTROL FAILED: the component follows to %v of %d", tip, net.n)
+	}
+	// the other store's entry at the component's next position
+	net.consentedMember("joined in another store")
+	world.publish()
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(net.entries[tip.GetVersion()], entry); err != nil {
+		t.Fatal(err)
+	}
+	entry.PrevChain = bytes.Repeat([]byte{9}, sha256.Size)
+	entries := [][]byte{testConfigMarshal(t, entry)}
+	other := bridge.GenesisChain([]byte("another store's genesis"))
+	anchored := bridge.GenesisChain(net.signedGenesis)
+
+	held := world.stored("community-")
+	for what, page := range map[string]*ForwarderCommunityPage{
+		"an empty page": {GenesisSha256: other[:]},
+		"its entries":   {GenesisSha256: other[:], Entries: entries},
+	} {
+		if _, err := feed.TakeFor(forwarder, page); !errors.Is(err, ErrForwarderCommunityRefused) {
+			t.Errorf("%s: %v", what, err)
+		}
+		world.settle(forwarder)
+		if names := world.stored("community-"); !slices.Equal(names, held) {
+			t.Errorf("%s kept %v", what, names)
+		}
+	}
+	if status := forwarder.Status(); !proto.Equal(status.Tip, tip) || world.headAlarmCount(SidecarHeadAlarmFork) != 0 || world.headAlarmCount(SidecarHeadAlarmWithheld) != 0 {
+		t.Fatalf("another store's pages: %+v, %v", status, world.events.list())
+	}
+
+	standing, err := feed.TakeFor(forwarder, &ForwarderCommunityPage{GenesisSha256: anchored[:]})
+	if err != nil || !proto.Equal(standing.Tip, tip) {
+		t.Fatalf("the anchored log's empty page: %+v, %v", standing, err)
+	}
+	if err := community.send(context.Background(), &ForwarderCommunityPage{GenesisSha256: anchored[:], Entries: entries}); err != nil {
+		t.Fatal(err)
+	}
+	if status := forwarder.Status(); !proto.Equal(status.Tip, tip) || world.headAlarmCount(SidecarHeadAlarmFork) != 1 {
+		t.Fatalf("a fork in the anchored log's name: %+v, %v", status, world.events.list())
+	}
+}
+
 // A run whose whole log compiles before its GKM page arrives. Neither the generation nor its delivery moves
 // the config pin. The sealed addresses still have to open when the component retries that generation.
 func TestForwarderCommunityGkmCompletesAtAnUnchangedPin(t *testing.T) {

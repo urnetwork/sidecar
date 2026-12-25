@@ -237,6 +237,8 @@ func (self *recordIndexHost) step(ctx context.Context) time.Time {
 			self.args.log.Infof("[record]the index files of %s wait: %s", logId, err)
 		}
 	}
+	// an ERASE that a build above read is looked at AgainAge from now, not from the next step, up to AgainAge away
+	self.noteErasures()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	next := time.Time{}
