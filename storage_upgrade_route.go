@@ -8,9 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
+	"weak"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 const (
@@ -30,6 +34,9 @@ type storageHostedView struct {
 	repoIds []Id
 	// The devices that storage still comes from.
 	sources []Id
+	// api names the hosted store as the network's, whatever the log says: a device that was away reads no log at home
+	// once the store there is gone.
+	hosted bool
 }
 
 type storageHostedReposArgs struct {
@@ -44,9 +51,15 @@ type storageHostedReposArgs struct {
 	// The hosted store has the log and the settings, and by the log nothing comes from a device any more. An error has
 	// the hosted store asked again.
 	Settled func() error
-	Ctx     context.Context
-	Clock   Clock
-	Log     Logger
+	// Asks the store in use about one repo.
+	AskHome func(ctx context.Context, repoId Id) error
+	// The hosted store's endpoints.
+	Evs func() (StorageEndpoint, error)
+	Gkm func() (StorageEndpoint, error)
+	// The life of the Sidecar.
+	Ctx   func() context.Context
+	Clock Clock
+	Log   Logger
 }
 
 // Where a network's repos are while its storage moves to the hosted store: one that is active there is there, and any
@@ -235,12 +248,16 @@ func (self *storageHostedRepos) moving(view *storageHostedView) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.loadWithLock()
-	return self.logThere || len(self.repoIds) != 0 || view != nil && len(view.sources) != 0
+	return self.logThere || len(self.repoIds) != 0 || view != nil && (view.hosted || len(view.sources) != 0)
 }
 
-// Asks the hosted store in the background where that is due: at the first use after a start, and when a source came or
-// went in the log.
+// Asks the hosted store in the background where that is due: at the first use after a start, when a source came or went
+// in the log, and until the end of a move is taken in.
 func (self *storageHostedRepos) wake() {
+	self.wakeFor(false)
+}
+
+func (self *storageHostedRepos) wakeFor(silent bool) {
 	view := self.args.View()
 	if view == nil || !self.moving(view) {
 		return
@@ -248,7 +265,8 @@ func (self *storageHostedRepos) wake() {
 	due := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.askedAt.IsZero() || !slices.Equal(self.askedSources, view.sources) && self.restedWithLock()
+		return self.askedAt.IsZero() ||
+			self.restedWithLock() && (silent || !slices.Equal(self.askedSources, view.sources) || self.overWithLock(view))
 	}()
 	if !due {
 		return
@@ -260,13 +278,13 @@ func (self *storageHostedRepos) wake() {
 	}
 	go func() {
 		defer func() { <-self.asking }()
-		err := self.askHeld(self.args.Ctx, view)
+		ctx := self.args.Ctx()
+		err := self.askHeld(ctx, view)
 		if err == nil {
-			err = self.settle(self.args.Ctx, view)
+			err = self.settle(ctx, view)
 		}
 		if err != nil {
 			self.args.Log.Infof("[storage]the hosted store was not asked what moved: %s", err)
-			self.askAgain()
 		}
 	}()
 }
@@ -331,7 +349,12 @@ func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHosted
 // now is the whole of it, and the last source ends only once its store is empty. Never on the goroutine of a call: a read
 // of the log can wait for one.
 func (self *storageHostedRepos) settle(ctx context.Context, view *storageHostedView) error {
-	if len(view.sources) != 0 || !self.has(view.configRepoId) {
+	over := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.overWithLock(view)
+	}()
+	if !over {
 		return nil
 	}
 	if err := self.args.CatchUp(ctx); err != nil {
@@ -343,9 +366,269 @@ func (self *storageHostedRepos) settle(ctx context.Context, view *storageHostedV
 	return self.args.Settled()
 }
 
-// Has a wake ask again once storageHostedReposAskInterval has passed.
-func (self *storageHostedRepos) askAgain() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.askedSources = []Id{{}}
+// Whether the move is over by the log as this device has it.
+func (self *storageHostedRepos) overWithLock(view *storageHostedView) bool {
+	return len(view.sources) == 0 && self.repoIds[view.configRepoId]
+}
+
+// See storageRepoRoute. The store at home says of a repo of its own that it moved. Where it is silent the hosted store is
+// asked, and gkm at home, which gives no reason, has evs there asked.
+func (self *storageHostedRepos) left(ctx context.Context, repoId Id, err error) bool {
+	if claim, ok := StorageMoveClaimOf(err); ok {
+		if claim.Mode != StorageModeHosted {
+			return false
+		}
+		self.add(repoId)
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	switch {
+	case storeSilent(err):
+		self.ask(ctx)
+	case gkmRepoRefused(err) && self.moving(self.args.View()):
+		if claim, ok := StorageMoveClaimOf(self.args.AskHome(ctx, repoId)); ok && claim.Mode == StorageModeHosted {
+			self.add(repoId)
+		}
+	}
+	return self.has(repoId)
+}
+
+// See storageRepoRoute.
+func (self *storageHostedRepos) hostedEvs() (StorageEndpoint, error) {
+	return self.args.Evs()
+}
+
+// See storageRepoRoute.
+func (self *storageHostedRepos) hostedGkm() (StorageEndpoint, error) {
+	return self.args.Gkm()
+}
+
+// What the store in use said to a call that it refused or left unanswered. False where the network's storage isn't on its
+// way to the hosted store by it, so that the device may follow the answer as a whole (followStoreMoved).
+func (self *storageHostedRepos) heard(err error) bool {
+	claim, moved := StorageMoveClaimOf(err)
+	switch {
+	case !moved:
+		if storeSilent(err) {
+			self.wakeFor(true)
+		}
+		return true
+	case claim.HolderId != nil && *claim.HolderId == (Id{}):
+		self.setLog(true)
+		return true
+	}
+	return claim.Mode == StorageModeHosted
+}
+
+// The log's client while the hosted store has the log and the store at home is still in use.
+type storageHostedLogClient struct {
+	log    ConfigLogClient
+	hosted *storageHostedRepos
+}
+
+var _ ConfigLogClient = (*storageHostedLogClient)(nil)
+
+// Goes back to the store at home only on api's word that it doesn't have the log, never for want of an answer.
+func (self *storageHostedLogClient) heard(err error) {
+	var apiError *SidecarApiError
+	if errors.As(err, &apiError) && apiError.Status == http.StatusConflict && apiError.Code == storageLogLocalCode {
+		self.hosted.setLog(false)
+	}
+}
+
+func (self *storageHostedLogClient) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	projection, err := self.log.ReadConfigProjection(ctx, after)
+	self.heard(err)
+	return projection, err
+}
+
+func (self *storageHostedLogClient) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
+	pin, err := self.log.PublishConfigBase(ctx, base)
+	self.heard(err)
+	return pin, err
+}
+
+func (self *storageHostedLogClient) PostConfigReseed(ctx context.Context, upload *ConfigReseedUpload) (*ConfigReseedAnswer, error) {
+	answer, err := self.log.PostConfigReseed(ctx, upload)
+	self.heard(err)
+	return answer, err
+}
+
+func (self *storageHostedLogClient) PostConfigDelta(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
+	pin, err := self.log.PostConfigDelta(ctx, signed)
+	self.heard(err)
+	return pin, err
+}
+
+func (self *storageHostedLogClient) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
+	pin, err := self.log.PostConfigProjection(ctx, base)
+	self.heard(err)
+	return pin, err
+}
+
+// This Sidecar's list, kept with its store tracker, which holds nothing that keeps the Sidecar.
+func (self *Sidecar) hostedRepos() *storageHostedRepos {
+	tracker := self.storeTracker()
+	tracker.stateLock.Lock()
+	defer tracker.stateLock.Unlock()
+	if tracker.hostedRepos == nil {
+		tracker.hostedRepos = newSidecarHostedRepos(tracker)
+	}
+	return tracker.hostedRepos
+}
+
+func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
+	device := tracker.sidecar
+	sidecar := device.Value()
+	clock, log := clockOrReal(sidecar.clock), sidecar.log
+	held := func() (*Sidecar, error) {
+		if sidecar := device.Value(); sidecar != nil {
+			return sidecar, nil
+		}
+		return nil, ErrSidecarClosed
+	}
+	endpoint := func(of func(*StorageStoreHandle) StorageEndpoint) func() (StorageEndpoint, error) {
+		return func() (StorageEndpoint, error) {
+			sidecar, err := held()
+			if err != nil {
+				return StorageEndpoint{}, err
+			}
+			handle := sidecar.hostedStoreHandle()
+			return of(handle), handle.Err()
+		}
+	}
+	evsAt := func(sidecar *Sidecar, endpoint StorageEndpoint) *evsHttp {
+		http := &evsHttp{settings: sidecar.settings.Evs, clock: clock}
+		http.setEndpoint(endpoint)
+		return http
+	}
+	repos := newStorageHostedRepos(&storageHostedReposArgs{
+		Store: func() (SidecarStore, error) {
+			sidecar, err := held()
+			if err != nil {
+				return nil, err
+			}
+			store, _, err := sidecar.storageStateStore()
+			return store, err
+		},
+		View: storageHostedViewOf(device),
+		Evs:  endpoint((*StorageStoreHandle).Evs),
+		Gkm:  endpoint((*StorageStoreHandle).Gkm),
+		CatchUp: func(ctx context.Context) error {
+			sidecar, err := held()
+			if err != nil {
+				return err
+			}
+			follower := sidecar.ConfigFollower()
+			if follower == nil || follower.Client() == nil {
+				return ErrSidecarActNoAuthority
+			}
+			return follower.Client().CatchUp(ctx)
+		},
+		Ctx: func() context.Context {
+			if sidecar := device.Value(); sidecar != nil && sidecar.ctx != nil {
+				return sidecar.ctx
+			}
+			return context.Background()
+		},
+		Clock: clock,
+		Log:   log,
+	})
+	repos.args.Ask = func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
+		sidecar, err := held()
+		if err != nil {
+			return nil, err
+		}
+		hosted, err := repos.args.Evs()
+		if err != nil {
+			return nil, err
+		}
+		return evsAt(sidecar, hosted).activeRepos(ctx, configRepoId, repoIds)
+	}
+	repos.args.AskHome = func(ctx context.Context, repoId Id) error {
+		sidecar, err := held()
+		if err != nil {
+			return err
+		}
+		tracker := sidecar.storeTracker()
+		tracker.stateLock.Lock()
+		inUse := tracker.inUse.clone()
+		tracker.stateLock.Unlock()
+		home := sidecar.StoreHandle(inUse)
+		if err := home.Err(); err != nil || storageRefHosted(inUse) {
+			return err
+		}
+		return evsAt(sidecar, home.Evs()).callMessage(ctx, &evsCall{
+			route: "GET /evs/v1/repos/{repo_id}", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId),
+			repoId: repoId, role: evsScopeRead,
+		}, nil)
+	}
+	repos.args.Settled = func() error {
+		sidecar, err := held()
+		if err != nil {
+			return err
+		}
+		return sidecar.leaveHomeStore(repos)
+	}
+	return repos
+}
+
+// What this Sidecar's verified log says of a storage that moves, worked out once for each state.
+func storageHostedViewOf(device weak.Pointer[Sidecar]) func() *storageHostedView {
+	var stateLock sync.Mutex
+	var of weak.Pointer[ConfigState]
+	var kept *storageHostedView
+	return func() *storageHostedView {
+		sidecar := device.Value()
+		if sidecar == nil {
+			return nil
+		}
+		state, err := sidecar.verifiedConfigState()
+		if err != nil {
+			return nil
+		}
+		hosted := sidecar.storageModeKnown() && storageRefHosted(sidecar.currentStoreRef())
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		if kept == nil || of.Value() != state {
+			acl, err := state.Acl()
+			if err != nil {
+				return nil
+			}
+			configRepoId, ok := acl.ConfigRepoId()
+			if !ok {
+				return nil
+			}
+			view := &storageHostedView{configRepoId: configRepoId, repoIds: acl.RepoIds()}
+			for _, source := range state.HostedStorageSources() {
+				view.sources = append(view.sources, source.SidecarId)
+			}
+			of, kept = weak.Make(state), view
+		}
+		view := *kept
+		view.hosted = hosted
+		return &view
+	}
+}
+
+// Goes over to the hosted store for everything, once nothing comes from a device any more. The device whose store it was
+// goes over as it removes that store (storageTeamMover.leaveHome).
+func (self *Sidecar) leaveHomeStore(repos *storageHostedRepos) error {
+	tracker := self.storeTracker()
+	tracker.stateLock.Lock()
+	inUse, selection := tracker.inUse.clone(), tracker.selection
+	tracker.stateLock.Unlock()
+	identity := self.currentIdentity()
+	if identity == nil || inUse.HolderId != nil && *inUse.HolderId == identity.SidecarId {
+		return nil
+	}
+	if !storageRefHosted(inUse) {
+		if _, err := self.followStoreMoved(&selection, StorageMoveClaim{Mode: StorageModeHosted}); err != nil {
+			return err
+		}
+	}
+	repos.clear()
+	return nil
 }

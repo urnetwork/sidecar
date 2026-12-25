@@ -29,7 +29,7 @@ func newTestHostedRepos(t *testing.T, store SidecarStore, clock *evsTestClock, s
 		},
 		CatchUp: func(ctx context.Context) error { stand.caught += 1; return nil },
 		Settled: func() error { stand.settled += 1; return nil },
-		Ctx:     t.Context(), Clock: clock, Log: loggerOrDefault(nil),
+		Ctx:     t.Context, Clock: clock, Log: loggerOrDefault(nil),
 	})
 }
 

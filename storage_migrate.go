@@ -712,7 +712,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	args.ForgetServiceToken = endpoint.ForgetToken
 	args.PeerAuthenticated = endpoint.PeerAuthenticated
 	// This client is pinned to one side of the run. The driver handles the authorized store switch at cut-over.
-	args.observeStoreMove = nil
+	args.observeStoreMove, args.repoRoute = nil, nil
 	return NewEvsClient(&args)
 }
 
