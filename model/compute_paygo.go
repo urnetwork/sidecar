@@ -6,6 +6,7 @@ package model
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
@@ -219,19 +220,119 @@ type ComputePaygoInvoice struct {
 	Blocks    int64
 	Paid      bool
 	Final     bool
+	// A Team's subscription, whose own dunning mails its failures.
+	Team bool
+}
+
+// What an invoice's event did to the usage it bills.
+type ComputePaygoBinding struct {
+	// The blocks whose invoice failed for good: their lots are reversed.
+	Reverse []string
+	// The blocks of an invoice paid after it had failed for good, which Stripe lets a payer do: their lots were
+	// reversed, and the money that came after is credited again.
+	Restore []string
+	// The invoice is paid.
+	Paid bool
+	// The first event that bound this invoice.
+	First bool
+}
+
+// Where a block's money stands, which decides how its unspent part goes back.
+type ComputePaygoBlock struct {
+	CustomerId string
+	// The invoice that bills the block, "" before one does.
+	InvoiceId string
+	Paid      bool
+}
+
+// The market reference of the lot that credits a block again once its written-off invoice was paid after all.
+func ComputePaygoRestoredRef(reference string) string {
+	return reference + "_paid"
+}
+
+// Whether any block has an invoice yet, before which no charge can have paid for one.
+func ComputePaygoInvoicedInTx(ctx context.Context, tx operator.DbTx) (bool, error) {
+	rows, err := tx.Query(ctx, `SELECT EXISTS (SELECT 1 FROM compute_paygo_usage WHERE invoice_id IS NOT NULL)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	invoiced := false
+	if rows.Next() {
+		if err := rows.Scan(&invoiced); err != nil {
+			return false, err
+		}
+	}
+	return invoiced, rows.Err()
+}
+
+// The references of the blocks that invoiceId billed networkId, oldest first.
+func ComputePaygoInvoiceBlocksInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, invoiceId string) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+        SELECT reference FROM compute_paygo_usage WHERE network_id=$1 AND invoice_id=$2 ORDER BY create_time, reference
+    `, networkId, invoiceId)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	references := []string{}
+	for rows.Next() {
+		var reference string
+		if err := rows.Scan(&reference); err != nil {
+			return nil, err
+		}
+		references = append(references, reference)
+	}
+	return references, rows.Err()
+}
+
+// networkId's block behind a lot's market reference, nil where no usage was recorded for it.
+func ComputePaygoBlockInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, marketRef string) (*ComputePaygoBlock, error) {
+	rows, err := tx.Query(ctx, `
+        SELECT customer_id, coalesce(invoice_id, ''), paid FROM compute_paygo_usage
+        WHERE network_id=$1 AND reference IN ($2, $3)
+    `, networkId, marketRef, strings.TrimSuffix(marketRef, ComputePaygoRestoredRef("")))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	block := &ComputePaygoBlock{}
+	if err := rows.Scan(&block.CustomerId, &block.InvoiceId, &block.Paid); err != nil {
+		return nil, err
+	}
+	return block, rows.Err()
+}
+
+// The customer that networkId's usage on a subscription bills, "" where it recorded none there: what tells a
+// subscription the network used before its present one from a stranger's.
+func ComputePaygoUsageCustomerInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, stripeSub string) (string, error) {
+	rows, err := tx.Query(ctx, `
+        SELECT customer_id FROM compute_paygo_usage WHERE network_id=$1 AND stripe_sub=$2 ORDER BY create_time LIMIT 1
+    `, networkId, stripeSub)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	customerId := ""
+	if rows.Next() {
+		if err := rows.Scan(&customerId); err != nil {
+			return "", err
+		}
+	}
+	return customerId, rows.Err()
 }
 
 // Bind the invoice once to its oldest sent usage. Redeliveries always use
-// the same set. Paid and finally failed are terminal. A final retry returns
-// the same lot references in case a previous reversal was interrupted.
-func ComputePaygoInvoiceInTx(ctx context.Context, tx operator.DbTx, invoice *ComputePaygoInvoice) ([]string, bool, error) {
-	reverse, paid, _, err := ComputePaygoBindInvoiceInTx(ctx, tx, invoice)
-	return reverse, paid, err
-}
-
-// Report the first binding from the same snapshot that chooses the usage.
+// the same set. Paid is terminal, a final failure until the payer pays it
+// after all. A final retry returns the same lot references in case a previous
+// reversal was interrupted, and a paid one those to credit again.
+//
+// The first binding is read from the same snapshot that chooses the usage.
 // An invoice remains bound even after its billing mail leaves the outbox.
-func ComputePaygoBindInvoiceInTx(ctx context.Context, tx operator.DbTx, invoice *ComputePaygoInvoice) (reverse []string, paid bool, first bool, err error) {
+func ComputePaygoBindInvoiceInTx(ctx context.Context, tx operator.DbTx, invoice *ComputePaygoInvoice) (*ComputePaygoBinding, error) {
 	rows, err := tx.Query(ctx, `
         WITH matched AS (
             SELECT reference FROM compute_paygo_usage
@@ -243,35 +344,38 @@ func ComputePaygoBindInvoiceInTx(ctx context.Context, tx operator.DbTx, invoice 
             ORDER BY create_time,reference LIMIT $6
         )
         UPDATE compute_paygo_usage SET invoice_id=$3,
-            paid=paid OR ($7 AND NOT final_failure),
-            failed=NOT (paid OR ($7 AND NOT final_failure)),
+            paid=paid OR $7,
+            failed=NOT (paid OR $7),
             final_failure=final_failure OR ($8 AND NOT paid)
         WHERE reference IN (SELECT reference FROM matched UNION ALL SELECT reference FROM eligible)
         RETURNING reference,paid,final_failure,NOT EXISTS (SELECT 1 FROM matched)
     `, invoice.NetworkId, invoice.StripeSub, invoice.InvoiceId, invoice.Start.UTC(), invoice.End.UTC(), invoice.Blocks, invoice.Paid, invoice.Final)
 	if err != nil {
-		return nil, false, false, err
+		return nil, err
 	}
 	defer rows.Close()
+	binding := &ComputePaygoBinding{}
 	var count int64
 	for rows.Next() {
 		var reference string
 		var final bool
-		if err := rows.Scan(&reference, &paid, &final, &first); err != nil {
-			return nil, false, false, err
+		if err := rows.Scan(&reference, &binding.Paid, &final, &binding.First); err != nil {
+			return nil, err
 		}
-		if final {
-			reverse = append(reverse, reference)
+		if final && binding.Paid {
+			binding.Restore = append(binding.Restore, reference)
+		} else if final {
+			binding.Reverse = append(binding.Reverse, reference)
 		}
 		count++
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, false, err
+		return nil, err
 	}
 	if count != invoice.Blocks {
-		return nil, false, false, ErrComputePaygoInvoice
+		return nil, ErrComputePaygoInvoice
 	}
-	return reverse, paid, first, nil
+	return binding, nil
 }
 
 // Any unpaid failed invoice freezes new purchases, even across month ends.

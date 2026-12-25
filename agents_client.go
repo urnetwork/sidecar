@@ -335,6 +335,21 @@ func (self *AgentsClient) place() (*agentsPlace, error) {
 	return place, nil
 }
 
+// Moves place to the judgments that stand now, for what was just read: its read waited, where it had to, until this
+// device's log reached the state its writer signed at (EvsVerifier.VerifyStatement), so a device, an agent or a repo
+// newer than place is known by now, and at place's own state would be none of the network's. Answers whether the state
+// is another than place's was.
+func (self *AgentsClient) followState(place *agentsPlace) (bool, error) {
+	authority, err := self.args.Authority()
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrAgentsUnavailable, err)
+	}
+	before, known := place.authority.(agentsStatedAuthority)
+	now, stated := authority.(agentsStatedAuthority)
+	place.authority = authority
+	return known && stated && before.judgedState() != now.judgedState(), nil
+}
+
 // The keyed label an agent repo named name files (QD-1434), under the network's K_label: an error where this sidecar
 // derives none, so no agent repo is created unlabeled.
 func (self *AgentsClient) agentRepoLabelMac(ctx context.Context, name AgentName) ([]byte, error) {
@@ -406,14 +421,26 @@ func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name
 
 // readCard, of place's agents repo as repo reads it.
 func (self *AgentsClient) readCardFrom(ctx context.Context, place *agentsPlace, repo AgentsRepoAccess, name AgentName) (*AgentCardRead, error) {
-	read, err := agentsReaderCheck(ctx, repo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
-		self.alarm(place.agentsRepoId, version)
-	})
-	if err == nil || errors.Is(err, ErrAgentCardWithheld) {
-		self.wasRead(agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard},
-			agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard})
+	for {
+		passedOver := []*EvsHistoryVersion{}
+		read, err := agentsReaderCheck(ctx, repo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+			passedOver = append(passedOver, version)
+		})
+		if err == nil && 0 < len(passedOver) {
+			// a device newer than place wrote as another's sidecar would: judged again where the log has moved since
+			if moved, stateErr := self.followState(place); stateErr == nil && moved {
+				continue
+			}
+		}
+		for _, version := range passedOver {
+			self.alarm(place.agentsRepoId, version)
+		}
+		if err == nil || errors.Is(err, ErrAgentCardWithheld) {
+			self.wasRead(agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard},
+				agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard})
+		}
+		return read, err
 	}
-	return read, err
 }
 
 // What a store or gkm did not give while the reader had the rest of what it judges a message by. Each is counted for

@@ -2,6 +2,9 @@
 
 package sidecar
 
+// The changes that a device the store left still holds queued, on their way onto its own island, and how they are
+// counted.
+
 import (
 	"context"
 	"errors"
@@ -221,7 +224,9 @@ func TestEvsQueueOnAnotherNetworksStoreCountsWhatWaitsForTheOneLeft(t *testing.T
 	}
 	counted("once an import set them aside", 1, 2)
 	writer.holder.comeBack()
-	writer.deliverAll(t, 4, false)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	writer.requireCommitted(t, change)
 	counted("once its own is delivered", 0, 2)
 }

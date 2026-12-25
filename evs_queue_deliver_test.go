@@ -1212,6 +1212,66 @@ func TestEvsQueueReplaysTheSameFileRequestAfterAnAbortedMove(t *testing.T) {
 	writer.requireCommittedOnceInOrder(t, queueId)
 }
 
+// A site loss takes the base of a change that was sent and not answered, and a repo admin's reseed names the shorter
+// history: the statement can never land there, so the change is sealed again on it and those behind it go on, whether
+// the ref has grown since or not. Until the device has the reseed, it takes nothing from the lower head.
+func TestEvsQueueGoesOnAfterItsBaseWasLost(t *testing.T) {
+	for _, grownCount := range []int{0, 1, 2} {
+		writer := newEvsQueueTestWriter(t)
+		world := writer.world
+		func() {
+			world.config.stateLock.Lock()
+			defer world.config.stateLock.Unlock()
+			world.config.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.signer.sidecarId.Bytes()}}
+		}()
+		writer.commit(t, "lost/seed.txt", []byte("seed"))
+		standing := world.snapshot()
+		writer.commit(t, "lost/gone.txt", []byte("gone"))
+		writer.holder.goAway()
+		sentId := writer.queue(t, "lost/sent.txt", []byte("sent"), 1, nil)
+		behindId := writer.queue(t, "lost/behind.txt", []byte("behind"), 2, nil)
+		writer.holder.comeBack()
+		writer.test.client.writeQueue().killAt = func(point string) error {
+			if point == "sent" {
+				return errEvsQueueTestKill
+			}
+			return nil
+		}
+		if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueTestKill) {
+			t.Fatalf("%d: the kill after SENT: %v", grownCount, err)
+		}
+		writer.restart(t)
+
+		world.restore(standing)
+		if err := writer.test.client.DeliverQueue(t.Context()); err == nil || writer.test.client.QueueCount() != 2 {
+			t.Fatalf("%d: a lower head with no reseed: %v, %d changes wait", grownCount, err, writer.test.client.QueueCount())
+		}
+		version, chain := world.head()
+		reseed, err := SignEvsReseed(world.signer.sign, world.repoId, world.refId, version, chain, []byte("incident"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.test.client.verifier.AcceptReseed(reseed, world.repoId, world.refId, world.headSummaryNow()); err != nil {
+			t.Fatal(err)
+		}
+		if 0 < grownCount {
+			phone := writer.otherWriter(t, "phone")
+			for i := range grownCount {
+				if _, err := phone.write(t, fmt.Sprintf("lost/phone-%d.txt", i), []byte("phone")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		// the loss is read back from the store, as a device started since has it
+		writer.restart(t)
+		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+			t.Fatalf("%d: a round after the loss: %v", grownCount, err)
+		}
+		writer.requireCommittedOnceInOrder(t, sentId, behindId)
+		writer.requireRead(t, "lost/sent.txt", []byte("sent"))
+	}
+}
+
 // A push that found the holder gone before it was sent has nothing to wait for: the same statement goes at the next round
 // that reaches the holder, however often it was tried, from the caller's own try and from a delivery alike.
 func TestEvsQueueSendsAgainAPushThatNeverReachedTheHolder(t *testing.T) {

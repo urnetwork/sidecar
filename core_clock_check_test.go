@@ -6,7 +6,8 @@
 // check ends them at once, a stream reset with RST_REVOKED and a forward closed with its connections, while one whose
 // end is still ahead is armed again from the wall clock and ends at its end, not later; Sidecar.CheckClock reaches the
 // sockets component and passes over a component with no clock; a revocation acts at once with no check, which a check
-// after it keeps; and ur share's expiry the host slept past ends the share at the check, its stream reset.
+// after it keeps; a registrar's set goes at the check once the host slept past its heartbeat; and ur share's expiry
+// the host slept past ends the share at the check, its stream reset.
 
 package sidecar
 
@@ -149,6 +150,41 @@ func TestSocketListenCheckClockKeepsWhatIsNotDueAndARevocation(t *testing.T) {
 	if count := listener.inflightCount(); count != 0 {
 		t.Fatalf("%d in flight", count)
 	}
+}
+
+// A device that slept past its leases sends its set at the check, where its heartbeat's wait, standing on the awake
+// clock, would have run up to an interval more with the device on no ticket.
+func TestSocketRegistrarCheckClockRenewsTheLeasesTheDeviceSleptPast(t *testing.T) {
+	clock := newTestSleepingClock(newTestSocketClock())
+	component, err := NewSocketComponent(t.Context(), &SocketComponentArgs{
+		NetworkId: testRegistrarNetworkId,
+		Settings:  DefaultSidecarSocketSettings(),
+		Sign:      newTestSocketSigner("a").sign,
+		Clock:     clock,
+		Log:       NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(component.Close)
+	world := &testSocketRegistrarWorld{service: newTestSocketService(), registrar: component.registrar}
+	world.registrar.attach(t.Context(), world.service.registrations, newTestSocketSigner("a").publicKey())
+	if _, err := world.registrar.add(testSocketArgs("tls/443/blog")); err != nil {
+		t.Fatal(err)
+	}
+	first := world.awaitCall(t)
+	world.answerAndSettle(t, first, first.answerOf(SocketRegistrationStatusOk))
+
+	clock.sleep(time.Minute)
+	if 0 < len(world.service.calls) {
+		t.Fatal("a round with neither the heartbeat's time nor a check")
+	}
+	component.CheckClock()
+	renewed := world.awaitCall(t)
+	if len(renewed.args.Registrations) != 1 || renewed.args.SetVersion <= first.args.SetVersion {
+		t.Errorf("the renewal %+v", renewed.args)
+	}
+	renewed.answerAll(SocketRegistrationStatusOk)
 }
 
 // A component that counts its clock checks.

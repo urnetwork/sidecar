@@ -144,6 +144,10 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 	if runs, err := run.network.Runs(); err == nil {
 		if file, err := runs.Get(run.runId); err == nil {
 			sessionIds = slices.Clone(file.SessionIds)
+			if len(harnessVersion) != 0 && file.HarnessVersion != string(harnessVersion) {
+				// for an agent's report of a failure alone, which without it names the harness and no version
+				runs.SetHarnessVersion(ctx, run.runId, string(harnessVersion))
+			}
 		}
 	}
 	if len(sessionIds) == 0 && state.SessionId != "" {

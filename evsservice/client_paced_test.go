@@ -1,7 +1,7 @@
 // QD-1402: the routes mark exactly the store requests whose bodies move at a client's own pace
 // (sidecar.WithBlobClientPaced), which the file clusters send outside their cap on a host's connections: a segment
-// upload's PutStream, and the slots, map parts and segment ranges a read streams to its client; never a push's reads,
-// a read's rounds or the pages and records it reads whole.
+// upload's PutStream, and the map parts and segment ranges a read streams to its client; never a push's reads, a read's
+// rounds or the slots, pages and records it reads whole.
 
 package evsservice
 
@@ -31,8 +31,8 @@ func TestSegmentUploadGoesAtItsClientsPace(t *testing.T) {
 	}
 }
 
-// A push marks none of its requests. A read marks the GETs of the slot, the map part and the segment range it
-// streams, found or missing, and nothing it reads whole: its statements, the push record it names, its pages.
+// A push marks none of its requests. A read marks the GETs of the map part and the segment range it streams, found or
+// missing, and nothing it reads whole: its statements, the slot and the push record it names, its pages.
 func TestReadStreamsItsObjectsAtItsClientsPace(t *testing.T) {
 	fixture := newPushFixture(t, nil)
 	token := fixture.token(fixture.check.signerId)
@@ -64,7 +64,6 @@ func TestReadStreamsItsObjectsAtItsClientsPace(t *testing.T) {
 		t.Fatalf("objects %v", reply.objects)
 	}
 	wantMetadata := []string{
-		sidecartest.FaultOpGet + " " + SlotKey(fixture.check.repoId, slotId),
 		sidecartest.FaultOpGet + " " + PathMapKey(fixture.check.repoId, fixture.check.refId, readMap.GetPathEpoch(), readMap.GetMapSha256(), readMap.GetPart()),
 	}
 	if got := fixture.host.Blobs.ClientPacedRequests("meta-1"); !slices.Equal(got, wantMetadata) {

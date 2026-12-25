@@ -148,7 +148,7 @@ func (preview *ProgramTemplatePreview) addFormatters(repo *ProgramTemplateReposi
 	template := *guardrails.Template
 	template.Checks = nil
 	for _, check := range guardrails.Template.Checks {
-		if check.Reader != "paths" && check.Reader != "format-diff" && check.When != "biome-format" && check.Tool != "SwiftFormat" {
+		if !check.formats() {
 			continue
 		}
 		check.Command = slices.Clone(check.Command)
