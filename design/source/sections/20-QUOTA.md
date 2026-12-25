@@ -176,6 +176,8 @@ func NetworkSidecarLimits(ctx context.Context, networkId server.Id) *ProSidecarL
 
 **A Team for somebody whose storage is on their own devices (owner decision 1322, the owner's own; being built, 2026-12-25).** A Team's storage and its signed log are on our servers. Who set up Burner or Bot on Community or Pro has both on their own devices, so the upgrade moves them first (§11.12, §7.9's upgrade row). That move is part of the first release, which waits for it. Until it works, such a person is refused a Team in a plain sentence, before any money is taken. A compute plan can be bought without it, since its storage may stay on the devices. The move the other way, from our servers to a device, stays off.
 
+**How the move goes** (owner decision 1329; being built, 2026-12-25). Any Owner's device that holds the whole log may start it. The network's settings and log move before the payment, which costs nothing, and the files after it. Each repo is freed at its source once it is active on our servers. A network that moved and pays nothing may store 256 MiB there.
+
 ### 20.6 X11: what counts toward the transfer balance
 
 Decided (Q-QUOTA-2, Q-QUOTA-5, Q-QUOTA-6).

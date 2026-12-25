@@ -142,7 +142,7 @@ auth code  auth_code gains api_key_id; /auth/code-login refuses a code whose key
 
 **Changing the admins** (owner decision 1127). **Decided, not built (2026-12-23):** no code outside tests signs an `AdminSet` yet. Our apps and `ur` keep one proposed `AdminSet` open at a time (7.9's proposal row). It ends after 3 days, by its `not_after`; a newer one replaces it; and it can be withdrawn. Our core signs only the newest one. It never writes or proposes a threshold above n - 1, so the loss of one admin never locks a Team out. With two admins one signature is enough (7.9), so a thief with one admin's device can act first; a third admin or a recovery key is the remedy. Another build can still sign the older proposal until it ends: a withdrawal that every reader honors needs a format change, which comes with the role record.
 
-**Making or removing an Owner** (owner decision 1315, the owner's own; in the core, its tests not run yet, 2026-12-25). As long as the Team has an Owner, one of the signatures that such a change needs is an Owner's: by a device which that Owner agreed to, or by their recovery key. A proposal that has its signatures and no Owner's stays open for one. So a Team whose only Owner is gone, and left no recovery key, can never name a new one. The apps advise a second Owner.
+**Making or removing an Owner** (owner decision 1315, the owner's own; in the core, its tests not run yet, 2026-12-25). As long as the Team has an Owner, one of the signatures that such a change needs is an Owner's: by a device which that Owner agreed to, or by their recovery key. A new device that Admins let in for an Owner doesn't sign as that Owner until one of the Owner's own devices or their recovery key has confirmed it (owner decision 1338). A proposal that has its signatures and no Owner's stays open for one. So a Team whose only Owner is gone, and left no recovery key, can never name a new one. The apps advise a second Owner.
 
 **A Team's own role in the signed records** (owner decisions 1286, 1290 and 1314; the form is settled, its code being built, 2026-12-25). It has two halves with the same role ID.
 
@@ -257,7 +257,11 @@ Ask at first sign-in and again for added consent. `GET /oauth/charge-grants` lis
 
 **Client accounting (QD-1620, QD-1622).** §7.4 counts auth-key clients with API-key clients. A lifetime without egress exempts a top-level client only from the session cap. Client removal frees its sessions.
 
-**Key names (QD-1763).** Keep each auth key’s name under its ID in the network’s encrypted config. Other readers see it after sync. The server stores no name, so §2.8 gains no field.
+**Key names (QD-1763; owner decision 1330; written, not joined yet, 2026-12-25).** An auth key may have a name, which is kept sealed beside the key on our server. A device seals it under a key derived from the config repo's own, bound to the network, the key's ID and the generation, and pads it, so only the network's devices can read it. The server can hide a name or hand out an older one, but it can't read one, write one or move one to another key.
+
+- `POST /network/auth-key-name` with `auth_key_id` and `sealed_name`, at most 560 bytes, for the key's creator and for whoever may revoke the key. `GET /network/auth-keys` gives it back with the key.
+- The key is made first, since its ID is part of what is sealed. If the name can't be kept, the key works without one and the page says so.
+- Nothing is decided by a name. A page that ends a key also shows who made it and when.
 
 | Credential | Lifetime | Acts as |
 |---|---|---|

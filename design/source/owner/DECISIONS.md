@@ -8493,3 +8493,60 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1325. **Whose is the sample network on the new products page?**
     - Statement: asked whose network `bitprecipice` is, the owner chose “It’s mine, keep it (Recommended)” (2026-12-25).
     - Answer: The owner’s, so the name stays. Before the page goes online we check that the name is registered.
+
+1326. **May the Android and iPhone apps carry Google’s engine for models on the device?**
+    - Statement: asked how the apps’ Licenses page should treat two notices with GPL text in the engine’s archive for all platforms, the owner answered “is litert-lm is apache 2 we can bundle it, what is the issue?” (2026-12-25).
+    - Answer: Yes, the engine (LiteRT-LM, Apache-2.0) is bundled.
+    - The lead’s part, which the owner can change: the Licenses page leaves the two notices out, as Google’s own notices for the Android package and the iPhone framework do.
+
+1327. **May finished code join the release’s work before its second reading?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes, as soon as it compiles, since joining isn’t releasing. The reading stays a condition of the release.
+
+1328. **What does the mail edge do with a TLS 1.2 record whose number it has seen before?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: It refuses the record. The proof’s circuits don’t change.
+
+1329. **How does a network’s storage move to our servers?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Settings and log move before the payment, which costs nothing, and files after it. Any Owner’s device that holds the whole log may start it. Each repo is freed at its source once it is active with us.
+    - A network that moved and pays nothing may store 256 MiB with us.
+    - It gives 1322 its form.
+
+1330. **Where is an auth key’s name kept?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Sealed, on our server, beside the key. Only the network’s own devices can read it.
+    - It changes the place that QD-1763 named, the network’s encrypted config, and keeps its purpose: we can’t read the name.
+
+1331. **What does the Linux app do differently in the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: It has no page for using a passkey. It doesn’t promise that secrets stay out of pictures of the screen. Erasing on a signed-out computer follows the phones’ rule. Asking again about a deletion that wasn’t confirmed may end with the sign-out.
+
+1332. **How does a person see what a rule in Burner would do and did?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: “See lists” shows the lists that the rule would leave, before it is turned on. “Unsubscribed from …” opens the history. It is the same in every app.
+
+1333. **Which parts of the log and the store come after the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: A chain of the policy’s signed records; devices without a full copy that follow what a store dropped; and a faster reading of long logs. The second has to be there before any store drops anything.
+    - An agent’s request for input on ur.io doesn’t hold the release either, since no session waits there without an answer.
+
+1334. **Does a browser extension that is turned off hold up `ur`?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Not in the first release: it counts as clean. A check of it comes later. It adds to 283.
+
+1335. **Does paying ask for the account’s sign-in first?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: No, in no desktop app. It narrows 1304.
+
+1336. **When does the desktop app try out the engine for local models?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: When a page is about to offer a model, on Windows as on Linux, and not at each start of the app.
+
+1337. **What do the release branches of `warp`, `sn` and `proxy` start from?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: They hold what is on each repository’s public `sidecar` branch too. It carries on 1311.
+
+1338. **May a device that Admins let in for an Owner sign as that Owner?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Not until one of the Owner’s own devices, or their recovery key, has confirmed it. It follows from 1315.

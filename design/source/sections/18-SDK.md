@@ -1873,7 +1873,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* owner decision 88; §2.8 ext-8.
 
-**D-SDK-11 (proposed; owner decision 1304).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3): they keep no network credential that another program can read. *Why:* I-6; owner decision 45; same-user agents read both stores. *Settled by the owner 2026-12-25 for the desktop:* on Windows and Linux the sign-in is held in memory only. After each start the first account page asks for it once, and the VPN, Burner and Bot go on without it. On the Mac the file is sealed so that only our app can read it. The core's and the sdk's parts are written, and their tests haven't run yet.
+**D-SDK-11 (proposed; owner decision 1304).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3): they keep no network credential that another program can read. *Why:* I-6; owner decision 45; same-user agents read both stores. *Settled by the owner 2026-12-25 for the desktop:* on Windows and Linux the sign-in is held in memory only. After each start the first account page asks for it once, and the VPN, Burner and Bot go on without it. On the Mac the file is sealed so that only our app can read it. The core's and the sdk's parts are written, and their tests haven't run yet. Paying doesn't ask for the sign-in first, in any desktop app (owner decision 1335).
 
 **D-SDK-12 (proposed).** ur.io's hosted DeviceLocal runs no sidecar or bridge, and 18.3's hosted check marks it for §8.10's gate. *Why:* I-10.
 
