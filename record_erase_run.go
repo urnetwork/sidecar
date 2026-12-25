@@ -25,6 +25,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -264,8 +265,8 @@ func (self *RecordEraser) PlanAll(ctx context.Context, args *RecordEraseArgs) (*
 	return plan, nil
 }
 
-// Erases args' entries in as many erasures as EntryCount takes, stopping at the first that fails: the results of
-// those that ran.
+// Erases args' entries in as many erasures as EntryCount takes and the log's search index has room for, stopping at the
+// first that fails: the results of those that ran.
 func (self *RecordEraser) EraseAll(ctx context.Context, args *RecordEraseArgs) ([]*RecordEraseResult, error) {
 	if args == nil || len(args.EntryIds) == 0 {
 		return nil, fmt.Errorf("%w: an erasure names its entries", ErrRecordEraseInvalid)
@@ -275,11 +276,35 @@ func (self *RecordEraser) EraseAll(ctx context.Context, args *RecordEraseArgs) (
 	for start := 0; start < len(args.EntryIds); start += batch {
 		part := *args
 		part.EntryIds = args.EntryIds[start:min(start+batch, len(args.EntryIds))]
-		result, err := self.Erase(ctx, &part)
+		erased, err := self.eraseInRoom(ctx, &part)
+		results = append(results, erased...)
 		if err != nil {
 			return results, err
 		}
-		results = append(results, result)
+	}
+	return results, nil
+}
+
+// Erases args' entries as one erasure, or as several of fewer entries each where one of them all is more than the log's search
+// index has room for. ErrRecordEraseTooLarge is left for an entry that is too large by itself.
+func (self *RecordEraser) eraseInRoom(ctx context.Context, args *RecordEraseArgs) ([]*RecordEraseResult, error) {
+	result, err := self.Erase(ctx, args)
+	if err == nil {
+		return []*RecordEraseResult{result}, nil
+	}
+	if !errors.Is(err, ErrRecordEraseTooLarge) || len(args.EntryIds) < 2 {
+		return nil, err
+	}
+	results := []*RecordEraseResult{}
+	half := len(args.EntryIds) / 2
+	for _, entryIds := range [][]Id{args.EntryIds[:half], args.EntryIds[half:]} {
+		part := *args
+		part.EntryIds = entryIds
+		erased, err := self.eraseInRoom(ctx, &part)
+		results = append(results, erased...)
+		if err != nil {
+			return results, err
+		}
 	}
 	return results, nil
 }
