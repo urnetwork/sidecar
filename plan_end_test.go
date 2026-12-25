@@ -222,3 +222,60 @@ func TestPlanLostDeviceOffersReplace(t *testing.T) {
 		t.Fatal(lifecycle.Events())
 	}
 }
+
+// Leaves an attempt to renew id's login standing, as a device that stopped in the middle of it does. A lost one is a
+// login no device renews any more.
+func (self *testSigninWorld) abandonRenewal(id sidecar.Id, lost bool) {
+	self.t.Helper()
+	if _, err := self.deviceA.Plans.Update(self.t.Context(), id, func(connection *sidecar.Connection) (*sidecar.Connection, error) {
+		token := connection.Tokens[0]
+		connection.Refresh = &sidecar.ConnectionRefresh{AttemptId: make([]byte, sidecar.DefaultOauthSettings().RefreshAttemptIdByteCount),
+			SidecarId: sidecar.NewId(), ClientId: token.ClientId, Generation: token.Generation, AtMs: self.world.Clock().Now().UnixMilli()}
+		if lost {
+			connection.State, connection.Reason = sidecar.ConnectionStateRejected, sidecar.ConnectionReasonRefreshLost
+		}
+		return connection, nil
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// A renewal whose answer was lost asks the person to sign in again, and stops them from neither disconnecting nor leaving.
+func TestPlanDisconnectAfterALostRenewal(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, true)
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !result.Revoked || !result.Deleted || !fixture.world.Deleted(id) {
+		t.Fatalf("a login whose renewal was lost stays: %+v, %v", result, err)
+	}
+	id = fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, true)
+	left, err := fixture.deviceA.Device.Lifecycle().Leave().Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed})
+	if err != nil || len(left.Plans) != 1 || !fixture.world.Deleted(id) {
+		t.Fatalf("a lost renewal stops the person from leaving: %+v, %v", left, err)
+	}
+}
+
+// While a device is renewing a login no other ends it, and nothing is asked of the company, since the new token is that
+// device's alone. A device that stopped in the middle holds the person up for the attempt's wait and no longer.
+func TestPlanEndWaitsForARenewalInFlightOnly(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, false)
+	requests := len(fixture.browser.Requests())
+	if _, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs()); !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) {
+		t.Fatalf("a login being renewed was disconnected: %v", err)
+	}
+	if _, err := fixture.end.Replace(t.Context(), &sidecar.PlanReplaceArgs{Origin: sidecar.SidecarActConfirmed, PlanId: sidecar.PlanIdChatGpt}); !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) {
+		t.Fatalf("a login being renewed was replaced: %v", err)
+	}
+	if asked := len(fixture.browser.Requests()) - requests; asked != 0 || fixture.world.Connection(id).State != sidecar.ConnectionStateActive {
+		t.Fatalf("a refused end asked the company %d times", asked)
+	}
+	fixture.world.Advance(sidecar.DefaultOauthSettings().StrictAttemptWait)
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !result.Deleted || !fixture.world.Deleted(id) {
+		t.Fatalf("a device that stopped in its renewal still holds the login: %+v, %v", result, err)
+	}
+}

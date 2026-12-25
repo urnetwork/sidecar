@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -579,5 +580,164 @@ func TestPlanModelsInPicker(t *testing.T) {
 	}
 	if unpriced.Disabled != "" || unpriced.Worker.Signed || unpriced.Tag.Display != "" || unpriced.Tag.Status != "No tag yet" {
 		t.Errorf("a model the release does not know reads %+v", unpriced)
+	}
+}
+
+// Starts a call whose answer the company holds after its first words, once those have come.
+func (self *testPlanPath) stalled(turn computetest.FakePlanTurn) (<-chan *sidecar.InferEvent, *computetest.ScriptedStall) {
+	self.t.Helper()
+	turn.Stall = computetest.NewScriptedStall(1)
+	self.t.Cleanup(turn.Stall.Release)
+	if err := self.api.Script(turn); err != nil {
+		self.t.Fatal(err)
+	}
+	events, err := self.router.Infer(self.t.Context(), self.request)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for event := range events {
+		if event.Kind == sidecar.InferEventText {
+			break
+		}
+	}
+	<-turn.Stall.Reached()
+	return events, turn.Stall
+}
+
+// The text and the failure of what is left of events.
+func testPlanRest(events <-chan *sidecar.InferEvent) (string, *sidecar.InferError, bool) {
+	var text strings.Builder
+	var failure *sidecar.InferError
+	end := false
+	for event := range events {
+		switch event.Kind {
+		case sidecar.InferEventText:
+			text.WriteString(event.Text)
+		case sidecar.InferEventError:
+			failure = event.Error
+		case sidecar.InferEventEnd:
+			end = true
+		}
+	}
+	return text.String(), failure, end
+}
+
+// A model that reasons answers for minutes: a plan's call has the nine a direct one has, and one that reaches them says so
+// instead of reading as one the person stopped.
+func TestPlanLongAnswerHasItsNineMinutes(t *testing.T) {
+	path := newTestPlanPath(t)
+	turn := computetest.FakePlanTurn{Model: "plain", TextDeltas: []string{"slow ", "answer"}, Usage: computetest.FakeInferenceUsage{InputTokens: 1, OutputTokens: 2}}
+	events, stall := path.stalled(turn)
+	path.world.Advance(9*time.Minute - time.Second)
+	stall.Release()
+	if text, failure, end := testPlanRest(events); text != "answer" || failure != nil || !end {
+		t.Fatalf("an answer of almost nine minutes: %q, %v", text, failure)
+	}
+	events, _ = path.stalled(turn)
+	path.world.Advance(9 * time.Minute)
+	if _, failure, _ := testPlanRest(events); failure == nil || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "9m0s") {
+		t.Fatalf("an answer past nine minutes: %v", failure)
+	}
+}
+
+// An answer the company cut at its output limit arrives, and is not asked for again.
+func TestPlanCutAnswerArrives(t *testing.T) {
+	path := newTestPlanPath(t)
+	if err := path.api.Script(computetest.FakePlanTurn{Model: "plain", TextDeltas: []string{"half"}, Cut: true, Usage: computetest.FakeInferenceUsage{InputTokens: 1, OutputTokens: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := path.router.Infer(t.Context(), path.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, failure, end := testPlanRest(events); text != "half" || failure != nil || !end || len(path.api.Requests()) != 2 {
+		t.Fatalf("a cut answer: %q, %v after %d requests", text, failure, len(path.api.Requests()))
+	}
+}
+
+// Holds the company's list of models until the test lets it go.
+type testPlanSlowList struct {
+	base    http.RoundTripper
+	asked   chan struct{}
+	release chan struct{}
+}
+
+// See http.RoundTripper.
+func (self *testPlanSlowList) RoundTrip(request *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(request.URL.Path, "/models") {
+		self.asked <- struct{}{}
+		select {
+		case <-self.release:
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		}
+	}
+	return self.base.RoundTrip(request)
+}
+
+// A company slow with its daily list holds no picker and no run: the last list shows after five seconds, and the new one
+// once it has come.
+func TestPlanModelsSlowListShowsTheLast(t *testing.T) {
+	path := newTestPlanPath(t)
+	slow := &testPlanSlowList{base: path.transport.base, asked: make(chan struct{}, 1), release: make(chan struct{})}
+	path.transport.base = slow
+	if err := path.api.SetModels([]computetest.FakePlanModel{{Id: "changed", Visible: true, ContextWindow: 4096}}); err != nil {
+		t.Fatal(err)
+	}
+	path.world.Advance(24 * time.Hour)
+	waits := path.world.WaitCount()
+	models := make(chan *sidecar.InferCatalogEntry, 1)
+	go func() {
+		catalog, err := path.router.Catalog(t.Context())
+		if err != nil {
+			t.Error(err)
+			models <- nil
+			return
+		}
+		for _, entry := range catalog.Entries() {
+			if entry.Kind == sidecar.InferCatalogKindPlan {
+				models <- entry
+				return
+			}
+		}
+		models <- nil
+	}()
+	<-slow.asked
+	for due, set := path.world.WaitDue(waits, 5*time.Second); !due; due, set = path.world.WaitDue(waits, 5*time.Second) {
+		<-set
+	}
+	path.world.Advance(5 * time.Second)
+	if entry := <-models; entry == nil || entry.Model != "plain" {
+		t.Fatalf("the picker beside a slow list: %+v", entry)
+	}
+	close(slow.release)
+	for entry := path.model(); entry == nil || entry.Model != "changed"; entry = path.model() {
+		if t.Context().Err() != nil {
+			t.Fatal("the new list never showed")
+		}
+		runtime.Gosched()
+	}
+}
+
+// A list the company did not give is asked for again after a minute, not at each look at the picker.
+func TestPlanModelsFailedListWaitsAMinute(t *testing.T) {
+	path := newTestPlanPath(t)
+	path.world.Advance(24 * time.Hour)
+	if err := path.api.SetModels([]computetest.FakePlanModel{{Id: "bad\nmodel", Visible: true, ContextWindow: 4096}}); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(path.api.Requests())
+	for range 3 {
+		if entry := path.model(); entry == nil || entry.Model != "plain" {
+			t.Fatalf("a failed list: %+v", entry)
+		}
+	}
+	if requests := len(path.api.Requests()) - asked; requests != 1 {
+		t.Fatalf("three looks asked a failing company %d times", requests)
+	}
+	path.world.Advance(time.Minute)
+	path.model()
+	if requests := len(path.api.Requests()) - asked; requests != 2 {
+		t.Fatalf("a minute later the company was asked %d times in all", requests)
 	}
 }
