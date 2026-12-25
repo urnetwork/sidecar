@@ -10791,6 +10791,8 @@ secrets     the record's redaction patterns (DESIGN §16.7) with the person's re
             code, verification_code), since a report is full of error and exit codes, and a link only where it carries
             its secret: a repository's page, a line or a comment of it and a documentation page carry none. A list that
             cannot be read sends nothing, whoever wrote the message and whatever they confirm, and both are told so. A
+            message that waited is scanned once more as it leaves, and one with what its person hid meanwhile stays
+            not_sent until they send it again themselves. A
             match refuses an agent's message, secret_in_message, naming the pattern's class and the span, never the
             match, nothing sent or queued; a person's own message is warned and the person decides, as FB section 10.1
             has it

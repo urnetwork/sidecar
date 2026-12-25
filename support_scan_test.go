@@ -5,9 +5,11 @@ package sidecar
 // The secrets check of what is sent to support (support_scan.go).
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -80,6 +82,67 @@ func TestSupportScanReadsThePersonsList(t *testing.T) {
 	world.host.scanShared = nil
 	if result, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-3"))); err != nil || result.Outcome != SupportOutcomeQueued {
 		t.Fatalf("a plain message: %v", err)
+	}
+}
+
+// A message that waits is scanned again as it leaves: one with what its person hid meanwhile is not sent, but by their own
+// Resend, one no list can be asked about waits on, and one its person confirmed goes.
+func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
+	world := newTestSupportWorld(t)
+	hidden := "blue-harbor-4417"
+	inFile := world.harnessArgs("see the log", testSupportCleanRun("call-2"))
+	inFile.Surface, inFile.Sender, inFile.Run = SupportSurfacePerson, nil, nil
+	inFile.Files = []*SupportFile{{Name: "one.txt", Data: []byte("it stops at " + hidden)}}
+	confirmed := &SupportSendArgs{Surface: SupportSurfacePerson, Text: "I mean " + hidden, SecretConfirmed: true}
+	refs := []string{}
+	for _, args := range []*SupportSendArgs{world.harnessArgs("the sync stops at "+hidden, testSupportCleanRun("call-1")), inFile, confirmed} {
+		sent, err := world.send(args)
+		if err != nil || sent.Outcome != SupportOutcomeQueued {
+			t.Fatalf("a message before its value was hidden: %+v, %v", sent, err)
+		}
+		refs = append(refs, sent.ClientRef)
+	}
+	posted := func() []string {
+		texts := []string{}
+		for _, post := range world.service.snapshot() {
+			texts = append(texts, post.body.Text)
+		}
+		slices.Sort(texts)
+		return texts
+	}
+
+	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
+	world.pass()
+	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden}) {
+		t.Fatalf("with no list to ask %q left", texts)
+	}
+	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "sending" {
+		t.Fatalf("with no list to ask the message is %+v", message)
+	}
+
+	world.host.scanShared = func(text []byte) ([]RedactMatch, error) {
+		if start := bytes.Index(text, []byte(hidden)); 0 <= start {
+			return []RedactMatch{{Rule: "listed", Start: start, End: start + len(hidden)}}, nil
+		}
+		return nil, nil
+	}
+	world.clock.advance(world.client.settings.RetryMaxInterval)
+	world.pass()
+	for _, ref := range refs[:2] {
+		if message := testSupportOutboxMessage(world.outbox(), ref); message == nil || message.State != "not_sent" {
+			t.Errorf("with its value hidden the message is %+v", message)
+		}
+	}
+	if texts := posted(); len(texts) != 1 {
+		t.Fatalf("with the value hidden %q left", texts)
+	}
+
+	if _, err := world.client.Resend(t.Context(), refs[0]); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden, "the sync stops at " + hidden}) {
+		t.Fatalf("after the person sent it again %q left", texts)
 	}
 }
 
