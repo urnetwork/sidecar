@@ -123,8 +123,8 @@ func TestARefusedClientLaterBoundLeavesThePrincipalMismatchAlarm(t *testing.T) {
 		t.Error("another client no state binds was admitted, or raised no alarm")
 	}
 	bind(test, map[byte][]byte{egressTestUntagged: {pairedSeed}, egressTestTagged: {siblingSeed}})
-	if admits(test, siblingSeed) || !alarmed(test) {
-		t.Error("a client of another device than its delegation's was admitted, or its alarm left")
+	if !alarmed(test) || admits(test, siblingSeed) {
+		t.Error("the alarm of a client that is another device's than its delegation's left, or the client was admitted")
 	}
 
 	// two refused clients, and room for one
