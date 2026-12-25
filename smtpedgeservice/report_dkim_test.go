@@ -263,6 +263,31 @@ func TestDkimSignatureCountBounded(t *testing.T) {
 	}
 }
 
+// §14.6's second signature is read whatever number of others a header block holds above it.
+func TestDkimVerifyHeadersReadsTheSecondSignatureFirst(t *testing.T) {
+	key := sidecartest.NewSmtpDkimFixtureRsaKey("abcdefghijklmnopqrstuvwxyz", "quietnet.root.example")
+	other := sidecartest.NewSmtpDkimFixtureEd25519Key("many", "other", "other.example")
+	networkId := sidecar.NewId()
+	store := sidecartest.NewFakeSmtpEdgeStore(nil, nil)
+	store.PutDkimKey(key.StoredKey(networkId))
+	message := sidecartest.SignSmtpDkimFixture(dkimTestMessage().Bytes(), key, &sidecartest.SmtpDkimFixtureOptions{
+		HeaderRelaxed: true,
+		BodyRelaxed:   true,
+		HeadersThird:  true,
+		Headers:       []string{"from", "date", "message-id", "x-ur-ref", "feedback-id"},
+	})
+	if !bytes.HasPrefix(message, []byte("DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; h=from:date:message-id:x-ur-ref:feedback-id; d=quietnet.root.example; ")) {
+		t.Fatalf("not the second signature's form: %.160q", message)
+	}
+	for range testSettings().ReportDkimSignatureCount + 3 {
+		message = sidecartest.SignSmtpDkimFixture(message, other, nil)
+	}
+	results := verifyHeaders(t, store, headerBlockOf(t, message))
+	if len(results) != testSettings().ReportDkimSignatureCount || results[0].Result != smtpedgeservice.SmtpDkimResultPass || results[0].NetworkId != networkId {
+		t.Fatalf("%v", verdicts(results))
+	}
+}
+
 func TestDkimCheckableNeedsASignatureThatCanPass(t *testing.T) {
 	verifier := smtpedgeservice.NewSmtpDkimVerifier(testSettings(), nil, nil, nil)
 	bodyHash, err := verifier.NewBodyHash([]byte("From: a@reporter.example\r\n\r\n"))

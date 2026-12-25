@@ -1,6 +1,6 @@
 // Z7 to Z9 in the circuit beside the relation: the MX's replies, opened under its own key inside the
 // circuit and parsed there, which is D-SMTP-22's reason for existing: a malicious sidecar's control
-// flow is no evidence of the MX's state (SPEC.md 9.4). Each break of SMTP-M9-24's list sits beside an
+// flow is no evidence of the MX's state (SPEC.md 9.6). Each break of SMTP-M9-24's list sits beside an
 // honest twin, both through relationCheckPart and the part's F2 circuit.
 
 package smtpproof

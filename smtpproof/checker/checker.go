@@ -776,7 +776,7 @@ func (self *checkRun) release() {
 				quit = true
 			}
 		} else {
-			// BDAT's unopened body: at most this many octets reach the MX (SPEC.md 9.5)
+			// BDAT's unopened body: at most this many octets reach the MX (SPEC.md 9.7)
 			content := self.contentBytes(record)
 			if content < 0 {
 				self.fail("E3", part.part.Index, errors.New("a body record too short to carry an octet"))
