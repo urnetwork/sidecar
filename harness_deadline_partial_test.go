@@ -151,6 +151,47 @@ func TestHarnessRecordsManyCheckedFiles(t *testing.T) {
 	}
 }
 
+// DUE-10. A plan's first pass can miss a hundred steps, whose titles are each too short for the device's journal to set
+// apart from an entry past 16 KiB. The run that delivers without them records them all, and a reopened one reads them back.
+// It ended with an error in place of its delivery.
+func TestHarnessRecordsManyMissingSteps(t *testing.T) {
+	for _, count := range []int{1, 100} {
+		world := newHarnessRecordTestWorld(t, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		world.router.script(harnessTextCall("Ready."))
+		harnessPromptIdle(t, agent, "Prepare the report.")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		missing := []string{}
+		for i := range count {
+			missing = append(missing, fmt.Sprintf("第%d章 %s", i, strings.Repeat("売上", 55)))
+		}
+		at := world.clock.Now()
+		agent.deadline.current = HarnessDeadline{Requested: at.Add(-time.Minute)}
+		if err := agent.recordPass(t.Context(), HarnessPassResult{At: at, Stage: harnessPassPartial, Checks: "passed", Checkpoint: "kept", Missing: missing}); err != nil {
+			t.Fatalf("%d missing steps: %v", count, err)
+		}
+		agent.delivery.results = nil
+		for _, node := range testPinsRecordedNodes(t, world) {
+			var kind string
+			if node.Entry.Type() != HarnessPiEntryCustom || !node.Entry.object.decode("customType", &kind) || kind != harnessPassResultEntry {
+				continue
+			}
+			var record harnessRecordedPass
+			if err := json.Unmarshal(node.Entry.Field("data"), &record); err != nil || (record.Missing == "") != (count == 1) {
+				t.Fatalf("%d missing steps are recorded as %+v, %v", count, record, err)
+			}
+			if err := agent.restorePass(node); err != nil {
+				t.Fatalf("%d missing steps: %v", count, err)
+			}
+		}
+		if got := agent.delivery.results; len(got) != 1 || !slices.Equal(got[0].Missing, missing) {
+			t.Fatalf("%d missing steps read back as %+v", count, got)
+		}
+	}
+}
+
 // DUE-10. Known work that fits goes on in the grace. What works is delivered as
 // the grace opens, and again at its end with the step that passed in it.
 func TestHarnessDeadlinePartialAroundGrace(t *testing.T) {
