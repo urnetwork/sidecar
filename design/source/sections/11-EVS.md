@@ -1887,6 +1887,8 @@ message EvsAbsenceProof {               // two adjacent leaves with a path betwe
 
 The sidecar reads the statements after its pin (11.9), fetching payloads only for what it syncs, and raises a change event (ref, version, matching paths, signer) to MCP sessions and §18's `SidecarRepoChangeListener`; §18 wakes phones a hint cannot reach (owner decision 88).
 
+**Go apps receive change events too (DESIGN-COMPUTE.md §58.5.1; being built, 2026-12-25).** A layer between the subscription and the Go app names the files: it matches each signed change's path tokens to the names that this device can already read, and says which were created, written or removed. So the servers learn nothing more than from any subscription.
+
 ```text
 lease    POST /evs/v1/subscriptions, an EvsSubscriptionRequest {repo_id 1, ref_id 2 (empty for *), path_epoch 3, <= 16
          token prefixes 4} (r), and GET ?repo_id= answering EvsSubscriptionsReply {subscriptions 1} of EvsSubscription

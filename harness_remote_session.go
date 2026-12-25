@@ -100,6 +100,7 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 		return nil, ErrHarnessRpcRefused
 	}
 	hello := NewHarnessRpcHelloArgs(mode, HarnessRpcHarnessUr)
+	hello.DialogEnds = role == HarnessRpcCaller
 	var err error
 	if role == HarnessRpcCaller {
 		_, err = codec.Hello(hello)
