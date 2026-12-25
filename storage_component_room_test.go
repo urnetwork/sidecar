@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,5 +107,62 @@ func TestStorageComponentOpensItsStoreOnceItsDiskHasRoom(t *testing.T) {
 	clock.advance(interval)
 	if state := sidecar.StorageStatus(); component.Service() != nil || state.NotOpen != "" {
 		t.Fatalf("a locked device opened its store, or tells of one: %+v", state)
+	}
+}
+
+// The codes a support log was told, in order.
+type storageOpenTestSupportLog struct {
+	stateLock sync.Mutex
+	codes     []SupportLogCode
+}
+
+func (self *storageOpenTestSupportLog) Event(code SupportLogCode, fields ...SupportLogField) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.codes = append(self.codes, code)
+}
+
+func (self *storageOpenTestSupportLog) told() []SupportLogCode {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.codes)
+}
+
+// The daemon's support log, which a person sends with a report, learns that the held store did not open: once, though it
+// is tried again each minute, and once more where it does not open again later.
+func TestStorageComponentTellsTheSupportLogOnceOfAStoreThatDoesNotOpen(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	clock := &testStorageClock{now: time.Unix(1_800_000_000, 0)}
+	sidecar.clock = clock
+	log := &storageOpenTestSupportLog{}
+	sidecar.settings.SupportLog = log
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, false)
+	disk := &storageRoomTestFs{StorageFs: component.fs}
+	component.fs = disk
+	env := &SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log}
+	want := []SupportLogCode{}
+	for range 2 {
+		disk.full.Store(true)
+		component.Opened(env)
+		for range 3 {
+			clock.advance(sidecar.storageOpenRetryInterval())
+		}
+		want = append(want, SupportLogCodeStorageOpenFailed)
+		if told := log.told(); !slices.Equal(told, want) {
+			t.Fatalf("after three more tries the support log holds %v, want %v", told, want)
+		}
+		disk.full.Store(false)
+		clock.advance(sidecar.storageOpenRetryInterval())
+		if component.Service() == nil {
+			t.Fatal("the store did not open")
+		}
+		component.Locked()
 	}
 }
