@@ -101,36 +101,14 @@ func TestEvsLocalSyncGoesOnPastAnImportBelowWhatItApplied(t *testing.T) {
 	export := world.snapshot()
 	version, chain := world.head()
 	site, admin := &evsImportedTestSite{world: world}, evsMovedTestAdmin(world)
-	test := evsTestReaderThrough(t, world, site, newEvsTestStore(t), world.gkm, evsTestId("device b"))
-	mounts, err := NewEvsMounts(test.client, t.TempDir(), evsTestGitRunner(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mount, err := mounts.Add(t.Context(), world.repoId, &EvsMountArgs{AgentLabel: "device b"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	device := &evsTestDevice{t: t, publisher: publisher, test: test, mounts: mounts, mount: mount, engine: mount.Sync()}
+	device := evsLocalReseededTestDevice(t, publisher, site, "device b")
 	device.replay("main")
 
 	// two more versions, of which the mount applied one and pinned none
 	c2 := publish("plan after the export\n", c1)
 	publish("plan after the export, again\n", c2)
-	mainId := publisher.ref("main").refId
-	func() {
-		release, err := device.engine.takeReplaySlot(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer release()
-		if _, err := device.engine.replayWithSlot(t.Context(), mainId, version+1, map[Id]bool{}); err != nil {
-			t.Fatal(err)
-		}
-	}()
-	pins := test.client.pins
-	if pin, held, err := pins.Pin(world.repoId, mainId); err != nil || !held || pin.Version != version || device.ref("main").Version != version+1 {
-		t.Fatalf("the mount stands at %+v with the pin %+v, %v", device.ref("main"), pin, err)
-	}
+	mainId, pins := publisher.ref("main").refId, device.test.client.pins
+	device.replayMainTo(version + 1)
 
 	check := &evsImportedTestCase{
 		world: world, site: site, admin: admin, export: export, version: version, chain: chain,
