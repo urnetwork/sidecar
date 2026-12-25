@@ -650,7 +650,13 @@ type Forwarder struct {
 	followAt         time.Time
 	followRetryCount int
 	// the last follow ended while its log's reader still had entries past it
-	followMore        bool
+	followMore bool
+	// the last follow brought none of the entries its log's reader said it still had
+	followStalled bool
+	// the witnessed pin the follows have not come to while there is more to read, judged at the end of the next one, nil
+	// for none, and whether the follow it was last judged at stalled (judgeWitness)
+	witnessPin        *bridge.AuthPin
+	witnessStalled    bool
 	compileWanted     bool
 	compileWantedAt   time.Time
 	compileLastAt     time.Time

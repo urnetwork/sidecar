@@ -696,10 +696,10 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
-		SearchIndexCacheByteCount:      32 << 20,
+		SearchIndexCacheByteCount:      32 * 1024 * 1024,
 		SearchIndexKeepTimeout:         time.Hour,
-		SearchTextCacheByteCount:       16 << 20,
-		SearchTextMaxByteCount:         4 << 20,
+		SearchTextCacheByteCount:       16 * 1024 * 1024,
+		SearchTextMaxByteCount:         4 * 1024 * 1024,
 		SearchTextKeepTimeout:          time.Hour,
 		ReadPathMaxEpochCount:          DefaultEvsFormatSettings().ReadPathMaxEpochCount,
 		EpochOverdueAlarmInterval:      24 * time.Hour,

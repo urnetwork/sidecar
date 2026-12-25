@@ -142,6 +142,72 @@ func TestARevocationThatOthersNeverSignedIsToldToHaveLapsed(t *testing.T) {
 	}
 }
 
+// The test world's clock, which keeps how long each timer waits.
+type ownProposalClock struct {
+	*identityTestClock
+	timeouts []time.Duration
+}
+
+func (self *ownProposalClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	self.timeouts = append(self.timeouts, timeout)
+	return self.identityTestClock.AfterFunc(timeout, function)
+}
+
+// Core secrets that a test can keep from being read or written, as a locked key store and a full disk do.
+type ownProposalSecrets struct {
+	SidecarSecrets
+	getErr error
+	putErr error
+}
+
+func (self *ownProposalSecrets) Get(name string) ([]byte, error) {
+	if self.getErr != nil {
+		return nil, self.getErr
+	}
+	return self.SidecarSecrets.Get(name)
+}
+
+func (self *ownProposalSecrets) Put(name string, value []byte) error {
+	if self.putErr != nil {
+		return self.putErr
+	}
+	return self.SidecarSecrets.Put(name, value)
+}
+
+// An act whose time is over and whose end the device could not record is looked at again after a wait: not at once, which
+// would read the network's log over and over for as long as the disk is full, and not never.
+func TestALapsedActThatIsNotRecordedIsReadAgainAfterAWait(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		world, _, carried := newOwnProposalWorld(t)
+		world.apply(carried)
+		world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+		world.sidecar.ctx = t.Context()
+		t.Cleanup(world.sidecar.InstallAuthority(&ownProposalCatchUp{SidecarAuthority: world.authority}))
+		clock := &ownProposalClock{identityTestClock: world.clock}
+		secrets := &ownProposalSecrets{SidecarSecrets: world.sidecar.currentCoreSecrets()}
+		world.sidecar.clock, world.sidecar.coreSecrets = clock, secrets
+		if locked {
+			secrets.getErr = ErrSidecarStoreLocked
+		} else {
+			secrets.putErr = errors.New("no space left on the device")
+		}
+		world.sidecar.readLapsedProposals()
+		// the bound of the log's read, then the next look
+		retry := world.sidecar.settings.alarmSettings().ProposalLapseRetryInterval
+		if !slices.Equal(clock.timeouts, []time.Duration{retry, retry}) {
+			t.Fatalf("locked %t: the timers after an end that was not recorded: %v", locked, clock.timeouts)
+		}
+		secrets.getErr, secrets.putErr = nil, nil
+		world.sidecar.readLapsedProposals()
+		if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != SidecarProposalLapsed {
+			t.Fatalf("locked %t: once it is recorded: %+v", locked, standing)
+		}
+		if len(clock.timeouts) != 3 {
+			t.Fatalf("locked %t: with nothing left to wait for: %v", locked, clock.timeouts)
+		}
+	}
+}
+
 // An alarm answered with a revocation that others never signed is asked again: its device still stands.
 func TestAnAlarmWhoseRevocationOthersNeverSignedIsAskedAgain(t *testing.T) {
 	world := newRevokeTestWorld(t)
