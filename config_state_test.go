@@ -398,7 +398,21 @@ func (self *testConfigNet) fold(signer testConfigDevice, foldedThrough uint64, c
 	if folded == nil {
 		self.t.Fatalf("no state at %d", foldedThrough)
 	}
-	return self.pushBase(signer, folded.Rows(), foldedThrough, configVersion, folded.threshold)
+	rows := folded.Rows()
+	rows.Acl = testConfigCompiledAcl(self.t, folded.aclRows)
+	return self.pushBase(signer, rows, foldedThrough, configVersion, folded.threshold)
+}
+
+// The acl of a base's rows in the order that a compile writes, which a reader that opens no head holds them to. A state
+// has its repos as the log made them.
+func testConfigCompiledAcl(t testing.TB, aclRows *protocol.AclRows) []byte {
+	t.Helper()
+	if aclRows == nil {
+		return nil
+	}
+	aclRows = proto.Clone(aclRows).(*protocol.AclRows)
+	aclSortRows(aclRows)
+	return testConfigMarshal(t, aclRows)
 }
 
 // A new device of a member, not admitted yet.
@@ -732,7 +746,7 @@ func (self *testConfigNet) withTagOwner(tagId Id, member Id) {
 	rows := state.Rows()
 	aclRows := proto.Clone(state.aclRows).(*protocol.AclRows)
 	aclRows.Atoms = append(aclRows.Atoms, &protocol.AclAtom{Atom: tagId.Bytes(), TagOwnerMemberIds: [][]byte{member.Bytes()}})
-	rows.Acl = testConfigMarshal(self.t, aclRows)
+	rows.Acl = testConfigCompiledAcl(self.t, aclRows)
 	configVersion := state.Base().GetConfigVersion() + 1
 	verdict := self.pushBase(self.owner, rows, self.n, configVersion, state.threshold)
 	if !verdict.Accepted() {

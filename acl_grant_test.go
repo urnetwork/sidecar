@@ -626,7 +626,7 @@ func (self *testConfigNet) withAclRows(edit func(rows *protocol.AclRows)) {
 		aclRows = proto.Clone(state.aclRows).(*protocol.AclRows)
 	}
 	edit(aclRows)
-	rows.Acl = testConfigMarshal(self.t, aclRows)
+	rows.Acl = testConfigCompiledAcl(self.t, aclRows)
 	if verdict := self.pushBase(self.owner, rows, self.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
 		self.t.Fatal(verdict.Refusal)
 	}

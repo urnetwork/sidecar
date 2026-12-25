@@ -715,8 +715,7 @@ func startTestUnlockDaemon(t *testing.T, target urDaemonTarget, parent string) *
 	})
 }
 
-// This process, the daemon's caller in a test, under parent. Its identity is its own, since a caller is the process that
-// connected.
+// This process, the daemon's caller in a test, under parent.
 type testCallerTable struct {
 	parent string
 }
