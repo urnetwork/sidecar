@@ -60,9 +60,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -195,22 +193,9 @@ func askStoreAgain(request *http.Request) {
 // Whether err is an answer lost with a connection that stood: it ended, or its read or write failed. A store the dial
 // did not reach, and a call its caller or its deadline ended, are none.
 func storeAnswerLost(err error) bool {
-	return storeAnswerLostOn(runtime.GOOS, err)
-}
-
-// How net/http begins the error of a browser's failed fetch, which says no more of why.
-const storeFetchFailed = "net/http: fetch() failed: "
-
-// storeAnswerLost where goos is the system the device runs on. A browser tells a store it did not reach from an answer
-// it lost no more than it says what cut an answer's body, so there each is a lost answer, unless the call was ended.
-func storeAnswerLostOn(goos string, err error) bool {
 	var transport storeTransportFailure
 	if !errors.As(err, &transport) || errors.Is(err, ErrEvsHolderOffline) {
 		return false
-	}
-	if goos == "js" && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
-		(errors.Is(err, ErrEvsReplyCut) || strings.Contains(err.Error(), storeFetchFailed)) {
-		return true
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
@@ -220,13 +205,15 @@ func storeAnswerLostOn(goos string, err error) bool {
 }
 
 // storeAnswerLost, and in a browser every call the network failed: fetch says "failed" alone, whether the connection ended
-// under the answer or never stood, so a read lost there is asked for again too, which changes nothing.
+// under the answer or never stood, so a read lost there is asked for again too, which changes nothing. Someone offline waits
+// ReadRetryCount times ReadRetryWait for it, 3 s by default, and is then told that the store can't be reached.
 func (self *evsHttp) answerLost(err error) bool {
 	if storeAnswerLost(err) {
 		return true
 	}
 	var transport storeTransportFailure
-	return self.fetches && errors.As(err, &transport) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+	return self.fetches && errors.As(err, &transport) && !errors.Is(err, ErrEvsHolderOffline) &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 // Whether err says nothing of what was asked, only that no answer to it came for now, from evs, gkm, or api for their
@@ -417,7 +404,8 @@ type evsCall struct {
 	// A segment PUT's raw bytes instead, or a push part's or a path-map part's request, streamed afresh on each attempt
 	// and never held whole (owner decisions 814 and 815).
 	rawBody *evsRawBody
-	// Whether a 429 or a 503 that refuses nothing, of evs or of the token exchange, goes again (reads only).
+	// Whether a 429 or a 503 that refuses nothing, of evs or of the token exchange, goes again, as a lost answer does: a
+	// read, and of the calls that change something only a migration's statements, whose equal bytes sent twice are one act.
 	retry bool
 	// Whether an answer cut in its middle ends the call at once, its caller asking for the rest (evs_read_resume.go).
 	cutOnce bool
