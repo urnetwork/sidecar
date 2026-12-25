@@ -229,6 +229,11 @@ func TestEnclaveImageRunsTemplateChecks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: exit %d, %.600s", err, exit, output)
 		}
+		for _, finding := range findings {
+			if strings.Contains(finding, guest.dir) {
+				t.Errorf("the finding is of this guest alone: %.300s", finding)
+			}
+		}
 		return len(findings)
 	}
 	for _, program := range readTemplateRelease(templateRelease) {

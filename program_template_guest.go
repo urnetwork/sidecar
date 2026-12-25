@@ -371,7 +371,8 @@ cat >/dev/null
 // over from before never counts, and none of it stays in the checkout.
 func (self *templateGuest) check(ctx context.Context, argv []string, env map[string]string, folders []string, report string, limit int) ([]byte, int, error) {
 	if report == "" {
-		return self.run(ctx, self.enter(argv, env, folders), limit)
+		output, exit, err := self.run(ctx, self.enter(argv, env, folders), limit)
+		return self.named(output), exit, err
 	}
 	drop := func(ctx context.Context) error {
 		_, exit, err := self.run(ctx, self.enter([]string{"rm", "-rf", "--", report}, nil, nil), 0)
@@ -397,7 +398,14 @@ func (self *templateGuest) check(ctx context.Context, argv []string, env map[str
 	if readExit != 0 {
 		return nil, 0, errTemplateReport
 	}
-	return data, exit, drop(ctx)
+	return self.named(data), exit, drop(ctx)
+}
+
+// A report with the checkout's files by their paths in it. Some tools write absolute paths, and each guest's folder has a
+// random name, so that a finding or a test of the unchanged tree would never be found again in the changed one's report.
+func (self *templateGuest) named(report []byte) []byte {
+	report = bytes.ReplaceAll(report, []byte(self.work()+"/"), nil)
+	return bytes.ReplaceAll(report, []byte(self.dir), []byte("/guest"))
 }
 
 // Ends whatever of the guest's still runs and removes the folder. Safe to call again.
