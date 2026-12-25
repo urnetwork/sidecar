@@ -1703,6 +1703,16 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 			// the row went on to a key this file does not hold
 			return account, nil
 		}
+		// the row stands by now, and a pass of this desktop or another may have put the account's next key in the file,
+		// which stands nowhere else: the file is read again right before it is written, and one that changed, or does
+		// not read, is left. It orders for the account at any number
+		standing, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain)
+		if err != nil {
+			return account, nil
+		}
+		if again, err := ParseTlsCustomKeyFile(standing, domain); err != nil || !bytes.Equal(mustMarshalTlsCustomKeyFile(again), mustMarshalTlsCustomKeyFile(file)) {
+			return account, nil
+		}
 		if err := self.writeKeyFile(ctx, repoId, numbered); err != nil {
 			return nil, err
 		}

@@ -112,6 +112,8 @@ type tlsCustomAccountApi struct {
 	held bool
 	// what an operation answers instead, by its name, the row staying as it is
 	refused map[string]error
+	// runs once a creation's row stands, before its answer
+	created func()
 }
 
 // The account's row, or what the test has the list answer.
@@ -154,6 +156,9 @@ func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAcc
 			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 		}
 		self.row = &TlsCustomAccount{Domain: args.Domain, Ca: "letsencrypt", AccountUri: args.AccountUri, KeySeq: 1, KeyThumbprint: args.KeyThumbprint, KeyRepoId: args.KeyRepoId}
+		if self.created != nil {
+			self.created()
+		}
 	case TlsCustomAccountRollBegin:
 		if self.row.NextKeyThumbprint != nil {
 			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalState}}
@@ -749,6 +754,35 @@ func TestTlsCustomKeyFileLeftAtAnotherSequenceStillOrders(t *testing.T) {
 		if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); !errors.Is(err, ErrTlsCustomKeyUnavailable) {
 			t.Errorf("next made %t: a key the row does not name: %v", moved, err)
 		}
+	}
+}
+
+// While a creation waits for its new row's answer, another desktop's pass goes on from the row and puts the account's next
+// key in the file. The creation, which would number the file for the row as it read it before, leaves the one that stands:
+// the next key is nowhere else, and the CA may be asked to require it any moment.
+func TestTlsCustomAccountCreateLeavesANextKeyPutThereMeanwhile(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	der, thumbprint := tlsCustomAccountTestKey(t)
+	nextDer, _ := tlsCustomAccountTestKey(t)
+	uri := "https://ca.example/acct/9"
+	world.ca.accounts[uri] = thumbprint
+	file := &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", AccountUri: uri, KeySeq: 3, Key: der, ShrunkAt: 1}
+	world.put(t, file)
+	world.api.created = func() {
+		changed := *file
+		changed.KeySeq, changed.Next = 1, &TlsCustomKeyFileNext{KeySeq: 2, Key: nextDer}
+		world.put(t, &changed)
+	}
+	account, err := world.create()
+	if err != nil || account.AccountUri != uri {
+		t.Fatalf("%+v, %v", account, err)
+	}
+	standing := world.file(t)
+	if standing.Next == nil || !bytes.Equal(standing.Next.Key, nextDer) {
+		t.Error("the creation wrote over the next key that another desktop put in the file")
+	}
+	if key, _ := standing.KeyFor(account); key == nil {
+		t.Error("the file that stands does not order for the account")
 	}
 }
 
