@@ -366,12 +366,16 @@ var repostBundleAdmission func(self *Sidecar, ctx context.Context)
 // own to install, nothing else does. Nil on a leg that joins no store.
 var resumeBundleStoreJoin func(self *Sidecar)
 
+// Whether a pending statement, the end of a device's designation as the store's holder, would end a newer one of the same
+// device than its signer had seen (storage_acts.go). Nil on a leg that names no holder.
+var storeDesignationNamedSince func(self *Sidecar, ctx context.Context, pending *sidecarPendingStatement) (bool, error)
+
 // The statement is posted by the device's store join, not here.
 var errSidecarPendingAwaitsStore = errors.New("the auth key's admission waits for this device's store")
 
 // Posts one pending statement in its act's order: a stale revocation is re-checked first, and dropped unposted, with a
-// nil entry and no error, when its Worker holds a leaf again; one whose re-check cannot run stays pending. Else as
-// postPendingStatement.
+// nil entry and no error, when its Worker holds a leaf again; one whose re-check cannot run stays pending. So is the end
+// of a store designation once the same device is named again. Else as postPendingStatement.
 func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPendingStatement) (*bridge.AuthPin, error) {
 	if bundleAdmissionAwaitsStore != nil && bundleAdmissionAwaitsStore(self, pending) && self.statementTime().UnixMilli() < pending.notAfterMs {
 		return nil, errSidecarPendingAwaitsStore
@@ -394,6 +398,15 @@ func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPen
 				}
 			}
 			return nil, err
+		}
+	}
+	if storeDesignationNamedSince != nil && self.statementTime().UnixMilli() < pending.notAfterMs {
+		named, err := storeDesignationNamedSince(self, ctx, pending)
+		if err != nil {
+			return nil, err
+		}
+		if named {
+			return nil, self.dropPendingStatement(pending)
 		}
 	}
 	if pending.act != nil && pending.act.stale != nil && self.statementTime().UnixMilli() < pending.notAfterMs {
