@@ -13,7 +13,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Evidence passes on a device whose gate holds a policy the test release key's policy key signed, pinning the fake's
+// Evidence passes on a device whose gate holds a policy the fake's release keys signed, pinning the fake's
 // roots, and on no other: a device that holds no policy, one whose newest pins another fake's roots, and one whose
 // policy has passed its not_after each refuse it.
 func TestFakeEvidencePassesUnderASignedTestPolicyAlone(t *testing.T) {

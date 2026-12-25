@@ -32,11 +32,11 @@ func TestSizeGateIosExtension(t *testing.T) {
 	failFindings(t, "size", rowOff(t.Logf, switchOn, "iosExtensionSizeGate", findings))
 }
 
-// §18.10, D-SDK-19: the page Worker's leg, unstripped, against its goal and miss rule.
+// §18.10, D-SDK-19: the page Worker's leg, stripped and packed, against its goal and miss rule.
 func TestSizeGateSidecarHttp(t *testing.T) {
 	repository := openThisCheckout(t)
 	byteCount := repository.measureSidecarHttp(t)
-	t.Logf("sidecar_http js leg: %d B unstripped, goal %d B, miss gate %d B",
+	t.Logf("sidecar_http js leg: %d B stripped and packed, goal %d B, miss gate %d B",
 		byteCount, repository.settings.sidecarHttpGoalByteCount, repository.settings.sidecarHttpMissByteCount)
 	findings := repository.settings.sidecarHttpSizeFindings(byteCount)
 	switchOn := repository.settings.switches.sidecarHttpSizeGate

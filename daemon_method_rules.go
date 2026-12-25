@@ -260,7 +260,7 @@ func (self *DaemonCall) admitRepo(ctx context.Context, repo *EvsRepo) error {
 var daemonMethodRules = map[string]DaemonMethodRule{
 	"acl.log":                   methodPlain,
 	"acl.push":                  methodConfirm,
-	"acl.push.plan":             methodPlain,
+	"acl.push.plan":             methodContent | methodPersonOnly,
 	"acl.test":                  methodPlain,
 	"admin.agents.act":          methodConfirm,
 	"admin.agents.plan":         methodPlain,

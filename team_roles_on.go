@@ -112,6 +112,6 @@ func (self *Sidecar) TurnTeamRolesOn(ctx context.Context, digest string, origin 
 			return err
 		}
 	}
-	_, err = self.TurnOnAuthFeature(ctx, &AuthFeatureTurnOnArgs{Feature: AuthFeatureTeamRoles, Confirmed: true})
+	_, err = self.turnOnAuthFeature(ctx, &AuthFeatureTurnOnArgs{Feature: AuthFeatureTeamRoles, Confirmed: true})
 	return err
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestStandingApprovalsTemplateOfAnotherAdmin(t *testing.T) {
@@ -80,5 +81,55 @@ func TestStandingApprovalsTemplateOfAnotherAdmin(t *testing.T) {
 	}
 	if _, err := approvals.TakeBack(t.Context(), listed.Id, SidecarActConfirmed, nil); err != nil || !slices.Equal(cancelled, []Id{approvalId}) {
 		t.Fatalf("the approver takes it back: %v, cancelled %v", err, cancelled)
+	}
+}
+
+// Another member's device files a yes of its own for a template, for one use. It passes the computer's check, but that
+// member wasn't asked: the yes that counts is the one of the person who was, in whichever order a device reads the two.
+func TestStandingApprovalsTemplateKeepsTheYesOfWhoWasAsked(t *testing.T) {
+	action, err := NewCanonicalAction(&protocol.CanonicalAction{
+		Kind: uint32(SidecarActionMail), Scope: true, Alias: "me", Recipients: []string{"a@example.com", "b@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalId, askedId, otherId, requesterId := NewId(), NewId(), NewId(), NewId()
+	stored := &protocol.ApprovalRequest{
+		ApprovalId: approvalId.Bytes(), CanonicalAction: action.Bytes, RequesterSidecarId: requesterId.Bytes(), Approvers: [][]byte{askedId.Bytes()},
+	}
+	request := &StoredApprovalRequest{Bytes: testConfigMarshal(t, stored), Request: stored, Action: action}
+	requestSha256 := request.Sha256()
+	states := &testMailApprovedState{signer: newTestMailOutboxSigner(NewId())}
+	yes := func(memberId Id, uses uint32) *RecordReadEntry {
+		t.Helper()
+		body := testSpendDecisionBody(action, approvalId, memberId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, requesterId, states.Pin(), 1)
+		body.RequestSha256, body.Uses = requestSha256[:], uses
+		signed, err := states.signer.sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, testConfigMarshal(t, body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{WriterSidecarId: states.signer.sidecarId.Bytes(), TimeMillis: aclTestNow.UnixMilli()}},
+			Body:   testConfigMarshal(t, signed),
+		}
+	}
+	asked, other := yes(askedId, 2), yes(otherId, 1)
+	for _, read := range []struct {
+		name     string
+		entries  []*RecordReadEntry
+		memberId Id
+		uses     uint32
+	}{
+		{"the other's first", []*RecordReadEntry{other, asked}, askedId, 2},
+		{"the asked person's first", []*RecordReadEntry{asked, other}, askedId, 2},
+		{"the other's alone", []*RecordReadEntry{other}, otherId, 1},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			fact := &standingApprovalFact{kind: StandingApprovalTemplate, request: request, usedIndexes: map[uint32]bool{}}
+			fact.readDecisions(read.entries, states)
+			if !fact.stands() || recordIdOf(fact.decision.Decision.GetApproverMemberId()) != read.memberId || fact.usesLeft() != read.uses {
+				t.Fatalf("the yes that counts: %+v", fact.decision)
+			}
+		})
 	}
 }

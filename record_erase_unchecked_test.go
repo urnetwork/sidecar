@@ -104,7 +104,7 @@ func (self *testEraseUncheckedWorld) open(sidecarId sidecar.Id) *sidecar.Sidecar
 		SidecarId: sidecarId, IdentityPublicKey: signer.PublicKey(), Sign: signer.Sign, Store: store, Spool: newTestRecordSpool(), Clock: self.clock,
 		Streams: self.streamsOn(sidecarId, self.newClient(sidecarId, sidecartest.NewFakeStore().Root()), store),
 		Auth: func() sidecar.RecordAuthView {
-			return self.authAt(self.Pin())
+			return sidecar.NewRecordUnsaidPastForTest(self.authAt(self.Pin()))
 		},
 		Settings: sidecar.DefaultSidecarSettings().Record,
 	})
@@ -229,7 +229,7 @@ func TestRecordBaseOfARemovedDeviceTakesNothingFromAReader(t *testing.T) {
 		if err := fresh.Reader().Sync(ctx, world.repoId); err != nil {
 			t.Fatalf("%s BASE: %v", c.name, err)
 		}
-		// the test's auth view holds no rows of the past, so a new device shows the entries as not checked
+		// the state's rows don't say what the laptop held then, so a new device shows the entries as not checked
 		entries := append(fresh.Reader().Entries(world.repoId), fresh.Reader().EntriesApart(world.repoId)...)
 		live := 0
 		for _, entry := range entries {
