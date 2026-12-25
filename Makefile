@@ -15,7 +15,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors proto metadata release-audit stack-test
+.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors proto metadata release-audit stack-test rooms-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -90,6 +90,10 @@ proto:
 # The store suites on §22.4's local stack, which needs Docker, so make check leaves it out.
 stack-test:
 	GO="$(GO)" local/stack.sh test
+
+# The rooms of an evaluation's measured agents on a Linux kernel (DESIGN-COMPUTE §41.19), in a container of Docker's.
+rooms-test:
+	GO="$(GO)" local/rooms.sh
 
 # §22.7's list: the fenced block under **The list** in §2.8, byte for byte and comments included, at
 # the top of the repository. check/metadata_list_test.go fails when the two differ, so a row changes

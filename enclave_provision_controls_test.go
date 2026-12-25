@@ -132,6 +132,13 @@ func TestEnclaveProvisionOwnCloudControls(t *testing.T) {
 	if _, err := controls.RequestStart(ctx, target); err == nil {
 		t.Fatal("missing own-cloud start")
 	}
+	// of an incarnation that is not the settings', it asks for nothing and says so, in the words of its cause
+	stale := target
+	stale.Incarnation++
+	if err := k.StartNext(ctx, stale, false); !enclaveStartAskedNothing(err) || !errors.Is(err, ErrEnclaveSettingsConflict) ||
+		err.Error() != ErrEnclaveSettingsConflict.Error() || !slices.Equal(world.effects, []string{"start"}) {
+		t.Fatal("a stale start", err, world.effects)
+	}
 	controls = &EnclaveLifecycle{RecordStop: stop, Revoke: revoke, Destroy: revoke,
 		RequestStop:  func(context.Context, EnclaveLifecycleTarget) error { n++; return nil },
 		RequestStart: func(context.Context, EnclaveLifecycleTarget) (EnclaveLifecycleTarget, error) { n++; return target, nil },

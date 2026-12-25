@@ -893,6 +893,16 @@ func urDaemonAlwaysOn(options docopt.Opts) bool {
 	return unit && !ephemeral
 }
 
+// The settings the daemon of instance starts from. A cloud VM opens no inbound port (D-SOCK-20), so the daemon
+// --cloud-boot starts there, at every start, opens none of its own to the internet; cloudBoot is empty on any other host.
+func newUrDaemonSettings(instance string, log sidecar.Logger, cloudBoot cloudBootProvider) *sidecar.SidecarSettings {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Instance = instance
+	settings.Log = log
+	settings.LocalSettings.EgressOnly = cloudBoot != ""
+	return settings
+}
+
 // Runs the daemon until ctx ends and the gateway's calls in flight with it, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
@@ -923,9 +933,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	} else {
 		logFile.at(stateDirectory)
 	}
-	settings := sidecar.DefaultSidecarSettings()
-	settings.Instance = cli.instance
-	settings.Log = log
+	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.Ingest.Scrub.Environment = urEnviron
 	// a Community network's held store runs evs and gkm in this process (storage_engines.go)
 	settings.Connect.StorageEngines = urStorageEngines

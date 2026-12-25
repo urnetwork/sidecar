@@ -294,7 +294,12 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 		if !enclaveHousekeepClaim(ctx, card.Target, false) {
 			return card, ErrEnclaveLaunchPending
 		}
-		return card, self.StartNext(ctx, card.Target, card.MakeBeforeBreak)
+		err := self.StartNext(ctx, card.Target, card.MakeBeforeBreak)
+		if enclaveStartAskedNothing(err) || enclaveStartRefused(err) {
+			// nothing started, so a later pass may ask for it
+			enclaveHousekeepRelease(ctx, card.Target)
+		}
+		return card, err
 	}
 	return card, nil
 }
