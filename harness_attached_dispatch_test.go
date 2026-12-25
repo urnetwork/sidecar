@@ -573,31 +573,38 @@ func TestAttachedResultKeptUntilTold(t *testing.T) {
 		}
 	}
 
-	// a thread that stays unverified is given up, and not tried for as long as the session is open
+	// a thread that stays unverified is given up, and not tried for as long as the session is open, also where the store
+	// fails the cards for good: they count as withheld in the end (CardUnreadTimeout)
+	for _, stays := range []struct {
+		withheld bool
+		held     []int
+	}{{withheld: true, held: []int{1, 0}}, {held: []int{1, 1, 0}}} {
+		d := newTestAttachedDispatch(t)
+		task := d.next(t, true)
+		if task == nil {
+			t.Fatal("missing delivery")
+		}
+		clock := newHarnessTestClock()
+		clock.now = d.host.clock.Now()
+		d.host.clock, d.local.agents.clock = clock, clock
+		repo := d.local.agents.args.Repo
+		d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: stays.withheld}
+		}
+		if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "the report", "done", ""); err != nil {
+			t.Fatal(err)
+		}
+		for i, held := range stays.held {
+			if d.host.pollNewSessions(t.Context(), d.session); len(d.session.tasks) != held {
+				t.Fatalf("with the cards withheld %t, look %d holds %d runs, want %d", stays.withheld, i, len(d.session.tasks), held)
+			}
+			clock.Advance(max(d.local.agents.settings.Attached.WatchTimeout, d.local.agents.settings.CardUnreadTimeout))
+		}
+	}
+
 	d := newTestAttachedDispatch(t)
 	task := d.next(t, true)
 	if task == nil {
-		t.Fatal("missing delivery")
-	}
-	clock := newHarnessTestClock()
-	clock.now = d.host.clock.Now()
-	d.host.clock = clock
-	repo := d.local.agents.args.Repo
-	d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
-		return &testAttachedNoCardsRepo{AgentsRepoAccess: repo(repoId), withheld: true}
-	}
-	if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "the report", "done", ""); err != nil {
-		t.Fatal(err)
-	}
-	for _, held := range []int{1, 0} {
-		if d.host.pollNewSessions(t.Context(), d.session); len(d.session.tasks) != held {
-			t.Fatalf("%d runs are held, want %d", len(d.session.tasks), held)
-		}
-		clock.Advance(d.local.agents.settings.Attached.WatchTimeout)
-	}
-
-	d = newTestAttachedDispatch(t)
-	if task = d.next(t, true); task == nil {
 		t.Fatal("missing delivery")
 	}
 	long := strings.Repeat("a", d.local.agents.settings.BodyByteCount+1)
