@@ -6,8 +6,6 @@
 //	                                   plan's grant (Stripe or a store) and a pay-as-you-go block; never a promotion,
 //	                                   which keeps its own 30 days, or an adjustment (a reading, raised as a question)
 //	ComputeAccountCreditExpireMoveInTx the date moved to a year on, never back
-//	ComputeCreditReservedInTx          what the network's reserves hold, which never expires: its compute_reserve
-//	                                   rows, the months of every enclave including the indexer, and storage retention
 //	ComputeCreditExpiryLotsInTx        the network's unreversed lots with something left, locked, in the order the
 //	                                   lapse keeps the reserves' credit in
 //	ComputeCreditExpiring              a page of the networks whose date is at or before a horizon and whose lots hold
@@ -59,22 +57,6 @@ func ComputeAccountCreditExpireMoveInTx(env operator.Env, ctx context.Context, t
 const computeCreditReservedSql = `(SELECT coalesce(sum(CASE WHEN r.kind = 2 THEN r.amount_nano_usd
 	ELSE greatest(r.amount_nano_usd - r.drawn_nano_usd - coalesce(r.returned_nano_usd, 0), 0) END), 0)::bigint
 	FROM compute_reserve r WHERE r.network_id = a.network_id AND (r.end_time IS NULL OR r.kind = 1))`
-
-// What networkId's reserves hold in tx (see the file header), zero for a network with no account.
-func ComputeCreditReservedInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (int64, error) {
-	rows, err := tx.Query(ctx, `SELECT `+computeCreditReservedSql+` FROM compute_account a WHERE a.network_id = $1`, networkId)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-	reserved := int64(0)
-	if rows.Next() {
-		if err := rows.Scan(&reserved); err != nil {
-			return 0, err
-		}
-	}
-	return max(reserved, 0), rows.Err()
-}
 
 // networkId's unreversed lots with something left, locked, in the order a lapse keeps the reserves' credit in: §9.4's
 // draw order past the promotions, subscription grants, purchases, adjustments, then pay-as-you-go blocks, each oldest

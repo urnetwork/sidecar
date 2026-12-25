@@ -1,5 +1,7 @@
 package sidecar
 
+// The alarms of a forked ref: one for each fork, at once and within a bound (evs_fork_alarms.go).
+
 import (
 	"errors"
 	"fmt"

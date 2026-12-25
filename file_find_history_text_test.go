@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A find over the text of sessions this device has not opened.
+
 import (
 	"crypto/sha256"
 	"slices"

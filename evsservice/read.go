@@ -48,7 +48,10 @@
 //	         strict prefix w changed by a delta has no adjacent leaves, and its absence carries that delta's
 //	         inclusion proof in present (QD-681); for a path served plain absent, with no version, removal or base,
 //	         so does w's change of the path itself, a write or a removal, and its removal of a strict prefix, which
-//	         the reader judges in its walk's order (QD-979, QD-1043); for any other reply, never those
+//	         the reader judges in its walk's order (QD-979, QD-1043); for any other reply, never those. A reader whose
+//	         pin lies more than ReadAbsenceScanCount versions below the window is sent none for a w below it: the
+//	         statements between pass its catch-up budget, so it re-pins at the head and checks the window's alone
+//	         (§11.9's budget row), and a first read of an old path on a long ref costs no walk of the ref's whole log
 //	history  an older version by number from the entry's folded versions by their leaf places, or with
 //	         commit_version from that push's record by the path's token path in its epoch
 //
@@ -877,11 +880,17 @@ func (self *readAttempt) attachStatement(reply *protocol.EvsReadPathReply, path 
 // that delta's inclusion proof in the absence's present (QD-681). For a path served plain absent (absent), the path's
 // own change, a write or a removal, and a strict prefix's removal are shown so too, from the record and part these
 // absences read already (QD-1043); beside a version or removal served they are shown by nothing, since either ends it.
+// None below the window for a reader pinned more than ReadAbsenceScanCount versions below it (see the file header).
 func (self *readAttempt) absences(path *readPath, since uint64, deltaVersions map[uint64]bool, absent bool) ([]*protocol.EvsAbsenceProof, error) {
 	head := self.head.Head
 	current := EvsHeadCurrentEpoch(head)
 	absences := []*protocol.EvsAbsenceProof{}
-	for version := max(since, self.body.GetPinVersion()) + 1; version <= head.GetVersion(); version += 1 {
+	pin := self.body.GetPinVersion()
+	from := max(since, pin) + 1
+	if windowFirst := EvsHeadWindowFirstVersion(head); pin+1 < windowFirst && uint64(self.settings.ReadAbsenceScanCount) < windowFirst-(pin+1) {
+		from = max(from, windowFirst)
+	}
+	for version := from; version <= head.GetVersion(); version += 1 {
 		if deltaVersions[version] {
 			continue
 		}

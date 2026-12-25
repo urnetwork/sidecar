@@ -2,13 +2,14 @@
 
 // §16.6 where a device that answered is revoked before the requester used or read its answer: a new approval stands in
 // every use the old one would have, a denial or a cancel stands, an approval lapsed in use ends its own request alone,
-// and an approval that never checked answers for nobody.
+// an approval that never checked answers for nobody, and the approvers' other devices are told that they are asked again.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"slices"
 	"testing"
@@ -140,7 +141,7 @@ func TestApprovalGivenAgainCountsInEveryUse(t *testing.T) {
 }
 
 // A template used once, whose approver's only device is revoked then, spends no more, and an action it would have
-// covered asks a person afresh, where it was refused until the approval expired.
+// covered asks a person afresh at once, not only after the approval expired.
 func TestApprovalLapsedInUseAsksAfresh(t *testing.T) {
 	world := newTestApprovalWorld(t)
 	template := world.sendTemplate("a@example.com", "b@example.com")
@@ -261,7 +262,8 @@ func TestApprovalThatNeverCheckedLeavesItsMemberAsked(t *testing.T) {
 }
 
 // Under a real log: a denial signed by the phone stands before the phone is revoked and after it, as one by a device of
-// another member never does, and an approval stands on no such word.
+// another member never does, and an approval stands on no such word. Its cancel closes a request in the record as long,
+// and one in its name under another's key never does.
 func TestDenialOfARevokedDeviceStandsUnderTheLog(t *testing.T) {
 	net := newTestSpendNet(t)
 	action := testSpendDnsAction(t, "192.0.2.12")
@@ -277,9 +279,28 @@ func TestDenialOfARevokedDeviceStandsUnderTheLog(t *testing.T) {
 	denial := signed(net.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
 	approval := signed(net.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
 	stranger := signed(net.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+	// a cancel of the member's request in the phone's name, by the phone and by another's key
+	request := &StoredApprovalRequest{Request: &protocol.ApprovalRequest{Approvers: [][]byte{net.member.Bytes()}, RequesterSidecarId: net.laptop.sidecarId.Bytes()}}
+	cancelBy := func(key ed25519.PrivateKey) *RecordReadEntry {
+		body := testConfigMarshal(t, &protocol.ApprovalCancel{ApprovalId: NewId().Bytes()})
+		stored, err := proto.Marshal(&bridge.Signed{
+			Body: body, SignerId: net.phone.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
+			Signature: testRecordSigningKey(key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{Body: stored, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindApprovalCancel)}}}
+	}
+	cancel, forgedCancel := cancelBy(net.phone.key), cancelBy(net.otherDevice.key)
 	for _, revoked := range []bool{false, true} {
 		if revoked {
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}
+		auth := NewRecordAuthView(net.log.State())
+		if !recordAnswerCloses(auth, request, cancel) || recordAnswerCloses(auth, request, forgedCancel) {
+			t.Errorf("the phone revoked %t: its cancel closes a request %t, one another's key signed %t",
+				revoked, recordAnswerCloses(auth, request, cancel), recordAnswerCloses(auth, request, forgedCancel))
 		}
 		state := net.spendState(false)
 		if err := approvalVerifyDecision(denial, state, net.laptop.sidecarId); (err != nil) != revoked {
@@ -288,6 +309,60 @@ func TestDenialOfARevokedDeviceStandsUnderTheLog(t *testing.T) {
 		if !approvalFormerDenial(denial, state) || approvalFormerDenial(approval, state) || approvalFormerDenial(stranger, state) {
 			t.Errorf("the phone revoked %t: the phone's denial stands %t, its approval %t, another member's device's denial %t",
 				revoked, approvalFormerDenial(denial, state), approvalFormerDenial(approval, state), approvalFormerDenial(stranger, state))
+		}
+	}
+}
+
+// The requester's log, which hears what waits for its approvers again.
+type testAgainLog struct {
+	*testQuorumAnswers
+	asked []Id
+}
+
+func (self *testAgainLog) AskAgain(approvalId Id) {
+	self.asked = append(self.asked, approvalId)
+}
+
+// The approvers' devices are told once that a request waits for them again: where the requester kept the phone's approval
+// before the phone was revoked and where it read it only then, and again where the tablet that approved instead is
+// revoked too, before any use.
+func TestRevokedApproversOtherDevicesAreTold(t *testing.T) {
+	for _, keptBefore := range []bool{true, false} {
+		world := newTestApprovalWorld(t)
+		log := &testAgainLog{testQuorumAnswers: &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}}
+		world.args.Approvals = log
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		approvalId := request.ApprovalId()
+		approves := func(signerId Id) {
+			log.approvalIdLater[approvalId] = append(log.approvalIdLater[approvalId],
+				world.decision(request, signerId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1))
+		}
+		polls := func(name string, want ApprovalStatusState, askedCount int) {
+			t.Helper()
+			for range 2 {
+				if err := world.inbox.Poll(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := world.status(approvalId); got != want || len(log.asked) != askedCount {
+				t.Errorf("kept before %t, %s: status %s, told %d times, want %s and %d", keptBefore, name, got, len(log.asked), want, askedCount)
+			}
+		}
+		polls("before any answer", ApprovalStatusPending, 0)
+		approves(world.spend.phone)
+		if keptBefore {
+			polls("the phone's approval", ApprovalStatusApproved, 0)
+		}
+		tablet := world.admitTablet()
+		world.revokePhone()
+		polls("the phone revoked", ApprovalStatusPending, 1)
+		approves(tablet)
+		polls("the tablet's approval", ApprovalStatusApproved, 1)
+		delete(world.states.approvalCapable, [2]Id{tablet, world.spend.member})
+		polls("the tablet revoked", ApprovalStatusPending, 2)
+		if slices.ContainsFunc(log.asked, func(asked Id) bool { return asked != approvalId }) {
+			t.Errorf("kept before %t: another request was asked again", keptBefore)
 		}
 	}
 }

@@ -249,8 +249,9 @@ type recordLogView struct {
 	// this device holds a log key for the log: Tick only works then; unknown until the state file was read
 	keyKnown bool
 	keyHeld  bool
-	// no tick before this, Unix milliseconds
-	nextTickMillis int64
+	// no tick before this, Unix milliseconds, and the interval it was set by
+	nextTickMillis     int64
+	tickIntervalMillis int64
 }
 
 // The verifiable log of one network's record.
@@ -1171,6 +1172,11 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 		nowMillis := writer.clock.Now().UnixMilli()
 		interval := time.Duration(governing.body.GetIntervalSeconds()) * time.Second
 		waited := time.Duration(nowMillis-state.LastCheckpointMillis) * time.Millisecond
+		if waited < 0 {
+			// a clock that ran ahead stamped the last checkpoint and was set back since: how long ago it was is not
+			// known, so whatever waits is due, or the log would stop for as long as the clock had been ahead
+			waited = max(interval, writer.settings.WitnessFreshInterval)
+		}
 
 		// 2 batch
 		refStreams := map[Id]*RecordReadStream{}
@@ -1355,7 +1361,10 @@ func (self *RecordLog) Tick(ctx context.Context) {
 	keyKnown, keyHeld, due := func() (bool, bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return view.keyKnown, view.keyHeld, view.nextTickMillis <= nowMillis || writer.settings.LeafBatchCount <= view.waitingLeafCount
+		// a tick further ahead than one interval was set by a clock that has been set back since
+		due := view.nextTickMillis <= nowMillis || nowMillis < view.nextTickMillis-view.tickIntervalMillis ||
+			writer.settings.LeafBatchCount <= view.waitingLeafCount
+		return view.keyKnown, view.keyHeld, due
 	}()
 	if !keyKnown {
 		state, err := self.readState(*teamRecordId)
@@ -1382,7 +1391,7 @@ func (self *RecordLog) Tick(ctx context.Context) {
 	// the tick's wake for the time it records itself (QD-1425); signal never blocks, so a time already reached may
 	// signal here under the lock
 	tickAt := writer.clock.Now().Add(interval)
-	view.nextTickMillis = tickAt.UnixMilli()
+	view.nextTickMillis, view.tickIntervalMillis = tickAt.UnixMilli(), interval.Milliseconds()
 	if self.stopWake != nil {
 		self.stopWake()
 	}

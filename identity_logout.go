@@ -73,7 +73,7 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	}
 	if record != nil {
 		// also where api refused this device's own token: no sign-out ends a replaced client then
-		self.postReplacedRemovesBeforeWipe(ctx)
+		self.postReplacedRemovesBeforeWipe(ctx, secrets)
 	}
 	if record != nil && self.clientLive() {
 		// the sign-out lands before the client goes, and it needs that client's token to post

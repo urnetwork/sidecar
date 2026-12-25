@@ -256,7 +256,7 @@ func TestUrCredentialsFollowNoRedirect(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	status, _, err := urApiPost(t.Context(), server.Client(), server.URL, "/account/api-key", "synthetic", map[string]any{}, nil)
+	status, _, err := urApiPost(t.Context(), server.Client(), defaultUrSignupSettings(), server.URL, "/account/api-key", "synthetic", map[string]any{}, nil)
 	if err != nil || status != http.StatusTemporaryRedirect {
 		t.Errorf("a post to api answered %d: %v", status, err)
 	}
@@ -290,7 +290,7 @@ func TestUrAgentSignupSignsUpAndMintsItsKey(t *testing.T) {
 
 	paymentCap := 20.0
 	wallet := testAgentWalletKey(t)
-	result, err := urAgentSignup(context.Background(), server.Client(), &urAgentSignupArgs{
+	result, err := urAgentSignup(context.Background(), server.Client(), defaultUrSignupSettings(), &urAgentSignupArgs{
 		ApiUrl:        server.URL,
 		WalletSecret:  wallet,
 		PaymentCapUsd: &paymentCap,
@@ -326,7 +326,7 @@ func TestUrAgentSignupPaid(t *testing.T) {
 	server := httptest.NewServer(api)
 	defer server.Close()
 
-	result, err := urAgentSignup(context.Background(), server.Client(), &urAgentSignupArgs{ApiUrl: server.URL, WalletSecret: testAgentWalletKey(t), BuySkuId: "team_1month"})
+	result, err := urAgentSignup(context.Background(), server.Client(), defaultUrSignupSettings(), &urAgentSignupArgs{ApiUrl: server.URL, WalletSecret: testAgentWalletKey(t), BuySkuId: "team_1month"})
 	if !errors.Is(err, errUrAgentSignupNeedsPayment) || !strings.Contains(string(result.Terms), `"sku_id":"team_1month"`) {
 		t.Fatalf("err %v, terms %s", err, result.Terms)
 	}
@@ -334,7 +334,7 @@ func TestUrAgentSignupPaid(t *testing.T) {
 		t.Fatal("a key was minted without a network")
 	}
 
-	result, err = urAgentSignup(context.Background(), server.Client(), &urAgentSignupArgs{ApiUrl: server.URL, WalletSecret: testAgentWalletKey(t), BuySkuId: "team_1month", Payment: "cGF5bWVudA=="})
+	result, err = urAgentSignup(context.Background(), server.Client(), defaultUrSignupSettings(), &urAgentSignupArgs{ApiUrl: server.URL, WalletSecret: testAgentWalletKey(t), BuySkuId: "team_1month", Payment: "cGF5bWVudA=="})
 	if err != nil {
 		t.Fatal(err)
 	}

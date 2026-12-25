@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a receiver reads again of a block set as it moves.
+
 import (
 	"context"
 	"errors"

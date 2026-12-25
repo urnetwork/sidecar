@@ -134,6 +134,30 @@ func TestUrOpenExportAndPrivateCopy(t *testing.T) {
 	}
 }
 
+// A copy goes to a folder whose file system has no hard links, as a memory stick's often has none. It replaces no file
+// there either, and leaves nothing beside it.
+func TestUrOpenExportWithoutHardLinks(t *testing.T) {
+	link := urFileLink
+	t.Cleanup(func() { urFileLink = link })
+	urFileLink = func(old, name string) error {
+		return &os.LinkError{Op: "link", Old: old, New: name, Err: errors.ErrUnsupported}
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "123.md")
+	if err := urFileWriteExport(target, []byte("first"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := urFileWriteExport(target, []byte("second"), nil); !errors.Is(err, os.ErrExist) {
+		t.Errorf("a second copy answered %v", err)
+	}
+	if holds, err := os.ReadFile(target); err != nil || string(holds) != "first" {
+		t.Errorf("the copy holds %q, %v", holds, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("the folder holds %v, %v", entries, err)
+	}
+}
+
 // A detach immediately after typing still seals the final text. No
 // background draft operation may invoke Save.
 func TestUrOpenInterruptedDraft(t *testing.T) {

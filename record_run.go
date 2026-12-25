@@ -149,10 +149,13 @@ func IsNativeHarnessRunName(name string) bool {
 }
 
 // §16.6's run file, with the harness process's identity (MCP.md's reading 6). Local only: none of it is shown or
-// leaves the device.
+// leaves the device, but for the harness's name and version in a report the person's grant covers (support_report.go).
 type RunFile struct {
 	RunId   Id     `json:"run_id"`
 	Harness string `json:"harness"`
+	// The version the harness gave of itself, "" until one did. With its name, what an agent's report of a failure says
+	// of it, in the report's format (§28.4).
+	HarnessVersion string `json:"harness_version,omitempty"`
 	// Set at creation by the embedded Harness, independently of the name.
 	NativeHarness bool `json:"native_harness,omitempty"`
 	// The program a native run is of and its agent's name in the definition, set at creation by the embedded Harness.
@@ -316,6 +319,9 @@ type RunStore struct {
 	stateLock sync.Mutex
 	// runs tainted in this process, with their reasons, set before their file is written: never cleared
 	taintedRunIdReasons map[Id][]RunTaintReason
+	// runs whose newest taint's write failed, so their file may read untainted at a restart, until a later write takes
+	// it (RewriteTaint)
+	unwrittenTaintRunIds map[Id]bool
 	// runs marked in this process, with their marks, set before their file is written: never cleared
 	markedRunIdMarks map[Id][]string
 	// one rewrite of a run's file at a time
@@ -345,6 +351,7 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		settings:                  settings,
 		clock:                     clockOrReal(clock),
 		taintedRunIdReasons:       map[Id][]RunTaintReason{},
+		unwrittenTaintRunIds:      map[Id]bool{},
 		markedRunIdMarks:          map[Id][]string{},
 		runIdLocks:                map[Id]*sync.Mutex{},
 		witnessedRunIds:           map[Id]bool{},
@@ -658,17 +665,25 @@ func (self *RunStore) Taint(ctx context.Context, runId Id, reason RunTaintReason
 	self.markTainted(runId, reason)
 	key := runId.String()
 	testHookBarrier("record.taint.before", key)
+	err := self.writeTaint(runId, []RunTaintReason{reason})
+	testHookBarrier("record.taint.after", key)
+	return err
+}
+
+// Writes the taint memory holds for runId into its file, unless the file holds it with each of reasons, and notes
+// whether the write is still owed.
+func (self *RunStore) writeTaint(runId Id, reasons []RunTaintReason) error {
+	lock := self.runLock(runId)
+	lock.Lock()
+	defer lock.Unlock()
 	err := func() error {
-		lock := self.runLock(runId)
-		lock.Lock()
-		defer lock.Unlock()
 		run, err := self.Get(runId)
 		if errors.Is(err, ErrSidecarStoreAbsent) {
 			run = &RunFile{RunId: runId}
 		} else if err != nil {
 			return err
 		}
-		if run.Tainted && slices.Contains(run.TaintReasons, reason) {
+		if run.Tainted && !slices.ContainsFunc(reasons, func(reason RunTaintReason) bool { return !slices.Contains(run.TaintReasons, reason) }) {
 			return nil
 		}
 		tainted := run.clone()
@@ -676,8 +691,33 @@ func (self *RunStore) Taint(ctx context.Context, runId Id, reason RunTaintReason
 		self.applyMemoryMarks(tainted)
 		return self.write(tainted)
 	}()
-	testHookBarrier("record.taint.after", key)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err != nil {
+		self.unwrittenTaintRunIds[runId] = true
+	} else {
+		delete(self.unwrittenTaintRunIds, runId)
+	}
 	return err
+}
+
+// Writes again a taint whose own write failed, so that a restart reads the run tainted too: a hook whose ack failed
+// is passed over by its harness, so the web tool it reported ran all the same. Nil where no write is owed. An error
+// leaves it owed, the run reading tainted in this process as before.
+func (self *RunStore) RewriteTaint(ctx context.Context, runId Id) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	owed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.unwrittenTaintRunIds[runId]
+	}()
+	if !owed {
+		return nil
+	}
+	_, reasons := self.taintedInMemory(runId)
+	return self.writeTaint(runId, reasons)
 }
 
 // Whether the run is tainted: true when this process tainted it, when its file says so, and when its file is

@@ -82,6 +82,8 @@ func (self *templateTestDelivery) scheduled(t *testing.T, mode string) (*Program
 	return recorded, work
 }
 
+// A run delivers what its checks passed in one pull request, brings that up to date once main moved with no agent and
+// no second one, and asks nobody where nothing is new.
 func TestTemplateRunDeliversWhatItsChecksPassed(t *testing.T) {
 	world := newTemplateTestDelivery(t)
 	world.files = map[string]string{"api/user.go": "old", ".golangci.yml": "errcheck: on"}

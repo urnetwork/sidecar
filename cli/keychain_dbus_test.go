@@ -1,0 +1,158 @@
+//go:build !windows
+
+// ur's Secret Service client over a real socket, against the end-to-end tests' stand-in for a desktop's
+// (sidecartest/computer's KeyStore): a bus that ends, one that comes back and one that hangs.
+
+package main
+
+import (
+	"io"
+	"net"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest/computer"
+)
+
+// The desktop's key store over a socket at path, until the test or its caller closes it.
+func serveTestKeyStore(t *testing.T, path string) *computer.KeyStore {
+	t.Helper()
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := computer.ServeKeyStore(listener)
+	t.Cleanup(func() { store.Close() })
+	return store
+}
+
+// ur's store over the bus at path, as Linux's newOsKeyStore has it.
+func testDbusKeyStore(path string, operationTimeout time.Duration) *secretServiceStore {
+	return &secretServiceStore{calls: &reconnectingSecretService{connect: func() (secretServiceConnection, error) {
+		service, err := connectSecretService("unix:path="+path, operationTimeout)
+		if err != nil {
+			return nil, err
+		}
+		return service, nil
+	}}}
+}
+
+// Each call of ur's client is answered; a session bus that ended reads failed, never absent; and one that is back at the
+// same address is reached with nothing restarted.
+func TestSecretServiceClientReachesABusThatCameBack(t *testing.T) {
+	path := filepath.Join(shortTestDirectory(t), "bus")
+	store := testDbusKeyStore(path, time.Minute)
+	if _, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStoreFailed {
+		t.Fatalf("with no bus a read answers %v", status)
+	}
+	desktop := serveTestKeyStore(t, path)
+	if _, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStoreAbsent {
+		t.Fatalf("an empty key store answers %v: %v", status, desktop.Err())
+	}
+	for _, value := range []string{"synthetic first", "synthetic second"} {
+		if status := store.PutSecret("synthetic-item", []byte(value)); status != sidecar.SidecarKeyStoreOk {
+			t.Fatalf("a write answers %v: %v", status, desktop.Err())
+		}
+		if read, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStorePresent || string(read) != value {
+			t.Fatalf("a read of %q answers %q, %v: %v", value, read, status, desktop.Err())
+		}
+	}
+	held := desktop.Items(map[string]string{"application": secretServiceApplication})
+	if len(held) != 1 || held[0].Label != "ur unlock key" {
+		t.Errorf("the key store holds %+v", held)
+	}
+	desktop.Close()
+	if _, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStoreFailed {
+		t.Fatalf("once the bus ended a read answers %v", status)
+	}
+	back := serveTestKeyStore(t, path)
+	for _, item := range held {
+		back.Put(item)
+	}
+	if read, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStorePresent || string(read) != "synthetic second" {
+		t.Fatalf("with the bus back a read answers %q, %v: %v", read, status, back.Err())
+	}
+	if status := store.DeleteSecret("synthetic-item"); status != sidecar.SidecarKeyStoreOk || len(back.Items(nil)) != 0 {
+		t.Errorf("a delete answers %v and leaves %d items", status, len(back.Items(nil)))
+	}
+	if err := back.Err(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A bus that takes the connection and says nothing, or that stops answering later, ends within the operation's bound as
+// failed: neither the daemon's start nor a request waits on it without end.
+func TestSecretServiceClientDoesNotWaitOnABusThatHangs(t *testing.T) {
+	directory := shortTestDirectory(t)
+	serveTestKeyStore(t, filepath.Join(directory, "desktop"))
+	path := filepath.Join(directory, "bus")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	silent := atomic.Bool{}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				desktop, err := net.Dial("unix", filepath.Join(directory, "desktop"))
+				if err != nil {
+					return
+				}
+				defer desktop.Close()
+				go io.Copy(desktop, conn)
+				answer := make([]byte, 4096)
+				for {
+					count, err := desktop.Read(answer)
+					if err != nil {
+						return
+					}
+					if !silent.Load() {
+						if _, err := conn.Write(answer[:count]); err != nil {
+							return
+						}
+					}
+				}
+			}()
+		}
+	}()
+	requireFailed := func(when string, store *secretServiceStore) {
+		t.Helper()
+		answered := make(chan sidecar.SidecarKeyStoreStatus, 1)
+		go func() {
+			_, status := store.GetSecret("synthetic-item")
+			answered <- status
+		}()
+		select {
+		case status := <-answered:
+			if status != sidecar.SidecarKeyStoreFailed {
+				t.Errorf("%s a read answers %v", when, status)
+			}
+		case <-t.Context().Done():
+			t.Fatalf("%s a read waits without end", when)
+		case <-time.After(time.Minute):
+			t.Fatalf("%s a read waits past a minute", when)
+		}
+	}
+	// long enough for a busy computer's answers, and each silence is waited out once
+	const bound = 5 * time.Second
+	store := testDbusKeyStore(path, bound)
+	if _, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStoreAbsent {
+		t.Fatalf("while the bus answers a read answers %v", status)
+	}
+	silent.Store(true)
+	requireFailed("once the bus went silent", store)
+	requireFailed("on a bus silent from the first", testDbusKeyStore(path, bound))
+	silent.Store(false)
+	if _, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStoreAbsent {
+		t.Errorf("once the bus answers again a read answers %v", status)
+	}
+}

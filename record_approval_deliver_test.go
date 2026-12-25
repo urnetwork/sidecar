@@ -303,6 +303,47 @@ func TestApproverDeliversWhatItsRequesterCannotRead(t *testing.T) {
 	}
 }
 
+// An approval of a template, and one of a Harness grant, which its own requester activates, are owed to a requester that
+// does not read the log they are in; one of a publish, which the approver's device activates, is not.
+func TestApproverDeliversTheApprovalsNoActivationCarries(t *testing.T) {
+	world := newTestDeliverWorld(t)
+	template := world.putUses(world.requesterId, testApproverDnsTemplate(t), 3)
+	if err := world.approver.Decide(t.Context(), template.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Uses: 3}, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if delivered := world.delivered(); len(delivered) != 1 || !bytes.Equal(delivered[0], world.log.decisions[0]) {
+		t.Fatalf("%d deliveries of the template's approval", len(delivered))
+	}
+	harness, err := NewCanonicalAction(&protocol.CanonicalAction{
+		Kind: uint32(SidecarActionAccessRequest), Version: canonicalActionVersionHarnessGrant, Subject: world.requesterId.Bytes(),
+		GrantDst: []string{aclTestDst(testConfigId("deliver harness device"))}, GrantAllow: []string{"ssh"},
+		RuleId: testConfigId("deliver rule").Bytes(), ExpiresMillis: world.sidecar.clock.Now().Add(time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, identity, _, err := world.approver.standing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spend := newTestSpendWorld(t)
+	for _, c := range []struct {
+		name   string
+		action *StoredCanonicalAction
+		owed   bool
+	}{
+		{name: "a Harness grant", action: harness, owed: true},
+		{name: "a publish", action: testDeliverPublish(t, world.requesterId)},
+	} {
+		request := world.put(world.requesterId, c.action, "")
+		approval := testQuorumDecision(t, spend, request, spend.member, spend.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+		answer := &approvalOwnAnswer{request: request, storedSigned: approval, logIds: []Id{world.vaultId}}
+		if owed := world.approver.owesDelivery(authority, identity, answer); !answer.approves() || owed != c.owed {
+			t.Errorf("an approval of %s: owed %t, want %t", c.name, owed, c.owed)
+		}
+	}
+}
+
 // A cancel is delivered as filed, and a person's answer stands though its delivery fails.
 func TestApproverDeliversItsCancel(t *testing.T) {
 	world := newTestDeliverWorld(t)
@@ -516,6 +557,48 @@ func TestDeliveredRefusalStandsBeforeALaterApproval(t *testing.T) {
 		}
 		if len(world.state(approvalId).Reserves) != 0 {
 			t.Errorf("%+v: a use was reserved", c)
+		}
+	}
+}
+
+// An admin's delivered denial, or cancel, stands though the admin's device was revoked before the requester read it: the
+// member's later approval opens nothing, and the vault gets the copy once. The same device's cancel of another request
+// closes neither.
+func TestDeliveredRefusalOfADeviceRevokedSinceStands(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		cancel  bool
+		another bool
+		want    ApprovalStatusState
+		copies  int
+	}{
+		{name: "a denial", want: ApprovalStatusDenied, copies: 1},
+		{name: "a cancel", cancel: true, want: ApprovalStatusCancelled, copies: 1},
+		{name: "a cancel of another request", cancel: true, another: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestDeliveredWorld(t)
+		approvalId := world.request.ApprovalId()
+		answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+		if test.cancel {
+			cancelledId := approvalId
+			if test.another {
+				cancelledId = NewId()
+			}
+			answer = testDeliveryCancel(t, world.spend, cancelledId, world.spend.otherDevice)
+		}
+		world.deliver(answer, test.cancel)
+		device := [2]Id{world.spend.otherDevice, world.spend.other}
+		delete(world.states.approvalCapable, device)
+		world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		world.log.putDecision(approvalId, world.approve(world.request))
+		for range 2 {
+			world.poll()
+		}
+		if got := world.status(approvalId); got != test.want || len(world.copies.copies) != test.copies {
+			t.Errorf("%s: status %s, want %s, %d copies in the vault, want %d", test.name, got, test.want, len(world.copies.copies), test.copies)
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(world.stored), nil); (err == nil) != test.another {
+			t.Errorf("%s: the action: %v", test.name, err)
 		}
 	}
 }
@@ -743,11 +826,18 @@ func TestRequesterReadsItsDeliveriesOnce(t *testing.T) {
 }
 
 // The client answers the deliveries to one sidecar alone, from the entries it keeps and, once a base folded them, from
-// the base's head, each once and past the position asked.
+// the base's head, each once and past the position asked. One of a device already revoked, and one another key signed,
+// are answered from neither, though a head holds them as it holds every entry.
 func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	net := world.net
 	requester, another := net.admitMemberDevice("requester"), net.admitMemberDevice("another")
+	refuse := func(signed []byte, want error) {
+		t.Helper()
+		if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, signed)); !errors.Is(verdict.Refusal, want) {
+			t.Fatalf("%v, want %v", verdict.Refusal, want)
+		}
+	}
 	post := func(requesterId Id) uint64 {
 		delivery := aclTestDelivery(requesterId, 4)
 		delivery.Header = net.header()
@@ -756,6 +846,14 @@ func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	}
 	first := post(requester.sidecarId)
 	post(another.sidecarId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(another, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	revoked, forged := aclTestDelivery(requester.sidecarId, 4), aclTestDelivery(requester.sidecarId, 4)
+	revoked.Header = net.header()
+	refuse(net.sign(another, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, revoked), ErrConfigAuthority)
+	forged.Header = net.header()
+	forger := net.owner
+	forger.key = another.key
+	refuse(net.sign(forger, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, forged), ErrConfigSigner)
 	world.publish()
 	client := world.client(nil)
 	world.caughtUp(client)

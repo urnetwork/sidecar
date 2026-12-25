@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The enclave a person's request means (human_enclave_device.go).
+
 import (
 	"bytes"
 	"errors"

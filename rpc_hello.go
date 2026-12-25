@@ -13,8 +13,10 @@
 // error (plan-PROTO-small-readings reading 1), or until connect reports that the peer lost its session with
 // this client (QD-1185, rpc_peer_session.go), and the proof of each session it proved ends with that session's epoch
 // (D-PROTO-28, rpc_peer.go). EnsureHello runs a new one when no Hello stands that proved this side's own session, one
-// at a time per peer: a second caller joins the first's. Both sides may send Hello at once: each answers the other's,
-// so the pair converges.
+// at a time per peer: a second caller joins the first's. Each caller waits within its own ctx and deadline: one that
+// joined ends at its own, and when the Hello it joined ended at its caller's ctx or deadline, which says nothing of the
+// peer, one of those that joined runs one in its place with the time it has left. Both sides may send Hello at once:
+// each answers the other's, so the pair converges.
 //
 // A HelloResult that no Hello of this side's awaits, from a sidecar this side holds no Hello with, runs a fresh
 // one at once (QD-1197). It is the peer's word that its gate just opened to this side under a Hello this side no
@@ -61,6 +63,8 @@ var (
 type helloFlight struct {
 	done chan struct{}
 	err  error
+	// set with err: the Hello ended at the ctx or the deadline of the caller that ran it, not at the peer's word
+	abandoned bool
 }
 
 // This side's Hello fields toward peerId: its version range, floor, bounds and binding, and the feature
@@ -175,20 +179,33 @@ func (self *Subprotocol) ensureHelloPast(ctx context.Context, clientId connect.I
 	}
 	// a standing Hello whose peer the state has since revoked or parked is closed first (rpc_admission.go)
 	self.peerAdmissionStands(clientId)
-	flight, owner := self.takeHelloFlight(clientId, pastSerial)
-	if flight == nil {
-		return nil
-	}
-	if owner {
-		return self.runHelloFlight(ctx, clientId, flight, earlierTime(deadline, self.clock.Now().Add(self.settings.DefaultCallTimeout)))
-	}
-	select {
-	case <-flight.done:
-		return flight.err
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-self.ctx.Done():
-		return errSubprotocolClosed
+	deadline = earlierTime(deadline, self.clock.Now().Add(self.settings.DefaultCallTimeout))
+	// set once, for the first flight joined: every flight this caller joins ends for it at one time
+	var expired <-chan time.Time
+	for {
+		flight, owner := self.takeHelloFlight(clientId, pastSerial)
+		if flight == nil {
+			return nil
+		}
+		if owner {
+			return self.runHelloFlight(ctx, clientId, flight, deadline)
+		}
+		if expired == nil {
+			expired = ClockAfterAt(self.clock, deadline)
+		}
+		select {
+		case <-flight.done:
+			if !flight.abandoned {
+				return flight.err
+			}
+			// the caller that ran it is out of time, and this one may not be: it runs one, or joins another's
+		case <-expired:
+			return &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.ctx.Done():
+			return errSubprotocolClosed
+		}
 	}
 }
 
@@ -213,7 +230,8 @@ func (self *Subprotocol) takeHelloFlight(clientId connect.Id, pastSerial uint64)
 }
 
 // Runs the Hello of a flight takeHelloFlight gave its caller to own, waiting until deadline at most, then ends the
-// flight for every caller that joined it.
+// flight for every caller that joined it. One that failed as its caller's ctx ended or its deadline came is abandoned:
+// the callers that joined it have time of their own.
 func (self *Subprotocol) runHelloFlight(ctx context.Context, clientId connect.Id, flight *helloFlight, deadline time.Time) error {
 	defer func() {
 		self.stateLock.Lock()
@@ -222,6 +240,7 @@ func (self *Subprotocol) runHelloFlight(ctx context.Context, clientId connect.Id
 		close(flight.done)
 	}()
 	flight.err = self.runHello(ctx, clientId, deadline)
+	flight.abandoned = flight.err != nil && (ctx.Err() != nil || !self.clock.Now().Before(deadline))
 	return flight.err
 }
 

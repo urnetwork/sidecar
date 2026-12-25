@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The input an enclave takes in while its egress is none (enclave_offline_input.go).
+
 import (
 	"bytes"
 	"context"

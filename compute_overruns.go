@@ -177,6 +177,16 @@ func (self *Sidecar) mayAnswerOverrun() bool {
 	return untagged && signer != nil && !configRowReadOnly(state.SidecarRow(identity.SidecarId)) && signer.approvalCapable && (configAdminSignerRole(signer.role) || signer.role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN)
 }
 
+// Whether the signed policy this device stands on stops the provider's direct calls.
+func (self *Sidecar) directStopped(provider string) bool {
+	state, err := self.configState()
+	if err != nil || state == nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl != nil && slices.Contains(acl.Rows().GetComputeRows().GetDirectStopped(), provider)
+}
+
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
 func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProviderDecision) error {
@@ -374,6 +384,13 @@ func (self *ComputeClient) AnswerOverrun(ctx context.Context, decision ComputePr
 		case "keep":
 			if !p.Open {
 				return ErrComputeProviderChoice
+			}
+			// A stop whose answer the broker never took leaves its question open and its edit in the policy, which
+			// would go on refusing the provider the person now keeps, with no stop on record for a resume to lift.
+			if device.directStopped(decision.Provider) {
+				if err := device.setDirectStopped(ctx, decision); err != nil {
+					return err
+				}
 			}
 		case "stop", "resume":
 			if (decision.Answer == "resume") != (p.State == "stopped") {

@@ -196,12 +196,18 @@ func (self *Sidecar) leaveNetworkStore(ctx context.Context) bool {
 		return false
 	}
 	inUse, _ := self.storageJoinInUse()
-	state := follower.Client().State()
-	if inUse.Mode != StorageModeIsland || len(inUse.GenesisSha256) != sha256.Size || state == nil || !storageJoinStateOf(state, inUse) {
+	if !storageLeavingStands(inUse, leaving.identity.SidecarId, follower.Client().State()) {
 		return false
 	}
 	self.finishLeaving(false)
 	return true
+}
+
+// Whether the store in use is the one sidecarId went over to, its own, and state that store's log. Its person can name it
+// the network's store before the pass that asks this, which changes its mode in place (§11.13.1) and nothing else.
+func storageLeavingStands(inUse StorageStoreRef, sidecarId Id, state *ConfigState) bool {
+	return (inUse.Mode == StorageModeIsland || inUse.Mode == StorageModeNetwork) && inUse.HolderId != nil && *inUse.HolderId == sidecarId &&
+		len(inUse.GenesisSha256) == sha256.Size && state != nil && storageJoinStateOf(state, inUse)
 }
 
 // Ends the going over, with its sealing, and wakes what follows the store.
