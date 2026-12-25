@@ -3,7 +3,9 @@
 // The refused clients' lookup (bridge_refused_client.go): a device that paired again is admitted under its new client at
 // the host's first refusal of it, an api that does not answer is asked again, and a client that is not the delegation's
 // device's is alarmed once and binds nothing. The other half, the device this host dials: its current binding is read
-// again once a link to it failed the destination check, and at its refresh, a binding kept over a restart included.
+// again once a link to it failed the destination check, and at its refresh, a binding kept over a restart included. A
+// binding whose read api did not answer, a peer's first among them, is asked for again by itself, and one api answered
+// it has none of is not.
 
 package sidecar
 
@@ -135,9 +137,14 @@ func (self *testBridgeIdentities) pair(t *testing.T, networkId Id, device testCo
 // Has api fail the next two asks of ask, "read" with the sidecar or "lookup" with the client, and no other's: each pass
 // of the binding fetcher asks for every binding its compile waits for too, the network owner's among them.
 func (self *testBridgeIdentities) failTwice(ask string) {
+	self.fail(ask, 2)
+}
+
+// failTwice, for the next count asks of ask.
+func (self *testBridgeIdentities) fail(ask string, count int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.failures = map[string]int{ask: 2}
+	self.failures = map[string]int{ask: count}
 }
 
 func (self *testBridgeIdentities) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -464,4 +471,124 @@ func TestABindingKeptOverARestartIsReadAgainAtItsRefresh(t *testing.T) {
 	world.events.waitFor(t, "a state with both of the peer's clients", func(event string) bool {
 		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, peerId), want)
 	})
+}
+
+// A daemon's component and its device role, whose first compile, the only one before the clock moves, waits for the
+// bindings of the peer and of the network owner's device, which api has none of. The binding fetcher's wait as it starts
+// is past.
+func newTestBridgeFirstBindings(t *testing.T, edit func(world *testBridgeComponentWorld, identities *testBridgeIdentities)) (*testBridgeComponentWorld, *testBridgeRefusingSink, *testBridgeIdentities) {
+	t.Helper()
+	world := newTestBridgeComponentWorld(t)
+	// the generation's catch-up compiles at once, and the role's own want, which waits, is met by it
+	world.settings.CompileDelay = 2 * time.Second
+	// waits no other loop on the world's clock arms
+	world.settings.CompileRetryInterval = 7*time.Second + time.Millisecond
+	world.settings.CompileRetryMaxInterval = 5 * world.settings.CompileRetryInterval
+	sink := &testBridgeRefusingSink{testBridgeSink: world.sink}
+	identities := &testBridgeIdentities{events: world.events, current: map[Id][]byte{}, byClient: map[Id]testBridgeIdentityAnswer{}}
+	edit(world, identities)
+	component := world.component()
+	env, end := world.generation()
+	t.Cleanup(end)
+	env.SidecarApi = newTestSidecarApi(t, identities)
+	if err := component.Attach(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := component.SetDeviceRole(sink); err != nil {
+		t.Fatal(err)
+	}
+	testBridgeAwaitArmed(t, world, world.settings.BindingRefreshInterval)
+	return world, sink, identities
+}
+
+// Fails unless api was asked for the peer's binding peerReads times so far, and for the owner's device's ownerReads.
+func testBridgeCheckReads(t *testing.T, world *testBridgeComponentWorld, what string, peerReads int, ownerReads int) {
+	t.Helper()
+	peer := testBridgeEventCount(world, "read "+world.peer.sidecarId.String())
+	owner := testBridgeEventCount(world, "read "+world.net.owner.sidecarId.String())
+	if peer != peerReads || owner != ownerReads {
+		t.Fatalf("%s: api was asked %d times for the peer's binding and %d for the owner's device's, want %d and %d: %v", what, peer, owner, peerReads, ownerReads, world.events.list())
+	}
+}
+
+// A daemon that comes up while api does not answer has no link to a peer whose binding it never held. It asks for the
+// binding again by itself, with no other entry of the log and no refusal, after CompileRetryInterval, doubling to
+// CompileRetryMaxInterval, and the first answer links the peer; a binding api answered it has none of is not asked for
+// with it. A refresh api does not answer is asked for again the same way.
+func TestABindingApiDoesNotAnswerIsAskedForAgain(t *testing.T) {
+	waits := []time.Duration{}
+	firstClientId := Id{}
+	world, sink, identities := newTestBridgeFirstBindings(t, func(world *testBridgeComponentWorld, identities *testBridgeIdentities) {
+		longest := world.settings.CompileRetryMaxInterval
+		for wait := world.settings.CompileRetryInterval; wait < longest; wait *= 2 {
+			waits = append(waits, wait)
+		}
+		waits = append(waits, longest, longest)
+		firstClientId = identities.pair(t, world.net.networkId, world.peer, "the peer's first client", 1)
+		identities.fail("read "+world.peer.sidecarId.String(), len(waits))
+	})
+	peerId, retry, refresh := world.peer.sidecarId, world.settings.CompileRetryInterval, world.settings.BindingRefreshInterval
+	for i, wait := range waits {
+		testBridgeAwaitArmed(t, world, wait)
+		testBridgeCheckReads(t, world, "before a retry after "+wait.String(), i+1, 1)
+		if clientIds := sink.clientIds(t, peerId); len(clientIds) != 0 {
+			t.Fatalf("the peer's clients %v before api answered", clientIds)
+		}
+		world.clock.Advance(wait)
+	}
+	// armed once the pass that api answered has filed its compile
+	testBridgeAwaitArmed(t, world, refresh)
+	testBridgeCheckReads(t, world, "the first answer", len(waits)+1, 1)
+	world.clock.Advance(world.settings.CompileDelay)
+	world.events.waitFor(t, "a state with the peer's first client", func(event string) bool {
+		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, peerId), []Id{firstClientId})
+	})
+
+	// the pass that state's compile woke has ended; the peer paired again, and api is away as its refresh comes
+	testBridgeAwaitArmed(t, world, refresh)
+	testBridgeCheckReads(t, world, "the binding held", len(waits)+1, 2)
+	pairedClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's second client", 2)
+	identities.fail("read "+peerId.String(), 1)
+	world.clock.Advance(refresh)
+	testBridgeAwaitArmed(t, world, retry)
+	testBridgeCheckReads(t, world, "a refresh api did not answer", len(waits)+2, 3)
+	world.clock.Advance(retry)
+	testBridgeAwaitArmed(t, world, refresh)
+	testBridgeCheckReads(t, world, "the refresh's retry", len(waits)+3, 3)
+	world.clock.Advance(world.settings.CompileDelay)
+	want := []Id{firstClientId, pairedClientId}
+	slices.SortFunc(want, Id.Cmp)
+	world.events.waitFor(t, "a state with both of the peer's clients", func(event string) bool {
+		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, peerId), want)
+	})
+	if alarm := world.events.index(func(event string) bool { return strings.HasPrefix(event, "alarm ") }); alarm != -1 {
+		t.Errorf("an alarm for a binding api did not answer: %v", world.events.list())
+	}
+}
+
+// Api's answer that it has no binding of a peer is an answer: no retry asks for it again, neither where a compile's
+// first read had it nor where a retry did, and the refresh finds the binding the peer has by then.
+func TestABindingApiHasNoneOfIsNotAskedForAgainBeforeItsRefresh(t *testing.T) {
+	for _, failures := range []int{0, 1} {
+		world, sink, identities := newTestBridgeFirstBindings(t, func(world *testBridgeComponentWorld, identities *testBridgeIdentities) {
+			identities.fail("read "+world.peer.sidecarId.String(), failures)
+		})
+		refresh := world.settings.BindingRefreshInterval
+		for range failures {
+			testBridgeAwaitArmed(t, world, world.settings.CompileRetryInterval)
+			world.clock.Advance(world.settings.CompileRetryInterval)
+		}
+		// the wait after the answer of none is the refresh, not a retry
+		testBridgeAwaitArmed(t, world, refresh)
+		testBridgeCheckReads(t, world, "api's answer that it has none", failures+1, 1)
+
+		clientId := identities.pair(t, world.net.networkId, world.peer, "the peer's first client", 1)
+		world.clock.Advance(refresh)
+		testBridgeAwaitArmed(t, world, refresh)
+		testBridgeCheckReads(t, world, "the refresh", failures+2, 2)
+		world.clock.Advance(world.settings.CompileDelay)
+		world.events.waitFor(t, "a state with the peer's client", func(event string) bool {
+			return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, world.peer.sidecarId), []Id{clientId})
+		})
+	}
 }

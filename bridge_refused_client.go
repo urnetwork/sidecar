@@ -80,8 +80,9 @@ type bridgeComponentRefusedClients struct {
 	// oldest first
 	waiting []bridgeRefusedClient
 
-	// owned by the binding fetcher alone: when a lookup that got no answer is tried again, zero for none, and the
-	// clients principal_mismatch was raised for, oldest first
+	// owned by the binding fetcher alone: when a lookup, or a read of a binding a compile waits for or that is past its
+	// refresh, that got no answer is tried again, zero for none, and the clients principal_mismatch was raised for,
+	// oldest first
 	retry   time.Duration
 	alarmed []bridgeRefusedClient
 }
@@ -137,7 +138,7 @@ func (self *BridgeComponent) noteRefusedClient(refused bridgeRefusedClient) {
 }
 
 // How long the binding fetcher waits for its next pass with nothing to wake it: the refresh, or the retry of a lookup
-// that got no answer.
+// or a binding's read that got no answer.
 func (self *BridgeComponent) bindingsTimeout() time.Duration {
 	if retry := self.refusedClients.retry; 0 < retry {
 		return min(retry, self.settings.BindingRefreshInterval)
@@ -146,14 +147,14 @@ func (self *BridgeComponent) bindingsTimeout() time.Duration {
 }
 
 // Looks up each refused client and link target that waits (the file's comment) and answers whether a binding was read,
-// and whether one changed what a compile reads. On the binding fetcher's goroutine; shareHosts is fetchBinding's.
-func (self *BridgeComponent) fetchRefusedClients(api *SidecarApi, state *ConfigState, shareHosts map[Id]BridgeCompileWait, now time.Time) (read bool, changed bool) {
+// and whether one changed what a compile reads, and sets the retry, which unanswered, whether api left another read of
+// this pass without an answer, asks for too. On the binding fetcher's goroutine; shareHosts is fetchBinding's.
+func (self *BridgeComponent) fetchRefusedClients(api *SidecarApi, state *ConfigState, shareHosts map[Id]BridgeCompileWait, unanswered bool, now time.Time) (read bool, changed bool) {
 	waiting := func() []bridgeRefusedClient {
 		self.refusedClients.stateLock.Lock()
 		defer self.refusedClients.stateLock.Unlock()
 		return slices.Clone(self.refusedClients.waiting)
 	}()
-	unanswered := false
 	for _, refused := range waiting {
 		binding, err := func() (*BridgeBinding, error) {
 			if refused.linkTarget() {
