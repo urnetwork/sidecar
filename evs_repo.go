@@ -445,15 +445,17 @@ type evsLocalImporter interface {
 
 // What Export writes (§11.12's export row).
 type EvsExportArgs struct {
-	// The new bare repository's directory, which must not hold one already.
+	// The new bare repository's directory, which must not hold one already. What an export that did not finish left there
+	// is made anew.
 	Dir string
-	// The refs' name bytes; nil exports every ref but ur/index and ur/lfs.
+	// The refs' name bytes; nil exports every branch and tag, main first, but those LeftOut names (evs_export_refs.go).
 	RefNames [][]byte
 }
 
-// What Export wrote: each ref's git name and tip.
+// What Export wrote: each ref's git name and tip, and each ref it did not write with why.
 type EvsExportResult struct {
-	Refs []*EvsExportedRef
+	Refs    []*EvsExportedRef
+	LeftOut []*EvsExportLeftOut
 }
 
 // One exported ref.

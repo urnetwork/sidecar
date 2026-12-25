@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,7 +53,7 @@ const (
 const evsCommitterDomain = "@ur.invalid"
 
 // An export that cannot finish: a path whose name no listing gives, a blob no push carries, or a target that holds a
-// repository already.
+// repository or a file under a name an export writes.
 var ErrEvsExport = errors.New("evs: export")
 
 // One path of a state: its raw names, mode and blob.
@@ -65,30 +66,90 @@ type evsExportPath struct {
 // A tree's state: every file path, by its names joined with a NUL, which no name holds.
 type evsExportState map[string]*evsExportPath
 
+// The file an export keeps in its folder until it is whole, by which a second run knows what it may make anew.
+const evsExportUnfinishedName = "ur-export-unfinished"
+
+// Where an export keeps the originals of what it rewrites over an erased blob, inside its folder, so that they go with
+// what a stop left of it.
+const evsExportOriginalsName = "ur-export-originals"
+
+// What an export makes in its folder, the one thing that makes it a repository last.
+var evsExportNames = []string{"objects", "refs", "config", "packed-refs", evsExportOriginalsName, "HEAD"}
+
 // Writes git's loose objects and refs into a bare repository. It keeps nothing per object: the repository's files
 // answer what it holds, so an export's memory does not grow with its history (DESIGN-DETAILS 8.2.7).
+//
+// An export stopped part way must never pass for a whole one: git takes a folder with no HEAD for no repository, so HEAD
+// is written last, after every object and every ref. The refs go together into packed-refs, where two branches whose
+// names differ only in case stay two on a disk that tells no case apart.
 type evsGitObjectWriter struct {
-	dir string
+	dir      string
+	refsOids map[string]EvsGitOid
 }
 
-// A new bare repository at dir, which must not hold one: HEAD naming main, an objects store and refs.
+// A new bare repository at dir, with no HEAD until finish: an objects store and refs. dir may hold what an export that
+// stopped part way left, which goes first, since something may have been erased from the repo since; it is refused where
+// it holds a repository, or a file of anybody's under a name an export writes.
 func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
-	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
+	if _, err := os.Lstat(filepath.Join(dir, "HEAD")); err == nil {
 		return nil, fmt.Errorf("%w: the target holds a repository already", ErrEvsExport)
+	}
+	unfinished := filepath.Join(dir, evsExportUnfinishedName)
+	_, err := os.Lstat(unfinished)
+	again := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, name := range evsExportNames {
+		path := filepath.Join(dir, name)
+		if again {
+			if err := os.RemoveAll(path); err != nil {
+				return nil, err
+			}
+		} else if _, err := os.Lstat(path); err == nil {
+			return nil, fmt.Errorf("%w: the target holds something named %s already", ErrEvsExport, name)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	const words = "This export has not finished, and git does not take this folder for a repository.\n" +
+		"Run the same ur evs export again to make it anew.\n"
+	if err := os.WriteFile(unfinished, []byte(words), 0o644); err != nil {
+		return nil, err
 	}
 	for _, sub := range []string{"objects", "refs/heads", "refs/tags", "refs/notes"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return nil, err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
-		return nil, err
-	}
 	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
 	if err := os.WriteFile(filepath.Join(dir, "config"), []byte(config), 0o644); err != nil {
 		return nil, err
 	}
-	return &evsGitObjectWriter{dir: dir}, nil
+	return &evsGitObjectWriter{dir: dir, refsOids: map[string]EvsGitOid{}}, nil
+}
+
+// Makes the folder a repository: its refs, then HEAD, naming main, which the file that said it was unfinished becomes in
+// one step, so no stop leaves a folder that is both or neither.
+func (self *evsGitObjectWriter) finish() error {
+	packed := &bytes.Buffer{}
+	for _, gitRef := range slices.Sorted(maps.Keys(self.refsOids)) {
+		oid := self.refsOids[gitRef]
+		fmt.Fprintf(packed, "%s %s\n", hex.EncodeToString(oid[:]), gitRef)
+	}
+	if 0 < packed.Len() {
+		if err := os.WriteFile(filepath.Join(self.dir, "packed-refs"), packed.Bytes(), 0o644); err != nil {
+			return err
+		}
+	}
+	unfinished := filepath.Join(self.dir, evsExportUnfinishedName)
+	if err := os.WriteFile(unfinished, []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(unfinished, filepath.Join(self.dir, "HEAD"))
 }
 
 // Writes an object of kind whose content is in memory, answering its oid.
@@ -269,16 +330,13 @@ func (self *evsGitObjectWriter) has(oid EvsGitOid) bool {
 	return err == nil
 }
 
-// Points a ref, refs/heads/<b>, refs/tags/<t> or refs/notes/ur, at oid.
+// Points a ref, refs/heads/<b>, refs/tags/<t> or refs/notes/ur, at oid, from finish on.
 func (self *evsGitObjectWriter) setRef(gitRef string, oid EvsGitOid) error {
-	if !strings.HasPrefix(gitRef, "refs/") || strings.Contains(gitRef, "..") {
-		return fmt.Errorf("%w: a ref outside refs/", ErrEvsExport)
+	if !strings.HasPrefix(gitRef, "refs/") || !evsExportGitTakes(gitRef) {
+		return fmt.Errorf("%w: a ref of a name git does not take", ErrEvsExport)
 	}
-	path := filepath.Join(self.dir, filepath.FromSlash(gitRef))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(hex.EncodeToString(oid[:])+"\n"), 0o644)
+	self.refsOids[gitRef] = oid
+	return nil
 }
 
 // Writes the trees of a state, nested directories first, and answers the root tree's oid. Every blob it names must
