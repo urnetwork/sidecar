@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -59,6 +61,39 @@ func TestEvsLocalImportRefusesATreeNoPathNamesBeforeItsFirstPush(t *testing.T) {
 		if left := publisher.importSources(); left != "" {
 			t.Errorf("a tree of entries %q left %s", names, left)
 		}
+	}
+}
+
+// A look over the source's trees that git breaks off, as where it has no memory for a long history, is no look: the
+// import ends there with nothing sent and nothing of the source left, and the next one looks at every tree.
+func TestEvsLocalImportSendsNothingAfterALookCutShort(t *testing.T) {
+	publisher, _ := newEvsTestImporter(t)
+	dir := publisher.sourceRepository(publisher.foreignLine(3, "lib.c", nil))
+	git := publisher.mount.repo.git
+	wrapper := filepath.Join(t.TempDir(), "git")
+	text := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = --filter=blob:none ]; then\n" +
+		"\t\t'" + git.Path() + "' \"$@\" | { read -r line; echo \"$line\"; }\n\t\texit 128\n\tfi\ndone\nexec '" + git.Path() + "' \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cut, err := NewEvsGitRunner(t.Context(), wrapper, t.TempDir(), DefaultEvsSettings(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher.mount.repo.git = cut
+	posted := publisher.posted()
+	if _, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: dir}); !errors.Is(err, ErrEvsGitFailed) || errors.Is(err, ErrEvsImportRefused) {
+		t.Errorf("an import whose look was cut short: %v", err)
+	}
+	if publisher.posted() != posted {
+		t.Errorf("%d pushes went after a look cut short", publisher.posted()-posted)
+	}
+	if left := publisher.importSources(); left != "" {
+		t.Errorf("a look cut short left %s", left)
+	}
+	publisher.mount.repo.git = git
+	if _, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: dir}); err != nil {
+		t.Errorf("the import after it: %v", err)
 	}
 }
 
