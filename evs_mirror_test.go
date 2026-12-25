@@ -475,7 +475,7 @@ func TestEvsMirrorTakesAnotherVersionWhereAnImportTookOneHeldInPart(t *testing.T
 	device := check.device(t, newEvsTestStore(t))
 	mirror, sync := check.mirror(t, device)
 	sync()
-	world.push(&evsTestChange{path: "c.txt", content: []byte("c after the export"), segment: true})
+	world.push(&evsTestChange{path: "c.txt", content: []byte("c after the export"), segment: true, introduced: true})
 	world.missingObjects = true
 	if result := sync(); result.MissingCount == 0 {
 		t.Fatalf("a version whose segment is not served: %+v", result)
@@ -723,7 +723,7 @@ func TestEvsMirrorTellsALowerHeadsHistoryWhateverTheClockSaid(t *testing.T) {
 	check.world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
 	version, chain = check.world.head()
 	// held in part, so that the sync leaves this device's pin at the export's version
-	check.world.push(&evsTestChange{path: "c.txt", content: []byte("c in the new store"), segment: true})
+	check.world.push(&evsTestChange{path: "c.txt", content: []byte("c in the new store"), segment: true, introduced: true})
 	check.world.missingObjects = true
 	mirror, sync = check.mirror(t, device)
 	sync()
