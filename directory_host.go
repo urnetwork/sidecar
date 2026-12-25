@@ -33,6 +33,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -364,6 +365,9 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 		return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, offline)
 	}
 	if errors.Is(err, ErrSidecarActRefused) {
+		if position := self.landedAt(pending); position != 0 {
+			return position, nil
+		}
 		return 0, err
 	}
 	if err != nil {
@@ -371,6 +375,25 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 		return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 	}
 	return pin.GetVersion(), nil
+}
+
+// Where the log holds a statement that this device could post no more, 0 for nowhere it knows of: one that landed while
+// its answer was lost is refused past its not_after, and is a grant all the same.
+func (self *directoryHost) landedAt(pending *sidecarPendingStatement) uint64 {
+	statements, ok := self.sidecar.authority().(SidecarStatementAuthority)
+	if !ok {
+		return 0
+	}
+	id, err := pending.id()
+	if err != nil {
+		return 0
+	}
+	statementId, err := hex.DecodeString(id)
+	if err != nil {
+		return 0
+	}
+	position, _ := statements.StatementPosition(statementId)
+	return position
 }
 
 // See DirectoryStatements: this device's approval of the grant the request carries, on channel device, or presence for

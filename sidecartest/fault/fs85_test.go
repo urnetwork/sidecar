@@ -259,7 +259,7 @@ func (self *dirWorld) device(name string, memberId sidecar.Id, admin bool) (*dir
 		directory := self.directoryFixture.Repos[self.directoryId]
 		directory.Admins = append(directory.Admins, sidecartest.FakeDirectoryRepoAdmin{SidecarId: device.sidecarId, At: 1})
 	}
-	self.directoryFixture.Sidecars[device.sidecarId] = &sidecartest.FakeDirectorySidecar{MemberId: &memberId}
+	self.directoryFixture.Sidecars[device.sidecarId] = &sidecartest.FakeDirectorySidecar{MemberId: &memberId, ConfigWriter: admin}
 	self.devices = append(self.devices, device)
 	return device, nil
 }

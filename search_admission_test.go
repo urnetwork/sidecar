@@ -1,0 +1,98 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+
+// search_admission.go's tests: what a call may not name is in no count it reads, so a query tells it nothing of a
+// document it may not see (QD-673, QD-1696): mail while the person's switch is off, a path the guard refuses, indexed or
+// scanned, and a version a held view leaves out, of search and of search_agents.
+
+package sidecar
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The hits a result counts and withholds.
+func testCountedHits(counts SearchToolCounts) int {
+	return counts.Confirmed + counts.Possible + counts.Near + counts.Masked + counts.UntrustedWithheld
+}
+
+// Mail's hits are in no count while the switch is off, at any page size, and are counted while it is on.
+func TestSearchCountsNoMailWhileMailIsOff(t *testing.T) {
+	search := newTestSignInSearch(t, false)
+	for _, limit := range []int{0, 1} {
+		on, err := search.tools.Search(t.Context(), &SearchToolEnv{Session: NewId()}, &SearchToolArgs{Query: "lisbon", Limit: limit})
+		if err != nil || len(on.Hits) == 0 || testCountedHits(on.Counts) == 0 {
+			t.Fatalf("limit %d with mail on: %+v %v", limit, on, err)
+		}
+		off, err := search.tools.Search(t.Context(), &SearchToolEnv{Session: NewId(), ExcludeMail: true}, &SearchToolArgs{Query: "lisbon", Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		absent, err := search.tools.Search(t.Context(), &SearchToolEnv{Session: NewId(), ExcludeMail: true}, &SearchToolArgs{Query: "reykjavik", Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(off.Hits) != 0 || off.Counts != absent.Counts || off.Status.Complete != absent.Status.Complete || testCountedHits(off.Counts) != 0 {
+			t.Fatalf("limit %d with mail off: %+v %+v, and for a word no message holds %+v %+v", limit, off.Counts, off.Status, absent.Counts, absent.Status)
+		}
+	}
+}
+
+// A path the guard refuses and a version a held view leaves out are in no count, whether the index or a scan of what
+// this host holds found them, and the hit beside them is as before.
+func TestSearchCountsNothingTheGuardRefuses(t *testing.T) {
+	indexed := newTestEngineWorld(t, nil,
+		testEngineDocument(t, "doc", 1, 1, "notes/harbor-a.md", "harbor lights"),
+		testEngineDocument(t, "doc", 2, 1, "vault/harbor-b.md", "harbor plans"),
+	)
+	scanned, _ := newTestNamedRefScan(t)
+	for _, test := range []struct {
+		name  string
+		world *testEngineWorld
+		args  *SearchToolArgs
+	}{
+		{name: "index", world: indexed, args: &SearchToolArgs{Query: "harbor"}},
+		{name: "scan", world: scanned, args: &SearchToolArgs{Query: "harbor", Repos: []string{"id:" + scanned.sync.repoId.String()}, Ref: "draft"}},
+	} {
+		tools := testSearchTools(t, test.world)
+		refused := func(path string) bool { return strings.HasSuffix(path, "harbor-b.md") }
+		for _, env := range []*SearchToolEnv{
+			{Session: NewId()},
+			{Session: NewId(), Admit: func(repoId Id, path string) bool { return !refused(path) }},
+			{Session: NewId(), Visible: func(ctx context.Context, hit *SearchHitRef) bool {
+				return hit.Version == 1 && hit.DocKey != ([indexIdByteCount]byte{}) && !refused(hit.Path)
+			}},
+		} {
+			want := 2
+			if env.Admit != nil || env.Visible != nil {
+				want = 1
+			}
+			result, err := tools.Search(t.Context(), env, test.args)
+			if err != nil {
+				t.Fatalf("%s: %v", test.name, err)
+			}
+			if len(result.Hits) != want || result.Counts.Confirmed+result.Counts.Possible != want || testCountedHits(result.Counts) != want {
+				t.Fatalf("%s, %d wanted: %d hits, counts %+v", test.name, want, len(result.Hits), result.Counts)
+			}
+		}
+	}
+}
+
+// search_agents leaves out what a held view leaves out, as search does: no group, no hit to open and no count.
+func TestSearchAgentsShowNothingAHeldViewLeavesOut(t *testing.T) {
+	world := newTestAgentsWorld(t)
+	tools := testSearchTools(t, world)
+	args := &SearchAgentsToolArgs{Task: "limiter", Since: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)}
+	open, err := tools.Agents(t.Context(), &SearchToolEnv{Session: NewId()}, args)
+	if err != nil || len(open.Groups) == 0 || testCountedHits(open.Counts) == 0 {
+		t.Fatalf("with nothing held: %+v %v", open, err)
+	}
+	held, err := tools.Agents(t.Context(), &SearchToolEnv{
+		Session: NewId(), Visible: func(ctx context.Context, hit *SearchHitRef) bool { return hit.DocKind == int(IndexDocFile) },
+	}, args)
+	if err != nil || len(held.Groups) != 0 || testCountedHits(held.Counts) != 0 {
+		t.Fatalf("under a held view: %+v %v", held, err)
+	}
+}

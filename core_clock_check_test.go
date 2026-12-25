@@ -152,6 +152,41 @@ func TestSocketListenCheckClockKeepsWhatIsNotDueAndARevocation(t *testing.T) {
 	}
 }
 
+// A stream whose ticket names no end, and whose grant by the device's own config ended while the device slept, is judged
+// again at the check and reset with RST_REVOKED; one the config lets on past the sleep waits for its grant's end from
+// the wall clock.
+func TestSocketListenCheckClockJudgesAStreamAgainPastItsOwnGrantsEnd(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		grant     time.Duration
+		remaining time.Duration
+	}{
+		{name: "a grant the device slept past", grant: 10 * time.Minute},
+		{name: "a grant that ends after the sleep", grant: 3 * time.Hour, remaining: 2 * time.Hour},
+	} {
+		fixture, clock := newTestClockCheckListenFixture(t)
+		listener := fixture.listen(t, "db/primary", nil)
+		end := clock.Now().Add(c.grant)
+		fixture.policy.set(func(policy *testSocketPolicy) { policy.inboundEnd = end })
+		stream := testClockCheckOpen(t, fixture, listener, time.Time{})
+		clock.sleep(time.Hour)
+		fixture.component.CheckClock()
+		if 0 < c.remaining {
+			fixture.clock.advance(c.remaining - time.Second)
+			if count := listener.inflightCount(); count != 1 {
+				t.Errorf("%s: %d in flight a second before its end", c.name, count)
+			}
+			fixture.clock.advance(time.Second)
+		}
+		if count := listener.inflightCount(); count != 0 {
+			t.Errorf("%s: %d in flight past its end", c.name, count)
+		} else if code := testClockCheckResetCode(stream); code != protocol.StreamResetCode_RST_REVOKED {
+			t.Errorf("%s: %s", c.name, code)
+		}
+		listener.Close()
+	}
+}
+
 // A device that slept past its leases sends its set at the check, where its heartbeat's wait, standing on the awake
 // clock, would have run up to an interval more with the device on no ticket.
 func TestSocketRegistrarCheckClockRenewsTheLeasesTheDeviceSleptPast(t *testing.T) {
