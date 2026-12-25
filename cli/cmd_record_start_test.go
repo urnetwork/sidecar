@@ -81,6 +81,14 @@ func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
 			_, err := target.harnessContinuePlan(ctx, &sidecar.HarnessContinueParams{})
 			return err
 		}),
+		"harness runs": standing(func(ctx context.Context) error {
+			_, err := target.harnessRuns(ctx, &sidecar.HarnessRunsParams{})
+			return err
+		}),
+		"harness runs --expire": standing(func(ctx context.Context) error {
+			_, err := target.harnessRunsExpire(ctx, &sidecar.HarnessRunsExpireParams{}, os.Getpid(), true)
+			return err
+		}),
 		"export": func(ctx context.Context) (sidecar.Id, error) {
 			_, args, err := target.recordExportArgs(ctx, &urRecordExportParams{Log: sidecar.RecordLogNameVault, Format: "jsonl"}, 0, false, false)
 			if err != nil {

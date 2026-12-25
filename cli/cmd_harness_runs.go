@@ -61,8 +61,16 @@ func (self *urDaemonNetwork) sessionStorage() (*sidecar.Sidecar, *sidecar.Sessio
 	return running, storage, nil
 }
 
+// As sessionStorage, once the network's log stands: before that the vault whose runs are counted has no name.
+func (self *urDaemonNetwork) standingSessionStorage(ctx context.Context) (*sidecar.Sidecar, *sidecar.SessionStorage, error) {
+	if _, _, err := self.standingRecord(ctx); err != nil {
+		return nil, nil, err
+	}
+	return self.sessionStorage()
+}
+
 func (self *urDaemonNetwork) harnessRuns(ctx context.Context, params *sidecar.HarnessRunsParams) (*sidecar.SessionSizes, error) {
-	_, storage, err := self.sessionStorage()
+	_, storage, err := self.standingSessionStorage(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +83,7 @@ func (self *urDaemonNetwork) harnessRunsUnderHarness(ctx context.Context, call *
 }
 
 func (self *urDaemonNetwork) harnessRunsExpire(ctx context.Context, params *sidecar.HarnessRunsExpireParams, pid int, confirmed bool) (*sidecar.SessionExpired, error) {
-	running, storage, err := self.sessionStorage()
+	running, storage, err := self.standingSessionStorage(ctx)
 	if err != nil {
 		return nil, err
 	}
