@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 )
@@ -201,7 +202,8 @@ func (self *harnessViewLog) read(agentId Id, after uint64, eventCount int, byteC
 
 // Where a view that had the agent's events up to after reads on, seq being the last the agent gave: at after, or, where
 // what followed it isn't all kept, as far back as a closed agent's log goes and at the newest of an open one, whose log
-// would drop more before it was read. Lost says that some events are not kept, and follows that any may come.
+// would drop more before it was read; subscribe begins sooner where the person has yet to learn something. Lost says that
+// some events are not kept, and follows that any may come.
 func (self *harnessViewLog) resume(agentId Id, after uint64, seq uint64) (from uint64, lost bool, follows bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -222,6 +224,41 @@ func (self *harnessViewLog) resume(agentId Id, after uint64, seq uint64) (from u
 		return journal.seq, true, !ring.closed
 	}
 	return next - 1, true, true
+}
+
+// The oldest cursor that every event of the agent's since is still read from, 0 where the log doesn't hold the agent.
+func (self *harnessViewLog) keptAfter(agentId Id) uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ring, ok := self.agentRings[agentId]; ok {
+		return ring.journal.keptAfter()
+	}
+	return 0
+}
+
+// The seq before the agent's newest start or settling that is kept, whether it works since, and whether one is kept.
+func (self *harnessViewLog) workAfter(agentId Id) (before uint64, works bool, kept bool) {
+	events := func() []harnessEventJournalEntry {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if ring, ok := self.agentRings[agentId]; ok {
+			return slices.Clone(ring.journal.events)
+		}
+		return nil
+	}()
+	for _, event := range slices.Backward(events) {
+		var envelope struct {
+			Type HarnessEventType `json:"type"`
+		}
+		if json.Unmarshal(event.json, &envelope) != nil {
+			continue
+		}
+		switch envelope.Type {
+		case HarnessEventAgentStart, HarnessEventAgentSettled:
+			return event.seq - 1, envelope.Type == HarnessEventAgentStart, true
+		}
+	}
+	return 0, false, false
 }
 
 // Marks the person attached to the run for the life of session, the done channel of the view's session, once for each

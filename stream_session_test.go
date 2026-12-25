@@ -183,10 +183,19 @@ func TestStreamFramesAtANewEpochWaitForTheOpenersHello(t *testing.T) {
 	if epoch := testStreamSessionOf(accepted).epoch; epoch != second {
 		t.Fatal("the acceptor's stream is not held to the epoch the Hello proved")
 	}
+	// The Hello also has the acceptor ask, once, whether the opener still holds the stream (stream_restart.go). That question
+	// races the HelloResult, and one that comes first is held until the result proves its epoch.
+	asked := opener.subprotocol.StreamStats().SessionHeldFrameCount
+	if 1 < asked {
+		t.Fatalf("the opener held %d frames, want the acceptor's question at most", asked)
+	}
 	testStreamCarries(t, accepted, opened, "back at the new epoch")
 	testStreamCarries(t, opened, accepted, "on at the new epoch")
-	if held := acceptor.subprotocol.StreamStats().SessionHeldFrameCount + opener.subprotocol.StreamStats().SessionHeldFrameCount; held != 1 {
-		t.Fatalf("%d frames held in all, want the one", held)
+	if held := acceptor.subprotocol.StreamStats().SessionHeldFrameCount; held != 1 {
+		t.Fatalf("the acceptor held %d frames in all, want the one", held)
+	}
+	if held := opener.subprotocol.StreamStats().SessionHeldFrameCount; held != asked {
+		t.Fatalf("the opener held %d frames once its stream was at the new epoch", held-asked)
 	}
 	if count := opener.subprotocol.StreamStats().SessionHelloCount; count != 1 {
 		t.Fatalf("the opener started %d Hellos for its stream in all", count)

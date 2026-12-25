@@ -9,14 +9,15 @@ import (
 )
 
 // A cloud machine's ur says the way its own kind is updated: the wizard moves an enclave to the newest image, and refuses
-// to move a plain indexer, which its owner makes anew.
+// to move a plain indexer, which its owner makes anew. The markers are those the two images' builds write.
 func TestUpdateNamesEachCloudImagesOwnWay(t *testing.T) {
 	const move, anew = "by a planned move to the newest release's image", "delete this one once the new one serves the network"
 	for marker, want := range map[string]string{
-		"indexer 2026.12.9-1 debian\n": anew,
-		"indexer\n":                    anew,
-		"enclave 2026.12.9-1 debian\n": move,
-		"":                             move,
+		"ur-indexer 2026.12.9-1 gcp\n":    anew,
+		"ur-indexer 2026.12.9-1 aws\n":    anew,
+		"ur-indexer\n":                    anew,
+		"ur-enclave 2026.12.9-1 debian\n": move,
+		"":                                move,
 	} {
 		world := newTestUpdateWorld(t, testUpdateOld)
 		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)

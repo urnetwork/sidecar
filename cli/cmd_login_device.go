@@ -336,8 +336,9 @@ func urcliDevicePoll(ctx context.Context, env *urcliDeviceEnv, metadata *urcliDe
 	}
 	body, err := env.readResponse(response)
 	var httpErr *urcliHttpError
-	if err != nil && !errors.As(err, &httpErr) && response.StatusCode == http.StatusOK && !errors.Is(err, errUrcliAnswerBound) {
-		// the connection dropped inside the answer
+	if err != nil && !errors.As(err, &httpErr) && !errors.Is(err, errUrcliAnswerBound) {
+		// the connection dropped inside the answer, whatever its status: authorization_pending is a 400 as a refusal is, and
+		// the next poll reads which it was
 		return nil, &urcliUnansweredError{err: err}
 	}
 	if err != nil {

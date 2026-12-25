@@ -46,19 +46,8 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 		return nil, err
 	}
 	if head.Symbolic != target {
-		if existing, err := self.refs.Read(target); err != nil {
+		if err := self.takeThreadBranch(ctx, branch, args.Committer); err != nil {
 			return nil, err
-		} else if existing != nil {
-			return nil, ErrGitBranchExists
-		}
-		tip, err := self.refs.ResolveHead()
-		if err != nil {
-			return nil, err
-		}
-		if tip != nil {
-			if err := self.refs.Update(target, *tip, nil); err != nil {
-				return nil, err
-			}
 		}
 		if err := self.refs.SetHead(&GitHead{Symbolic: target}); err != nil {
 			return nil, err
@@ -88,6 +77,54 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 		Next: "review the saved work", Where: ThreadWhere{Repository: self.Remote(), Branch: branch, Oid: pushed.NewTip}, Found: true,
 	}
 	return args.Store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
+}
+
+// Brings the run's own branch to HEAD's commit, before HEAD names it. A run that was taken up again after its work was
+// saved, and went on from another branch or in a new clone, has a commit of each: the branch goes on from the saved one,
+// which its next push has to follow, with the files of HEAD's, and both stay in its history.
+func (self *GitRepository) takeThreadBranch(ctx context.Context, branch string, committer *GitCommitter) error {
+	target := GitBranchPrefix + branch
+	tip, err := self.refs.ResolveHead()
+	if err != nil {
+		return err
+	}
+	held, err := self.refs.Read(target)
+	if err != nil {
+		return err
+	}
+	saved := held
+	if saved == nil {
+		fetched, err := self.Fetch(ctx, []string{branch})
+		if err != nil {
+			return err
+		}
+		saved = fetched.Refs[0].Tip
+	}
+	next := tip
+	switch {
+	case tip == nil:
+		// a branch with no commit yet: its files are all still to add, on what was saved
+		next = saved
+	case saved != nil && *saved != *tip:
+		tree, err := self.treeOfCommit(ctx, *tip)
+		if err != nil {
+			return err
+		}
+		ident, err := committer.ident(clockOrReal(self.settings.Clock).Now().Unix())
+		if err != nil {
+			return fmt.Errorf("%w: an agent name git takes as no committer name", ErrGitCommitNoCommitter)
+		}
+		joined, err := self.objects.WriteCommit(&EvsGitCommit{TreeOid: *tree, ParentOids: []EvsGitOid{*saved, *tip},
+			Author: ident, Committer: ident, Message: []byte("Go on from the work this run saved before\n")})
+		if err != nil {
+			return err
+		}
+		next = &joined
+	}
+	if next == nil || held != nil && *held == *next {
+		return nil
+	}
+	return self.refs.Update(target, *next, held)
 }
 
 // The run is idle. A failure leaves the original workspace in place for recovery, including when a

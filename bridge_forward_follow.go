@@ -388,6 +388,9 @@ func (self *Forwarder) followNow() {
 		// off that chain
 		self.endHeadConditions(forwarderConditionGenesis, nil)
 		self.endHeadConditions(forwarderConditionPage, nil)
+		if self.witnessPin != nil {
+			self.judgeWitness(self.witnessPin)
+		}
 		return
 	}
 	if self.ctx.Err() != nil {
@@ -416,7 +419,7 @@ func (self *Forwarder) followNow() {
 // (wantCompileAt). On run's goroutine.
 func (self *Forwarder) follow() error {
 	startedAt := self.clock.Now()
-	self.followMore = false
+	self.followMore, self.followStalled = false, false
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.FollowTimeout)
 	defer cancel()
 	from, through, err := self.records.logRange()
@@ -453,6 +456,7 @@ func (self *Forwarder) follow() error {
 		// where this page is the last one read, by the page count or since it brought nothing, what is left is read next
 		self.followMore = projection.More
 		if len(projection.Entries) == 0 {
+			self.followStalled = projection.More && page == 0
 			break
 		}
 		entries, err := self.checkPage(tip, projection.Entries)
@@ -679,37 +683,49 @@ func forwarderEntriesRemove(entries [][]byte) bool {
 	})
 }
 
+// Judges a witnessed pin by what the store holds after a follow (witness), or keeps it for the next follow where this one
+// left entries unread. One answer that names more and brings none of it is read again, as one given while api dropped
+// old entries; a second in a row withholds the pin. On run's goroutine.
+func (self *Forwarder) judgeWitness(pin *bridge.AuthPin) {
+	stalled := self.witnessStalled && self.followStalled
+	self.witnessPin, self.witnessStalled = nil, false
+	from, through, err := self.records.logRange()
+	switch {
+	case err != nil:
+		self.log.Warningf("[forward]%s the stored log did not read at a witness: %v", self.args.NetworkId, err)
+	case through < pin.GetVersion() && self.followMore && !stalled:
+		self.witnessPin, self.witnessStalled = pin, self.followStalled
+	case through < pin.GetVersion():
+		tip, _ := self.records.tip()
+		self.raiseHeadAlarm(forwarderConditionWitnessWithheld, SidecarHeadAlarmWithheld, tip, pin)
+	case from <= pin.GetVersion():
+		held, err := self.records.pinAt(pin.GetVersion())
+		switch {
+		case err != nil:
+			// a held pin that does not read tells nothing either way
+		case !bytes.Equal(held.GetChain(), pin.GetChain()):
+			// api serves through the pin, on another chain than the app's
+			self.endHeadConditions(forwarderConditionWitnessWithheld, nil)
+			self.raiseHeadAlarm(forwarderConditionWitnessFork, SidecarHeadAlarmFork, held, pin)
+		default:
+			self.endHeadConditions(forwarderConditionWitnessWithheld, nil)
+			self.endHeadConditions(forwarderConditionWitnessFork, nil)
+		}
+	}
+}
+
 // DESIGN-DETAILS 4.2.5's Witness: follows up to the app's pin, raises head_alarm where that pin is off this chain
 // (fork, with both pins) or past what api serves (withheld), and sets the sink's fork. Each is raised once while it
 // stands: the app's sidecar role witnessing again while api still serves less, or while its chain and this one still
 // disagree, raises nothing, and a witness at a pin the store holds on its own chain ends both. A pin before what the
-// store holds tells nothing either way, nor does one past it where the follow left entries unread. On run's goroutine.
+// store holds tells nothing either way, nor yet does one past it where the follow left entries unread: the app sends a
+// pin once, so the next follow judges it. On run's goroutine.
 func (self *Forwarder) witness(pin *bridge.AuthPin, fork bool) {
+	// this pin takes the place of one still to be judged
+	self.witnessPin, self.witnessStalled = nil, false
 	self.followNow()
 	if 0 < pin.GetVersion() {
-		from, through, err := self.records.logRange()
-		switch {
-		case err != nil:
-			self.log.Warningf("[forward]%s the stored log did not read at a witness: %v", self.args.NetworkId, err)
-		case through < pin.GetVersion() && self.followMore:
-			// api has more than this follow read: whether it reaches the pin is the next follow's to say
-		case through < pin.GetVersion():
-			tip, _ := self.records.tip()
-			self.raiseHeadAlarm(forwarderConditionWitnessWithheld, SidecarHeadAlarmWithheld, tip, pin)
-		case from <= pin.GetVersion():
-			held, err := self.records.pinAt(pin.GetVersion())
-			switch {
-			case err != nil:
-				// a held pin that does not read tells nothing either way
-			case !bytes.Equal(held.GetChain(), pin.GetChain()):
-				// api serves through the pin, on another chain than the app's
-				self.endHeadConditions(forwarderConditionWitnessWithheld, nil)
-				self.raiseHeadAlarm(forwarderConditionWitnessFork, SidecarHeadAlarmFork, held, pin)
-			default:
-				self.endHeadConditions(forwarderConditionWitnessWithheld, nil)
-				self.endHeadConditions(forwarderConditionWitnessFork, nil)
-			}
-		}
+		self.judgeWitness(pin)
 	}
 	decision := self.readDecision()
 	if decision.Fork == fork {

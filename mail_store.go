@@ -666,7 +666,7 @@ func (self *mailEvsStore) Write(ctx context.Context, writes []*mailStoreWrite) (
 	if err != nil {
 		return nil, err
 	}
-	if _, remote := client.cacheHolderOf(endpoint); !remote || !mailStoreQueueable(writes) {
+	if !client.queuesAt(endpoint) || !mailStoreQueueable(writes) {
 		return self.writeOnline(ctx, writes)
 	}
 	source, err := client.queueSource(endpoint)

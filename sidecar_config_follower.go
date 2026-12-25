@@ -1198,6 +1198,19 @@ func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse,
 	return nil
 }
 
+// The client's tunables, a copy: the default ones where none are given, and the Sidecar's log where they name none.
+func (self *SidecarConfigFollower) clientSettings() *ConfigClientSettings {
+	settings := DefaultConfigClientSettings()
+	if self.settings.ConfigClient != nil {
+		copied := *self.settings.ConfigClient
+		settings = &copied
+	}
+	if settings.Log == nil {
+		settings.Log = self.log
+	}
+	return settings
+}
+
 // The client on the anchored genesis, its store authlog/, its reads checked for the anchored genesis.
 func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnchor) (*ConfigClient, error) {
 	genesisChain := [sha256.Size]byte(anchor.GenesisSha256)
@@ -1235,14 +1248,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			return nil, ErrStorageStoreUnreachable
 		}
 	}
-	settings := DefaultConfigClientSettings()
-	if self.settings.ConfigClient != nil {
-		copied := *self.settings.ConfigClient
-		settings = &copied
-	}
-	if settings.Log == nil {
-		settings.Log = self.log
-	}
+	settings := self.clientSettings()
 	// the client's first read waits until the follower holds it, so VerifiedState answers for every base it checks
 	kept := make(chan struct{})
 	defer close(kept)
@@ -1759,7 +1765,7 @@ func (self *sidecarConfigFollowerProjection) leftLogStores(store SidecarStore) (
 		}
 		holdsLog := configClientKeepsLogOf(left, self.genesisChain)
 		switch {
-		case configStoreOfOtherLog(left, self.genesisChain):
+		case configStoreOfOtherLog(left, self.genesisChain, self.follower.clientSettings().VetoDocumentMaxByteCount):
 			// an island's own log and the network store's are two
 		case holdsLog && !kept && leftLog == nil:
 			leftLog = left
