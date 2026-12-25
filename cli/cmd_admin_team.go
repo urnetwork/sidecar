@@ -14,7 +14,7 @@
 // The sentences are the apps' own (localizations' team_ keys). A price is the server's: with none, nothing is for sale.
 // An answer that was lost is never asked for again by itself, since the seats may have changed: ur admin team reads them.
 
-package main
+package cli
 
 import (
 	"context"
@@ -51,7 +51,7 @@ var _ = registerUrAdminPart(&urAdminPart{
 	run: runUrAdminTeam,
 })
 
-// What the Team plan costs on ur.io, before tax. No term is one that isn't for sale.
+// What the Team plan costs on ur.io. No term is one that isn't for sale.
 type urAdminTeamOffer struct {
 	// the seats the first price buys together
 	FirstSeats int64 `json:"first_seats"`
@@ -101,7 +101,7 @@ type urAdminTeamSeatsQuote struct {
 	FromSeats     int64 `json:"from_seats"`
 	FromNextSeats int64 `json:"from_next_seats"`
 	Seats         int64 `json:"seats"`
-	// in the currency's minor unit, tax included
+	// in the currency's minor unit
 	AmountNow     int64  `json:"amount_now"`
 	Currency      string `json:"currency"`
 	ProrationTime int64  `json:"proration_time,omitempty"`
@@ -197,7 +197,7 @@ func printUrAdminTeamOffer(out io.Writer, offer *urAdminTeamOffer, term string) 
 			continue
 		}
 		shown = true
-		fmt.Fprintf(out, "Team plan by the %s, before tax: the first %s together %s a %s, each further seat %s a %s\n", web.Term,
+		fmt.Fprintf(out, "Team plan by the %s: the first %s together %s a %s, each further seat %s a %s\n", web.Term,
 			urAdminTeamSeatsText(offer.FirstSeats), urAdminTeamUsdText(web.FirstSeatsUsd), web.Term, urAdminTeamUsdText(web.SeatUsd), web.Term)
 		switch {
 		case web.TransferOverageUsdPerTib != nil && 0 < *web.TransferOverageUsdPerTib:
@@ -315,7 +315,7 @@ func runUrAdminTeamSeats(ctx context.Context, cli *urCli, options docopt.Opts) e
 	question := fmt.Sprintf("Change the seats to %d?", seats)
 	if 0 < quote.AmountNow {
 		amount := sidecar.ComputeMoneyText(quote.AmountNow * urAdminTeamNanoUsdPerCent)
-		fmt.Fprintf(tty, "Charged now, tax included: %s\n", amount)
+		fmt.Fprintf(tty, "Charged now: %s\n", amount)
 		question = fmt.Sprintf("Pay %s and change the seats to %d?", amount, seats)
 	} else {
 		fmt.Fprintln(tty, "Nothing is charged now.")

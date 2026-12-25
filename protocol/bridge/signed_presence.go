@@ -5,7 +5,7 @@
 // device's identity key signs it, a double signature, and the presence key countersigns it beside that signature, never
 // alone (D-MCP-43; owner decision 821's answer 2).
 //
-// §16.6's webauthn-es256 profile lives here too, because protocol/bridge imports nothing upward: the MCP area extends
+// §16.6's two WebAuthn profiles live here too, because protocol/bridge imports nothing upward: the MCP area extends
 // this file's table rather than supplying a function. The table is values, so a release changes it and nothing
 // registers into it.
 //
@@ -28,8 +28,8 @@ import (
 	"strings"
 )
 
-// §16.6's webauthn-es256 profile. The authenticator data is the rp id's SHA-256, a flags byte, then a 4-byte counter
-// (WebAuthn §6.1).
+// §16.6's webauthn-es256 and webauthn-rs256, which differ in the key and its signature alone. The authenticator data is
+// the rp id's SHA-256, a flags byte, then a 4-byte counter (WebAuthn §6.1).
 const (
 	webAuthnRpId                          = "ur.io"
 	webAuthnClientDataTypeGet             = "webauthn.get"
@@ -91,7 +91,7 @@ const (
 	webAuthnAndroidOriginPrefix = "android:apk-key-hash:"
 )
 
-// §16.6's "profile's per-platform list" (QD-073): the client data's origin of every webauthn-es256 assertion, a
+// §16.6's "profile's per-platform list" (QD-073): the client data's origin of every WebAuthn assertion, a
 // KeyRegister's own proof or a countersignature, equals one of these byte for byte, with no subdomain, prefix or
 // wildcard. A debug-signed Android build is always refused, since the origin is what tells it from a release.
 //
@@ -183,8 +183,8 @@ func PresenceActPath(statementDigests [][sha256.Size]byte, actIndex uint32) ([][
 // row, or one registered to the approver, for a presence decision (§16.6's spend check, D-MCP-43); and decides that a
 // countersignature is required at all, ignoring it where neither asks for one (TEAM-M2-06).
 //
-// A presence key is P-256, so SignedKeyAlgDouble refuses. For SignedKeyAlgEcdsaP256 the user verification is the
-// access control the key was created with, which no verifier can see (§16.6). For SignedKeyAlgWebAuthnEs256 the rp id
+// A presence key is no double key, so SignedKeyAlgDouble refuses. For SignedKeyAlgEcdsaP256 the user verification is
+// the access control the key was created with, which no verifier can see (§16.6). For the WebAuthn profiles the rp id
 // hash, client data type and origin come from this file's table.
 func VerifyPresenceCountersign(signed *Signed, purpose string, keyAlg SignedKeyAlg, publicKey []byte) error {
 	return verifyPresenceCountersign(signed, purpose, keyAlg, publicKey, webAuthnOrigins)
@@ -241,18 +241,18 @@ func verifyPresenceCountersign(
 		digest := sha256.Sum256(countersignedBytes)
 		return verifyP256Signature(publicKey, digest[:], evidence.GetSignature())
 
-	case SignedKeyAlgWebAuthnEs256:
+	case SignedKeyAlgWebAuthnEs256, SignedKeyAlgWebAuthnRs256:
 		if err := checkWebAuthnAssertion(evidence, countersignedBytes, origins); err != nil {
 			return err
 		}
-		return verifyWebAuthnSignature(evidence, evidence.GetSignature(), publicKey)
+		return verifyWebAuthnSignature(evidence, evidence.GetSignature(), keyAlg, publicKey)
 
 	default:
 		return fmt.Errorf("%w: algorithm %d is no presence key's", ErrSignedKey, int(keyAlg))
 	}
 }
 
-// §16.6's webauthn-es256 checks that come before the signature, over message, a statement's signed bytes or an act's
+// §16.6's WebAuthn checks that come before the signature, over message, a statement's signed bytes or an act's
 // countersigned bytes: the rp id hash, UP and UV, the client data's type, a challenge that is message's SHA-256, and an
 // origin equal to one of origins. Both checks call this, so neither can leave the origin to its caller.
 func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins []string) error {
@@ -290,7 +290,7 @@ func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins 
 	return nil
 }
 
-// §16.6's check of the client data a webauthn-es256 key's registration carries beside its attestation object (QD-730):
+// §16.6's check of the client data a WebAuthn key's registration carries beside its attestation object (QD-730):
 // the create ceremony's, so its type is webauthn.create, and its origin equals one of this file's table, as an
 // assertion's does. The challenge is left unread: the credential key in the attestation's authenticator data, which the
 // caller holds equal to the registered public key, is what binds an attestation to its registration. The root's
@@ -318,13 +318,17 @@ func checkWebAuthnRegistrationClientData(clientDataJson []byte, origins []string
 	return nil
 }
 
-// Checks §16.6's DER ECDSA P-256 signature over authenticatorData || SHA-256(clientDataJSON), which is Signed.signature
-// for a webauthn-es256 signer and the evidence's own for a countersignature.
-func verifyWebAuthnSignature(evidence *WebAuthnEvidence, signature []byte, publicKey []byte) error {
+// Checks a WebAuthn key's signature over authenticatorData || SHA-256(clientDataJSON), which is Signed.signature for a
+// signer and the evidence's own for a countersignature: DER ECDSA P-256 for webauthn-es256, RSASSA-PKCS1-v1_5 with
+// SHA-256 for webauthn-rs256.
+func verifyWebAuthnSignature(evidence *WebAuthnEvidence, signature []byte, keyAlg SignedKeyAlg, publicKey []byte) error {
 	clientDataHash := sha256.Sum256(evidence.GetClientDataJson())
 	digest := sha256.New()
 	digest.Write(evidence.GetAuthenticatorData())
 	digest.Write(clientDataHash[:])
+	if keyAlg == SignedKeyAlgWebAuthnRs256 {
+		return verifyRsaSignature(publicKey, digest.Sum(nil), signature)
+	}
 	return verifyP256Signature(publicKey, digest.Sum(nil), signature)
 }
 

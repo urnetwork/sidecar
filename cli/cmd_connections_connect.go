@@ -24,7 +24,7 @@
 // ancestors. A device that is not enrolled is told to enroll first with ur connect --token. Every string the daemon
 // answers reaches the terminal through HarnessSanitizeLine.
 
-package main
+package cli
 
 import (
 	"context"

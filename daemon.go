@@ -157,7 +157,9 @@ type Daemon struct {
 	// for none
 	personUnlock PersonUnlock
 	// its prompts, one at a time for every method that asks; made on first use
-	unlockDesk *personUnlockDesk
+	unlockDesk *PersonUnlockDesk
+	// the last unlock for each network's first set-up (daemon_network_start.go)
+	networkIdStartUnlocks map[Id]*daemonStartUnlock
 }
 
 // Takes the instance's lock and listens on its socket or pipe. ErrDaemonRunning when another daemon holds the lock.
@@ -387,7 +389,7 @@ func (self *Daemon) useKeychains(hello *DaemonHello) {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
 	defer cancel()
 	for _, sidecar := range self.runningSidecars() {
-		if !sidecar.touchOpen() && self.mayOpenKeychains(hello) {
+		if !sidecar.touchOpen() && self.mayOpenKeychains(withDaemonPeer(ctx, hello), hello) {
 			sidecar.Use(ctx)
 		}
 	}

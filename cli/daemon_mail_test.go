@@ -7,7 +7,7 @@
 // requires confirmation and a caller outside the Harness, then names each message by its id and reaches the core.
 // The member's private inbox settings can only be read or changed over confirmed control.
 
-package main
+package cli
 
 import (
 	"context"
@@ -443,6 +443,7 @@ type testUrMailInboxClient struct {
 	selections        []*sidecar.MailInboxSelect
 	lists             []*sidecar.MailListArgs
 	reads             []sidecar.MailMessageRef
+	heads             []bool
 	flagRefs          [][]sidecar.MailMessageRef
 	flags             []*sidecar.MailInboxFlags
 	preferences       map[string]*sidecar.MailInboxPreference
@@ -529,6 +530,13 @@ func (self *testUrMailInboxClient) ReadMessage(ctx context.Context, ref sidecar.
 	defer self.inboxLock.Unlock()
 	self.reads = append(self.reads, ref)
 	return self.read, nil
+}
+
+func (self *testUrMailInboxClient) ReadMessageHead(ctx context.Context, ref sidecar.MailMessageRef, withholdSignIn bool) (*sidecar.MailInboxMessage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.heads = append(self.heads, withholdSignIn)
+	return &self.read.MailInboxMessage, nil
 }
 
 func (self *testUrMailInboxClient) ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error) {
@@ -719,6 +727,23 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 		len(client.reads) != 1 || client.reads[0].String() != outside.Id {
 		t.Fatalf("the read %+v, taints %v, reads %v", read.Message, target.taints, client.reads)
 	}
+
+	// its head alone, which taints as well and reads no text
+	for _, withholdSignIn := range []bool{false, true} {
+		head := &urMailReadReply{}
+		params := map[string]any{"id": outside.Id, "head": true, "withhold_sign_in": withholdSignIn}
+		if err := control.Call(ctx, urMethodMailRead, params, false, head); err != nil {
+			t.Fatal(err)
+		}
+		if head.Message == nil || head.Message.Subject != outside.Subject || head.Message.Address != outside.Address || head.Message.Text != "" ||
+			client.heads[len(client.heads)-1] != withholdSignIn {
+			t.Errorf("the head %+v, asked %v", head.Message, client.heads)
+		}
+	}
+	if len(client.heads) != 2 || len(client.reads) != 1 || len(target.taints) != 4 {
+		t.Fatalf("%d heads, %d reads, taints %v", len(client.heads), len(client.reads), target.taints)
+	}
+	target.taints = target.taints[:2]
 
 	// the message as it was sent, and a picture of it, for the person's screen
 	sent, picture := &urMailReadSentReply{}, &urMailReadPictureReply{}

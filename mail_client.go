@@ -149,6 +149,11 @@ type MailBinding struct {
 	// Retires a burner's DKIM selector at its burn (SmtpDkimKeys.Retire, MAIL-M9-03): nil retires nothing here, and
 	// the device that published the selector retires its own once it reads the burn.
 	BurnerSelectors MailBurnerSelectors
+	// Has DNS refuse mail at burned labels for good, answering those it now refuses at (mail_burner_bounce.go): at most
+	// MailBurnedLabelsMaxCount a call. Nil publishes none.
+	PublishBurned func(ctx context.Context, labels []string) ([]string, error)
+	// The labels the zone read at this binding refuses mail at, those it shows this device.
+	BouncingLabels []string
 	// §5.4's search, which *Sidecar answers on its installed engine (Sidecar.Search): nil searches nothing, so a mail
 	// search and IMAP's text terms answer unavailable (mail_search.go).
 	Search func(ctx context.Context, request *SearchRequest) (*SearchStream, error)
@@ -300,6 +305,8 @@ type MailClientSenderStatus struct {
 	// internet mail waits in the outbox for one (D-SMTP-18), or the error its composition answered, a test binary's
 	// refusal of the public resolvers (ErrMailSenderPublicResolver) among them. Names no host or key (I-13).
 	Problem string
+	// The gate is that this device is no prover host.
+	NoProver bool
 }
 
 // What MailClient.Status answers.
@@ -354,6 +361,7 @@ type MailClientArgs struct {
 // The mail on one device for one network. See the file header.
 type MailClient struct {
 	blocks    mailBlockCache
+	listRules mailListRuleParts
 	networkId Id
 	sidecarId Id
 	store     SidecarStore
@@ -369,6 +377,8 @@ type MailClient struct {
 	receivingHints *MonitorValue[uint64]
 	// the unsubscribe requests on their way (Unsubscribing)
 	unsubscribing *MonitorValue[MailUnsubscribing]
+	// how many domains this device is sending mail to outside the network now (OutsideSending)
+	outsideSends *MonitorValue[int]
 	// held across one registration of the mailcfg reader's Lookups on its gate, so a reader the client no longer
 	// keeps never registers after the one that replaced it (registerConfigLookups); never taken with stateLock held
 	configLookupLock sync.Mutex
@@ -460,6 +470,10 @@ type MailClient struct {
 	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
 	// closed with the client (mail_remote_wake.go)
 	pairedWake any
+	// when api last answered that DNS refuses mail at a burned label, and until when the next publish waits, under
+	// stateLock (mail_burner_bounce.go)
+	burnedKnownTimes map[string]time.Time
+	burnedWaitTime   time.Time
 }
 
 // The unsubscribe requests this device sends (mail_unsubscribe.go).
@@ -474,6 +488,29 @@ type MailUnsubscribing struct {
 // is on no way.
 func (self *MailClient) Unsubscribing() (MailUnsubscribing, chan struct{}) {
 	return self.unsubscribing.Get()
+}
+
+// Whether this device is sending a mail outside the network now, from its proof's turn to the mail server's answer or
+// the end of the try, and a channel that closes at the next change. The end of the process would start that send over.
+// Mail that waits, for its next try or for a computer, is not being sent.
+func (self *MailClient) OutsideSending() (bool, chan struct{}) {
+	count, changed := self.outsideSends.Get()
+	return 0 < count, changed
+}
+
+// hold, counted as one of outsideSends until its release.
+func (self *MailClient) holdOutsideSend(hold func() (release func())) func() (release func()) {
+	return func() func() {
+		release := hold()
+		self.outsideSends.Update(func(count int) int { return count + 1 })
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				self.outsideSends.Update(func(count int) int { return count - 1 })
+				release()
+			})
+		}
+	}
 }
 
 // A client over args, bound to nothing yet.
@@ -502,6 +539,7 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log:           log,
 		imapHints:     NewMonitorValue(uint64(0)),
 		unsubscribing: NewMonitorValue(MailUnsubscribing{}),
+		outsideSends:  NewMonitorValue(0),
 		views:         map[Id]*MailView{},
 		keptReads:     newMailKeptReads(settings.AgentRead, args.Clock),
 		sentTurn:      make(chan struct{}, 1),
@@ -899,6 +937,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 	return nil
 }
 
+// Saves the record that mail is on.
 func (self *MailClient) writeEnabled(record *mailEnabledRecord) error {
 	data, err := json.Marshal(record)
 	if err != nil {

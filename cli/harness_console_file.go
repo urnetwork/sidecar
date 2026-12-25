@@ -1,6 +1,6 @@
 // The terminal guard stops and joins its keyboard worker, restores the
 // display and returns to this wrapper before any editor acquires a tty.
-package main
+package cli
 
 import (
 	"context"
@@ -143,7 +143,7 @@ func (self *urConsoleConflict) frame(result *sidecar.FileEditorResult, columns, 
 		out.WriteString(urHarnessConsoleClip(urSearchSafe(text), max(1, columns-1)))
 		out.WriteString("\r\n")
 	}
-	label := "Changed while you edited · " + result.Path + " · " + result.Writer
+	label := urFileChanged("while you edited", result.ChangedBy, result.Writer, result.WriterDevice) + " · " + result.Path
 	if result.ChangedSeconds > 0 {
 		label += " · " + time.Unix(result.ChangedSeconds, 0).Local().Format("15:04")
 	}

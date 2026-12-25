@@ -24,7 +24,7 @@
 // Trap: an effect key whose allowance a later one replaced is no longer found, so its Lookup answers
 // uncertain, and running it again puts its allowance back over the later one. Both were approved.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10). Safe for concurrent use.
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10). Safe for concurrent use.
 
 package sidecar
 

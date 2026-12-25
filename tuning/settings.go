@@ -21,8 +21,10 @@ type Settings struct {
 	ConcurrentCount      int
 	PlanConcurrentCount  int
 	LocalConcurrentCount int
-	// How often a run is played again after its model gave no answer, before the tuning pauses.
+	// How often a run is played again after a call that surely cost nothing gave no answer, before the tuning pauses.
 	ReplayMaxCount int
+	// How long a tuning that would go on by itself waits before it tries again, where this computer can't write now.
+	RetryWait time.Duration
 	// How long the runs under way may still take once the person left the app, where that stops it.
 	LeaveTimeout time.Duration
 	// What a group of switches must gain in goodput on the choosing tasks to be kept, and how many tasks fewer than
@@ -66,6 +68,7 @@ func DefaultSettings() *Settings {
 		PlanConcurrentCount:  2,
 		LocalConcurrentCount: 1,
 		ReplayMaxCount:       2,
+		RetryWait:            time.Minute,
 		LeaveTimeout:         20 * time.Second,
 		ChooseGain:           .1,
 		ChooseLostCount:      1,

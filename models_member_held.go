@@ -72,8 +72,11 @@ type memberHarnessConfigCopy struct {
 	OlderBelow  uint64                            `json:"older_below,omitempty"`
 	Unconfirmed []*MemberHarnessConfigUnconfirmed `json:"unconfirmed,omitempty"`
 	PassedOver  []*MemberHarnessConfigPassedOver  `json:"passed_over,omitempty"`
+	// see MemberHarnessConfigRead.isOwnPassedOver
+	OwnPassedOver bool `json:"own_passed_over,omitempty"`
 }
 
+// Whether both copies are of one member's file, in one vault and store.
 func (self *memberHarnessConfigCopy) sameFile(other *memberHarnessConfigCopy) bool {
 	return self != nil && other != nil && self.MemberId == other.MemberId && self.VaultId == other.VaultId && self.StoreId == other.StoreId
 }
@@ -88,6 +91,7 @@ func (self *memberHarnessConfigHeld) keep(place *memberHarnessConfigPlace, read 
 		Format: memberHarnessConfigCopyFormat, MemberId: place.memberId, VaultId: place.vaultId, StoreId: storeId, Newest: read.base,
 		Version: read.Version, WriterSidecarId: read.WriterSidecarId, Source: read.Source, Reason: read.Reason, Data: read.fileBytes(),
 		TimeMillis: read.TimeMillis, OlderBelow: read.OlderBelow, Unconfirmed: read.Unconfirmed, PassedOver: read.PassedOverDevices,
+		OwnPassedOver: read.isOwnPassedOver,
 	}
 	if read.isShown {
 		file.Shown = read.data
@@ -160,7 +164,7 @@ func (self *memberHarnessConfigHeld) load(ctx context.Context, place *memberHarn
 		return nil, false
 	}
 	read := &MemberHarnessConfigRead{Source: file.Source, VaultId: file.VaultId, Version: file.Version, WriterSidecarId: file.WriterSidecarId,
-		OnDevice: true, base: file.Newest}
+		OnDevice: true, base: file.Newest, writer: place.writer, owned: place.owned, isOwnPassedOver: file.OwnPassedOver}
 	switch file.Source {
 	case MemberHarnessConfigSourceMissing:
 	case MemberHarnessConfigSourceNotReadToEnd:

@@ -305,7 +305,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		},
 		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed,
 		anchor: anchor, replace: credential.Replace, knownNetwork: knownNetworkId != nil,
-		startingOver: startingOver, allowStartOver: allowStartOver,
+		startingOver: startingOver, allowStartOver: allowStartOver, holdsStart: credential.HoldsStart,
 	})
 	if err != nil {
 		if errors.Is(err, ErrSidecarStartOverCommitPending) {
@@ -373,9 +373,11 @@ func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error 
 	if self.instance.networkRestored(self.enrolledNetworkId()) && !credential.Replace {
 		return ErrSidecarRestored
 	}
-	if stores := self.hostCredentialStores(); 0 < len(stores) && !credential.paired {
+	if !credential.paired {
 		// D-TRUST-3: ur refuses to enroll beside a readable network credential
-		return ErrSidecarHostCredentialStore
+		if stores := self.hostCredentialStores(true); 0 < len(stores) {
+			return &SidecarHostCredentialStoreError{Stores: stores}
+		}
 	}
 	return nil
 }

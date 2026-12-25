@@ -20,7 +20,7 @@
 // own file at init, so GW's later tasks add config and run in files of their own. Nothing here prints a token but
 // gateway token's one line, and no grant is made here: ur install <h> --gateway makes one (GW-M12-07).
 
-package main
+package cli
 
 import (
 	"context"

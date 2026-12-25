@@ -34,7 +34,7 @@ func (self *Program) canChangeTemplateDrafts() bool {
 // A running, waiting or unknown outcome is never evidence of an idle schedule.
 func templateDraftIdle(outcome string) bool {
 	switch outcome {
-	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
+	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
 		return true
 	}
 	return false

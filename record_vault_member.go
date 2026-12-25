@@ -10,6 +10,8 @@
 //	            (MailRepos.EnsureRepoAdmin), so erasure and retention never wait on the device that made the vault:
 //	            once in the vault's life (repo_admin_filed.go), so a device whose RepoAdmin was removed stays out until
 //	            another adds it
+//	unfinished  a vault whose maker was lost before it had a key is put away, and a new one made
+//	            (record_vault_unfinished.go)
 //	otherwise   nothing: a tagged, ephemeral, paired, read_only, suspended or parked sidecar files neither
 //
 // On a phone it waits while an autofill reads (Sidecar.awaitFiling).
@@ -22,11 +24,7 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The vault's key hasn't reached this device yet.
@@ -43,6 +41,8 @@ type recordVaultMember struct {
 	clock     Clock
 	log       Logger
 	wake      chan struct{}
+	// Has the writer seal what waits in its spool.
+	release func()
 	// Waits until the network's follower stands on config, before which no statement is filed.
 	standing func(ctx context.Context) error
 	// Waits until this device may file statements of its own accord, before each look. nil waits for nothing.
@@ -52,12 +52,31 @@ type recordVaultMember struct {
 	// alone reads and sets them.
 	adminVaultId Id
 	adminRead    bool
+
+	// The vault evs has as active, which the writer asks too: it seals nothing for one that may still be put away.
+	finished *recordVaultFinished
+
+	// What record_vault_unfinished.go knows, the one run's alone: the vault evs hasn't as active and since when this
+	// device sees that, and the one this device put away, zero for none.
+	unfinishedVaultId Id
+	unfinishedAt      time.Time
+	replacedVaultId   Id
+	// The file that names the vault this device is putting away, until evs has said what it was, and whether a start asked.
+	replacing      *repoAdminFiled
+	replacingAsked bool
 }
 
 // The file of the record's store that names the vault.
 const recordVaultAdminName = "vault-admin"
 
-// The vault's keeper for record's own device, on the config and evs clients its streams are bound to.
+// The file of the record's store that names the vault this device is putting away.
+const recordVaultReplacingName = "vault-replacing"
+
+// The file of the record's store that names the vault evs took as active.
+const recordVaultFinishedName = "vault-finished"
+
+// The vault's keeper for record's own device, on the config and evs clients its streams are bound to. From here on the
+// record's writer seals nothing for a vault that isn't finished.
 func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsClient, standing func(ctx context.Context) error) (*recordVaultMember, error) {
 	writer := record.writer
 	self := &recordVaultMember{
@@ -65,6 +84,9 @@ func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsC
 		config:    config,
 		evs:       evs,
 		admin:     &repoAdminFiled{store: writer.store, name: recordVaultAdminName, sidecarId: writer.sidecarId},
+		replacing: &repoAdminFiled{store: writer.store, name: recordVaultReplacingName, sidecarId: writer.sidecarId},
+		finished:  &recordVaultFinished{file: &repoAdminFiled{store: writer.store, name: recordVaultFinishedName, sidecarId: writer.sidecarId}},
+		release:   writer.releaseSpool,
 		settings:  DefaultRecordVaultSettings(),
 		clock:     writer.clock,
 		log:       writer.log,
@@ -84,6 +106,7 @@ func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsC
 		return nil, err
 	}
 	self.vault = vault
+	writer.setVaultUnfinished(self.unfinished)
 	return self, nil
 }
 
@@ -158,9 +181,31 @@ func (self *recordVaultMember) tend(ctx context.Context) error {
 	if !ok || !self.VaultCreator(self.sidecarId, memberId) {
 		return nil
 	}
+	if err := self.endReplacing(ctx); err != nil {
+		return err
+	}
+	if self.replacedElsewhere(acl, memberId) {
+		return errRecordVaultUnfinished
+	}
 	vaultId, err := self.vault.Ensure(ctx)
 	if err != nil {
 		return err
+	}
+	if !self.adminRead {
+		adminVaultId, err := self.admin.read()
+		if err != nil {
+			return err
+		}
+		self.adminVaultId, self.adminRead = adminVaultId, true
+	}
+	if err := self.settleUnfinished(ctx, vaultId); err != nil {
+		return err
+	}
+	if !self.finished.is(vaultId) {
+		if err := self.finished.keep(vaultId); err != nil {
+			return err
+		}
+		self.release()
 	}
 	return self.ensureAdmin(ctx, vaultId)
 }
@@ -170,13 +215,6 @@ func (self *recordVaultMember) ensureAdmin(ctx context.Context, vaultId Id) erro
 	acl := self.acl()
 	if acl == nil {
 		return nil
-	}
-	if !self.adminRead {
-		adminVaultId, err := self.admin.read()
-		if err != nil {
-			return err
-		}
-		self.adminVaultId, self.adminRead = adminVaultId, true
 	}
 	if self.adminVaultId == vaultId {
 		return nil
@@ -191,12 +229,8 @@ func (self *recordVaultMember) ensureAdmin(ctx context.Context, vaultId Id) erro
 	case err != nil:
 		return err
 	}
-	statement := &protocol.RepoAdmin{RepoId: vaultId.Bytes(), SidecarId: self.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
-	if self.evs.args.FileStatement == nil {
-		return ErrEvsNoStatementPoster
-	}
-	if err := self.evs.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, statement); err != nil {
-		return fmt.Errorf("record vault: RepoAdmin: %w", err)
+	if err := self.fileAdmin(ctx, vaultId); err != nil {
+		return err
 	}
 	return self.keepAdmin(vaultId)
 }

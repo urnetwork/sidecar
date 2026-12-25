@@ -76,7 +76,7 @@
 // codes, never a password, notes, a TOTP secret, a key or a token, which the daemon's reply walk holds it to for keys
 // and tokens. No method logs an address, a password, a code or a secret, and no refusal names one.
 
-package main
+package cli
 
 import (
 	"context"
@@ -525,6 +525,7 @@ func urMailMillisOf(millis uint64) int64 {
 type urMailInboxClient interface {
 	ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error)
 	ReadMessage(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailInboxRead, error)
+	ReadMessageHead(ctx context.Context, ref sidecar.MailMessageRef, withholdSignIn bool) (*sidecar.MailInboxMessage, error)
 	ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error)
 	ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error)
 	LoadSentPictures(ctx context.Context, ref sidecar.MailMessageRef) (sidecar.Id, error)
@@ -616,10 +617,20 @@ type urMailListParams struct {
 	Limit int `json:"limit,omitempty"`
 }
 
-// mail.read's params: a message's id as mail.list names it.
+// A message's id as mail.list names it.
+type urMailMessageParams struct {
+	Network string `json:"network,omitempty"`
+	Id      string `json:"id"`
+}
+
+// mail.read's params.
 type urMailReadParams struct {
 	Network string `json:"network,omitempty"`
 	Id      string `json:"id"`
+	// what a list says of the message, without its text, headers and files
+	Head bool `json:"head,omitempty"`
+	// with Head, no more of sign-in mail than an agent is given (MailClient.ReadMessageHead)
+	WithholdSignIn bool `json:"withhold_sign_in,omitempty"`
 }
 
 // mail.read's reply.
@@ -767,8 +778,14 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				read, err := inbox.ReadMessage(ctx, ref)
-				if err != nil {
+				read := &sidecar.MailInboxRead{}
+				if params.Head {
+					head, err := inbox.ReadMessageHead(ctx, ref, params.WithholdSignIn)
+					if err != nil {
+						return nil, err
+					}
+					read.MailInboxMessage = *head
+				} else if read, err = inbox.ReadMessage(ctx, ref); err != nil {
 					return nil, err
 				}
 				if untrusted(&read.MailInboxMessage) {
@@ -782,7 +799,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodMailReadSent,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urMailReadParams{}
+				params := &urMailMessageParams{}
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
@@ -835,7 +852,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodMailLoadPictures,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urMailReadParams{}
+				params := &urMailMessageParams{}
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}

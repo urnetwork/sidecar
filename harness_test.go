@@ -41,9 +41,11 @@ type harnessScriptedRouter struct {
 	inferring func(request *InferRequest)
 
 	stateLock sync.Mutex
-	calls     []*harnessScriptedCall
-	requests  []*InferRequest
-	called    chan *InferRequest
+	// the agent whose calls take the scripted answers, and then every other call is answered with a text. The zero Id for whichever calls
+	scriptedId Id
+	calls      []*harnessScriptedCall
+	requests   []*InferRequest
+	called     chan *InferRequest
 }
 
 // A router over entries.
@@ -52,7 +54,8 @@ func newHarnessScriptedRouter(t *testing.T, entries ...*InferCatalogEntry) *harn
 	if len(entries) == 0 {
 		entries = []*InferCatalogEntry{testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)}
 	}
-	catalog, err := NewInferCatalog(entries, DefaultInferSettings())
+	// not NewInferCatalog, which refuses the rows of a person's own key
+	catalog, err := newInferCatalog(entries, nil, "", DefaultInferSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +94,9 @@ func (self *harnessScriptedRouter) Infer(ctx context.Context, request *InferRequ
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.requests = append(self.requests, request)
+		if self.scriptedId != (Id{}) && (len(self.calls) == 0 || request.AgentId == nil || *request.AgentId != self.scriptedId) {
+			return harnessTextCall("Nothing to add.")
+		}
 		if len(self.calls) == 0 {
 			return nil
 		}

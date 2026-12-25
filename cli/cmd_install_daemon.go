@@ -9,6 +9,8 @@
 // signing its SidecarRevoke{removed} first (CORE-M2-07), and stops with everything kept if one cannot; then the unit
 // goes and, with --purge, <state>.
 //
+// Before anything else it asks a person whose cloud enclave waits for their yes, since the daemon alone can finish it.
+//
 // A store indexer's store designation is no retire (owner decision 816; D-CORE-23; storage-daemon-migrate): it goes
 // only with the store's move (§11.12), so uninstall-daemon asks for the move first, walking `ur storage migrate`'s
 // wizard where a migration of it waits, and refuses until the move completes and the designation is gone. And --purge,
@@ -16,7 +18,7 @@
 // size, offers `ur storage export`, and deletes nothing until the person confirms the loss on /dev/tty; a no, or a
 // network whose storage cannot be read, stops it with everything kept.
 
-package main
+package cli
 
 import (
 	"context"
@@ -99,6 +101,14 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if err != nil {
 		return err
 	}
+	enclaveLossConfirmed, err := confirmEnclaveLoss(ctx, cli)
+	if err != nil {
+		return err
+	}
+	if !enclaveLossConfirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
 	if err := retireDaemonIndexer(ctx, cli); err != nil {
 		return err
 	}
@@ -153,6 +163,28 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	}
 	cli.printf("the daemon unit of instance %s is removed\n", cli.instance)
 	return nil
+}
+
+// What a daemon with networks knows of the enclaves made in the person's own cloud.
+type urEnclaveTarget interface {
+	endingLosesEnclave() bool
+}
+
+func (self *urDaemonNetwork) endingLosesEnclave() bool {
+	return self.daemon != nil && self.daemon.EndingLosesEnclave()
+}
+
+// Asks before the daemon's end loses an enclave that only this process can finish (owner decision 1260); true where none is
+// lost.
+func confirmEnclaveLoss(ctx context.Context, cli *urCli) (bool, error) {
+	status := &urStatusReply{}
+	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+		return false, fmt.Errorf("uninstall stopped: %w", err)
+	}
+	if !status.EndingLosesEnclave {
+		return true, nil
+	}
+	return confirmOnTty(cli, "An enclave was made in your own cloud and waits for your yes. Stopping ur now loses it: it can't be finished then, and it may cost money until you delete it. Stop ur anyway?")
 }
 
 // Whether a logout found nothing to remove, which a purge goes on from.
@@ -415,8 +447,8 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 		return false, fmt.Errorf("uninstall stopped: the storage kept on this device could not be listed: %w", err)
 	}
 	if 0 < len(left.Kept) {
-		return false, fmt.Errorf("uninstall stopped: this device keeps storage of network %s that couldn't be read, and it is never deleted unseen: delete it first with ur storage kept delete %s",
-			left.Kept[0].NetworkId, left.Kept[0].NetworkId)
+		return false, fmt.Errorf("uninstall stopped: this device keeps storage of network %s beside the one it uses, and it is never deleted unseen: delete it first with ur storage kept delete %s",
+			left.Kept[0].NetworkId, urStorageKeptName(left.Kept[0]))
 	}
 	for _, network := range networks {
 		what, byteCount, err := heldStoreOf(ctx, cli, network.NetworkId.String())

@@ -2,7 +2,7 @@
 
 // A member's vault as the apps and the daemon make it, on the stock replica over the real evs, gkm and access rules
 // (record_vault_member.go). No helper here creates a vault.
-package main
+package cli
 
 import (
 	"context"
@@ -31,6 +31,10 @@ type testMemberVaultWorld struct {
 	memberId  sidecar.Id
 	anchor    *sidecar.SidecarEnrollAnchor
 	instances map[string]*sidecartest.TestInstance
+	// how many times as fast as time await lets the clock go, zero for a second at each look, and the longest that may take by it, zero for
+	// no limit
+	pace  int
+	limit time.Duration
 }
 
 // The network, and its first device's replica standing.
@@ -41,6 +45,14 @@ func newTestMemberVaultWorld(t *testing.T) (*testMemberVaultWorld, *sidecar.Side
 
 // newTestMemberVaultWorld, whose first device opens its replica with open, as the host it stands for does.
 func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context.Context) (*sidecar.MemberReplica, error)) (*testMemberVaultWorld, *sidecar.Sidecar) {
+	t.Helper()
+	world, first := newTestMemberVaultNetwork(t)
+	world.openBy(first, open)
+	return world, first
+}
+
+// The network, and its first device, whose replica isn't open yet.
+func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Sidecar) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	t.Cleanup(cancel)
@@ -63,9 +75,7 @@ func newTestMemberVaultWorldBy(t *testing.T, open func(*sidecar.Sidecar, context
 	if err := instance.Restart(); err != nil {
 		t.Fatal(err)
 	}
-	first = instance.Sidecar(world.networkId)
-	world.openBy(first, open)
-	return world, first
+	return world, instance.Sidecar(world.networkId)
 }
 
 // A device with a store of its own, enrolled in the network and not admitted yet.
@@ -128,19 +138,28 @@ func (self *testMemberVaultWorld) admit(name string, by *sidecar.Sidecar, capabi
 // Moves the network's clock and the services' view of its log on until done, which says what it still sees when not.
 func (self *testMemberVaultWorld) await(what string, done func() (bool, string)) {
 	self.t.Helper()
+	began := self.net.Clock().Now()
 	for {
 		ok, seen := done()
 		if ok {
 			return
 		}
+		if took := self.net.Clock().Now().Sub(began); 0 < self.limit && self.limit < took {
+			self.t.Fatalf("%s takes longer than %s; %s", what, self.limit, seen)
+		}
 		if err := self.engines.Sync(self.ctx, self.networkId); err != nil {
 			self.t.Fatalf("%s: %v; %s", what, err, seen)
 		}
-		self.net.Clock().Advance(time.Second)
+		step := 5 * time.Millisecond
+		if self.pace == 0 {
+			self.net.Clock().Advance(time.Second)
+		} else {
+			self.net.Clock().Advance(time.Duration(self.pace) * step)
+		}
 		select {
 		case <-self.ctx.Done():
 			self.t.Fatalf("%s: %v; %s", what, self.ctx.Err(), seen)
-		case <-time.After(5 * time.Millisecond):
+		case <-time.After(step):
 		}
 	}
 }
@@ -201,11 +220,16 @@ func (self *testMemberVaultWorld) code(words string) *sidecar.RecoveryCode {
 func (self *testMemberVaultWorld) vaults(running *sidecar.Sidecar) map[sidecar.Id][]sidecar.Id {
 	self.t.Helper()
 	vaults := map[sidecar.Id][]sidecar.Id{}
-	config := running.MemberReplica().Config()
-	if config == nil {
+	// a device of ur daemon opens no replica
+	follower := running.ConfigFollower()
+	if follower == nil {
 		return vaults
 	}
-	acl, err := config.State().Acl()
+	state := follower.VerifiedState()
+	if state == nil {
+		return vaults
+	}
+	acl, err := state.Acl()
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -250,11 +274,30 @@ func (self *testMemberVaultWorld) awaitVault(devices ...*sidecar.Sidecar) sideca
 	return vaultId
 }
 
-// The vault of the first network's owner on devices of theirs, which make it and become its admins by themselves. A test
-// that made one of its own would have a second, whose writer files to the other.
-func (self *testUrFollowWorld) memberVault(engines *enginenet.Engines) *testMemberVaultWorld {
+// The first network's owner and their devices, whose clock goes pace times as fast as time does while something is awaited, which may take
+// limit by that clock.
+func (self *testUrFollowWorld) member(engines *enginenet.Engines, pace int, limit time.Duration) *testMemberVaultWorld {
 	network := self.networks[0]
-	return &testMemberVaultWorld{t: self.t, ctx: self.ctx, net: self.net, engines: engines, networkId: network.NetworkId(), memberId: network.Owner().MemberId}
+	return &testMemberVaultWorld{t: self.t, ctx: self.ctx, net: self.net, engines: engines, networkId: network.NetworkId(), memberId: network.Owner().MemberId,
+		pace: pace, limit: limit}
+}
+
+// The vault that the first network's owner has once devices of theirs stand, which make it and become its admins by themselves. A test that
+// made one of its own would have a second, whose writer files to the other. It takes writes.
+func (self *testUrFollowWorld) awaitVault(engines *enginenet.Engines, devices ...*sidecar.Sidecar) sidecar.Id {
+	self.t.Helper()
+	member := self.member(engines, 5, 2*time.Minute)
+	vaultId := member.awaitVault(devices...)
+	evs, err := urDaemonEvsClient(devices[0])
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	// its maker is its admin from the first statement on, before it has a key and takes a write
+	member.await("the vault takes writes", func() (bool, string) {
+		active, err := evs.Repo(vaultId).Activated(self.ctx)
+		return active, fmt.Sprint(err)
+	})
+	return vaultId
 }
 
 // How many refs the vault has, through clients of the store opened for this alone.
@@ -574,4 +617,39 @@ func TestMemberWhosePhoneAnAdminLetInSignsInAgainWithTheirCode(t *testing.T) {
 		return progress.Phase == sidecar.SidecarRecoveryAnchored && again.Admitted(), fmt.Sprintf("%+v", progress)
 	})
 	world.awaitChat(again, run.RunId, "the delivery comes on Tuesday")
+}
+
+// A device that has no key of the vault yet says that it waits for one when its person asks for their settings, and not
+// that nothing is set; once it has the key it shows them.
+func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
+	world, first := newTestMemberVaultWorld(t)
+	vault := first.MemberReplica().Evs().Repo(world.awaitVault(first))
+	const model = "chutes-qwen3.8-27b-tee-medium"
+	world.await("the settings in the vault", func() (bool, string) {
+		_, err := vault.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{
+			Path: sidecar.MemberHarnessConfigPath, Content: strings.NewReader(`{"version":1,"models":{"default":"` + model + `"}}`),
+		}}})
+		return err == nil, fmt.Sprint(err)
+	})
+	words := world.setCode(first)
+
+	phone := world.admit("phone", first, 0)
+	world.instances["first"].Close()
+	delete(world.instances, "first")
+	world.open(phone)
+	world.during("the settings without the key", func() error {
+		settings, err := phone.InferModelsSettings(world.ctx)
+		if sidecar.RecordVaultWaitingReason(err) == "" {
+			return fmt.Errorf("read as %+v, %v", settings, err)
+		}
+		return nil
+	})
+	world.await("the code opens the vault", func() (bool, string) {
+		err := phone.OpenVaultWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
+		return err == nil, fmt.Sprint(err)
+	})
+	world.await("the settings with the key", func() (bool, string) {
+		settings, err := phone.InferModelsSettings(world.ctx)
+		return err == nil && settings.Default == model, fmt.Sprintf("%+v %v", settings, err)
+	})
 }

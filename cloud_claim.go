@@ -54,6 +54,9 @@ type CloudDeleteArgs struct {
 	DeleteStore bool `json:"delete_store,omitempty"`
 	// CloudStackFacts.Sha256 of the facts they were shown. A stack without a record that counts isn't deleted without.
 	FactsSha256 string `json:"facts_sha256,omitempty"`
+	// The person says they removed the stack in the cloud's own console (DeleteRemoved). It changes nothing for a stack
+	// only a claim names: Forget takes that off the list.
+	Removed bool `json:"removed,omitempty"`
 }
 
 // The one server the facts name, however it runs now.
@@ -140,6 +143,7 @@ func (self *cloudVaultStackStore) listedStackIds(ctx context.Context, skip func(
 	return ids, moreCount, nil
 }
 
+// The claim held on a stack, or nil when there is none to show.
 func (self *cloudVaultStackStore) claim(ctx context.Context, stackId Id) (*CloudStackClaim, error) {
 	place, err := self.place()
 	if err != nil {
@@ -234,6 +238,7 @@ func (self *CloudWizard) Facts(ctx context.Context, args *CloudFactsArgs) (*Clou
 	return facts, err
 }
 
+// The stack's record, its cloud's adapter and what the cloud says of the server now.
 func (self *CloudWizard) facts(ctx context.Context, args *CloudFactsArgs) (*CloudStackRead, CloudAdapter, *CloudStackFacts, error) {
 	read, err := self.args.Stacks.Read(ctx, args.StackId)
 	if err != nil {
@@ -332,9 +337,10 @@ func (self *CloudWizard) DeleteConfirmed(ctx context.Context, args *CloudDeleteA
 			return cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
 		}
 	}
-	return self.Delete(ctx, args.StackId, args.DeleteStore)
+	return self.deleteStack(ctx, args.StackId, args.DeleteStore, args.Removed)
 }
 
+// Deletes a claimed stack only while the server still matches the facts that were shown, finishing a delete begun earlier.
 func (self *CloudWizard) deleteClaimed(ctx context.Context, read *CloudStackRead, args *CloudDeleteArgs) error {
 	if args.FactsSha256 == "" {
 		return cloudRefusal(CloudCodeUnchecked, cloudUncheckedText)
@@ -387,6 +393,7 @@ func (self *CloudWizard) begunDelete(stackId Id) *CloudStackFacts {
 	return self.begunDeletes[stackId]
 }
 
+// Keeps the facts of a delete under way so that it can be finished, and forgets them when given nil.
 func (self *CloudWizard) setBegunDelete(stackId Id, facts *CloudStackFacts) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

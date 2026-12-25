@@ -25,6 +25,8 @@ type harnessRunSender interface {
 // Lets a run's lease ask that before it gives its claim up.
 func (self *Harness) askSent(lease *harnessSessionLease) {
 	if sender, ok := self.journal.(harnessRunSender); ok && lease != nil {
+		lease.stateLock.Lock()
+		defer lease.stateLock.Unlock()
 		lease.sent = func(ctx context.Context) error { return sender.runSent(ctx, lease.claim.RunId) }
 	}
 }

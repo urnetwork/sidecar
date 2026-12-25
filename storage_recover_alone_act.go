@@ -9,9 +9,14 @@
 //	         code checked against the export's log, the export into this device's empty store, the lock-down with it,
 //	         and the code's statement filed. Reading and writing wait out Recovery's window, which the store must be
 //	         open to see end, once before the statement lapses (StorageAloneStatus)
+//	stopped  a restore cut on the way goes on with the same export, or is given up (storage_recover_alone_stopped.go)
 //	go on    StorageRestoreAloneGoOn with the 12 words again, since nothing of them is kept: the anchor and the keys
 //	         (RecoverWithCode), and then every device, request and Delegation the export brought is removed, which ends
 //	         the lock-down
+//	take over the store waits for a device that lost its keys or signed out, and serves nobody else, so the one after it on
+//	         the same disk could never be let in. The words that the record names put this one in its place: the store's
+//	         record alone changes, and this device's own statement waits out the whole window. What the other one filed or
+//	         was given goes with everybody else's
 //
 // Each step is asked again after a stop, and goes on from what stands.
 
@@ -51,7 +56,8 @@ func DefaultStorageRecoverAloneSettings() *StorageRecoverAloneSettings {
 // restore row. The caller keeps the offer and closes its reader. The code is erased whatever the outcome. After a stop
 // the same export goes on where the last run ended. Refusals, each with nothing written: CheckAlone's,
 // ErrStorageRecoverInUse, ErrStorageRefused without the person's word, ErrStorageStoreUnreachable where this device
-// holds no store of its own. ErrStorageRecoverUnfiled, with the store restored, where the statement did not go out.
+// holds no store of its own, ErrStorageDiskFull where the disk has no room for the export. ErrStorageRecoverUnfiled, with
+// the store restored, where the statement did not go out.
 func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer *StorageImportOffer, code *RecoveryCode, origin SidecarActOrigin) (*SidecarRecovery, error) {
 	if offer == nil || code == nil {
 		return nil, fmt.Errorf("%w: no export or no recovery code", ErrSidecarApiArgs)
@@ -83,10 +89,13 @@ func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer *StorageImpo
 	}
 	err = storage.restoreAlone(ctx, identity.NetworkId, func(backend *StorageBackend) error {
 		recoveryId := NewId()
-		// a run this device began goes on under its id
-		if record, err := readStorageRecovery(ctx, backend, identity.NetworkId); err == nil && record.Alone.equal(alone) {
+		// a run that these words began goes on under its id
+		if record, err := readStorageRecovery(ctx, backend, identity.NetworkId); err == nil && record.Alone.sameWords(alone) {
 			recoveryId = record.RecoveryId
 		} else if err != nil && !errors.Is(err, ErrStorageRecoveryAbsent) {
+			return err
+		}
+		if err := checkStorageRestoreRoom(ctx, backend, offer); err != nil {
 			return err
 		}
 		_, err := RestoreStorageRecovery(ctx, &StorageRecoverRestoreArgs{
@@ -111,16 +120,104 @@ func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer *StorageImpo
 
 // Goes on with a restored store's recovery by the words, entered again: see the file header's go on row. Files the
 // statement where the restore did not, answers where the wait stands before the admission, and after it ends with the
-// removal of everybody the export brought. check answers the network's presence requirement, nil for a person who has
-// none to show.
+// removal of everybody the export brought. Where the store waits for another device, this one takes its place first: other
+// words than the restore's are ErrSidecarRecoveryUnbound, and count as a try, and nothing changed then. check answers the
+// network's presence requirement, nil for a person who has none to show.
 func (self *Sidecar) StorageRestoreAloneGoOn(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarRecovery, error) {
 	ctx, release := self.holdOpen(ctx)
 	defer release()
-	recovery, err := self.RecoverWithCode(ctx, code, origin)
+	if code != nil {
+		defer code.Erase()
+		// a store that waits for another device answers this one's reads only after it
+		if err := self.takeOverStorageAlone(ctx, code, origin); err != nil {
+			return nil, err
+		}
+	}
+	if code != nil && origin == SidecarActConfirmed && self.currentIdentity() != nil {
+		// a device that has just started still reads its log, and the person may type faster
+		if err := self.awaitRecoveryAuthority(ctx, DefaultStorageRecoverAloneSettings()); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSidecarActNoAuthority, err)
+		}
+	}
+	recovery, err := self.recoverWithCodeOnceRead(ctx, code, origin, DefaultStorageRecoverAloneSettings())
 	if err != nil || recovery.Phase != SidecarRecoveryAnchored {
 		return recovery, err
 	}
 	return recovery, self.StorageRestoreAloneEnd(ctx, origin, check)
+}
+
+// Puts this device in the place of the one that the store on this disk waits for: see the file header's take over row.
+// Nothing where the store waits for none, or for this one.
+func (self *Sidecar) takeOverStorageAlone(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin) error {
+	service, identity, err := self.storageAloneService()
+	if err != nil {
+		// the words can still go on with what this device filed
+		return nil
+	}
+	waitsFor := service.alone.waitsFor()
+	if waitsFor == nil || waitsFor.SidecarId == identity.SidecarId {
+		return nil
+	}
+	if err := storageMigrateConfirmed(origin); err != nil {
+		return err
+	}
+	alone, err := self.storageAloneOf(waitsFor.MemberId, identity.SidecarId, code)
+	if err != nil {
+		return err
+	}
+	if err := self.instance.checkRecoveryCode(alone.KeySha256, waitsFor.KeySha256, ErrSidecarRecoveryUnbound); err != nil {
+		return err
+	}
+	state, err := service.ConfigSequencer().State(ctx, identity.NetworkId)
+	if err != nil {
+		return err
+	}
+	if state != nil && state.SidecarRow(identity.SidecarId) != nil {
+		if _, standing := state.standingSidecar(identity.SidecarId, self.clock.Now().UnixMilli()); !standing {
+			// the log never lets a removed device in again
+			return ErrStorageRecoverKnown
+		}
+	}
+	if err := self.storageComponent().restoreAlone(ctx, identity.NetworkId, func(backend *StorageBackend) error {
+		record, err := readStorageRecovery(ctx, backend, identity.NetworkId)
+		if err != nil {
+			return err
+		}
+		if record.Phase != StorageRecoveryRestored || !record.Alone.sameWords(alone) {
+			return ErrStorageRecoveryOther
+		}
+		record.Alone = alone
+		return writeStorageRecovery(ctx, backend, record)
+	}); err != nil {
+		return err
+	}
+	self.RefreshCurrentStore()
+	self.StorageChanged()
+	if err := self.awaitRecoveryAuthority(ctx, DefaultStorageRecoverAloneSettings()); err != nil {
+		return fmt.Errorf("%w: %w", ErrStorageRecoverUnfiled, err)
+	}
+	return nil
+}
+
+// memberId's device sidecarId with the key that code derives, which goes on living. ErrSidecarRecoveryUnbound where this
+// device's sign-in is another member's.
+func (self *Sidecar) storageAloneOf(memberId Id, sidecarId Id, code *RecoveryCode) (*StorageRecoverAlone, error) {
+	secrets := self.currentCoreSecrets()
+	if secrets == nil {
+		return nil, ErrSidecarNoIdentity
+	}
+	byJwt, err := loadSidecarByJwt(secrets)
+	if err != nil {
+		return nil, err
+	}
+	if ownMemberId, ok := sidecarJwtRecoveryMemberId(byJwt); !ok || ownMemberId != memberId {
+		return nil, fmt.Errorf("%w: the restored store is another member's", ErrSidecarRecoveryUnbound)
+	}
+	keySha256, err := storageAloneKeySha256(code)
+	if err != nil {
+		return nil, err
+	}
+	return &StorageRecoverAlone{SidecarId: sidecarId, MemberId: memberId, KeySha256: keySha256}, nil
 }
 
 // What a restore alone may do on this device now.
@@ -133,7 +230,8 @@ const (
 	StorageRestoreAloneReady StorageRestoreAlonePhase = "ready"
 	// A restore stopped on the way: the same export goes on with it, and until then the store opens for nobody.
 	StorageRestoreAloneStopped StorageRestoreAlonePhase = "stopped"
-	// The store is restored and locked down: its StorageAloneStatus says how far it is.
+	// The store is restored and locked down: its StorageAloneStatus says how far it is. One that waits for another device
+	// reads as one whose statement is still to be filed, which is what the words do then.
 	StorageRestoreAloneLocked StorageRestoreAlonePhase = "locked"
 )
 
@@ -150,15 +248,22 @@ func (self *Sidecar) StorageRestoreAloneStatus(ctx context.Context) (StorageRest
 	if self.currentIdentity() == nil {
 		return StorageRestoreAloneNone, nil, ErrSidecarNoIdentity
 	}
-	if storage == nil || self.StorageMode() != StorageModeIsland {
+	if storage == nil {
 		return StorageRestoreAloneNone, nil, nil
 	}
-	service, _, err := self.storageAloneService()
-	if err != nil {
-		if storage.restoreStopped() {
-			return StorageRestoreAloneStopped, nil, nil
-		}
+	island := self.StorageMode() == StorageModeIsland
+	service, identity, err := self.storageAloneService()
+	switch {
+	case err != nil && !island:
+		return StorageRestoreAloneNone, nil, nil
+	case err != nil && storage.restoreStopped():
+		return StorageRestoreAloneStopped, nil, nil
+	case err != nil:
 		return StorageRestoreAloneNone, nil, err
+	}
+	// a plan that was bought meanwhile keeps the store open and locked, so what the lock waits for is asked all the same
+	if waitsFor := service.alone.waitsFor(); waitsFor != nil && waitsFor.SidecarId != identity.SidecarId {
+		return StorageRestoreAloneLocked, &StorageAloneStatus{Locked: true}, nil
 	}
 	status, err := service.AloneStatus(ctx)
 	switch {
@@ -166,6 +271,8 @@ func (self *Sidecar) StorageRestoreAloneStatus(ctx context.Context) (StorageRest
 		return StorageRestoreAloneNone, nil, err
 	case status.Locked:
 		return StorageRestoreAloneLocked, status, nil
+	case !island:
+		return StorageRestoreAloneNone, nil, nil
 	case self.NetworkStart() == SidecarNetworkStartAbsent:
 		return StorageRestoreAloneReady, nil, nil
 	}
@@ -278,6 +385,31 @@ func (self *Sidecar) awaitRecoveryAuthority(ctx context.Context, settings *Stora
 	}
 }
 
+// RecoverWithCode, again while this device's store does not serve the log's newest base yet, as right after the
+// admission or a start. Nothing of the words is kept, so the person would have to enter them again. The last error is
+// returned once settings.ReadTimeout is over.
+func (self *Sidecar) recoverWithCodeOnceRead(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin, settings *StorageRecoverAloneSettings) (*SidecarRecovery, error) {
+	if code == nil {
+		return self.RecoverWithCode(ctx, nil, origin)
+	}
+	defer code.Erase()
+	waiting, cancel := context.WithTimeout(ctx, settings.ReadTimeout)
+	defer cancel()
+	for {
+		// a try erases the code it is given
+		try := *code
+		recovery, err := self.RecoverWithCode(ctx, &try, origin)
+		if !errors.Is(err, ErrConfigHeadUnavailable) {
+			return recovery, err
+		}
+		select {
+		case <-self.clock.After(settings.ReadInterval):
+		case <-waiting.Done():
+			return recovery, err
+		}
+	}
+}
+
 // Who restores: this device, the export's member, and the hash of the key code derives, which goes on living.
 func newStorageRecoverAlone(offer *StorageImportOffer, sidecarId Id, code *RecoveryCode) (*StorageRecoverAlone, error) {
 	if offer.Reader == nil || offer.Reader.state == nil {
@@ -287,6 +419,16 @@ func newStorageRecoverAlone(offer *StorageImportOffer, sidecarId Id, code *Recov
 	if len(memberIds) != 1 {
 		return nil, ErrStorageRecoverMembers
 	}
+	keySha256, err := storageAloneKeySha256(code)
+	if err != nil {
+		return nil, err
+	}
+	alone := &StorageRecoverAlone{SidecarId: sidecarId, MemberId: memberIds[0], KeySha256: keySha256}
+	return alone, offer.CheckAlone(alone)
+}
+
+// The hash of the signing key that code derives, which goes on living.
+func storageAloneKeySha256(code *RecoveryCode) ([]byte, error) {
 	if code.erased {
 		return nil, ErrRecoveryCodeErased
 	}
@@ -295,8 +437,7 @@ func newStorageRecoverAlone(offer *StorageImportOffer, sidecarId Id, code *Recov
 		return nil, err
 	}
 	defer keys.Erase()
-	alone := &StorageRecoverAlone{SidecarId: sidecarId, MemberId: memberIds[0], KeySha256: keys.KeySha256()}
-	return alone, offer.CheckAlone(alone)
+	return keys.KeySha256(), nil
 }
 
 // Whether the store did not open because its restore did not finish.
@@ -306,19 +447,24 @@ func (self *storageComponent) restoreStopped() bool {
 	return errors.Is(self.openErr, ErrStorageRecoveryUnfinished)
 }
 
+// The disk of this device's stores.
+func (self *storageComponent) disk() (StorageFs, error) {
+	if self.fs != nil {
+		return self.fs, nil
+	}
+	stateDirectory := self.sidecar.storageStateDirectory()
+	if stateDirectory == "" {
+		return nil, errStorageNoDisk
+	}
+	return NewStorageOsFs(stateDirectory + "/store")
+}
+
 // Runs restore over this device's own disk with its store closed, and opens what it left. ErrStorageStoreUnreachable
 // where the store is another network's, the network's own, or being restored already.
 func (self *storageComponent) restoreAlone(ctx context.Context, networkId Id, restore func(backend *StorageBackend) error) error {
-	storageFs := self.fs
-	if storageFs == nil {
-		stateDirectory := self.sidecar.storageStateDirectory()
-		if stateDirectory == "" {
-			return errStorageNoDisk
-		}
-		var err error
-		if storageFs, err = NewStorageOsFs(stateDirectory + "/store"); err != nil {
-			return err
-		}
+	storageFs, err := self.disk()
+	if err != nil {
+		return err
 	}
 	self.stateLock.Lock()
 	refused := self.closed || self.restoring || !self.holdsStores() || self.networkId == nil || *self.networkId != networkId ||
@@ -336,7 +482,7 @@ func (self *storageComponent) restoreAlone(ctx context.Context, networkId Id, re
 	}()
 	self.closeStore()
 	// the store's lock refuses an opening that was under way: ErrStorageHeld, with nothing written
-	backend, err := OpenStorageBackend(storageFs, StorageStoreDirectoryName(networkId, nil), self.sidecar.clock, nil)
+	backend, err := OpenStorageBackend(storageFs, storePlaceName(networkId, self.storePlaceId(networkId)), self.sidecar.clock, nil)
 	if err != nil {
 		return err
 	}

@@ -1,5 +1,5 @@
 // Find a file by a glob or by the words used to describe it.
-package main
+package cli
 
 import (
 	"context"
@@ -50,7 +50,7 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodFind, &params, false, &out); err != nil {
 		return err
 	}
-	for _, file := range out.Files {
+	show := func(file *sidecar.FileFindMatch) {
 		name := file.Path
 		if file.Kind == "folder" {
 			name += "/"
@@ -59,6 +59,18 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			name += " — " + file.Why
 		}
 		fmt.Fprintln(cli.stdout, urSearchSafe(name))
+	}
+	for _, file := range out.Files {
+		show(file)
+	}
+	if 0 < len(out.Deleted) {
+		fmt.Fprintln(cli.stdout, "From deleted mail:")
+		for _, file := range out.Deleted {
+			show(file)
+		}
+		if more := out.DeletedCount - len(out.Deleted); 0 < more {
+			fmt.Fprintf(cli.stderr, "%d more from deleted mail.\n", more)
+		}
 	}
 	if out.Remaining > 0 {
 		fmt.Fprintf(cli.stderr, "%d more. Narrow the search.\n", out.Remaining)

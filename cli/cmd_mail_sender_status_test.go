@@ -2,7 +2,7 @@
 // device's sender does not run where it does not, a test binary's refusal of the public resolvers included, and that it
 // sends where it runs; a reply from a daemon that says nothing of a sender prints no sender line.
 
-package main
+package cli
 
 import (
 	"context"
@@ -53,6 +53,22 @@ func TestUrMailStatusPrintsTheSender(t *testing.T) {
 	}
 	if out := stdout.String(); !strings.Contains(out, "sender:     sending\n") {
 		t.Fatalf("with the sender running, ur mail status printed %q", out)
+	}
+}
+
+// Where ur has no prover, ur mail status says in plain words that this version sends nothing outside the network, before
+// the day from which the network may, and so does ur mail's help; once a release pins the key set, neither does.
+func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
+	status := &sidecar.MailClientStatus{Enabled: true, Sender: sidecar.MailClientSenderStatus{Problem: "synthetic reason of a developer", NoProver: true},
+		Standing: &sidecar.AbuseStatus{Standing: sidecar.AbuseStandingProbation, Verified: true}}
+	lines := formatUrMailStatus(urMailStatusReplyOf(status), "")
+	sender := slices.Index(lines, "sender:     not sending: "+urMailNoProver)
+	internet := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "internet: ") })
+	if sender < 0 || internet < sender || strings.Contains(strings.Join(lines, "\n"), "synthetic reason") {
+		t.Errorf("the lines %q", lines)
+	}
+	if strings.Contains(urMailExamples, urMailNoProver) {
+		t.Error("the help says that ur sends no mail outside the network")
 	}
 }
 

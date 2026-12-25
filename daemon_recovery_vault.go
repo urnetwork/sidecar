@@ -20,6 +20,7 @@ type DaemonRecoveryOpenVaultParams struct {
 	Words            []byte `json:"words"`
 }
 
+// Whether the recovery words opened the vault on this device.
 type DaemonRecoveryOpenVaultReply struct {
 	// VaultCodeRefusal's word, empty once the vault is open here.
 	Refusal string `json:"refusal,omitempty"`

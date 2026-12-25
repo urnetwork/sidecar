@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur go run, ls, stop and permissions (cmd_go_run.go) over a stand-in for the daemon's goapps.* methods, whose own tests
 // are the core's.
@@ -158,7 +158,7 @@ func newTestUrGoApps(t *testing.T) (*testUrGoApps, string) {
 	folder := writeTestUrGoSource(t, map[string]string{"main.go": testUrGoMain})
 	repoId := sidecar.NewId()
 	clone := filepath.Dir(folder)
-	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", "ur://home/" + repoId.String()}} {
+	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", (&sidecar.GitRemoteUrl{Network: "home", RepoId: repoId}).String()}} {
 		if output, err := exec.Command("git", append([]string{"-C", clone}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v, %s", args, err, output)
 		}
@@ -218,7 +218,7 @@ func TestUrGoRunPrintsWhatTheProgramPrints(t *testing.T) {
 func TestUrGoRunAsksOnTheTerminal(t *testing.T) {
 	apps, folder := newTestUrGoApps(t)
 	apps.review = &sidecar.GoAppReview{
-		Digest: "new", Areas: []string{"app", "evs", "tls"}, Rebuilt: true, Changes: []*sidecar.GoAppChange{{Path: "main.go"}}, AgentName: "scout",
+		Digest: "new", Areas: []string{"device", "evs", "tls"}, Rebuilt: true, Changes: []*sidecar.GoAppChange{{Path: "main.go"}}, AgentName: "scout",
 		Permissions: []*sidecar.GoAppPermission{
 			{Key: "first", Area: "evs", Name: "photos", Access: sidecar.GoAppAccessRead},
 			{Key: "second", Area: "mail", Name: "team@example.com", Access: sidecar.GoAppAccessAllow},
@@ -324,7 +324,7 @@ func TestUrGoRunEndsWhereItIsStartedAgain(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "go", "run", folder}); code != urExitFailed || strings.Contains(stdout.String(), "the other's") {
 		t.Errorf("exit %d, printed %q, %s", code, stdout, stderr)
 	}
-	if calls := apps.callsOf("goapps.stop"); len(calls) != 0 {
+	if calls := apps.callsOf("goapps."); !slices.Equal(calls, []string{"goapps.run seen"}) {
 		t.Errorf("calls %q", calls)
 	}
 }

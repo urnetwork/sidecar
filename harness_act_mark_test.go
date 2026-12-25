@@ -113,6 +113,7 @@ func newTestActWorld(t *testing.T, changes ...func(world *testActWorld, args *Ha
 	}
 	self.harnessTestWorld = newHarnessTestWorld(t, nil, self.tools, args)
 	self.journal.isStrict = true
+	self.harness.runReader = &harnessTestRunReader{journal: self.journal}
 	// the approvals and the run read one clock
 	self.clock.stateLock.Lock()
 	self.clock.now = approval.clock.Now()
@@ -140,11 +141,47 @@ func (self *testActWorld) idleOf(agent HarnessAgent) {
 	}
 }
 
-// The model's next answers. What a turn that ended early left of the last ones is gone.
+// The model's next answers to the keeper. What a turn that ended early left of the last ones is gone.
 func (self *testActWorld) script(calls ...*harnessScriptedCall) {
+	self.scriptOf(self.keeper, calls...)
+}
+
+// The model's next answers to agent. Any other, as the keeper that is told how its child's turn ended, has nothing to add.
+func (self *testActWorld) scriptOf(agent HarnessAgent, calls ...*harnessScriptedCall) {
 	self.router.stateLock.Lock()
 	defer self.router.stateLock.Unlock()
-	self.router.calls = slices.Clone(calls)
+	self.router.scriptedId, self.router.calls = agent.Id(), slices.Clone(calls)
+}
+
+// The person lets the mail of request go, and agent has heard that it went out.
+func (self *testActWorld) letGo(request *StoredApprovalRequest, agent HarnessAgent) {
+	self.t.Helper()
+	sent, asked := self.sent(), len(self.router.made())
+	self.scriptOf(agent, harnessTextCall("It went out."))
+	self.approve(request)
+	self.awaitSent(agent, sent+1, asked)
+	self.idleAfter(agent)
+}
+
+// Waits until want mails are sent and agent's model has been told so, in a call after the first asked ones, and agent rests. Until it is
+// told, the act of the mail is one without a result.
+func (self *testActWorld) awaitSent(agent HarnessAgent, want int, asked int) {
+	self.t.Helper()
+	evsTestAwait(self.t, fmt.Sprintf("%d mails are sent", want), func() bool { return self.sent() == want })
+	evsTestAwait(self.t, "the agent hears that the mail is sent", func() bool {
+		return slices.ContainsFunc(self.router.made()[asked:], func(request *InferRequest) bool {
+			return request.AgentId != nil && *request.AgentId == agent.Id() && strings.Contains(harnessRequestText(request), testActResult)
+		})
+	})
+	self.idleOf(agent)
+}
+
+// Waits until agent has heard of each act that the person decided on, and rests.
+func (self *testActWorld) idleAfter(agent HarnessAgent) {
+	self.t.Helper()
+	agent.(*harnessAgent).parkedWorkers.Wait()
+	self.idleOf(agent)
+	self.idle()
 }
 
 // The person asks for the mail to recipient, and the agent's model calls the tool once. A later answer of the model is only text.
@@ -156,10 +193,12 @@ func (self *testActWorld) ask(recipient string) {
 func (self *testActWorld) askOf(agent HarnessAgent, recipient string) {
 	self.t.Helper()
 	self.calls += 1
-	self.script(harnessToolsCall([3]string{fmt.Sprintf("call-%d", self.calls), self.tool.Name(), fmt.Sprintf(`{"to":%q}`, recipient)}),
+	self.scriptOf(agent, harnessToolsCall([3]string{fmt.Sprintf("call-%d", self.calls), self.tool.Name(), fmt.Sprintf(`{"to":%q}`, recipient)}),
 		harnessTextCall("Here."))
 	harnessPromptIdle(self.t, agent, "Send it to "+recipient)
 	self.idleOf(agent)
+	// a child's turn that ended has woken it
+	self.idle()
 }
 
 // The keeper launches an agent, which nobody has asked for anything yet.
@@ -233,8 +272,18 @@ func (self *testActWorld) sent() int {
 func (self *testActWorld) wantSent(want int, when string) {
 	self.t.Helper()
 	if sent := self.sent(); sent != want {
-		self.t.Fatalf("%s: %d mails sent, want %d", when, sent, want)
+		self.t.Fatalf("%s: %d mails sent, want %d; %d requests; the model was told last: %s", when, sent, want, len(self.requests()), self.told())
 	}
+}
+
+// The end of what a model was told last.
+func (self *testActWorld) told() string {
+	requests := self.router.made()
+	if len(requests) == 0 {
+		return "nothing"
+	}
+	text := harnessRequestText(requests[len(requests)-1])
+	return text[max(0, len(text)-400):]
 }
 
 // Every request in the ledger, the oldest first.
@@ -353,10 +402,7 @@ func TestHarnessRestartDoesNoActTwiceUnasked(t *testing.T) {
 			world.wantSent(1, "nobody has decided")
 			request := world.wantAsked(protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_NO_RESULT, c.isSame)
 
-			world.script(harnessTextCall("It went out."))
-			world.approve(request)
-			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 2 })
-			world.idle()
+			world.letGo(request, world.keeper)
 
 			// the open act is settled: the standing grant counts again
 			world.ask("carol@example.test")
@@ -515,10 +561,7 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			}
 			world.ask("ada@example.test")
 			world.wantSent(0, "nobody has decided")
-			world.script(harnessTextCall("It went out."))
-			world.approve(waiting(1))
-			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
-			world.idle()
+			world.letGo(waiting(1), world.keeper)
 			world.ask("bob@example.test")
 			world.wantSent(1, "another act, and nobody has decided on it")
 			waiting(2)
@@ -528,19 +571,28 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			world.wantSent(1, "after a restart")
 			waiting(3)
 
+			// with the question ends what waited because of it: Carol's mail goes out under the standing grant
+			asked := len(world.router.made())
 			if isRevoked {
 				world.keeper.Run().lease = &harnessSessionLease{claims: &harnessSessionClaims{isRevoked: func(deviceId Id) bool {
 					return deviceId == world.approval.spend.phone
 				}}}
-			} else if err := world.keeper.(*harnessAgent).harness.StopAskingAwayActs(t.Context(), world.keeper.Id()); err != nil {
-				t.Fatal(err)
+			} else {
+				if err := world.keeper.(*harnessAgent).harness.StopAskingAwayActs(t.Context(), world.keeper.Id()); err != nil {
+					t.Fatal(err)
+				}
+				world.awaitSent(world.keeper, 2, asked)
 			}
+			// the first act after a device was revoked is what finds that out
 			world.ask("dan@example.test")
-			world.wantSent(2, "nothing is unknown any more")
+			world.awaitSent(world.keeper, 3, asked)
 			world.clock.Advance(1)
 			world.restart()
 			world.ask("eve@example.test")
-			world.wantSent(3, "after another restart")
+			world.wantSent(4, "after another restart")
+			if count := len(world.requests()); count != 3 {
+				t.Fatalf("%d requests in all, want 3", count)
+			}
 		}()
 	}
 }

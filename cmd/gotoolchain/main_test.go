@@ -3,6 +3,9 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"go/parser"
 	"go/token"
@@ -100,7 +103,8 @@ func TestInfernoLicenseNamesEveryHolder(t *testing.T) {
 	}
 	years := func(text string, addTo map[string]map[int]bool) {
 		for line := range strings.Lines(text) {
-			line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "/*"))
+			// some files have two spaces before the last sentence
+			line = strings.Join(strings.Fields(strings.TrimLeft(strings.TrimSpace(line), "/*")), " ")
 			found := infernoHolder.FindStringSubmatch(line)
 			if found == nil {
 				continue
@@ -247,16 +251,53 @@ func TestLibraryRootIsTheReleaseWithTheChanges(t *testing.T) {
 	release, library := listed(goRoot, packageFiles, "std"), listed(libraryRoot, packageFiles, "std")
 	releaseLines, libraryLines := strings.Split(release, "\n"), strings.Split(library, "\n")
 	for i, line := range libraryLines {
-		// the changed package has one file more
-		if len(releaseLines) != len(libraryLines) || (line != releaseLines[i] && !strings.HasPrefix(line, "runtime ")) {
+		// a changed package has one file more
+		importPath, _, _ := strings.Cut(line, " ")
+		if len(releaseLines) != len(libraryLines) || (line != releaseLines[i] && !slices.Contains(changedLibraryFolders, importPath)) {
 			t.Fatalf("the library lists %d packages and the release %d, the first other one %q", len(libraryLines), len(releaseLines), line)
 		}
 	}
 	if len(libraryLines) < 100 {
 		t.Errorf("only %d packages", len(libraryLines))
 	}
-	if runtimeFiles := listed(libraryRoot, `{{.Dir}} {{.GoFiles}}`, "runtime"); !strings.HasPrefix(runtimeFiles, libraryRoot) || !strings.Contains(runtimeFiles, " host_wasip1.go ") {
-		t.Errorf("the runtime is %s", runtimeFiles)
+	for _, importPath := range changedLibraryFolders {
+		if files := listed(libraryRoot, `{{.Dir}} {{.GoFiles}}`, importPath); !strings.HasPrefix(files, libraryRoot) || !strings.Contains(files, " host_wasip1.go ") {
+			t.Errorf("%s is %s", importPath, files)
+		}
+	}
+}
+
+// The public certificates read, and each one that the added file gives an end is among them.
+func TestLibraryHasThePublicCertificates(t *testing.T) {
+	changes := changesOf("library")
+	content, err := fs.ReadFile(changes, "crypto/x509/host_roots.der.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificates, err := x509.ParseCertificates(content)
+	if err != nil || len(certificates) < 100 {
+		t.Fatalf("%d certificates, %v", len(certificates), err)
+	}
+	hashes := map[string]bool{}
+	for _, certificate := range certificates {
+		if !certificate.IsCA {
+			t.Errorf("%s is no authority", certificate.Subject)
+		}
+		sum := sha256.Sum256(certificate.Raw)
+		hashes[hex.EncodeToString(sum[:])] = true
+	}
+	source, err := fs.ReadFile(changes, "crypto/x509/host_wasip1.go.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends := regexp.MustCompile(`case "([0-9a-f]*)":`).FindAllStringSubmatch(string(source), -1)
+	if len(ends) == 0 {
+		t.Error("no certificate has an end")
+	}
+	for _, end := range ends {
+		if !hashes[end[1]] {
+			t.Errorf("no certificate is %s", end[1])
+		}
 	}
 }
 

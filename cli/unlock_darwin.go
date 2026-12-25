@@ -7,7 +7,7 @@
 //
 // A daemon that runs outside a session with a screen, as one started over ssh does, is refused before it asks.
 
-package main
+package cli
 
 import (
 	"context"
@@ -108,7 +108,7 @@ func (self *darwinPersonUnlock) Unlock(ctx context.Context, prompt *sidecar.Pers
 			case answered.success && answered.code == 0:
 				return nil
 			}
-			return urLaErrorRefusal(answered.code)
+			return sidecar.PersonUnlockLaError(answered.code)
 		case <-ended:
 			// the dialog goes, and the answer still comes: the context and the block live until then
 			laContext.Send(objc.RegisterName("invalidate"))

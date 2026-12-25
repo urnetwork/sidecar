@@ -154,9 +154,9 @@ type ApprovalLog interface {
 	// The first decision on the approval in its request's log: ErrRecordApprovalPending while none is,
 	// ErrRecordApprovalCancelled once a cancel is, ErrRecordApprovalUndeliverable to a deposit-only requester.
 	Decision(ctx context.Context, approvalId Id) (*StoredApprovalDecision, error)
-	// The first cancel on the approval in its request's log, its Signed as stored, a decision before it or not:
+	// Every cancel on the approval in its request's log, each its Signed as stored, a decision before it or not:
 	// ErrRecordApprovalPending while none is.
-	Cancel(ctx context.Context, approvalId Id) ([]byte, error)
+	Cancels(ctx context.Context, approvalId Id) ([][]byte, error)
 	// Files one use's approval_use entry after its Outcome.
 	FileUse(use *protocol.ApprovalUseBody, runId *Id, actionId []byte) (*RecordEntryRef, error)
 	// Files the cancel of a request filed here, its Signed as stored, where the request went (record_approval_withdraw.go).
@@ -895,11 +895,13 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 	if !approvalUsable(state, false, now) {
 		return nil
 	}
-	storedSigned, err := self.args.Approvals.Cancel(ctx, approvalId)
+	storedCancels, err := self.args.Approvals.Cancels(ctx, approvalId)
 	switch {
 	case err == nil:
-		if _, err := self.ReceiveCancel(ctx, storedSigned); err != nil {
-			if errors.Is(err, ErrApprovalNoState) {
+		// one that isn't kept hides none that comes after it
+		for _, storedSigned := range storedCancels {
+			_, err := self.ReceiveCancel(ctx, storedSigned)
+			if err == nil || errors.Is(err, ErrApprovalNoState) {
 				return err
 			}
 			self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
@@ -962,7 +964,7 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 
 // Whether the log holds a cancel of approvalId that takes back decision, which this device hasn't taken up yet.
 func (self *ApprovalInbox) cancelsDecision(ctx context.Context, approvalId Id, decision *StoredApprovalDecision) (bool, error) {
-	storedSigned, err := self.args.Approvals.Cancel(ctx, approvalId)
+	storedCancels, err := self.args.Approvals.Cancels(ctx, approvalId)
 	switch {
 	case errors.Is(err, ErrRecordApprovalPending), errors.Is(err, ErrRecordApprovalUndeliverable),
 		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
@@ -970,19 +972,22 @@ func (self *ApprovalInbox) cancelsDecision(ctx context.Context, approvalId Id, d
 	case err != nil:
 		return false, err
 	}
-	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(storedSigned, signed); err != nil {
-		return false, nil
-	}
 	states, err := self.args.states()
 	if err != nil {
 		return false, err
 	}
-	if err := CheckApprovalCancel(signed, decision, states); err != nil {
-		self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
-		return false, nil
+	for _, storedSigned := range storedCancels {
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(storedSigned, signed); err != nil {
+			continue
+		}
+		if err := CheckApprovalCancel(signed, decision, states); err != nil {
+			self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
+			continue
+		}
+		return true, nil
 	}
-	return true, nil
+	return false, nil
 }
 
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach

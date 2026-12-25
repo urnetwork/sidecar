@@ -42,7 +42,7 @@
 // Message-ID, so its record names no send and nothing here follows it. Nothing here logs an address, a domain or a
 // send's id (I-13). Safe for concurrent use.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (mail_send_result_http.go is its twin).
+// Off the sidecar_http leg, whose Worker sends no mail (mail_send_result_http.go is its twin).
 
 package sidecar
 
@@ -229,8 +229,23 @@ func (self *MailClient) sendMailbox() (*mailSmtpMailbox, func(sidecarId Id) []by
 	return newMailSmtpMailbox(parts.store(mailboxId), nil, nil, self.outboxSettings(), self.clock), memberDeviceKey, nil
 }
 
-// See MailClient.SendResult and the file header's result row.
+// See MailClient.SendResult and the file header's result row: what the member's mailbox holds, with what a queued one
+// uploads where this device's sender has taken it up.
 func (self *MailClient) sendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	result, err := self.readSendResult(ctx, sendId)
+	if err != nil {
+		return nil, err
+	}
+	if binding, _, err := self.bound(); err == nil {
+		if sender, ok := binding.Sender.(*SmtpSender); ok && sender != nil {
+			sender.fillUploads(result.EffectKey, result.Domains)
+		}
+	}
+	return result, nil
+}
+
+// The send's outcomes as the member's mailbox holds them.
+func (self *MailClient) readSendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
 	if sendId == (Id{}) {
 		return nil, fmt.Errorf("%w: no send_id", ErrMailSendInvalid)
 	}

@@ -304,7 +304,7 @@ type SidecarKeychainSettings struct {
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
 	// On a phone the idle time runs from the person's last touch or request (SidecarInstance.Use), so what the core reads by
-	// itself, as mail does every few minutes, doesn't prolong it. Elsewhere this is off, its zero, and every read does.
+	// itself, as mail does every few minutes, doesn't prolong it. Zero lets every read prolong it, as elsewhere.
 	AutoLockIgnoresReads bool `settings:"zero"`
 	// How long work that a person started and watches keeps an unlocked keychain open without getting on: 10 min. The
 	// idle time begins then, or a copy whose other device went away would keep the keys in memory for days.
@@ -337,6 +337,10 @@ type SidecarLocalSettings struct {
 	// of `ur` commands reuses one daemon. Zero never exits. A unit-run daemon and one that mail,
 	// sockets, bridge or an indexer keeps busy never idle out (§5.8).
 	IdleExitTimeout time.Duration `settings:"zero"`
+	// How long an enclave made in the person's own cloud, verified and waiting to be admitted, holds off a restart for an
+	// update, which would lose it (Sidecar.EndingLosesEnclave): 24 h, so an Owner or Admin has a day to answer and no
+	// older release runs on for good. Zero never holds one off. The idle exit waits for as long as it takes.
+	UnfinishedEnclaveHold time.Duration `settings:"zero"`
 	// The most one local request may hold: 4 MiB, above §16.7's 1 MiB body once JSON escapes it. A
 	// larger one closes its session.
 	RequestByteCount int64
@@ -960,7 +964,8 @@ type GkmSettings struct {
 	// fresh draft would carry, else it draws afresh, nothing of the draft standing at gen/: gkm's claim check refuses a
 	// time_ms more than its 10 minutes of skew (GkmClockSkew) off its clock (§10.6), so a draft past it never lands, and
 	// a claim gkm refused, or one a kill cut short, tried again later would be refused at every try: 5 min, so a device
-	// clock a few minutes off still lands the claim. Non-positive resumes no draft.
+	// clock a few minutes off still lands the claim. Non-positive resumes no draft. A repo's first group, whose request holds
+	// gen/1, is signed again past it too (gkm_create.go).
 	RotateDraftMaxAge time.Duration
 	// §8.12: the most leaves a committer seats in a data repo's tree: 1,000, never past MLS's bound
 	// (GkmSeatCount), which every member holds alike.
@@ -1349,6 +1354,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		LocalSettings: &SidecarLocalSettings{
 			AppGroupLookInterval:   time.Minute,
 			IdleExitTimeout:        10 * time.Minute,
+			UnfinishedEnclaveHold:  24 * time.Hour,
 			RequestByteCount:       4 * 1024 * 1024,
 			RequestTimeout:         30 * time.Second,
 			FirstPort:              17000,

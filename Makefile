@@ -2,6 +2,10 @@
 
 GO ?= go
 
+# An agent that runs the tests marks the programs it starts, and ur takes what carries a mark for that agent's
+# (agent_mark.go), so the tests get none of them.
+unexport UR_AGENT CLAUDE_CODE_CHILD_SESSION CODEX_THREAD_ID GEMINI_CLI COPILOT_CLI OPENCODE_SESSION_ID QWEN_CODE CURSOR_AGENT
+
 # How long one package's tests may run. go test's own 10 minutes is too little: smtpproof's circuit
 # tests take minutes on an idle machine and pass that limit on a loaded one, which fails make check
 # on the clock and says nothing about the code.
@@ -44,7 +48,7 @@ leaktest:
 
 # §4.9's size gates, which build and link, so they are not part of make check. check/size_test.go
 # says what is measured: the ios_extension leg stripped, as sdk ships it, and the sidecar_http leg
-# unstripped; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
+# stripped and packed; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
 # sdk, stripped, against the size spike's figure plus its margin (§18.10). The ios_extension leg needs
 # Xcode.
 size:

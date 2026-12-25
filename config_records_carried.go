@@ -9,7 +9,7 @@
 // naming the signer and why, so an admin can file a fresh one (ConfigCarriedRecordFilers names who may):
 //
 //	stands    the signer is judged by the rule a new record of its kind meets at the newest verified state
-//	          (configHeadRecordSignedByRole): standing, untagged, of a member whose role signs it, its signature
+//	          (configHeadRecordSignedBy): standing, untagged, of a member whose role signs it, its signature
 //	          verifying under its identity key. A record that passes is not listed
 //	why       revoked or parked at a position, expired, removed (its member no longer the network's), tagged, role (its
 //	          member's role no longer signs it), unlisted (no row holds it), or signature: none of these, its signature
@@ -98,7 +98,7 @@ func configCarriedRoleName(role bridge.MemberRole) string {
 
 // The roles whose standing, untagged devices may file another record at path, the head path a ConfigCarriedRecord
 // names, in role order and as ConfigCarriedRecord.Role names a role: the roles §7.9's records table has sign it, read
-// from the rule a new record meets (configHeadRecordSignedByRole), so owner and admin for ServiceSettings and
+// from the rule a new record meets (configHeadRecordSignedBy), so owner and admin for ServiceSettings and
 // network_admin as well for VersioningRules. Nil for any other path.
 func ConfigCarriedRecordFilers(path string) []string {
 	var allow func(role bridge.MemberRole) bool
@@ -132,9 +132,9 @@ func (self *ConfigState) CarriedRecords(head *ConfigHead) ([]*ConfigCarriedRecor
 	if !self.headSettingsKnown {
 		return nil, ErrConfigCarriedUnknown
 	}
-	// what the listing says of the record at path, signed, whose signer configHeadRecordSignedByRole refuses here for
+	// what the listing says of the record at path, signed, whose signer configHeadRecordSignedBy refuses here for
 	// allow's roles: the signer, its member, and the first reason its row gives, in the order the rule meets them
-	carriedRecord := func(path string, signed *bridge.Signed, allow func(role bridge.MemberRole) bool) *ConfigCarriedRecord {
+	carriedRecord := func(path string, signed *bridge.Signed, allow configRecordSigns) *ConfigCarriedRecord {
 		carried := &ConfigCarriedRecord{Record: path, Why: ConfigCarriedSignature}
 		signerId, err := configBaseSigner(signed)
 		if err != nil {
@@ -167,7 +167,7 @@ func (self *ConfigState) CarriedRecords(head *ConfigHead) ([]*ConfigCarriedRecor
 			carried.Why = ConfigCarriedTagged
 		case member == nil:
 			carried.Why = ConfigCarriedRemoved
-		case !allow(member.GetRole()):
+		case !allow(self, memberId):
 			carried.Why = ConfigCarriedRole
 		}
 		return carried
@@ -177,21 +177,21 @@ func (self *ConfigState) CarriedRecords(head *ConfigHead) ([]*ConfigCarriedRecor
 		signedType bridge.SignedType
 		holds      bool
 		held       []byte
-		allow      func(role bridge.MemberRole) bool
+		allow      configRecordSigns
 	}{
 		{
 			path:       ConfigHeadServiceSettingsPath,
 			signedType: bridge.SignedType_SIGNED_SERVICE_SETTINGS,
 			holds:      self.headSettings != nil || len(self.headSettingsRecordSha256) != 0,
 			held:       self.headSettingsRecordSha256,
-			allow:      configAdminSignerRole,
+			allow:      configAdminSigns,
 		},
 		{
 			path:       ConfigHeadVersioningRulesPath,
 			signedType: bridge.SignedType_SIGNED_VERSIONING_RULES,
 			holds:      self.headVersioningRules != nil || len(self.headVersioningRulesRecordSha256) != 0,
 			held:       self.headVersioningRulesRecordSha256,
-			allow:      configVersioningRulesSignerRole,
+			allow:      configPolicySigns,
 		},
 	} {
 		var headSha256 []byte
@@ -215,7 +215,7 @@ func (self *ConfigState) CarriedRecords(head *ConfigHead) ([]*ConfigCarriedRecor
 		if err != nil {
 			return nil, err
 		}
-		if configHeadRecordSignedByRole(self, signed, c.signedType, c.allow) == nil {
+		if configHeadRecordSignedBy(self, signed, c.signedType, c.allow) == nil {
 			continue
 		}
 		records = append(records, carriedRecord(c.path, signed, c.allow))

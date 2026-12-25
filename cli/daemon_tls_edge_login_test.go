@@ -1,4 +1,4 @@
-package main
+package cli
 
 // tls.edge_login.sign in ur (QD-827): ur daemon registers the root's method over a target that hosts Sidecars, a
 // Confirm method acting on a network; a hook session and an unconfirmed control call are refused it at a running

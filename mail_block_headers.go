@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Read only the bounded header and the receiver's own evidence. Nothing
 // supplied by a list is opened while the owner is choosing cards.

@@ -188,6 +188,7 @@ type testComputeVerifiedState struct {
 	sidecars  map[sidecar.Id]*bridge.SidecarRow
 	members   map[sidecar.Id]*bridge.MemberRow
 	consented map[sidecar.Id]bool
+	rights    map[sidecar.Id]sidecar.MemberRights
 }
 
 func (self *testComputeVerifiedState) SidecarRow(sidecarId sidecar.Id) *bridge.SidecarRow {
@@ -198,8 +199,47 @@ func (self *testComputeVerifiedState) Member(memberId sidecar.Id) *bridge.Member
 	return self.members[memberId]
 }
 
+func (self *testComputeVerifiedState) GivenRights(memberId sidecar.Id) sidecar.MemberRights {
+	return self.rights[memberId]
+}
+
 func (self *testComputeVerifiedState) Consented(sidecarId sidecar.Id) bool {
 	return self.consented[sidecarId]
+}
+
+// What an own role gives counts as the built-in role's right does, for a person's own device alone (owner decision 1290).
+func TestComputeCallerTakesTheOwnRolesRights(t *testing.T) {
+	networkId, memberId, device, enclave := operator.Id(sidecar.NewId()), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	for _, c := range []struct {
+		rights      sidecar.MemberRights
+		mayBuy      bool
+		seesNetwork bool
+	}{
+		{},
+		{rights: sidecar.MemberRightRead, seesNetwork: true},
+		{rights: sidecar.MemberRightRead | sidecar.MemberRightPeople | sidecar.MemberRightDevices, seesNetwork: true},
+		{rights: sidecar.MemberRightRead | sidecar.MemberRightBilling, mayBuy: true, seesNetwork: true},
+	} {
+		state := &testComputeVerifiedState{
+			sidecars: map[sidecar.Id]*bridge.SidecarRow{
+				device:  {SidecarId: device.Bytes(), MemberId: memberId.Bytes()},
+				enclave: {SidecarId: enclave.Bytes(), MemberId: memberId.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)},
+			},
+			members: map[sidecar.Id]*bridge.MemberRow{memberId: {MemberId: memberId.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER}},
+			rights:  map[sidecar.Id]sidecar.MemberRights{memberId: c.rights},
+		}
+		caller, err := NewComputeApiSidecarCaller(state, networkId, operator.Id(device))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, own := caller.SeesMember()
+		if caller.MayBuy() != c.mayBuy || caller.SeesNetwork() != c.seesNetwork || own == c.seesNetwork || (computeApiMayRefund(caller) == nil) != c.mayBuy {
+			t.Errorf("%v: buys %v, sees the network %v, their own alone %v", c.rights.Names(), caller.MayBuy(), caller.SeesNetwork(), own)
+		}
+		if caller, err = NewComputeApiSidecarCaller(state, networkId, operator.Id(enclave)); err != nil || caller.MayBuy() || caller.SeesNetwork() {
+			t.Errorf("%v: an enclave of theirs buys or sees: %+v %v", c.rights.Names(), caller, err)
+		}
+	}
 }
 
 // A caller from the verified state: its member's role, tags, enclave capability, Delegation and ephemeral mark from

@@ -260,11 +260,11 @@ func parseAclSelector(text string, position aclPosition) (AclSelector, error) {
 	case scheme == "autogroup":
 		autogroup, known := aclNameAutogroups[value]
 		if !known {
-			return AclSelector{}, aclPolicyRefusal("an unknown autogroup")
+			return AclSelector{}, aclPolicyUnknown("an unknown autogroup")
 		}
 		selector = AclSelector{Kind: AclSelectorAutogroup, Autogroup: autogroup}
 	default:
-		return AclSelector{}, aclPolicyRefusal("not a selector")
+		return AclSelector{}, aclPolicyUnknown("not a selector")
 	}
 	if err != nil {
 		return AclSelector{}, err
@@ -471,7 +471,7 @@ func parseAclResource(text string) (AclResource, error) {
 		if name, isKind := strings.CutPrefix(value, "kind:"); isKind {
 			kind, known := aclNameDestinationRepoKinds[name]
 			if !known {
-				return AclResource{}, aclPolicyRefusal("not a repo kind a destination names")
+				return AclResource{}, aclPolicyUnknown("not a repo kind a destination names")
 			}
 			return AclResource{Kind: AclResourceRepoKind, RepoKind: kind}, nil
 		}
@@ -693,7 +693,7 @@ func parseAclPortRange(text string) (AclPortRange, error) {
 			}
 			ports.Protocol = aclIpProtocolIcmp
 		default:
-			return AclPortRange{}, aclPolicyRefusal("an unknown ip protocol")
+			return AclPortRange{}, aclPolicyUnknown("an unknown ip protocol")
 		}
 		text = rest
 	}

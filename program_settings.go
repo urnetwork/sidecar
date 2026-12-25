@@ -78,6 +78,9 @@ type ProgramSettings struct {
 	// catch-up window: a timer fires late by some milliseconds. Zero has a run with no catch-up window start only from
 	// a timer that fires in the due millisecond.
 	ScheduleWakeGrace time.Duration
+	// How long a schedule that couldn't be read, as on a device that is offline, waits before it is read again. A
+	// change wakes it sooner.
+	ScheduleReadRetry time.Duration
 	// Default wait for approval after pausing. The permitted range excludes zero.
 	PauseLimitDefault time.Duration
 	// Shortest wait for approval after pausing. The permitted range excludes zero.
@@ -187,6 +190,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		CatchUpMin:                 0,
 		CatchUpMax:                 24 * time.Hour,
 		ScheduleWakeGrace:          time.Minute,
+		ScheduleReadRetry:          30 * time.Second,
 		PauseLimitDefault:          24 * time.Hour,
 		PauseLimitMin:              time.Hour,
 		PauseLimitMax:              72 * time.Hour,

@@ -19,14 +19,14 @@
 //	ur mail ls, unread, read, search   a mailbox's or category's messages (cmd_mail_read.go)
 //	ur mail save                       the files of one message (cmd_mail_save.go)
 //	ur mail send, reply                writes one (cmd_mail_write.go)
-//	ur mail delete, block, blocked, unblock
+//	ur mail delete, block, blocked, unblock, rule, keep
 //	                                   puts messages in Trash, and refuses a sender's mail (cmd_mail_change.go)
 //
 // `ur status` prints a mail line from the same method for each hosted network, and the prompt while it holds. The
 // design names the commands' flags nowhere: --network is this file's, as cli/UI.md records (plan-CORE-cli-ui-missing).
 // Nothing here prints an address or an alias but to the person's own terminal, and nothing logs one (I-13).
 
-package main
+package cli
 
 import (
 	"context"
@@ -84,7 +84,7 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail read <id>                               one message\n" +
 	"  ur mail save <id> --into=Downloads               the files it carries, into a folder\n" +
 	"  ur mail search \"invoice march\"                 recent messages with these words; --older for all\n" +
-	"  ur mail send --to=ada@example.com --subject=Hi  write a message and send it after a yes\n" +
+	"  ur mail send --to=<address> --subject=Hi        write a message and send it after a yes\n" +
 	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
 	"  ur mail block <id>                              refuse mail from this message's sender\n" +
 	"  ur mail delete <id>                             put a message in Trash; --undo takes it out\n" +
@@ -93,6 +93,9 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail address rm bo                           remove the address bo\n" +
 	"  ur mail disable                                 receive no more mail on this computer\n" +
 	"  ur mail status                                  whether mail arrives and goes out, and why not"
+
+// Said where the daemon's status says that it has no prover, as an ephemeral one's does.
+const urMailNoProver = "ur with --ephemeral can't send mail to addresses outside the network. Mail inside the network works"
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
@@ -240,6 +243,21 @@ func (self *urMailUnfinishedReply) device() string {
 type urMailSenderReply struct {
 	Running bool   `json:"running"`
 	Problem string `json:"problem,omitempty"`
+	// It can't prove a mail to an address outside the network, so none goes out from here.
+	NoProver bool `json:"no_prover,omitempty"`
+}
+
+// Whether the reply says that this device sends nothing outside the network because it can't prove it.
+func (self *urMailStatusReply) noProver() bool {
+	return self.Sender != nil && self.Sender.NoProver
+}
+
+// Why mail to addresses outside the network doesn't go out, in one sentence, "" where it does.
+func (self *urMailStatusReply) outsideWords() string {
+	if self.noProver() {
+		return urMailNoProver
+	}
+	return urMailInternetWords(self.Internet)
 }
 
 // Whether the network may mail the internet (§14.7, §21.7).
@@ -301,7 +319,7 @@ func urMailStatusReplyOf(status *sidecar.MailClientStatus) *urMailStatusReply {
 		OffHere:          status.DisabledHere,
 		NotReceiver:      status.Receiver.NotReceiver,
 		Problem:          status.Receiver.Problem,
-		Sender:           &urMailSenderReply{Running: status.Sender.Running, Problem: status.Sender.Problem},
+		Sender:           &urMailSenderReply{Running: status.Sender.Running, Problem: status.Sender.Problem, NoProver: status.Sender.NoProver},
 		MailIndexer:      status.MailIndexer,
 		Internet:         urMailInternetReplyOf(status.Standing, time.Now()),
 		MailIndexerKnown: status.MailIndexerKnown,
@@ -473,12 +491,23 @@ func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) err
 	}
 }
 
+// What a mail command says once it waited in vain.
+var errUrMailUnready = errors.New("mail isn't ready on this computer yet, and nothing was done. ur status says what it waits for")
+
+// Whether err is the daemon's answer while a network's mail has nothing to work on, as in the first seconds after a
+// start: it did nothing, so the same call can go again. A computer that isn't signed in answers with its reason beside it.
+func isUrMailUnready(err error) bool {
+	rpcErr := (*sidecar.DaemonRpcError)(nil)
+	return errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrMailUnbound.Error()
+}
+
 // Runs a mail command and says what it means for mail that no ur was running to take it, or that none could be started.
 func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.daemonStarted = func() {
 		fmt.Fprintf(cli.stderr, "ur wasn't running on this computer, so it was started. Mail sent meanwhile arrives when its senders try again.\n")
 	}
-	defer func() { cli.daemonStarted = nil }()
+	cli.waitsForMail = true
+	defer func() { cli.daemonStarted, cli.waitsForMail = nil, false }()
 	err := runUrMailCommand(ctx, cli, options)
 	var noDaemon *urNoDaemonError
 	if errors.As(err, &noDaemon) {
@@ -529,7 +558,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.
@@ -558,7 +587,7 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		notes = append(notes, "storage full: receivers defer mail")
 	}
 	if reply.Spent {
-		notes = append(notes, "spent")
+		notes = append(notes, "balance used up: mail for storage at URnetwork is put off, and senders try again for days")
 	}
 	if reply.DirectMx {
 		notes = append(notes, "direct MX")
@@ -601,6 +630,8 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		sender := "not sending"
 		if reply.Sender.Running {
 			sender = "sending"
+		} else if reply.Sender.NoProver {
+			sender += ": " + urMailNoProver
 		} else if reply.Sender.Problem != "" {
 			sender += ": " + reply.Sender.Problem
 		}

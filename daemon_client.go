@@ -105,13 +105,17 @@ type DaemonRpcError struct {
 	Message string `json:"message"`
 	// What an app words for the person in place of the message, nil for none.
 	Data *DaemonRpcErrorData `json:"data,omitempty"`
+	// The variable, or the program above the caller, by which the daemon took it for an agent's while it judged the call
+	// (agent_mark.go).
+	AgentMark    string `json:"agent_mark,omitempty"`
+	AgentProgram string `json:"agent_program,omitempty"`
 }
 
 // A failure's reason by its fixed id.
 type DaemonRpcErrorData struct {
 	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting, vault_key_no_device,
-	// storage_switching or storage_switching_waits; or SidecarDeletionRefusalReason's: account_stands, deletion_unheard
-	// or deletion_no_sign_in.
+	// storage_switching or storage_switching_waits; SidecarDeletionRefusalReason's: account_stands, deletion_unheard or
+	// deletion_no_sign_in; SidecarTakeBackRefusalReason's; or SidecarHostCredentialStoreRefused.
 	Reason string `json:"reason"`
 	// The device that storage_switching_waits waits for, nil where there is none to name.
 	HolderId *Id `json:"holder_id,omitempty"`
@@ -119,7 +123,10 @@ type DaemonRpcErrorData struct {
 
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
 func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
-	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err))
+	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
+	if reason == "" && errors.Is(err, ErrSidecarHostCredentialStore) {
+		reason = SidecarHostCredentialStoreRefused
+	}
 	if reason == "" {
 		return nil
 	}
@@ -152,13 +159,27 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrSidecarDeletionUnheard
 	case SidecarDeletionWithoutSignIn:
 		return ErrSidecarDeletionNoSignIn
+	case SidecarHostCredentialStoreRefused:
+		return ErrSidecarHostCredentialStore
+	}
+	for _, refusal := range sidecarTakeBackRefusals {
+		if refusal.reason == self.Data.Reason {
+			return refusal.err
+		}
 	}
 	return nil
 }
 
-// The code and message, as the daemon wrote them.
+// The code and message, as the daemon wrote them, and what a person can do who was taken for an agent.
 func (self *DaemonRpcError) Error() string {
-	return fmt.Sprintf("daemon rpc %d: %s", self.Code, self.Message)
+	text := fmt.Sprintf("daemon rpc %d: %s", self.Code, self.Message)
+	switch {
+	case self.AgentProgram != "":
+		text += fmt.Sprintf(" (%s started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself)", self.AgentProgram)
+	case self.AgentMark != "":
+		text += fmt.Sprintf(" (%s is set, so an agent started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself)", self.AgentMark)
+	}
+	return text
 }
 
 // The daemon refused the hello: Code is version_skew, malformed or mode, and Version the daemon's.
@@ -261,6 +282,7 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 	return &DaemonClient{settings: settings, conn: conn, reader: reader}, nil
 }
 
+// The context key that marks calls nobody asked for.
 type daemonQuietKey struct{}
 
 // The ctx of calls that nobody asked for, such as an app's look at the status by itself: they are no use of the keychain

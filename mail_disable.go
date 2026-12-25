@@ -106,6 +106,7 @@ func (self *MailClient) revokeReceiverGrants(ctx context.Context) error {
 	return revokeErr
 }
 
+// The IDs of a sidecar's rule-made listen grants whose targets are all names of the mail receiver.
 func mailReceiverGrantIds(engine *AclEngine, sidecarId Id, now time.Time) [][]byte {
 	grantIds := [][]byte{}
 	for _, grant := range engine.Grants(AclSidecarSubject(sidecarId), now) {

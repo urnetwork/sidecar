@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Burner's one-click unsubscribe (DESIGN.md §15.9's Mail tools item 1, owner decision 918; DESIGN-UI.md B19;
 // QD-1753, the second pass's entry 26 item 6 and entry 19's 15.9.2): MailClient.Unsubscribe, which the sdk's
@@ -164,6 +164,7 @@ func (self *MailClient) picturesEgress() (*FetchClient, FetchSessionOpener, erro
 	return self.mailEgress((*Sidecar).fetchExitOpener)
 }
 
+// The fetch client and session opener for unsubscribing, on the fetch route that openerOf opens.
 func (self *MailClient) mailEgress(openerOf func(sidecar *Sidecar, route *ComputeRoutePolicy) FetchSessionOpener) (*FetchClient, FetchSessionOpener, error) {
 	state := self.unsubscribeState()
 	state.stateLock.Lock()
@@ -338,7 +339,12 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		status, err := post(ctx)
 		return mailUnsubscribeAnswer(status), err
 	}
-	action.Effect = &mailUnsubscribeEffect{entries: state.entries, post: post}
+	effect := &mailUnsubscribeEffect{entries: state.entries, post: post}
+	if job != nil && job.ruled() {
+		ruledJob := job
+		effect.rule = func(ctx context.Context) error { return self.listRuleCovers(ctx, ruledJob) }
+	}
+	action.Effect = effect
 	testHookBarrier("mail.unsubscribe.gate.before", "")
 	err = gate.Authorize(ctx, action, args.Decision)
 	testHookBarrier("mail.unsubscribe.gate.after", "")
@@ -688,9 +694,16 @@ func (self *MailClient) noteUnsubscribing() (ended func()) {
 type mailUnsubscribeEffect struct {
 	entries *fetchMemoryEffectEntries
 	post    func(ctx context.Context) (int, error)
+	// for a request that the person's rule decided on, whether the rule still covers it; nil for any other
+	rule func(ctx context.Context) error
 }
 
-var _ SidecarEffect = (*mailUnsubscribeEffect)(nil)
+var _ sidecarPersonRuleEffect = (*mailUnsubscribeEffect)(nil)
+
+// See sidecarPersonRuleEffect.
+func (self *mailUnsubscribeEffect) personRule() func(ctx context.Context) error {
+	return self.rule
+}
 
 // See SidecarEffect and the file header's effect row.
 func (self *mailUnsubscribeEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {

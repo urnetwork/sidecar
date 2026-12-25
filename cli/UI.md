@@ -217,11 +217,12 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
 
 - A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
   name it says it has. The server lists these for the member's own devices alone. Without the server the rest is listed
-  still, and a line on stderr says that these can't be.
+  still, and a line on stderr says that these can't be. `ur approve` lists them too, below what already asks here.
 - `ur approve device` asks on /dev/tty, never through MCP. It prints the safety number, to be compared with the one the
   waiting device shows, the name it says it has, and what a yes gives: a device of the person's own like this one.
 - The computer that waits shows its own number: `ur login` prints it once the daemon has read the network's log, and `ur
   status` under the network until a device lets it in, each with who can do that. `ur login` waits at most 15 s for it.
+  `ur connect --token` prints it on a terminal; with its output elsewhere it goes on at once.
 - Nothing tells a browser's page from a computer here, so it also names `ur approve browser <sidecar_id>`, which asks
   with the page's own access.
 
@@ -246,6 +247,37 @@ ur login --invite='<link>'          joins that team, and asks for this device to
 - The device then asks to be let in, and `ur login` prints its safety number. `ur approve` on the inviting device reads
   who asked, lists them by the address that was invited, and asks for the number to be compared, as for every device.
 - A link of another network than the one the person got into asks for nothing and says so.
+
+## ur login and the 12 words (§5.6, §10.8; D-CORE-25)
+
+```text
+ur login                        on an account's first device: sets up its storage, then offers the 12 words
+ur keychain recovery-rotate     makes them later, or replaces them
+```
+
+- On an account's first device `ur login` waits, at most 15 s, until its storage is set up, and asks on /dev/tty "get your
+  12 words now?". Where the network's storage is this computer's own, it first offers to bind words the person already
+  has, and says that the words bring nothing back without an export (`ur storage export <dir>`).
+- The words are bound after the person's unlock and shown once, on /dev/tty alone. A no, a refused unlock or no terminal
+  leaves the login standing, and the command that makes them is named.
+- While no code of the person's counts, `ur status` says so under the network, with the command. `ur connect --token` says
+  the same on a terminal and asks nothing.
+
+## ur storage restore (§11.13; owner decision 1271)
+
+```text
+ur storage restore <dir>          brings an export into this account's empty storage, by the 12 words
+ur storage restore                says how far it is, and goes on with it by the words, entered again
+ur storage restore --cancel       stops it; the same export goes on with it later
+ur storage restore --give-up      removes what a stopped restore wrote, and nothing else
+ur storage restore --start-new    starts new storage instead
+```
+
+- On a computer that isn't signed in it signs in first, and holds back the new storage that a sign-in starts.
+- It checks the export whole and shows what is in it and the room it takes, before the words are typed on /dev/tty.
+- The daemon does the work. It goes on when the command ends, and the next command shows it again.
+- Only empty storage takes an export. This computer may read and write 72 hours after the restore. Once it is let in, the
+  words, entered again, end every other device's access.
 
 ## ur keychain recover and start-over (§5.9)
 
@@ -356,6 +388,7 @@ ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
                                     recent mail, or all of it
 ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
              [--file=<path>] [--network=<net>]
+                                    says before it reads the text when mail can't go to the internet, and why
 ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]
 ur mail delete <message>... [--undo] [--network=<net>]
                                     into Trash, or out of it
@@ -363,16 +396,28 @@ ur mail block <message> [--unsubscribe] [--network=<net>]
                                     refuses mail from the sender of one message
 ur mail blocked [--json] [--network=<net>]
 ur mail unblock <sender> [--network=<net>]
+ur mail rule [--json] [--network=<net>]
+                                    the rule that unsubscribes from lists you never open: on or off, and what it did
+ur mail rule on [--keep=<sender>]... [--network=<net>]
+                                    shows the lists it would leave today, and asks before it turns the rule on
+ur mail rule off [--network=<net>]
+ur mail keep <sender> [--undo] [--network=<net>]
+                                    keeps a list that the rule decided on, or lets the rule decide on it again
 ```
 
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
+- `ur mail address add` says on stderr that mail arrives only while `ur` runs here, and names `ur install-daemon` where
+  nothing starts `ur` with the computer. In a network older than mail's rules it says who turns them on, before it asks.
 - Until a mail indexer stands, both print §15.6's prompt: a phone alone cannot reliably receive mail, and a desktop
   `ur daemon`, a NAS or a VPS is needed.
 - A receiver whose listen waits on a person shows `ur approve <id>`, on this computer where its own unlock may approve
   it, and on another approval-capable device elsewhere.
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
-  it does not pass, such as being no prover host or mail enabled on another device alone, or the error its
-  composition answered. A daemon from before the line prints none.
+  it does not pass, such as mail enabled on another device alone, or the error its composition answered. A daemon from
+  before the line prints none.
+- A `ur` with no prover (§14.9) says so in plain words, and that mail inside the network works: in the sender line, and in
+  `send` and `reply` before they read the text. Only an ephemeral `ur` has none (owner decision 1214). A message that would only go outside is refused
+  there; one that also goes to somebody inside names who won't get it. This comes before the `internet:` line's day.
 - The `internet:` line, only while the network can't mail the internet, says from when it can (§21.7, §14.7): a network
   7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
   time is the api's; an older api gives none, and the line then states the rule. A send that is refused for this prints
@@ -407,9 +452,9 @@ ur mail unblock <sender> [--network=<net>]
   the disk keeps no such mark, the file stays and `ur` says so.
 - `search` is `ur search` held to mail. It withholds sign-in mail by the person's own switch, as `ur search` does.
 - `send` and `reply` take the text from `--file`, or from stdin, typed or piped. They ask on /dev/tty, naming everybody
-  who gets it. Mail to an address outside the network waits for an approval; `ur` waits with it, the message goes out
-  once it is given, and Ctrl-C takes it back. A recipient that got nothing makes the command exit 1. A message to the
-  internet that no computer has sent yet is shown as not sent.
+  who gets it. Where `ur` can send outside the network, such a message waits for an approval; `ur` waits with it, the
+  message goes out once it is given, and Ctrl-C takes it back. A recipient that got nothing makes the command exit 1. A
+  message to the internet that no computer has sent yet is shown as not sent.
 - `reply` goes to the message's Reply-To, else to its sender, from the address it arrived at, quotes it and names it and
   the messages before it (In-Reply-To, References), so that the answer lands in the same conversation. Where the
   Reply-To isn't the sender's own address, the question names both first: "The sender is X, but asks for answers at Y."
@@ -457,6 +502,45 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   names `ur uninstall <harness> --gateway` to run first) are refused by name with nothing written, until the
   whole-uninstall plan covers them. `ur uninstall` with no name, `--all`, `--yes` and `--dry-run` are
   DESIGN-COMPUTE §38.13's (second-pass entry 8) and not built.
+
+## ur acl: rules and groups (§7.5, §8.4 to §8.8; owner decision 1286)
+
+```text
+ur acl show [--network=<name>]          the rules in force, each with the id that names it, and who holds which role
+ur acl show --file [--network=<name>]   the policy file, byte for byte, to edit and save by `ur acl push`
+ur acl start [--network=<name>]         the rules a new team starts with, on a network that has none
+ur acl rule add --src=<who>... --dst=<what>... --allow=<act>... [--ports=<ports>]... [--via=<who>]...
+                [--expires=<time>] [--note=<text>] [--network=<name>]
+                                        a rule: whoever --src names may do --allow on --dst
+ur acl rule ask --src=<who>... --dst=<what>... --allow=<act>... --approver=<who>... [--approvers=<count>]
+                [--max-expiry=<duration>] [--note=<text>] [--network=<name>]
+                                        a rule by which they may ask for it, and --approver decides
+ur acl rule set <rule> [the same options]
+                                        other values for a rule
+ur acl rule remove <rule>
+ur acl group add <group> [<email>...]   people into a group, made if there is none of that name
+ur acl group remove <group> [<email>...]
+                                        people out of a group, or the whole group with nobody named
+```
+
+- The words are the policy file's own (§8.4, §8.5). An option can be given more than once, or once with commas. In `set` an
+  option takes the place of all of that part, one that isn't there leaves its part alone, and `none` ends `--ports`, `--via`,
+  `--expires` and `--note`.
+- A rule is named by the rule_id that `ur acl show` prints, or by the id its writer gave it. A rule_id follows from what the
+  rule says, so a rule that somebody changed meanwhile isn't found.
+- Each change is an edit of the policy in force: every other byte of it stays, comments too. `ur` shows what changes in the
+  document, whom it lets in and whom it shuts out, and what to think of twice. It asks on /dev/tty, first for each warning
+  that takes a yes of its own, then for the change. It saves by the digest of what it showed, with one signature by an
+  Owner, Admin or Network admin. `ur acl push` shows the same for a whole file.
+- Nothing is saved while a test of the policy fails or the policy names somebody who left. `ur` offers to take such people
+  out of the rules. A person whom the rules name for the first time is looked up in the team's member list, by a yes in the
+  browser.
+- `show --file` needs a computer that may save the rules. On a terminal it leaves out what a terminal would act on, so an
+  edited copy comes from `ur acl show --file > policy.hujson`.
+- The member list is of the network that the person signs in to in the browser. `ur` can't choose it, and says so where the
+  people it lists aren't in the network whose rules change.
+- The daemon refuses every save and signature under an agent's shell, and no MCP tool reaches any of it. Neither is an agent
+  told who reaches what.
 
 ## ur admin settings (§7.9)
 
@@ -534,6 +618,44 @@ ur admin mail enable [--network=<name>] [--device]
 - While that off stands, `ur mail enable` and `ur mail address add` turn nothing on, on any device: they say that an
   Owner or Admin turned mail off, and `ur mail status` says it too. The very first time stays `ur mail enable`'s.
 
+## ur approve on a computer in several networks (§5.8)
+
+A person's own network and a Team's, for one. An approval's id doesn't say its network, so `ur approve` asks each one.
+
+- The list has a line `network <id>` and what waits there, "nothing waits for this device's decision" included. A network
+  that can't be asked is told on stderr, and the others list.
+- `ur approve <id>`, `cancel`, `device` and a revocation proposal's id go to the network that holds them, and the
+  question starts with `In network <id>:`. So does an approval that another command of `ur` asks for on its own terminal.
+- With one network nothing names it, as before.
+
+## ur approvals lasting, ur approvals take-back (§16.6; owner decision 1277)
+
+Everything the person approved for longer than one time, on any of their devices. The apps' page Lasting approvals.
+
+```text
+ur approvals lasting [--json] [--network=<net>]       approvals.standing
+ur approvals take-back <id> [--network=<net>]         approvals.take_back, after a yes on /dev/tty
+```
+
+- Each approval, the newest first: what it is and for what, the device, on which device and when it was approved, when it
+  ends, and the whole command that takes it back. Where this device can't, the line says where it can be done instead.
+  Those taken back follow under "No longer allowed".
+- "Nothing is allowed for longer than one time" only when every kind was read. Otherwise the list says that it isn't
+  complete.
+- The take-back shows the approval and what its end means before it asks. One that ended meanwhile is no failure: "this
+  had already ended".
+- The daemon refuses both to a caller with a harness process among its ancestors.
+
+## A network that needs a newer version (owner decision 1264; DESIGN-UI.md D-UI-153)
+
+"this network needs a newer version of URnetwork: ur update", or "update the URnetwork app" where the app runs the
+daemon. It stays as long as the daemon's status says `update_required`, and closes nothing.
+
+- `ur status`: a line `version:` under the network. `ur doctor`: a finding.
+- Bare `ur`: a line of its own above the pills, read again with the open threads.
+- Every other command: once on stderr after its work, and only where stdout is a terminal, so no script and no agent
+  reads it. It asks a daemon that runs and starts none.
+
 ## ur admin members --after (§7.5, §7.8)
 
 ```text
@@ -544,6 +666,29 @@ ur admin members [list] [--after=<member_id>] [--device]
 - One command a page (QD-1162): the page's admin token covers no query, so `--after` rides in the command's signed body,
   and each page takes its own consent in the browser. `ur acl push` reads pages the same way while a member its policy
   names is on none read yet, at most `AclMemberPageCount` (8), and sends no email of the policy's in any of them.
+
+## ur admin members role and ur admin changes (§7.5, §7.9; owner decision 1286)
+
+```text
+ur admin members role <member> <role> [--network=<name>] [--device]
+                                        gives a person another role: owner, admin, network-admin, it-admin,
+                                        billing-admin, auditor or member
+ur admin changes [list] [--network=<name>]
+                                        the changes that wait for another admin: what they do, and who signed
+ur admin changes sign <change> [--network=<name>] [--device]
+                                        signs one
+```
+
+- `<member>` is an address or a member_id. The people of a change, and whoever signed it, are named by the server's member
+  list, by a yes in the browser, with their member_id beside it. The access rules have a table of addresses too, which
+  whoever edits them can write: a name from there is marked "by the access rules", and none stands in a question that the
+  list was read for. The core refuses to give somebody more where the two differ.
+- Taking a role away from a member_id needs no list.
+- Making or removing an Owner, and giving or taking Billing admin, needs an Owner's signature among the others.
+- `ur` shows what changes, the person's devices and how many admins must sign, and asks on /dev/tty. The daemon asks for the
+  person's unlock where the network's log does, and signs only what was shown.
+- A change that takes more than one admin waits 3 days at the most. A later change of the admins takes its place.
+- A change that this `ur` can't put in words isn't signed. One of a device is signed by `ur approve`.
 
 ## ur admin team (§20.4)
 
@@ -563,6 +708,21 @@ ur admin team seats <seats> [--device]  what the change costs, a question on /de
 - `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
 - The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
   changed: it says to read `ur admin team` first.
+
+## ur threads: "Nothing left behind" (DESIGN-UI.md T1; owner decision 1273)
+
+A person may wipe the computer on this word, so `ur threads`, `/threads` and the full screen's pill say it only where three
+things were read and none is there: open threads, folders of sessions with unsaved work on this computer, and messages that a
+run would send and that wait for the person's yes. Otherwise a line names what there is, or what couldn't be read, with the
+command that shows it: `ur threads unsaved` or `ur approve`. An agent's shell is told of neither, and never that nothing is
+left. `ur status` names unsaved work under each network and never says that there is none.
+
+## ur program ls: a schedule that waits (DESIGN-COMPUTE §29.10; owner decision 1256)
+
+A schedule that stopped until the person changes something has a line of its own below its program, in `ls` and `show`: why it
+waits, in the apps' words, and the whole command that sets it again, with its times, zone and device. The command shows the
+schedule and asks before anything changes. One that goes on says what became of its last run where that failed or was skipped.
+`--json` keeps the core's own words (`waits_on`, `last_reason`, `last_outcome`).
 
 ## ur support (DESIGN-COMPUTE §28.4)
 

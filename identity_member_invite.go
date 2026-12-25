@@ -83,22 +83,27 @@ type sidecarMemberInvite struct {
 	UsedBySidecarId *Id `json:"used_by_sidecar_id,omitempty"`
 }
 
+// Prints nothing of the invite, which holds a secret.
 func (self *sidecarMemberInvite) String() string {
 	return "sidecarMemberInvite{}"
 }
 
+// Keeps the invite out of %#v.
 func (self *sidecarMemberInvite) GoString() string {
 	return self.String()
 }
 
+// Zeroes the join secret.
 func (self *sidecarMemberInvite) erase() {
 	clear(self.JoinSecret)
 }
 
+// Whether the invite has expired.
 func (self *sidecarMemberInvite) ended(now time.Time) bool {
 	return self.ExpireAtMs <= now.UnixMilli()
 }
 
+// The invite as others see it, without its secret.
 func (self *sidecarMemberInvite) invite() SidecarMemberInvite {
 	role := bridge.MemberRole(self.Role)
 	return SidecarMemberInvite{
@@ -115,14 +120,34 @@ func sidecarMemberAdmitRole(role bridge.MemberRole) bridge.MemberRole {
 	return role
 }
 
-// What this device's signature is worth on a MemberAdmit of memberId.
-func (self *Sidecar) memberAdmitSigning(authority SidecarAuthority, memberId Id) SidecarAdmissionSigning {
+// What this device's signature is worth on a MemberAdmit that gives memberId role.
+func (self *Sidecar) memberAdmitSigning(authority SidecarAuthority, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning {
 	identity := self.currentIdentity()
 	members, ok := authority.(SidecarMemberAuthority)
 	if _, capable := self.approvalCapableAdmission(authority); identity == nil || !ok || !capable {
 		return SidecarAdmissionSigning{}
 	}
-	return members.MemberAdmitSigning(identity.SidecarId, memberId)
+	return members.MemberAdmitSigning(identity.SidecarId, memberId, role)
+}
+
+// Whether this device may let in a person invited as role, asked before an invite is made, since it would fail only when
+// the person joins: an Owner's or Admin's, an Owner's for Billing admin, and one with people for a member alone. nil
+// when it may, ErrSidecarApprovalAuthority when not.
+func (self *Sidecar) CheckMemberInviteRole(role bridge.MemberRole) error {
+	authority := self.authority()
+	if authority == nil {
+		return ErrSidecarActNoAuthority
+	}
+	admitRole := sidecarMemberAdmitRole(role)
+	if !self.memberAdmitSigning(authority, Id{}, admitRole).Counts {
+		return ErrSidecarApprovalAuthority
+	}
+	if role != admitRole && !self.memberAdmitSigning(authority, Id{}, bridge.MemberRole_MEMBER_ROLE_AUDITOR).Counts {
+		// one who joins as a member and is made an admin next: an invite of an Owner's or Admin's, whom Auditor tells
+		// from one with people alone
+		return ErrSidecarApprovalAuthority
+	}
+	return nil
 }
 
 // What an invite's link says of the device that makes it and of its network. Nothing of it is a secret, so a daemon may
@@ -135,13 +160,13 @@ type SidecarInviter struct {
 }
 
 // This device as an inviter. ErrSidecarApprovalAuthority where it may let no new person in, so a caller asks before it
-// has api make an invite nobody could approve.
+// has api make an invite nobody could approve. CheckMemberInviteRole says whether it may as the role invited.
 func (self *Sidecar) Inviter() (*SidecarInviter, error) {
 	authority, identity := self.authority(), self.currentIdentity()
 	if authority == nil || authority.Pin() == nil {
 		return nil, ErrSidecarActNoAuthority
 	}
-	if identity == nil || !self.memberAdmitSigning(authority, Id{}).Counts {
+	if identity == nil || !self.memberAdmitSigning(authority, Id{}, bridge.MemberRole_MEMBER_ROLE_MEMBER).Counts {
 		return nil, ErrSidecarApprovalAuthority
 	}
 	anchor, err := self.Anchor()
@@ -195,6 +220,9 @@ func (self *Sidecar) KeepMemberInvite(link string, email string, role bridge.Mem
 		bridge.MemberRole_name[int32(role)] == "" {
 		return ErrMemberInviteMalformed
 	}
+	if err := self.CheckMemberInviteRole(role); err != nil {
+		return err
+	}
 	identityKeySha256 := bridge.SigningKeyHash(inviter.IdentityPublicKey)
 	if !bytes.Equal(fragment.GenesisSha256, inviter.GenesisSha256) || fragment.InviterSidecarId != inviter.SidecarId ||
 		!bytes.Equal(fragment.InviterIdentityKeySha256, identityKeySha256[:]) {
@@ -212,6 +240,7 @@ func (self *Sidecar) KeepMemberInvite(link string, email string, role bridge.Mem
 	})
 }
 
+// Stores an invite among the secrets and clears the encoded copy.
 func (self *Sidecar) putMemberInvite(secrets SidecarSecrets, invite *sidecarMemberInvite) error {
 	record, err := json.Marshal(invite)
 	if err != nil {
@@ -397,7 +426,15 @@ func (self *Sidecar) memberJoinSigning(authority SidecarAuthority, item *sidecar
 	if _, stands := members.MemberRole(*item.MemberId); stands {
 		return self.admissionWorth(authority, item)
 	}
-	return self.memberAdmitSigning(authority, *item.MemberId)
+	if item.Join == nil {
+		return SidecarAdmissionSigning{}
+	}
+	kept, err := self.memberInvite(item.Join.InviteId)
+	if err != nil {
+		return SidecarAdmissionSigning{}
+	}
+	defer kept.erase()
+	return self.memberAdmitSigning(authority, *item.MemberId, kept.invite().AdmitRole)
 }
 
 // What the item shows of its invite, from this device's own record; nil for an item that came with none, or whose
@@ -859,6 +896,7 @@ func (self *Sidecar) takeMemberAskTurn(ctx context.Context) (func(), error) {
 	return func() { <-self.memberAskTurn }, nil
 }
 
+// Stores the ask to join that this device made.
 func (self *Sidecar) putMemberAsk(ask *sidecarMemberAsk) error {
 	record, err := json.Marshal(ask)
 	if err != nil {
@@ -900,6 +938,20 @@ func (self *Sidecar) resendJoin(ctx context.Context) error {
 		self.log.Warningf("[identity]the time of a join was not kept: %s", putErr)
 	}
 	return err
+}
+
+// Records what an invite's link vouches for, the genesis and the log's position when it was made, as this sidecar's
+// anchor: a log that ends below that position, from before a removal, is then refused. As TrustFirstUse, it replaces none.
+func (self *Sidecar) anchorToInvite(fragment *MemberInviteFragment) error {
+	anchor, err := sidecarAnchorOfCredential(&SidecarEnrollCredential{Anchor: fragment.EnrollAnchor()}, nil)
+	if err != nil {
+		return err
+	}
+	secrets, err := self.anchorSecrets()
+	if err != nil {
+		return err
+	}
+	return anchorOnceInSecrets(secrets, anchor)
 }
 
 // How long after a join it goes again, taken being whether api took it.

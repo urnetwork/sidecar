@@ -90,18 +90,20 @@ type checkSettings struct {
 	// the linker flags both of make size's ios_extension builds take: sdk/build/Makefile's ios_extension bind ships
 	// stripped, and sdk/build/check_apple_size.sh's ceilings read that binary
 	iosExtensionLinkerFlags string
-	// §18.10, owner decision 22: the sidecar_http js leg's goal, unstripped, in bytes
+	// §18.10, owner decision 22: the sidecar_http js leg's goal, in bytes, stripped and packed as sidecarPageMaxByteCount is
 	sidecarHttpGoalByteCount int64
 	// §18.10's miss rule: the sdk.wasm gate the leg ships under if it still exceeds the goal at
 	// M4's entry, in bytes, which no recorded slip goes past
 	sidecarHttpMissByteCount int64
-	// set when a Gn-in has recorded the sidecar_http leg's slip past its goal (§18.10)
+	// set when a Gn-in has recorded the sidecar_http leg's slip past its goal (§18.10): decision 1309 does
 	sidecarHttpGoalSlipRecorded bool
-	// §18.10 (owner decision 794): the sidecar_page js leg's gate, its main's stripped size in bytes, which is the size
-	// spike's measured stripped size (sidecarPageSpikePath) plus sidecarPageGateMarginPercent, rounded up; the spike's
-	// own record holds it (TestPageLegGateIsTheSpikePlusItsMargin). sidecarHttpMissByteCount stays the extension's
-	// Worker's.
+	// §18.10 (owner decision 794): the sidecar_page js leg's gate, in bytes, for its main as a release serves it, stripped
+	// and packed (sdk's js/cmd/packwasm). It is the size spike's measured stripped size (sidecarPageSpikePath) plus
+	// sidecarPageGateMarginPercent, rounded up; the spike's own record holds it (TestPageLegGateIsTheSpikePlusItsMargin).
+	// sidecarHttpMissByteCount stays the extension's Worker's.
 	sidecarPageMaxByteCount int64
+	// how many data segments a browser takes, the same in V8, SpiderMonkey and JavaScriptCore
+	sidecarPageMaxSegmentCount int
 	// §18.10: how far past the spike's measured stripped size the gate sits, in percent of it
 	sidecarPageGateMarginPercent int64
 	// the linker flags the page leg's gate and its spike build its main with, stripped as §18.10 measures it
@@ -255,11 +257,12 @@ func defaultCheckSettings() *checkSettings {
 		iosExtensionLinkerFlags:       "-s -w",
 		sidecarHttpGoalByteCount:      40 * 1024 * 1024,
 		sidecarHttpMissByteCount:      74965628,
-		sidecarHttpGoalSlipRecorded:   false,
+		sidecarHttpGoalSlipRecorded:   true,
 		iosMinimumVersion:             "16.0",
 
 		// Full ur.io page Worker measured after integration (§18.10, owner decision 794, QD-2252).
 		sidecarPageMaxByteCount:       151136471,
+		sidecarPageMaxSegmentCount:    100000,
 		sidecarPageGateMarginPercent:  10,
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",

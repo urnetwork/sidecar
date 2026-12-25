@@ -170,6 +170,71 @@ func TestHarnessTrialStopsAtTheLimit(t *testing.T) {
 	}
 }
 
+// A person's own key is tried at the price they entered. Each call is admitted at the most it can cost there. A key that
+// stops ends the trial at once, and a call its provider refused unpaid is settled at nothing. A call whose amount came
+// without its tokens can't be compared. Without a price nothing is called.
+func TestHarnessTrialOfAnOwnKey(t *testing.T) {
+	try := func(model string, calls ...*harnessScriptedCall) (*HarnessTrialResult, *testTrialAdmits, int) {
+		models, admits := &testTrialModels{newHarnessScriptedRouter(t, testProviderKeyHarnessEntries()...)}, &testTrialAdmits{limit: -1}
+		models.script(calls...)
+		result := runTestTrial(t, models, admits, func(args *HarnessTrialArgs) { args.Model = model })
+		return result, admits, len(models.made())
+	}
+	price, entry := testProviderKeyTwoPrices(), testProviderKeyHarnessEntries()[0]
+	result, admits, _ := try(testProviderKeyOpus, harnessTextCall("Done."))
+	if result.End != HarnessTrialDone || result.Usage.ChargeNanoUsd != 1000 || result.Usage.UnknownCalls != 0 || len(admits.worst) != 1 || admits.settled[0].ChargeNanoUsd != 1000 {
+		t.Fatalf("%+v, admitted %d", result, admits.worst)
+	}
+	if most := uint64(price.worst(entry.ContextWindow, entry.MaxOutput)); admits.worst[0] < uint64(price.worst(4096, entry.MaxOutput)) || most < admits.worst[0] {
+		t.Fatalf("the call was admitted at %d of at most %d", admits.worst[0], most)
+	}
+	request := &InferRequest{Model: testProviderKeyOpus, Messages: []*InferMessage{{Role: "user", Parts: []*InferPart{{Kind: InferPartText, Text: strings.Repeat("word ", 1000)}}}}}
+	if bound, ok := harnessTrialWorstCase(entry, request); !ok || bound < uint64(price.worst(5000, entry.MaxOutput)) {
+		t.Fatalf("5,000 bytes are bound at %d, %t", bound, ok)
+	}
+	stopped := &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonProvider, unspent: true}
+	result, admits, made := try(testProviderKeyOpus, &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventError, Error: stopped}}}, harnessTextCall("Never."))
+	if result.End != HarnessTrialModel || result.Failure == nil || result.Failure.Code != InferErrorKeyLimit || made != 1 || result.Usage.UnknownCalls != 0 ||
+		admits.settled[0] == nil || admits.settled[0].ChargeNanoUsd != 0 {
+		t.Fatalf("%+v after %d calls", result, made)
+	}
+	// an answer that may be charged is made once, and counts at its most even where the key's month counts nothing for it
+	lost := &InferError{Code: InferErrorEngineFailed, unspent: true, taken: true}
+	result, admits, made = try(testProviderKeyOpus, &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventError, Error: lost}}}, harnessTextCall("Never."))
+	if result.End != HarnessTrialModel || !result.Failure.MaybeCharged() || made != 1 || result.Usage.UnknownCalls != 1 || len(admits.settled) != 1 || admits.settled[0] != nil {
+		t.Fatalf("%+v after %d calls", result, made)
+	}
+	result, admits, _ = try(testProviderKeyOpus, &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "Done."},
+		{Kind: InferEventUsage, Usage: &InferUsage{ChargeNanoUsd: 7000}}, {Kind: InferEventEnd}}})
+	if result.Usage.UnknownCalls != 1 || admits.settled[0] == nil || admits.settled[0].ChargeNanoUsd != 7000 {
+		t.Fatalf("%+v", result)
+	}
+	result, admits, made = try("anthropickey-claude-haiku-5-5-high", harnessTextCall("Never."))
+	if result.End != HarnessTrialModel || result.Failure == nil || result.Failure.Code != InferErrorModelRefused || made != 0 || len(admits.worst) != 0 {
+		t.Fatalf("without a price %+v after %d calls", result, made)
+	}
+}
+
+// A provider that is busy has taken nothing, whoever pays: the loop asks again, and the run it then ends has every call's
+// cost. One that broke off in its answer may have.
+func TestHarnessTrialAsksABusyModelAgain(t *testing.T) {
+	try := func(calls ...*harnessScriptedCall) (*HarnessTrialResult, *testTrialAdmits) {
+		models, admits := &testTrialModels{newHarnessScriptedRouter(t)}, &testTrialAdmits{limit: -1}
+		models.script(calls...)
+		return runTestTrial(t, models, admits, nil), admits
+	}
+	busy := &InferEvent{Kind: InferEventError, Error: &InferError{Code: InferErrorCapacity, Model: harnessTestModel, Message: "no room"}}
+	result, admits := try(&harnessScriptedCall{events: []*InferEvent{busy}}, harnessTextCall("Done."))
+	if result.End != HarnessTrialDone || result.Usage.UnknownCalls != 0 || result.Usage.Calls != 2 || len(admits.settled) != 2 ||
+		admits.settled[0] == nil || *admits.settled[0] != (InferUsage{}) || admits.settled[1] == nil {
+		t.Fatalf("%+v, settled %+v", result, admits.settled)
+	}
+	result, admits = try(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "Do"}, busy}}, harnessTextCall("Done."))
+	if result.Usage.UnknownCalls != 1 || admits.settled[0] != nil {
+		t.Fatalf("%+v, settled %+v", result, admits.settled)
+	}
+}
+
 // The turns and the time end a trial as a failed task, with what it used.
 func TestHarnessTrialEnds(t *testing.T) {
 	models := &testTrialModels{newHarnessScriptedRouter(t)}
@@ -195,5 +260,17 @@ func TestHarnessTrialSettings(t *testing.T) {
 	agent := world.agent(t, harnessStrengthTestWeakModel)
 	if agent.controls.ParseGates != HarnessSwitchOn || agent.controls.BatchReminders != HarnessSwitchOff || agent.personal != nil {
 		t.Fatalf("%+v", agent.controls)
+	}
+}
+
+// A person who leaves a phone's app ends the trial's call on the device's own model. The trial is stopped, which its
+// tuning makes again, and isn't the model's failure.
+func TestHarnessTrialStopsWhereTheAppIsLeft(t *testing.T) {
+	models := &testTrialModels{newHarnessScriptedRouter(t)}
+	left := &InferError{Code: InferErrorCanceled, Reason: InferCanceledReasonBackgrounded, Message: "the app left the foreground"}
+	models.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventError, Error: left}}})
+	result := runTestTrial(t, models, &testTrialAdmits{limit: -1}, nil)
+	if result.End != HarnessTrialStopped || result.Failure != nil || len(models.made()) != 1 {
+		t.Fatalf("%+v, %d calls", result, len(models.made()))
 	}
 }

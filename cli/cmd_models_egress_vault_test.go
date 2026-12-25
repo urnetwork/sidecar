@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur models set --egress through the registered command and the daemon's own model methods (urModelsMethods), over a
 // real Sidecar on sidecartest's Net with native EVS and GKM (daemon_search_reader_test.go's world), DESIGN-COMPUTE
@@ -12,25 +12,13 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
 func TestUrModelsSetEgressWritesTheMembersVault(t *testing.T) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, false)
 	pair := devices[0]
 	writer, reader := pair.writer, pair.reader
-	member := world.networks[0].Owner().MemberId
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vaultId, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vaultId := world.awaitVault(engines, writer)
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, writer.ConfigFollower().Client().Pin().GetVersion()); err != nil {
 		t.Fatal(err)
 	}

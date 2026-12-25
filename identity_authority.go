@@ -99,6 +99,10 @@ type SidecarAuthorityEntry struct {
 	// Whether the statement applied. A verifier that refuses an entry api sequenced forks there (§6.4), and the
 	// entry carries no verdict.
 	Applied bool
+	// Set for an entry past a hold (config_held.go): the authority took the people and devices in Effects from what it
+	// answers and nothing else, its Pin stays where the hold is, and it judges the entry itself once this version is
+	// updated. So whoever counts entries by position, or answers one with an entry of its own, waits for that.
+	PastHold bool
 	// What took effect at the entry, in order: what §5.6's alarms read, so a proposal's completion and a window's
 	// activation alarm where they take effect, not where they were proposed.
 	Effects []*SidecarAuthorityEffect
@@ -209,8 +213,8 @@ type SidecarAdmissionAuthority interface {
 type SidecarMemberAuthority interface {
 	// The member's role at the newest state, false for one it does not hold.
 	MemberRole(memberId Id) (bridge.MemberRole, bool)
-	// What signerId's signature is worth on a MemberAdmit of memberId.
-	MemberAdmitSigning(signerId Id, memberId Id) SidecarAdmissionSigning
+	// What signerId's signature is worth on a MemberAdmit that gives memberId role.
+	MemberAdmitSigning(signerId Id, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning
 }
 
 // The Sidecar's installed authority, under its own lock.

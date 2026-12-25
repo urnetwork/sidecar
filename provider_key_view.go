@@ -134,7 +134,8 @@ func providerKeyViewOf(entry *ProviderKeyEntry, sidecarId Id) *ProviderKeyView {
 	}
 	switch usable := entry.Usable(); {
 	case errors.Is(usable, ErrProviderKeyTypeAgain):
-		view.State = ProviderKeyViewTypeAgain
+		// an address that a removed device typed never counts, so nobody is offered to type a key for it
+		view.State, view.Address = ProviderKeyViewTypeAgain, ""
 	case usable != nil:
 		view.State = ProviderKeyViewRefused
 	case record == nil || record.Key == nil || record.Key.Entry(sidecarId) == nil:
@@ -195,6 +196,7 @@ type sidecarProviderKeySpending struct {
 	byNetworks map[Id]*providerKeySpending
 }
 
+// Every device keeps the count of its own keys.
 func init() {
 	registerComputeComponent(providerKeySpendingComponentName, func(sidecar *Sidecar) (*sidecarProviderKeySpending, error) {
 		return &sidecarProviderKeySpending{sidecar: sidecar, byNetworks: map[Id]*providerKeySpending{}}, nil

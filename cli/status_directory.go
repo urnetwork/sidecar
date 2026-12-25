@@ -6,7 +6,7 @@
 // left, when it goes on, and since when a part of it couldn't be reached (§11.12's reconcile row; §5.4's erasure event;
 // sidecar.Sidecar.StandingErasures). The lines carry ids, counts and times only (I-13).
 
-package main
+package cli
 
 import (
 	"context"

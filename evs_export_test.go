@@ -326,6 +326,9 @@ func TestEvsFileModeCommitsAreDeterministic(t *testing.T) {
 		if err := writer.setRef("refs/heads/main", secondOid); err != nil {
 			t.Fatal(err)
 		}
+		if err := writer.finish(); err != nil {
+			t.Fatal(err)
+		}
 		oids = append(oids, secondOid)
 		if !bytes.HasPrefix(stub, []byte("ur-erased ")) || !bytes.Contains(stub, []byte(hex.EncodeToString(evsTestBytes("entry", 32)))) {
 			t.Errorf("stub %q", stub)

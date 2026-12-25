@@ -263,6 +263,43 @@ var smtpQuotaSuiteCases = []struct {
 		_, err := c.expect("m2", "", 1, 1, limits, 3, "bytes_per_day")
 		return err
 	}},
+	{name: "the day's proof octets count before the check and refuse past the limit", run: func(c *smtpQuotaSuiteCase) error {
+		charge := func(bytes string, limit string, want int64) error {
+			reply, err := c.target.Redis.RunScript(c.ctx, smtpedgeservice.SmtpQuotaProofScript, []string{c.key},
+				[]string{c.day(), bytes, limit, strconv.FormatInt((48 * time.Hour).Milliseconds(), 10)})
+			if err != nil {
+				return err
+			}
+			if reply.Kind != sidecar.RedisReplyArray || len(reply.Replies) != 2 || reply.Replies[0].Integer != want {
+				return fmt.Errorf("a charge of %s answered %+v, want %d", bytes, reply, want)
+			}
+			if retryMs := reply.Replies[1].Integer; want == 3 && (retryMs <= 0 || 24*60*60*1000 < retryMs) {
+				return fmt.Errorf("retry %d ms, not until tomorrow", retryMs)
+			}
+			return nil
+		}
+		for _, step := range []struct {
+			bytes string
+			limit string
+			want  int64
+			total string
+		}{
+			{"600", "1000", 1, "600"},
+			{"401", "1000", 3, "600"},
+			{"400", "1000", 1, "1000"},
+			{"1", "1000", 3, "1000"},
+			{"5000", "-1", 1, "6000"},
+			{"1", "0", 3, "6000"},
+		} {
+			if err := charge(step.bytes, step.limit, step.want); err != nil {
+				return err
+			}
+			if total, err := c.field("v:" + c.day()); err != nil || total != step.total {
+				return fmt.Errorf("after %s the day holds %q, %v, want %s", step.bytes, total, err, step.total)
+			}
+		}
+		return nil
+	}},
 	{name: "the burst refuses past its window's tokens", run: func(c *smtpQuotaSuiteCase) error {
 		limits := defaultSmtpQuotaSuiteLimits()
 		limits.burst = 2

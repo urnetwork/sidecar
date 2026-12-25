@@ -46,7 +46,9 @@
 // writes the sidecart3 tests moves them out. FS-98's community gate stays M3-out, the catalog's.
 //
 // The rows' other clauses that name api, each a named hosted schedule a T2 test runs fixed (fs_team.go), run fixed
-// on the island too (TestCommunityClauses), outside the catalog: they are no case of their own.
+// on the island too (TestCommunityClauses), outside the catalog: they are no case of their own. An island activates a
+// recovery window by itself at its end, beside the schedule, whose own tick may come before that or after it;
+// TestCommunityHolderActivatesAWindowItself holds the order in which the holder is first.
 
 package fault
 
@@ -86,11 +88,17 @@ var (
 )
 
 // builder's schedule, and its twin's, with an island's holder in api's place from the first step on, and the holder's
-// own judgment of its peers its last.
+// own judgment of its peers its last. A registered case builds one schedule for each seed, each with a holder of its own.
 func communityRerun(builder Builder) Builder {
 	return func(net *Net) *Schedule {
+		return communityRerunOn(&communityHolder{}, builder)(net)
+	}
+}
+
+// communityRerun of a builder whose steps ask holder, for one schedule: a second would find the first's closed islands.
+func communityRerunOn(holder *communityHolder, builder Builder) Builder {
+	return func(net *Net) *Schedule {
 		schedule := builder(net)
-		holder := &communityHolder{}
 		schedule.Steps = append([]*Step{{Actor: "island", Action: holder.stand}}, schedule.Steps...)
 		schedule.Steps = append(schedule.Steps, &Step{Actor: "island", Action: holder.judged})
 		if schedule.Twin != nil {
@@ -748,11 +756,74 @@ func TestCommunityClauses(t *testing.T) {
 // name with its trace, so the table's later clauses still run.
 func communityClauseRun(t *testing.T, name string, builder Builder) {
 	t.Helper()
+	communityClauseRunOn(t, name, &communityHolder{}, builder)
+}
+
+// communityClauseRun of a builder whose steps ask holder (communityRerunOn).
+func communityClauseRunOn(t *testing.T, name string, holder *communityHolder, builder Builder) {
+	t.Helper()
 	net := sidecartest.NewNet(t.Context(), nil)
 	defer net.Close()
-	if result := Run(t.Context(), communityRerun(builder)(net), net); result.Err != nil {
+	if result := Run(t.Context(), communityRerunOn(holder, builder)(net), net); result.Err != nil {
 		t.Errorf("%s: %s", name, result)
 	}
+}
+
+// A window that ran is activated by its holder with nobody asking for it, at the moment it ends: FS-16's activation
+// across folds, where the holder's queue has done what was due before the schedule's own tick is asked for. Every reader
+// then takes the device from the holder's tick, and the schedule's own, whose proposal is closed, is refused.
+func TestCommunityHolderActivatesAWindowItself(t *testing.T) {
+	holder := &communityHolder{}
+	communityClauseRunOn(t, "FS-16 the holder's own activation", holder, func(net *Net) *Schedule {
+		schedule := Fs16ActivationAcrossFolds(net)
+		schedule.Id = "FS-16 the holder's own activation"
+		end := 0
+		for i, step := range schedule.Steps {
+			if 0 < step.Advance {
+				end = i
+			}
+		}
+		schedule.Steps = slices.Insert(schedule.Steps, end+1, &Step{Actor: "island", Action: holder.activated})
+		return schedule
+	})
+}
+
+// Waits until each island's queue has run what is due, and fails where a recovery window is still open after it.
+func (self *communityHolder) activated(ctx context.Context, net *Net) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	islands := self.held()
+	if len(islands) == 0 {
+		return errors.New("the world appended nothing through a holder")
+	}
+	for _, island := range islands {
+		tasks, ok := island.service.Host().Tasks.(*sidecar.StorageTasks)
+		if !ok {
+			return errors.New("the island runs no queue of its own")
+		}
+		for {
+			_, changed := tasks.EndedRunCount()
+			due := slices.ContainsFunc(tasks.PendingRequests(), func(request *sidecar.TaskRequest) bool {
+				return !island.clock.Now().Before(request.RunAt)
+			})
+			if !due && len(tasks.Running()) == 0 {
+				break
+			}
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				return fmt.Errorf("the island's queue did not settle: %v run, %d wait", tasks.Running(), len(tasks.PendingRequests()))
+			}
+		}
+		state, err := island.service.ConfigSequencer().State(ctx, island.networkId)
+		if err != nil {
+			return err
+		}
+		if pending := state.PendingProposals(); len(pending) != 0 {
+			return fmt.Errorf("the holder left %d proposals whose window ran", len(pending))
+		}
+	}
+	return nil
 }
 
 // The ten cases QD-1751 names and no other, each registered here on T2 alone, at M2-out but for FS-98's at M3-out, so

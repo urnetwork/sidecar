@@ -65,6 +65,8 @@ type HarnessUiRequest struct {
 	waitDeadline time.Time
 	// The question waits for a person to open the run where nobody watches it, until waitDeadline (Pending has it).
 	unwatched bool
+	// The run's time limit stands still while the question does (HarnessWait.pausesRun).
+	pausesRun bool
 	// A continuation can only be confirmed by this device's native view.
 	// The digest is local. It is never serialized or supplied by a model.
 	continuationReview string
@@ -88,6 +90,8 @@ type HarnessUiRequest struct {
 	// What a delivery review's question asks about, as fields (T70). Nil for any other request, and where the title
 	// alone holds it whole.
 	Review *DeliveryReviewCard
+	// Nobody watches the run, and the question waits for whoever opens it. The broker alone says so.
+	Unattended bool
 }
 
 // The request in Pi's member order. A disclosure's carries its id, method, disclosure id and version alone.
@@ -129,6 +133,9 @@ func (self *HarnessUiRequest) object() harnessPiObject {
 	if self.Review != nil {
 		object.set("review", self.Review)
 	}
+	if self.Unattended {
+		object.set("unattended", true)
+	}
 	return object
 }
 
@@ -160,6 +167,7 @@ func (self *HarnessUiRequest) UnmarshalJSON(data []byte) error {
 		request.Facts = nil
 	}
 	object.decode("disclosureVersion", &request.DisclosureVersion)
+	object.decode("unattended", &request.Unattended)
 	if !object.decode("review", &request.Review) {
 		// none, or not one this build reads: the title has the words
 		request.Review = nil
@@ -407,6 +415,7 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	if asked.Id == "" {
 		asked.Id = NewId().String()
 	}
+	asked.Unattended = asked.unwatched
 	if !asked.unwatched && !self.Attached(runId) {
 		if asked.Method == HarnessUiDisclosure {
 			return nil, harnessDisclosureRequired(&asked, InferDisclosureReasonUnacknowledged,
@@ -472,6 +481,7 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	if request.waitRow != "" {
 		wait.Row = request.waitRow
 	}
+	wait.pausesRun = request.pausesRun
 	if request.waitCall != "" {
 		wait.CallId = request.waitCall
 		wait.Holds = HarnessWaitHoldsCall

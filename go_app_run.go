@@ -30,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 // The harness name of a Go app's own run.
@@ -58,18 +60,14 @@ const (
 type GoAppSettings struct {
 	// the most of a file that one read or write moves
 	EvsFileByteCount int
-	// the most of one piece of a stream
-	StreamByteCount int
 	// the most of a Go app's file, and of its files in memory; and its memory
 	FileByteCount   int
 	MemoryByteCount int64
 	// the source that a build reads
 	SourceByteCount int
 	SourceFileCount int
-	// a run's open listeners and connections together
+	// a run's visitors at one time
 	StreamMaxCount int
-	// a run's calls that are out
-	CallMaxCount int
 	// what an app's log keeps on the device, the newest
 	LogByteCount int
 	// the vault's file of one Go app or one file's permissions
@@ -91,13 +89,11 @@ type GoAppSettings struct {
 func DefaultGoAppSettings() *GoAppSettings {
 	return &GoAppSettings{
 		EvsFileByteCount: 16 * 1024 * 1024,
-		StreamByteCount:  64 * 1024,
 		FileByteCount:    256 * 1024 * 1024,
 		MemoryByteCount:  512 * 1024 * 1024,
 		SourceByteCount:  64 * 1024 * 1024,
 		SourceFileCount:  4096,
 		StreamMaxCount:   256,
-		CallMaxCount:     4096,
 		LogByteCount:     4 * 1024 * 1024,
 		StoreByteCount:   1024 * 1024,
 		IdleTimeout:      time.Hour,
@@ -162,6 +158,8 @@ type goAppRun struct {
 	cancel context.CancelCauseFunc
 	// the calls that are being answered
 	calls sync.WaitGroup
+	// one is taken for each visitor who is there
+	visitorSlots chan struct{}
 
 	stateLock    sync.Mutex
 	grants       *GoAppGrants
@@ -169,10 +167,7 @@ type goAppRun struct {
 	keyQuestions map[string]*goAppQuestion
 	// the approvals that stand open, by what they are about
 	keyApprovals  map[string]Id
-	idCancels     map[uint32]context.CancelFunc
-	idStreams     map[uint64]*goAppStream
-	lastStreamId  uint64
-	callCount     int
+	openNames     map[*goAppOpenName]bool
 	lastActive    time.Time
 	ownQueuedIds  map[Id]bool
 	readMinute    int64
@@ -187,79 +182,14 @@ var (
 	errGoAppReadOnly  = newGoAppError(GoAppCodeRefused, "the person allowed reading this and nothing more", nil)
 	errGoAppEnded     = newGoAppError(GoAppCodeClosed, "the Go app ended", nil)
 	errGoAppAgentTool = newGoAppError(GoAppCodeRefused, "the agent that started this Go app can't do this itself", nil)
-	errGoAppTooMuch   = newGoAppError(GoAppCodeOverLimit, "too many calls are open", nil)
 )
 
-// Takes a call from the engine and answers it once, from a goroutine of its own. Returns at once.
-func (self *goAppRun) call(module string, name string, message []byte, answer func(code int32, response []byte)) {
-	request, err := newGoAppRequest(module, name, message)
-	if err != nil {
-		answer(goAppAnswerOf(nil, nil, err))
-		return
-	}
-	ctx, cancel := context.WithCancel(withSidecarProgramCaller(self.ctx))
-	admitted := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.settings.CallMaxCount <= self.callCount || self.ctx.Err() != nil {
-			return false
-		}
-		self.callCount += 1
-		self.idCancels[request.id] = cancel
-		self.calls.Add(1)
-		return true
-	}()
-	if !admitted {
-		cancel()
-		if self.ctx.Err() != nil {
-			answer(goAppAnswerOf(nil, nil, errGoAppEnded))
-		} else {
-			answer(goAppAnswerOf(nil, nil, errGoAppTooMuch))
-		}
-		return
-	}
-	go func() {
-		defer self.calls.Done()
-		defer cancel()
-		head, content, err := request.row.handle(ctx, self, request)
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.callCount -= 1
-			delete(self.idCancels, request.id)
-		}()
-		answer(goAppAnswerOf(head, content, err))
-	}()
-}
-
-// ur.app info: what the program may know of itself without asking.
+// ur.device info: what the program may know of itself without asking.
 func goAppInfoCall(ctx context.Context, run *goAppRun, request *goAppRequest) (any, []byte, error) {
 	if err := request.read(&struct{}{}); err != nil {
 		return nil, nil, err
 	}
-	return &struct {
-		Name          string `json:"name"`
-		Sha256        string `json:"sha256"`
-		Device        string `json:"device"`
-		CanListen     bool   `json:"canListen"`
-		BridgeVersion int    `json:"bridgeVersion"`
-	}{Name: run.name, Sha256: run.sha256, Device: run.deviceName, CanListen: run.network.canListen(), BridgeVersion: GoAppBridgeVersion}, nil, nil
-}
-
-// ur.app cancel: nobody in the program waits for that call any more. What it already did stays done.
-func goAppCancelCall(ctx context.Context, run *goAppRun, request *goAppRequest) (any, []byte, error) {
-	args := &struct {
-		Canceled uint32 `json:"canceled"`
-	}{}
-	if err := request.read(args); err != nil {
-		return nil, nil, err
-	}
-	run.stateLock.Lock()
-	defer run.stateLock.Unlock()
-	if cancel := run.idCancels[args.Canceled]; cancel != nil {
-		cancel()
-	}
-	return nil, nil, nil
+	return &wire.InfoResult{Name: run.name, Sha256: run.sha256, Device: run.deviceName, CanListen: run.network.canListen()}, nil, nil
 }
 
 // Whether the call may run, waiting for the person where nobody has said yet. A publish's permission comes with it.
@@ -326,9 +256,9 @@ func (self *goAppRun) answer(key string, grants *GoAppGrants, denied bool) {
 }
 
 // Does what the gate has to pass, as often as the person's decision asks for: act answers *ApprovalPendingError while
-// the approval stands open, and is called again once it moved. The run waits for the person meanwhile, and a publish's
-// question stays with the approval's id in it.
-func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func() error) error {
+// the approval stands open, and is called again with it once it moved. The run waits for the person meanwhile, and a
+// publish's question stays with the approval's id in it.
+func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func(approvalId *Id) error) error {
 	approvals, err := self.network.approvals()
 	if err != nil {
 		approvals = nil
@@ -343,8 +273,9 @@ func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func() 
 		})()
 	}
 	defer self.showApproval(need, nil)
+	var decidedId *Id
 	for {
-		err := act()
+		err := act(decidedId)
 		pending := &ApprovalPendingError{}
 		if !errors.As(err, &pending) {
 			return err
@@ -353,6 +284,7 @@ func (self *goAppRun) approved(ctx context.Context, need *goAppNeed, act func() 
 			return newGoAppError(GoAppCodeRefused, "this device can't ask for approvals", err)
 		}
 		approvalId := pending.ApprovalId
+		decidedId = &approvalId
 		self.showApproval(need, &approvalId)
 		before, err := approvals.Status(approvalId)
 		if err != nil {
@@ -505,20 +437,9 @@ func (self *goAppRun) isIdle() bool {
 }
 
 // Ends what the run opened, once its program is over or as it is told to end, and waits for its calls.
-func (self *goAppRun) close() {
+func (self *goAppRun) close(pipe *goAppPipe) {
 	self.cancel(errGoAppEnded)
-	streams := func() []*goAppStream {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		streams := []*goAppStream{}
-		for _, stream := range self.idStreams {
-			streams = append(streams, stream)
-		}
-		return streams
-	}()
-	for _, stream := range streams {
-		self.closeStream(stream)
-	}
+	pipe.close()
 	self.calls.Wait()
 }
 

@@ -3,7 +3,7 @@
 // §8.4; unit.go's systemdGatewayListeners), the variables unset once read, as sd_listen_fds does, so no child takes
 // them for its own.
 
-package main
+package cli
 
 import (
 	"net"

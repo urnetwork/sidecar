@@ -24,7 +24,10 @@ const (
 	// The program's schedule asks, whatever the act is.
 	ApprovalNoteDoesScheduled = "does_scheduled"
 	// Mail: it is sent, an address is made, a list is left, and mail goes to a server that can't prove who it is.
-	ApprovalNoteDoesSendMail       = "does_send_mail"
+	ApprovalNoteDoesSendMail = "does_send_mail"
+	// Beside it, what the yes leaves standing: its recipients outside the network are approved (mail_approved.go, owner
+	// decision 280), except by a computer's unlock.
+	ApprovalNoteDoesMailAgain      = "does_mail_again"
 	ApprovalNoteDoesCreateAddress  = "does_create_address"
 	ApprovalNoteDoesUnsubscribe    = "does_unsubscribe"
 	ApprovalNoteDoesMailUnverified = "does_mail_unverified"
@@ -88,6 +91,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesAdmitDevice:    "The new device gets access to your network. Approve only if it shows the same safety number.",
 	ApprovalNoteDoesScheduled:      "The program's schedule asks for your approval here.",
 	ApprovalNoteDoesSendMail:       "Approving sends this email.",
+	ApprovalNoteDoesMailAgain:      "After this, agents can send email from this address to these addresses outside your network without asking you again, unless they have read text from outside. Approving with a computer’s unlock allows this email only.",
 	ApprovalNoteDoesCreateAddress:  "Approving creates this address.",
 	ApprovalNoteDoesUnsubscribe:    "This asks the list to stop its mail to the address the message came to. The list learns nothing else, not even your IP address.",
 	ApprovalNoteDoesMailUnverified: "Mail to this domain is sent even though its server can't prove who it is. Someone in between could read it.",
@@ -158,6 +162,8 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 	switch kind := SidecarActionKind(action.GetKind()); kind {
 	case SidecarActionMail:
 		add(ApprovalNoteDoesSendMail, request.Request.GetVersion() == approvalRequestVersion3)
+		// a template's yes approves no recipient for later (MailApprovedRecipients.Record)
+		add(ApprovalNoteDoesMailAgain, request.Request.GetVersion() == approvalRequestVersion3 && !action.GetScope())
 	case SidecarActionAliasCreate:
 		add(ApprovalNoteDoesCreateAddress, request.Request.GetVersion() == approvalRequestVersion3)
 	case SidecarActionMailUnsubscribe:

@@ -13,7 +13,7 @@
 // The steps of a block are the apps' (mail_block_control.go): the card of the sender is read, the person confirms it,
 // and it is decided and finished only while the mailbox still holds that very card.
 
-package main
+package cli
 
 import (
 	"context"
@@ -188,9 +188,9 @@ func urMailBlocked(ctx context.Context, cli *urCli, network string, key string) 
 	return false
 }
 
-// Whether entry's sender is refused now.
+// Whether entry's sender is refused now. A list the person's rule left is not.
 func urMailBlockStands(entry *sidecar.MailBlockEntry) bool {
-	return entry.State != "kept" && entry.State != "unblocked"
+	return entry.RuleId == "" && entry.State != "kept" && entry.State != "unblocked"
 }
 
 // What became of a decision, in words (sidecar.MailBlockEntry.State).
@@ -204,6 +204,16 @@ var urMailBlockStateWords = map[string]string{
 	"pending":            "blocked, unsubscribing",
 	"queued":             "blocked, unsubscribing",
 	"approval":           "blocked, unsubscribing waits for approval",
+}
+
+// What became of a list the person's rule decided on (cmd_mail_rule.go), which blocks nobody.
+var urMailRuleStateWords = map[string]string{
+	"kept":               "kept",
+	"unsubscribed":       "unsubscribed",
+	"unsubscribe_sent":   "asked to unsubscribe",
+	"unsubscribe_failed": "unsubscribing failed",
+	"pending":            "unsubscribing",
+	"queued":             "unsubscribing",
 }
 
 func runUrMailBlocked(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -225,8 +235,17 @@ func runUrMailBlocked(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			continue
 		}
 		words := urMailBlockStateWords[entry.State]
+		if entry.RuleId != "" {
+			words = urMailRuleStateWords[entry.State]
+		}
 		if words == "" {
 			words = entry.State
+		}
+		if entry.RuleId != "" {
+			words += ", by your rule"
+			if entry.Kept && entry.State != "kept" {
+				words += ". You keep this list"
+			}
 		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  (%s): %s",
 			urMailTime(uint64(max(entry.Time, 0))), urMailBlockName(entry.Card), entry.Card.Key, words)))

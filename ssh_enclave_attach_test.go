@@ -320,6 +320,7 @@ func TestSshEnclaveSessionEndsWithItsRight(t *testing.T) {
 			t.Fatalf("%s: %v", ends, err)
 		}
 		clock, interval := caller.server.clock.(*testConfigClock), caller.local.settings.CommandRecheckInterval
+		testSshDeviceWaits(ctx, t, clock, interval)
 		testSshDeviceRecheck(ctx, t, clock, interval)
 		select {
 		case err := <-done:
@@ -336,7 +337,7 @@ func TestSshEnclaveSessionEndsWithItsRight(t *testing.T) {
 		default:
 			network.setPolicyRules()
 		}
-		testSshDeviceRecheck(ctx, t, clock, interval)
+		clock.Advance(interval)
 		select {
 		case <-done:
 		case <-ctx.Done():

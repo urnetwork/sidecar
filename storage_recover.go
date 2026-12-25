@@ -106,6 +106,8 @@ type StorageRecoveryRecord struct {
 	// The device that restored the store with no other device left (storage_recover_alone.go), nil where others carry
 	// the log.
 	Alone *StorageRecoverAlone `json:"alone,omitempty"`
+	// When the export was made, which says which one goes on with a restore that stopped. 0 in a record without it.
+	ExportTimeMs int64 `json:"export_time_ms,omitempty"`
 	// The objects the restore's runs wrote, summed over them.
 	WrittenCount int64 `json:"written_count"`
 }
@@ -225,7 +227,7 @@ func RestoreStorageRecovery(ctx context.Context, args *StorageRecoverRestoreArgs
 			RecoveryId: args.RecoveryId, NetworkId: networkId, ExportId: exportId,
 			GenesisSha256: bytes.Clone(manifest.GetGenesisSha256()),
 			FloorVersion:  tip.GetVersion(), FloorChain: bytes.Clone(tip.GetChain()), Phase: StorageRecoveryRestoring,
-			Alone: args.Alone,
+			Alone: args.Alone, ExportTimeMs: manifest.GetTimeMs(),
 		}
 		// before the first object, so a kill mid-restore leaves a store that refuses to serve
 		if err := writeStorageRecovery(ctx, args.Backend, record); err != nil {
@@ -236,7 +238,15 @@ func RestoreStorageRecovery(ctx context.Context, args *StorageRecoverRestoreArgs
 		}
 	case err != nil:
 		return nil, err
-	case record.RecoveryId != args.RecoveryId || record.ExportId != exportId || !record.Alone.equal(args.Alone):
+	case record.RecoveryId != args.RecoveryId || record.ExportId != exportId:
+		return nil, ErrStorageRecoveryOther
+	case record.Phase == StorageRecoveryRestoring && record.Alone.sameWords(args.Alone) && !record.Alone.equal(args.Alone):
+		// the person signed in anew since it stopped, which makes this another device, and the store is to be this one's
+		record.Alone = args.Alone
+		if err := writeStorageRecovery(ctx, args.Backend, record); err != nil {
+			return nil, err
+		}
+	case !record.Alone.equal(args.Alone):
 		return nil, ErrStorageRecoveryOther
 	}
 	if record.Phase == StorageRecoveryRestored {

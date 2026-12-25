@@ -10,9 +10,13 @@ package computeservice
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The device's client prepares through the broker's route, which reads the chute's instance list through Chutes'
@@ -84,6 +88,7 @@ func TestComputeChutesProviderCarriesTheDevicesCall(t *testing.T) {
 		if invoke.method != http.MethodPost || invoke.path != "/e2e/invoke" || string(invoke.body) != "\xff\x00\x01" ||
 			invoke.header.Get("X-Chute-Id") != "chute-test-0001" || invoke.header.Get("X-Instance-Id") != "first" ||
 			invoke.header.Get("X-E2E-Nonce") != "same" || invoke.header.Get("X-E2E-Stream") != wantStream ||
+			invoke.header.Get("X-E2E-Path") != "/v1/chat/completions" ||
 			invoke.header.Get("Authorization") != "Bearer "+testChutesTeeApiKey ||
 			invoke.header.Get(ComputeInferHeaderName) != "" {
 			t.Fatalf("stream %v: the invoke went as %s %s with %v", stream, invoke.method, invoke.path, invoke.header)
@@ -93,6 +98,141 @@ func TestComputeChutesProviderCarriesTheDevicesCall(t *testing.T) {
 		routes.awaitHandled()
 		if err != nil || again.ReadError != nil || len(again.Answer) != 0 || again.ChargeId != nil || len(api.requests()) != 2 {
 			t.Fatalf("stream %v: a replayed call read %v, %+v", stream, err, again)
+		}
+	}
+}
+
+// A call Chutes refuses reaches the device as the refusal's status in place of an answer, with no charge, and the device
+// takes the same request to its next instance, which serves it: through the broker's real routes and the device's client.
+func TestComputeChutesRefusalLetsTheDeviceMoveOn(t *testing.T) {
+	ctx := context.Background()
+	routes := newTestTeeRoutes(t)
+	relay := routes.relay
+	api := testChutesTeeOnRelay(t, relay)
+	provider := newTestChutesProvider(t, relay, api, testChutesProviderCredentials)
+	adapter, err := provider.teeAdapter(relay.pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay.broker.adapter = &testChutesTeeRecorded{adapter: adapter, relay: relay}
+	client := newTestTeeDeviceClient(t, routes)
+	request := relay.terms.request
+	agentId := request.agentId
+	_, err = client.Prepare(ctx, request.model, request.requestId, &agentId, relay.policy.Version)
+	routes.awaitHandled()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	api.setAnswer(func(writer http.ResponseWriter) { writer.WriteHeader(http.StatusTooManyRequests) })
+	refused, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
+	routes.awaitHandled()
+	if err != nil || refused.Refused != http.StatusTooManyRequests || len(refused.Answer) != 0 || refused.ChargeId != nil {
+		t.Fatalf("the refusal read %v, %+v", err, refused)
+	}
+	if exposure, held := relay.accountStore.exposure(); held != 0 || exposure.heldUnits != 0 || !relay.operations.reopened {
+		t.Fatalf("%d holds stayed: %+v", held, exposure)
+	}
+
+	api.setAnswer(nil)
+	relay.header.InstanceId = "other"
+	answer, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
+	routes.awaitHandled()
+	if err != nil || answer.ReadError != nil || answer.Refused != 0 || string(answer.Answer) != relay.body || answer.ChargeId == nil {
+		t.Fatalf("the next instance's answer read %v, %+v", err, answer)
+	}
+	if received := api.requests(); len(received) != 3 || received[2].header.Get("X-Instance-Id") != "other" {
+		t.Fatalf("the API received %d requests", len(received))
+	}
+}
+
+// A network whose sealed calls Chutes can't use waits after the last one allowed, before its device seals another, and
+// is served again when the window is over. A full instance counts for nothing.
+func TestComputeTeeCallsChutesCantUseMakeTheNetworkWait(t *testing.T) {
+	ctx := context.Background()
+	routes := newTestTeeRoutes(t)
+	relay := routes.relay
+	api := testChutesTeeOnRelay(t, relay)
+	provider := newTestChutesProvider(t, relay, api, testChutesProviderCredentials)
+	adapter, err := provider.teeAdapter(relay.pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay.broker.adapter = &testChutesTeeRecorded{adapter: adapter, relay: relay}
+	relay.broker.settings.UnpaidCallMaxCount = 1
+	client := newTestTeeDeviceClient(t, routes)
+	request := relay.terms.request
+	agentId := request.agentId
+	_, err = client.Prepare(ctx, request.model, request.requestId, &agentId, relay.policy.Version)
+	routes.awaitHandled()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, status := range []int{http.StatusTooManyRequests, http.StatusBadRequest} {
+		api.setAnswer(func(writer http.ResponseWriter) { writer.WriteHeader(status) })
+		relay.header.InstanceId = []string{"first", "other"}[i]
+		refused, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
+		routes.awaitHandled()
+		if err != nil || refused.Refused != status {
+			t.Fatalf("a %d read %v, %+v", status, err, refused)
+		}
+	}
+	sent := len(api.requests())
+	for name, call := range map[string]func() error{
+		"prepare": func() error {
+			_, err := client.Prepare(ctx, request.model, request.requestId, &agentId, relay.policy.Version)
+			return err
+		},
+		"invoke": func() error {
+			_, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
+			return err
+		},
+	} {
+		err := call()
+		routes.awaitHandled()
+		var refusal *sidecar.ComputeServiceError
+		if !errors.As(err, &refusal) || refusal.Code != string(ComputeRefusalCapacity) || refusal.RetryAfter <= 0 || time.Minute < refusal.RetryAfter {
+			t.Fatalf("%s of a network that has to wait: %v", name, err)
+		}
+	}
+	if len(api.requests()) != sent {
+		t.Fatal("a call of a network that has to wait reached Chutes")
+	}
+	refusals := &routes.fixture.engine.teeUnpaid
+	if wait := refusals.wait(request.networkId, relay.broker.now().Add(relay.broker.settings.UnpaidCallWindow), 1); wait != 0 {
+		t.Fatalf("the network waits %v past the window", wait)
+	}
+}
+
+// The count of calls that cost nothing: one network's never makes another wait, the window runs from the first of them, and a
+// window that is over leaves nothing behind.
+func TestComputeTeeUnpaidCallsCountOneNetworkAWindow(t *testing.T) {
+	refusals := &computeTeeUnpaid{}
+	now := time.Unix(1_800_000_000, 0)
+	network, other := sidecar.NewId(), sidecar.NewId()
+	for i := range 3 {
+		if wait := refusals.wait(network, now, 3); wait != 0 {
+			t.Fatalf("a wait of %v after %d calls", wait, i)
+		}
+		refusals.note(network, now.Add(time.Duration(i)*time.Second), time.Minute)
+	}
+	if wait := refusals.wait(network, now.Add(2*time.Second), 3); wait != 58*time.Second {
+		t.Fatalf("the network waits %v", wait)
+	}
+	if wait := refusals.wait(other, now, 3); wait != 0 {
+		t.Fatalf("another network waits %v", wait)
+	}
+	if wait := refusals.wait(network, now.Add(time.Minute), 3); wait != 0 {
+		t.Fatalf("the network waits %v past its window", wait)
+	}
+	refusals.note(other, now.Add(time.Minute), time.Minute)
+	if len(refusals.windows) != 1 {
+		t.Fatalf("%d windows are kept", len(refusals.windows))
+	}
+	for status, body := range map[int]bool{400: true, 413: true, 422: true, 401: false, 402: false, 403: false, 404: false, 409: false, 429: false, 503: false, 529: false} {
+		if computeTeeBodyRefused(status) != body {
+			t.Errorf("a %d counts as the call's own fault: %v", status, !body)
 		}
 	}
 }

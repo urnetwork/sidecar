@@ -12,7 +12,7 @@
 // Each acts on one network. With several lost, --network says which. Where the pass set before still opens one, ur unlock
 // takes it (cmd_keychain.go), and status, doctor and start-over's question name that way first: it loses nothing.
 
-package main
+package cli
 
 import (
 	"context"

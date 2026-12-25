@@ -14,17 +14,13 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 // ur.mail send.
 func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest) (any, []byte, error) {
-	args := &struct {
-		From    string   `json:"from"`
-		To      []string `json:"to"`
-		Cc      []string `json:"cc"`
-		Subject string   `json:"subject"`
-		Text    string   `json:"text"`
-	}{}
+	args := &wire.MailRequest{}
 	if err := request.read(args); err != nil {
 		return nil, nil, err
 	}
@@ -40,8 +36,9 @@ func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	runId, agentId := run.harness.Id(), run.harness.AgentId()
 	draft := &MailSendArgs{From: args.From, To: args.To, Cc: args.Cc, Subject: args.Subject, Text: args.Text,
 		Action: MailConfigActionArgs{RunId: &runId, AgentId: &agentId, Summary: "Sent by the Go app " + run.name + "."}}
+	marked := &goAppActKind{kind: request.name(), digest: goAppDigest(args)}
 	// before the gate is asked whether it asks: the person decides once, on this mail, and gives no permission beside it
-	if _, err := run.doubts(ctx, request.name()); err != nil {
+	if _, err := run.doubts(ctx, marked); err != nil {
 		return nil, nil, err
 	}
 	asks, err := run.network.mailAsks(ctx, draft)
@@ -59,26 +56,20 @@ func goAppMailSendCall(ctx context.Context, run *goAppRun, request *goAppRequest
 		}
 	}
 	var result *MailSendResult
-	marked := &goAppActKind{kind: request.name(), digest: goAppDigest(args)}
-	err = run.outward(ctx, request, need, marked, func() error {
+	err = run.outward(ctx, request, need, marked, func(earlier *ApprovalEarlierAct) error {
 		var err error
+		draft.Action.earlier = earlier
 		result, err = run.network.sendMail(ctx, draft)
 		return err
 	})
 	if err != nil {
 		return nil, nil, goAppMailError(err)
 	}
-	type sent struct {
-		Address string `json:"address"`
-		Outcome string `json:"outcome"`
-	}
-	head := &struct {
-		Recipients []*sent `json:"recipients"`
-	}{Recipients: []*sent{}}
+	answer := &wire.MailResult{Recipients: []*wire.MailRecipient{}}
 	for _, recipient := range result.Recipients {
-		head.Recipients = append(head.Recipients, &sent{Address: recipient.Address, Outcome: string(recipient.Outcome)})
+		answer.Recipients = append(answer.Recipients, &wire.MailRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome)})
 	}
-	return head, nil, nil
+	return answer, nil, nil
 }
 
 // What the mail's refusals are to the file.

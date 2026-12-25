@@ -23,25 +23,19 @@
 // its user only by a PIN answers refused, and nothing registers or signs, failing closed. Every CTAPHID wait ends with
 // its caller's context. Safe for concurrent use.
 
-package main
+package cli
 
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -59,12 +53,23 @@ const (
 	urFidoGetAssertion       byte   = 0x02
 	urFidoStatusOk           byte   = 0x00
 	urFidoStatusNoCredential byte   = 0x2e
-	urFidoCoseEs256          int64  = -7
-	urFidoCoseKeyTypeEc2     int64  = 2
-	urFidoCoseCurveP256      int64  = 1
-	urFidoFlagUserPresent    byte   = 0x01
-	urFidoFlagUserVerified   byte   = 0x04
-	urFidoFlagAttested       byte   = 0x40
+	// the authenticator's reasons that urFidoRefusalOf names (CTAP 2.1 §8.2)
+	urFidoStatusOperationDenied   byte  = 0x27
+	urFidoStatusUnsupportedOption byte  = 0x2b
+	urFidoStatusInvalidOption     byte  = 0x2c
+	urFidoStatusKeepaliveCancel   byte  = 0x2d
+	urFidoStatusUserActionTimeout byte  = 0x2f
+	urFidoStatusPinNotSet         byte  = 0x35
+	urFidoStatusPinRequired       byte  = 0x36
+	urFidoStatusActionTimeout     byte  = 0x3a
+	urFidoStatusUvBlocked         byte  = 0x3c
+	urFidoStatusUvInvalid         byte  = 0x3f
+	urFidoCoseEs256               int64 = -7
+	urFidoCoseKeyTypeEc2          int64 = 2
+	urFidoCoseCurveP256           int64 = 1
+	urFidoFlagUserPresent         byte  = 0x01
+	urFidoFlagUserVerified        byte  = 0x04
+	urFidoFlagAttested            byte  = 0x40
 	// authenticator data's layout: the aaguid follows the rp id hash, the flags and the counter
 	urFidoAaguidOffset    = 32 + 1 + 4
 	urFidoAaguidByteCount = 16
@@ -235,7 +240,7 @@ func (self *urFidoChannel) cbor(ctx context.Context, ctapCommand byte, request u
 		return nil, 0, fmt.Errorf("%w: an empty answer", errUrFido)
 	}
 	if response[0] != urFidoStatusOk {
-		return nil, response[0], fmt.Errorf("%w: CTAP2 status %#x", errUrFido, response[0])
+		return nil, response[0], &urFidoStatusError{status: response[0]}
 	}
 	value, rest, err := urCborRead(response[1:], self.settings.CborDepthCount)
 	if err != nil {
@@ -250,71 +255,71 @@ func (self *urFidoChannel) cbor(ctx context.Context, ctapCommand byte, request u
 
 // The provider over the devices a platform finds.
 type urFidoProvider struct {
-	settings *urFidoSettings
-	devices  func() ([]urFidoDevice, error)
-	// <state>/presence, holding urFidoCredentialsName
-	directory string
-	random    io.Reader
-	log       sidecar.Logger
-	// one read or rewrite of the credentials file at a time: never stateLock, since it is held across the file
-	credentialsLock sync.Mutex
+	settings    *urFidoSettings
+	devices     func() ([]urFidoDevice, error)
+	credentials *urPresenceCredentials
+	random      io.Reader
+	log         sidecar.Logger
 }
 
 var _ sidecar.PresenceProvider = (*urFidoProvider)(nil)
 
 // A provider over devices, its credentials file in directory.
 func newUrFidoProvider(directory string, devices func() ([]urFidoDevice, error), settings *urFidoSettings, log sidecar.Logger) *urFidoProvider {
-	return &urFidoProvider{settings: settings, devices: devices, directory: directory, random: rand.Reader, log: log}
+	return &urFidoProvider{
+		settings: settings,
+		devices:  devices,
+		credentials: &urPresenceCredentials{
+			path:           filepath.Join(directory, urFidoCredentialsName),
+			keyIdByteCount: settings.KeyIdByteCount,
+			log:            log,
+		},
+		random: rand.Reader,
+		log:    log,
+	}
 }
 
-// The credentials file: each key_id's credential id, both hex.
-func (self *urFidoProvider) readCredentialsWithLock() (map[string]string, error) {
-	encoded, err := os.ReadFile(filepath.Join(self.directory, urFidoCredentialsName))
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	keyIdCredentials := map[string]string{}
-	if err := json.Unmarshal(encoded, &keyIdCredentials); err != nil {
-		return nil, fmt.Errorf("the security keys' file does not decode: %w", err)
-	}
-	return keyIdCredentials, nil
+// A CTAP2 status other than ok.
+type urFidoStatusError struct {
+	status byte
 }
 
-// Replaces the credentials file whole, by a temporary file and a rename.
-func (self *urFidoProvider) writeCredentialsWithLock(keyIdCredentials map[string]string) error {
-	if err := os.MkdirAll(self.directory, 0o700); err != nil {
-		return err
-	}
-	encoded, err := json.Marshal(keyIdCredentials)
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(self.directory, urFidoCredentialsName)
-	temporary := path + ".new"
-	if err := os.WriteFile(temporary, encoded, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temporary, path)
+func (self *urFidoStatusError) Error() string {
+	return fmt.Sprintf("%s: CTAP2 status %#x", errUrFido, self.status)
 }
 
-// The credential id of keyId, false for one this provider did not make.
-func (self *urFidoProvider) credentialId(keyId []byte) ([]byte, bool) {
-	self.credentialsLock.Lock()
-	defer self.credentialsLock.Unlock()
-	keyIdCredentials, err := self.readCredentialsWithLock()
-	if err != nil {
-		self.log.Warningf("[presence]%s", err)
-		return nil, false
+func (self *urFidoStatusError) Unwrap() error {
+	return errUrFido
+}
+
+// err with the reason an app can name, or err as it is. A key that checks nobody, or only by a PIN, is none this
+// provider can use: so is no key at all.
+func urFidoRefusalOf(err error) error {
+	if err == nil {
+		return nil
 	}
-	credentialHex, ok := keyIdCredentials[hex.EncodeToString(keyId)]
-	if !ok {
-		return nil, false
+	refused := func(id string) error {
+		return &urPresenceRefusal{id: id, err: err}
 	}
-	credentialId, err := hex.DecodeString(credentialHex)
-	return credentialId, err == nil
+	var status *urFidoStatusError
+	switch {
+	case errors.Is(err, sidecar.ErrPresenceUnavailable), errors.Is(err, errUrFidoUnverified):
+		return refused(urPresenceUnsupportedId)
+	case errors.Is(err, context.DeadlineExceeded):
+		return refused(urPresenceRefusedId)
+	case !errors.As(err, &status):
+		return err
+	}
+	switch status.status {
+	case urFidoStatusOperationDenied, urFidoStatusKeepaliveCancel, urFidoStatusUserActionTimeout, urFidoStatusActionTimeout,
+		urFidoStatusUvInvalid:
+		return refused(urPresenceRefusedId)
+	case urFidoStatusUvBlocked:
+		return refused(urPresenceLockedOutId)
+	case urFidoStatusUnsupportedOption, urFidoStatusInvalidOption, urFidoStatusPinNotSet, urFidoStatusPinRequired:
+		return refused(urPresenceUnsupportedId)
+	}
+	return err
 }
 
 // The devices the platform finds, each opened; the caller closes each.
@@ -329,8 +334,14 @@ func (self *urFidoProvider) openDevices() ([]urFidoDevice, error) {
 	return devices, nil
 }
 
-// See PresenceProvider: makeCredential on the first device found.
+// See PresenceProvider. A refusal whose reason an app can name is a urPresenceRefusal.
 func (self *urFidoProvider) Register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
+	handle, err := self.register(ctx)
+	return handle, urFidoRefusalOf(err)
+}
+
+// makeCredential on the first device found.
+func (self *urFidoProvider) register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
 	devices, err := self.openDevices()
 	if err != nil {
 		return nil, err
@@ -377,23 +388,12 @@ func (self *urFidoProvider) Register(ctx context.Context) (*sidecar.PresenceKeyH
 	if err != nil {
 		return nil, err
 	}
-	keyIdHash := sha256.Sum256(credentialId)
-	keyId := keyIdHash[:self.settings.KeyIdByteCount]
-	err = func() error {
-		self.credentialsLock.Lock()
-		defer self.credentialsLock.Unlock()
-		keyIdCredentials, err := self.readCredentialsWithLock()
-		if err != nil {
-			return err
-		}
-		keyIdCredentials[hex.EncodeToString(keyId)] = hex.EncodeToString(credentialId)
-		return self.writeCredentialsWithLock(keyIdCredentials)
-	}()
+	keyId, err := self.credentials.keep(credentialId)
 	if err != nil {
 		return nil, err
 	}
 	return &sidecar.PresenceKeyHandle{
-		KeyId:       bytes.Clone(keyId),
+		KeyId:       keyId,
 		Alg:         bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
 		PublicKey:   publicKey,
 		Attestation: attestation,
@@ -454,13 +454,19 @@ func urFidoNoneAttestation(authenticatorData []byte, clientData []byte) ([]byte,
 
 // Whether the credentials file names keyId.
 func (self *urFidoProvider) Holds(keyId []byte) bool {
-	_, ok := self.credentialId(keyId)
+	_, ok := self.credentials.credentialId(keyId)
 	return ok
 }
 
-// See PresenceProvider: getAssertion on each device until one holds the credential.
+// See PresenceProvider. A refusal whose reason an app can name is a urPresenceRefusal.
 func (self *urFidoProvider) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
-	credentialId, ok := self.credentialId(keyId)
+	evidence, err := self.assert(ctx, keyId, message)
+	return evidence, urFidoRefusalOf(err)
+}
+
+// getAssertion on each device until one holds the credential.
+func (self *urFidoProvider) assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	credentialId, ok := self.credentials.credentialId(keyId)
 	if !ok {
 		return nil, sidecar.ErrPresenceNoKey
 	}
@@ -515,18 +521,7 @@ func (self *urFidoProvider) Assert(ctx context.Context, keyId []byte, message []
 
 // Forgets keyId's credential id. A non-resident credential is the id itself, so nothing on the key changes.
 func (self *urFidoProvider) Remove(keyId []byte) error {
-	self.credentialsLock.Lock()
-	defer self.credentialsLock.Unlock()
-	keyIdCredentials, err := self.readCredentialsWithLock()
-	if err != nil {
-		return err
-	}
-	name := hex.EncodeToString(keyId)
-	if _, ok := keyIdCredentials[name]; !ok {
-		return nil
-	}
-	delete(keyIdCredentials, name)
-	return self.writeCredentialsWithLock(keyIdCredentials)
+	return self.credentials.forget(keyId)
 }
 
 // That authenticator data is ur.io's, with UP and UV.
@@ -545,44 +540,17 @@ func urFidoCheckFlags(authenticatorData []byte) error {
 	return nil
 }
 
-// A makeCredential's authenticator data read: the credential id and the key as a SEC 1 point, after UP, UV and the
-// attested credential flag, the rp id ur.io's.
+// A makeCredential's authenticator data read: the credential id and the key as a SEC 1 point. ES256 alone is asked for,
+// so another kind of key is refused.
 func urFidoAttestedCredential(authenticatorData []byte, settings *urFidoSettings) ([]byte, []byte, error) {
-	if err := urFidoCheckFlags(authenticatorData); err != nil {
-		return nil, nil, err
-	}
-	if authenticatorData[32]&urFidoFlagAttested == 0 {
-		return nil, nil, fmt.Errorf("%w: no attested credential", errUrFido)
-	}
-	rest := authenticatorData[32+1+4:]
-	// the AAGUID, then the credential id's length and the id
-	if len(rest) < 16+2 {
-		return nil, nil, fmt.Errorf("%w: a short attested credential", errUrFido)
-	}
-	credentialIdByteCount := int(binary.BigEndian.Uint16(rest[16:]))
-	rest = rest[16+2:]
-	if credentialIdByteCount == 0 || settings.CredentialIdByteCount < credentialIdByteCount || len(rest) < credentialIdByteCount {
-		return nil, nil, fmt.Errorf("%w: a credential id of %d bytes", errUrFido, credentialIdByteCount)
-	}
-	credentialId := bytes.Clone(rest[:credentialIdByteCount])
-	value, _, err := urCborRead(rest[credentialIdByteCount:], settings.CborDepthCount)
+	credential, err := urPresenceAttestedCredential(authenticatorData, settings)
 	if err != nil {
 		return nil, nil, err
 	}
-	coseKey, ok := value.(map[any]any)
-	if !ok || coseKey[int64(1)] != urFidoCoseKeyTypeEc2 || coseKey[int64(3)] != urFidoCoseEs256 || coseKey[int64(-1)] != urFidoCoseCurveP256 {
+	if credential.alg != bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
 		return nil, nil, fmt.Errorf("%w: a credential key that is no ES256 P-256 key", errUrFido)
 	}
-	x, xOk := coseKey[int64(-2)].([]byte)
-	y, yOk := coseKey[int64(-3)].([]byte)
-	if !xOk || !yOk || len(x) != 32 || len(y) != 32 {
-		return nil, nil, fmt.Errorf("%w: a credential key's coordinates", errUrFido)
-	}
-	publicKey := append(append([]byte{0x04}, x...), y...)
-	if _, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), publicKey); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", errUrFido, err)
-	}
-	return credentialId, publicKey, nil
+	return credential.credentialId, credential.publicKey, nil
 }
 
 // Whether a HID report descriptor declares FIDO's usage page, 0xF1D0, as Usage Page (long) does.

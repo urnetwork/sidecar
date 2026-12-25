@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -189,6 +189,9 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.settings.MailReceivingInterval = time.Millisecond
 	// one read: a test whose daemon reads a log waits for it itself
 	cli.settings.LoginStandingTimeout = 0
+	cli.settings.KeptCountRetryWait = 0
+	cli.settings.ApprovalSeenWait = 0
+	cli.settings.ApprovalSeenInterval = time.Millisecond
 	// no test reads the embedded host table or dials a host it names
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return errors.New("no service urls in this test") }
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }
@@ -475,11 +478,20 @@ func (self *testUrDaemonTarget) keptStorage() []sidecar.SidecarKeptStorage {
 	return slices.Clone(self.kept)
 }
 
-func (self *testUrDaemonTarget) deleteKeptStorage(ctx context.Context, networkId sidecar.Id, peerPid int) error {
+func (self *testUrDaemonTarget) keptStorageContents(ctx context.Context, key string) (*sidecar.SidecarLogoutStorage, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !slices.ContainsFunc(self.kept, func(kept sidecar.SidecarKeptStorage) bool { return kept.Key == key }) || self.storage == nil {
+		return nil, sidecar.ErrSidecarNoKeptStorage
+	}
+	return self.storage, nil
+}
+
+func (self *testUrDaemonTarget) deleteKeptStorage(ctx context.Context, key string, peerPid int) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	count := len(self.kept)
-	self.kept = slices.DeleteFunc(self.kept, func(kept sidecar.SidecarKeptStorage) bool { return kept.NetworkId == networkId })
+	self.kept = slices.DeleteFunc(self.kept, func(kept sidecar.SidecarKeptStorage) bool { return kept.Key == key })
 	if len(self.kept) == count {
 		return sidecar.ErrSidecarNoKeptStorage
 	}
@@ -765,7 +777,7 @@ func TestStatusHoldsNoSecret(t *testing.T) {
 	}
 	for name := range fields {
 		switch name {
-		case "instance", "state", "reason", "generation", "no_sidecar", "key_store", "credential_stores", "stats":
+		case "instance", "state", "reason", "generation", "no_sidecar", "key_store", "credential_stores", "credential_store_advice", "stats":
 		default:
 			t.Errorf("status's reply carries %q", name)
 		}
@@ -807,10 +819,18 @@ func TestLogoutConfirmsOnTty(t *testing.T) {
 	}
 }
 
-// ur storage kept lists what sign-outs left here by its network, and deletes one only after a yes on the terminal.
+// ur storage kept lists what sign-outs left here by its network and what a start over left by its old device, and deletes
+// one only after a yes on the terminal. An old device's says first what is in it, and stays where others use it.
 func TestStorageKeptDeletesOnlyWhatThePersonNames(t *testing.T) {
-	first, second := sidecar.NewId(), sidecar.NewId()
-	target := &testUrDaemonTarget{kept: []sidecar.SidecarKeptStorage{{NetworkId: first, KeptAtMs: 1}, {NetworkId: second, KeptAtMs: 1}}}
+	first, second, networkId, oldId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	target := &testUrDaemonTarget{
+		kept: []sidecar.SidecarKeptStorage{
+			{Key: first.String(), NetworkId: first, Reason: sidecar.SidecarKeptStorageSignOut, KeptAtMs: 1},
+			{Key: second.String(), NetworkId: second, Reason: sidecar.SidecarKeptStorageSignOut, KeptAtMs: 1},
+			{Key: "place/" + oldId.String(), NetworkId: networkId, Reason: sidecar.SidecarKeptStorageStartOver, OldSidecarId: oldId, CanUse: true, KeptAtMs: 1},
+		},
+		storage: &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, FolderCount: 2},
+	}
 	daemon := startTestControlDaemon(t, target, nil)
 	for _, c := range []struct {
 		args  []string
@@ -818,18 +838,31 @@ func TestStorageKeptDeletesOnlyWhatThePersonNames(t *testing.T) {
 		code  int
 		left  int
 		wants string
+		// what the question says, and whether others use the old device's storage
+		asks   string
+		shared bool
 	}{
-		{args: []string{"ur", "storage", "kept"}, left: 2, wants: second.String()},
-		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "n", left: 2, wants: "nothing changed"},
-		{args: []string{"ur", "storage", "kept", "delete", "desk"}, line: "y", code: urExitFailed, left: 2, wants: "no network's id"},
-		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "y", left: 1, wants: "deleted"},
-		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "y", code: urExitFailed, left: 1, wants: "nothing was deleted"},
+		{args: []string{"ur", "storage", "kept"}, left: 3, wants: second.String()},
+		{args: []string{"ur", "storage", "kept"}, left: 3, wants: oldId.String()},
+		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "n", left: 3, wants: "nothing changed"},
+		{args: []string{"ur", "storage", "kept", "delete", "desk"}, line: "y", code: urExitFailed, left: 3, wants: "no network's id"},
+		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "y", left: 2, wants: "deleted"},
+		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "y", code: urExitFailed, left: 2, wants: "nothing was deleted"},
+		{args: []string{"ur", "storage", "kept", "delete", networkId.String()}, line: "y", code: urExitFailed, left: 2, wants: "nothing was deleted"},
+		{args: []string{"ur", "storage", "kept", "delete", oldId.String()}, line: "n", left: 2, wants: "nothing changed", asks: "It has 2 folders of files."},
+		{args: []string{"ur", "storage", "kept", "delete", oldId.String()}, line: "y", code: urExitFailed, left: 2, wants: "others use this storage", shared: true},
+		{args: []string{"ur", "storage", "kept", "delete", oldId.String()}, line: "y", left: 1, wants: "deleted", asks: "can't be taken back"},
 	} {
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{c.line}}, nil }
+		tty := &testTty{lines: []string{c.line}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		target.storage.State = sidecar.SidecarLogoutStorageOwn
+		if c.shared {
+			target.storage.State = sidecar.SidecarLogoutStorageShared
+		}
 		if code := cli.main(context.Background(), c.args); code != c.code || len(target.keptStorage()) != c.left ||
-			!strings.Contains(stdout.String()+stderr.String(), c.wants) {
-			t.Errorf("%v with %q: exit %d, %d left, %q %q", c.args, c.line, code, len(target.keptStorage()), stdout.String(), stderr.String())
+			!strings.Contains(stdout.String()+stderr.String(), c.wants) || !strings.Contains(tty.written.String(), c.asks) {
+			t.Errorf("%v with %q: exit %d, %d left, %q %q, asked %q", c.args, c.line, code, len(target.keptStorage()), stdout.String(), stderr.String(), tty.written.String())
 		}
 	}
 }

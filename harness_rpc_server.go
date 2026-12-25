@@ -147,6 +147,12 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	if command.Type == HarnessRpcHosts {
 		return self.serveHosts(ctx, codec, peer, command)
 	}
+	if command.Type == HarnessRpcTune {
+		return self.serveTune(ctx, codec, peer, command)
+	}
+	if command.Type == HarnessRpcStopAsking {
+		return codec.WriteResponse(self.stopAsking(ctx, codec, peer, command))
+	}
 	if command.Field("agent") != nil && sshAgentManagement(codec.link) {
 		response, err := self.manageExisting(ctx, codec.link, peer, command, threads)
 		if err != nil || response == nil {

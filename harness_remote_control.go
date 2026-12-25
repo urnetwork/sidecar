@@ -65,6 +65,8 @@ type HarnessRemoteReply struct {
 	// of a watch: the seq that each agent's events come after. One asked from 0 that starts past 0 has earlier events which
 	// the other harness no longer keeps. An agent whose start is not known is not in it.
 	Starts map[string]uint64 `json:"starts,omitempty"`
+	// of a tune
+	Tune *HarnessTuneReply `json:"tune,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -140,6 +142,8 @@ type harnessRemoteControlView struct {
 	byteCount int64
 	overflow  bool
 	dialogs   map[string]*harnessRemoteDialog
+	// those that this view answered, until the other side says that they ended
+	answered map[string]*harnessRemoteDialog
 }
 
 // Replace every remote dialog id by a local opaque reference. The
@@ -192,7 +196,7 @@ func (self *harnessRemoteControlView) close() {
 		return
 	}
 	self.closed = true
-	self.events, self.dialogs = nil, nil
+	self.events, self.dialogs, self.answered = nil, nil, nil
 	self.lock.Unlock()
 	self.stop()
 	if self.session != nil {
@@ -267,17 +271,39 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 		clean := NewHarnessUiRequestEvent(&visible)
 		clean.Agent, clean.Seq, clean.Enclave = event.Agent, event.Seq, event.Enclave
 		event = clean
+	} else if event.Type == HarnessEventUiResponse {
+		if event = self.endedWithLock(id, event); event == nil {
+			return
+		}
 	}
 	data, err := event.Json()
 	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= 2*settings.DaemonViewEventCount ||
 		self.byteCount+int64(len(data)) > 2*settings.DaemonViewEventByteCount {
 		self.overflow = true
 		self.events = nil
-		self.dialogs = nil
+		self.dialogs, self.answered = nil, nil
 		return
 	}
 	self.events = append(self.events, data)
 	self.byteCount += int64(len(data))
+}
+
+// The end of a dialog of the agent as this view named it, nil for one that it
+// never showed. Nothing answers it from here any more. With the lock held.
+func (self *harnessRemoteControlView) endedWithLock(agent Id, event *HarnessEvent) *HarnessEvent {
+	requestId := ""
+	event.Decode("id", &requestId)
+	for _, dialogs := range []map[string]*harnessRemoteDialog{self.dialogs, self.answered} {
+		for key, dialog := range dialogs {
+			if dialog.agent == agent && dialog.request.Id == requestId {
+				delete(dialogs, key)
+				clean := NewHarnessUiResponseEvent(&HarnessUiResponse{Id: key})
+				clean.Agent, clean.Seq, clean.Enclave = event.Agent, event.Seq, event.Enclave
+				return clean
+			}
+		}
+	}
+	return nil
 }
 
 // Drain only the current view's bounded queue. A lost response closes
@@ -584,6 +610,7 @@ func (self *harnessRemoteControlView) reconnecting(ctx context.Context) bool {
 		return false
 	}
 	clear(self.dialogs)
+	clear(self.answered)
 	return true
 }
 
@@ -592,7 +619,14 @@ func (self *harnessRemoteControlView) reconnecting(ctx context.Context) bool {
 func (self *harnessRemoteControlView) answer(ctx context.Context, answer *HarnessUiResponse) error {
 	self.lock.Lock()
 	pending := self.dialogs[answer.Id]
-	delete(self.dialogs, answer.Id)
+	if pending != nil {
+		delete(self.dialogs, answer.Id)
+		if self.answered == nil || self.control.settings.DaemonViewEventCount <= len(self.answered) {
+			// a device of an earlier version never says that one ended
+			self.answered = map[string]*harnessRemoteDialog{}
+		}
+		self.answered[answer.Id] = pending
+	}
 	self.lock.Unlock()
 	if pending == nil {
 		return ErrHarnessRpcRefused
@@ -682,6 +716,18 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			options.Agents = []string{self.attached.String()}
 		}
 		reply.Starts, err = self.link.watchLink(ctx, &options, self.deliver)
+	case HarnessRemoteTune:
+		var args HarnessTuneCall
+		if self.session != nil || !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		reply.Tune, err = self.link.Tune(ctx, &args)
+	case HarnessRemoteStopAsking:
+		var args HarnessStopAskingCall
+		if self.session != nil || !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		err = self.link.StopAsking(ctx, &args)
 	case "events":
 		if !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused

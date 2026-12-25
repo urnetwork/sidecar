@@ -9,7 +9,7 @@
 // a mark on it that it came from the internet, as on one that an app saves, and warn before it opens. The daemon gives a
 // file's bytes to a person alone, never under a harness (mail.read_file).
 
-package main
+package cli
 
 import (
 	"context"
@@ -52,7 +52,7 @@ func runUrMailSave(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	defer folder.Close()
 	reply := &urMailReadSentReply{}
-	if err := cli.callDaemon(ctx, urMethodMailReadSent, &urMailReadParams{Network: network, Id: id}, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodMailReadSent, &urMailMessageParams{Network: network, Id: id}, false, reply); err != nil {
 		return err
 	}
 	if reply.Message == nil || len(reply.Message.Files) == 0 {

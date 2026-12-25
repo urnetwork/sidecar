@@ -1,10 +1,11 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // QD-1794's signing gate on a provider's TEE transport descriptor (DESIGN-COMPUTE §5.4, §6.6, §14.10; D-TEEP-4): with
-// the pipeline's default settings Build and CheckSignable refuse a policy whose provider line carries transport,
-// naming the provider and never the descriptor, a reissue of a policy that kept the descriptor included; with
-// ComputePolicyBuildSettings.TeeTransportSignable set the same policy builds, checks as signable and signs; a policy
-// without the descriptor builds and checks either way. Off the js test leg, as the builder's tests are.
+// ComputePolicyBuildSettings.TeeTransportSignable off Build and CheckSignable refuse a policy whose provider line
+// carries transport, naming the provider and never the descriptor, a reissue of a policy that kept the descriptor
+// included; with it on, the default since no release reads a policy without the descriptor (lead's decision 1248), the
+// same policy builds, checks as signable and signs; a policy without the descriptor builds and checks either way. Off
+// the js test leg, as the builder's tests are.
 
 package sidecar
 
@@ -13,18 +14,24 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
-// The pipeline's default leaves transport unsignable, and a builder keeps whichever value its settings give, the
-// copy that fills in the devices' and the plan reader's settings included.
-func TestPolicyBuildSettingsLeaveTeeTransportUnsignable(t *testing.T) {
-	if DefaultComputePolicyBuildSettings().TeeTransportSignable {
-		t.Fatal("the default settings sign a provider's transport")
+// The pipeline's default signs transport and none of the lines that still wait for their readers, and a builder keeps
+// whichever value its settings give, the copy that fills in the devices' and the plan reader's settings included.
+func TestPolicyBuildSettingsSignTeeTransport(t *testing.T) {
+	defaults := DefaultComputePolicyBuildSettings()
+	if !defaults.TeeTransportSignable || defaults.SellerPolicySignable || defaults.CacheSignable ||
+		defaults.CloudEndorsementSignable || defaults.FeaturedDelistingsSignable {
+		t.Fatalf("the defaults sign the wrong lines: %+v", defaults)
 	}
-	if NewComputePolicyBuilder(nil).Settings().TeeTransportSignable {
-		t.Fatal("a builder with no settings signs a provider's transport")
+	if !NewComputePolicyBuilder(nil).Settings().TeeTransportSignable {
+		t.Fatal("a builder with no settings refuses a provider's transport")
+	}
+	held := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{
+		Settings: &ComputePolicyBuildSettings{PolicyMaxLifetime: 90 * 24 * time.Hour},
+	})
+	if settings := held.Settings(); settings.TeeTransportSignable || settings.Attest == nil || settings.Plan == nil {
+		t.Fatal("filling in the settings turned TeeTransportSignable on")
 	}
 	enabled := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{
 		Settings: &ComputePolicyBuildSettings{PolicyMaxLifetime: 90 * 24 * time.Hour, TeeTransportSignable: true},
@@ -45,11 +52,11 @@ func testAttestTeeTransportTexts(transport *ComputePolicyTeeTransport) []string 
 	return append(texts, transport.InvokeHeaders...)
 }
 
-// The default applies to the whole policy, staging's and production's: a provider line after one without transport,
+// The setting off holds the whole policy, staging's and production's: a provider line after one without transport,
 // a document built elsewhere, and a reissue that keeps the descriptor from the policy before it are all refused,
 // naming the provider alone. With the setting on the same policy builds, checks as signable, signs and verifies; a
-// policy without the descriptor builds and checks as signable in both settings, and the default builder verifies what
-// the opted-in sitting signed, since only signing is gated.
+// policy without the descriptor builds and checks as signable in both settings, and the held builder verifies what
+// the other signed, since only signing is gated.
 func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 	keys := newTestAttestKeys(t)
 	transport := testComputePolicyTeeTransport()
@@ -71,9 +78,9 @@ func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 	release.ApprovedIdentities = append(release.ApprovedIdentities, "teeearlier")
 
 	for _, staging := range []bool{false, true} {
-		signer, namespace := keys.policy, ComputePolicyNamespace
+		namespace := ComputePolicyNamespace
 		if staging {
-			signer, namespace = keys.staging, ComputePolicyStagingNamespace
+			namespace = ComputePolicyStagingNamespace
 		}
 		newBuilder := func(signable bool) *ComputePolicyBuilder {
 			settings := DefaultComputePolicyBuildSettings()
@@ -82,7 +89,7 @@ func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 				Settings:          settings,
 				Staging:           staging,
 				ProductionRelease: release,
-				ReleaseKeys:       []ssh.PublicKey{keys.release.PublicKey()},
+				ReleaseKeys:       keys.releaseKeys(),
 				Clock:             newTestAttestClock(testAttestNow),
 			})
 		}
@@ -111,7 +118,7 @@ func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 		refused, err := guarded.Build(&ComputePolicyBuildArgs{Changes: withTransport()})
 		wantRefusal("build", err)
 		if refused != nil {
-			t.Fatalf("%s: the default builder returned a policy carrying transport", namespace)
+			t.Fatalf("%s: the held builder returned a policy carrying transport", namespace)
 		}
 
 		// the setting on: the same change set builds, checks as signable, signs and verifies
@@ -122,9 +129,9 @@ func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 		if _, err := enabled.CheckSignable(built.Document); err != nil {
 			t.Fatalf("%s: %v", namespace, err)
 		}
-		signature := testAttestSign(t, signer, namespace, built.Document)
+		signature := testAttestSign(t, keys.release, namespace, built.Document)
 		for _, verifier := range []*ComputePolicyBuilder{enabled, guarded} {
-			verified, err := verifier.Verify(built.Document, signature, testAttestCertificateOf(t, signer))
+			verified, err := verifier.Verify(built.Document, signature)
 			if err != nil {
 				t.Fatalf("%s: a signed policy carrying transport did not verify: %v", namespace, err)
 			}
@@ -137,15 +144,15 @@ func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 		signable, err := guarded.CheckSignable(built.Document)
 		wantRefusal("sign", err)
 		if signable != nil {
-			t.Fatalf("%s: the default builder took a document carrying transport as signable", namespace)
+			t.Fatalf("%s: the held builder took a document carrying transport as signable", namespace)
 		}
 		reissued, err := guarded.Build(&ComputePolicyBuildArgs{Previous: built.Policy})
 		wantRefusal("reissue", err)
 		if reissued != nil {
-			t.Fatalf("%s: the default builder reissued a policy carrying transport", namespace)
+			t.Fatalf("%s: the held builder reissued a policy carrying transport", namespace)
 		}
 		if _, err := enabled.Build(&ComputePolicyBuildArgs{Previous: built.Policy}); err != nil {
-			t.Fatalf("%s: the opted-in reissue was refused: %v", namespace, err)
+			t.Fatalf("%s: the reissue was refused: %v", namespace, err)
 		}
 
 		// replacing the provider without its descriptor, and a policy that never had one, pass in both settings
@@ -188,7 +195,10 @@ func TestPolicyBuilderTeeTransportRefusalFollowsReleaseChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	held := DefaultComputePolicyBuildSettings()
+	held.TeeTransportSignable = false
 	production := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{
+		Settings:          held,
 		Clock:             newTestAttestClock(testAttestNow),
 		ProductionRelease: testAttestProductionRelease(identifier),
 	})

@@ -251,7 +251,7 @@ sealed_messages:
   TlsEdgeLogin: "a members-device login's statement, from a member's app or extension through the visitor's browser to the publishing device's front alone, posted inside TLS, which tlsedge carries as records it cannot read (§13.7, X1)"
   AgentCert: "an agent subkey's certificate, riding only inside the sealed provenance it vouches for, RECORD.md 5.3's AgentSignedBody and a push's sealed metadata, never a statement or record a server reads (QD-159, D-CORE-6)"
   AttestationResult: "the device's own verdict, carried only in the record's model_call and enclave entries, each a sealed file in its writer's stream, and in the device's own events; no server writes or reads one (DESIGN-COMPUTE §5.8, §6.8, §11.12; ATTEST-M11-01)"
-  ComputePolicyTicketFile: "URnetwork's own signed freshness ticket, the same bytes for every device and naming none, which ur.io serves as a static file at compute/policy/v1/tickets/<day>.bin and only devices decode; the ticket host's release step reads only its own batch's times (DESIGN-COMPUTE §5.4; compute-plan-ticket-distribution, QD-1379; ATTEST-M12-01, ATTEST-M12-02)"
+  ComputePolicyTicketFile: "URnetwork's own signed freshness ticket, the same bytes for every device and naming none, which apt.ur.io serves as a static file at compute/policy/v1/tickets/<day>.bin and only devices decode; the release Mac and the build machine, which sign and publish it, read only its version and times (DESIGN-COMPUTE §5.4; compute-plan-ticket-distribution, QD-1379; ATTEST-M12-01, ATTEST-M12-02)"
   ComputePolicyTicket: "inside ComputePolicyTicketFile, URnetwork's own signed file naming no user, network or device (DESIGN-COMPUTE §5.4)"
   ComputePolicyTicketBatch: "inside ComputePolicyTicket (DESIGN-COMPUTE §5.4)"
   # protocol/enclave.proto (ENC-M14-01): what only devices and an enclave's incarnation decode; the broker's create and
@@ -913,6 +913,11 @@ values:
   "the signed template URnetwork mail and its values": ext-16
   # The public artifact request identifies the file, architecture and system (§4.10, DESIGN-COMPUTE §45.11).
   "the client's address and time and the file's name, which names the release, the system and the architecture": ext-17
+  # git's own words over SSH to a host the person listed (git_host_transport.go, DESIGN-COMPUTE.md §57)
+  "the public half of the person's SSH key, so whose account it is": ext-18
+  "the repository's path and whether it was read or pushed": ext-18
+  # the public files of apt.ur.io, which a device reads before any remote work (DESIGN-COMPUTE.md §5.4)
+  "which policy version and which day's ticket it asks for": ext-19
 
 not_keys:
   "urnetwork/evs-merge-activation-witnesses/v1<>": "the hash domain for a merge activation's signed ref witness inventory (§11.13.1)"
@@ -1001,8 +1006,8 @@ rows:
   # (CTEST-M12-04, whose computetest.ComputePrivacy holds the broker's live stores to compute-1 to compute-11, D-CSRV-2)
   compute-5: {planned: M14}
   compute-8: {planned: M12}
-  # DESIGN-COMPUTE.md §14.6's compute-12 (owner decision 795; QD-1409): the api's model mirror, which the model
-  # routes and compute_model_mirror bring at M11 (CSRV-M11-01, CSRV-M11-02)
+  # DESIGN-COMPUTE.md §14.6's compute-12 (owner decisions 795 and 1278): the model files config holds, which the
+  # model routes bring at M11 (CSRV-M11-01)
   compute-12: {planned: M11}
   # DESIGN-COMPUTE.md §28.15's rows (owner decisions 783, 784): what FB's feedback service, URnetwork's own to build,
   # holds of the sidecar's support client, each until M13b's support skill posts to it (DESIGN-COMPUTE §28.21)

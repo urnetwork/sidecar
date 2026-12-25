@@ -1,0 +1,197 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/storageengines"
+)
+
+// A phone on Community, alone in its network: its settings are an app host's, its store the shipped engines over a
+// folder of its own, and evs and gkm of the hosted service are not there at all.
+type testPhoneIsland struct {
+	t         *testing.T
+	ctx       context.Context
+	net       *sidecartest.Net
+	api       *sidecartest.FakeApi
+	networkId sidecar.Id
+	directory string
+	instance  *sidecartest.TestInstance
+}
+
+func newTestPhoneIsland(t *testing.T, start func(running *sidecar.Sidecar) error) *testPhoneIsland {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	t.Cleanup(cancel)
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	api, err := net.Api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone := &testPhoneIsland{t: t, ctx: ctx, net: net, api: api, networkId: sidecar.NewId(), directory: t.TempDir()}
+	api.SetPersonalOwner(phone.networkId, sidecar.NewId())
+	phone.instance, err = net.StartInstance("phone", &sidecartest.TestInstanceArgs{
+		Foreground: sidecar.SidecarForegroundSettings{ForegroundOnly: true},
+		Settings:   phone.settings,
+		Start:      start,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(phone.instance.Close)
+	return phone
+}
+
+func (self *testPhoneIsland) settings() *sidecar.SidecarSettings {
+	settings := sidecar.DefaultSidecarSettings()
+	sidecar.ApplyAppHostStorageSettings(settings.Storage)
+	disk, err := sidecar.NewStorageOsFs(self.directory)
+	if err != nil {
+		self.t.Error(err)
+	}
+	settings.Connect.StorageFs = disk
+	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
+	return settings
+}
+
+// Lets time pass five times as fast as a person's clock, for the waits between a component's tries, until the function it
+// answers is called. The store's limits run on it too: any faster, and a loaded disk's requests end before their answer.
+func (self *testPhoneIsland) passTime() (stop func()) {
+	ctx, cancel := context.WithCancel(self.ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			self.net.Clock().Advance(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// The clients the app opens on its network, with the network's configuration standing.
+func (self *testPhoneIsland) open() (*sidecar.Sidecar, *sidecar.EvsClient) {
+	self.t.Helper()
+	running := self.instance.Sidecar(self.networkId)
+	replica, err := running.OpenMemberReplica(self.ctx)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	stop := self.passTime()
+	defer stop()
+	if _, err := running.ConfigFollower().WaitStanding(self.ctx); err != nil {
+		self.t.Fatalf("the phone's own network does not stand: %v (%+v, %+v)", err, running.ConfigFollower().Status(), running.StorageStatus())
+	}
+	return running, replica.Evs()
+}
+
+// Every file under the phone's folder that holds text.
+func (self *testPhoneIsland) filesWith(text []byte) []string {
+	self.t.Helper()
+	found := []string{}
+	if err := filepath.WalkDir(self.directory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err == nil && bytes.Contains(content, text) {
+			found = append(found, path)
+		}
+		return err
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+	return found
+}
+
+// A person whose only device is a phone, on the free plan with no recovery words bound: the first setup, a file
+// written and read back, and the file again after the app was closed and started. The repo's creation and the write pass
+// no time, so nothing in them waits for a retry or a poll. Nothing of it goes to api.
+func TestAPhoneAloneHoldsItsNetworksFiles(t *testing.T) {
+	starting := true
+	phone := newTestPhoneIsland(t, func(running *sidecar.Sidecar) error {
+		if starting {
+			// the bootstrap that an app's own first setup runs once the person asks for it
+			startUrConfigFollower(running, sidecar.NewNoopLogger())
+		}
+		return nil
+	})
+	running, err := phone.instance.AddSidecarIn(phone.networkId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := phone.passTime()
+	_, err = running.ConfigFollower().WaitStanding(phone.ctx)
+	stop()
+	if err != nil {
+		t.Fatalf("the first setup: %v (%+v, %+v)", err, running.ConfigFollower().Status(), running.StorageStatus())
+	}
+	status := running.StorageStatus()
+	if status.Mode != string(sidecar.StorageModeIsland) || !status.HolderThis || !status.HolderReachable {
+		t.Fatalf("the phone does not hold its own storage: %+v", status)
+	}
+	starting = false
+	if err := phone.instance.Restart(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, evs := phone.open()
+	before := phone.net.Clock().Now()
+	created, err := evs.CreateRepo(phone.ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	if err != nil {
+		t.Fatalf("a repo of the phone's: %v", err)
+	}
+	repoId := created.RepoId()
+	content := []byte("written on a phone that is all the network has")
+	if _, err := evs.Repo(repoId).Write(phone.ctx, &sidecar.EvsWriteArgs{Path: "note.txt", Content: bytes.NewReader(content), Size: int64(len(content))}); err != nil {
+		t.Fatalf("the write: %v", err)
+	}
+	if after := phone.net.Clock().Now(); !after.Equal(before) {
+		t.Fatalf("time passed: %s", after.Sub(before))
+	}
+	read := func(evs *sidecar.EvsClient) {
+		t.Helper()
+		var held bytes.Buffer
+		if _, err := evs.Repo(repoId).ReadHead(phone.ctx, &sidecar.EvsReadArgs{Path: "note.txt", Fresh: true}, &held); err != nil {
+			t.Fatalf("the read: %v", err)
+		}
+		if !bytes.Equal(held.Bytes(), content) {
+			t.Fatalf("read back %q", held.Bytes())
+		}
+	}
+	read(evs)
+
+	if err := phone.instance.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	_, evs = phone.open()
+	read(evs)
+
+	if files := phone.filesWith(content); len(files) != 0 {
+		t.Fatalf("the phone's folder holds the text itself: %v", files)
+	}
+	held, err := (&sidecartest.FakeApiConfigReader{Api: phone.api, NetworkId: phone.networkId}).ReadConfigProjection(phone.ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held != nil && (len(held.SignedGenesis) != 0 || len(held.Entries) != 0) {
+		t.Fatalf("api holds %d entries of the phone's log", len(held.Entries))
+	}
+}

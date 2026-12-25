@@ -10,7 +10,7 @@ This section decides where code lives and how it is built, branched, versioned, 
 |---|---|---|
 | R-REPO-1 | CLI and components in sidecar; services, team management and access control in server; sdk exposes the components | PLAN.md:5 |
 | R-REPO-2 | Of first-party modules sidecar imports only connect and operator-core, never server or sdk; server and sdk import sidecar | PLAN.md:7; owner decision 251 |
-| R-REPO-3 | go.mod, sidecar.go, protocol/, mcp/, cli/main.go; service code in the root | PLAN.md:9-21 |
+| R-REPO-3 | go.mod, sidecar.go, protocol/, mcp/, cli/; service code in the root. PLAN.md's cli/main.go is cli/ur/main.go since the apps link cli as a library (owner decision 1227) | PLAN.md:9-21 |
 | R-REPO-4 | New pieces, MLS included, in sidecar; all work on `sidecar` branches | owner rules 1, 4 |
 | R-REPO-5 | No parent package imports a child; commits carry no AI attribution | connect/CODESTYLE.md:24-47, 80-83 |
 | R-REPO-6 | Go 1.27.5, pinned siblings, rollout classes, no cgo in sidecar packages | server/README.md:5-14; sdk/js/Makefile:69; owner decision 272 |
@@ -432,8 +432,8 @@ sdk        sdk's own step restores each untagged nested module's path after the 
            cgo and js, github.com/urnetwork/sdk/v2026/<module>/... goes back to .../sdk/<module>/... in every
            .go file and Makefile, since those modules keep their unversioned paths, so sdk/cgo's tests keep
            importing .../sdk/cgo/abitest and any later subpackage of a nested module is covered (owner
-           decision 555); this repository's cli/ and mlsinterop/ stay one package each instead, which check/
-           holds
+           decision 555); this repository's mlsinterop/ stays one package instead, and cli/ one library with
+           its programs' mains in folders of their own under it (owner decision 1227), which check/ holds
 make check run.sh's, in v2026/ once both tags exist, so each test holds in the release layout: one that reads
            the tree finds cli/ at the repository's top when the module root is a version directory, and one
            that compares a path builds both sides from one value, so the rewrite reaches both or neither
@@ -464,7 +464,7 @@ fixture    the tags, operator-core's among them, served through GOPROXY=file:// 
 
 ### 4.10 CLI distribution
 
-**The compute policy (owner decision 1199).** The same two keys sign it too, with the same tool, as a release of its own (DESIGN-COMPUTE.md §5.4). The owner, 2026-12-24: "all release signings need to be done by the factury/release/main.go tool" (owner decision 1200). They corrected it the same day: "the builder can also sign. the builder can sign the model provider list too. i should have said me or the builder" (owner decision 1217). So a release signing is made by the owner with that tool, or by the builder, the machine that runs the full build. The signatures of the apps, and `ur`'s for Apple and Windows, are made in the build and stay there. The compute policy and its daily tickets are signed by the owner with that tool, every month and for up to 35 days ahead (owner decision 1216), or by the builder with a pair of keys of its own, which can sign no release: one ticket a night, and the policy again, unchanged, when it nears its end. It publishes them with an access key for the storage behind apt.ur.io alone (owner decision 1225). The builder's part is being built, and neither its keys nor that access key exist (2026-12-24).
+**The compute policy (owner decision 1199).** The same two keys sign it too, with the same tool, as a release of its own (DESIGN-COMPUTE.md §5.4). The owner, 2026-12-24: "all release signings need to be done by the factury/release/main.go tool" (owner decision 1200). They corrected it the same day: "the builder can also sign. the builder can sign the model provider list too. i should have said me or the builder" (owner decision 1217). So a release signing is made by the owner with that tool, or by the builder, the machine that runs the full build. The signatures of the apps, and `ur`'s for Apple and Windows, are made in the build and stay there. The compute policy and its daily tickets are signed by the owner with that tool, every month and for up to 35 days ahead (owner decision 1216), or by the builder with a pair of keys of its own, which can sign no release: one ticket a night, and the policy again, unchanged, when it nears its end. That it is unchanged is the tool's doing: a device can't tell, so whoever controls the builder while its chip's key works can sign a changed policy. It publishes them with an access key for the storage behind apt.ur.io alone (owner decision 1225). The access key alone signs nothing. The builder's part is written, most of its tests haven't run, and neither its keys nor that access key exist (2026-12-25).
 
 **Release paths (QD-1588, QD-1593).** The UI owner moves the page, release tree, release key, install script, hosts list, SMTP proof keys and web tests in one release window with their build paths. Keep the signed-out destination from DESIGN-UI. Warp owns the label and service text changes. See §19.5 W10 for the web app redirect.
 

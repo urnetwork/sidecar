@@ -8,9 +8,11 @@
 //	setup -extend <directory>               the catalog shapes a key set lacks, on its phase 1
 //	setup -digests <file>                   shape_digests.go, each catalog shape's circuit digest
 //
-// The beacon is a public value fixed only after the contributions are made, such as a named round of a
-// public randomness beacon, so that no contributor can grind the result. -extend leaves every entry the
-// set has as it is and prints the new id, which a release pins ahead of the old one. -digests runs first
+// The beacon is a public value, such as a named round of a public randomness beacon. This command makes the
+// one contribution itself, so its beacon is taken before that and binds only someone who doesn't hold the
+// secrets; a ceremony of several contributors would fix it after the last, so that none can grind the result. -extend leaves every entry the
+// set has as it is and prints the new id, which a release pins ahead of the old one. It also finishes a new
+// key set whose run was ended early: an interrupt ends a run after the shape it is at. -digests runs first
 // after any change to a circuit: a ceremony refuses a shape whose circuit is not the one the table names.
 package main
 

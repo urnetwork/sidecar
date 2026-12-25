@@ -77,6 +77,10 @@ const (
 	InferQuotaReasonHeld = "held"
 )
 
+// Why a call is held where it is not the balance, as the broker's refusal names it: the network's own open calls fill
+// its share of what URnetwork pays the provider in a day, so one of them has to end first (owner decision 1266).
+const InferHeldNetworkCalls = "network_calls"
+
 // disclosure_required's reasons (§2.8).
 const (
 	// No acknowledgment covers the disclosure's current version, or its previous one within the grace, and no person is
@@ -104,6 +108,8 @@ type InferError struct {
 	Model string `json:"model,omitempty"`
 	// insufficient_quota's reason; disclosure_required's; model_refused's rule, where a rule refused.
 	Reason string `json:"reason,omitempty"`
+	// Reason held: what holds the call where it is not the balance (InferHeldNetworkCalls); empty for the balance's holds.
+	HeldBy string `json:"held_by,omitempty"`
 	// insufficient_quota's budget and its period (day, month or run), where a budget ran out.
 	Budget string `json:"budget,omitempty"`
 	Period string `json:"period,omitempty"`
@@ -163,8 +169,9 @@ func (self *InferError) clone() *InferError {
 
 // Whether the call may have been paid although it failed. Nothing repeats such a call by itself, at any seller or
 // alternate or with a person's own key: the person is asked, and told that the first try may have been charged.
+// An answer that the context is too long says that nothing ran, however it came.
 func (self *InferError) MaybeCharged() bool {
-	return self != nil && self.taken
+	return self != nil && self.taken && self.Code != InferErrorContextLength
 }
 
 // Whether an answer's status is a failure inside the provider or of a gateway before it, which says nothing of whether the
@@ -186,7 +193,7 @@ func inferMaybeCharged(err error) error {
 // The error in err of a call that may have been paid, nil for any other.
 func inferMaybeChargedOf(err error) *InferError {
 	var failure *InferError
-	if errors.As(err, &failure) && failure.taken {
+	if errors.As(err, &failure) && failure.MaybeCharged() {
 		return failure
 	}
 	return nil

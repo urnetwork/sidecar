@@ -29,6 +29,7 @@ type harnessSettingsRouter interface {
 	modelsKey(ctx context.Context) (*HarnessModelsKeyRead, error)
 }
 
+// The models key as the checker's sources read it, or nil when there is no such source.
 func (self *inferRouter) modelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
 	checker, ok := self.checker.(*inferSourceChecker)
 	if !ok || checker.sources == nil || checker.sources.ModelsKey == nil {
@@ -46,6 +47,7 @@ func (self *harnessSidecarRouter) modelsKey(ctx context.Context) (*HarnessModels
 	return component.router.modelsKey(ctx)
 }
 
+// The models key, asked of the router that the editor's router wraps.
 func (self *programEditorRouter) modelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
 	host, ok := self.InferRouter.(harnessSettingsRouter)
 	if !ok {
@@ -74,7 +76,7 @@ func (self *HarnessModelsKeyRead) toConfirm() ([]*MemberHarnessConfigUnconfirmed
 
 // Waits for the person's settings: true to call again, else the run's end.
 func (self *harnessAgent) settingsChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
-	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return self.awaitSettings(ctx, failure, stop)
 	}

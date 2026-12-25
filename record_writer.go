@@ -643,6 +643,9 @@ type recordWriter struct {
 	// keeps each committed deposit until it is consumed (record_mirror.go), the batch a source it reads during the
 	// call alone (owner decision 815); nil keeps none
 	depositKeeper func(logId Id, commit *RecordStreamCommit, batch BlobSource) error
+	// whether logId is this device's member's vault under auth and may still be put away unfinished
+	// (record_vault_unfinished.go); nil takes every vault as finished
+	vaultUnfinished func(auth RecordAuthView, logId Id) bool
 	// the other ledgers a draft's team entry is copied to (record_other_ledger.go); nil copies to none
 	ledgerCopies func(kind RecordKind, runId *Id, body []byte) []Id
 	// how long a riding entry waits for a push to carry it (DESIGN-COMPUTE §24.5); non-positive sends it as any
@@ -783,6 +786,23 @@ func (self *recordWriter) addCommitHook(hook func(logId Id)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.commitHooks = append(self.commitHooks, hook)
+}
+
+// Asks unfinished of a vault before anything is sealed for it (record_vault_unfinished.go).
+func (self *recordWriter) setVaultUnfinished(unfinished func(auth RecordAuthView, logId Id) bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultUnfinished = unfinished
+}
+
+// Has the push loop drain the spool now, whatever the last drain waits for: what stopped it is over.
+func (self *recordWriter) releaseSpool() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.drainRetryMillis = 0
+	}()
+	self.signal()
 }
 
 // Wakes the push loop without waiting.
@@ -976,9 +996,27 @@ func (self *recordSpoolDraft) contentRefs() []*protocol.ContentRef {
 	return refs
 }
 
-// The routes of a spooled draft now: its named log's, or its kind's (record_team.go).
+// The routes of a spooled draft now, errRecordUnrouted while they lead to a vault that may still be put away for one
+// nobody finished (record_vault_unfinished.go): an entry sealed for it could go to no other.
 func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, error) {
 	auth := self.auth()
+	routes, err := self.routesUnder(auth, draft)
+	if err != nil || routes.vault == nil || routes.vault.deposit {
+		return routes, err
+	}
+	unfinished := func() func(auth RecordAuthView, logId Id) bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.vaultUnfinished
+	}()
+	if unfinished != nil && unfinished(auth, routes.vault.logId) {
+		return nil, fmt.Errorf("%w: %w: the author's vault is not finished", ErrRecordVaultNotReady, errRecordUnrouted)
+	}
+	return routes, nil
+}
+
+// The routes of a spooled draft under auth: its named log's, or its kind's (record_team.go).
+func (self *recordWriter) routesUnder(auth RecordAuthView, draft *recordSpoolDraft) (*recordRoutes, error) {
 	if draft.programRunner {
 		_, vault, ok := recordProgramRunnerVault(auth, self.sidecarId)
 		if !ok || draft.LogId == nil || *draft.LogId != vault || draft.requiredVault == nil || *draft.requiredVault != vault ||
@@ -1217,7 +1255,12 @@ func (self *recordWriter) appendPrepared(spoolDraft *recordSpoolDraft) ([]*Recor
 	requiredVault := spoolDraft.requiredVault
 	routes, err := self.routesOf(spoolDraft)
 	if errors.Is(err, errRecordUnrouted) {
-		return self.spoolDraft(spoolDraft, RecordCoverageGapNoVault)
+		refs, spoolErr := self.spoolDraft(spoolDraft, RecordCoverageGapNoVault)
+		if spoolErr != nil && errors.Is(err, ErrRecordVaultNotReady) {
+			// what can't wait in the spool says that its vault is on its way
+			spoolErr = fmt.Errorf("%w: %w", ErrRecordVaultNotReady, spoolErr)
+		}
+		return refs, spoolErr
 	}
 	if err != nil {
 		return nil, err

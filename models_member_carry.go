@@ -29,10 +29,12 @@ type memberConfigAuthorityWithout struct {
 	deviceId Id
 }
 
+// The removed device counts as no writer.
 func (self *memberConfigAuthorityWithout) ConfigWriter(sidecarId Id, memberId Id) bool {
 	return sidecarId != self.deviceId && self.MemberHarnessConfigAuthority.ConfigWriter(sidecarId, memberId)
 }
 
+// The removed device still counts as the member's own.
 func (self *memberConfigAuthorityWithout) OwnDevice(sidecarId Id, memberId Id) bool {
 	if sidecarId == self.deviceId {
 		return true

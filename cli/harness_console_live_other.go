@@ -1,6 +1,6 @@
 //go:build !darwin && !linux
 
-package main
+package cli
 
 // Only the Unix transport currently supports full-screen display ownership.
 func (self *urCli) liveHarnessConsole() *urHarnessConsole {

@@ -41,6 +41,9 @@ func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocu
 	return nil
 }
 
+// See workspaceGoing beside the folders: there are none here.
+func (self *Harness) workspaceGoing(open *harnessOpenRun) bool { return false }
+
 // One name for all, so that a run's record says it had a workspace.
 func (self *harnessMemoryWorkspace) folderName() string {
 	return "memory"
@@ -66,6 +69,7 @@ func (self *harnessMemoryWorkspace) leftBy(session *harnessFolderSession) error 
 // The browser keeps nothing.
 type harnessKept struct{}
 
+// There is nothing to close.
 func (self *harnessKept) close() {}
 
 // See close.
@@ -84,19 +88,23 @@ func (self *Harness) KeptFolders(ctx context.Context) (*HarnessKept, error) {
 	return &HarnessKept{Folders: []*HarnessKeptFolder{}}, nil
 }
 
+// No kept folder exists to delete.
 func (self *Harness) DeleteKeptFolder(ctx context.Context, name string, origin SidecarActOrigin) error {
 	return ErrHarnessKeptNotFound
 }
 
+// No kept folder exists to push from.
 func (self *Harness) PrepareKeptPush(ctx context.Context, name string, directory string, origin SidecarActOrigin) (*HarnessKeptPush, error) {
 	return nil, ErrHarnessKeptNotFound
 }
 
+// No kept folder exists to send a push from.
 func (self *Harness) SendKeptPush(ctx context.Context, name string, directory string, digest string, origin SidecarActOrigin) (*HarnessKeptPush, error) {
 	return nil, ErrHarnessKeptNotFound
 }
 
-func (self *Harness) UnsavedSessionCount(ctx context.Context) (int, error) {
+// See HarnessKept: none here.
+func (self *Harness) KeptFolderCount(ctx context.Context) (int, error) {
 	return 0, nil
 }
 

@@ -1,7 +1,7 @@
 // ur app-daemon's choices, over a dial and a service manager the test stands in (cmd_app_daemon.go). The real daemons
 // are app_daemon_e2e_test.go's.
 
-package main
+package cli
 
 import (
 	"context"

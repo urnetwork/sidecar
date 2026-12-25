@@ -9,7 +9,8 @@
 //	           Anthropic's {"type": "error", "error": {"type", "message"}}, the code leading its message, since that
 //	           shape has no code member
 //	router     the router's codes (§6.4) map to each API's words: insufficient_quota a 429 insufficient_quota (Codex
-//	           does not retry it) and Messages' 402 billing_error; context_length Responses' and Chat Completions'
+//	           does not retry it) and Messages' 402 billing_error, but a call that only waits for another of its
+//	           network's to end (InferQuotaReasonHeld) a 429 that is retried, with Retry-After; context_length Responses' and Chat Completions'
 //	           context_length_exceeded and Messages' "prompt is too long" (gatewayMessagesOverflow); tee_unverified a
 //	           503 naming the model; disclosure_required a 403 naming the disclosure, its summary line and the fix
 //	           (Messages' permission_error); model_refused and service_model 403s; capacity a 503 with Retry-After where
@@ -57,6 +58,8 @@ const (
 	GatewayErrorCodeInsufficientQuota = "insufficient_quota"
 	GatewayErrorCodeContextLength     = "context_length_exceeded"
 	gatewayErrorCodeNotRetried        = "invalid_prompt"
+	// A call that waits for an open one of its network's to end: OpenAI's word for a wait, which harnesses retry.
+	gatewayErrorCodeHeld = "rate_limit_exceeded"
 
 	// The gateway's own refusals, beside the router's codes (InferErrorCode).
 	GatewayErrorCodeUnsupportedParameter = "unsupported_parameter"
@@ -184,6 +187,15 @@ func gatewayErrorOfCode(ctx context.Context, inferError *InferError, network any
 	}
 	switch inferError.Code {
 	case InferErrorInsufficientQuota:
+		if inferError.Reason == InferQuotaReasonHeld {
+			// the network can pay, once an open call has ended: a wait, never the word a harness gives up on (§6.6)
+			held := &gatewayError{Status: http.StatusTooManyRequests, Type: "rate_limit_error", MessagesType: "rate_limit_error",
+				Code: gatewayErrorCodeHeld, Message: message}
+			if 0 < inferError.RetryAtMs {
+				held.RetryAfter = time.UnixMilli(inferError.RetryAtMs).Sub(now)
+			}
+			return held
+		}
 		quota := &gatewayError{
 			Status:         http.StatusTooManyRequests,
 			Type:           gatewayErrorTypeInsufficientQuota,

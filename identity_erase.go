@@ -32,6 +32,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 )
 
 // The network asked for is not the one this Sidecar holds. Nothing was erased.
@@ -44,9 +45,17 @@ var errSessionFolderLeft = errors.New("the folder of a session here couldn't be 
 // or the stores alone. One without it, as the memory backend and a browser's, keeps none there.
 type sidecarEraseBackend interface {
 	eraseNetworkDirectories(networkId Id, keepStores bool) error
-	eraseNetworkStores(networkId Id) error
+	// but those at inUse's places
+	eraseNetworkStores(networkId Id, inUse []Id) error
+	// the one at placeId's place (storePlaceName), and nil where there is none
+	eraseNetworkStoreAt(networkId Id, placeId Id) error
+	// whether the one at placeId's place holds a byte, and an error where that can't be read
+	hasNetworkStoreAt(networkId Id, placeId Id) (bool, error)
 	// what the files of its stores take, those that can't be read left out
-	networkStoresByteCount(networkId Id) int64
+	networkStoresByteCount(networkId Id, inUse []Id) int64
+	networkStoreByteCountAt(networkId Id, placeId Id) int64
+	// when a file of its stores was written last, zero where there is none
+	networkStoresChangedAt(networkId Id) time.Time
 }
 
 // Erases everything this device keeps of its network, whose account is deleted: BeginNetworkErase, then
@@ -174,16 +183,41 @@ func (self *SidecarInstance) markNetworkErase(networkId Id, held bool) error {
 // markNetworkErase for a network whose stores stay (keep) or are on a file system of the host's own (elsewhere). The same
 // write says so: from the mark on the next start finishes and asks nobody, and before it nothing is taken back.
 func (self *SidecarInstance) markNetworkEraseLeaving(networkId Id, held bool, keep bool, elsewhere bool) error {
+	return self.markNetworkEraseOnce(networkId, func(document *sidecarStateDocument) error {
+		if !held && document.recordsNetwork(networkId) {
+			return ErrSidecarEraseOtherNetwork
+		}
+		document.leaveStores(networkId, keep, elsewhere, self.now())
+		return nil
+	})
+}
+
+// markNetworkErase for a network that no Sidecar here is in, whose stores an earlier sign-out may have left: what it said
+// of them stands. ErrSidecarNoIdentity for a network that is recorded, and ErrSidecarStartOverPending for one that waits
+// for its new device.
+func (self *SidecarInstance) markCutOffEnrollment(networkId Id) error {
+	return self.markNetworkEraseOnce(networkId, func(document *sidecarStateDocument) error {
+		if document.recordsNetwork(networkId) {
+			return ErrSidecarNoIdentity
+		}
+		if document.awaitsNewDevice(networkId) {
+			return ErrSidecarStartOverPending
+		}
+		return nil
+	})
+}
+
+// Marks networkId once allow, which may say more in the same write, has let it.
+func (self *SidecarInstance) markNetworkEraseOnce(networkId Id, allow func(document *sidecarStateDocument) error) error {
 	if networkId == (Id{}) {
 		return ErrSidecarEraseOtherNetwork
 	}
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		if !held && document.recordsNetwork(networkId) {
-			return ErrSidecarEraseOtherNetwork
+		if err := allow(document); err != nil {
+			return err
 		}
-		document.leaveStores(networkId, keep, elsewhere, self.now())
 		if document.erasesNetwork(networkId) {
 			return nil
 		}
@@ -204,6 +238,7 @@ func (self *SidecarInstance) markNetworkEraseLeaving(networkId Id, held bool, ke
 			// the receipts stand until the folders they name are gone, and nothing waits for a new device or comes back
 			if retained := &document.RetainedNetworks[i]; retained.NetworkId == networkId {
 				retained.ReplacementCommitted, retained.Returning, retained.Wrap = true, false, nil
+				retained.Leaving, retained.Removing = false, false
 			}
 		}
 		return nil
@@ -238,12 +273,14 @@ func (self *SidecarInstance) leaveSessionFolders(networkId Id, left bool) {
 	self.leftFolderNetworkIds[networkId] = true
 }
 
+// Whether session folders were left behind for the network.
 func (self *SidecarInstance) leavesSessionFolders(networkId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.leftFolderNetworkIds[networkId]
 }
 
+// Finishes a pending erase of the network, if there is one.
 func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
 	if !self.networkErasePending(networkId) {
 		return nil
@@ -254,6 +291,7 @@ func (self *SidecarInstance) finishNetworkEraseWithLock(networkId Id) error {
 	return nil
 }
 
+// Erases a network from this instance, its key wraps first.
 func (self *SidecarInstance) eraseNetworkWithLock(networkId Id) error {
 	// the keys first: whatever a kill leaves of the rest, nothing here opens it
 	wrapPaths := []string{keychainWrapPath(networkId)}

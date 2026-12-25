@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 var (
@@ -88,6 +89,14 @@ func (self *Sidecar) mailCalendarEnclaveAllowed() bool {
 // The measured role checks the crossing on the durable private mark.
 // A host without a rule cannot read any mail or calendar data.
 func harnessMailCalendarUse(ctx context.Context, call *HarnessCall, hosted *Sidecar) error {
+	if err := harnessMailCalendarCheck(ctx, call, hosted); err != nil {
+		return err
+	}
+	return call.Run().Mark(ctx, HarnessMarkPrivate)
+}
+
+// Whether the call's run may read mail and calendars, before anything is read or marked.
+func harnessMailCalendarCheck(ctx context.Context, call *HarnessCall, hosted *Sidecar) error {
 	run := call.Run()
 	switch call.Profile() {
 	case HarnessProfileLocal:
@@ -112,5 +121,22 @@ func harnessMailCalendarUse(ctx context.Context, call *HarnessCall, hosted *Side
 	default:
 		return ErrHarnessToolOutsideProfile
 	}
-	return run.Mark(ctx, HarnessMarkPrivate)
+	return nil
+}
+
+// What a file search of the call may use of the mail: nothing where the agent has no mail tool or its run may not read
+// mail. A tainted run in an enclave could not take the private mark that a match gives it, so it searches without.
+func harnessFindMail(ctx context.Context, call *HarnessCall, hosted *Sidecar) FileFindMail {
+	if call == nil || call.Run() == nil || hosted == nil || harnessMailCalendarCheck(ctx, call, hosted) != nil {
+		return FileFindMailNone
+	}
+	if call.agent != nil && call.agent.spec != nil {
+		if tools := call.agent.spec.Tools; 0 < len(tools) && !slices.Contains(tools, HarnessToolMailList) && !slices.Contains(tools, HarnessToolMailRead) {
+			return FileFindMailNone
+		}
+	}
+	if call.Profile() == HarnessProfileEnclave && call.Run().Tainted() {
+		return FileFindMailNone
+	}
+	return FileFindMailRun
 }

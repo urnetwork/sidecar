@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/ur/wire"
 )
 
 // The person's vault, which all of their devices share. A change tells whoever watches.
@@ -27,16 +28,28 @@ type goAppTestStore struct {
 	pathFiles    map[string]string
 	pathVersions map[string]int
 	watchers     []func()
+	// called once a file was read and before its reader has it, nil for none
+	loaded func(path string)
 }
 
 func (self *goAppTestStore) load(ctx context.Context, path string) ([]byte, string, error) {
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	content, ok := self.pathFiles[path]
+	version, loaded := fmt.Sprint(self.pathVersions[path]), self.loaded
+	self.stateLock.Unlock()
+	if loaded != nil {
+		loaded(path)
+	}
 	if !ok {
 		return nil, "", ctx.Err()
 	}
-	return []byte(content), fmt.Sprint(self.pathVersions[path]), ctx.Err()
+	return []byte(content), version, ctx.Err()
+}
+
+func (self *goAppTestStore) setLoaded(loaded func(path string)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loaded = loaded
 }
 
 func (self *goAppTestStore) replace(ctx context.Context, path string, version string, data []byte) (string, error) {
@@ -317,9 +330,13 @@ type goAppTestNetwork struct {
 	records []*RecordDraft
 	// what a send that was let go comes to
 	sendErr error
+	// what each presentation of a send said may already have been done, nil for nothing
+	earliers []*ApprovalEarlierAct
 	// the approval that stands for each act, by what it is about
 	thingApprovals map[string]Id
 	revoked        [][]byte
+	// called once a name has its grant and before its run knows, nil for none
+	published func()
 }
 
 var _ goAppNetwork = (*goAppTestNetwork)(nil)
@@ -385,7 +402,11 @@ func (self *goAppTestNetwork) publish(ctx context.Context, settings *TlsPublishS
 	listener := &goAppTestListener{visitors: make(chan net.Conn), closed: make(chan struct{})}
 	self.stateLock.Lock()
 	self.nameServed[name] = listener
+	published := self.published
 	self.stateLock.Unlock()
+	if published != nil {
+		published()
+	}
 	return listener, &TlsPublishResult{Name: name, Url: "https://" + settings.Host + ".net.example", Audience: settings.Audience, Expires: settings.ExpiresAt, GrantId: []byte("grant of " + name)}, nil
 }
 
@@ -422,13 +443,35 @@ func (self *goAppTestNetwork) recorded(t *testing.T) []string {
 	return calls
 }
 
-func (self *goAppTestNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) {
-	_, _ = changeGoAppFile(context.Background(), self.world.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
-		if permission := grants.permission(permissionKey); permission != nil {
-			permission.GrantId = grantId
+func (self *goAppTestNetwork) noteGrant(sha256 string, permission *GoAppPermission, grantId []byte) (bool, error) {
+	stands := false
+	_, err := changeGoAppFile(context.Background(), self.world.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
+		held := grants.permission(permission.Key)
+		if stands = held != nil && held.AtMillis == permission.AtMillis; stands {
+			held.GrantId = grantId
 		}
-		return true, nil
+		return stands, nil
 	})
+	return stands, err
+}
+
+func (self *goAppTestNetwork) endGrant(ctx context.Context, grantId []byte) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.revoked = append(self.revoked, grantId)
+	return nil
+}
+
+func (self *goAppTestNetwork) revokedCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.revoked)
+}
+
+func (self *goAppTestNetwork) setPublished(published func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.published = published
 }
 
 func (self *goAppTestNetwork) evsRepo(repoId Id) goAppEvsRepo {
@@ -452,6 +495,9 @@ func (self *goAppTestNetwork) mailAsks(ctx context.Context, args *MailSendArgs) 
 }
 
 func (self *goAppTestNetwork) sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
+	self.stateLock.Lock()
+	self.earliers = append(self.earliers, args.Action.earlier)
+	self.stateLock.Unlock()
 	if asks, _ := self.mailAsks(ctx, args); asks {
 		if err := self.gate("mail to " + strings.Join(args.To, ",") + ": " + args.Text); err != nil {
 			return nil, err
@@ -470,61 +516,161 @@ func (self *goAppTestNetwork) sendMail(ctx context.Context, args *MailSendArgs) 
 	return result, nil
 }
 
+// What the presentations from the from'th on were told of.
+func (self *goAppTestNetwork) toldFrom(from int) []*ApprovalEarlierAct {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.earliers[from:])
+}
+
+func (self *goAppTestNetwork) setSendErr(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sendErr = err
+}
+
 func (self *goAppTestNetwork) sentCount() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return len(self.sent)
 }
 
-// What a Go app of the test's does, in place of a file's bytes: its calls go through the same function that an
-// engine's do.
+// What a Go app of the test's does, in place of a file's bytes: it has the file's end of the pipe, and its calls go the
+// way that an engine's do.
 type goAppTestProgram struct {
-	t      *testing.T
-	ctx    context.Context
-	run    *GoAppEngineRun
-	nextId MonitorValue[int]
+	t    *testing.T
+	ctx  context.Context
+	run  *GoAppEngineRun
+	pipe *wire.Pipe
+	// what goes to the app, in its order
+	toApp *goAppTestQueue
+}
 
+// Runs what is added, one after the other, on a goroutine of its own. Each end of a pipe sends under its own lock, so
+// neither may call the other from there.
+type goAppTestQueue struct {
 	stateLock sync.Mutex
-	callId    uint32
+	steps     []func()
+	added     chan struct{}
+}
+
+func newGoAppTestQueue() *goAppTestQueue {
+	return &goAppTestQueue{added: make(chan struct{}, 1)}
+}
+
+func (self *goAppTestQueue) add(step func()) {
+	self.stateLock.Lock()
+	self.steps = append(self.steps, step)
+	self.stateLock.Unlock()
+	select {
+	case self.added <- struct{}{}:
+	default:
+	}
+}
+
+// Runs until ended is closed.
+func (self *goAppTestQueue) work(ended <-chan struct{}) {
+	for {
+		self.stateLock.Lock()
+		steps := self.steps
+		self.steps = nil
+		self.stateLock.Unlock()
+		for _, step := range steps {
+			select {
+			case <-ended:
+				return
+			default:
+				step()
+			}
+		}
+		select {
+		case <-self.added:
+		case <-ended:
+			return
+		}
+	}
 }
 
 type goAppTestAnswer struct {
-	code    GoAppCode
+	code GoAppCode
+	// the answer's result, or an error's message and devices
 	head    map[string]any
 	content string
+	// of a call that goes on: its stream
+	stream *wire.Stream
 }
 
-func (self *goAppTestProgram) begin(call string, args map[string]any, content string) (uint32, chan *goAppTestAnswer) {
-	self.stateLock.Lock()
-	self.callId += 1
-	id := self.callId
-	self.stateLock.Unlock()
+type goAppTestCall struct {
+	stream   *wire.Stream
+	answered chan *goAppTestAnswer
+}
+
+func (self *goAppTestProgram) begin(call string, args map[string]any, content string) *goAppTestCall {
+	begun := &goAppTestCall{answered: make(chan *goAppTestAnswer, 1)}
+	stream, err := self.pipe.Open()
+	if err != nil {
+		begun.answered <- &goAppTestAnswer{code: GoAppCodeClosed, head: map[string]any{}}
+		return begun
+	}
+	begun.stream = stream
 	if args == nil {
 		args = map[string]any{}
 	}
-	message, err := encodeGoAppMessage(map[string]any{"call": id, "args": args}, []byte(content))
+	argBytes, err := json.Marshal(args)
 	if err != nil {
 		self.t.Error(err)
 	}
 	area, name, _ := strings.Cut(call, ".")
-	answered := make(chan *goAppTestAnswer, 1)
-	self.run.Call("ur."+area, name, message, func(code int32, response []byte) {
-		head, content, err := decodeGoAppMessage(response)
-		answer := &goAppTestAnswer{code: GoAppCode(code), head: map[string]any{}, content: string(content)}
-		if err == nil {
-			err = json.Unmarshal(head, &answer.head)
+	self.toApp.add(func() { self.run.Pipe.Open(goAppModulePrefix+area, stream.Id()) })
+	row := goAppCallRowOf(goAppModulePrefix+area, name)
+	goesOn := row != nil && row.serve != nil
+	go func() {
+		// a call that is refused reads no more of it
+		if err := wire.WriteMessage(stream, &wire.RequestHead{Call: name, Args: argBytes}, []byte(content)); err == nil && !goesOn {
+			stream.CloseWrite()
 		}
-		if err != nil {
-			self.t.Errorf("%s answered %q: %v", call, response, err)
+	}()
+	go func() {
+		answer := &goAppTestAnswer{head: map[string]any{}}
+		head := &wire.AnswerHead{}
+		if err := wire.ReadHead(stream, head); err != nil {
+			answer.code = GoAppCodeClosed
+			begun.answered <- answer
+			return
 		}
-		answered <- answer
-	})
-	return id, answered
+		answer.code = head.Code
+		if head.Code != 0 {
+			answer.head["message"], answer.head["devices"] = head.Message, head.Devices
+		} else if err := json.Unmarshal(head.Result, &answer.head); err != nil {
+			self.t.Errorf("%s answered %s: %v", call, head.Result, err)
+		}
+		if goesOn {
+			answer.stream = stream
+		} else if content, err := io.ReadAll(stream); err == nil {
+			answer.content = string(content)
+			stream.Close()
+		} else {
+			answer.code = GoAppCodeClosed
+		}
+		begun.answered <- answer
+	}()
+	return begun
 }
 
 func (self *goAppTestProgram) call(call string, args map[string]any, content string) *goAppTestAnswer {
-	_, answered := self.begin(call, args, content)
-	return <-answered
+	return <-self.begin(call, args, content).answered
+}
+
+// The next visitor of a name, nil once it is over.
+func (self *goAppTestAnswer) accept(t *testing.T) *wire.Stream {
+	visitor, err := self.stream.Accept()
+	if err != nil {
+		return nil
+	}
+	if err := wire.ReadHead(visitor, &wire.VisitorHead{}); err != nil {
+		t.Errorf("a visitor without a head: %v", err)
+	}
+	return visitor
 }
 
 // Runs the test's programs in place of files, by the file's bytes.
@@ -539,8 +685,30 @@ func (self *goAppTestEngine) RunGoApp(ctx context.Context, run *GoAppEngineRun) 
 	if program == nil {
 		return &GoAppEnd{Reason: GoAppEndRefused, Code: "no_program"}, nil
 	}
+	over := make(chan struct{})
+	toApp, toFile := newGoAppTestQueue(), newGoAppTestQueue()
+	pipe := wire.NewPipe(&wire.PipeSettings{Send: func(content []byte) { toApp.add(func() { run.Pipe.Write(content) }) }})
+	run.Pipe.Attach(func(frames []byte) {
+		frames = slices.Clone(frames)
+		toFile.add(func() {
+			if err := pipe.Receive(frames); err != nil && !errors.Is(err, net.ErrClosed) {
+				self.world.t.Errorf("the app broke the pipe's rules: %v", err)
+			}
+		})
+	})
+	working := sync.WaitGroup{}
+	working.Go(func() { toApp.work(over) })
+	working.Go(func() { toFile.work(over) })
+	defer func() {
+		// nothing calls the app's end once this returned
+		close(over)
+		pipe.Close(net.ErrClosed)
+		working.Wait()
+	}()
 	ended := make(chan int, 1)
-	go func() { ended <- program(&goAppTestProgram{t: self.world.t, ctx: ctx, run: run}) }()
+	go func() {
+		ended <- program(&goAppTestProgram{t: self.world.t, ctx: ctx, run: run, pipe: pipe, toApp: toApp})
+	}()
 	select {
 	case code := <-ended:
 		return &GoAppEnd{Reason: GoAppEndExited, ExitCode: code}, nil
@@ -589,7 +757,9 @@ type goAppTestDevice struct {
 	vault    *goAppTestRepo
 	local    SidecarStore
 	settings *GoAppSettings
-	close    func()
+	// the person at the passkey window of a browser, nil for an app
+	confirm func(saving *harnessSaving) error
+	close   func()
 }
 
 // The person's devices, their vault and one repo of theirs with a Go app's source in notes-api.
@@ -608,7 +778,7 @@ type goAppTestWorld struct {
 	filePrograms map[string]func(program *goAppTestProgram) int
 }
 
-const goAppTestSource = "// ur.app ur.evs ur.tls ur.mail\npackage main\n"
+const goAppTestSource = "// ur.device ur.evs ur.tls ur.mail\npackage main\n"
 
 func newGoAppTestWorld(t *testing.T) *goAppTestWorld {
 	changes := NewMonitorValue(0)
@@ -671,12 +841,17 @@ func (self *goAppTestWorld) addDeviceOn(name string, id Id, local SidecarStore, 
 			}
 			return false, nil
 		},
-		revokeGrant: func(ctx context.Context, grantId []byte) error {
-			device.network.stateLock.Lock()
-			defer device.network.stateLock.Unlock()
-			device.network.revoked = append(device.network.revoked, grantId)
-			return nil
+		confirmSave: func(saving *harnessSaving) func(ctx context.Context) error {
+			// asked once, however often the write is tried
+			answer := sync.OnceValue(func() error {
+				if device.confirm == nil {
+					return nil
+				}
+				return device.confirm(saving)
+			})
+			return func(context.Context) error { return answer() }
 		},
+		revokeGrant: device.network.endGrant,
 		storageHere: func() bool { return false },
 		watch:       self.store.watch,
 	})
@@ -819,6 +994,6 @@ func (self *goAppTestDevice) decide(prefix string, state ApprovalStatusState) {
 func (self *goAppTestAnswer) want(t *testing.T, what string, code GoAppCode) {
 	t.Helper()
 	if self.code != code {
-		t.Errorf("%s: %s %v, want %s", what, goAppCodeNames[self.code], self.head, goAppCodeNames[code])
+		t.Errorf("%s: %s %v, want %s", what, self.code, self.head, code)
 	}
 }

@@ -2,7 +2,7 @@
 // (sidecar.DaemonMethodRuleOf): each has a row, whose confirmation is the method's own, and no row stands for a method
 // that is gone.
 
-package main
+package cli
 
 import (
 	"slices"
@@ -38,6 +38,15 @@ func TestDaemonMethodsHaveTheirRules(t *testing.T) {
 	for _, name := range sidecar.DaemonMethodRuleNames() {
 		if !registered[name] && !slices.Contains(beside, name) {
 			t.Errorf("%s has a row, and ur daemon registers no such method", name)
+		}
+	}
+}
+
+// Who reaches what in a Team is the person's alone, by whichever method it's told: an agent's shell reads none of them.
+func TestWhoReachesWhatIsThePersonsAlone(t *testing.T) {
+	for _, method := range []string{"acl.push.plan", "acl.source", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.roles.plan"} {
+		if !sidecar.DaemonMethodRefusesAgents(method) {
+			t.Errorf("%s answers an agent's shell", method)
 		}
 	}
 }
@@ -80,5 +89,10 @@ func TestAnOutwardToolsMethodsRefuseAnAgentsShell(t *testing.T) {
 	// what a raised budget lets an agent spend has no tool at all
 	if !sidecar.DaemonMethodRefusesAgents("compute.budget.raise") {
 		t.Error("an agent's shell may raise a budget")
+	}
+	// its handler refuses an agent any model but one on this device, which a text may have to stay on (COMPUTE 25.10;
+	// the root's TestDaemonInferRunGivesAnAgentLocalModelsAlone)
+	if sidecar.DaemonMethodRefusesAgents(sidecar.DaemonMethodInferRun) {
+		t.Error("an agent's shell can't ask a model on this device")
 	}
 }

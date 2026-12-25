@@ -11,7 +11,7 @@
 // the socket, no MCP tool reaches it, and the server takes the command from no device's or agent's token. The daemon then
 // reads the network's status again, so this device stops or starts receiving at once and the others at their next read.
 
-package main
+package cli
 
 import (
 	"context"

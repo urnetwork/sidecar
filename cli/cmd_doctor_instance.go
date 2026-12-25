@@ -1,5 +1,5 @@
 // Per-instance checks use control reads only. A failed dial never starts a daemon.
-package main
+package cli
 
 import (
 	"bytes"
@@ -176,6 +176,9 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 		preview += fmt.Sprintf("%d open runs. ", activity.Open)
 	}
 	preview += fmt.Sprintf("Restart the %s daemon. Open runs may be interrupted (%d sockets, %d live shares).", cli.instance, status.Sockets, status.LiveShares)
+	if status.EndingLosesEnclave {
+		preview += " An enclave that waits for your yes in your own cloud would be lost."
+	}
 	return []urDoctorFinding{{message: strings.TrimSpace(reason) + " Restart the unit.", failure: true, preview: preview, apply: func(ctx context.Context) error {
 		if err := self.unchanged(files); err != nil {
 			return err
@@ -259,6 +262,9 @@ func (self *urDoctor) identity(ctx context.Context) []urDoctorFinding {
 		return []urDoctorFinding{urDoctorFailure("Sign-in unknown. Check ur status after the daemon starts.")}
 	}
 	problems := urDoctorIdentity(status)
+	if line := self.cli.newerVersionLine(status); line != "" {
+		problems = append(problems, urDoctorFailure(strings.ToUpper(line[:1])+line[1:]+"."))
+	}
 	if osKeyStoreKind(status.KeyStore) == osKeyStoreKeyFile && osKeyStoreWait(status.KeyStoreWait) == osKeyStoreWaitFailed {
 		problems = append(problems, urDoctorKeyFile(filepath.Join(self.state, urKeyStoreDirectoryName)))
 	}
@@ -339,8 +345,8 @@ func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
 		findings = append(findings, urDoctorNote("This ur ignores parts of the list of trusted compute providers that it can't read: "+
 			strings.Join(slices.Compact(policyIgnored), ", ")+". What they offer isn't available here. Run ur update."))
 	}
-	for _, store := range status.CredentialStores {
-		findings = append(findings, urDoctorFailure("Update the "+store+" holding a readable network credential."))
+	for _, advice := range status.CredentialStoreAdvice {
+		findings = append(findings, urDoctorFailure(advice))
 	}
 	return findings
 }

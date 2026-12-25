@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur models (cmd_models.go; INFER-M11-08): the list with its labels, efforts, file states and disclosure lines, its
 // filters reaching the daemon, an unsigned name between the markers; a pull followed by chunks done, resumed where a cut
@@ -283,6 +283,29 @@ func TestUrModelsPullResumesAtFirstMissingChunk(t *testing.T) {
 	}
 }
 
+// A file our api doesn't serve yet: ur says that the model isn't available yet and nothing of a resume, since asking
+// again at once changes nothing. No line of a pull names a source.
+func TestUrModelsPullSaysAnAbsentModel(t *testing.T) {
+	stand := &testUrModelsStand{
+		replies: map[string][]any{sidecar.DaemonMethodModelsPull: {&sidecar.DaemonModelsPullReply{
+			Name: "local-gemma-4-e2b-off", State: sidecar.DaemonModelsPullFailed,
+			Error: &sidecar.InferPullError{Code: string(sidecar.InferDownloadErrorAbsent), Message: "the api holds no copy of it"},
+		}}},
+		notifications: map[string][][]any{sidecar.DaemonMethodModelsPull: {{testUrModelsPullProgress(0, 3)}}},
+	}
+	cli, output, _ := testUrModelsCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "models", "pull", "local-gemma-4-e2b-off"}); code == urExitOk {
+		t.Fatal("a pull of an absent file succeeded")
+	}
+	stderr := output.stderr.String()
+	if !strings.Contains(stderr, "the model isn't available yet") || strings.Contains(stderr, "resumes") {
+		t.Errorf("the absent model says %q", stderr)
+	}
+	if stdout := output.stdout.String(); strings.Contains(stdout, "from the") {
+		t.Errorf("a line names a source:\n%s", stdout)
+	}
+}
+
 // A chunk that fails its check every time stops the pull with download_corrupt naming the chunk.
 func TestUrModelsPullReportsCorruptChunk(t *testing.T) {
 	chunk := 37
@@ -564,5 +587,21 @@ func TestUrGatewayOffersKeyModels(t *testing.T) {
 	}
 	if hint := urGatewayKeyHint("opencode", name); !strings.Contains(hint, "opencode can't use your own provider keys.") || urGatewayKeyHint("codex", "grok-plain-high") != "" {
 		t.Errorf("the hints: %q", hint)
+	}
+}
+
+// A person without a model reads why and the command for each way to one, and no error's words.
+func TestModelsListSaysTheWaysOutWithoutAModel(t *testing.T) {
+	lines := strings.Join(urModelsListingLines(&sidecar.InferModelsListing{RemoteUnavailable: "it is unavailable", NoModel: &sidecar.InferNoModel{Why: sidecar.InferNoModelNoneYet,
+		Ways: []*sidecar.InferNoModelWay{{Way: sidecar.InferNoModelWayDownload, Model: "local-small", ByteCount: 3_000_000_000},
+			{Way: sidecar.InferNoModelWayPlans}, {Way: sidecar.InferNoModelWayComputer}}}}), "\n")
+	for _, want := range []string{"URnetwork has no models of its own to offer yet.", "ur models pull local-small\n", "ur plan connect chatgpt",
+		"ur provider-key add <provider>", "ur harness ls"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("the list leaves out %q:\n%s", want, lines)
+		}
+	}
+	if strings.Contains(lines, "unavailable") || strings.Contains(lines, "no model is offered") {
+		t.Errorf("the list speaks of an error:\n%s", lines)
 	}
 }

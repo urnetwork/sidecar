@@ -36,7 +36,7 @@
 // CI and a webhook's signing key for its receiver. A replay's answer carries none of them, since the server never
 // keeps them, and the part says how to make another.
 
-package main
+package cli
 
 import (
 	"context"
@@ -113,6 +113,7 @@ var (
 			"  ur admin members [list] [--after=<after>] [--device]",
 			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]",
 			"  ur admin members remove <member_id> [--device]",
+			"  ur admin members role <member> <role> [--network=<name>] [--device]",
 		},
 		run: runUrAdminMembers,
 	})
@@ -272,6 +273,8 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 		return runUrAdminMemberInvite(ctx, cli, options)
 	case urOptionBool(options, "remove"):
 		return runUrAdminMemberRemove(ctx, cli, options)
+	case urOptionBool(options, "role"):
+		return runUrAdminMemberRole(ctx, cli, options)
 	}
 	after := sidecar.Id{}
 	if text := urOptionString(options, "--after"); text != "" {
@@ -290,7 +293,9 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			MemberId string  `json:"member_id"`
 			Email    *string `json:"email"`
 			Role     string  `json:"role"`
-			Pending  bool    `json:"pending"`
+			// what they may manage in the team by its own roles, beside their role's
+			Rights  []string `json:"rights"`
+			Pending bool     `json:"pending"`
 			// pending for want of a paid seat, so that no admin can let them in
 			WaitingForSeat bool `json:"waiting_for_seat"`
 		} `json:"members"`
@@ -305,6 +310,9 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			email = *member.Email
 		}
 		line := fmt.Sprintf("%s %s %s", member.MemberId, member.Role, email)
+		if len(member.Rights) != 0 {
+			line = strings.TrimSpace(line) + " (rights: " + strings.Join(member.Rights, ", ") + ")"
+		}
 		switch {
 		case member.WaitingForSeat:
 			line += " (waits for a seat)"
@@ -358,6 +366,7 @@ type urMemberRevokePlanReply struct {
 	Role          string       `json:"role"`
 	AdminSet      bool         `json:"admin_set,omitempty"`
 	Signatures    int          `json:"signatures"`
+	NeedsOwner    bool         `json:"needs_owner,omitempty"`
 	DeviceIds     []sidecar.Id `json:"device_ids"`
 	AgentIds      []sidecar.Id `json:"agent_ids"`
 	ReposRotating []sidecar.Id `json:"repos_rotating"`
@@ -394,6 +403,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					Role:          strings.ToLower(strings.TrimPrefix(plan.Role.String(), "MEMBER_ROLE_")),
 					AdminSet:      plan.AdminSet,
 					Signatures:    plan.Signatures,
+					NeedsOwner:    plan.NeedsOwner,
 					DeviceIds:     plan.DeviceIds,
 					AgentIds:      plan.AgentIds,
 					ReposRotating: plan.ReposRotating,
@@ -438,6 +448,9 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 	lines := []string{fmt.Sprintf("remove member %s (%s)", plan.MemberId, plan.Role)}
 	if plan.AdminSet {
 		lines = append(lines, fmt.Sprintf("  in the admin set: %d of the admins' signatures, this device's the first; the rest cosign", plan.Signatures))
+	}
+	if plan.NeedsOwner {
+		lines = append(lines, "  an Owner must sign it too")
 	}
 	lines = append(lines, fmt.Sprintf("  its %d device(s) are revoked: %s", len(plan.DeviceIds), ids(plan.DeviceIds)))
 	if 0 < len(plan.AgentIds) {

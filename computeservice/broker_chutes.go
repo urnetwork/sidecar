@@ -9,17 +9,24 @@
 //	           at its type, the key in standard base64, read within InstanceListMaxByteCount; the nonces' lifetime
 //	           Chutes' documented client-side one, counted from before the request left, so no grant outlives it
 //	invoke     POST https://<invoke.host><invoke.path> once, the sealed envelope its application/octet-stream body,
-//	           unread, with X-Chute-Id, X-Instance-Id, X-E2E-Nonce and X-E2E-Stream from the call: no redirect
-//	           followed, no retry and no other route; the exclusive deadline checked at the send; a 200's body handed
-//	           back for the bounded relay, the provider's id for the call read from InvocationIdHeader
+//	           unread, with X-Chute-Id, X-Instance-Id, X-E2E-Nonce and X-E2E-Stream from the call and X-E2E-Path the
+//	           API route the instance runs it as: no redirect followed, no retry and no other route; the exclusive
+//	           deadline checked at the send; a 200's body handed back for the bounded relay. A 4xx, a 503 and a 529 are
+//	           Chutes' refusal, for which nothing ran
+//	usage      as Usage says. ComputeChutesUsageStream: the running counts a streamed answer carries in clear,
+//	           data: {"usage": ...}, one before each piece, the last of which is the call's (computeChutesMeter). The
+//	           instance writes them for every sealed stream, whatever the sealed body asks, and Chutes' API passes them on
+//	           only under X-E2EE-Usage-Passthrough: true, which every such call carries. The answer is then read to its
+//	           end even when the device has gone, and one that was cut off is settled by what was made of it (owner
+//	           decision 1283). Else by the id in InvocationIdHeader
 //
 // What stays unconfirmed: each shape above is the provider's published source (research notes of 2026-11-23,
 // chutes-e2ee-transport 874061f0), and none has met the live API. Chutes documents no response header that names its
-// invocation, so InvocationIdHeader is empty by default and the adapter does not build until a provider capture
-// names it. Nothing here binds the broker's recovery identity (an operation's lookup id) to Chutes' submission: the
-// billing authority's lookup (computeTeeAuthority) must supply that, and none is built. Chutes' provider adapter
-// (provider_chutes.go) builds this one for a signed route over its key, transport and clock, and refuses to build on
-// the defaults. A deployment must supply account and technical authorities for the selected payment.
+// invocation, so InvocationIdHeader is empty by default, and with Usage empty too the adapter does not build. Under
+// ComputeChutesUsageStream the header is optional: a call without it is known by the broker's own lookup id. Chutes'
+// provider adapter (provider_chutes.go) builds this one for a signed route over its key, transport and clock, and
+// refuses to build on the defaults. A deployment must supply account and technical authorities for the selected
+// payment, whose gate stays closed until one real call confirmed the counts, the payment and the sealed route.
 // G-PROV-chutes gates gamma. The K-112 USDC fallback requires a separate approval.
 //
 // Safe for concurrent use: an adapter holds only its immutable route, settings and dependencies.
@@ -39,6 +46,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/chacha20poly1305"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -48,12 +57,16 @@ const (
 	computeChutesHeaderInstanceId = "X-Instance-Id"
 	computeChutesHeaderNonce      = "X-E2E-Nonce"
 	computeChutesHeaderStream     = "X-E2E-Stream"
+	computeChutesHeaderPath       = "X-E2E-Path"
+	computeChutesHeaderUsage      = "X-E2EE-Usage-Passthrough"
+	computeChutesCallPath         = "/v1/chat/completions"
 	computeChutesEnvelopeType     = "application/octet-stream"
 	computeChutesListType         = "application/json"
 )
 
-// What the adapter refuses before anything is sent: another route, call or deadline than the one it is bound to.
-var errComputeChutesRefused = errors.New("chutes TEE adapter refused the call before sending it")
+// What the adapter refuses before anything is sent: another route, call or deadline than the one it is bound to. The
+// broker releases both holds on it at once.
+var errComputeChutesRefused = fmt.Errorf("chutes TEE adapter refused the call before sending it: %w", errComputeTeeRefused)
 
 // Chutes' broker half's bounds and the provider's documented facts it reads by (QD-702).
 type ComputeChutesTeeSettings struct {
@@ -63,12 +76,24 @@ type ComputeChutesTeeSettings struct {
 	// How long Chutes' one-use nonces stay usable: 60 s, the client-side lifetime Chutes documents (75 s on its own
 	// side), counted from before the list was asked for. It must be positive.
 	NonceLifetime time.Duration
-	// The response header that carries Chutes' id for an invocation, which its usage lookup reads. Chutes documents
-	// none, so it is empty by default and the adapter does not build until a provider capture names it.
+	// How Chutes tells what a call used. ComputeChutesUsageStream: the token counts in the answer's stream. Empty: a
+	// lookup by the id in InvocationIdHeader, which Chutes documents nowhere. Empty by default.
+	Usage string
+	// The response header that carries Chutes' id for an invocation. Chutes documents none on this route, so it is empty
+	// by default. Without it and without Usage the adapter does not build; with Usage it may be empty, and an answer
+	// without it is served all the same.
 	InvocationIdHeader string
 	// The longest provider invocation id taken, in bytes: 512, the broker's IdMaxByteCount. It must be positive.
 	InvocationIdMaxByteCount int
+	// How the sealed pieces of an answer are read (computeChutesMeter), both positive: the shortest one that can hold
+	// text, 100 bytes, less than the JSON around a token, so an end mark or a comment is none; and how many of those an
+	// answer may have past its tokens, 32.
+	PieceMinByteCount int
+	PieceSpareCount   uint64
 }
+
+// ComputeChutesTeeSettings.Usage's one word, as compute_gamma.yml writes it.
+const ComputeChutesUsageStream = "stream"
 
 // The defaults, the only place one is set.
 func DefaultComputeChutesTeeSettings() *ComputeChutesTeeSettings {
@@ -77,18 +102,26 @@ func DefaultComputeChutesTeeSettings() *ComputeChutesTeeSettings {
 		NonceLifetime:            60 * time.Second,
 		InvocationIdHeader:       "",
 		InvocationIdMaxByteCount: 512,
+		PieceMinByteCount:        100,
+		PieceSpareCount:          32,
 	}
 }
 
-// An error for settings no adapter may call Chutes under: a bound or lifetime not positive, or no invocation id
-// header, which is unconfirmed and so unset by default.
+// An error for settings no adapter may call Chutes under: a bound or lifetime not positive, a way of telling usage this
+// build does not know, a header that is no header's name, or neither, as by default.
 func (self *ComputeChutesTeeSettings) Validate() error {
 	switch {
 	case self == nil || self.InstanceListMaxByteCount <= 0 || self.NonceLifetime <= 0 || self.InvocationIdMaxByteCount <= 0:
 		return errors.New("chutes TEE adapter: every bound and the nonce lifetime must be positive")
-	case !computePrepareTokenValid(self.InvocationIdHeader, self.InvocationIdMaxByteCount) ||
-		strings.ContainsAny(self.InvocationIdHeader, " :"):
-		return errors.New("chutes TEE adapter: no confirmed invocation id header")
+	case self.PieceMinByteCount <= 0 || self.PieceSpareCount == 0:
+		return errors.New("chutes TEE adapter: the bounds on an answer's pieces must be positive")
+	case self.Usage != "" && self.Usage != ComputeChutesUsageStream:
+		return errors.New("chutes TEE adapter: usage is told in a way this build does not know")
+	case self.InvocationIdHeader == "" && self.Usage == "":
+		return errors.New("chutes TEE adapter: no confirmed usage in the stream and no confirmed invocation id header")
+	case self.InvocationIdHeader != "" && (!computePrepareTokenValid(self.InvocationIdHeader, self.InvocationIdMaxByteCount) ||
+		strings.ContainsAny(self.InvocationIdHeader, " :")):
+		return errors.New("chutes TEE adapter: the invocation id header is no header's name")
 	}
 	return nil
 }
@@ -99,13 +132,17 @@ type computeChutesTeeArgs struct {
 	// The signed policy's route for one Chutes model, resolved to its chute_id.
 	route computeTeeRoute
 	// URnetwork's Chutes API key, read at each request from the deployment's vault.
-	apiKey    func(ctx context.Context) (string, error)
-	authorize func(context.Context, *http.Request, []byte) error
+	apiKey func(ctx context.Context) (string, error)
+	// btauth/1's, in place of the API key, and whether its signer signs a call of this cost. Nil for the fallback.
+	authorize func(context.Context, *http.Request, []byte, *ComputeHotkeySpend) error
+	permit    func(context.Context, ComputeHotkeySpend) error
 	canInvoke func(context.Context) bool
 	// The HTTPS transport to Chutes' API; the adapter's client follows no redirect over it.
 	transport http.RoundTripper
 	// The broker's clock.
 	now func() time.Time
+	// Where an answer without the configured header is told; nil for nowhere.
+	log sidecar.Logger
 }
 
 // Chutes' adapter for one signed route. See the file header.
@@ -113,10 +150,12 @@ type computeChutesTeeAdapter struct {
 	settings  ComputeChutesTeeSettings
 	pinned    computeTeeRoute
 	apiKey    func(ctx context.Context) (string, error)
-	authorize func(context.Context, *http.Request, []byte) error
+	authorize func(context.Context, *http.Request, []byte, *ComputeHotkeySpend) error
+	permit    func(context.Context, ComputeHotkeySpend) error
 	canInvoke func(context.Context) bool
 	client    *http.Client
 	now       func() time.Time
+	log       sidecar.Logger
 }
 
 var _ computeTeeAdapter = (*computeChutesTeeAdapter)(nil)
@@ -139,6 +178,7 @@ func newComputeChutesTeeAdapter(args *computeChutesTeeArgs) (*computeChutesTeeAd
 		pinned:    route,
 		apiKey:    args.apiKey,
 		authorize: args.authorize,
+		permit:    args.permit,
 		canInvoke: args.canInvoke,
 		client: &http.Client{
 			Transport: args.transport,
@@ -147,12 +187,25 @@ func newComputeChutesTeeAdapter(args *computeChutesTeeArgs) (*computeChutesTeeAd
 			},
 		},
 		now: args.now,
+		log: args.log,
 	}, nil
 }
 
 // See computeTeeAdapter: the route the adapter was bound to.
 func (self *computeChutesTeeAdapter) route() computeTeeRoute {
 	return self.pinned
+}
+
+// See computeTeeSpendAdapter.
+func (self *computeChutesTeeAdapter) permitSpend(ctx context.Context, dispatch computeTeeDispatch) error {
+	if self.permit == nil {
+		return nil
+	}
+	spend := dispatch.spend()
+	if spend == nil {
+		return errComputeChutesRefused
+	}
+	return self.permit(ctx, *spend)
 }
 
 // Chutes' instance list as far as the adapter reads it.
@@ -174,7 +227,7 @@ func (self *computeChutesTeeAdapter) instanceKeys(ctx context.Context, route com
 		return nil, time.Time{}, errComputeChutesRefused
 	}
 	expires := start.Add(self.settings.NonceLifetime)
-	request, err := self.request(ctx, http.MethodGet, route.instances, nil)
+	request, err := self.request(ctx, http.MethodGet, route.instances, nil, nil)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -223,8 +276,9 @@ func (self *computeChutesTeeAdapter) instanceKeys(ctx context.Context, route com
 }
 
 // See computeTeeAdapter: the call once on the pinned invoke route (the file header's invoke row). A call for another
-// route, chute, instance or nonce than the dispatch names, or past until, is refused before anything is sent. Once
-// sent, any failure answers the dispatch it was sent under, since the provider may have run the call.
+// route, chute, instance or nonce than the dispatch names, one whose usage nothing would tell, or past until, is refused
+// before anything is sent. Once sent, a status that says Chutes refused the call answers that (computeTeeRefusal), and
+// any other failure the dispatch it was sent under, since the provider may have run the call.
 func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch computeTeeDispatch, until time.Time,
 	call ComputeInvoke) (*ComputeInvokeStream, computeTeeDispatch, error) {
 	var none computeTeeDispatch
@@ -233,15 +287,24 @@ func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch comput
 		len(call.Envelope) == 0 || ctx.Err() != nil {
 		return nil, none, errComputeChutesRefused
 	}
-	request, err := self.request(ctx, http.MethodPost, self.pinned.invoke, call.Envelope)
+	metered := self.settings.Usage == ComputeChutesUsageStream
+	if metered && !call.Stream {
+		return nil, none, fmt.Errorf("%w: a whole answer tells no usage, and the policy asks for one", errComputeChutesRefused)
+	}
+	request, err := self.request(ctx, http.MethodPost, self.pinned.invoke, call.Envelope, dispatch.spend())
 	if err != nil {
-		return nil, none, err
+		// nothing was sent, so the broker keeps both holds and releases them
+		return nil, none, fmt.Errorf("%w: %w", errComputeTeeRefused, err)
 	}
 	request.Header.Set("Content-Type", computeChutesEnvelopeType)
 	request.Header.Set(computeChutesHeaderChuteId, call.ModelId)
 	request.Header.Set(computeChutesHeaderInstanceId, call.InstanceId)
 	request.Header.Set(computeChutesHeaderNonce, call.E2eNonce)
 	request.Header.Set(computeChutesHeaderStream, strconv.FormatBool(call.Stream))
+	request.Header.Set(computeChutesHeaderPath, computeChutesCallPath)
+	if metered {
+		request.Header.Set(computeChutesHeaderUsage, "true")
+	}
 	// Recheck after waiting for either the gamma signature or the approved fallback's key.
 	if !self.canInvoke(ctx) {
 		return nil, none, errComputeTeeRefused
@@ -256,18 +319,157 @@ func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch comput
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()
+		if computeTeeRefusedStatus(response.StatusCode) {
+			return nil, none, &computeTeeRefusal{status: response.StatusCode}
+		}
 		return nil, dispatch, fmt.Errorf("chutes invoke answered %d", response.StatusCode)
 	}
-	values := response.Header.Values(self.settings.InvocationIdHeader)
-	if len(values) != 1 || !computePrepareTokenValid(values[0], self.settings.InvocationIdMaxByteCount) {
+	id, named := self.invocationId(response.Header)
+	if !named && !metered {
 		response.Body.Close()
 		return nil, dispatch, errors.New("chutes invoke named no single invocation id")
 	}
-	return &ComputeInvokeStream{Body: response.Body, RequestId: values[0]}, dispatch, nil
+	if !metered {
+		return &ComputeInvokeStream{Body: response.Body, RequestId: id}, dispatch, nil
+	}
+	if !named {
+		if self.settings.InvocationIdHeader != "" && self.log != nil {
+			self.log.Warningf("[compute] a Chutes answer carried no single %s, so the call is known by the broker's own id", self.settings.InvocationIdHeader)
+		}
+		id = dispatch.lookupId
+	}
+	return &ComputeInvokeStream{Body: response.Body, RequestId: id, meter: &computeChutesMeter{settings: &self.settings}}, dispatch, nil
 }
 
-// Send exactly the policy route and body under btauth/1, or under the explicitly approved fallback's API key.
-func (self *computeChutesTeeAdapter) request(ctx context.Context, method string, endpoint sidecar.ComputePolicyTeeEndpoint, body []byte) (*http.Request, error) {
+// Chutes' id for an invocation from its one configured header: false where none is configured, or the answer has none,
+// several or no plain one.
+func (self *computeChutesTeeAdapter) invocationId(header http.Header) (string, bool) {
+	if self.settings.InvocationIdHeader == "" {
+		return "", false
+	}
+	values := header.Values(self.settings.InvocationIdHeader)
+	if len(values) != 1 || !computePrepareTokenValid(values[0], self.settings.InvocationIdMaxByteCount) {
+		return "", false
+	}
+	return values[0], true
+}
+
+// The counts of one of Chutes' clear usage lines, in the API's members.
+type computeChutesUsage struct {
+	PromptTokens     *uint64 `json:"prompt_tokens"`
+	CompletionTokens *uint64 `json:"completion_tokens"`
+	TotalTokens      *uint64 `json:"total_tokens"`
+	// Reasoning, where an engine writes it beside the details.
+	ReasoningTokens     uint64 `json:"reasoning_tokens"`
+	PromptTokensDetails *struct {
+		CachedTokens uint64 `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens uint64 `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+// Reads Chutes' running usage lines, data: {"usage": ...}, out of a streamed answer. The last one that reads and adds up
+// is the call's count, whatever came before it, since Chutes bills by its last one too: a count may fall where a changed
+// app asked for several answers at once, each of which counts for itself until the last line gives the sum. For one
+// relay.
+//
+// An instance writes a count before every piece that holds text. A changed app can make it hide them: the instance
+// takes any "stream" that isn't empty for a stream, the model behind it may read the same word as no stream, and the
+// whole answer then comes as one piece with no count, for which Chutes bills nothing. So text that no count came before
+// never reaches the device, and nobody has to guess what it cost.
+type computeChutesMeter struct {
+	settings *ComputeChutesTeeSettings
+	last     ComputeUsage
+	// the pieces that came and may hold text
+	pieces uint64
+}
+
+var _ computeTeeMeter = (*computeChutesMeter)(nil)
+
+// See computeTeeMeter. A piece holds a token or more, so the pieces tell of several answers at once too, whose running
+// counts are each one's own; PieceSpareCount of them may hold none, as an answer's first and last do.
+func (self *computeChutesMeter) frame(frame []byte, maxInput uint64, maxOutput uint64) error {
+	for line := range bytes.Lines(frame) {
+		data, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue
+		}
+		read := struct {
+			Chunk json.RawMessage `json:"e2e"`
+			Usage json.RawMessage `json:"usage"`
+		}{}
+		if json.Unmarshal(data, &read) != nil {
+			continue
+		}
+		if usage, ok := computeChutesUsageOf(read.Usage); ok {
+			self.last = usage
+		}
+		if self.settings.PieceMinByteCount <= computeChutesPieceByteCount(read.Chunk) {
+			if self.last.State == 0 {
+				return errComputeInferUncounted
+			}
+			self.pieces += 1
+		}
+	}
+	if maxInput < self.last.InputTokens || maxOutput < self.last.OutputTokens || maxOutput+self.settings.PieceSpareCount < self.pieces {
+		return errComputeInferPastLimits
+	}
+	return nil
+}
+
+// How long the instance's own text in one sealed piece is, which is base64 of a nonce, the text and a tag: 0 for no
+// piece, and the whole text's length for one of another form.
+func computeChutesPieceByteCount(text json.RawMessage) int {
+	var sealed string
+	if len(text) == 0 {
+		return 0
+	}
+	if json.Unmarshal(text, &sealed) != nil {
+		return len(text)
+	}
+	return max(0, base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(sealed, "=")))-chacha20poly1305.NonceSize-chacha20poly1305.Overhead)
+}
+
+// The counts of one usage line: false for one that doesn't read, doesn't add up or counts a part past its whole.
+func computeChutesUsageOf(text json.RawMessage) (ComputeUsage, bool) {
+	read := &computeChutesUsage{}
+	if len(text) == 0 || json.Unmarshal(text, read) != nil || read.PromptTokens == nil || read.CompletionTokens == nil {
+		return ComputeUsage{}, false
+	}
+	usage := ComputeUsage{State: ComputeUsageFinished, InputTokens: *read.PromptTokens, OutputTokens: *read.CompletionTokens,
+		ReasoningTokens: read.ReasoningTokens}
+	if read.PromptTokensDetails != nil {
+		usage.CachedInputTokens = read.PromptTokensDetails.CachedTokens
+	}
+	if read.CompletionTokensDetails != nil {
+		usage.ReasoningTokens = max(usage.ReasoningTokens, read.CompletionTokensDetails.ReasoningTokens)
+	}
+	total := usage.InputTokens + usage.OutputTokens
+	if total < usage.InputTokens || read.TotalTokens != nil && *read.TotalTokens != total ||
+		usage.InputTokens < usage.CachedInputTokens || usage.OutputTokens < usage.ReasoningTokens {
+		return ComputeUsage{}, false
+	}
+	return usage, true
+}
+
+// See computeTeeMeter.
+func (self *computeChutesMeter) counted() (ComputeUsage, bool) {
+	return self.last, self.last.State != 0
+}
+
+// See computeTeeMeter. An answer cut off while it is several at once has one of their counts last, so its pieces count
+// where they are clearly more.
+func (self *computeChutesMeter) made() (ComputeUsage, bool) {
+	usage := self.last
+	if usage.OutputTokens+self.settings.PieceSpareCount < self.pieces {
+		usage.OutputTokens = self.pieces - self.settings.PieceSpareCount
+	}
+	return usage, self.last.State != 0
+}
+
+// Send exactly the policy route and body, for the call spend names or as a read, under btauth/1, or under the explicitly approved fallback's API key.
+func (self *computeChutesTeeAdapter) request(ctx context.Context, method string, endpoint sidecar.ComputePolicyTeeEndpoint, body []byte, spend *ComputeHotkeySpend) (*http.Request, error) {
 	request, err := http.NewRequestWithContext(ctx, method, "https://"+endpoint.Host+endpoint.Path, bytes.NewReader(body))
 	if err != nil || request.URL.Host != endpoint.Host || request.URL.Path != endpoint.Path || request.URL.RawQuery != "" {
 		return nil, errors.New("chutes TEE adapter: the route does not make a request")
@@ -277,7 +479,7 @@ func (self *computeChutesTeeAdapter) request(ctx context.Context, method string,
 		request.ContentLength = 0
 	}
 	if self.authorize != nil {
-		if err := self.authorize(ctx, request, body); err != nil {
+		if err := self.authorize(ctx, request, body, spend); err != nil {
 			return nil, err
 		}
 		return request, nil

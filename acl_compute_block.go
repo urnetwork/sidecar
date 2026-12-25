@@ -465,7 +465,7 @@ func readAclComputeModelEgress(text string) (AclComputeModelEgress, error) {
 	case AclComputeModelEgressAny, AclComputeModelEgressExits, AclComputeModelEgressAuto, AclComputeModelEgressDevice:
 		return mode, nil
 	default:
-		return "", aclPolicyRefusal("an unknown model egress policy")
+		return "", aclPolicyUnknown("an unknown model egress policy")
 	}
 }
 
@@ -474,7 +474,7 @@ func (self *aclPolicyReader) readComputeAssurance(enclave bool) (protocol.Comput
 	return aclPolicyRead(self, func(text string) (protocol.ComputeAssurance, error) {
 		assurance, known := aclComputeAssurances[text]
 		if !known || (enclave && assurance == protocol.ComputeAssurance_COMPUTE_ASSURANCE_NONE) {
-			return 0, aclPolicyRefusal("an unknown assurance floor")
+			return 0, aclPolicyUnknown("an unknown assurance floor")
 		}
 		return assurance, nil
 	})
@@ -569,7 +569,13 @@ func (self *aclPolicyReader) readComputeProviders(settings *AclComputeBlockSetti
 			return nil, self.refuse(aclPolicyRefusal("a list that names no provider"))
 		}
 	}
-	return names, self.checkComputeNames(named, settings.ProviderMaxCount)
+	if err := self.checkComputeNames(named, settings.ProviderMaxCount); err != nil {
+		return nil, err
+	}
+	if slices.Contains(named, AclComputeNoProviderKeys) {
+		return nil, self.refuse(aclPolicyRefusal("a name given twice"))
+	}
+	return names, nil
 }
 
 // One budget.
@@ -591,7 +597,7 @@ func (self *aclPolicyReader) readComputeBudget(settings *AclComputeBlockSettings
 				budget.Per, err = aclPolicyRead(self, func(text string) (AclComputeBudgetPer, error) {
 					per, known := aclComputeBudgetPers[text]
 					if !known {
-						return 0, aclPolicyRefusal("an unknown per")
+						return 0, aclPolicyUnknown("an unknown per")
 					}
 					return per, nil
 				})
@@ -755,7 +761,7 @@ func (self *aclPolicyReader) readComputeRouteField(key string, route *AclCompute
 						return egress, nil
 					}
 				}
-				return "", aclPolicyRefusal("an egress this tool does not take")
+				return "", aclPolicyUnknown("an egress this tool does not take")
 			})
 			return err
 		}
@@ -844,7 +850,7 @@ func (self *aclPolicyReader) readComputeSupport() (*AclComputeSupport, error) {
 			return func() (err error) {
 				support.Egress, err = aclPolicyRead(self, func(text string) (string, error) {
 					if !slices.Contains(aclComputeSupportEgresses, text) {
-						return "", aclPolicyRefusal("an unknown support egress")
+						return "", aclPolicyUnknown("an unknown support egress")
 					}
 					return text, nil
 				})
@@ -989,7 +995,7 @@ func (self *aclPolicyReader) readComputePrograms() (*AclComputePrograms, error) 
 			programs.Share, err = aclPolicyRead(self, func(text string) (protocol.ProgramsShareMode, error) {
 				share, known := aclComputeProgramsShares[text]
 				if !known {
-					return 0, aclPolicyRefusal("an unknown programs share")
+					return 0, aclPolicyUnknown("an unknown programs share")
 				}
 				return share, nil
 			})

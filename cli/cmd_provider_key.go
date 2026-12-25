@@ -16,7 +16,7 @@
 //
 // The key itself is read from the controlling terminal alone: never an argument, an environment variable or stdin. The
 // daemon refuses a caller under an agent program, whatever the terminal is (provider_key_daemon.go).
-package main
+package cli
 
 import (
 	"cmp"
@@ -233,7 +233,8 @@ func (self *urProviderKeys) print(view *sidecar.ProviderKeyView) {
 	self.cli.printf("%s  %s  %s in %s, %s  %s\n", sidecar.HarnessSanitizeLine(view.Slug), urProviderKeyReader(view), used, view.Month, urProviderKeyLimitWords(view.ProviderKeyLimitView), models)
 	again := "ur provider-key add " + view.Provider
 	if view.Label != "" {
-		again += " --name=" + view.Label + " --address=" + view.Address
+		// a removed device's address isn't repeated: the person says where the key goes
+		again += " --name=" + view.Label + " --address=" + cmp.Or(view.Address, "ADDRESS")
 	}
 	again = sidecar.HarnessSanitizeLine(again)
 	switch view.State {

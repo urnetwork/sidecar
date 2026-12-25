@@ -185,12 +185,15 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 	self.wakeForAdmittedStartOver(authority)
 	remove := authority.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
 		self.wakeForAdmittedStartOver(authority)
-		self.applyRecoverySealEntry(authority, entry)
-		self.applyAlarmEntry(authority, entry)
-		self.applyRevokeEntry(authority, entry)
-		for _, kind := range sidecarApprovalKinds {
-			if kind.entryApplied != nil {
-				kind.entryApplied(self, authority, entry)
+		if !entry.PastHold {
+			// an entry past a hold comes again after the update, which its alarms and a revocation's own commits wait for
+			self.applyRecoverySealEntry(authority, entry)
+			self.applyAlarmEntry(authority, entry)
+			self.applyRevokeEntry(authority, entry)
+			for _, kind := range sidecarApprovalKinds {
+				if kind.entryApplied != nil {
+					kind.entryApplied(self, authority, entry)
+				}
 			}
 		}
 		self.notifySidecarEntryListeners(entry)
@@ -209,7 +212,7 @@ func (self *Sidecar) wakeForAdmittedStartOver(authority SidecarAuthority) {
 	if self.instance == nil || networkId == nil {
 		return
 	}
-	if _, kept := self.instance.retainedStartOverNetwork(*networkId); kept && self.letInBy(authority) {
+	if self.instance.keepsForAdmission(*networkId) && self.letInBy(authority) {
 		self.wake()
 	}
 }

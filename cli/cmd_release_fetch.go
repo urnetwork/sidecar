@@ -13,7 +13,7 @@
 // It prints the release's version alone, so a script can read it. Its exit is 3 while no release is published, 1 for any
 // refusal or failure, and nothing is left at <dir> unless it is 0. It installs nothing.
 
-package main
+package cli
 
 import (
 	"context"

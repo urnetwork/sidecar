@@ -1,5 +1,5 @@
 // A local control socket carrying only synthetic names and queries.
-package main
+package cli
 
 import (
 	"context"
@@ -44,5 +44,33 @@ func TestUrFindGlobsAndWords(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "\x1b") || !strings.Contains(stderr.String(), "Narrow") {
 		t.Fatalf("output %q, %q", stdout.String(), stderr.String())
+	}
+}
+
+// Files that deleted mail alone found stand last, under a line of their own.
+func TestUrFindDeletedMail(t *testing.T) {
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodFind, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &sidecar.FileFindResult{
+				Files:   []*sidecar.FileFindMatch{{Path: "lease.pdf", Why: `Dana wrote "the lease" on Dec 1`}},
+				Deleted: []*sidecar.FileFindMatch{{Path: "old.pdf", Why: "Dana wrote \"an old\x1b[31m lease\" on Dec 1"}}, DeletedCount: 3,
+			}, nil
+		}})
+		if err != nil {
+			panic(err)
+		}
+	})
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	stdout, stderr := &strings.Builder{}, &strings.Builder{}
+	cli.stdout, cli.stderr = stdout, stderr
+	if code := testUrRun(cli, "find", "lease"); code != 0 {
+		t.Fatalf("exit %d, %s", code, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "lease.pdf") || !strings.Contains(lines[0], `Dana wrote "the lease" on Dec 1`) || lines[1] != "From deleted mail:" || !strings.HasPrefix(lines[2], "old.pdf") {
+		t.Errorf("it printed %q", lines)
+	}
+	if strings.Contains(stdout.String(), "\x1b") || !strings.Contains(stderr.String(), "2 more from deleted mail.") {
+		t.Errorf("output %q, %q", stdout.String(), stderr.String())
 	}
 }

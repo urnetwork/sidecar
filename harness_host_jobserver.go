@@ -88,7 +88,7 @@ func (self *harnessJobTokens) close() {
 // Non-participating tools get a single worker per held token. GNU make
 // and Ninja can borrow from the host-wide jobserver instead.
 func harnessBuildEnvironment(path string) []string {
-	env := []string{harnessBashHome, "GOMAXPROCS=1", "GOFLAGS=-p=1", "CMAKE_BUILD_PARALLEL_LEVEL=1", "CARGO_BUILD_JOBS=1", "OMP_NUM_THREADS=1"}
+	env := []string{harnessBashHome, AgentMarkEnvironment, "GOMAXPROCS=1", "GOFLAGS=-p=1", "CMAKE_BUILD_PARALLEL_LEVEL=1", "CARGO_BUILD_JOBS=1", "OMP_NUM_THREADS=1"}
 	if path != "" {
 		env = append(env, "MAKEFLAGS= -j --jobserver-auth=fifo:"+path)
 	}
@@ -100,7 +100,7 @@ func harnessBuildEnvironment(path string) []string {
 func (self *HarnessCall) buildEnvironment(ctx context.Context, container HarnessContainer) ([]string, func(), error) {
 	noop := func() {}
 	if self == nil || self.agent == nil || self.agent.harness.hosts == nil {
-		return []string{harnessBashHome}, noop, nil
+		return []string{harnessBashHome, AgentMarkEnvironment}, noop, nil
 	}
 	if self.profile != HarnessProfileEnclave || self.run == nil || container == nil {
 		return nil, noop, ErrHarnessToolOutsideProfile

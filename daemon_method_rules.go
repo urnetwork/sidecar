@@ -125,26 +125,32 @@ func daemonCallGuardOf(daemon *Daemon, hello *DaemonHello) daemonCallGuard {
 // The guard of a build that links none: every caller counts as an agent's, and nothing can be opened or tainted for it.
 type daemonNoGuard struct{}
 
+// No content is admitted without a guard.
 func (self daemonNoGuard) admitContent(ctx context.Context, repo *EvsRepo, use evsContentUse, path string) error {
 	return ErrDaemonMethodUnruled
 }
 
+// Nothing can be tainted without a guard.
 func (self daemonNoGuard) taintContent(ctx context.Context) error {
 	return ErrDaemonMethodUnruled
 }
 
+// Nothing is tainted without a guard.
 func (self daemonNoGuard) contentTainted() bool {
 	return false
 }
 
+// Taken as tainted and of limited use.
 func (self daemonNoGuard) runsProvenance(ctx context.Context) (tainted bool, limitedUse bool) {
 	return true, true
 }
 
+// Every caller counts as a harness.
 func (self daemonNoGuard) harness(ctx context.Context) bool {
 	return true
 }
 
+// Nothing can be marked private without a guard.
 func (self daemonNoGuard) markPrivate(ctx context.Context) error {
 	return ErrDaemonMethodUnruled
 }
@@ -254,7 +260,8 @@ func (self *DaemonCall) admitRepo(ctx context.Context, repo *EvsRepo) error {
 var daemonMethodRules = map[string]DaemonMethodRule{
 	"acl.log":                   methodPlain,
 	"acl.push":                  methodConfirm,
-	"acl.push.plan":             methodPlain,
+	"acl.push.plan":             methodContent | methodPersonOnly,
+	"acl.source":                methodContent | methodPersonOnly,
 	"acl.test":                  methodPlain,
 	"admin.agents.act":          methodConfirm,
 	"admin.agents.plan":         methodPlain,
@@ -295,8 +302,12 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"approvals.request":         methodConfirm,
 	"approvals.requests":        methodContent | methodTaintsFirst,
 	"approvals.revoke_plan":     methodPlain,
-	"approvals.settings":        methodAsksAncestry,
+	"approvals.settings":        methodPlain,
+	"approvals.standing":        methodContent | methodPersonOnly | methodAsksAncestry,
+	"approvals.take_back":       methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"approvals.unlock":          methodAsksAncestry | methodUnlock | methodConfirm,
+	"approvals.unlock.policy":   methodPlain,
+	"approvals.unlock.set":      methodConfirm,
 	"areas":                     methodPlain,
 	"bridge.accept_invite":      methodConfirm,
 	"bridge.activate":           methodConfirm,
@@ -320,7 +331,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"burner.ls":                         methodPlain,
 	"burner.pause":                      methodConfirm,
 	"burner.rotate":                     methodConfirm,
-	"calendar.link.check":               methodAsksAncestry,
+	"calendar.link.check":               methodAsksAncestry | methodPersonOnly,
 	"calendar.link.default":             methodAsksAncestry | methodConfirm,
 	"calendar.link.ls":                  methodPlain,
 	"calendar.link.member":              methodPlain,
@@ -333,6 +344,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"cloud.create":                      methodConfirm,
 	"cloud.delete":                      methodConfirm,
 	"cloud.enclave_offers":              methodAsksAncestry | methodConfirm,
+	"cloud.facts":                       methodPersonOnly,
+	"cloud.forget":                      methodConfirm,
 	"cloud.plan":                        methodPlain,
 	"cloud.projects":                    methodPlain,
 	"cloud.regions":                     methodAsksAncestry | methodConfirm,
@@ -388,6 +401,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"devices.cosign":                    methodConfirm,
 	"devices.cosign.begin":              methodConfirm,
 	"devices.cosign.finish":             methodConfirm,
+	"devices.keep":                      methodPersonOnly, // what it shows is what a removal keeps
 	"devices.list":                      methodPlain,
 	"devices.preview":                   methodPlain,
 	"devices.proposal":                  methodPlain,
@@ -411,15 +425,15 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"directory.withdraw":                methodPlain,
 	"directory.worker":                  methodPlain,
 	"enclave.change":                    methodAsksAncestry | methodConfirm,
-	"enclave.change_plan":               methodAsksAncestry,
+	"enclave.change_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.egress":                    methodAsksAncestry | methodConfirm,
-	"enclave.egress_plan":               methodAsksAncestry,
-	"enclave.held":                      methodAsksAncestry,
+	"enclave.egress_plan":               methodAsksAncestry | methodPersonOnly,
+	"enclave.held":                      methodAsksAncestry | methodPersonOnly,
 	"enclave.indexer_shape":             methodPlain,
 	"enclave.keeper":                    methodAsksAncestry | methodConfirm,
-	"enclave.keeper_plan":               methodAsksAncestry,
+	"enclave.keeper_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.launch":                    methodAsksAncestry | methodConfirm,
-	"enclave.launch_plan":               methodAsksAncestry,
+	"enclave.launch_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.list":                      methodPlain,
 	"enclave.machines":                  methodPlain,
 	"enclave.provider":                  methodAsksAncestry,
@@ -555,7 +569,9 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"history.drops":                           methodContent | methodGuarded,
 	"history.preview":                         methodContent | methodGuarded,
 	"hook.event":                              methodTaints,
+	"human.answer":                            methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"human.bash":                              methodContent | methodTaintsFirst,
+	"human.waiting":                           methodContent | methodPersonOnly | methodAsksAncestry,
 	"id.create":                               methodPersonOnly,
 	"id.group_add":                            methodConfirm,
 	"id.group_create":                         methodConfirm,
@@ -580,6 +596,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"indexer.retire":                          methodConfirm,
 	"indexer.retire_scope":                    methodConfirm,
 	"infer.run":                               methodContent | methodAsksAncestry,
+	"kept.count":                              methodPersonOnly | methodAsksAncestry,
 	"kept.delete":                             methodAsksAncestry | methodConfirm,
 	"kept.list":                               methodContent | methodPersonOnly | methodAsksAncestry,
 	"kept.push":                               methodContent | methodPersonOnly | methodAsksAncestry,
@@ -592,6 +609,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"keychain.recovery_bind.finish":           methodConfirm,
 	"keychain.rotate":                         methodConfirm,
 	"keychain.start_over":                     methodConfirm,
+	"keychain.start_over.admission":           methodPlain,
 	"keychain.start_over.take_back":           methodConfirm,
 	"keys.add_presence":                       methodConfirm,
 	"keys.add_ssh":                            methodConfirm,
@@ -635,7 +653,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.inbox_settings":                     methodContent | methodPersonOnly | methodConfirm,
 	"mail.inbox_settings.set":                 methodContent | methodPersonOnly | methodConfirm,
 	"mail.indexer_confirm":                    methodAsksAncestry | methodConfirm,
-	"mail.indexer_plan":                       methodAsksAncestry,
+	"mail.indexer_plan":                       methodAsksAncestry | methodPersonOnly,
 	"mail.keep_draft":                         methodPersonOnly | methodAsksAncestry,
 	"mail.list":                               methodContent | methodPersonOnly | methodTaints,
 	"mail.load_pictures":                      methodContent | methodPersonOnly | methodAsksAncestry,
@@ -656,6 +674,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.recipients.rm":                      methodConfirm,
 	"mail.records":                            methodPlain,
 	"mail.records.fix":                        methodAsksAncestry | methodConfirm,
+	"mail.rule":                               methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.secret.reveal":                      methodSecret | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.send":                               methodPersonOnly,
 	"mail.send_result":                        methodPlain,
@@ -702,7 +721,9 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"models.settings":                         methodPlain,
 	"network.erase":                           methodConfirm,
 	"network.erase_unenrolled":                methodConfirm,
+	"network.start":                           methodUnlock | methodConfirm,
 	"network.unsaved_work":                    methodPlain,
+	"network.waiting":                         methodPlain,
 	"pair":                                    methodConfirm,
 	"plan.confirm":                            methodAsksAncestry | methodConfirm,
 	"plan.connect":                            methodAsksAncestry | methodConfirm,
@@ -725,6 +746,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"program.import":                          methodContent | methodAsksAncestry,
 	"program.import.review":                   methodContent | methodAsksAncestry,
 	"program.items":                           methodContent | methodTaintsFirst | methodPrivateFirst,
+	"program.keep":                            methodAsksAncestry,
 	"program.list":                            methodContent | methodTaintsFirst | methodPrivateFirst,
 	"program.notify":                          methodContent | methodAsksAncestry,
 	"program.pick":                            methodContent | methodAsksAncestry,
@@ -801,6 +823,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"secrets.choices":                         methodAsksAncestry,
 	"secrets.list":                            methodAsksAncestry,
 	"secrets.remove":                          methodAsksAncestry | methodConfirm,
+	"settings.confirm":                        methodAsksAncestry | methodConfirm,
+	"settings.review":                         methodContent | methodPersonOnly,
 	"share.add":                               methodConfirm,
 	"share.list":                              methodPlain,
 	"share.rm":                                methodPlain,
@@ -843,6 +867,14 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.pair.finish":                     methodConfirm,
 	"storage.pairings":                        methodPlain,
 	"storage.pause":                           methodConfirm,
+	"storage.restore.cancel":                  methodConfirm,
+	"storage.restore.check":                   methodConfirm,
+	"storage.restore.continue":                methodConfirm,
+	"storage.restore.give_up":                 methodConfirm,
+	"storage.restore.let_go":                  methodConfirm,
+	"storage.restore.start":                   methodConfirm,
+	"storage.restore.start_new":               methodConfirm,
+	"storage.restore.status":                  methodPlain,
 	"storage.resume":                          methodConfirm,
 	"storage.status":                          methodPlain,
 	"storage.unpair":                          methodConfirm,
@@ -865,7 +897,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"support.resend":                          methodContent | methodAsksAncestry | methodConfirm,
 	"support.send":                            methodContent | methodAsksAncestry | methodConfirm,
 	"support.set":                             methodContent | methodAsksAncestry | methodConfirm,
-	"support.settings":                        methodContent | methodAsksAncestry,
+	"support.settings":                        methodPlain,
 	"support.show":                            methodContent | methodAsksAncestry | methodTaints,
 	"support.state":                           methodPlain,
 	"support.state_watch":                     methodPlain,
@@ -873,11 +905,26 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"support.watch":                           methodContent | methodTaints,
 	"team.access":                             methodContent | methodPersonOnly,
 	"team.access.check":                       methodContent | methodPersonOnly,
+	"team.access.edit.plan":                   methodContent | methodPersonOnly,
+	"team.access.edit.save":                   methodAsksAncestry | methodConfirm,
 	"team.access.sessions.plan":               methodContent | methodPersonOnly,
 	"team.access.sessions.save":               methodAsksAncestry | methodConfirm,
+	"team.changes.sign":                       methodConfirm,
+	"team.changes.sign.begin":                 methodConfirm,
+	"team.changes.sign.finish":                methodConfirm,
 	"team.read.roles":                         methodPlain,
 	"team.read.scope":                         methodPlain,
 	"team.read.wait":                          methodPlain,
+	"team.rights.change":                      methodConfirm,
+	"team.rights.change.begin":                methodConfirm,
+	"team.rights.change.finish":               methodConfirm,
+	"team.rights.plan":                        methodContent | methodPersonOnly,
+	"team.roles.change":                       methodConfirm,
+	"team.roles.change.begin":                 methodConfirm,
+	"team.roles.change.finish":                methodConfirm,
+	"team.roles.on":                           methodAsksAncestry | methodConfirm,
+	"team.roles.on.plan":                      methodContent | methodPersonOnly,
+	"team.roles.plan":                         methodContent | methodPersonOnly,
 	"telemetry.reload":                        methodPlain,
 	"threads.ack":                             methodContent | methodAsksAncestry,
 	"threads.apply":                           methodContent | methodAsksAncestry | methodConfirm,
@@ -906,14 +953,14 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"tun.ip":                                  methodPlain,
 	"tun.up":                                  methodConfirm,
 	"tune.back":                               methodPersonOnly | methodConfirm,
-	"tune.estimate":                           methodPlain,
+	"tune.estimate":                           methodAsksAncestry, // an agent's answer leaves out what the person entered for their own key
 	"tune.file":                               methodAsksAncestry, // numbers of our own tasks; an agent's answer leaves out a model's own name, which may be the person's word
 	"tune.forget":                             methodPersonOnly | methodConfirm,
 	"tune.go":                                 methodPersonOnly | methodConfirm,
-	"tune.models":                             methodPlain,
+	"tune.models":                             methodAsksAncestry, // and why a key's model can't be used
 	"tune.send":                               methodPersonOnly | methodConfirm,
 	"tune.start":                              methodPersonOnly | methodConfirm,
-	"tune.status":                             methodPlain, // states, counts and amounts, under the names models.list gives
+	"tune.status":                             methodAsksAncestry, // states, counts and amounts, under the names models.list gives; an agent's answer has no amount of an own key
 	"tune.stop":                               methodPersonOnly | methodConfirm,
 	"tune.use":                                methodPersonOnly | methodConfirm,
 	"unlock":                                  methodPlain,

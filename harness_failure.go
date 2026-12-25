@@ -32,9 +32,6 @@ const (
 	HarnessFailureRaiseBudget  = "raise the budget"
 )
 
-// What the question adds, and the end of a run that nobody came to.
-const harnessFailureMaybeCharged = "The first try may have been charged, so the call is only made again when you say so."
-
 // Asks the person what to do about failure: true to call again, on whatever model they picked; else the run's end.
 func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
 	if failure.Code == InferErrorPlanLimit {
@@ -46,9 +43,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	if providerKeyStopped(failure) {
 		return self.providerKeyChoice(ctx, failure)
 	}
-	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 	watched := self.harness.ui.Attached(self.run.Id())
-	if !watched && (!failure.taken || self.harness.trialSettings != nil) {
+	if !watched && (!failure.MaybeCharged() || self.harness.trialSettings != nil) {
 		return false, stop
 	}
 	options := []string{HarnessFailureRetry, HarnessFailureAnotherModel, HarnessFailureLocal}
@@ -58,10 +55,10 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	}
 	message := failure.Message
 	facts := &HarnessUiFacts{Model: failure.Model, Code: failure.Code, Reason: failure.Reason, ProviderText: failure.ProviderText,
-		MaybeCharged: failure.taken}
-	if failure.taken {
-		message = strings.TrimSpace(message + " " + harnessFailureMaybeCharged)
-		stop.errorMessage += ". " + harnessFailureMaybeCharged
+		MaybeCharged: failure.MaybeCharged()}
+	if failure.MaybeCharged() {
+		message = strings.TrimSpace(message + " " + HarnessUiMaybeChargedText)
+		stop.errorMessage += ". " + HarnessUiMaybeChargedText
 	}
 	var until time.Time
 	if !watched {
@@ -96,7 +93,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 	}
 	for {
-		request := &HarnessUiRequest{waitRow: "K-17", unwatched: !watched, waitDeadline: until,
+		// a call that may have been paid pauses the run; a child has no more than its parent's time
+		pauses := failure.MaybeCharged() && self.parent == nil
+		request := &HarnessUiRequest{waitRow: "K-17", unwatched: !watched, waitDeadline: until, pausesRun: pauses,
 			Method:  HarnessUiSelect,
 			Title:   fmt.Sprintf("%s failed: %s", failure.Model, failure.Code),
 			Message: message,
@@ -106,6 +105,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 		var response *HarnessUiResponse
 		var err error
+		askedAt := self.harness.clock.Now()
 		if watched {
 			response, err = self.harness.ui.Ask(ctx, self.run.Id(), self.id, request)
 		} else {
@@ -120,6 +120,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 		if response.Cancelled || response.Value == nil {
 			return false, stop
+		}
+		if pauses {
+			self.resumeDeadline(askedAt)
 		}
 		switch *response.Value {
 		case HarnessFailureRetry:

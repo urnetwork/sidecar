@@ -1,6 +1,6 @@
 // ur mail status in a network made before mail's rules: who can change it and how, and nothing where all is well.
 
-package main
+package cli
 
 import (
 	"strings"
@@ -38,5 +38,20 @@ func TestUrMailStatusSaysTheRulesAreMissing(t *testing.T) {
 				t.Errorf("%s: %q lacks %q", c.name, said, part)
 			}
 		}
+	}
+}
+
+// Where the rules give the person no address, ur mail address add says so before it turns mail on or files a request.
+func TestUrMailAddressAddSaysThatTheRulesAreMissing(t *testing.T) {
+	approvalId := sidecar.Id{0x5a, 12}
+	client := newTestUrMailTerminalClient()
+	client.pending = &approvalId
+	client.setStatus(&sidecar.MailClientStatus{Rules: &sidecar.MailRulesStatus{Admin: true, MayTurnOn: true}})
+	cli, terminal := startTestUrMailTerminal(t, client, nil, "y", "y")
+	code := cli.main(t.Context(), []string{"ur", "mail", "address", "add", "bo"})
+	stdout, stderr := terminal.output()
+	if code != urExitFailed || stdout != "" || !strings.Contains(stderr, "no address was made") || !strings.Contains(stderr, "ur admin settings --feature mail_rules") ||
+		strings.Contains(stderr, "mail is on") || terminal.tty.written.Len() != 0 {
+		t.Errorf("exit %d: %q %q, asked %q", code, stdout, stderr, terminal.tty.written.String())
 	}
 }
