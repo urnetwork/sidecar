@@ -22,6 +22,7 @@ import (
 	"slices"
 )
 
+// One item of a list, in the exact bytes around and in it: a list that nobody edited is written back as it was.
 type aclEditItem struct {
 	before []byte
 	note   []byte
@@ -31,6 +32,7 @@ type aclEditItem struct {
 	after  []byte
 }
 
+// A list of the document taken apart, with the bytes before its first item and after its last.
 type aclEditList struct {
 	head  []byte
 	items []*aclEditItem

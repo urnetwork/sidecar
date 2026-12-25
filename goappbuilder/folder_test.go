@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -111,24 +110,6 @@ func TestFolderRunnerReadsAsMuchAsTheToolDoes(t *testing.T) {
 	}
 	if _, err := runner.read(&goapp.ToolFile{ToolchainFile: "../lib/fmt.a"}); err == nil {
 		t.Error("a file outside of the toolchain")
-	}
-}
-
-// ur.app holds signed code alone beside its programs.
-func TestDesktopToolchainInAMacsApp(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("an app's folders are a Mac's")
-	}
-	contents := t.TempDir()
-	for _, name := range []string{"MacOS", "Helpers/" + DesktopToolName, "Resources/" + DesktopLibraryName} {
-		if err := os.MkdirAll(filepath.Join(contents, name), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for appFolder, name := range map[string]string{"Helpers": DesktopToolName, "Resources": DesktopLibraryName} {
-		if path, err := besideProgram(filepath.Join(contents, "MacOS"), appFolder, name); err != nil || path != filepath.Join(contents, appFolder, name) {
-			t.Errorf("%s: %q, %v", name, path, err)
-		}
 	}
 }
 

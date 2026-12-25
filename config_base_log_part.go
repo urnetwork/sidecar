@@ -1,6 +1,6 @@
 // What of a base the log alone gives, and no config head: the members with their roles, the sidecars, delegations,
-// registered keys, open proposals, designations, ring and enclave tags its rows hold as of its fold, and the number of
-// signatures its header names (DESIGN §7.9's base row). Every verifier present at the base holds them itself, api and
+// registered keys, open proposals, designations, ring, enclave tags, own roles' rights and stores given over to the hosted
+// store its rows hold as of its fold, and the number of signatures its header names (DESIGN §7.9's base row). Every verifier present at the base holds them itself, api and
 // the gates that open no head included, so none takes them on the word of the one device that signed the base: a reader
 // that opens the head compiles it and compares the rows whole (CheckConfigBase), and the others compare this part. A
 // device that starts at a base holds no log to compare with: where it opens the head, the log's entries in it give this
@@ -29,6 +29,8 @@ func configLogPart(rows *ConfigCompileRows) (*bridge.ProjectionRows, error) {
 		Indexers:       configSortRows(rows.Indexers, configIndexerRowKey, "indexers", &sortErr),
 		Ring:           configSortRows(rows.Ring, configRingRowKey, "ring", &sortErr),
 		TagClaims:      configSortRows(rows.TagClaims, (*bridge.TagClaimRow).GetTagId, "tag_claims", &sortErr),
+		RoleRights:     configSortRows(rows.RoleRights, (*bridge.RoleRightsRow).GetRoleId, "role_rights", &sortErr),
+		HostedMerges:   configSortRows(rows.HostedMerges, (*bridge.HostedMergeRow).GetSourceGenesisSha256, "hosted_merges", &sortErr),
 	}
 	return part, sortErr
 }
@@ -60,6 +62,8 @@ func configCompareLogPart(rows *bridge.ProjectionRows, part *bridge.ProjectionRo
 		{name: "indexers", equal: configRowsEqual(rows.GetIndexers(), part.GetIndexers())},
 		{name: "ring", equal: configRowsEqual(rows.GetRing(), part.GetRing())},
 		{name: "tag_claims", equal: configRowsEqual(rows.GetTagClaims(), part.GetTagClaims())},
+		{name: "role_rights", equal: configRowsEqual(rows.GetRoleRights(), part.GetRoleRights())},
+		{name: "hosted_merges", equal: configRowsEqual(rows.GetHostedMerges(), part.GetHostedMerges())},
 	} {
 		if !c.equal {
 			return fmt.Errorf("rows: %s are not the log's at the fold", c.name)

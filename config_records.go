@@ -85,6 +85,7 @@ var configStatementTypes = map[bridge.SignedType]configStatementType{
 	bridge.SignedType_SIGNED_AUTHORITY_COSIGN:   {purpose: bridge.SignedPurposeAuthority, body: (*protocol.AuthorityCosign)(nil)},
 	bridge.SignedType_SIGNED_RECOVERY_VETO:      {purpose: bridge.SignedPurposeAuthority, body: (*protocol.RecoveryVeto)(nil)},
 	bridge.SignedType_SIGNED_PROJECTION_HEADER:  {purpose: bridge.SignedPurposeAuthority, body: (*bridge.ProjectionHeader)(nil)},
+	bridge.SignedType_SIGNED_ROLE_RIGHTS:        {purpose: bridge.SignedPurposeAuthority, body: (*bridge.RoleRights)(nil)},
 
 	bridge.SignedType_SIGNED_BRIDGE_BLOCK:    {purpose: bridge.SignedPurposeBridge, body: (*bridge.BridgeBlock)(nil)},
 	bridge.SignedType_SIGNED_BRIDGE_ADDRESS:  {purpose: bridge.SignedPurposeBridge, body: (*bridge.BridgeAddress)(nil)},

@@ -54,7 +54,8 @@ func newHarnessScriptedRouter(t *testing.T, entries ...*InferCatalogEntry) *harn
 	if len(entries) == 0 {
 		entries = []*InferCatalogEntry{testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)}
 	}
-	catalog, err := NewInferCatalog(entries, DefaultInferSettings())
+	// not NewInferCatalog, which refuses the rows of a person's own key
+	catalog, err := newInferCatalog(entries, nil, "", DefaultInferSettings())
 	if err != nil {
 		t.Fatal(err)
 	}

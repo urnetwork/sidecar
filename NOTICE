@@ -47,8 +47,9 @@ desktops and cloud computers, github.com/tetratelabs/wazero v1.12.0 (Apache-2.0,
 
 cmd/gotoolchain makes the compiler, linker and standard library that apps build Go apps with, from
 the source of Go 1.27.5 (BSD-3-Clause, Copyright 2009 The Go Authors), changed only as the patches in
-cmd/gotoolchain/tool/ and cmd/gotoolchain/library/ say. The patches hold lines of that source. No Go
-module of this repository links any of it. Its license is the one below that rg_pattern_exec.go shares.
+cmd/gotoolchain/tool/ and cmd/gotoolchain/library/ say. The patches hold lines of that source. A
+release's ur has the compiler, the linker and the library inside it. Go's license is the one below
+that rg_pattern_exec.go shares.
 Parts of the compiler, the linker and the runtime come from Inferno, under this license:
 
 Copyright © 1994-1999 Lucent Technologies Inc. All rights reserved.

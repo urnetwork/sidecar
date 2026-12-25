@@ -199,6 +199,11 @@ type sidecarStorageDevice struct {
 	pairingJournal    sync.Mutex
 	pairingStatusOnce sync.Once
 	pairing           any
+	// The runner of a move to a Team's storage, typed in storage_move_run.go on the legs that have it, and whether the
+	// host said that its connection costs by the byte.
+	movesLock sync.Mutex
+	moves     any
+	metered   *bool
 }
 
 // Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer

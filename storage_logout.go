@@ -9,8 +9,8 @@
 //	own      no other device and no other person stands in that log. An old device that a start over keeps here is no
 //	         other: nobody else has its keys, and a sign-out takes them too
 //	shared   another does, however long it has been offline
-//	unknown  the stores here can't be listed, the store doesn't open, its log doesn't read, or a move's second store
-//	         stands beside it
+//	unknown  the stores here can't be listed, or one is open that isn't listed, the store doesn't open, as on a host with
+//	         no engines, its log doesn't read, or a move's second store stands beside it
 //	none     no directory, a log not begun, or a store whose every repo a finished move freed: what is left there is
 //	         nobody's any more, and it goes unasked
 //
@@ -106,6 +106,10 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 	if err != nil {
 		// a store may be there all the same, so the person can still leave it here
 		self.sidecar.log.Warningf("[storage]a sign-out can't list the stores here: %s", err)
+		return unknown, nil
+	}
+	if service := self.Service(); service != nil && !slices.Contains(names, service.directory) {
+		self.sidecar.log.Warningf("[storage]a sign-out doesn't find the store here that is open")
 		return unknown, nil
 	}
 	placeIds, left := []Id{{}}, false

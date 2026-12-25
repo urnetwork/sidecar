@@ -238,11 +238,15 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 				}
 				return run.Host(service)
 			},
-			PublishBurned: func(ctx context.Context, sidecarId sidecar.Id, labels []string) ([]string, error) {
-				if sidecarId != admission.Owner().SidecarId {
-					return nil, fmt.Errorf("a device that burned nothing published %d labels", len(labels))
+			PublishBurned: func(ctx context.Context, sidecarId sidecar.Id, labels []string, takenBack bool) (*sidecar.MailBurnedResult, error) {
+				if sidecarId != admission.Owner().SidecarId || takenBack {
+					return nil, fmt.Errorf("a device that burned nothing published %d labels, or took them back", len(labels))
 				}
-				return burned(ctx, labels)
+				published, err := burned(ctx, labels)
+				if err != nil {
+					return nil, err
+				}
+				return &sidecar.MailBurnedResult{Published: published}, nil
 			},
 		})
 		mxHost := world.Mail.Settings().MxHost()

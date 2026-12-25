@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -33,6 +34,15 @@ var leftOutCommands = []string{"cmd/asm", "cmd/cgo"}
 // cmd/dist leaves the same files out (ignorePrefixes, ignoreSuffixes).
 var leftOutPrefixes = []string{".", "_", "#"}
 var leftOutSuffixes = []string{"_test.s", "_test.go", ".pgo", "~"}
+
+// Go's flag package is copied too, so the tools have one of their own. The linker's package variables claim their flags as
+// a program starts, and ur links the tools (embed.go): on the standard library's one flag set those names would stand
+// among the names of everything else in ur.
+var ownDirectories = []bootstrapDirectory{{path: "flag"}}
+
+// The build tag that Go's own copy is built with: the tools then report nothing to Go's telemetry. It is settled in the
+// copy, since a tag of a whole build would reach the standard library too.
+const bootstrapTag = "compiler_bootstrap"
 
 // The two commands' documentation, which is of package main. The copy makes a package of each command (tool/), and a
 // folder holds one package.
@@ -213,6 +223,34 @@ func readCopyFiles(source fs.FS, directories []bootstrapDirectory, backends []st
 	return copyFiles, nil
 }
 
+// The file as a build with bootstrapTag has it, without the tag, and false for one that such a build leaves out.
+func settleBootstrapTag(filePath string, content []byte) ([]byte, bool, error) {
+	start := 0
+	for line := range strings.Lines(string(content)) {
+		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "package ") {
+			break
+		}
+		if constraint.IsGoBuild(text) {
+			expression, err := constraint.Parse(text)
+			if err != nil {
+				return nil, false, fmt.Errorf("%s: %w", filePath, err)
+			}
+			switch expression.String() {
+			case bootstrapTag:
+				return slices.Concat(content[:start], content[start+len(line):]), true, nil
+			case "!" + bootstrapTag:
+				return nil, false, nil
+			}
+			if strings.Contains(text, bootstrapTag) {
+				return nil, false, fmt.Errorf("%s: %s together with another tag: %s", filePath, bootstrapTag, text)
+			}
+		}
+		start += len(line)
+	}
+	return content, true, nil
+}
+
 // Moves a file's imports of the copied packages under copyModulePath. An import of an internal/ package that isn't copied
 // is an error, as in cmd/dist: only the release's own tools may use it.
 func rewriteImports(filePath string, content []byte, isCopied func(packagePath string) bool) ([]byte, error) {
@@ -244,6 +282,8 @@ func rewriteImports(filePath string, content []byte, isCopied func(packagePath s
 				return nil, fmt.Errorf("%s: imports %s, which only Go's own tools may use", filePath, importPath)
 			}
 			replacement = strconv.Quote(copyModulePath + "/" + importPath)
+		case importPath == "flag" && isCopied(importPath):
+			replacement = strconv.Quote(copyModulePath + "/" + importPath)
 		default:
 			continue
 		}
@@ -266,7 +306,7 @@ func copyTools(source fs.FS, changes fs.FS) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	copyFiles, err := readCopyFiles(source, directories, backends)
+	copyFiles, err := readCopyFiles(source, slices.Concat(directories, ownDirectories), backends)
 	if err != nil {
 		return nil, err
 	}
@@ -275,12 +315,21 @@ func copyTools(source fs.FS, changes fs.FS) (map[string][]byte, error) {
 	}
 
 	copiedPackages := map[string]bool{}
-	for filePath := range copyFiles {
-		if strings.HasSuffix(filePath, ".go") {
+	importErrs := []error{}
+	for filePath, content := range copyFiles {
+		if !strings.HasSuffix(filePath, ".go") {
+			continue
+		}
+		settled, kept, err := settleBootstrapTag(filePath, content)
+		if err != nil {
+			importErrs = append(importErrs, err)
+		} else if !kept {
+			delete(copyFiles, filePath)
+		} else {
+			copyFiles[filePath] = settled
 			copiedPackages[path.Dir(filePath)] = true
 		}
 	}
-	importErrs := []error{}
 	for filePath, content := range copyFiles {
 		if !strings.HasSuffix(filePath, ".go") {
 			continue

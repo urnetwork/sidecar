@@ -147,6 +147,9 @@ type smtpDomainRetry struct {
 	unreachedCount int
 	// whether a connection was lost after it answered, and retried soon for it
 	brokenRetried bool
+	// about what the send uploads (SmtpDomainOutcome.UploadByteCount), under the sender's stateLock: an app's read of a
+	// queued send comes while it runs
+	uploadByteCount uint64
 }
 
 // How soon a send whose connection was lost is tried again: reached when the edge had answered its preamble. false for
@@ -564,6 +567,10 @@ func (self *SmtpSender) sendClaimed(ctx context.Context, message *SmtpOutboundMe
 		domainPlan.progress = progress
 		outcomes.set(&SmtpDomainOutcome{Domain: domainPlan.domain, Outcome: SmtpOutcomeQueued, UpdateTime: now, progress: progress.record}, earlier)
 		toSend = append(toSend, domainPlan)
+		// a mode that cannot be read is met again, and told, at the domain's own send
+		if mode, err := self.args.Pins.DomainMode(domainPlan.domain); err == nil {
+			self.keepUpload(message.EffectKey, domainPlan.domain, plan.uploadByteCount(domainPlan, mode))
+		}
 	}
 	// queued as each starts, before any connection, so a crash between MAIL and the result is seen; at the holder where
 	// the outbox claims it there
@@ -630,6 +637,29 @@ func (self *SmtpSender) domainRetry(effectKey []byte, domain string) *smtpDomain
 		self.domainRetries[key] = retry
 	}
 	return retry
+}
+
+// Keeps what one domain's send uploads until its outcome is an end. 0, for not known, leaves what is kept.
+func (self *SmtpSender) keepUpload(effectKey []byte, domain string, uploadByteCount uint64) {
+	if uploadByteCount == 0 {
+		return
+	}
+	retry := self.domainRetry(effectKey, domain)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	retry.uploadByteCount = uploadByteCount
+}
+
+// Sets the upload of each queued outcome of the send this sender has taken up, and 0 at the rest.
+func (self *SmtpSender) fillUploads(effectKey []byte, outcomes []*SmtpDomainOutcome) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, outcome := range outcomes {
+		outcome.UploadByteCount = 0
+		if retry := self.domainRetries[string(effectKey)+"\x00"+outcome.Domain]; retry != nil && outcome.Outcome == SmtpOutcomeQueued {
+			outcome.UploadByteCount = retry.uploadByteCount
+		}
+	}
 }
 
 // Forgets a domain's retry state once its outcome is an end.
@@ -852,6 +882,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		}
 		if connectionResult.Proof != nil && connectionResult.Proof.Mode != 0 {
 			outcome.Mode = SmtpMode(connectionResult.Proof.Mode)
+			self.keepUpload(message.EffectKey, domain, plan.uploadByteCount(domainPlan, outcome.Mode))
 		}
 		if self.log.V(2).Enabled() {
 			self.log.Infof("[smtp]send %s: %s\n", hex.EncodeToString(message.EffectKey), connectionResult.describe())

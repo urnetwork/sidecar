@@ -11,8 +11,8 @@
 //	               is parked or suspended), no cascade voiding it, and s reading the config at t
 //	covered(s, R)  s was admitted under a Delegation d with delegation(d) in KeyHolders(R, S, t)
 //	reach(d)       the config, in a team network the directory, and each repo a read or write grant naming one of
-//	               d's tags reads (ACL's ReposGrantedToAtoms); a forwarding Delegation's is the config alone, which
-//	               is why it is no delegation(d)
+//	               d's tags reads (ACL's ReposGrantedToAtoms); a Go app's Delegation reaches the granted repos
+//	               alone; a forwarding Delegation's is the config alone, which is why it is no delegation(d)
 //	live(d)        d has not ended, its key has not dropped (key_dropped_at, which TEAM writes at the first Suspend
 //	               or revocation but a reap of one of its agents, and no Unsuspend clears), no compromise cascade
 //	               voids it, and t < its not_after
@@ -200,7 +200,13 @@ func GkmDelegationReaches(view GkmAuthView, delegation *bridge.DelegationRow, re
 	}
 	switch repo.GetKind() {
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_DIRECTORY:
-		return true
+		// a Go app's sidecars read neither (acl_go_app.go)
+		return !configDelegationRowGoApp(delegation)
+	case protocol.RepoKind_REPO_KIND_GENERAL:
+	default:
+		if configDelegationRowGoApp(delegation) {
+			return false
+		}
 	}
 	atoms := make([]Id, 0, len(delegation.GetTagAtoms()))
 	for _, atomBytes := range delegation.GetTagAtoms() {

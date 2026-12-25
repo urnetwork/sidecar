@@ -193,6 +193,9 @@ type SmtpDomainOutcome struct {
 	UpdateTime time.Time
 	// The send's I-11 label.
 	TlsLevel SmtpTlsLevel
+	// queued, on the device that sends it itself: about what the send uploads, in whole MB, as SmtpDomainCheck's. 0
+	// for not known, and on every other device: it stays in this process, so neither or/ nor a paired device has it.
+	UploadByteCount uint64 `json:"-"`
 }
 
 // What Check found for each recipient domain.
@@ -216,6 +219,9 @@ type SmtpDomainCheck struct {
 	// outbox the wait for a prover host.
 	ExpectedDelay time.Duration
 	Prediction    SmtpCheckPrediction
+	// About what a send from this device uploads to the domain, its proofs with it, in whole MB of a million octets.
+	// 0 for not known: the mode is unknown, or another device sends the mail, a paired device's receiver among them.
+	UploadByteCount uint64 `json:"-"`
 }
 
 // Whether the mode is one this version writes, unknown included.

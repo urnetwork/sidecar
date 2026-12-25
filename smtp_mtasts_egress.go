@@ -17,8 +17,8 @@
 // A computer and a phone fetch the policy from their own address over their own HTTPS (mail_component_smtp.go), which
 // this file leaves as it is. A provider can still refuse the request or cut it, so a fetch that failed on the way goes
 // once more by another exit. Past that a failure is SmtpMtaSts's to weigh, as any other failed fetch: a cached policy
-// stands, and without one the mail goes on under TL3's checks, or waits where this device has known the domain under
-// its policy before (SmtpTlsRefusal.PolicyUnfetched).
+// stands, and without one the mail goes on under TL3's checks, and waits where those refuse it
+// (SmtpTlsRefusal.PolicyUnfetched). A person who allowed a domain's mail without authenticated TLS allowed it here too.
 //
 // Nothing here logs. Safe for concurrent use.
 

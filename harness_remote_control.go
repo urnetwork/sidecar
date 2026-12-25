@@ -722,6 +722,12 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		reply.Tune, err = self.link.Tune(ctx, &args)
+	case HarnessRemoteStopAsking:
+		var args HarnessStopAskingCall
+		if self.session != nil || !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		err = self.link.StopAsking(ctx, &args)
 	case "events":
 		if !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused

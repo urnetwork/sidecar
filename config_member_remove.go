@@ -68,6 +68,9 @@ type MemberRevokePlan struct {
 	// The distinct counted members it needs: k of the AdminSet's n for an AdminSet member, else one Owner's or Admin's
 	// device. More than one goes as an AuthorityProposal its cosigns complete.
 	Signatures int
+	// The member is an Owner, and this device's signature is no Owner's own: one has to be among them (config_owner.go).
+	// PlanMemberRevoke alone answers it, since it depends on who signs.
+	NeedsOwner bool
 	// The member's untagged devices it revokes at its position, those not revoked already, in id order.
 	DeviceIds []Id
 	// The tagged agents the member sponsors, which stay: they keep their tags' grants, and autogroup:sponsor resolves
@@ -109,7 +112,7 @@ func (self *ConfigState) MemberRevokePlan(memberId Id) (*MemberRevokePlan, error
 		Pin:        self.Pin(),
 		MemberId:   memberId,
 		Role:       member.GetRole(),
-		AdminSet:   configRoleInAdminSet(member.GetRole()),
+		AdminSet:   self.memberManages(memberId),
 		Signatures: 1,
 	}
 	if plan.AdminSet {
@@ -195,7 +198,17 @@ func (self *Sidecar) PlanMemberRevoke(memberId Id) (*MemberRevokePlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return state.MemberRevokePlan(memberId)
+	plan, err := state.MemberRevokePlan(memberId)
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return plan, err
+	}
+	if plan.NeedsOwner = state.needsOwnerBeside(&bridge.MemberRevoke{MemberId: memberId.Bytes()}, identity.SidecarId, []Id{memberId},
+		max(state.timeMs, self.statementTime().UnixMilli())); plan.NeedsOwner {
+		// this device's as a proposal, which waits for the Owner's
+		plan.Signatures = max(plan.Signatures, 2)
+	}
+	return plan, nil
 }
 
 // The verified state a member's removal reads: the installed ConfigAuthority's, or that of an installed authority
@@ -346,7 +359,7 @@ func (self *Sidecar) watchMemberRevoke(authority SidecarAuthority, memberId Id, 
 		}
 	}
 	callback := func(entry *SidecarAuthorityEntry) {
-		if entry == nil || entry.Pin == nil {
+		if entry == nil || entry.Pin == nil || entry.PastHold {
 			return
 		}
 		// inert once it ended: its removal runs off this goroutine, and may come after another entry

@@ -56,8 +56,8 @@ func TestUrMailStatusPrintsTheSender(t *testing.T) {
 	}
 }
 
-// Where ur has no prover, ur mail status says in plain words that this version sends nothing outside the network, before
-// the day from which the network may, and so does ur mail's help; once a release pins the key set, neither does.
+// Where ur has no prover, as with --ephemeral, ur mail status says in plain words that it sends nothing outside the
+// network, before the day from which the network may. ur mail's help never says so.
 func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
 	status := &sidecar.MailClientStatus{Enabled: true, Sender: sidecar.MailClientSenderStatus{Problem: "synthetic reason of a developer", NoProver: true},
 		Standing: &sidecar.AbuseStatus{Standing: sidecar.AbuseStandingProbation, Verified: true}}
@@ -119,5 +119,27 @@ func TestUrMailStatusTellsATrashThatIsNotEmptied(t *testing.T) {
 	}
 	if told := lines(&sidecar.MailTrashStatus{Left: sidecar.MailTrashLeftClock, SinceTime: since, UnerasedCount: 3}); len(told) != 2 || !strings.Contains(told[1], "3 deleted messages") {
 		t.Errorf("a clock ahead and three messages left: %q", told)
+	}
+}
+
+// A receiver that starts says from when mail comes in, where that is known, and says nothing of it once it receives.
+func TestUrMailStatusSaysWhenMailComesIn(t *testing.T) {
+	serveTime := time.UnixMilli(1798156800000)
+	for _, c := range []struct {
+		receiver sidecar.MailClientReceiverStatus
+		millis   int64
+		line     string
+	}{
+		{receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true}, line: "receiver:   starting"},
+		{
+			receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true, ServeTime: serveTime}, millis: serveTime.UnixMilli(),
+			line: "receiver:   starting: mail comes in from 2026-12-25T00:00:00Z, once this device's key is known everywhere; senders try again until then",
+		},
+		{receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true, Serving: true}, line: "receiver:   receiving until mail is turned off here (ur mail disable)"},
+	} {
+		reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Receiver: c.receiver})
+		if lines := formatUrMailStatus(reply, ""); reply.ServeTimeMillis != c.millis || !slices.Contains(lines, c.line) {
+			t.Errorf("%+v reads %d and %q", c.receiver, reply.ServeTimeMillis, lines)
+		}
 	}
 }

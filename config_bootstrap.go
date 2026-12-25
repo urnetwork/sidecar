@@ -247,6 +247,10 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		return nil, err
 	}
 	rowsSha256 := sha256.Sum256(rows)
+	authFeatures, err := ProjectionHeaderAuthFeatures(rows)
+	if err != nil {
+		return nil, err
+	}
 	signedHeader, err := configSignRecord(args.Sign, bridge.SignedType_SIGNED_PROJECTION_HEADER, &bridge.ProjectionHeader{
 		NetworkId:        args.NetworkId.Bytes(),
 		Version:          1,
@@ -256,6 +260,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		ConfigHeadSha256: bytes.Clone(push.Chain[:]),
 		RowsSha256:       rowsSha256[:],
 		RowsByteCount:    uint32(len(rows)),
+		AuthFeatures:     authFeatures,
 	})
 	if err != nil {
 		return nil, err

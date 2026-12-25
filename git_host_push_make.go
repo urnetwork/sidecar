@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // A worktree's push to its outside host, written down before anything leaves (DESIGN-THIRD-PASS.md entry 6, §57; CO-191;
-// git_host_push.go's record): what the host has now, asked for in a session of its own, against what the worktree has.
+// approval_git_host_push.go's record): what the host has now, asked for in a session of its own, against what the worktree has.
 //
 //	fetch first  a branch whose commit on the host isn't here is refused: nobody could say what the push replaces
 //	rewriting    a branch that would lose commits is refused where the agent didn't ask for that in git's own way
