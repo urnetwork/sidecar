@@ -297,7 +297,8 @@ func (self *evsFileEraseJournal) adopt(repoId Id, target *evsFileEraseTarget, un
 	for _, note := range unfinished {
 		record := &evsFileEraseRecord{
 			recordId: NewId(), repoId: repoId, refId: target.refId, refName: target.refName, path: target.path,
-			version: note.version, paddedSize: target.paddedSize(), route: target.route, begunAt: now, nextTry: now, setAt: now,
+			version: note.version, paddedSize: target.paddedSizeThrough(note.version), route: target.route,
+			begunAt: now, nextTry: now, setAt: now,
 		}
 		if note.refId != target.refId || note.path != target.path || kept[record.erasureId()] {
 			continue
@@ -649,7 +650,7 @@ func (self *EvsRepo) resumeFileEraseKeys(ctx context.Context, record *evsFileEra
 }
 
 // Takes up the file erasures of notes, which evs lists unfinished with no ERASE for ErasureStallAfter: see the file
-// header's stalled row. One whose path this device cannot read now stays stalled, for the next listing.
+// header's stalled row. One whose erased versions this device cannot read whole now stays stalled, for the next listing.
 func (self *EvsRepo) fileEraseTakeUp(ctx context.Context, notes []*evsFileEraseNote) error {
 	journal := self.client.fileEraseJournal()
 	records, err := journal.records()
@@ -669,12 +670,12 @@ func (self *EvsRepo) fileEraseTakeUp(ctx context.Context, notes []*evsFileEraseN
 			self.client.log.Warningf("[evs]the ref of a stalled file erasure was not read: %s", err)
 			continue
 		}
-		history, err := self.History(ctx, &EvsReadArgs{RefName: target.refName, Path: note.path, Fresh: true})
-		if err != nil {
+		// from the erased version down, all of them or none: a size too small would leave documents in the search index
+		// of an erasure that then reads complete
+		if target.versions, err = self.erasureVersionsThrough(ctx, target.refName, note.path, note.version); err != nil {
 			self.client.log.Warningf("[evs]the path of a stalled file erasure was not read: %s", err)
 			continue
 		}
-		target.versions = history.Versions
 		if err := journal.adopt(self.repoId, target, []*evsFileEraseNote{note}); err != nil {
 			return err
 		}
