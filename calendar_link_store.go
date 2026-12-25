@@ -253,6 +253,13 @@ func (self *CalendarLinkStore) list(ctx context.Context, memberId Id) ([]*Calend
 			}
 			continue
 		}
+		if connectionRepoHoldsNone(err) {
+			// another device is making or deleting it this moment, or stopped halfway: no link waits on it
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[calendar]%s holds no link: %v", repoId, err)
+			}
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
