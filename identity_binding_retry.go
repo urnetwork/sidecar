@@ -54,9 +54,22 @@ type sidecarPendingBinding struct {
 	// api refused ByJwt itself: the client was removed, or its token expired while the candidate waited. Only a
 	// bearer that api takes again binds it, so the next enrollment may go past it, whichever action that is.
 	ClientRefused bool `json:",omitempty"`
+	// api named the committed binding as this device's newest when it was last asked, while it refused ByJwt: the device
+	// goes on as before the candidate, also at a start that reaches no api.
+	CommittedStands bool `json:",omitempty"`
 	// the token of the refused candidate whose place this one took. It is kept in the write that took the place, so a kill
 	// right after that write loses no client's removal (finishBinding)
 	PassedByJwt string `json:",omitempty"`
+}
+
+// Writes the candidate over the one secrets holds.
+func (self *sidecarPendingBinding) keep(secrets SidecarSecrets) error {
+	encoded, err := json.Marshal(self)
+	if err != nil {
+		return err
+	}
+	defer clear(encoded)
+	return secrets.Put(sidecarPendingBindingName, encoded)
 }
 
 // The candidate secrets holds, nil for none. The caller clears its seed.
@@ -272,24 +285,86 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 	return VerifySidecarIdentityBinding(pending.Signed)
 }
 
+// The run loop's try at the binding an earlier enrollment left unfinished. The loop waits for it, and with the loop a lock,
+// a logout and an enrollment, and no transport of api's bounds an answer that never comes, so it has a time of its own.
+// Called with enrollLock held.
+func (self *Sidecar) recoverBinding(networkId *Id) (*SidecarIdentityBinding, error) {
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.pendingBindingTimeout())
+	defer cancel()
+	return self.resumeBinding(ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
+}
+
+// Has the run loop try the pending binding again after the retry interval: the device runs no client meanwhile, so
+// nothing else tells the loop that api, or the network, is back.
+func (self *Sidecar) retryPendingBinding() {
+	self.pendingBindingRetry.start(self, self.settings.pendingBindingRetryInterval(), func(context.Context) (bool, error) {
+		self.wake()
+		return false, nil
+	})
+}
+
+// The time a start's try at a pending binding has.
+func (self *SidecarSettings) pendingBindingTimeout() time.Duration {
+	if self.PendingBindingTimeout <= 0 {
+		return DefaultSidecarSettings().PendingBindingTimeout
+	}
+	return self.PendingBindingTimeout
+}
+
+// The retry interval of a pending binding.
+func (self *SidecarSettings) pendingBindingRetryInterval() time.Duration {
+	if self.PendingBindingRetryInterval <= 0 {
+		return DefaultSidecarSettings().PendingBindingRetryInterval
+	}
+	return self.PendingBindingRetryInterval
+}
+
+// Whether the device goes on as before a binding that the run loop's try did not finish, err saying why: where api refused
+// the binding for good, so that nothing is pending any more, and where it refuses the candidate's client and still names
+// the committed binding as the newest. What it said of that last stands until it says otherwise, so a device that ran
+// beside such a candidate runs too where it starts with no network. Called with enrollLock held.
+func (self *Sidecar) goesOnBeforeBinding(ctx context.Context, secrets SidecarSecrets, err error) bool {
+	pending, loadErr := loadSidecarPendingBinding(secrets)
+	if loadErr != nil || errors.Is(err, ErrSidecarRestored) {
+		// a candidate of another machine's says nothing of this one
+		return false
+	}
+	if pending == nil {
+		return true
+	}
+	defer clear(pending.ClientKeySeed)
+	if sidecarBearerRefused(err) {
+		if stands, answered := self.committedBindingStands(ctx, secrets); answered && stands != pending.CommittedStands {
+			pending.CommittedStands = stands
+			if err := pending.keep(secrets); err != nil {
+				self.log.Infof("[identity]what api said beside a refused candidate was not kept: %s", err)
+			}
+		}
+	}
+	return pending.CommittedStands
+}
+
 // Whether api's newest binding of this device is still the one secrets holds, asked with that one's own token. A candidate
 // whose client api refuses was never bound then, so the device goes on as before it, and the next enrollment goes past the
-// candidate. False where api bound it, refuses this token too or does not say.
-func (self *Sidecar) committedBindingStands(ctx context.Context, secrets SidecarSecrets) bool {
+// candidate. False where api bound it or refuses this token too; not answered where it does not say.
+func (self *Sidecar) committedBindingStands(ctx context.Context, secrets SidecarSecrets) (stands bool, answered bool) {
 	record, err := loadSidecarIdentity(secrets)
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer record.keys.erase()
 	byJwt, err := loadSidecarByJwt(secrets)
 	if err != nil {
-		return false
+		return false, false
 	}
 	// the run loop waits for this, and no transport of api's bounds an answer that never comes
 	askCtx, cancel := context.WithTimeout(ctx, self.settings.replacedRemoveTimeout())
 	defer cancel()
 	held, err := self.sidecarApi.withByJwt(byJwt).GetIdentity(askCtx, record.identity.SidecarId, 0)
-	return err == nil && bytes.Equal(held.Binding, record.binding)
+	if err != nil {
+		return false, sidecarBearerRefused(err)
+	}
+	return bytes.Equal(held.Binding, record.binding), true
 }
 
 // Whether the candidate's client is the caller's own, nil for a caller that has none yet.
@@ -367,13 +442,8 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 		if sidecarBearerRefused(err) && !pending.ClientRefused {
 			// marked and kept: one host of api's may refuse the token of a client that lives, and then a retry binds it
 			pending.ClientRefused = true
-			encoded, markErr := json.Marshal(pending)
-			if markErr == nil {
-				markErr = secrets.Put(sidecarPendingBindingName, encoded)
-				clear(encoded)
-			}
-			if markErr != nil {
-				self.log.Infof("[identity]the pending binding's refusal was not kept: %s", markErr)
+			if err := pending.keep(secrets); err != nil {
+				self.log.Infof("[identity]the pending binding's refusal was not kept: %s", err)
 			}
 		}
 		return fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)

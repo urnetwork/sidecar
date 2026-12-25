@@ -54,6 +54,38 @@ func sealColdWriter(t *testing.T, writer *evsTestWriter) *EvsClient {
 	return cold
 }
 
+// A secret written while the device has not heard its network's gate again, as right after its own repo was created, waits
+// for the answer and goes versionless. It went versioned, and each version of the secret was kept for good.
+func TestASecretWaitsForTheGateBeforeItIsWrittenVersioned(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		answeredAt int
+		versioning protocol.EvsVersioning
+	}{
+		{name: "answered at once", answeredAt: 1, versioning: protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS},
+		{name: "answered later", answeredAt: 4, versioning: protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS},
+	} {
+		writer, _ := sealExactWriter(t)
+		client := writer.test.client
+		const path = "later.json"
+		writer.server.know(path)
+		askedCount := 0
+		client.stateLock.Lock()
+		client.format2Source = func() (bool, bool) {
+			askedCount += 1
+			return c.answeredAt <= askedCount, c.answeredAt <= askedCount
+		}
+		client.stateLock.Unlock()
+		if err := writeDeviceSealPaths(t.Context(), client, writer.world.repoId,
+			[]*deviceSealWrite{{Path: path, Content: []byte("secret"), Versionless: true}}, nil); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if versioning := writer.entry(t, path).GetVersioning(); versioning != uint32(c.versioning) {
+			t.Errorf("%s: the secret has versioning %d, want %d", c.name, versioning, c.versioning)
+		}
+	}
+}
+
 func TestDeviceSealExactWriteUsesFreshCapabilityOnColdClient(t *testing.T) {
 	writer, before := sealExactWriter(t)
 	client := sealColdWriter(t, writer)
