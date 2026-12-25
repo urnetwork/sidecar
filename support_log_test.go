@@ -533,6 +533,49 @@ func TestSupportLogReadsWhatItWroteAfterTheDiskWasFull(t *testing.T) {
 	}
 }
 
+// What a full disk took nothing of is written once there is room, with the counts that rode with it and how often the
+// write failed: a daemon that starts on a full disk still tells of its start.
+func TestSupportLogHoldsItsEventsWhileTheDiskIsFull(t *testing.T) {
+	log := openTestSupportLog(t, t.TempDir(), nil, newSupportLogTestClock())
+	log.flush()
+	log.Event(SupportLogCodeAppStarted, SupportLogFieldRelease("1.0"))
+	func() {
+		log.stateLock.Lock()
+		defer log.stateLock.Unlock()
+		log.droppedCount, log.refusedCount = 1, 1
+	}()
+	for _, release := range []string{"2.0", "3.0"} {
+		func() {
+			log.fileLock.Lock()
+			defer log.fileLock.Unlock()
+			newest := log.segments[len(log.segments)-1]
+			file, err := os.OpenFile(log.path(newest.name), os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if log.current != nil {
+				log.current.Close()
+			}
+			log.current = &testSupportLogFullDisk{supportLogFile: file, truncates: true}
+			log.flushWithFileLock()
+		}()
+		log.Event(SupportLogCodeAppStarted, SupportLogFieldRelease(release))
+	}
+	document := testSupportLogBundle(t, log, nil).Document
+	got := []any{}
+	for _, event := range testSupportLogEvents(document, "app.started") {
+		got = append(got, event.Fields["release"])
+	}
+	if !slices.Equal(got, []any{"1.0", "2.0", "3.0"}) {
+		t.Errorf("the ring reads %v", got)
+	}
+	for _, name := range []string{"events_dropped", "field_refused", "write_failed"} {
+		if events := testSupportLogEvents(document, "support_log."+name); len(events) != 1 {
+			t.Errorf("%s reads %+v", name, events)
+		}
+	}
+}
+
 // A bundle of a ring Close has closed, as an app's support screen or ur support logs can ask for while its process
 // stops: it reads what is on disk and writes nothing, neither the segment_unreadable a torn segment an earlier run left
 // takes on a ring's first read nor a count a failed last flush left, and it opens no file again, so nothing reaches

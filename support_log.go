@@ -753,8 +753,8 @@ func (self *SupportLog) run() {
 	}
 }
 
-// Writes the held events to the ring, with the counts of what was dropped, refused or not written since the last
-// flush, and prunes.
+// Writes the held events to the ring, with the counts of what was dropped or refused and of the writes that failed since
+// the last one that did not, and prunes. A native ring holds what it could not write for the next flush.
 func (self *SupportLog) flush() {
 	self.flushEvents(false)
 }
@@ -791,6 +791,7 @@ func (self *SupportLog) flushWithFileLock() {
 	if self.memberPage {
 		pending = keepFreshMemberPageEvents(pending, now-int64(self.settings.RingMaxAge/time.Second))
 	}
+	events := pending
 	// the counts ride with the flush they belong to, past the held events' bound
 	for _, code := range slices.Sorted(maps.Keys(vaultCounts)) {
 		record, _ := self.encodeEvent(now, code, []SupportLogField{vaultCounts[code]})
@@ -815,12 +816,31 @@ func (self *SupportLog) flushWithFileLock() {
 		return
 	}
 	if err := self.appendWithFileLock(now, pending); err != nil {
-		// the events are lost; the next flush records that it happened, never what they said
-		self.log.Warningf("[support_log] write failed: %v", supportLogErrorClass(err))
+		if writeFailedCount == 0 {
+			// once for a disk that stays full, which each flush meets again
+			self.log.Warningf("[support_log] write failed: %v", supportLogErrorClass(err))
+		}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.writeFailedCount += 1
+			if self.memberPage {
+				// a sealed append that failed may have landed, and its page keeps no counts
+				return
+			}
+			// The ring holds nothing of a write that was cut off, so the next flush writes it whole, with how often it
+			// failed. Past the bound by one flush's events at most, for Event holds no more until these are written.
+			self.pending = append(events, self.pending...)
+			if self.vaultCounts == nil {
+				self.vaultCounts = map[SupportLogCode]SupportLogField{}
+			}
+			for code, field := range vaultCounts {
+				field.value += self.vaultCounts[code].value
+				self.vaultCounts[code] = field
+			}
+			self.droppedCount += droppedCount
+			self.refusedCount += refusedCount
+			self.writeFailedCount += writeFailedCount
 		}()
 	}
 	self.pruneWithFileLock(now)
