@@ -8,6 +8,7 @@
 //	tools   the artifacts they come from, unpacked by the daemon, never by the container
 //	tree    the checkout an agent works in and an install's files are read back from
 //	check   a copy of one tree for one check, gone with it, so nothing a check writes is a change of the repository's
+//	fix     such a copy for one tool's own fixes, whose files are read back before it goes
 //	room    one measured agent's own tree, home and scratch (program_template_eval_room.go)
 //	seed    the home every such room gets a copy of
 //
@@ -395,6 +396,61 @@ func templateCheckReport(check *ProgramTemplateCheck) (file string, pattern stri
 	return "", ""
 }
 
+// Removes one copy of a tree, also where its command ran out of time, on time of its own.
+func (self *programTemplateSandbox) dropCopy(ctx context.Context, dir string) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.TemplateStopTimeout)
+	defer cancel()
+	return self.remove(cleanup, dir)
+}
+
+// Whether each command is there for a check in the copy at dir, exec's own error for one the enclave lacks.
+func (self *programTemplateSandbox) holds(ctx context.Context, dir string, commands [][]string) error {
+	asked := map[string]bool{}
+	for _, command := range commands {
+		if asked[command[0]] {
+			continue
+		}
+		asked[command[0]] = true
+		found, err := self.exec(ctx, &programTemplateCommand{dir: dir, check: true, argv: []string{"/bin/sh", "-c", `command -v -- "$1" >/dev/null`, "sh", command[0]}})
+		if err != nil {
+			return err
+		}
+		if found.exitCode != 0 {
+			return &exec.Error{Name: command[0], Err: exec.ErrNotFound}
+		}
+	}
+	return nil
+}
+
+// Runs one tool's fixing command on its own copy of the tree and answers the tree's files as it left them. A tool that
+// leaves findings ends as a red check does, so its exit code says nothing: the checks say what its work is worth.
+func (self *programTemplateSandbox) fix(ctx context.Context, tree map[string]string, base *programTemplateTree, command []string, env map[string]string) (left map[string]string, err error) {
+	if len(command) == 0 {
+		return nil, ErrProgramInvalid
+	}
+	self.checks++
+	dir := fmt.Sprintf("fix-%d", self.checks)
+	if err := self.writeTree(ctx, dir, tree, base); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if removeErr := self.dropCopy(ctx, dir); err == nil {
+			err = removeErr
+		}
+	}()
+	if err := self.holds(ctx, dir, [][]string{command}); err != nil {
+		return nil, err
+	}
+	if _, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(command), env: env, check: true}); err != nil {
+		return nil, err
+	}
+	// a cache, a build and any other file a tool makes is none of its fix
+	return self.readTreeWithout(ctx, dir, func(file string) bool {
+		_, given := tree[file]
+		return !given
+	})
+}
+
 // Runs one check on its own copy of the tree and answers its report and exit code. A report the repository itself holds
 // is not in the copy, so what is read is this run's. A command the enclave lacks answers exec's own error for it.
 func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]string, base *programTemplateTree, check ProgramTemplateCheck, env map[string]string) (data []byte, exit int, err error) {
@@ -417,26 +473,12 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 		return nil, 0, err
 	}
 	defer func() {
-		// the copy goes also when the check ran out of time, on time of its own
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.TemplateStopTimeout)
-		defer cancel()
-		if removeErr := self.remove(cleanup, dir); err == nil {
+		if removeErr := self.dropCopy(ctx, dir); err == nil {
 			err = removeErr
 		}
 	}()
-	asked := map[string]bool{}
-	for _, command := range slices.Concat(check.Setup, [][]string{check.Command}) {
-		if asked[command[0]] {
-			continue
-		}
-		asked[command[0]] = true
-		found, err := self.exec(ctx, &programTemplateCommand{dir: dir, check: true, argv: []string{"/bin/sh", "-c", `command -v -- "$1" >/dev/null`, "sh", command[0]}})
-		if err != nil {
-			return nil, 0, err
-		}
-		if found.exitCode != 0 {
-			return nil, 0, &exec.Error{Name: command[0], Err: exec.ErrNotFound}
-		}
+	if err := self.holds(ctx, dir, slices.Concat(check.Setup, [][]string{check.Command})); err != nil {
+		return nil, 0, err
 	}
 	if file != "" && path.Dir(file) != "." {
 		if _, err := self.must(ctx, &programTemplateCommand{dir: dir, argv: []string{"mkdir", "-p", "--", path.Dir(file)}}); err != nil {
