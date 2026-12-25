@@ -19,17 +19,19 @@ import (
 // The hints stream of the store the client reaches now: nil for the hosted store, whose hints are api's, and for a
 // transport that carries none. On a device that went over to the hosted store while the store it left still moves up it is
 // that store's, which alone has hints of the repos still there; changed closes as that begins or ends, nil where it cannot.
-func (self *EvsClient) storeHintSource() (source StorageHintSource, changed <-chan struct{}) {
-	endpoint := self.http.currentEndpoint()
+// swapped closes as the client goes over to another store than the one source was read of.
+func (self *EvsClient) storeHintSource() (source StorageHintSource, swapped <-chan struct{}, changed <-chan struct{}) {
+	endpoint, swapped := self.http.endpointUntilSwapped()
 	if !endpoint.peerAuthenticated {
 		following, ok := endpoint.following.(storageFollowingHints)
 		if !ok {
-			return nil, nil
+			return nil, swapped, nil
 		}
-		return following.leftHints()
+		source, changed = following.leftHints()
+		return source, swapped, changed
 	}
 	source, _ = endpoint.transport.(StorageHintSource)
-	return source, nil
+	return source, swapped, nil
 }
 
 // Keeps the hints stream of the store the client reaches open into a holder lane of subprotocol's push feed, following
@@ -40,10 +42,8 @@ func (self *EvsClient) runHolderHints(ctx context.Context, subprotocol *Subproto
 		return
 	}
 	for ctx.Err() == nil {
-		// before the endpoint is read, so a swap between the two is not missed
-		swapped := self.http.endpointSwapped()
 		stop := func() {}
-		source, changed := self.storeHintSource()
+		source, swapped, changed := self.storeHintSource()
 		if source != nil {
 			lane, err := subprotocol.HolderLane(source.HintHolderId())
 			if err != nil {
