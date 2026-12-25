@@ -78,6 +78,13 @@ type OauthSettings struct {
 	// (EXACT_HEAD), reads the record again and decides again: 3, as the seal's keeper and a calendar link do. Past it the
 	// write fails, and the call it serves with it. Negative counts as 0.
 	ConnectionWriteRetryCount int
+	// How long a listing of the member's connections, a sign-in's before it saves among them, waits before it reads their
+	// repos again where another of the person's devices is making or deleting one of them at that moment: a quarter of a
+	// second, a repo's group forming in less.
+	ListRepoWait time.Duration
+	// How many times it waits so before the listing ends with the repo's error: 40, ten seconds in all. settings:"zero":
+	// zero waits never.
+	ListRepoWaitCount int `settings:"zero"`
 	// A strict definition's refresh attempt (§25.6, §25.7): its id of 16 random bytes; and how long another device
 	// waits for the attempt's written answer, 30 s, past which (and any grace since the attempt's time) a device that
 	// finds the attempt marks the connection rejected for a lost refresh.
@@ -250,6 +257,8 @@ func DefaultOauthSettings() *OauthSettings {
 		ConnectionMaxCount:        16,
 		ConnectionTokenMaxCount:   8,
 		ConnectionWriteRetryCount: 3,
+		ListRepoWait:              250 * time.Millisecond,
+		ListRepoWaitCount:         40,
 		RefreshAttemptIdByteCount: 16,
 		StrictAttemptWait:         30 * time.Second,
 		StrictAttemptPollInterval: 2 * time.Second,
