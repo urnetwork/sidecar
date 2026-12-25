@@ -1036,6 +1036,10 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	self.left = map[string]int{}
 	for id, left := range result.left {
 		self.left[id] = len(left)
+		if _, waits := uncovered[id]; waits {
+			// which value each held is no longer told: none of those here is gone before they are
+			self.left[id] += self.rewrite.refusedCount()
+		}
 	}
 	if err != nil {
 		return err
@@ -1049,10 +1053,9 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	if err != nil {
 		return err
 	}
-	if !result.finished || erasing || 0 < len(self.record.reader.redactionsOwed(vault)) {
-		// what another device's replacement stands for, or left beside this one's, still opens until its writer erased it, or
-		// this device does once the writer had its time; and the search index lists what was erased until its files are
-		// written again
+	if !result.finished || erasing {
+		// what another device's replacement stands for, or left beside this one's, still opens until it is erased; and the
+		// search index lists what was erased until its files are written again
 		return ErrRedactionHistoryLeft
 	}
 	self.rewrite.log, self.rewrite.revision = self.log, self.revision

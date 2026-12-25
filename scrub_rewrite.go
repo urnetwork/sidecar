@@ -114,6 +114,8 @@ type scrubRewrite struct {
 	// the erasures that did not finish, by id, those this device's journals hold among them (finish): nothing counts as
 	// gone until each did
 	unmade map[Id]*RecordEraseArgs
+	// those among them the search index has no room for, each with when it is tried again
+	refused map[Id]time.Time
 	// the person's memory, a file of the vault beside its record (scrub_rewrite_memory.go); nil for a record no Sidecar
 	// holds
 	memory *scrubMemory
@@ -218,10 +220,16 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 		self.leaveUnmade(args)
 	}
 	for _, erasureId := range slices.SortedFunc(maps.Keys(self.unmade), Id.Cmp) {
-		if err := self.erase(ctx, self.unmade[erasureId]); err != nil {
+		if now.Before(self.refused[erasureId]) {
+			continue
+		}
+		done, err := self.erase(ctx, self.unmade[erasureId])
+		if err != nil {
 			return made, err
 		}
-		made = append(made, erasureId)
+		if done {
+			made = append(made, erasureId)
+		}
 	}
 	for _, owed := range self.record.reader.redactionsOwed(self.vault) {
 		if owed.writerId != self.record.writer.sidecarId && now.Before(time.UnixMilli(owed.sinceMillis).Add(settings.RewriteTakeoverTimeout)) {
@@ -237,25 +245,40 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 				}
 				args.ErasureId = &erasureId
 			}
-			if err := self.erase(ctx, args); err != nil {
+			done, err := self.erase(ctx, args)
+			if err != nil {
 				return made, err
 			}
-			made = append(made, *args.ErasureId)
+			if done {
+				made = append(made, *args.ErasureId)
+			}
 		}
 	}
 	return made, nil
 }
 
 // Whether an erasure of a redaction in the vault has more to do, those of made aside where this device finished them: its
-// entries may still open, or the search index still list them.
+// entries may still open, or the search index still list them. Another device's replacement owes one too, until its
+// writer made it, or this device did once the writer had its time.
 func (self *scrubRewrite) erasing(made []Id) (bool, error) {
 	begun, waits, err := self.record.Eraser().redactionsBegun(self.vault)
 	if err != nil {
 		return true, err
 	}
-	return waits || 0 < len(begun) || slices.ContainsFunc(slices.Collect(maps.Keys(self.record.reader.redactionsOpen(self.vault))), func(id Id) bool {
-		return !slices.Contains(made, id)
-	}), nil
+	reader := self.record.reader
+	return waits || 0 < len(begun) || 0 < len(self.unmade) || 0 < len(reader.redactionsOwed(self.vault)) ||
+		slices.ContainsFunc(slices.Collect(maps.Keys(reader.redactionsOpen(self.vault))), func(id Id) bool { return !slices.Contains(made, id) }), nil
+}
+
+// How many entries an erasure the search index has no room for took the replacements of (erase).
+func (self *scrubRewrite) refusedCount() int {
+	count := 0
+	for erasureId := range self.refused {
+		if args := self.unmade[erasureId]; args != nil {
+			count += len(args.EntryIds)
+		}
+	}
+	return count
 }
 
 // Whether the last finished scan looked for all of values in log as it stands at revision.
@@ -269,14 +292,25 @@ func (self *scrubRewrite) current(log *recordReadLog, revision uint64, values ma
 }
 
 // Makes one erasure, kept as unmade until it is through: a refused one leaves its entries' keys standing while this
-// device's reader counts them erased already.
-func (self *scrubRewrite) erase(ctx context.Context, args *RecordEraseArgs) error {
+// device's reader counts them erased already. False with no error for one the search index has no room for, as in a run
+// of more turns than one CUT lists: it holds up no other, is tried again a RetryInterval on, and the person reads of it.
+func (self *scrubRewrite) erase(ctx context.Context, args *RecordEraseArgs) (bool, error) {
 	self.leaveUnmade(args)
-	if _, err := self.record.Eraser().Erase(ctx, args); err != nil {
-		return err
+	eraser := self.record.Eraser()
+	_, err := eraser.Erase(ctx, args)
+	if errors.Is(err, ErrRecordEraseTooLarge) {
+		if self.refused == nil {
+			self.refused = map[Id]time.Time{}
+		}
+		self.refused[*args.ErasureId] = self.record.writer.clock.Now().Add(eraser.settings.RetryInterval)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	delete(self.unmade, *args.ErasureId)
-	return nil
+	delete(self.refused, *args.ErasureId)
+	return true, nil
 }
 
 // Keeps args as an erasure still to make.
@@ -1092,11 +1126,14 @@ func (self *scrubRewritePass) replace(jobs []*scrubRewriteJob, alone []Id) error
 		}
 		self.scanned[job.row.rootId] = entry.Redacted.EntryId
 	}
-	if err := self.erase(self.ctx, &RecordEraseArgs{
+	made, err := self.erase(self.ctx, &RecordEraseArgs{
 		LogId: self.vault, EntryIds: erased, Reason: RecordErasureReasonRedaction, ErasureId: &erasureId, Source: source,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	self.result.erasureIds = append(self.result.erasureIds, erasureId)
+	if made {
+		self.result.erasureIds = append(self.result.erasureIds, erasureId)
+	}
 	return nil
 }

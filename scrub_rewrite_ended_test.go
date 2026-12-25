@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -206,6 +207,39 @@ func TestRedactionEndsWhereThePersonErasesTheEntryMeanwhile(t *testing.T) {
 		}
 		world.requireGone("violet key", laptop, desktop)
 		testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice)
+	}
+}
+
+// A run of more turns than one CUT of the search index lists: the erasure of an entry of it is refused. That holds up no
+// other entry's, the redaction is not done while the old words still open, and the person reads that one place is left.
+func TestRedactionSaysWhatTheIndexHasNoRoomFor(t *testing.T) {
+	world, _, devices, taps := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	lines := strings.Builder{}
+	for turn := range sidecar.DefaultRecordEraserSettings().CutDocumentCount + 1 {
+		fmt.Fprintf(&lines, `{"type":"user","message":{"role":"user","content":"prompt %d of the violet key"}}`+"\n", turn)
+	}
+	laptop.write(&sidecar.RecordDraft{Kind: sidecar.RecordKindTranscript, Source: sidecar.RecordSourceHook, RunId: &runId,
+		Body: &protocol.TranscriptBody{FirstLine: 1, LineCount: uint32(sidecar.DefaultRecordEraserSettings().CutDocumentCount + 1), Lines: []byte(lines.String())}})
+	notes := laptop.write(testRecordNote(nil, "the violet key"), testRecordNote(nil, "again the violet key"))
+	laptop.redact("violet key")
+	for range 6 {
+		laptop.attempt(1)
+		desktop.attempt(1)
+	}
+	stored := testEraseStored(world, laptop.sidecarId)
+	for _, note := range notes {
+		if item := stored[note.EntryId]; item == nil || item.body != nil {
+			t.Fatal("the refused erasure held up another's")
+		}
+	}
+	if progress := laptop.progress(); progress.Done || progress.Text() != "Redacting: 1 place cannot be rewritten" {
+		t.Fatalf("with an erasure refused the person reads %q: %+v", progress.Text(), progress)
+	}
+	if count := len(taps[0].erases); count != 2 && count != 1 {
+		t.Fatalf("%d ERASEs", count)
 	}
 }
 
