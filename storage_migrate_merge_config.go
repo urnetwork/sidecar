@@ -602,7 +602,7 @@ func storageMergeOwnName(ctx context.Context, args *StorageMergeArgs) (*StorageM
 		return nil, fmt.Errorf("%w: no identity to know this device's name by", ErrStorageMergeRefused)
 	}
 	if args.Config == nil {
-		return storageMergeOwnNameUnsigned(ctx, args, sourceIdentity.SidecarId)
+		return storageMergeOwnNameUnsigned(ctx, args, sourceIdentity.SidecarId, identity.SidecarId)
 	}
 	nameOf := func(names []*StorageConfigName, clientId Id) string {
 		for _, name := range names {
@@ -648,9 +648,9 @@ func storageMergeOwnName(ctx context.Context, args *StorageMergeArgs) (*StorageM
 
 // The config merge of an engine with no seam, which writes no name: one that only the source gives this device is left
 // behind.
-func storageMergeOwnNameUnsigned(ctx context.Context, args *StorageMergeArgs, sidecarId Id) (*StorageMergeResult, error) {
+func storageMergeOwnNameUnsigned(ctx context.Context, args *StorageMergeArgs, sourceSidecarId Id, sidecarId Id) (*StorageMergeResult, error) {
 	result := &StorageMergeResult{}
-	isNamed, err := storageConfigNamesSidecar(ctx, args.Source, sidecarId, args.Settings.ConfigPolicyMaxByteCount)
+	isNamed, err := storageConfigNamesSidecar(ctx, args.Source, sourceSidecarId, args.Settings.ConfigPolicyMaxByteCount)
 	if err != nil {
 		return nil, err
 	}
