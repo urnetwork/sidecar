@@ -758,7 +758,7 @@ func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
 			link = newHarnessCodexLink(driven)
 		}
 		received := make(chan error, 1)
-		func() {
+		held := func() bool {
 			// as while a write waits for the harness to read its input
 			driven.inputLock.Lock()
 			defer driven.inputLock.Unlock()
@@ -768,10 +768,14 @@ func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
 				if err != nil {
 					t.Errorf("%s: %s: %v", c.name, c.line, err)
 				}
+				return false
 			case <-time.After(testScaled(60 * time.Second)):
-				t.Fatalf("%s: the answer to %s held up the reader", c.name, c.line)
+				return true
 			}
 		}()
+		if held {
+			t.Fatalf("%s: the answer to %s held up the reader", c.name, c.line)
+		}
 		answer, err := bufio.NewReader(reader).ReadString('\n')
 		if err != nil || !strings.Contains(answer, c.id) {
 			t.Errorf("%s: %s was answered with %q, %v", c.name, c.line, answer, err)

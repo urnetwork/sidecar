@@ -14,8 +14,6 @@ import (
 // has; a call that says nothing ends at its bound as before.
 func TestUrCallOutlastsItsWaitForTheLog(t *testing.T) {
 	const callTimeout = 2 * time.Second
-	// closed once the daemon has the call that waits, and once that call is past its first bound
-	waiting, past := make(chan struct{}), make(chan struct{})
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, waits := range []bool{true, false} {
 			name := map[bool]string{true: "test.waits", false: "test.silent"}[waits]
@@ -25,10 +23,9 @@ func TestUrCallOutlastsItsWaitForTheLog(t *testing.T) {
 					if err := call.Notify(sidecar.DaemonLogWaitMethod, wait); err != nil {
 						return nil, err
 					}
-					close(waiting)
 				}
 				select {
-				case <-past:
+				case <-time.After(callTimeout + callTimeout/2):
 					return "answered", nil
 				case <-ctx.Done():
 					return nil, ctx.Err()
@@ -41,27 +38,15 @@ func TestUrCallOutlastsItsWaitForTheLog(t *testing.T) {
 	cli, _, stderr := newTestUrCli(started.socketPath)
 	cli.settings.CallTimeout = callTimeout
 	answer := ""
-	answered := make(chan error, 1)
-	go func() { answered <- cli.callDaemon(t.Context(), "test.waits", nil, false, &answer) }()
-	select {
-	case <-waiting:
-	case err := <-answered:
-		t.Fatalf("a call that waits for the log ended before the log came: %q, %v", answer, err)
-	}
-	// a call that says nothing, begun after the one that waits: once it ends at its bound, the other is past its own
-	silent, _, _ := newTestUrCli(started.socketPath)
-	silent.settings.CallTimeout = callTimeout
-	unanswered := ""
-	if err := silent.callDaemon(t.Context(), "test.silent", nil, false, &unanswered); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("a call past its bound: %q, %v", unanswered, err)
-	}
-	close(past)
-	if err := <-answered; err != nil || answer != "answered" {
+	if err := cli.callDaemon(t.Context(), "test.waits", nil, false, &answer); err != nil || answer != "answered" {
 		t.Fatalf("a call that waits for the log: %q, %v", answer, err)
 	}
 	if said := stderr.String(); !strings.HasPrefix(said, "ur: waiting up to 2 s for this device to read the network's log: this device's disk is full") ||
 		strings.Count(said, "\n") != 1 || strings.Contains(said, "\x1b") {
 		t.Fatalf("the person reads %q", said)
+	}
+	if err := cli.callDaemon(t.Context(), "test.silent", nil, false, &answer); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a call past its bound: %v", err)
 	}
 }
 
