@@ -878,13 +878,20 @@ type indexerStoreEnd struct {
 }
 
 // The ends of every store designation state holds beside subjectId's, in the order that never has an older word hold the
-// store between two of them: the newest first, the store indexer's after each that stands.
+// store between two of them: the newest first, the store indexer's after each that stands. A paired device's keeps no
+// service, since the log takes a designation of one for the store alone. Nor does a suspended or parked device's whose
+// services do not open here: it runs none now, and a device the person may have lost keeps the store from no other.
 func (self *Sidecar) indexerStoreEnds(state *ConfigState, subjectId Id) ([]*indexerStoreEnd, error) {
 	ends := []*indexerStoreEnd{}
 	for _, indexer := range state.otherStoreDesignations(subjectId) {
-		services, err := self.indexerServices(state, indexer)
-		if err != nil {
-			return nil, err
+		subject := state.SidecarRow(indexer.SidecarId)
+		services := []protocol.IndexerService{}
+		if !configRowPaired(subject) {
+			opened, err := self.indexerServices(state, indexer)
+			if err != nil && subject.GetParkedAt() == 0 && !state.Suspended(indexer.SidecarId) {
+				return nil, err
+			}
+			services = opened
 		}
 		ends = append(ends, &indexerStoreEnd{
 			statement: &protocol.IndexerSet{SidecarId: indexer.SidecarId.Bytes(), Scope: indexer.Scope, Retire: len(services) == 0},
@@ -973,8 +980,9 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		// the store indexer's re-designation keeps store: dropping it is a migration's act (storage-moves)
 		if state, err := self.verifiedConfigState(); err == nil && designation.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
 			if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId == subjectId {
-				if slices.ContainsFunc(state.Indexers(), func(other ConfigIndexer) bool { return other.Store && other.SidecarId != subjectId }) {
-					// signed again, this one is the newest and the store the other's, which is no word of the person's here
+				if 0 < len(state.otherStoreDesignations(subjectId)) {
+					// signed again, this one is the newest and the store the other's, a suspended or parked device's once that
+					// ends, which is no word of the person's here
 					return indexerStoreRefused(indexerStoreRefusedSeveral)
 				}
 				statement.Store = true

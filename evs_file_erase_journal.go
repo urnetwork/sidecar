@@ -30,7 +30,8 @@
 //	         still lists it unfinished, this device keeps a record of it too, so it ends though that device is gone
 //	unlisted a record goes only once the search index's erasure set lists nothing of an erasure that no ERASE of its own
 //	         ends, since a later erasure, a drop or a purge took its content: only an ERASE that says it complete lets a
-//	         later CUT drop it (IndexEraser.Unlist). On a device without the right it stays listed
+//	         later CUT drop it (IndexEraser.Unlist). While the repo is locked the record waits, held. On a device without
+//	         the right it stays listed
 //	stalled  so it does where a person lists the repo's erasures here, this device may erase there, and evs shows one
 //	         with no ERASE for ErasureStallAfter: nobody need erase the file at the path since, which its own words would
 //	         have them do, and nobody can where a later erasure of the path is complete (fileEraseTakeUp). It is
@@ -486,6 +487,10 @@ func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEra
 		if err := self.fileEraseUnlist(ctx, record.target(), record.erasureId()); err != nil {
 			return err
 		}
+	} else if repo, err := self.repoRow(); record.route == EvsFileEraseKeys && err == nil &&
+		repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED {
+		// a lock ends, and nobody else takes the erasure off the search index's set
+		return nil
 	}
 	self.fileEraseForget(record)
 	return nil

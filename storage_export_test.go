@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -852,4 +853,27 @@ func TestStorageExportFolder(t *testing.T) {
 	if files := listed(); len(files) != 1 || files["a/d"] != 4 {
 		t.Fatalf("after the removals the folder lists %v", files)
 	}
+}
+
+// An export's own directory takes no other export: an import of it reads the one its manifest signs, whose list names none
+// of the other's files, and would refuse it for them. The folder that holds the directory takes the next one.
+func TestStorageExportIntoAnExportIsRefused(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	root := t.TempDir()
+	first, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := storageExportTestTree(t, root)
+	refusal := (*sidecar.StorageRefusalError)(nil)
+	if _, err := store.export(t, filepath.Join(root, first.Directory), 0); !errors.As(err, &refusal) || refusal.Code != sidecar.StorageRefusalFolder {
+		t.Fatalf("an export into %s: %v", first.Directory, err)
+	}
+	if after := storageExportTestTree(t, root); !maps.Equal(after, before) {
+		t.Fatalf("a refused export left %d files where %d were", len(after), len(before))
+	}
+	if second, err := store.export(t, root, 0); err != nil || second.Directory == first.Directory {
+		t.Fatalf("an export beside it: %v", err)
+	}
+	storageExportTestWhole(t, root, first.Directory, storageExportTestLive(t, store.backend))
 }
