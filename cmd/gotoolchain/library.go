@@ -181,8 +181,9 @@ const bridgeImportPath = "github.com/urnetwork/" + "sidecar/ur"
 // The package that it imports in turn, by whichever path a release gave it.
 var bridgeWirePath = regexp.MustCompile(`"github\.com/urnetwork/sidecar(/v[0-9]+)?/protocol/wire"`)
 
-// Adds the bridge's two packages to the library, ur and what it speaks to its app with, which is protocol/wire in the
-// release's source and ur/wire in the library. They import the standard library alone, so they are built as a module of their own, and the root's requirements stay out of it.
+// Adds the bridge's two packages to the library: ur, and what it speaks to its app with, which is protocol/wire in the
+// release's source and ur/wire in the library. They import the standard library alone, so they are built as a module of
+// their own, and the root's requirements stay out of it.
 func buildBridge(libraryRoot string, bridgeDirectory string, workDirectory string, outputDirectory string, library []manifestPackage) ([]manifestPackage, error) {
 	files := map[string][]byte{"go.mod": []byte("module " + bridgeImportPath + "\n\ngo " + strings.TrimPrefix(goVersion, "go") + "\n")}
 	folderSources := map[string]string{"": bridgeDirectory, "wire": filepath.Join(bridgeDirectory, "..", "protocol", "wire")}
