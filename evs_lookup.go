@@ -185,7 +185,19 @@ func ParseEvsEffectRef(effectRef []byte) (Id, uint64, error) {
 }
 
 // Finds the path's first version after args.BaseVersion and whether it is the effect args names: see the file header.
+// Where the ref's pin fell before the content of the version found was read, that version may be of a history lost, and
+// the path is looked up again from its head, at most EvsSettings.ReadStaleRetryCount times (errEvsRoundStale).
 func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLookupResult, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		result, err := self.lookupOnce(ctx, args)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return result, err
+		}
+	}
+}
+
+// Lookup's one walk, its head read past evs's head cache.
+func (self *EvsRepo) lookupOnce(ctx context.Context, args *EvsLookupArgs) (*EvsLookupResult, error) {
 	if args != nil {
 		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
 			return nil, err
