@@ -86,6 +86,9 @@ type OauthSettings struct {
 	// While it waits on another device's strict attempt, a device reads the record again at least every 2 s, a
 	// reading, besides each change its repo's watch reports (CONN-M13-06).
 	StrictAttemptPollInterval time.Duration
+	// A strict token's presentation goes on without the call that asked for it, to its answer's write (oauth_present.go):
+	// at most 2 minutes, a reading, past an exit's replacements and a store that comes back. Positive.
+	StrictPresentTimeout time.Duration
 	// A rotating definition's new refresh token (Microsoft's) is written back only once the stored one is 7 days old,
 	// so an hour of refreshes shows storage no write (§25.6).
 	RotatingWriteBackAge time.Duration
@@ -253,6 +256,7 @@ func DefaultOauthSettings() *OauthSettings {
 		RefreshAttemptIdByteCount: 16,
 		StrictAttemptWait:         30 * time.Second,
 		StrictAttemptPollInterval: 2 * time.Second,
+		StrictPresentTimeout:      2 * time.Minute,
 		RotatingWriteBackAge:      7 * 24 * time.Hour,
 		RefreshBeforeExpiry:       2 * time.Minute,
 		AccessTokenMaxAge:         time.Hour,
