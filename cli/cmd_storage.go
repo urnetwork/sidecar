@@ -347,6 +347,12 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 	}
 }
 
+// Whether another device that this one knows holds the network's store: only of that one can it be said whether it answers.
+// Before this device has a network of its own, its state names an island and no holder.
+func urStorageHeldElsewhere(state *sidecar.DaemonStorageState) bool {
+	return state.Mode == "network" && state.HolderId != nil && !state.HolderThis
+}
+
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
 // decision 816's answer 16), and Pro's and Team's one line (ST3).
 const (
@@ -424,7 +430,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state.HolderId != nil {
 		holder += " " + state.HolderId.String()
 	}
-	if !state.HolderThis {
+	if urStorageHeldElsewhere(state) {
 		if state.HolderReachable {
 			holder += ", online"
 		} else {

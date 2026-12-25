@@ -203,6 +203,12 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 			t.Errorf("got %q, want the line %q", lines, want)
 		}
 	}
+	// a device that waits for its approval has no holder that could be away
+	for mode, want := range map[string]string{"island": "holder:     a device not known yet", "network": "holder:     a device not known yet"} {
+		if lines := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: mode}); !slices.Contains(lines, want) {
+			t.Errorf("%s with no holder known: %q", mode, lines)
+		}
+	}
 	// this device as the store indexer, its cache not shown
 	this := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", HolderThis: true, CacheBytes: 1})
 	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {
