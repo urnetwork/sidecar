@@ -450,17 +450,14 @@ func (self *AclGrantActivations) ActivationApprovals(ctx context.Context, approv
 }
 
 // The approvals the GrantActivate of grantId embeds: from the entries this client keeps, else from the records its
-// base's head folded, nil where neither holds it or the head does not read.
+// base's head folded, nil where neither holds it or the head does not read. It waits for no follow, which may have the
+// log for up to FollowTimeout while the requester's run waits: nil at worst until the page under way is kept.
 func (self *ConfigClient) grantApprovals(ctx context.Context, grantId []byte) [][]byte {
-	approvals, state := func() ([][]byte, *ConfigState) {
-		self.followLock.Lock()
-		defer self.followLock.Unlock()
-		log := self.configLog.Load()
-		if log == nil {
-			return nil, nil
-		}
-		return log.grantApprovals(grantId), log.State()
-	}()
+	log := self.configLog.Load()
+	if log == nil {
+		return nil
+	}
+	approvals, state := log.grantApprovals(grantId), self.KeptState()
 	if approvals != nil || state == nil || state.Base() == nil || self.args.Heads == nil {
 		return approvals
 	}
@@ -473,7 +470,7 @@ func (self *ConfigClient) grantApprovals(ctx context.Context, grantId []byte) []
 
 // The approvals of grantId's activation among the entries the log keeps, nil where it keeps none.
 func (self *ConfigLog) grantApprovals(grantId []byte) [][]byte {
-	for _, kept := range self.kept {
+	for _, kept := range self.keptEntries() {
 		if kept.statement == nil || kept.statement.signedType != bridge.SignedType_SIGNED_GRANT_ACTIVATE || !kept.verdict.Accepted() {
 			continue
 		}
