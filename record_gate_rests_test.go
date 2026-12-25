@@ -26,6 +26,8 @@ func (self *testRestingGateEffect) HeldTo(rests []byte) {
 	self.holds += 1
 }
 
+// A spend is held to the card its approval was made from, also after a restart and where a second call joined the
+// waiting card.
 func TestApprovalSpendIsHeldToItsOwnCard(t *testing.T) {
 	for _, test := range []struct {
 		name    string

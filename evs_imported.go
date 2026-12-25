@@ -214,7 +214,7 @@ func (self *EvsImportedStatement) Verify(state GkmAuthView) error {
 	at, err := state.At(self.Auth)
 	switch {
 	case errors.Is(err, ErrGkmAuthNotRetained):
-		if !EvsRepoAdminIn(state, self.RepoId, self.SignerSidecarId) {
+		if !EvsRepoAdminOnce(state, self.RepoId, self.SignerSidecarId) {
 			return fmt.Errorf("%w: an import's reseed by one that is no repo admin now", ErrEvsStatementRefused)
 		}
 		at = state

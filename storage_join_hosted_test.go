@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An island that joins, merges with or upgrades to a hosted log (storage_join_hosted.go).
+
 import (
 	"bytes"
 	"context"

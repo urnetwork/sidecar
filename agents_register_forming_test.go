@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A program's registration while its member's agents repo is being made.
+
 import (
 	"context"
 	"errors"

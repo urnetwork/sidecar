@@ -303,6 +303,9 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 	if agent.Task != "" {
 		lines = append(lines, "  task: "+agent.Task)
 	}
+	if clock := sidecar.AgentClockText(agent.Deadline, agent.FirstPass, time.Local); clock != "" {
+		lines = append(lines, "  "+clock)
+	}
 	if agent.Check.Told() {
 		lines = append(lines, "  "+agent.Check.Text())
 	}

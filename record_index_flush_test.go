@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The record's waiting entries as a Sidecar stops (record_index_flush.go).
+
 import (
 	"context"
 	"sync"

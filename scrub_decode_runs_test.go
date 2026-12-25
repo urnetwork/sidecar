@@ -1,5 +1,7 @@
 package sidecar
 
+// The encoded runs the scrub finds, held to their patterns.
+
 import (
 	"bytes"
 	"math/rand/v2"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The card a person approves a pull request by (program_pull_card.go).
+
 import (
 	"encoding/json"
 	"strings"

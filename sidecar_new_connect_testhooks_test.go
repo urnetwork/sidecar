@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The connect identity a stand-in takes from a device's seed (sidecar_new_connect_testhooks.go).
+
 import (
 	"bytes"
 	"maps"

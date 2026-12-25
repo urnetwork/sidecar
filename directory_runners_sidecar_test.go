@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The daemon's two directory runners over one evs client.
+
 import (
 	"errors"
 	"testing"
