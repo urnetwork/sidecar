@@ -67,7 +67,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	if !isNew && hookFileCaller(self.server.processes, event, previous, caller.harness) {
 		event.fileCaller = previous
 	}
-	runId, err := self.bindEvent(ctx, runs, index, adapter, caller, event)
+	runId, err := self.bindEvent(ctx, network, runs, index, adapter, caller, event)
 	if err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 	}
 	members := self.members(index, runId, caller)
 	if event.WebTool {
-		if err := self.taintMembers(ctx, runs, members, sidecar.RunTaintWebTool); err != nil {
+		if err := errors.Join(self.taintMembers(ctx, runs, members, sidecar.RunTaintWebTool), taintBeside(ctx, network, caller, sidecar.RunTaintWebTool)); err != nil {
 			return err
 		}
 	}
@@ -138,7 +138,8 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 			event.attached = nil
 		} else if event.attached != nil {
 			event.attached.taint = func(ctx context.Context) error {
-				return self.taintMembers(ctx, runs, self.members(index, runId, caller), sidecar.RunTaintUntrustedData)
+				return errors.Join(self.taintMembers(ctx, runs, self.members(index, runId, caller), sidecar.RunTaintUntrustedData),
+					taintBeside(ctx, network, caller, sidecar.RunTaintUntrustedData))
 			}
 		}
 		event.noteAttachedNow(ctx)

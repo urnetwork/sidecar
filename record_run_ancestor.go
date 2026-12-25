@@ -131,13 +131,13 @@ func ancestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ing
 
 // ancestorRunsOn with the runs that beside finds in other networks, nil for none.
 func ancestorRunsBesideOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int,
-	beside func(ctx context.Context, ancestors []*ProcessInfo) ([]*callerRun, error), apply func(runs *RunStore, runId Id) error) error {
+	beside func(ctx context.Context, ancestors []*ProcessInfo) ([]*CallerRun, error), apply func(runs *RunStore, runId Id) error) error {
 	ancestors, err := toldProcessAncestors(ctx, table, pid, ingest.AncestorDepthCount)
 	if err != nil {
 		// a run may be above what reads, and the caller is given nothing that had to taint it
 		return err
 	}
-	bound := []*callerRun{}
+	bound := []*CallerRun{}
 	if beside != nil {
 		if bound, err = beside(ctx, ancestors); err != nil {
 			return err
@@ -149,7 +149,7 @@ func ancestorRunsBesideOn(ctx context.Context, runs *RunStore, table ProcessTabl
 		return apply(runs, runId)
 	})}
 	for _, run := range bound {
-		errs = append(errs, apply(run.runs, run.runId))
+		errs = append(errs, apply(run.Runs, run.RunId))
 	}
 	if err := errors.Join(errs...); err != nil || known {
 		return err
