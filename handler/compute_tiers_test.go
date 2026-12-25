@@ -110,7 +110,7 @@ func TestComputeTiersNetworkPlansAtTheServersPrices(t *testing.T) {
 		ProMonthNanoUsd: 6_000_000_000, ProYearNanoUsd: 48_500_000_000,
 		TeamMonthNanoUsd: 11_000_000_000, TeamYearNanoUsd: 88_000_000_000, TeamIncludedSeats: 4,
 		TeamSeatMonthNanoUsd: 7_000_000_000, TeamSeatYearNanoUsd: 56_000_000_000, TeamTransferTibNanoUsd: 2_500_000_000,
-		ProStorageByteCount: 12_000_000_000, TeamSeatStorageByteCount: 9_000_000_000,
+		ProStorageByteCount: 12_000_000_000, ComputeStorageByteCount: 11_000_000_000, TeamSeatStorageByteCount: 9_000_000_000,
 	}
 	RegisterComputeNetworkPlans(func() *ComputeNetworkPlanSettings { return settings })
 	plans := func() map[string]string {
@@ -128,7 +128,7 @@ func TestComputeTiersNetworkPlansAtTheServersPrices(t *testing.T) {
 		if err := json.Unmarshal(data, answer); err != nil || len(answer.Plans) != 6 {
 			t.Fatalf("plans %s, %v", data, err)
 		}
-		return map[string]string{"community": string(answer.Plans[0]), "network_pro": string(answer.Plans[1]), "team": string(answer.Plans[5])}
+		return map[string]string{"community": string(answer.Plans[0]), "network_pro": string(answer.Plans[1]), "team": string(answer.Plans[5]), "mini": string(answer.Plans[2])}
 	}
 	check := func(expected map[string]string) {
 		t.Helper()
@@ -144,6 +144,9 @@ func TestComputeTiersNetworkPlansAtTheServersPrices(t *testing.T) {
 		"network_pro": `{"plan":"network_pro","name":"Pro","month_nano_usd":6000000000,"year_nano_usd":48500000000,"storage_byte_count":12000000000}`,
 		"team":        `{"plan":"team","name":"Team","month_nano_usd":11000000000,"year_nano_usd":88000000000,"included_seats":4,"seat_month_nano_usd":7000000000,"seat_year_nano_usd":56000000000,"transfer_tib_nano_usd":2500000000,"storage_byte_count":9000000000}`,
 	})
+	if row := plans()["mini"]; !strings.Contains(row, `"storage_byte_count":11000000000`) {
+		t.Errorf("a compute plan includes its own storage: %s", row)
+	}
 	settings = &ComputeNetworkPlanSettings{TeamMonthNanoUsd: 12_000_000_000}
 	check(map[string]string{
 		"network_pro": `{"plan":"network_pro","name":"Pro"}`,
