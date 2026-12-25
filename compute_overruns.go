@@ -256,33 +256,7 @@ func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProvi
 		return err
 	}
 	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
-	return self.finishDirectStopped(ctx, writer, actor.setDirectStopped(ctx, decision.Provider, stopped))
-}
-
-// Publishes the base the API refused for now, one a minute being a network's allowance (§7.9). The config head holds
-// the person's change by then, and a stop is confirmed only against settings whose base has landed, so on a phone
-// that is a person's one device no second try could finish it. A refusal of any other request, or a wait longer than
-// one publish may take, is the answer.
-func (self *Sidecar) finishDirectStopped(ctx context.Context, writer *ConfigWriter, err error) error {
-	for {
-		var limited *SidecarApiError
-		if !errors.As(err, &limited) || limited.Route != sidecarApiConfigBaseRoute || limited.Status != http.StatusTooManyRequests {
-			return err
-		}
-		wait := time.Duration(limited.RetryAfterMs) * time.Millisecond
-		if wait <= 0 || writer.settings.PublishTimeout < wait {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-self.clock.After(wait):
-		}
-		if _, err = writer.PublishBase(ctx, false); errors.Is(err, ErrConfigWriterNothing) {
-			// another device's base names the head already
-			return nil
-		}
-	}
+	return self.finishPolicySave(ctx, writer, actor.setDirectStopped(ctx, decision.Provider, stopped))
 }
 
 // A stop must describe exactly the routes shown at confirmation.
