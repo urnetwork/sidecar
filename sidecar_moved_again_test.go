@@ -546,3 +546,35 @@ func TestAHeldBaseIsSavedAgainAfterAWait(t *testing.T) {
 	cancel()
 	<-ended
 }
+
+// What a base was held for stays to be saved while this device's config follower does not stand, as while its authority
+// is installed again, and is saved once it does.
+func TestAHeldBaseWaitsForAConfigThatStands(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	defer cancel()
+	client := &EvsClient{settings: DefaultEvsSettings(), log: NewNoopLogger()}
+	running := &Sidecar{clock: newTestConfigClock(), log: NewNoopLogger()}
+	client.movedAgain.swapHeld(true)
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	running.saveHeld(stopped, client)
+	if !client.movedAgain.swapHeld(true) {
+		t.Fatal("what the held base was for is dropped while no config stands")
+	}
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		running.saveHeld(ctx, client)
+	}()
+	config := &ConfigClient{}
+	running.configFollower.Store(&SidecarConfigFollower{client: config, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+	running.setAuthority(&ConfigAuthority{client: config})
+	select {
+	case <-saved:
+	case <-ctx.Done():
+		t.Fatal("what the held base was for is not saved once the config stands")
+	}
+	if client.movedAgain.swapHeld(false) {
+		t.Error("held still, with its save made")
+	}
+}

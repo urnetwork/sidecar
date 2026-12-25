@@ -349,14 +349,29 @@ func (self *Sidecar) runHeldBase(ctx context.Context, client *EvsClient) {
 			return
 		case <-self.clock.After(client.settings.MovedAgainRetryWait):
 		}
-		if !client.movedAgain.swapHeld(false) {
-			continue
+		self.saveHeld(ctx, client)
+	}
+}
+
+// Saves what a base was held for, where one is held still, once this device's config follower stands: until it does the
+// base stays held, since nobody else asks again for what it was to save.
+func (self *Sidecar) saveHeld(ctx context.Context, client *EvsClient) {
+	save := client.movedAgain.save
+	for save == nil {
+		followed, authorityChanged, standingChanged := self.watchStandingConfig()
+		if followed != nil {
+			save = func(ctx context.Context) { self.saveHeldBase(ctx, followed) }
+			break
 		}
-		if save := client.movedAgain.save; save != nil {
-			save(ctx)
-		} else if followed, _, _ := self.watchStandingConfig(); followed != nil {
-			self.saveHeldBase(ctx, followed)
+		select {
+		case <-ctx.Done():
+			return
+		case <-authorityChanged:
+		case <-standingChanged:
 		}
+	}
+	if client.movedAgain.swapHeld(false) {
+		save(ctx)
 	}
 }
 
