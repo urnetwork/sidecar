@@ -526,6 +526,8 @@ func TestStorageFollowAsksAStoreThatIsBusyOnce(t *testing.T) {
 	device := world.device
 	path := "/evs/v1/repos/" + evsUrlId(NewId())
 	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	// as evs says it: a 404 that names no reason is no answer about the repo, and is asked for once more
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	busy, asked := false, 0
 	hosted := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if busy {
@@ -1037,7 +1039,8 @@ func TestStorageFollowWaitsForNoRepoTheMoveGoesOnWithout(t *testing.T) {
 		world := newStorageFollowTestWorld(t)
 		device := world.device
 		listed.RepoId = world.named(t, newTestConfigNet(t))
-		device.storageFollow().serves = func(*Sidecar, context.Context, Id) (bool, error) { return false, nil }
+		// the config repo is hosted from the first: no device goes over before it is
+		device.storageFollow().serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) { return repoId != listed.RepoId, nil }
 		store, _ := device.storeFollowed()
 		hosted := StorageStoreRef{Mode: StorageModeHosted}
 		move := &SidecarMigration{
