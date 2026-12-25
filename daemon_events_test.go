@@ -287,7 +287,8 @@ func TestDaemonEventsWaitEndsWithTheSession(t *testing.T) {
 func TestDaemonSessionAnswersEveryLineInOrder(t *testing.T) {
 	started := startTestDaemon(t, nil)
 	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.echo", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-		return json.RawMessage(call.Params), nil
+		// a copy: the daemon wipes a call's params once its handler has answered
+		return json.RawMessage(slices.Clone(call.Params)), nil
 	}}); err != nil {
 		t.Fatal(err)
 	}

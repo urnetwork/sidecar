@@ -723,7 +723,7 @@ func (self *SidecarMail) WithdrawApproval(approvalId string) bool // true only i
 func (self *SidecarMail) CheckSend(draft *SidecarDraft, callback SidecarSendCheckCallback) // for the composer, per recipient
 	// domain: mode (bdat|data|unknown), encoded bytes, the DATA cap, expected delay and ok|too_large|unknown (§14.5)
 func (self *SidecarMail) GetSendResult(sendId *Id, callback SidecarSendResultCallback) // per recipient domain:
-	// sent|queued|deferred|too_large|refused|tls_refused|failed, with bytes and cap, retry_after_ms or the MX's code
+	// sent|queued|queued_here|deferred|too_large|refused|tls_refused|failed|unconfirmed, with bytes and cap, retry_after_ms or the MX's code
 func (self *SidecarMail) SetReceiverEnabled(enabled bool, callback SidecarResultCallback) // remote mode: its daemon, an
 	// always-on receiver; in a personal network or a member scope, enabling files that device's IndexerSet for mail and
 	// disabling retires it (§15.6, §7.9); on a Community network with no store indexer it names that daemon the receiver
@@ -1096,9 +1096,12 @@ compose     too_large: "<domain> accepts messages only up to <cap> from your dev
             unknown, over the cap: "If <domain>'s mail server is an older kind, it accepts only up
             to <cap>, and this message is <size>."; data mode under the cap: "Sending to <domain>
             takes about <delay>."
-results     sent; queued: "Waiting for one of your computers to send it."; deferred: "Sending
-            again at <time>."; too_large: compose's copy; refused: "<domain> refused it (<code>).";
-            tls_refused: §14.4's TL4 refusal; failed: "Couldn't send to <domain>."
+results     sent; queued: "Waiting for one of your computers to send it."; queued_here, where this
+            app sends it itself: "Sending…"; deferred: "Sending again at <time>."; too_large: compose's copy; refused: "<domain> refused it (<code>).";
+            tls_refused: §14.4's TL4 refusal; failed: "Couldn't send to <domain>.";
+            unconfirmed: "It may have arrived.", with "Send again" behind "It could arrive twice."
+open        while queued_here (SidecarMailSent's keep_open): "Keep the app open until your mail is
+            sent." on a phone, "Keep this page open until your mail is sent." on ur.io
 never       an indexer, receiver or coverage setting: those are inbound (GetReceiverCoverage)
 ```
 
@@ -2028,7 +2031,7 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
 | Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
-| Send mail to other people's addresses | everywhere, `ur` included, until the new proof is built (§14.5; owner decision 1214), which phones and browsers make themselves (owner decision 1197) and which this release waits for |
+| Send mail to other people's addresses | phones and ur.io, until their part of the prover is built in (§14, D-SMTP-18; owner decision 1214): the mail waits for a computer of the network's meanwhile |
 | Read, write, search and block mail; see a login's password | `ur` |
 | Change the settings for approvals, privacy, disclosures, memory and devices | ur.io, which can't save what every agent follows either (below) |
 
