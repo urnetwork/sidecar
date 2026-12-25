@@ -40,7 +40,8 @@ func TestRecordLogNameWaitsForTheNetworksLog(t *testing.T) {
 		if log, _, err := projection.AppendLog(RecordKindNote); log != nil || !errors.Is(err, ErrRecordLogUnread) || errors.Is(err, ErrRecordProjectionLog) {
 			t.Errorf("the log a tool's note goes to with no state read: %+v, %v", log, err)
 		}
-	}	if err := harnessRecordError(ErrRecordLogUnread); err != errHarnessRecordUnread {
+	}
+	if err := harnessRecordError(ErrRecordLogUnread); err != errHarnessRecordUnread {
 		t.Errorf("the record tools answer a config not read with %v", err)
 	}
 }
