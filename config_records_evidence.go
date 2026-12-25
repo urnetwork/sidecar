@@ -29,6 +29,7 @@ const (
 	configEvidenceRefused
 )
 
+// The evidence that a statement was taken or refused.
 func configEvidenceOf(took bool) configEvidence {
 	if took {
 		return configEvidenceTook
@@ -111,6 +112,7 @@ func configEffective(statement *configStatement) *configStatement {
 	return statement
 }
 
+// Keeps what was decided about one statement judged on the base, holding only the latest ones.
 func (self *configRecordsReplay) note(statement *configStatement, took bool) {
 	decided := &ConfigBaseDecided{
 		StatementId:  bytes.Clone(statement.id[:]),
@@ -169,11 +171,13 @@ func (self *configRecordsReplay) adoptSigner(statement *configStatement) {
 	}
 }
 
+// The ID in raw, or the zero ID when raw is none.
 func configIdOrZero(raw []byte) Id {
 	id, _ := IdFromBytes(raw)
 	return id
 }
 
+// The ID in raw, or nil when raw is none.
 func configIdOrNil(raw []byte) *Id {
 	id, err := IdFromBytes(raw)
 	if err != nil {

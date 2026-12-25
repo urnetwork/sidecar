@@ -169,6 +169,7 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 // run gets a moment to end.
 const sshJoinStopWait = 10 * time.Second
 
+// Waits a while for the agent to go idle and says whether it did.
 func (self *harnessAgent) waitStopped(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, sshJoinStopWait)
 	defer cancel()
