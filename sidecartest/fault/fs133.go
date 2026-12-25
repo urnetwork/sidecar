@@ -132,6 +132,10 @@ func (self *fs133Seam) SignConfig(ctx context.Context, destination *sidecar.EvsR
 	defer self.stateLock.Unlock()
 	self.signed = append(self.signed, &sidecar.StorageConfigState{Policy: bytes.Clone(policy), Names: slices.Clone(names)})
 	held := self.configs[destination.RepoId()]
+	if policy == nil {
+		// the destination's as it stands
+		policy = held.Policy
+	}
 	self.configs[destination.RepoId()] = &sidecar.StorageConfigState{Policy: bytes.Clone(policy), Names: append(slices.Clone(held.Names), names...)}
 	return nil
 }
