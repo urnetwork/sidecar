@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -54,6 +55,10 @@ func TestSocketListenEndsAStreamAsItsOwnGrantEnds(t *testing.T) {
 		{name: "a visitor's stream on a published host", address: "tls/443/blog", want: 10 * time.Minute},
 	} {
 		fixture := newTestListenFixture(t)
+		// a tls/ listen asks for its grant, which a fixture with no engine cannot file
+		fixture.component.listenAction = func(ctx context.Context, generation *socketGeneration, name string, settings *SocketListenSettings) (*SidecarAction, error) {
+			return &SidecarAction{Kind: SidecarActionListen, Canonical: []byte(name), Risk: SidecarRiskNormal}, nil
+		}
 		listener := fixture.listen(t, c.address, nil)
 		start := fixture.clock.Now()
 		fixture.policy.set(func(policy *testSocketPolicy) {
