@@ -43,7 +43,7 @@ type testEraseTurnsWorld struct {
 	laptopId        sidecar.Id
 	tap             *testEraseIndexTap
 	runId           sidecar.Id
-	entry           *sidecar.RecordEntryRef
+	entry, note     *sidecar.RecordEntryRef
 	turns           [][16]byte
 }
 
@@ -78,7 +78,7 @@ func newTestEraseTurnsWorldIndexedBy(t *testing.T, turnCount int, documentCount 
 	}
 	world.entry = testRecordAppend(t, world.laptop, testEraseTurnsDraft(&runId, turnCount))
 	world.runId = runId
-	testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
+	world.note = testRecordAppend(t, world.laptop, testRecordNote(&runId, "kept beside it"))
 	if err := world.laptop.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +96,22 @@ func newTestEraseTurnsWorldIndexedBy(t *testing.T, turnCount int, documentCount 
 // An erasure of the run's entry, which its person confirmed.
 func (self *testEraseTurnsWorld) args() *sidecar.RecordEraseArgs {
 	return &sidecar.RecordEraseArgs{LogId: self.vaultId, EntryIds: []sidecar.Id{self.entry.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true}
+}
+
+// Lands one more entry of the run, a handoff, which its card folds beside the turns' entry, as it does no note.
+func (self *testEraseTurnsWorld) handoff() *sidecar.RecordEntryRef {
+	self.t.Helper()
+	ctx := self.t.Context()
+	draft := testRecordNote(&self.runId, "handed on")
+	draft.Kind = sidecar.RecordKindHandoff
+	handoff := testRecordAppend(self.t, self.laptop, draft)
+	if err := self.laptop.Flush(ctx); err != nil {
+		self.t.Fatal(err)
+	}
+	if err := self.laptop.Reader().Sync(ctx, self.vaultId); err != nil {
+		self.t.Fatal(err)
+	}
+	return handoff
 }
 
 // How many of the entry's turns the index still holds.
@@ -277,32 +293,28 @@ func TestRecordEraseTakenUpLooksAgainForAFileThatReadsLate(t *testing.T) {
 	world.index.Sweep()
 }
 
-// A run erased whole, an erasure an entry here: the first one's re-entry gives the index each turn back, for the entry
-// that still holds them, and the last one takes them all.
+// A run erased whole, an erasure an entry here. The note's lists the note alone, since no card folds a note (RECORD.md
+// 7.4's sources). The handoff's lists itself, the card and each turn, and its re-entry gives the index the card and the
+// turns back, for the transcript that still holds them. The transcript's takes them all.
 func TestRecordEraseOfARunOfMoreTurnsThanTheSetHolds(t *testing.T) {
+	ctx := t.Context()
 	world := newTestEraseTurnsWorld(t, 11, 3)
 	settings := sidecar.DefaultRecordEraserSettings()
 	settings.CutDocumentCount, settings.CutPartCount, settings.EntryCount = 3, 6, 1
 	world.laptop.SetEraserSettingsForTest(settings)
-	// a source of the run's card beside the turns' entry, which a note is not: its erasure lists the card and every turn
-	draft := testRecordNote(&world.runId, "handed on")
-	draft.Kind = sidecar.RecordKindHandoff
-	handoff := testRecordAppend(t, world.laptop, draft)
-	if err := world.laptop.Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := world.laptop.Reader().Sync(t.Context(), world.vaultId); err != nil {
-		t.Fatal(err)
-	}
+	handoff := world.handoff()
 	args := world.args()
-	args.EntryIds = []sidecar.Id{handoff.EntryId, world.entry.EntryId}
-	results, err := world.laptop.Eraser().EraseAll(t.Context(), args)
-	if err != nil || len(results) != 2 {
+	args.EntryIds = []sidecar.Id{world.note.EntryId, handoff.EntryId, world.entry.EntryId}
+	results, err := world.laptop.Eraser().EraseAll(ctx, args)
+	if err != nil || len(results) != 3 {
 		t.Fatalf("%d erasures: %v", len(results), err)
 	}
-	for _, result := range results {
-		if result.Index == nil || !result.Index.Completed || result.Index.DocumentCount < 12 {
-			t.Fatalf("an erasure of the run: %+v", result.Index)
+	for i, want := range []struct {
+		documentCount, enteredCount int
+	}{{documentCount: 1}, {documentCount: 13, enteredCount: 12}, {documentCount: 12}} {
+		index := results[i].Index
+		if index == nil || !index.Completed || index.DocumentCount != want.documentCount || index.EnteredCount != want.enteredCount {
+			t.Fatalf("erasure %d of the run, want %+v: %+v", i, want, index)
 		}
 	}
 	if held := world.held(); held != 0 {
