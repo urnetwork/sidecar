@@ -728,7 +728,9 @@ func directoryApproversIn(state *ConfigState, request *protocol.DirectoryRequest
 		return nil, fmt.Errorf("%w: %w", ErrDirectoryAuthNoApprovers, err)
 	}
 	resolved := acl.ResolveApprovers(match.Rule.GetApproverAtoms(), AclSidecarSubject(requesterSidecarId), ask.Dst, now)
-	approvers.MemberIds = slices.Clone(resolved.MemberIds)
+	// a group's atom names who left the network too (acl_compile_atoms.go), and who left decides nothing: a rule that
+	// names nobody else has no approver, so its request is refused rather than left to wait for one
+	approvers.MemberIds = slices.DeleteFunc(slices.Clone(resolved.MemberIds), func(memberId Id) bool { return state.Member(memberId) == nil })
 	approvers.Autogroups = resolved.Autogroups
 	approvers.Count = max(1, int(match.Rule.GetApprovers()))
 	if len(approvers.MemberIds) == 0 && approvers.Autogroups == 0 {
