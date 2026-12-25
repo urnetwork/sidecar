@@ -120,6 +120,8 @@ type HarnessDriven struct {
 	// ends as this side ends the harness
 	over context.Context
 	end  context.CancelFunc
+	// one for each answer the harness has not read yet, at most AnswerMaxCount
+	answers chan struct{}
 
 	inputLock sync.Mutex
 	input     *os.File
@@ -136,7 +138,8 @@ type HarnessDriven struct {
 // A harness not started yet, its link still to be set.
 func newHarnessDriven(harness *Harness, settings *HarnessDrivenSettings) *HarnessDriven {
 	over, end := context.WithCancel(context.Background())
-	return &HarnessDriven{harness: harness, settings: settings, done: make(chan struct{}), over: over, end: end}
+	return &HarnessDriven{harness: harness, settings: settings, done: make(chan struct{}), over: over, end: end,
+		answers: make(chan struct{}, max(settings.AnswerMaxCount, 1))}
 }
 
 // Starts start's harness and registers its agent, idle until its first message. The harness ends with ctx, or at Close.
@@ -338,6 +341,22 @@ func (self *HarnessDriven) write(value any) error {
 		return fmt.Errorf("%w: %w", ErrHarnessDrivenEnded, err)
 	}
 	return nil
+}
+
+// Sends the harness what nobody is asked about, beside its reader: while it waits for its output to be read it reads no
+// answer. Past AnswerMaxCount answers it has not read the reader waits, so one that asks and reads nothing holds up itself
+// alone, until write gives it up. note gets what write answered.
+func (self *HarnessDriven) answer(write func() error, note func(err error)) {
+	select {
+	case self.answers <- struct{}{}:
+	case <-self.over.Done():
+		// its process is waited for until its output is read to the end
+		return
+	}
+	go func() {
+		defer func() { <-self.answers }()
+		note(write())
+	}()
 }
 
 // The harness's output, line by line, to its link.
