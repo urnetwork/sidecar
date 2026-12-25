@@ -36,7 +36,7 @@
 // Names are effect keys and sidecar ids in lowercase base32 (mail_paths.go), and a name of any other shape is passed
 // over. Nothing here logs a path, an address or a byte of a message (I-13). Safe for concurrent use.
 //
-// Off the sidecar_http leg, as SmtpMailbox is: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, as SmtpMailbox is (§18.10).
 
 package sidecar
 

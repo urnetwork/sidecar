@@ -75,8 +75,9 @@ var evsExportSkippedRefNames = [][]byte{[]byte("ur/index"), []byte("ur/lfs")}
 // The top-level directory of the search index's files, which export leaves out of every tree.
 const evsExportSkippedDirectory = ".ur-index"
 
-// Rebuilds plain git from the repo's refs into args.Dir.
-func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExportResult, error) {
+// Rebuilds plain git from the repo's refs into args.Dir. An export that fails or is cancelled takes away what it wrote
+// there: nothing goes on with a part, and a part would pass for the whole.
+func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (_ *EvsExportResult, err error) {
 	if err := self.checkListenersGenericView(); err != nil {
 		return nil, err
 	}
@@ -93,6 +94,11 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			writer.discard()
+		}
+	}()
 	refNames := args.RefNames
 	if refNames == nil {
 		refNames = [][]byte{EvsMainRefName}
@@ -117,9 +123,6 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 		}
 		gitRef := EvsGitRefOfName(refName)
 		exported, refNotes, err := self.exportRef(ctx, export, refId, refName, gitRef)
-		if errors.Is(err, ErrEvsExportLogin) && len(result.Refs) == 0 {
-			writer.discard()
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -132,6 +135,9 @@ func (self *EvsRepo) Export(ctx context.Context, args *EvsExportArgs) (*EvsExpor
 		return nil, err
 	}
 	if err := writer.writeNotes(notes); err != nil {
+		return nil, err
+	}
+	if err := writer.finish(); err != nil {
 		return nil, err
 	}
 	return result, nil

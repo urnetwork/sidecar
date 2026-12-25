@@ -47,39 +47,51 @@ func (self *testRestoreDaemon) call(name string, params any) (*sidecar.DaemonSto
 	return reply, encoded, err
 }
 
-// The state once nothing is being done and is holds for it.
-func (self *testRestoreDaemon) until(what string, is func(reply *sidecar.DaemonStorageRestoreReply) bool) *sidecar.DaemonStorageRestoreReply {
+// The status once nothing runs and is holds for it.
+func (self *testRestoreDaemon) until(what string, is func(status *sidecar.DaemonStorageRestoreStatus) bool) *sidecar.DaemonStorageRestoreStatus {
 	self.t.Helper()
-	var last *sidecar.DaemonStorageRestoreReply
+	var last *sidecar.DaemonStorageRestoreStatus
 	self.island.until(what, func() bool {
-		reply, _, err := self.call(sidecar.DaemonMethodStorageRestoreState, &sidecar.DaemonStorageStatusParams{})
+		reply, _, err := self.call(sidecar.DaemonMethodStorageRestoreStatus, &sidecar.DaemonStorageRestoreParams{})
 		if err != nil {
 			self.t.Fatal(err)
 		}
-		last = reply
-		return reply.Act == "" && is(reply)
+		last = reply.Restore
+		return last.Act == "" && is(last)
 	})
 	return last
 }
 
-func (self *testRestoreDaemon) untilState(state string) *sidecar.DaemonStorageRestoreReply {
+func (self *testRestoreDaemon) untilReady() {
 	self.t.Helper()
-	return self.until("the restore is "+state, func(reply *sidecar.DaemonStorageRestoreReply) bool { return reply.State == state })
+	self.until("an export may be restored", func(status *sidecar.DaemonStorageRestoreStatus) bool {
+		return status.Phase == sidecar.StorageRestoreAloneReady
+	})
 }
 
-// Begins an act and answers the state after it: a refusal, or one the store was read for.
-func (self *testRestoreDaemon) act(name string, params any) *sidecar.DaemonStorageRestoreReply {
+func (self *testRestoreDaemon) untilInUse() {
 	self.t.Helper()
-	_, sent, err := self.call(name, params)
+	self.until("the storage is in use", func(status *sidecar.DaemonStorageRestoreStatus) bool {
+		return status.Phase == sidecar.StorageRestoreAloneNone && status.InUse
+	})
+}
+
+// Starts an act and answers the status after it, or the code it was refused with.
+func (self *testRestoreDaemon) act(name string, params any) (*sidecar.DaemonStorageRestoreStatus, string) {
+	self.t.Helper()
+	reply, sent, err := self.call(name, params)
 	if err != nil {
 		self.t.Fatalf("%s: %v", name, err)
 	}
-	if _, worded := params.(*sidecar.DaemonStorageRestoreParams); worded && len(bytes.Trim(sent, "\x00")) != 0 {
+	if _, worded := params.(*sidecar.DaemonStorageRestoreWordsParams); worded && len(bytes.Trim(sent, "\x00")) != 0 {
 		self.t.Errorf("%s leaves the words in its request", name)
 	}
-	return self.until(name+" ended", func(reply *sidecar.DaemonStorageRestoreReply) bool {
-		return reply.Error != "" || reply.State != sidecar.DaemonStorageRestoreUnknown
-	})
+	if reply.Refusal != nil {
+		return reply.Restore, reply.Refusal.Code
+	}
+	return self.until(name+" ended", func(status *sidecar.DaemonStorageRestoreStatus) bool {
+		return status.Phase != sidecar.StorageRestoreAloneNone || status.InUse
+	}), ""
 }
 
 // A person with an export and the 12 words, whose new computer is a ur: each step by the daemon's methods as
@@ -112,7 +124,7 @@ func TestTheDaemonRestoresAnExportByTheWordsAlone(t *testing.T) {
 	}
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
 	lostDaemon := newTestRestoreDaemon(t, lost)
-	lostDaemon.untilState(sidecar.DaemonStorageRestoreReady)
+	lostDaemon.untilReady()
 	if err := lost.running.StartNetwork(ctx, sidecar.SidecarActConfirmed, func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}); err != nil {
@@ -121,7 +133,7 @@ func TestTheDaemonRestoresAnExportByTheWordsAlone(t *testing.T) {
 	if _, err := lost.running.ConfigFollower().WaitStanding(ctx); err != nil {
 		t.Fatal(err)
 	}
-	lostDaemon.untilState(sidecar.DaemonStorageRestoreNone)
+	lostDaemon.untilInUse()
 	words := newWords()
 	code, err := sidecar.ParseRecoveryCode(string(words))
 	if err != nil {
@@ -147,9 +159,10 @@ func TestTheDaemonRestoresAnExportByTheWordsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the device that made the export holds the storage, and another restores nothing over it
-	if reply := lostDaemon.act(sidecar.DaemonMethodStorageRestoreCheck, &sidecar.DaemonStorageFolderParams{Dir: dir}); reply.Error != "" || reply.Export == nil {
-		t.Fatalf("the check on the lost computer: %+v", reply)
-	} else if refused := lostDaemon.act(sidecar.DaemonMethodStorageRestoreBegin, &sidecar.DaemonStorageRestoreParams{ExportId: &reply.Export.ExportId, Words: words}); refused.Error != sidecar.DaemonStorageRestoreErrorKnown {
+	start := sidecar.DaemonMethodStorageRestoreStart
+	if checked, _ := lostDaemon.act(sidecar.DaemonMethodStorageRestoreCheck, &sidecar.DaemonStorageFolderParams{Dir: dir}); checked.Reason != "" || checked.Export == nil {
+		t.Fatalf("the check on the lost computer: %+v", checked)
+	} else if refused, _ := lostDaemon.act(start, &sidecar.DaemonStorageRestoreWordsParams{ExportId: &checked.Export.ExportId, Words: words}); refused.Reason != sidecar.StorageRestoreAloneReasonKnown {
 		t.Fatalf("a restore over the storage in use: %+v", refused)
 	}
 	lostId := lost.running.Identity().SidecarId
@@ -157,36 +170,42 @@ func TestTheDaemonRestoresAnExportByTheWordsAlone(t *testing.T) {
 
 	alone := newTestIsland(t, ctx, net, networkId, "alone")
 	daemon := newTestRestoreDaemon(t, alone)
-	daemon.untilState(sidecar.DaemonStorageRestoreReady)
-	if reply := daemon.act(sidecar.DaemonMethodStorageRestoreCheck, &sidecar.DaemonStorageFolderParams{Dir: t.TempDir()}); reply.Error != sidecar.DaemonStorageRestoreErrorFiles || reply.Export != nil {
-		t.Fatalf("an empty folder: %+v", reply)
+	daemon.untilReady()
+	if status, _ := daemon.act(sidecar.DaemonMethodStorageRestoreCheck, &sidecar.DaemonStorageFolderParams{Dir: t.TempDir()}); status.Reason != sidecar.StorageRestoreAloneReasonFiles || status.Export != nil {
+		t.Fatalf("an empty folder: %+v", status)
 	}
 	stranger := sidecar.NewId()
-	if reply := daemon.act(sidecar.DaemonMethodStorageRestoreBegin, &sidecar.DaemonStorageRestoreParams{ExportId: &stranger, Words: words}); reply.Error != sidecar.DaemonStorageRestoreErrorUnchecked {
-		t.Fatalf("an export that nobody checked: %+v", reply)
+	if _, refusal := daemon.act(start, &sidecar.DaemonStorageRestoreWordsParams{ExportId: &stranger, Words: words}); refusal != sidecar.DaemonStorageRestoreUnchecked {
+		t.Fatalf("an export that nobody checked: %q", refusal)
 	}
-	checked := daemon.act(sidecar.DaemonMethodStorageRestoreCheck, &sidecar.DaemonStorageFolderParams{Dir: dir})
+	checked, _ := daemon.act(sidecar.DaemonMethodStorageRestoreCheck, &sidecar.DaemonStorageFolderParams{Dir: dir})
 	export := checked.Export
-	if checked.Error != "" || export == nil || export.MemberCount != 1 || !export.HasCode || len(export.Devices) != 1 || export.Devices[0].SidecarId != lostId {
+	if checked.Reason != "" || export == nil || export.MemberCount != 1 || !export.HasCode || len(export.Devices) != 1 || export.Devices[0].SidecarId != lostId {
 		t.Fatalf("what the person is shown: %+v, %+v", checked, export)
 	}
 	if waits := time.UnixMilli(export.AdmitsAtMs).Sub(net.Clock().Now()); waits < 71*time.Hour || 73*time.Hour < waits || export.LapsesAtMs <= export.AdmitsAtMs {
 		t.Fatalf("the wait that the person is told: %s", waits)
 	}
-	if reply := daemon.act(sidecar.DaemonMethodStorageRestoreBegin, &sidecar.DaemonStorageRestoreParams{ExportId: &stranger, Words: words}); reply.Error != sidecar.DaemonStorageRestoreErrorUnchecked || reply.Export == nil {
-		t.Fatalf("another export than the one that was shown: %+v", reply)
+	if status, refusal := daemon.act(start, &sidecar.DaemonStorageRestoreWordsParams{ExportId: &stranger, Words: words}); refusal != sidecar.DaemonStorageRestoreUnchecked || status.Export == nil {
+		t.Fatalf("another export than the one that was shown: %q, %+v", refusal, status)
 	}
-	if _, _, err := daemon.call(sidecar.DaemonMethodStorageRestoreBegin, &sidecar.DaemonStorageRestoreParams{ExportId: &export.ExportId, Words: []byte("no recovery code")}); err == nil {
+	if _, _, err := daemon.call(start, &sidecar.DaemonStorageRestoreWordsParams{ExportId: &export.ExportId, Words: []byte("no recovery code")}); err == nil {
 		t.Fatal("words that are no recovery code began a restore")
 	}
-	if reply := daemon.act(sidecar.DaemonMethodStorageRestoreBegin, &sidecar.DaemonStorageRestoreParams{ExportId: &export.ExportId, Words: newWords()}); reply.Error != sidecar.DaemonStorageRestoreErrorWordsOther || reply.State != sidecar.DaemonStorageRestoreReady {
-		t.Fatalf("another person's words: %+v", reply)
+	if _, _, err := daemon.call(start, &sidecar.DaemonStorageRestoreWordsParams{Words: words}); err == nil {
+		t.Fatal("a restore began that names no export")
 	}
-	begun := daemon.act(sidecar.DaemonMethodStorageRestoreBegin, &sidecar.DaemonStorageRestoreParams{ExportId: &export.ExportId, Words: words})
-	if begun.Error != "" || begun.Export != nil {
-		t.Fatalf("the restore: %+v", begun)
+	if status, _ := daemon.act(start, &sidecar.DaemonStorageRestoreWordsParams{ExportId: &export.ExportId, Words: newWords()}); status.Reason != sidecar.StorageRestoreAloneReasonWordsOther || status.Phase != sidecar.StorageRestoreAloneReady {
+		t.Fatalf("another person's words: %+v", status)
 	}
-	waiting := daemon.untilState(sidecar.DaemonStorageRestoreWaiting)
+	begun, refusal := daemon.act(start, &sidecar.DaemonStorageRestoreWordsParams{ExportId: &export.ExportId, Words: words})
+	if refusal != "" || begun.Reason != "" || begun.Export != nil {
+		t.Fatalf("the restore: %q, %+v", refusal, begun)
+	}
+	waits := func(status *sidecar.DaemonStorageRestoreStatus) bool {
+		return status.Phase == sidecar.StorageRestoreAloneLocked && !status.Admitted && !status.Lapsed && status.AdmitsAtMs != 0
+	}
+	waiting := daemon.until("the restored storage waits", waits)
 	if waiting.AdmitsAtMs <= net.Clock().Now().UnixMilli() || waiting.LapsesAtMs <= waiting.AdmitsAtMs {
 		t.Fatalf("while it waits: %+v", waiting)
 	}
@@ -195,16 +214,17 @@ func TestTheDaemonRestoresAnExportByTheWordsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	alone.open()
-	daemon.untilState(sidecar.DaemonStorageRestoreWaiting)
+	daemon.until("it still waits after a restart", waits)
 	net.Clock().Advance(73 * time.Hour)
-	daemon.untilState(sidecar.DaemonStorageRestoreAdmitted)
-	if reply := daemon.act(sidecar.DaemonMethodStorageRestoreGoOn, &sidecar.DaemonStorageRestoreParams{Words: newWords()}); reply.Error == "" || reply.State != sidecar.DaemonStorageRestoreAdmitted {
-		t.Fatalf("another person's words after the wait: %+v", reply)
+	daemon.until("this computer is let in", func(status *sidecar.DaemonStorageRestoreStatus) bool { return status.Admitted })
+	goOn := sidecar.DaemonMethodStorageRestoreContinue
+	if status, refusal := daemon.act(goOn, &sidecar.DaemonStorageRestoreWordsParams{Words: newWords()}); refusal == "" || !status.Admitted {
+		t.Fatalf("another person's words after the wait: %q, %+v", refusal, status)
 	}
-	if reply := daemon.act(sidecar.DaemonMethodStorageRestoreGoOn, &sidecar.DaemonStorageRestoreParams{Words: words}); reply.Error != "" {
-		t.Fatalf("the words after the wait: %+v", reply)
+	if status, refusal := daemon.act(goOn, &sidecar.DaemonStorageRestoreWordsParams{Words: words}); refusal != "" {
+		t.Fatalf("the words after the wait: %q, %+v", refusal, status)
 	}
-	daemon.untilState(sidecar.DaemonStorageRestoreNone)
+	daemon.untilInUse()
 	client, err := alone.running.ConfigFollower().WaitStanding(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -162,6 +162,9 @@ func (self *FakeSmtpProver) Measure(ctx context.Context) (*sidecar.SmtpProverMea
 	return &measure, nil
 }
 
+// TakeMeasure of sidecar.SmtpProver: the fake's own cap stands, whatever was measured.
+func (self *FakeSmtpProver) TakeMeasure(measure *sidecar.SmtpProverMeasure) {}
+
 func (self *FakeSmtpProver) readyWithLock() bool {
 	return 0 < len(self.settings.KeySets) && self.settings.PrepareShapeCount <= self.preparedShapeCount
 }

@@ -6,7 +6,7 @@
 // (plan-MAIL-format-bytes#5), which SmtpMailbox's implementations encode through MailProverRecord and
 // SmtpProverRecordFromMail, so a record means the same on every device.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 
@@ -320,6 +320,8 @@ func (self *SmtpProverHost) takeRecorded(ctx context.Context, keySet []byte, sui
 		return false, nil
 	}
 	measure := record.Measure
+	// the prover before the host, so that no send the host admits finds the prover unmeasured
+	self.args.Prover.TakeMeasure(&measure)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.measure = &measure

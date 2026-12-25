@@ -34,14 +34,16 @@ type inferTeeScope struct {
 	model           string
 	name            string
 	providerModelId string
-	label           ComputeLabel
-	floor           ComputeLabel
-	binding         AttestScheme
-	envelope        string
-	evidence        ComputePolicyTeeEndpoint
-	instanceList    ComputePolicyTeeEndpoint
-	invoke          ComputePolicyTeeEndpoint
-	invokeHeaders   []string
+	// the name the policy says the instances serve the model under, empty where it is providerModelId
+	servedModel   string
+	label         ComputeLabel
+	floor         ComputeLabel
+	binding       AttestScheme
+	envelope      string
+	evidence      ComputePolicyTeeEndpoint
+	instanceList  ComputePolicyTeeEndpoint
+	invoke        ComputePolicyTeeEndpoint
+	invokeHeaders []string
 }
 
 // Resolves a router selection before any evidence or broker access.
@@ -84,6 +86,7 @@ func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope,
 		model:           entry.Model,
 		name:            call.Name,
 		providerModelId: modelId,
+		servedModel:     provider.Model(entry.Model).ServedModel,
 		label:           entry.Label,
 		floor:           call.Floor,
 		binding:         AttestScheme(transport.BindingScheme),
@@ -93,6 +96,12 @@ func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope,
 		invoke:          transport.Invoke,
 		invokeHeaders:   slices.Clone(transport.InvokeHeaders),
 	}, nil
+}
+
+// Whether an opened answer that names model is one of the model the policy pins: its provider id, or the name the policy
+// says its instances serve it under.
+func (self *inferTeeScope) serves(model string) bool {
+	return model != "" && (model == self.providerModelId || model == self.servedModel)
 }
 
 // Requires the exact signed policy that admitted the call to remain current: another in its place refuses the selection,

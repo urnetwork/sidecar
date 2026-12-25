@@ -1,16 +1,21 @@
 //go:build sidecar_check
 
 // make size's sidecar_page js leg (§18.10, §4.9; owner decision 794): ur.io's page Worker's main, sdk's
-// cmd/sidecarwasm built GOOS=js -tags sidecar_page, stripped, against its gate, the size spike's measured stripped size
-// plus its margin. Unlike the sidecar_http leg's probe, which keeps the root's whole exported surface alive and reads
-// high, this builds the main itself, since the spike measured the main and the gate stands on that figure. The
-// verdict and the spike's record are read here, which make check runs; the build is make size's (size_gate_test.go),
-// and the spike's own run is make page-leg-spike's (page_leg_spike_test.go).
+// cmd/sidecarwasm built GOOS=js -tags sidecar_page, stripped and packed as a release serves it (sdk's cmd/packwasm
+// builds it and leaves out what a page doesn't read), against its gate, the size spike's measured stripped size
+// plus its margin, and against the number of data segments a browser takes. Unlike the sidecar_http leg's probe, which
+// keeps the root's whole exported surface alive and reads high, this builds the main itself, since the spike measured
+// the main and the gate stands on that figure. The verdict and the spike's record are read here, which make check runs;
+// the build is make size's (size_gate_test.go), and the spike's own run is make page-leg-spike's
+// (page_leg_spike_test.go).
 
 package check
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,6 +28,8 @@ const (
 	sidecarPageMainModule    = "sdk/js"
 	sidecarPageMainPattern   = "./cmd/sidecarwasm"
 	sidecarPageMainDirectory = "sdk/js/cmd/sidecarwasm"
+	// what sdk's js/Makefile builds and packs the main with
+	sidecarPagePackPattern = "./cmd/packwasm"
 )
 
 // The spike's record, check/testdata/page_leg_spike.json (HARN-M13-01; §18.10's size spike): what was built, how it
@@ -110,13 +117,51 @@ func (self *repository) readPageLegSpike() (*pageLegSpike, error) {
 	return spike, nil
 }
 
-// §18.10's gate: past it fails, so exactly the gate passes.
-func (self *checkSettings) sidecarPageSizeFindings(byteCount int64) []string {
-	if byteCount > self.sidecarPageMaxByteCount {
-		return []string{findingf("the sidecar_page js leg's main is %d B stripped, over its %d B gate, the size spike's measured stripped size plus %d%% (§18.10; owner decision 794)",
-			byteCount, self.sidecarPageMaxByteCount, self.sidecarPageGateMarginPercent)}
+// What a page loads of the page Worker's main, as a release serves it.
+type sidecarPageSize struct {
+	byteCount int64
+	// how many parts its data section has
+	segmentCount int
+}
+
+// §18.10's gate, and a browser's limit on the segments: past one fails, so exactly it passes.
+func (self *checkSettings) sidecarPageSizeFindings(size *sidecarPageSize) []string {
+	findings := []string{}
+	if size.byteCount > self.sidecarPageMaxByteCount {
+		findings = append(findings, findingf("the sidecar_page js leg's main is %d B stripped and packed, over its %d B gate, the size spike's measured stripped size plus %d%% (§18.10; owner decision 794)",
+			size.byteCount, self.sidecarPageMaxByteCount, self.sidecarPageGateMarginPercent))
 	}
-	return nil
+	if size.segmentCount > self.sidecarPageMaxSegmentCount {
+		findings = append(findings, findingf("the sidecar_page js leg's main has %d data segments, and a browser refuses a program with more than %d (§18.10)",
+			size.segmentCount, self.sidecarPageMaxSegmentCount))
+	}
+	return findings
+}
+
+// How many segments the data section of a wasm module has, as a browser counts them.
+func wasmDataSegmentCount(module []byte) (int, error) {
+	const header, dataSectionId = "\x00asm\x01\x00\x00\x00", 11
+	rest, ok := bytes.CutPrefix(module, []byte(header))
+	if !ok {
+		return 0, errors.New("this is no wasm module")
+	}
+	for 0 < len(rest) {
+		id := rest[0]
+		byteCount, headerByteCount := binary.Uvarint(rest[1:])
+		if headerByteCount <= 0 || uint64(len(rest)-1-headerByteCount) < byteCount {
+			return 0, errors.New("the module ends in the middle of a section")
+		}
+		body := rest[1+headerByteCount:][:byteCount]
+		if id == dataSectionId {
+			segmentCount, countByteCount := binary.Uvarint(body)
+			if countByteCount <= 0 {
+				return 0, errors.New("the data section has no count")
+			}
+			return int(segmentCount), nil
+		}
+		rest = rest[1+headerByteCount+int(byteCount):]
+	}
+	return 0, errors.New("the module has no data section")
 }
 
 // Builds the page Worker's main on the page leg with linkerFlags, none for an unstripped build, and overlay, empty for
@@ -143,11 +188,29 @@ func (self *repository) buildSidecarPageMain(t testing.TB, linkerFlags string, o
 	return info.Size(), binaryPath
 }
 
-// The page Worker's main, stripped as its gate reads it.
-func (self *repository) measureSidecarPage(t testing.TB, overlay string) int64 {
+// The page Worker's main, stripped and packed as sdk's make build_sidecar_page_wasm does, as its gate reads it.
+func (self *repository) measureSidecarPage(t testing.TB, overlay string) *sidecarPageSize {
 	t.Helper()
-	byteCount, _ := self.buildSidecarPageMain(t, self.settings.sidecarPageLinkerFlags, overlay)
-	return byteCount
+	packedPath := filepath.Join(t.TempDir(), "sidecar.wasm")
+	arguments := []string{"run", sidecarPagePackPattern, "build", "-o", packedPath}
+	if overlay != "" {
+		arguments = append(arguments, "-overlay", overlay)
+	}
+	arguments = append(arguments, "--", "-tags="+sidecarPageTag, "-trimpath", "-ldflags="+self.settings.sidecarPageLinkerFlags, sidecarPageMainPattern)
+	output, err := runGo(self.siblingPath(sidecarPageMainModule), goEnvironment(), arguments...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("packed: %s", bytes.TrimSpace(output))
+	module, err := os.ReadFile(packedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segmentCount, err := wasmDataSegmentCount(module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &sidecarPageSize{byteCount: int64(len(module)), segmentCount: segmentCount}
 }
 
 // The verdict at its edges, and the gate's own figures: §18.10's margin over the spike's full build, which the record
@@ -158,7 +221,7 @@ func TestPageLegGateIsTheSpikePlusItsMargin(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := repository.settings
-	wantFindings(t, settings.sidecarPageSizeFindings(settings.sidecarPageMaxByteCount))
+	wantFindings(t, settings.sidecarPageSizeFindings(&sidecarPageSize{byteCount: settings.sidecarPageMaxByteCount, segmentCount: settings.sidecarPageMaxSegmentCount}))
 	spike, err := repository.readPageLegSpike()
 	if err != nil {
 		t.Fatal(err)
@@ -192,7 +255,7 @@ func TestPageLegGateIsTheSpikePlusItsMargin(t *testing.T) {
 // One byte past the gate fails, naming the decision that set it.
 func TestSizeFailsOnSidecarPageOverItsGate(t *testing.T) {
 	settings := defaultCheckSettings()
-	findings := settings.sidecarPageSizeFindings(settings.sidecarPageMaxByteCount + 1)
+	findings := settings.sidecarPageSizeFindings(&sidecarPageSize{byteCount: settings.sidecarPageMaxByteCount + 1})
 	wantFindings(t, findings, fmt.Sprintf("over its %d B gate", settings.sidecarPageMaxByteCount))
 	if len(findings) == 1 && !strings.Contains(findings[0], "owner decision 794") {
 		t.Errorf("the finding does not name the decision its gate stands on: %v", findings)
@@ -202,5 +265,23 @@ func TestSizeFailsOnSidecarPageOverItsGate(t *testing.T) {
 	}
 	if gate := pageLegGateByteCount(1001, 10); gate != 1102 {
 		t.Errorf("1001 B plus 10%%, rounded up, is %d B", gate)
+	}
+}
+
+// One segment past what a browser takes fails too, and the segments are counted in the module's own data section.
+func TestSizeFailsOnSidecarPageWithTooManySegments(t *testing.T) {
+	settings := defaultCheckSettings()
+	wantFindings(t, settings.sidecarPageSizeFindings(&sidecarPageSize{segmentCount: settings.sidecarPageMaxSegmentCount + 1}),
+		fmt.Sprintf("has %d data segments", settings.sidecarPageMaxSegmentCount+1))
+
+	// a custom section, then a data section that says 300 segments
+	module := append([]byte("\x00asm\x01\x00\x00\x00"), 0, 3, 2, 'g', 'o', 11, 4, 0xac, 0x02, 0, 0)
+	if segmentCount, err := wasmDataSegmentCount(module); segmentCount != 300 || err != nil {
+		t.Errorf("%d segments were read, not 300: %v", segmentCount, err)
+	}
+	for _, broken := range [][]byte{nil, module[:8], module[:13], module[:len(module)-1], []byte("another file")} {
+		if segmentCount, err := wasmDataSegmentCount(broken); err == nil {
+			t.Errorf("%d segments were read from %q", segmentCount, broken)
+		}
 	}
 }

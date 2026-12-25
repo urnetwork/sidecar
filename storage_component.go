@@ -111,6 +111,8 @@ type storageComponent struct {
 	closed          bool
 	// a restore writes the store's disk, so nothing else opens it (storage_recover_alone_act.go)
 	restoring bool
+	// the check and the restore of an export, as a person asked for them (storage_recover_alone_run.go)
+	restoreRun *StorageRestoreAloneRun
 	// what the store's last opening answered
 	openErr error
 	// the downgrade grace's source and warnings while the instance is open (storage_grace_status.go)
@@ -135,6 +137,8 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 		engines: settings.Connect.StorageEngines,
 		fs:      settings.Connect.StorageFs,
 		appHost: sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker || sidecar.foregroundOnly(),
+
+		restoreRun: newStorageRestoreAloneRun(sidecar),
 	}
 	if restricted, ok := any(sidecar).(storageRestrictedSessionsSwitch); ok {
 		component.restrictedSessions = restricted.SetRestrictedSessions
@@ -216,6 +220,10 @@ func (self *storageComponent) Close() {
 	self.closed = true
 	self.networkId = nil
 	self.stateLock.Unlock()
+	if self.restoreRun != nil {
+		// a restore holds the store's disk
+		self.restoreRun.close()
+	}
 	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeStore()

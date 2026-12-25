@@ -3,7 +3,8 @@
 // FIDO2 security keys on Linux as ur daemon's presence provider (MCP-M3-09): each /dev/hidraw<n> whose report
 // descriptor declares FIDO's usage page, 0xF1D0, opened read-write, with no cgo. A report goes out as a zero report id
 // and its 64 bytes, and comes in as its 64 bytes. presence_fido.go speaks CTAP2 over them. A host whose hidraw nodes
-// the daemon's user cannot open, as most need a udev rule for, finds no key, and every prompt refuses.
+// the daemon's user cannot open finds no key, and every prompt refuses: systemd's own udev rules (60-fido-id, 70-uaccess)
+// give a FIDO key to the person at the screen, and a host without them needs a rule for it.
 
 package cli
 

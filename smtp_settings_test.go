@@ -13,6 +13,8 @@ func TestDefaultSmtpSenderSettingsMatchDesign(t *testing.T) {
 	settings := DefaultSidecarSettings().Connect.SmtpSender
 	want := &SmtpSenderSettings{
 		RetryFirstTimeout:          30 * time.Minute,
+		LostRetryTimeout:           15 * time.Second,
+		LostRetryMaxTimeout:        5 * time.Minute,
 		RetryMaxTimeout:            4 * time.Hour,
 		RetryGiveUpTimeout:         5 * 24 * time.Hour,
 		RetryUnitsPerMessagePerDay: 2,
@@ -94,6 +96,7 @@ func TestEverySmtpSenderNumberMustBePositive(t *testing.T) {
 func TestSmtpSenderSettingsRefuseSchedulesOutOfOrder(t *testing.T) {
 	for _, adjust := range []func(settings *SmtpSenderSettings){
 		func(settings *SmtpSenderSettings) { settings.RetryMaxTimeout = settings.RetryFirstTimeout - 1 },
+		func(settings *SmtpSenderSettings) { settings.LostRetryMaxTimeout = settings.LostRetryTimeout - 1 },
 		func(settings *SmtpSenderSettings) { settings.RetryGiveUpTimeout = settings.RetryMaxTimeout - 1 },
 		func(settings *SmtpSenderSettings) { settings.OutboxTakeoverTimeout = settings.OutboxProgressInterval },
 		// a custom domain would rotate before its selector signed (QD-1130)

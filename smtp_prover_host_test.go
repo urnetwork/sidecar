@@ -32,6 +32,7 @@ type testSteeredProver struct {
 	entered      chan struct{}
 	prepareCount int
 	measureCount int
+	takeCount    int
 }
 
 func (self *testSteeredProver) PrepareKeys(ctx context.Context) (*sidecar.SmtpProverReadiness, error) {
@@ -54,6 +55,12 @@ func (self *testSteeredProver) Measure(ctx context.Context) (*sidecar.SmtpProver
 	return self.FakeSmtpProver.Measure(ctx)
 }
 
+func (self *testSteeredProver) TakeMeasure(measure *sidecar.SmtpProverMeasure) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.takeCount += 1
+}
+
 func (self *testSteeredProver) set(readiness *sidecar.SmtpProverReadiness, blocking bool) chan struct{} {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -66,6 +73,12 @@ func (self *testSteeredProver) counts() (int, int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.prepareCount, self.measureCount
+}
+
+func (self *testSteeredProver) takes() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.takeCount
 }
 
 // A host over a steered prover, its p/ in mailbox, mail enabled while enabled says so.
@@ -172,6 +185,7 @@ func TestSmtpProverHostStartedAgainTakesItsRecord(t *testing.T) {
 		clock.Advance(vector.after)
 		prover.set(ready(vector.keySet), false)
 		_, before := prover.counts()
+		takenBefore := prover.takes()
 		host, err := sidecar.NewSmtpProverHost(&sidecar.SmtpProverHostArgs{
 			Prover: prover, Mailbox: mailbox, SidecarId: vector.sidecarId, MailEnabled: func() bool { return true }, Settings: settings, Clock: clock,
 		})
@@ -183,6 +197,10 @@ func TestSmtpProverHostStartedAgainTakesItsRecord(t *testing.T) {
 		}
 		if _, after := prover.counts(); after-before != vector.measureCount {
 			t.Errorf("%s: %d measures", vector.name, after-before)
+		}
+		// a prover that was given neither refuses every send
+		if taken := prover.takes() - takenBefore; taken != 1-vector.measureCount {
+			t.Errorf("%s: the prover took %d recorded measures", vector.name, taken)
 		}
 		if host.Cap() != 3*1024*1024 || len(host.ReadyKeySets()) != 1 {
 			t.Errorf("%s: a cap of %d under %d key sets", vector.name, host.Cap(), len(host.ReadyKeySets()))

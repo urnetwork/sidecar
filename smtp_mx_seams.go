@@ -11,7 +11,7 @@
 // root's DNSKEY (plan-SMTP-small-readings#2). The edge joins the MX chain and the TLSA chain into the
 // one it sends.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

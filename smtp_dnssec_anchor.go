@@ -10,7 +10,7 @@
 // https://data.iana.org/root-anchors/root-anchors.xml; a wrong one fails closed, since no chain would
 // then validate and TL1 would never be reached.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

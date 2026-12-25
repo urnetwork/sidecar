@@ -75,12 +75,11 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	// a further device waits to be let in, and its person compares the number it shows (§5.6's genesis row)
-	showUrLoginStanding(ctx, cli, enrolled.NetworkId)
+	standing := showUrLoginStanding(ctx, cli, enrolled.NetworkId)
 	if invite != nil {
 		cli.printf("The person who invited you lets this device in, once you've both compared its safety number.\n")
 	}
-	// D-CORE-25: an island's first device offers the member's existing recovery code before any new one
-	if err := offerIslandRecoveryBind(ctx, cli); err != nil {
+	if err := offerUrRecoveryCode(ctx, cli, standing); err != nil {
 		return err
 	}
 	if cli.offerPresenceKey != nil {

@@ -53,7 +53,8 @@ const (
 
 var testSendSendingAddress = netip.MustParseAddr("192.0.2.10")
 
-// smtpproof's prover with a measure of the test's own, so that no test waits for the timing of a unit.
+// smtpproof's prover with a measure of the test's own, taken as a restarted device takes its recorded one, so that no
+// test waits for the timing of a unit.
 type testMeasuredProver struct {
 	*smtpproof.Prover
 	measure sidecar.SmtpProverMeasure
@@ -61,6 +62,7 @@ type testMeasuredProver struct {
 
 func (self *testMeasuredProver) Measure(ctx context.Context) (*sidecar.SmtpProverMeasure, error) {
 	measure := self.measure
+	self.TakeMeasure(&measure)
 	return &measure, nil
 }
 

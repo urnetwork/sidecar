@@ -14,7 +14,7 @@
 // and day, so a restart forgets today's count and a message may spend that many again (a reading: the design
 // keeps the count nowhere a restart would read).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

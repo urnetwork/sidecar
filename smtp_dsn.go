@@ -14,7 +14,7 @@
 // fields (RFC 3464 §2.2, §2.3) with one block a recipient, and the original's header block as
 // text/rfc822-headers, Bcc already gone from it, so no body leaves the mailbox again.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

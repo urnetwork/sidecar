@@ -9,6 +9,7 @@
 //	         code checked against the export's log, the export into this device's empty store, the lock-down with it,
 //	         and the code's statement filed. Reading and writing wait out Recovery's window, which the store must be
 //	         open to see end, once before the statement lapses (StorageAloneStatus)
+//	stopped  a restore cut on the way goes on with the same export, or is given up (storage_recover_alone_stopped.go)
 //	go on    StorageRestoreAloneGoOn with the 12 words again, since nothing of them is kept: the anchor and the keys
 //	         (RecoverWithCode), and then every device, request and Delegation the export brought is removed, which ends
 //	         the lock-down
@@ -51,7 +52,8 @@ func DefaultStorageRecoverAloneSettings() *StorageRecoverAloneSettings {
 // restore row. The caller keeps the offer and closes its reader. The code is erased whatever the outcome. After a stop
 // the same export goes on where the last run ended. Refusals, each with nothing written: CheckAlone's,
 // ErrStorageRecoverInUse, ErrStorageRefused without the person's word, ErrStorageStoreUnreachable where this device
-// holds no store of its own. ErrStorageRecoverUnfiled, with the store restored, where the statement did not go out.
+// holds no store of its own, ErrStorageDiskFull where the disk has no room for the export. ErrStorageRecoverUnfiled, with
+// the store restored, where the statement did not go out.
 func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer *StorageImportOffer, code *RecoveryCode, origin SidecarActOrigin) (*SidecarRecovery, error) {
 	if offer == nil || code == nil {
 		return nil, fmt.Errorf("%w: no export or no recovery code", ErrSidecarApiArgs)
@@ -87,6 +89,9 @@ func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer *StorageImpo
 		if record, err := readStorageRecovery(ctx, backend, identity.NetworkId); err == nil && record.Alone.equal(alone) {
 			recoveryId = record.RecoveryId
 		} else if err != nil && !errors.Is(err, ErrStorageRecoveryAbsent) {
+			return err
+		}
+		if err := checkStorageRestoreRoom(ctx, backend, offer); err != nil {
 			return err
 		}
 		_, err := RestoreStorageRecovery(ctx, &StorageRecoverRestoreArgs{
@@ -306,19 +311,24 @@ func (self *storageComponent) restoreStopped() bool {
 	return errors.Is(self.openErr, ErrStorageRecoveryUnfinished)
 }
 
+// The disk of this device's stores.
+func (self *storageComponent) disk() (StorageFs, error) {
+	if self.fs != nil {
+		return self.fs, nil
+	}
+	stateDirectory := self.sidecar.storageStateDirectory()
+	if stateDirectory == "" {
+		return nil, errStorageNoDisk
+	}
+	return NewStorageOsFs(stateDirectory + "/store")
+}
+
 // Runs restore over this device's own disk with its store closed, and opens what it left. ErrStorageStoreUnreachable
 // where the store is another network's, the network's own, or being restored already.
 func (self *storageComponent) restoreAlone(ctx context.Context, networkId Id, restore func(backend *StorageBackend) error) error {
-	storageFs := self.fs
-	if storageFs == nil {
-		stateDirectory := self.sidecar.storageStateDirectory()
-		if stateDirectory == "" {
-			return errStorageNoDisk
-		}
-		var err error
-		if storageFs, err = NewStorageOsFs(stateDirectory + "/store"); err != nil {
-			return err
-		}
+	storageFs, err := self.disk()
+	if err != nil {
+		return err
 	}
 	self.stateLock.Lock()
 	refused := self.closed || self.restoring || !self.holdsStores() || self.networkId == nil || *self.networkId != networkId ||

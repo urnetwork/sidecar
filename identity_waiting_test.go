@@ -20,6 +20,7 @@ func TestADeviceWaitsOnlyWhereTheWholeLogDoesNotNameIt(t *testing.T) {
 		identity:       &SidecarIdentity{SidecarId: added.sidecarId, NetworkId: net.networkId},
 		lifecycle:      sidecarLifecycle{state: SidecarStateOnline, generation: 1},
 		sidecarApi:     api,
+		log:            NewNoopLogger(),
 		eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
 	}
 	device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerCatchingUp), client: client})

@@ -173,6 +173,9 @@ type ComputeEngine struct {
 	endCtx    context.Context
 	endCancel context.CancelFunc
 
+	// the networks whose sealed calls a provider couldn't use lately
+	teeRefusals computeTeeRefusals
+
 	host            *sidecar.ServiceHost
 	settings        *ComputeEngineSettings
 	deps            *ComputeEngineDeps

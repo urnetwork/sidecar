@@ -89,11 +89,22 @@ func (self *GoAppTestScene) Visit(ctx context.Context, onNas bool) (net.Conn, er
 		device = self.nas
 	}
 	theirs, ours := net.Pipe()
-	select {
-	case device.network.served("tls/443/api").visitors <- theirs:
-		return ours, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	for {
+		_, changed := self.world.changes.Get()
+		if listener := device.network.served("tls/443/api"); listener != nil {
+			select {
+			case listener.visitors <- theirs:
+				return ours, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		// it runs, and its name comes a moment later
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 }
 

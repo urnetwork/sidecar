@@ -32,7 +32,8 @@
 //	mixed     a send refused at some RCPTs and taken at others resends at once to the taken ones alone, on a new
 //	          connection and a new unit; the refused get a DSN, and a 4xx's recipients wait for the next retry
 //	retries   new connections, new units (§14.7), on SmtpRetryPolicy's schedule; at most
-//	          RetryUnitsPerMessagePerDay units a UTC day for a message's retries
+//	          RetryUnitsPerMessagePerDay units a UTC day for a message's retries. A connection that was lost is
+//	          retried sooner (LostRetryTimeout): an app put away in the middle of a send goes on once it is back
 //	DSNs      every end but sent, RFC 3464 (smtp_dsn.go), deposited to the sending mailbox through SmtpMailbox
 //	labels    each domain's outcome carries tls_level, its I-11 label, which or/ keeps for the sent copy
 //	events    SidecarEvent mail_send, naming the message's send id, for each domain whose outcome changed
@@ -53,7 +54,7 @@
 // DSN names an inbound indexer, receiver or coverage setting. Nothing here logs an address, a domain, a subject or
 // a byte of a message (I-13).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10). Safe for concurrent use.
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10). Safe for concurrent use.
 
 package sidecar
 
@@ -142,6 +143,29 @@ type SmtpSenderArgs struct {
 type smtpDomainRetry struct {
 	// the last connection's send_id, which the next names as retry_of_send_id
 	retryOfSendId []byte
+	// connections lost one after another before the edge answered the preamble
+	unreachedCount int
+	// whether a connection was lost after it answered, and retried soon for it
+	brokenRetried bool
+}
+
+// How soon a send whose connection was lost is tried again: reached when the edge had answered its preamble. false for
+// the schedule's next slot.
+func (self *smtpDomainRetry) lost(settings *SmtpSenderSettings, reached bool) (time.Duration, bool) {
+	if reached {
+		self.unreachedCount = 0
+		if self.brokenRetried {
+			return 0, false
+		}
+		self.brokenRetried = true
+		return settings.LostRetryTimeout, true
+	}
+	wait := settings.LostRetryTimeout
+	for i := 0; i < self.unreachedCount && wait < settings.LostRetryMaxTimeout; i += 1 {
+		wait *= 4
+	}
+	self.unreachedCount += 1
+	return min(wait, settings.LostRetryMaxTimeout), true
 }
 
 // One network's sender. See the file header.
@@ -722,6 +746,15 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		return unconfirmed()
 	}
 	retryState := self.domainRetry(message.EffectKey, domain)
+	// a lost connection says nothing of the receiving server, so its retry comes sooner than the schedule's
+	lost := func(reached bool) *SmtpDomainOutcome {
+		now := self.clock.Now()
+		next, held := self.retry.Next(message.CreateTime, now)
+		if wait, soon := retryState.lost(self.settings, reached); held && soon && now.Add(wait).Before(next) {
+			next = now.Add(wait)
+		}
+		return hold(next, held, "")
+	}
 	if len(pending) == 0 {
 		if len(progress.record.Delivered) != 0 {
 			return end(SmtpOutcomeSent, nil)
@@ -861,7 +894,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 				// a custom domain's first selector awaits the domain's answer (QD-1130): held, and named if it ends
 				return scheduled("The sender's domain does not publish this device's signing key yet: a network admin adds the DKIM CNAME the network's DNS settings list.")
 			}
-			return scheduled("")
+			return lost(false)
 		case protocol.SmtpPreambleCode_SMTP_PREAMBLE_HALTED, protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA,
 			protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER:
 			next, held := self.retry.Hold(message.CreateTime, self.clock.Now(), time.Duration(connectionResult.RetryAfterMillis)*time.Millisecond)
@@ -898,7 +931,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		proof := connectionResult.Proof
 		if proof == nil {
 			// failed after the preamble's OK without saying how far: the MX may have seen MAIL
-			return scheduled("")
+			return lost(true)
 		}
 		switch {
 		case proof.RequireTlsMissing:

@@ -170,6 +170,13 @@ func TestComputeInferRelayRefusesBadFrames(t *testing.T) {
 			wantError:         errComputeInferReservedEvent,
 		},
 		{
+			name:              "refused event",
+			input:             accepted + "event: ur_refused\ndata: synthetic\n\n" + accepted,
+			maxFrameByteCount: 128,
+			wantBody:          accepted,
+			wantError:         errComputeInferReservedEvent,
+		},
+		{
 			name:              "reserved event after another event field",
 			input:             accepted + "event: chunk\nevent:ur_usage\ndata:synthetic\n\n",
 			maxFrameByteCount: 128,

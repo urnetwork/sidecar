@@ -136,7 +136,9 @@ func TestLoginStandsWithoutTheUnlockForACode(t *testing.T) {
 		return "ur-authkey-synthetic", func() {}, nil
 	}
 	words, _, _ := testRecoveryBindCode(t)
-	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes", words}}, nil }
+	// one terminal, however often ur opens it
+	tty := &testTty{lines: []string{"yes", words}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
 	if code := cli.main(context.Background(), []string{"ur", "login"}); code != urExitOk || len(target.bindings) != 0 {
 		t.Fatalf("exit %d, %d bindings: %q", code, len(target.bindings), stderr.String())
 	}

@@ -25,7 +25,7 @@
 // Keys reach testHookSecret when made and each time one is read to sign. No key, and no signing
 // domain, reaches a log or an error: logs name selectors, which are opaque and random (I-7, I-13).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

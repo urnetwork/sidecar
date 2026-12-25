@@ -127,6 +127,17 @@ func (self *Prover) Measure(ctx context.Context) (measure *sidecar.SmtpProverMea
 	return result, nil
 }
 
+// TakeMeasure of sidecar.SmtpProver: a device started again goes on with the measure its p/ record holds. The host holds
+// the record to the key set and suites ready now; what this kind of device may prove in DATA is this release's own word.
+func (self *Prover) TakeMeasure(measure *sidecar.SmtpProverMeasure) {
+	proof, families := self.measureFamilies()
+	taken := *measure
+	taken.DataProofBytes = min(taken.DataProofBytes, uint64(max(self.settings.DataProofMaxByteCount, 0)))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.measured = &proverMeasured{measure: taken, proof: proof, families: families}
+}
+
 // The catalog a Measure proves under and the families it measures: with keys, the newest pinned set's,
 // and its ready families; with a test's backend and no keys, the settings' catalog and every family in it.
 func (self *Prover) measureFamilies() (*ProofSettings, []ShapeFamily) {

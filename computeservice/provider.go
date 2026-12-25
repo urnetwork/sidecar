@@ -404,6 +404,9 @@ type ComputeInvokeStream struct {
 	Body io.ReadCloser
 	// The provider's own id for the call, which Usage reads.
 	RequestId string
+	// Reads the call's usage out of Body's clear frames, for a provider that tells it nowhere else; nil for others. The
+	// broker then reads Body to its end whoever still listens.
+	meter computeTeeMeter
 }
 
 // The three states of a usage lookup (N2): a call still running is never taken for one never served.

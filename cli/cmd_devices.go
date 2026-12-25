@@ -134,22 +134,33 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("the notes and settings of removed device %s were not kept: another removal of it came first. "+
 			"The settings ask again in ur settings, and the notes are in the history of your memory\n", sidecarId)
 	}
+	waiting, err := urWaitingDevices(ctx, cli, network)
+	printUrWaitingDevices(cli, waiting)
+	return err
+}
+
+// The devices of this person that wait to be let in. The server lists these, so a read that fails is told on stderr and
+// is no error, and what this device knows by itself is listed without them.
+func urWaitingDevices(ctx context.Context, cli *urCli, network string) ([]*sidecar.SidecarWaitingDevice, error) {
 	waiting := &sidecar.DaemonDevicesWaitingReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesWaiting, &sidecar.DaemonDevicesListParams{Network: network}, false, waiting); err != nil {
 		if ctx.Err() != nil {
-			return err
+			return nil, err
 		}
-		// the server lists these, so the devices that are in are listed without it
 		fmt.Fprintf(cli.stderr, "Devices that wait to be let in can't be listed now: %v\n", err)
-		return nil
+		return nil, nil
 	}
-	for _, device := range waiting.Devices {
+	return waiting.Devices, nil
+}
+
+// A line each, and how to let one in.
+func printUrWaitingDevices(cli *urCli, devices []*sidecar.SidecarWaitingDevice) {
+	for _, device := range devices {
 		cli.printf("%s  %s  waits to be let in, set up %s\n", device.SidecarId, urDeviceName(sidecar.ApprovalPrintable(device.DeviceName)), device.CreateTime.UTC().Format(time.RFC3339))
 	}
-	if 0 < len(waiting.Devices) {
+	if 0 < len(devices) {
 		cli.printf("To let one in: ur approve device <sidecar_id>\n")
 	}
-	return nil
 }
 
 // A config device name as a line shows it, a dash for a device that carries none.

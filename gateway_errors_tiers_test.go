@@ -33,3 +33,22 @@ func TestGatewayTierFixInBothHarnessReplies(t *testing.T) {
 		}
 	}
 }
+
+// A call that has to wait for another to end is a wait in both APIs, with the time to come back, and never the empty
+// balance a harness gives up on: whether the balance's holds or the network's own calls stand in the way.
+func TestGatewayAnswersAHeldCallAsAWait(t *testing.T) {
+	now := time.Date(2027, time.January, 5, 1, 0, 0, 0, time.UTC)
+	for _, heldBy := range []string{"", InferHeldNetworkCalls} {
+		for _, api := range []SessionGatewayApi{SessionGatewayApiResponses, SessionGatewayApiMessages} {
+			refusal := &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonHeld, HeldBy: heldBy,
+				RetryAtMs: now.Add(10 * time.Second).UnixMilli(), Message: "Another call has to end first."}
+			w := httptest.NewRecorder()
+			gatewayErrorOfInfer(t.Context(), refusal, nil, now).write(w, api)
+			if w.Code != 429 || w.Header().Get("Retry-After") != "10" || !strings.Contains(w.Body.String(), "rate_limit_error") ||
+				strings.Contains(w.Body.String(), "insufficient_quota") || strings.Contains(w.Body.String(), "billing_error") ||
+				!strings.Contains(w.Body.String(), "Another call has to end first.") {
+				t.Errorf("held by %q on %v answered %d, Retry-After %q: %s", heldBy, api, w.Code, w.Header().Get("Retry-After"), w.Body)
+			}
+		}
+	}
+}

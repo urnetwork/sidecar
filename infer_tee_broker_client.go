@@ -16,6 +16,9 @@
 //	         next call. A refusal before the stream opens is the broker's JSON refusal (*ComputeServiceError); once
 //	         the stream opens (200, text/event-stream) it is read frame by frame:
 //	           - the broker's keep-alive comment, dropped;
+//	           - in place of an answer, one ur_refused event, whose data is a status of 400 to 599: the provider
+//	             refused the call, or it never went out, so nothing ran and nothing is charged. Invoke reads on to
+//	             the stream's first event for it, so the path has the status before it opens an answer;
 //	           - a buffered call's (stream false) one e2e_buffered event, whose unpadded base64url data is the
 //	             provider's sealed answer whole (QD-1832): the answer's body;
 //	           - a streamed call's provider frames, byte for byte: the answer's body;
@@ -25,14 +28,14 @@
 // The route: the broker relays only to the invoke route the signed policy pins (computeservice's broker_tee_prepare.go
 // admits nothing else), and its stream names no route, so the relayed answer reports the request's own method and
 // route. What holds the answer to that route on the device is the envelope, which opens only what the verified instance
-// sealed (D-TEEP-4). The provider's status and headers do not reach the device: the broker opens its 200 before the
-// provider answers, and QD-1831's in-stream status and refusal events are not built, so a provider's 429 or a failure
-// once the stream opened reaches the path as an answer with no body, which fails closed there (tee_unverified), never
-// moving the call to another instance.
+// sealed (D-TEEP-4). The broker opens its 200 before the provider answers, so a provider's refusal comes as ur_refused:
+// one at capacity (429, 503 or 529) moves the call to the next instance. A failure the broker can't call a refusal, since
+// the call may have run, reaches the path as an answer with no body, which fails closed there (tee_unverified) and never
+// moves the call.
 //
 // Bounds: a frame past InferTeeSettings.RelayFrameMaxByteCount, an answer past RelayAnswerMaxByteCount, a broken frame, a
-// second e2e_buffered, a provider frame in a buffered call or an e2e_buffered in a streamed one, or anything after
-// ur_usage but the broker's keep-alive fails the body's read, which the path refuses tee_unverified (the answer stopped
+// second e2e_buffered, a provider frame in a buffered call or an e2e_buffered in a streamed one, a ur_refused after any
+// of the answer or whose status does not read, or anything after ur_usage but the broker's keep-alive fails the body's read, which the path refuses tee_unverified (the answer stopped
 // opening). A ur_usage whose request id, catalog version, charge id or amount does not read as the call's is no charge:
 // the path then logs the charge as unchecked.
 //
@@ -50,6 +53,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -71,6 +75,8 @@ const (
 	inferTeeEventStreamContentType = "text/event-stream"
 	// The broker's charge, which ends the stream.
 	inferTeeUsageEvent = "ur_usage"
+	// The status of a call that nothing ran for, in place of its answer.
+	inferTeeRefusedEvent = "ur_refused"
 	// A buffered call's one answer.
 	inferTeeBufferedEvent = "e2e_buffered"
 )
@@ -244,10 +250,15 @@ func (self *inferComputeTeeBroker) Invoke(ctx context.Context, request *inferTee
 		remaining:      self.teeSettings.RelayAnswerMaxByteCount,
 		log:            self.log,
 	}
+	statusCode, refused := response.StatusCode, false
+	if status := body.begin(); status != 0 {
+		statusCode, refused = status, true
+	}
 	return &inferTeeRelayedAnswer{
 		Method:     request.Method,
 		Route:      request.Route,
-		StatusCode: response.StatusCode,
+		StatusCode: statusCode,
+		Refused:    refused,
 		// the provider's own headers do not cross the broker's stream
 		Header: http.Header{},
 		Body:   body,
@@ -345,6 +356,9 @@ type inferTeeRelayBody struct {
 	tookBuffered bool
 	ended        bool
 	err          error
+	// the status of a ur_refused, 0 for none, and whether anything else came before one could
+	refused int
+	began   bool
 
 	stateLock sync.Mutex
 	charged   *inferTeeCharge
@@ -361,6 +375,15 @@ func (self *inferTeeRelayBody) Read(out []byte) (int, error) {
 	count := copy(out, self.pending)
 	self.pending = self.pending[count:]
 	return count, nil
+}
+
+// Reads to the stream's first event, past any keep-alive, and answers the status where that is a ur_refused, 0 for an
+// answer. What it read of an answer, or the error it met, stays for Read.
+func (self *inferTeeRelayBody) begin() int {
+	for !self.began && self.refused == 0 && self.err == nil {
+		self.err = self.next()
+	}
+	return self.refused
 }
 
 // See io.Closer.
@@ -385,8 +408,19 @@ func (self *inferTeeRelayBody) next() error {
 		// nothing but the stream's keep-alive follows the charge
 		return fmt.Errorf("%w: data after the charge", errInferTeeRelayStream)
 	}
+	if bytes.Equal(frame, inferTeeKeepAlive) {
+		return nil
+	}
+	first := !self.began
+	self.began = true
 	switch {
-	case bytes.Equal(frame, inferTeeKeepAlive):
+	case event == inferTeeRefusedEvent:
+		status, ok := inferTeeRefusedStatus(frame)
+		if !first || !ok {
+			return fmt.Errorf("%w: a refusal out of place", errInferTeeRelayStream)
+		}
+		self.ended = true
+		self.refused = status
 		return nil
 	case event == inferTeeUsageEvent:
 		self.ended = true
@@ -461,6 +495,16 @@ func (self *inferTeeRelayBody) readFrame() ([]byte, string, error) {
 		}
 		lineStart = len(frame)
 	}
+}
+
+// The status a ur_refused frame names, a decimal of 400 to 599: false for any other.
+func inferTeeRefusedStatus(frame []byte) (int, bool) {
+	data, ok := inferTeeEventData(frame)
+	if !ok || len(data) != 3 {
+		return 0, false
+	}
+	status, err := strconv.Atoi(string(data))
+	return status, err == nil && 400 <= status && status <= 599
 }
 
 // A frame's one data line's value, after its event line: false for a frame of other lines.

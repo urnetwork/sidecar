@@ -190,6 +190,8 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	// one read: a test whose daemon reads a log waits for it itself
 	cli.settings.LoginStandingTimeout = 0
 	cli.settings.KeptCountRetryWait = 0
+	cli.settings.ApprovalSeenWait = 0
+	cli.settings.ApprovalSeenInterval = time.Millisecond
 	// no test reads the embedded host table or dials a host it names
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return errors.New("no service urls in this test") }
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }

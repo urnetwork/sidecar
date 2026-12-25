@@ -38,7 +38,7 @@
 // first TLS byte goes; both keyed by the hex of the send's effect key, an opaque id. No proof, key, recipient,
 // subject or reply text reaches a log or an error here (I-13, D-SMTP-10).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

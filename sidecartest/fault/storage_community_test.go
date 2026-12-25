@@ -88,12 +88,14 @@ var (
 )
 
 // builder's schedule, and its twin's, with an island's holder in api's place from the first step on, and the holder's
-// own judgment of its peers its last.
+// own judgment of its peers its last. A registered case builds one schedule for each seed, each with a holder of its own.
 func communityRerun(builder Builder) Builder {
-	return communityRerunOn(&communityHolder{}, builder)
+	return func(net *Net) *Schedule {
+		return communityRerunOn(&communityHolder{}, builder)(net)
+	}
 }
 
-// communityRerun of a builder whose steps ask holder, which no other schedule uses.
+// communityRerun of a builder whose steps ask holder, for one schedule: a second would find the first's closed islands.
 func communityRerunOn(holder *communityHolder, builder Builder) Builder {
 	return func(net *Net) *Schedule {
 		schedule := builder(net)

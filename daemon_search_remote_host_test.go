@@ -95,7 +95,15 @@ func TestDaemonHostsRemoteSearchFromSignedDesignationAndHeldIndex(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(stop)
-	component := leg.componentList()[0].(*searchServeComponent)
+	component := (*searchServeComponent)(nil)
+	for _, listed := range leg.componentList() {
+		if served, ok := listed.(*searchServeComponent); ok {
+			component = served
+		}
+	}
+	if component == nil {
+		t.Fatal("the device lists no search component")
+	}
 	dispatcher := newSearchServeTestDispatcher()
 	if registered := component.apply(dispatcher, nil); registered != nil {
 		t.Fatal("served without a designation")

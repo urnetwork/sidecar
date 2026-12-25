@@ -443,6 +443,79 @@ func ComputeUsdcObserveBalance(env operator.Env, ctx context.Context, account Co
 	})
 }
 
+// The account's newest balance, nil before its first read. ErrComputeUsdcInput where the account has another unit.
+func ComputeUsdcNewestBalance(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef) (*ComputeUsdcBalance, error) {
+	if env == nil || !account.valid() {
+		return nil, ErrComputeUsdcInput
+	}
+	db, err := env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var balance *ComputeUsdcBalance
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		balance = nil
+		var unitId string
+		var units *int64
+		var readTime *time.Time
+		found, err := computeUsdcQueryOne(ctx, tx, []any{&unitId, &units, &readTime}, `
+			SELECT unit_id, balance_units, balance_read_time FROM compute_usdc_account WHERE provider = $1 AND account_id = $2
+		`, account.Provider, account.AccountId)
+		if err != nil || !found {
+			return err
+		}
+		if unitId != account.UnitId {
+			return ErrComputeUsdcInput
+		}
+		if units != nil && readTime != nil {
+			balance = &ComputeUsdcBalance{Units: *units, ReadTime: readTime.UTC()}
+		}
+		return nil
+	}, operator.DbIsolationReadCommitted)
+	if err != nil {
+		return nil, err
+	}
+	return balance, nil
+}
+
+// The requests of account settled before before whose cost no balance has taken in yet, oldest first, at most
+// maxRowCount.
+func ComputeUsdcUnreflected(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef, before time.Time, maxRowCount int) ([]operator.Id, error) {
+	if env == nil || !account.valid() || before.IsZero() || maxRowCount <= 0 {
+		return nil, ErrComputeUsdcInput
+	}
+	db, err := env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var requestIds []operator.Id
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		requestIds = nil
+		rows, err := tx.Query(ctx, `
+			SELECT request_id FROM compute_usdc_request
+			WHERE state = $4 AND reflected_time IS NULL AND provider = $1 AND account_id = $2 AND unit_id = $3 AND settle_time < $5
+			ORDER BY settle_time, request_id
+			LIMIT $6
+		`, account.Provider, account.AccountId, account.UnitId, computeUsdcServed, before.UTC(), maxRowCount)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var requestId operator.Id
+			if err := rows.Scan(&requestId); err != nil {
+				return err
+			}
+			requestIds = append(requestIds, requestId)
+		}
+		return rows.Err()
+	}, operator.DbIsolationReadCommitted)
+	if err != nil {
+		return nil, err
+	}
+	return requestIds, nil
+}
+
 // The original reserve and current disposition read from the primary. A served or absent row
 // cannot prove that a release succeeded (QD-1966).
 func ComputeUsdcReservation(env operator.Env, ctx context.Context, account ComputeUsdcAccountRef, requestId operator.Id) (int64, bool, error) {

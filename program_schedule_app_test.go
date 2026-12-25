@@ -125,7 +125,7 @@ func TestAppScheduleBesideAnotherDevice(t *testing.T) {
 }
 
 // The app quits in the middle of a run. The next start records that the run
-// stopped and doesn't start it again, and the schedule goes on: before, its
+// was interrupted and doesn't start it again, and the schedule goes on: before, its
 // claim kept the program busy for good.
 func TestAppScheduleQuitDuringARun(t *testing.T) {
 	r := newTestProgramRunner(t, 30*time.Minute)
@@ -156,6 +156,9 @@ func TestAppScheduleQuitDuringARun(t *testing.T) {
 	if calls := r.calls.Load(); calls != 2 {
 		t.Fatal("the cut run and the next one, each once", calls)
 	}
+	if !r.interruptedAt(r.activated.Add(time.Hour)) {
+		t.Fatal("the schedule doesn't record that the run was interrupted")
+	}
 }
 
 // The same with a time that passed while the app was closed: the cut run
@@ -184,6 +187,9 @@ func TestAppScheduleQuitDuringARunThenCatchesUp(t *testing.T) {
 	if calls := r.calls.Load(); calls != 2 {
 		t.Fatal("the cut run and the late one, each once", calls)
 	}
+	if !r.interruptedAt(r.activated.Add(time.Hour)) {
+		t.Fatal("the schedule doesn't record that the run was interrupted")
+	}
 }
 
 // The outcome that the schedule's newest version records.
@@ -196,4 +202,15 @@ func (self *testProgramRunner) outcome() string {
 		}
 	}
 	return last.GetLastOutcome()
+}
+
+// Whether a version records that the run of due was interrupted.
+func (self *testProgramRunner) interruptedAt(due time.Time) bool {
+	self.world.t.Helper()
+	for _, body := range self.world.schedules(self.schedule) {
+		if body.GetLastOutcome() == sidecar.ProgramScheduleInterrupted && body.GetLastTimeMillis() == due.UnixMilli() {
+			return true
+		}
+	}
+	return false
 }

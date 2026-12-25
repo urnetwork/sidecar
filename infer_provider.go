@@ -55,6 +55,13 @@ type InferProviderHalf interface {
 	Envelope() InferProviderEnvelope
 }
 
+// A half whose provider's answers come in more than one form, each under an envelope of its own (Chutes: whole, or as a
+// stream). Which one a call uses is the signed policy's word alone, by the envelope id its TEE transport pins.
+type InferProviderForms interface {
+	// The half that writes, seals and reads calls in the form of that envelope, or nil where the provider has none.
+	Form(envelopeId string) InferProviderHalf
+}
+
 // What a half builds one call's request from: the call the router checked, and what the policy pins for its model.
 type InferProviderRequestArgs struct {
 	// The call: its request, entry, effort and name, and the policy the checks read.
@@ -62,6 +69,9 @@ type InferProviderRequestArgs struct {
 	// The provider's own id for the model, from the policy alone: the direct line's models map, or a TEE provider's
 	// models line (§5.4).
 	ProviderModelId string
+	// On the TEE path, the name the policy says the provider's instances serve the model under, which the body names in
+	// place of ProviderModelId; empty where it is ProviderModelId.
+	ServedModel string
 	// The provider's own parameter for the call's effort, from the half's table (inferProviderEffort).
 	EffortParameter string
 	// Whether the call must carry the provider's zero-retention flag (the policy's zero_retention; engy's provider.zdr,
@@ -110,6 +120,11 @@ type InferProviderAnswer struct {
 	// half whose opened answer names its model refuses one that names another, before any of it is emitted (the model
 	// pin, D-TEEP-4). Empty on the direct path, whose receipt check holds the model.
 	ProviderModelId string
+	// On the TEE path, the other name such an answer may give it, as the signed policy says it; empty for none.
+	ServedModel string
+	// The request the answer is to, for a half that holds the answer's tool calls to the tools it offered; nil where the
+	// path gives none.
+	Request *InferRequest
 }
 
 // What a stream reported at its end.
@@ -164,6 +179,9 @@ type InferProviderEnvelopeOpener interface {
 	// Open returns, and then each chunk opened in order, a frame that does not open failing the read. The plaintext
 	// ends with io.EOF only at the envelope's authenticated end: an answer cut short, reordered, extended past its end
 	// or altered fails the read instead, so the TEE path never takes a stream the instance did not finish for whole.
+	// A format that authenticates neither its end nor its chunks' order (Chutes' stream) ends with io.EOF where the
+	// relayed answer does: there the half answers Complete only from what the opened text itself says, and checks the
+	// order as far as that text allows (infer_provider_chutes_stream.go says how far).
 	Open(relayed io.Reader) (io.Reader, error)
 }
 

@@ -24,15 +24,16 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The act authority, counting the admission reads Sidecar.SignTlsEdgeLogin begins with.
+// The act authority, counting the consent reads Sidecar.SignTlsEdgeLogin makes before it signs. A daemon reads its
+// device's admission by itself too, so that wouldn't tell.
 type tlsEdgeLoginDaemonTestAuthority struct {
 	*testActAuthority
-	admissionReadCount atomic.Int64
+	consentReadCount atomic.Int64
 }
 
-func (self *tlsEdgeLoginDaemonTestAuthority) Admission(sidecarId Id) *AclSidecar {
-	self.admissionReadCount.Add(1)
-	return self.testActAuthority.Admission(sidecarId)
+func (self *tlsEdgeLoginDaemonTestAuthority) Consented(sidecarId Id, memberId Id) bool {
+	self.consentReadCount.Add(1)
+	return self.testActAuthority.Consented(sidecarId, memberId)
 }
 
 // A daemon hosting one network's Sidecar, with the edge-login method registered, and the member its device belongs to.
@@ -245,8 +246,8 @@ func TestDaemonTlsEdgeLoginSignUnconfirmedSignsNothing(t *testing.T) {
 			t.Errorf("%s, confirmed %t: %+v %s", c.mode, c.confirmed, response.Error, response.Result)
 		}
 	}
-	if count := world.authority.admissionReadCount.Load(); count != 0 {
-		t.Fatalf("an unconfirmed call began signing: %d admission reads", count)
+	if count := world.authority.consentReadCount.Load(); count != 0 {
+		t.Fatalf("an unconfirmed call began signing: %d consent reads", count)
 	}
 
 	// a host that registered the handler without Confirm still gets nothing signed
@@ -255,12 +256,12 @@ func TestDaemonTlsEdgeLoginSignUnconfirmedSignsNothing(t *testing.T) {
 	if !errors.Is(err, errDaemonTlsEdgeLoginUnconfirmed) || reply != nil {
 		t.Errorf("the handler on an unconfirmed call: %v %v", reply, err)
 	}
-	if count := world.authority.admissionReadCount.Load(); count != 0 {
-		t.Fatalf("the handler began signing an unconfirmed call: %d admission reads", count)
+	if count := world.authority.consentReadCount.Load(); count != 0 {
+		t.Fatalf("the handler began signing an unconfirmed call: %d consent reads", count)
 	}
 
 	response := world.call(t, DaemonModeControl, params, true)
-	if response.Error != nil || len(response.Result) == 0 || world.authority.admissionReadCount.Load() == 0 {
+	if response.Error != nil || len(response.Result) == 0 || world.authority.consentReadCount.Load() == 0 {
 		t.Fatalf("CONTROL FAILED: a confirmed call: %+v", response.Error)
 	}
 }
@@ -305,8 +306,8 @@ func TestDaemonTlsEdgeLoginSignRefusesAMalformedOriginOrNonce(t *testing.T) {
 			}
 		}
 	}
-	if count := world.authority.admissionReadCount.Load(); count != 0 {
-		t.Fatalf("a malformed call began signing: %d admission reads", count)
+	if count := world.authority.consentReadCount.Load(); count != 0 {
+		t.Fatalf("a malformed call began signing: %d consent reads", count)
 	}
 
 	response := world.call(t, DaemonModeControl, world.params(t, tlsFrontTestOrigin, nonce), true)

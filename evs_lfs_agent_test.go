@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/urnetwork/connect"
 )
 
 // This test binary runs as the agent when git-lfs starts it with UR_TEST_LFS_AGENT_STORE set: a directory store,
@@ -48,6 +50,9 @@ func TestMain(m *testing.M) {
 			TempDir: filepath.Join(gitDir, "lfs", "tmp"),
 		}))
 	}
+	// connect's message pools start a goroutine that never ends, at their first use: here, so that no test's synctest bubble
+	// is the first and then waits for it
+	connect.MessagePoolCounts()
 	os.Exit(m.Run())
 }
 

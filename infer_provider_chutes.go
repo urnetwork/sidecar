@@ -9,22 +9,23 @@
 //	          notes §3, 2026-11-23): off as none, low, medium and high as themselves. minimal, xhigh and max are not
 //	          in the table, so the router never sends them (§6.4). Unconfirmed against Chutes' serving.
 //	body      the Chat Completions body for the chute the signed policy pins (its provider model id, Chutes'
-//	          chute_id), the run's cache salt as the system text's first line (Q-INFER-3, Chutes' issue #78), no user
-//	          field, since the envelope seals the body and only the direct path's body hash needs a caller value,
-//	          and stream false
+//	          chute_id, or the name the policy says the chute serves it under), the run's cache salt as the system
+//	          text's first line (Q-INFER-3, Chutes' issue #78), no user field, since the envelope seals the body and
+//	          only the direct path's body hash needs a caller value, and stream as the form has it
 //	route     POST /e2e/invoke, Chutes' documented invoke route: the TEE path sends a call only where the signed
 //	          transport pins exactly this route, and the broker sets its invoke headers (X-Chute-Id, X-Instance-Id,
-//	          X-E2E-Nonce, and X-E2E-Stream false)
-//	envelope  chutes-e2e-buffered-v1 (InferChutesEnvelopeId): ML-KEM-768 to the verified instance's key, HKDF-SHA256 and
-//	          ChaCha20-Poly1305 over the gzip of the body with a fresh response key in e2e_response_pk, and the answer
-//	          one frame sealed to that key (infer_provider_chutes_envelope.go). Only the buffered mode is built: the
-//	          streamed answer's e2e_init and e2e chunks (HKDF info e2e-stream-v1) carry no authenticated order or
-//	          completion in the transport's published source, and a clear usage frame or terminator proves neither,
-//	          so this half never asks for a stream, and a policy that pins another envelope id for Chutes is refused
-//	          before anything leaves the device
-//	answer    the opened chat.completion: the model it names held to the pinned chute before anything is emitted,
-//	          then its reasoning, its text and its tool calls in order, and the usage inside the ciphertext, which
-//	          the path shows with the broker's charge and compares (§6.7). A finish_reason marks it complete.
+//	          X-E2E-Nonce, X-E2E-Stream, and X-E2E-Path)
+//	form      which of Chutes' two answers a call asks for, by the envelope id the signed transport pins and nothing
+//	          else (owner decision 1268): chutes-e2e-stream-v1 or chutes-e2e-buffered-v1. A policy that pins another
+//	          id for Chutes is refused before anything leaves the device
+//	envelope  ML-KEM-768 to the verified instance's key, HKDF-SHA256 and ChaCha20-Poly1305 over the gzip of the body
+//	          with a fresh response key in e2e_response_pk (infer_provider_chutes_envelope.go). Buffered, the answer
+//	          is one frame sealed to that key; streamed, its chunks are (infer_provider_chutes_stream.go)
+//	answer    buffered, the opened chat.completion: the model it names held to the pinned chute before anything is
+//	          emitted, then its reasoning, its text and its tool calls in order, and the usage inside the ciphertext,
+//	          which the path shows with the broker's charge and compares (§6.7). A finish_reason marks it complete.
+//	          Streamed, the same from its chunks, whose order and number Chutes' format doesn't seal: what is checked
+//	          in its place, and what that cannot find, is infer_provider_chutes_stream.go's header
 //
 // Each format here is the provider's published one as research_notes' chutes_sn64.md (2026-11-23) and
 // chutes-e2ee-transport 874061f0 describe it. None has met Chutes' live API: the framing, the body's model field and
@@ -47,13 +48,14 @@ import (
 	"strconv"
 )
 
-// Chutes' slug (§6.3), its envelope's format id as a signed TEE transport pins it, and the route its half writes the
+// Chutes' slug (§6.3), its envelopes' format ids as a signed TEE transport pins one, and the route its half writes the
 // call for: identifiers of the formats.
 const (
-	inferChutesProvider     = "chutes"
-	InferChutesEnvelopeId   = "chutes-e2e-buffered-v1"
-	InferChutesInvokeMethod = http.MethodPost
-	InferChutesInvokePath   = "/e2e/invoke"
+	inferChutesProvider         = "chutes"
+	InferChutesEnvelopeId       = "chutes-e2e-buffered-v1"
+	InferChutesStreamEnvelopeId = "chutes-e2e-stream-v1"
+	InferChutesInvokeMethod     = http.MethodPost
+	InferChutesInvokePath       = "/e2e/invoke"
 )
 
 // Registers Chutes' half.
@@ -89,6 +91,14 @@ type InferChutesSettings struct {
 	// The deepest JSON either direction nests, the root included: 1024 containers, the provider's reader's own
 	// limit (orjson's yyjson), a format limit whose default is the reader's. It must be positive.
 	JsonDepthMaxCount int
+	// The longest line of a relayed stream, and of the text its chunks open to: 1 MiB, the broker's own frame bound. A
+	// longer one fails the call. It must be positive.
+	StreamLineMaxByteCount int
+	// How many tokens an instance may count past what the text since its last count can hold before the call fails as
+	// missing a piece (infer_provider_chutes_stream.go): 32, room for the markup its parsers count and don't send,
+	// a tool call's opening above all. A smaller one finds smaller gaps and fails more whole answers. It must not be
+	// negative.
+	StreamUnsentTokenMaxCount int
 }
 
 // The defaults, the only place one is set.
@@ -101,14 +111,19 @@ func DefaultInferChutesSettings() *InferChutesSettings {
 		ResponseCompressedMaxByteCount: 16 * 1024 * 1024,
 		ResponseWireMaxByteCount:       16 * 1024 * 1024,
 		JsonDepthMaxCount:              1024,
+		StreamLineMaxByteCount:         1024 * 1024,
+		StreamUnsentTokenMaxCount:      32,
 	}
 }
 
 // An error for settings no half may seal or open under: a bound not positive, or a frame bound that leaves no room
 // past the frame's overhead.
 func (self *InferChutesSettings) Validate() error {
-	if self == nil || !self.requestLimits().valid() || !self.responseLimits().valid() {
+	if self == nil || !self.requestLimits().valid() || !self.responseLimits().valid() || self.StreamLineMaxByteCount <= 0 {
 		return errors.New("chutes: every envelope bound must be positive, the frame bounds past the frame's overhead")
+	}
+	if self.StreamUnsentTokenMaxCount < 0 {
+		return errors.New("chutes: a stream's unsent tokens cannot be fewer than none")
 	}
 	return nil
 }
@@ -133,16 +148,21 @@ func (self *InferChutesSettings) responseLimits() inferChutesEnvelopeLimits {
 	}
 }
 
-// Chutes' half. See the file header.
+// Chutes' half in one form. See the file header.
 type inferProviderChutes struct {
-	openAi   *InferProviderOpenAiSettings
-	chutes   *InferChutesSettings
-	envelope *inferChutesEnvelope
+	openAi *InferProviderOpenAiSettings
+	chutes *InferChutesSettings
+	// whether it asks for a stream, and the envelope of that form
+	stream   bool
+	envelope InferProviderEnvelope
 }
 
-var _ InferProviderHalf = (*inferProviderChutes)(nil)
+var (
+	_ InferProviderHalf  = (*inferProviderChutes)(nil)
+	_ InferProviderForms = (*inferProviderChutes)(nil)
+)
 
-// Chutes' half over its settings, refused where they are not whole.
+// Chutes' half over its settings in its buffered form, refused where they are not whole; Form answers the other.
 func newInferProviderChutes(openAi *InferProviderOpenAiSettings, chutes *InferChutesSettings) (*inferProviderChutes, error) {
 	if err := inferOpenAiValidate(openAi); err != nil {
 		return nil, err
@@ -151,6 +171,20 @@ func newInferProviderChutes(openAi *InferProviderOpenAiSettings, chutes *InferCh
 		return nil, err
 	}
 	return &inferProviderChutes{openAi: openAi, chutes: chutes, envelope: &inferChutesEnvelope{settings: chutes}}, nil
+}
+
+// See InferProviderForms: the file header's form row.
+func (self *inferProviderChutes) Form(envelopeId string) InferProviderHalf {
+	form := *self
+	switch envelopeId {
+	case InferChutesEnvelopeId:
+		form.stream, form.envelope = false, &inferChutesEnvelope{settings: self.chutes}
+	case InferChutesStreamEnvelopeId:
+		form.stream, form.envelope = true, &inferChutesStreamEnvelope{settings: self.chutes}
+	default:
+		return nil
+	}
+	return &form
 }
 
 // Chutes' slug.
@@ -178,9 +212,15 @@ func (self *inferProviderChutes) BuildRequest(args *InferProviderRequestArgs) (*
 	if err != nil {
 		return nil, err
 	}
-	// the buffered mode alone (the file header's envelope row)
-	body.Stream = false
-	body.StreamOptions = nil
+	if args.ServedModel != "" {
+		body.Model = args.ServedModel
+	}
+	body.Stream = self.stream
+	if self.stream {
+		body.StreamOptions.ContinuousUsageStats = true
+	} else {
+		body.StreamOptions = nil
+	}
 	encoded, err := body.encode()
 	if err != nil {
 		return nil, err
@@ -190,7 +230,7 @@ func (self *inferProviderChutes) BuildRequest(args *InferProviderRequestArgs) (*
 		Path:   InferChutesInvokePath,
 		Header: http.Header{"Content-Type": []string{inferOpenAiContentType}},
 		Body:   encoded,
-		Stream: false,
+		Stream: self.stream,
 	}, nil
 }
 
@@ -219,10 +259,16 @@ type inferChutesMessage struct {
 	ToolCalls        []*inferOpenAiToolCall `json:"tool_calls"`
 }
 
-// Reads the opened answer whole, within the settings' bound, and emits it (the file header's answer row): a model
-// other than the pinned one is tee_unverified before anything is emitted, an answer that is not the API's JSON or
-// that names an error engine_failed, and a failure of the opened reader its own error, which the path reads as the
-// envelope's.
+// Whether an opened answer that names model is the pinned model's: its chute_id, or the name the policy says its
+// instances serve it under.
+func inferChutesServes(answer *InferProviderAnswer, model string) bool {
+	return model != "" && (model == answer.ProviderModelId || model == answer.ServedModel)
+}
+
+// Reads the opened answer and emits it (the file header's answer row): the stream as it arrives, or the one answer
+// whole, within the settings' bound. A model other than the pinned one is tee_unverified before anything is emitted, an
+// answer that is not the API's JSON or that names an error engine_failed, and a failure of the opened reader its own
+// error, which the path reads as the envelope's.
 func (self *inferProviderChutes) ReadStream(ctx context.Context, answer *InferProviderAnswer, emit InferEmit) (*InferProviderStreamEnd, error) {
 	if answer == nil || answer.Body == nil {
 		return nil, inferOpenAiStreamFailed("no answer to read")
@@ -232,6 +278,9 @@ func (self *inferProviderChutes) ReadStream(ctx context.Context, answer *InferPr
 	}
 	if answer.ProviderModelId == "" {
 		return nil, newInferError(InferErrorTeeUnverified, "no pinned model to hold Chutes' answer to")
+	}
+	if self.stream {
+		return self.readStream(ctx, answer, emit)
 	}
 	document, err := io.ReadAll(io.LimitReader(answer.Body, int64(self.chutes.ResponsePlaintextMaxByteCount)+1))
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -250,7 +299,7 @@ func (self *inferProviderChutes) ReadStream(ctx context.Context, answer *InferPr
 	if 0 < len(completion.Error) && string(completion.Error) != "null" {
 		return nil, inferOpenAiStreamFailed("the provider answered an error")
 	}
-	if completion.Model != answer.ProviderModelId {
+	if !inferChutesServes(answer, completion.Model) {
 		return nil, newInferError(InferErrorTeeUnverified, "Chutes' answer names another model than the one the signed policy pins")
 	}
 	var choice *inferChutesChoice
@@ -316,7 +365,7 @@ func (self *inferProviderChutes) CheckReceipt(args *InferProviderReceiptArgs) (*
 	return nil, inferOpenAiRefused("Chutes signs no receipt: its calls take the TEE path")
 }
 
-// The buffered envelope (the file header's envelope row).
+// The form's envelope (the file header's envelope row).
 func (self *inferProviderChutes) Envelope() InferProviderEnvelope {
 	return self.envelope
 }

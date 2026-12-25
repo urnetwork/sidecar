@@ -702,8 +702,9 @@ func TestMailShredTrashFormat2GoesOnBesideAJournaledMonthThatDoesNotRead(t *test
 	}
 	world.trash(true, ids[0])
 	world.clock.now = world.clock.now.Add(31 * 24 * time.Hour)
+	// the shred goes through every month, and tells the one that does not read once the others are done
 	shred, err := eraser.ShredTrash(ctx)
-	if err != nil || !slices.Equal(testMailTrashShredded(shred), ids[:1]) || !slices.Equal(world.rowIds(), ids[1:]) {
+	if !errors.Is(err, ErrMailSegmentInvalid) || !slices.Equal(testMailTrashShredded(shred), ids[:1]) || !slices.Equal(world.rowIds(), ids[1:]) {
 		t.Fatalf("shred: %+v, %v, %d rows", shred, err, len(world.rowIds()))
 	}
 	if resumed, err := eraser.Resume(ctx); !errors.Is(err, ErrMailSegmentInvalid) || len(resumed) != 0 {

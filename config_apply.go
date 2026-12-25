@@ -720,8 +720,8 @@ func (self *ConfigLog) applyStatement(state *ConfigState, kept *configKeptEntry)
 	if statement != nil {
 		kept.verdict.SignedType = statement.signedType
 		kept.verdict.StatementId = statement.id
-		if statement.stands && self.restsOnUnjudged(state, statement) {
-			err = fmt.Errorf("%w: it is about a grant this reader could not judge: %w", ErrConfigAuthority, ErrAclSpendCheckUnbuilt)
+		if statement.stands && (self.restsOnUnjudged(state, statement) || err != nil && self.refusalRestsOnUnjudged(state, statement)) {
+			err = fmt.Errorf("%w: it rests on a grant this reader could not judge: %w", ErrConfigAuthority, ErrAclSpendCheckUnbuilt)
 		}
 	}
 	// A reader with no spend check can't say what an approval came to where nothing else refuses it, nor what a later
@@ -751,6 +751,25 @@ func (self *ConfigLog) restsOnUnjudged(state *ConfigState, statement *configStat
 	if len(grantIds) == 0 {
 		return false
 	}
+	return self.unjudgedSinceBase(state, func(open *configStatement) bool {
+		for _, openId := range configStatementGrantIds(open) {
+			if slices.ContainsFunc(grantIds, func(grantId []byte) bool { return bytes.Equal(grantId, openId) }) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// Whether the refusal of statement by its type's rule may come of a verdict this reader left open since the newest base:
+// an access statement's authority can be a grant, as a tagged device's that creates a repo. Which grant it was isn't
+// read, so any open verdict will do: the next base says what the statement came to, and it changes nothing before that.
+func (self *ConfigLog) refusalRestsOnUnjudged(state *ConfigState, statement *configStatement) bool {
+	return statement.purpose == bridge.SignedPurposeAcl && self.unjudgedSinceBase(state, func(open *configStatement) bool { return true })
+}
+
+// Whether match holds for a statement since the newest base whose verdict this reader left open.
+func (self *ConfigLog) unjudgedSinceBase(state *ConfigState, match func(open *configStatement) bool) bool {
 	baseN := uint64(0)
 	if state.base != nil {
 		baseN = state.base.n
@@ -764,13 +783,8 @@ func (self *ConfigLog) restsOnUnjudged(state *ConfigState, statement *configStat
 			continue
 		}
 		open, err := configParseStatementUnverified(kept.entry)
-		if err != nil {
-			continue
-		}
-		for _, openId := range configStatementGrantIds(open) {
-			if slices.ContainsFunc(grantIds, func(grantId []byte) bool { return bytes.Equal(grantId, openId) }) {
-				return true
-			}
+		if err == nil && match(open) {
+			return true
 		}
 	}
 	return false

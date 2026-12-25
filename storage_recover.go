@@ -106,6 +106,8 @@ type StorageRecoveryRecord struct {
 	// The device that restored the store with no other device left (storage_recover_alone.go), nil where others carry
 	// the log.
 	Alone *StorageRecoverAlone `json:"alone,omitempty"`
+	// When the export was made, which says which one goes on with a restore that stopped. 0 in a record without it.
+	ExportTimeMs int64 `json:"export_time_ms,omitempty"`
 	// The objects the restore's runs wrote, summed over them.
 	WrittenCount int64 `json:"written_count"`
 }
@@ -225,7 +227,7 @@ func RestoreStorageRecovery(ctx context.Context, args *StorageRecoverRestoreArgs
 			RecoveryId: args.RecoveryId, NetworkId: networkId, ExportId: exportId,
 			GenesisSha256: bytes.Clone(manifest.GetGenesisSha256()),
 			FloorVersion:  tip.GetVersion(), FloorChain: bytes.Clone(tip.GetChain()), Phase: StorageRecoveryRestoring,
-			Alone: args.Alone,
+			Alone: args.Alone, ExportTimeMs: manifest.GetTimeMs(),
 		}
 		// before the first object, so a kill mid-restore leaves a store that refuses to serve
 		if err := writeStorageRecovery(ctx, args.Backend, record); err != nil {

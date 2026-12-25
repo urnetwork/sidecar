@@ -242,10 +242,12 @@ type ComputePolicyModelChange struct {
 	// The policy's identity for the exact weights and quantization (§6.6.1).
 	Weights string `json:"weights,omitempty"`
 	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
-	Family          string          `json:"family,omitempty"`
-	Provider        string          `json:"provider"`
-	Model           string          `json:"model"`
-	ProviderModelId string          `json:"provider_model_id"`
+	Family          string `json:"family,omitempty"`
+	Provider        string `json:"provider"`
+	Model           string `json:"model"`
+	ProviderModelId string `json:"provider_model_id"`
+	// The name its instances serve it under, where that is not provider_model_id. Omission keeps it on the same pin.
+	ServedModel     string          `json:"served_model,omitempty"`
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
@@ -817,7 +819,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
 		entry := &ComputePolicyModel{BenchTasks: change.BenchTasks, BenchScore: change.BenchScore, Weights: change.Weights, Family: change.Family, Model: change.Model, ProviderModelId: change.ProviderModelId,
-			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
+			ServedModel: change.ServedModel, HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
 		if change.Amplifiers != nil {
 			entry.Amplifiers = *change.Amplifiers
 		}
@@ -851,6 +853,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				if entry.Family == "" {
 					entry.Family = provider.Models[index].Family
 				}
+				if entry.ServedModel == "" {
+					entry.ServedModel = provider.Models[index].ServedModel
+				}
 				if change.Weights == "" {
 					entry.Weights = provider.Models[index].Weights
 				}
@@ -862,6 +867,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		} else {
 			provider.Models = append(provider.Models, entry)
 			note("model %s added to %s: its provider id %s", change.Model, provider.Id, change.ProviderModelId)
+		}
+		if entry.ServedModel != "" {
+			note("model %s of %s: served as %s", entry.Model, provider.Id, entry.ServedModel)
 		}
 	}
 	for _, change := range changes.Disclosures {

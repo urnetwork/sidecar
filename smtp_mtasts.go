@@ -23,7 +23,7 @@
 // cannot answer holds the send. Failed fetches are remembered in memory only. Nothing here logs, and
 // no error names a domain (I-13).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10). Safe for concurrent use.
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10). Safe for concurrent use.
 
 package sidecar
 

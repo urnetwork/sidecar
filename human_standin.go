@@ -31,7 +31,9 @@ var (
 	ErrHumanInputNotHere  = fmt.Errorf("%w", ErrHumanInputUnavailable)
 	ErrHumanInputDeclined = errors.New("declined")
 	ErrHumanInputRepeated = errors.New("declined twice")
-	ErrHumanInputEnclave  = errors.New("ur bash runs only in your enclaves. Start one in Harness › Enclaves")
+	// The request was answered, ran out or went with its run.
+	ErrHumanInputNotWaiting = errors.New("human input: this request no longer waits")
+	ErrHumanInputEnclave    = errors.New("ur bash runs only in your enclaves. Start one in Harness › Enclaves")
 )
 
 // What a person sees, supplied by the agent. The name of a saved value
