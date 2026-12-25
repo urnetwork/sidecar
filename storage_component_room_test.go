@@ -166,3 +166,34 @@ func TestStorageComponentTellsTheSupportLogOnceOfAStoreThatDoesNotOpen(t *testin
 		component.Locked()
 	}
 }
+
+// The store an export brought back tells the support log that it did not open as the store in use does: once, though
+// each look tries it again, and once more where it does not open again later (DESIGN-COMPUTE 28.7).
+func TestARestoredStoreTellsTheSupportLogOnceThatItDoesNotOpen(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t)
+	phone := newStorageRestoreTestPhone(t, loss)
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	log := &storageOpenTestSupportLog{}
+	phone.sidecar.settings.SupportLog = log
+	disk := &storageRoomTestFs{StorageFs: phone.disk}
+	phone.component.fs = disk
+	want := []SupportLogCode{}
+	for range 2 {
+		phone.component.closeRestored()
+		disk.full.Store(true)
+		for range 3 {
+			phone.component.syncRestored()
+		}
+		want = append(want, SupportLogCodeStorageOpenFailed)
+		if told := log.told(); !slices.Equal(told, want) {
+			t.Fatalf("after three tries the support log holds %v, want %v", told, want)
+		}
+		disk.full.Store(false)
+		phone.component.syncRestored()
+		if service, _ := phone.component.restoredService(); service == nil {
+			t.Fatal("the restored store did not open once there was room")
+		}
+	}
+}
