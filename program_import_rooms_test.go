@@ -33,11 +33,20 @@ type importRoomTestProcess struct {
 	code int
 }
 
-func (self *importRoomTestProcess) Pid() int               { return 1 }
-func (self *importRoomTestProcess) Wait() (int, error)     { return self.code, nil }
+// A fixed pid.
+func (self *importRoomTestProcess) Pid() int { return 1 }
+
+// The exit code: it ended already.
+func (self *importRoomTestProcess) Wait() (int, error) { return self.code, nil }
+
+// Nothing is left to signal.
 func (self *importRoomTestProcess) Signal(os.Signal) error { return nil }
-func (self *importRoomTestProcess) Terminate() error       { return nil }
-func (self *importRoomTestProcess) Kill() error            { return nil }
+
+// Nothing is left to end.
+func (self *importRoomTestProcess) Terminate() error { return nil }
+
+// Nothing is left to end.
+func (self *importRoomTestProcess) Kill() error { return nil }
 
 // The enclave's clock, which stands until a test moves it.
 type importRoomTestClock struct {
@@ -46,12 +55,14 @@ type importRoomTestClock struct {
 	now       time.Time
 }
 
+// The time it stands at.
 func (self *importRoomTestClock) Now() time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.now
 }
 
+// Moves it to now.
 func (self *importRoomTestClock) set(now time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -66,16 +77,26 @@ type importRoomTestContainer struct {
 	stops int
 }
 
+// Runs the program at once and answers its exit.
 func (self *importRoomTestContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
 	return &importRoomTestProcess{code: self.run(spec)}, nil
 }
 
-func (self *importRoomTestContainer) Plan() *EnclaveContainerPlan    { return &EnclaveContainerPlan{} }
-func (self *importRoomTestContainer) RootHandle() (*os.File, error)  { return os.Open(self.root) }
+// A plan with nothing in it.
+func (self *importRoomTestContainer) Plan() *EnclaveContainerPlan { return &EnclaveContainerPlan{} }
+
+// The folder that stands for the root.
+func (self *importRoomTestContainer) RootHandle() (*os.File, error) { return os.Open(self.root) }
+
+// Counts the stop.
 func (self *importRoomTestContainer) Stop(ctx context.Context) error { self.stops++; return nil }
+
+// The gate's listener in memory.
 func (self *importRoomTestContainer) ListenInNamespace(network, address string) (net.Listener, error) {
 	return self.gate.listen(network, address)
 }
+
+// A real one on the loopback: only streams are held in memory.
 func (self *importRoomTestContainer) ListenPacketInNamespace(network, address string) (net.PacketConn, error) {
 	return net.ListenPacket("udp", "127.0.0.1:0")
 }
@@ -86,15 +107,22 @@ type importRoomTestExits struct {
 	check *EgressAddressCheck
 }
 
+// An archive that names what it is of, at a synthetic host.
 func (self *importRoomTestExits) PublicArchive(ctx context.Context, repository, commit string, limit int64) ([]byte, string, string, error) {
 	return []byte("archive of " + repository + " at " + commit), "root", "code.example", nil
 }
+
+// A resource that names its address.
 func (self *importRoomTestExits) PublicResource(ctx context.Context, address string, limit int64) ([]byte, error) {
 	return []byte("resource " + address), nil
 }
+
+// The check the test set.
 func (self *importRoomTestExits) AddressCheck(context.Context) (*EgressAddressCheck, error) {
 	return self.check, nil
 }
+
+// The gate's own dial.
 func (self *importRoomTestExits) DialPublic(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error) {
 	return self.dial(ctx, host, addresses)
 }
@@ -109,6 +137,7 @@ type importRoomTestDriver struct {
 	closed    bool
 }
 
+// Records the start and answers the agent it made.
 func (self *importRoomTestDriver) StartImport(ctx context.Context, start *ProgramImportDriverStart) (ProgramImportDriven, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -118,13 +147,22 @@ func (self *importRoomTestDriver) StartImport(ctx context.Context, start *Progra
 	return self, nil
 }
 
+// The agent of the last start.
 func (self *importRoomTestDriver) Agent() HarnessManageAgent { return self.agent }
+
+// One command, as a harness lists it.
 func (self *importRoomTestDriver) Commands() map[string]string {
 	return map[string]string{"draw": "Draws a diagram"}
 }
-func (self *importRoomTestDriver) Attached() bool        { return self.attached }
+
+// Whether a person is attached.
+func (self *importRoomTestDriver) Attached() bool { return self.attached }
+
+// Closed once the agent is over.
 func (self *importRoomTestDriver) Done() <-chan struct{} { return self.done }
-func (self *importRoomTestDriver) Close()                { self.closed = true }
+
+// Notes the close.
+func (self *importRoomTestDriver) Close() { self.closed = true }
 
 // The person's vault in memory.
 type importRoomTestVault struct {
@@ -134,6 +172,7 @@ type importRoomTestVault struct {
 	unread error
 }
 
+// Keeps the content at its path, refused where it is not of size.
 func (self *importRoomTestVault) write(ctx context.Context, vaultId Id, path string, content io.Reader, size int64) error {
 	data, err := io.ReadAll(content)
 	if err != nil || int64(len(data)) != size {
@@ -145,6 +184,7 @@ func (self *importRoomTestVault) write(ctx context.Context, vaultId Id, path str
 	return nil
 }
 
+// The content at path, or the error every read gives.
 func (self *importRoomTestVault) read(ctx context.Context, vaultId Id, path string, limit int64, out io.Writer) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -159,6 +199,7 @@ func (self *importRoomTestVault) read(ctx context.Context, vaultId Id, path stri
 	return err
 }
 
+// Drops the paths.
 func (self *importRoomTestVault) erase(ctx context.Context, vaultId Id, paths ...string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -174,14 +215,21 @@ type importRoomTestHost struct {
 	held chan struct{}
 }
 
+// The one run, copied.
 func (self *importRoomTestHost) CurrentImportRun(context.Context) (*ProgramImportExecution, error) {
 	run := self.run
 	return &run, nil
 }
+
+// main alone is protected.
 func (self *importRoomTestHost) ImportBranchProtected(ctx context.Context, repoId Id, branch string) (bool, error) {
 	return branch == "main", nil
 }
+
+// Never.
 func (self *importRoomTestHost) ImportReachesOut(context.Context) bool { return false }
+
+// Waits while the write is held, and refuses the one name.
 func (self *importRoomTestHost) ConsumeImportWrite(ctx context.Context, request ProgramImportWrite, digest ProgramSha256) (*ProgramImportWriteUse, error) {
 	if request.Name == "refused" {
 		return nil, ErrProgramImportHeld
@@ -196,6 +244,8 @@ func (self *importRoomTestHost) ConsumeImportWrite(ctx context.Context, request 
 	}
 	return &ProgramImportWriteUse{RequestId: request.RepoId, Digest: digest}, resume()
 }
+
+// The branch and its new tip, as one line.
 func (self *importRoomTestHost) ImportBranchPushed(ctx context.Context, run ProgramImportExecution, repoId Id, branch string, tip EvsGitOid) string {
 	return branch + " at " + tip.String()
 }
@@ -241,6 +291,7 @@ func (self *importRoomsTestWorld) authorized(room *ProgramImportRoom) bool {
 	return self.mine
 }
 
+// Records whose bill it was, and fails as the test set.
 func (self *importRoomsTestWorld) bill(agentId Id) error {
 	self.billed = append(self.billed, agentId)
 	self.mine = self.mine && !self.lost
@@ -254,6 +305,7 @@ type importRoomsTestPeerSource struct {
 	clientId   Id
 }
 
+// The one client, whichever incarnation is asked for.
 func (self *importRoomsTestPeerSource) RoomPeer(context.Context, EnclaveLifecycleTarget) (*Subprotocol, Id, error) {
 	return self.dispatcher, self.clientId, nil
 }
@@ -316,8 +368,10 @@ type importRoomsTestTime struct {
 	now time.Time
 }
 
+// The time it stands at.
 func (self *importRoomsTestTime) Now() time.Time { return self.now }
 
+// That import: the rooms on the person's device, the enclave's side beside them.
 func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 	t.Helper()
 	instance, _, _ := enrolledInstance(t)
@@ -437,6 +491,7 @@ func importRoomsTestPack() (map[string][]byte, []string) {
 	}, []string{"setup.sh"}
 }
 
+// Reserves the import's room, which must succeed.
 func (self *importRoomsTestWorld) reserve() programImportLease {
 	self.t.Helper()
 	lease, err := self.rooms.importReserve(self.ctx, self.claim)
@@ -454,6 +509,7 @@ func (self *importRoomsTestWorld) setup(guest ProgramImportEnclave) ([]ProgramIm
 	return network.close(), err
 }
 
+// Installs the import in guest, with a fixed command and environment.
 func (self *importRoomsTestWorld) install(guest ProgramImportEnclave) error {
 	return guest.Install(self.ctx, &ProgramImportInstall{
 		Command: []string{"ur", "install", "claude", "--gateway"}, Workspace: "/work", Model: "engy-kimi-3-high", Egress: "default",
@@ -495,6 +551,7 @@ func (self *importRoomsTestWorld) get() (ProgramSha256, ProgramSha256) {
 	return snapshot, seal
 }
 
+// The text of a file in the enclave's layer.
 func (self *importRoomsTestWorld) text(name string) string {
 	self.t.Helper()
 	data, err := os.ReadFile(filepath.Join(self.layer, name))
@@ -504,6 +561,7 @@ func (self *importRoomsTestWorld) text(name string) string {
 	return string(data)
 }
 
+// Checks an install by its snapshot and seal, as the page does once it is ready.
 func (self *importRoomsTestWorld) checkInstall(snapshot, seal ProgramSha256) error {
 	self.t.Helper()
 	guest, err := self.rooms.importGuest(self.ctx, self.target, NewId())
@@ -1015,7 +1073,10 @@ type importRoomsTestSource struct {
 	image *ProgramImportRoomsImage
 }
 
+// The image the test set.
 func (self *importRoomsTestSource) ImportRoomsImage() *ProgramImportRoomsImage { return self.image }
+
+// Refused: nothing here is launched.
 func (self *importRoomsTestSource) InspectEnclave(context.Context, Id, uint64) (*EnclaveInspection, error) {
 	return nil, ErrEnclaveNoProvider
 }

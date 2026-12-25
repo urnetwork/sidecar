@@ -220,7 +220,9 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	childApi := self.sidecarApi.withByJwt(result.ByClientJwt)
 	abandon := func(cause error) error {
 		if result.ClientId != (Id{}) {
-			if err := childApi.RemoveClient(ctx, result.ClientId); err != nil {
+			removeCtx, cancel := self.abandonContext(ctx)
+			defer cancel()
+			if err := childApi.RemoveClient(removeCtx, result.ClientId); err != nil {
 				self.log.Warningf("[identity]an abandoned child's client was not removed: %s", err)
 			}
 		}
@@ -366,7 +368,9 @@ func (self *Sidecar) takeUnansweredChild(ctx context.Context, first bool, parent
 		return nil
 	}
 	if clientId := unanswered.result.ClientId; clientId != (Id{}) {
-		if err := self.sidecarApi.withByJwt(unanswered.result.ByClientJwt).RemoveClient(ctx, clientId); err != nil {
+		removeCtx, cancel := self.abandonContext(ctx)
+		defer cancel()
+		if err := self.sidecarApi.withByJwt(unanswered.result.ByClientJwt).RemoveClient(removeCtx, clientId); err != nil {
 			self.log.Infof("[identity]an unanswered enrollment's client was not removed: %s", err)
 		}
 	}

@@ -270,10 +270,12 @@ func (self *testSocketBackend) label() string {
 	return self.labelValue
 }
 
+// Whether the network is out of reach now.
 func (self *testSocketBackend) offline() bool {
 	return self.offlineValue.Load()
 }
 
+// The network's label, unavailable while none is set.
 func (self *testSocketBackend) readLabel(ctx context.Context) (string, error) {
 	if self.labelValue == "" {
 		return "", &SocketCodeError{Err: ErrSocketUnavailable}

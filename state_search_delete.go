@@ -43,9 +43,11 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -578,6 +580,27 @@ func (self *SearchCache) ApplyLostRead(ctx context.Context, repoId Id, refId *Id
 	self.endReadsOf(repoId, refId)
 	testHookBarrier("search.cache.lost.applied", repoId.String())
 	return errors.Join(errs...)
+}
+
+// Every repo the cache holds a file of, in order.
+func (self *SearchCache) RepoIds() ([]Id, error) {
+	entries, err := self.store.List("")
+	if err != nil {
+		return nil, err
+	}
+	repoIds := []Id{}
+	for _, entry := range entries {
+		name, _, _ := strings.Cut(entry.Name, "/")
+		idBytes, err := hex.DecodeString(name)
+		if err != nil {
+			continue
+		}
+		if repoId, err := IdFromBytes(idBytes); err == nil && !slices.Contains(repoIds, repoId) {
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	slices.SortFunc(repoIds, Id.Cmp)
+	return repoIds, nil
 }
 
 // Ends every open read of a kept record of the repo, or with refId of one ref of it, clearing the object key each

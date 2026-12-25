@@ -568,7 +568,7 @@ func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 
-	result, err := urAgentSignup(ctx, &http.Client{Timeout: cli.settings.CallTimeout}, cli.settings.Signup, args)
+	result, err := urAgentSignup(ctx, urServiceHttpClient(cli.settings.CallTimeout), cli.settings.Signup, args)
 	if errors.Is(err, errUrAgentSignupNeedsPayment) {
 		// the terms are what an x402 client reads; they hold no secret
 		cli.printf("%s", result.Terms)

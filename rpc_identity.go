@@ -147,7 +147,8 @@ func (self *Subprotocol) secureFloor() uint32 {
 // Applies core's raise of the secure floor (§6.4) for as long as core keeps asserting it: in memory
 // only, and never past this release's SecureVersion, so a forged raise cannot refuse a peer at this
 // device's version or newer, and it ends when the operator stops asserting it (QD-032). A raise above
-// SecureVersion is this release's to show in ur status as an upgrade due. Zero drops the raise.
+// SecureVersion is this release's to show in ur status as an upgrade due (SidecarStatus.SecureUpdateDue). Zero drops the
+// raise. A generation calls it with each core answer it accepts (sidecarGeneration.takeSecureFloor).
 func (self *Subprotocol) SetRaisedSecureFloor(floor uint32) {
 	self.raisedSecureFloor.Store(floor)
 }

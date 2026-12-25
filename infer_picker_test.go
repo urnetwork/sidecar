@@ -483,33 +483,50 @@ func TestInferPickerMentorSuggestion(t *testing.T) {
 	}
 }
 
-// A row under the baseline keeps its number and its rank, and nothing recommends it. The device's own model is free, so
-// it stays recommended wherever it passes the gate.
-func TestInferPickerBelowBaselineNotRecommended(t *testing.T) {
-	const own, plan, tee = "local-gemma-4-e4b-off", "chatgpt-gpt-6.2-astra-high", "chutes-qwen3.8-27b-tee-high"
-	estimate := func(success int64, tokens int64) PickerEstimate {
-		return PickerEstimate{SuccessPpm: success, Counts: PickerCounts{Worker: PickerUsage{Tokens: PickerClasses{Fresh: tokens}, ActiveMs: 700},
+// A table for Files and data where every model finishes nine tasks in ten, each for the tokens given. All but the local
+// ones have one price. A baseline that spends twice what it keeps joins them.
+func testPickerFilesTable(t *testing.T, models []PickerModel, tokens map[string]int64) *PickerTable {
+	t.Helper()
+	estimate := func(tokens int64) PickerEstimate {
+		return PickerEstimate{SuccessPpm: 900_000, Counts: PickerCounts{Worker: PickerUsage{Tokens: PickerClasses{Fresh: tokens}, ActiveMs: 700},
 			ElapsedMs: 1000, Passed: true, Useful: PickerUseful{Tokens: PickerClasses{Fresh: 1000}, Calls: 1, ActiveMs: 700}}}
 	}
 	price := PickerPrice{NanoUsd: PickerClasses{Fresh: 10, Output: 100}}
 	release := PickerRelease{Version: "fixture", Analysis: "fixture", Baseline: "baseline", BaselineName: "Opus 5.5",
 		BaselineSetup: PickerSetup{Provider: "test", Serving: "one", Quantization: "test", Effort: "high", Strength: "weak"},
 		PriceDate:     "2026-12-01", PriceSource: "fixture", Rates: PickerReferenceRates(price.NanoUsd, 100_000_000),
-		Models: []PickerModel{
-			{Id: "baseline", Route: "direct", Provider: "test", Serving: "one", Price: price},
-			{Id: own, Route: "local", Provider: "local", Open: true, Serving: "one", Price: PickerPrice{Watts: 200_000}},
-			{Id: tee, Route: "tee", Provider: "chutes", Open: true, Serving: "one", Price: price},
-			{Id: plan, Route: "plan", Provider: PlanIdChatGpt, Family: "openai", Serving: "one", Price: price},
-		}}
-	// the baseline spends twice what it keeps, the TEE model as much as it keeps, and the plan's four times that
-	for id, tokens := range map[string]int64{"baseline": 2000, own: 9000, tee: 1000, plan: 4000} {
-		release.Projections = append(release.Projections, PickerProjection{Task: PickerFiles, Combination: id, Source: "fixture",
-			Low: estimate(900_000, tokens), Central: estimate(900_000, tokens), High: estimate(900_000, tokens)})
+		Models: []PickerModel{{Id: "baseline", Route: "direct", Provider: "test"}}}
+	release.Models = append(release.Models, models...)
+	for i := range release.Models {
+		model := &release.Models[i]
+		model.Serving = "one"
+		if model.Route != "local" {
+			model.Price = price
+		}
+		spent := tokens[model.Id]
+		if model.Id == release.Baseline {
+			spent = 2000
+		}
+		release.Projections = append(release.Projections, PickerProjection{Task: PickerFiles, Combination: model.Id, Source: "fixture",
+			Low: estimate(spent), Central: estimate(spent), High: estimate(spent)})
 	}
 	table, err := NewPickerTable(release, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return table
+}
+
+// A row under the baseline keeps its number and its rank, and nothing recommends it. The device's own model is free, so
+// it stays recommended wherever it passes the gate.
+func TestInferPickerBelowBaselineNotRecommended(t *testing.T) {
+	const own, plan, tee = "local-gemma-4-e4b-off", "chatgpt-gpt-6.2-astra-high", "chutes-qwen3.8-27b-tee-high"
+	// the baseline spends twice what it keeps, the TEE model as much as it keeps, and the plan's four times that
+	table := testPickerFilesTable(t, []PickerModel{
+		{Id: own, Route: "local", Provider: "local", Open: true, Price: PickerPrice{Watts: 200_000}},
+		{Id: tee, Route: "tee", Provider: "chutes", Open: true},
+		{Id: plan, Route: "plan", Provider: PlanIdChatGpt, Family: "openai"},
+	}, map[string]int64{own: 9000, tee: 1000, plan: 4000})
 	entries := []*InferModelsEntry{
 		{Name: own, Kind: InferCatalogKindLocal, Provider: "local", Label: ComputeLabelLocal, Signed: true},
 		{Name: plan, Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone, Signed: true},
@@ -529,6 +546,51 @@ func TestInferPickerBelowBaselineNotRecommended(t *testing.T) {
 		table, PickerFiles, false, "")
 	if err != nil || !slices.Equal(view.Recommendations, []string{tee}) || view.Entry(plan) == nil {
 		t.Fatalf("recommends %+v %v", view, err)
+	}
+}
+
+// Hardware elsewhere is never called the most private while a model that stays on the device is recommended too: where
+// the device's own model can't be, another of its models takes that place, and as Best it needs no second row.
+func TestInferPickerMostPrivateStaysOnTheDevice(t *testing.T) {
+	const other, plan, tee = "local-qwen3.8-27b-high", "chatgpt-gpt-6.2-astra-high", "chutes-qwen3.8-27b-tee-high"
+	entries := []*InferModelsEntry{
+		{Name: "local-gemma-4-e4b-off", Kind: InferCatalogKindLocal, Provider: "local", Label: ComputeLabelLocal, Signed: true},
+		{Name: other, Kind: InferCatalogKindLocal, Provider: "local", Label: ComputeLabelLocal, Signed: true},
+		{Name: tee, Kind: InferCatalogKindTee, Provider: "chutes", Label: ComputeLabelAp, Signed: true},
+		{Name: plan, Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone, Signed: true},
+	}
+	models := []PickerModel{
+		// its electricity costs what 1,166 tokens of the others do, whatever it spends
+		{Id: other, Route: "local", Provider: "local", Open: true, Price: PickerPrice{Watts: 600}},
+		{Id: tee, Route: "tee", Provider: "chutes", Open: true},
+		{Id: plan, Route: "plan", Provider: PlanIdChatGpt, Family: "openai"},
+	}
+	recommend := func(entries []*InferModelsEntry, tokens map[string]int64) *InferPicker {
+		t.Helper()
+		view, err := BuildInferPicker(&InferModelsListing{deviceModel: "local-gemma-4-e4b-off", Entries: entries}, testPickerFilesTable(t, models, tokens), PickerFiles, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+
+	// Best on the device, then the plan's, then the TEE's: the device's row is both Best and the most private.
+	view := recommend(entries, map[string]int64{other: 1000, plan: 1300, tee: 1400})
+	if best := view.Entry(other); best == nil || view.Rows[0].Tag.Status != "No tag yet" || !slices.Equal(view.Recommendations, []string{other, plan}) {
+		t.Fatalf("recommends %v", view.Recommendations)
+	}
+	// Best on a plan: the device's other model comes before the hardware elsewhere, whichever has the higher tag.
+	view = recommend(entries, map[string]int64{other: 1000, plan: 1000, tee: 1100})
+	if !slices.Equal(view.Recommendations, []string{plan, other}) {
+		t.Fatalf("recommends %v", view.Recommendations)
+	}
+	if row := view.Entry(other); !strings.HasPrefix(row.Why, "Most private · Local · free · stays on this device") || view.Entry(tee).Why != "" {
+		t.Fatalf("says %q, and of the hardware elsewhere %q", row.Why, view.Entry(tee).Why)
+	}
+	// With no model on the device that passes, the hardware elsewhere is the most private there is.
+	view = recommend(append(entries[:1:1], entries[2:]...), map[string]int64{other: 1000, plan: 1000, tee: 1100})
+	if !slices.Equal(view.Recommendations, []string{plan, tee}) || view.Entry(tee).Why != "Most private · In verified hardware" {
+		t.Fatalf("recommends %v", view.Recommendations)
 	}
 }
 

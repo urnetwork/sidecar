@@ -45,8 +45,10 @@ type FakePlanTurn struct {
 	EncryptedReasoning string
 	ToolCalls          []FakePlanToolCall
 	Usage              FakeInferenceUsage
-	Status             int
-	ResetAt            time.Time
+	// Ends the answer as one cut at its output limit.
+	Cut     bool
+	Status  int
+	ResetAt time.Time
 	// Holds the stream after its AfterDeltas text deltas until the test releases it or the client closes.
 	Stall *ScriptedStall
 }
@@ -395,6 +397,11 @@ func (self *fakePlanResponseStream) write(turn FakePlanTurn) {
 		"total_tokens":          usage.InputTokens + usage.OutputTokens,
 		"input_tokens_details":  map[string]uint64{"cached_tokens": usage.CachedInputTokens},
 		"output_tokens_details": map[string]uint64{"reasoning_tokens": usage.ReasoningTokens},
+	}
+	if turn.Cut {
+		response["status"], response["incomplete_details"] = "incomplete", map[string]string{"reason": "max_output_tokens"}
+		self.frame("response.incomplete", map[string]any{"response": response})
+		return
 	}
 	self.frame("response.completed", map[string]any{"response": response})
 }

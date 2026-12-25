@@ -206,3 +206,71 @@ func TestApprovalNoticeStandsUnderACancelInAnothersName(t *testing.T) {
 	files(phoneRecord, phone.cancel(request))
 	stands("after the phone's own cancel", false)
 }
+
+// A request that a member's sidecar filed in the team record under the id of another's keeps nobody from cancelling the
+// other's: the admin it asks files theirs, and it waits no more.
+func TestRecordTeamCancelFindsItsRequestBehindAnothers(t *testing.T) {
+	world := newTestTeamWorld(t)
+	device, other, admin, colleague := world.memberDevice(true), world.memberDevice(true), world.adminDevice(), world.adminDevice()
+	adminRecord := admin.open()
+	adminMemberId, colleagueMemberId := world.fixture.Members[admin.sidecarId], world.fixture.Members[colleague.sidecarId]
+	action := testRecordDnsSet(t, "198.51.100.7").Bytes
+	request := testRecordParsedRequest(t, world.approvalRequest(device, action, "set it", [][]byte{adminMemberId.Bytes()}))
+	same := &protocol.ApprovalRequest{}
+	if err := proto.Unmarshal(request.Bytes, same); err != nil {
+		t.Fatal(err)
+	}
+	same.RequesterSidecarId, same.Approvers = other.sidecarId.Bytes(), [][]byte{colleagueMemberId.Bytes()}
+	stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, filed := range []struct {
+		device  *testRecordDevice
+		request *sidecar.StoredApprovalRequest
+	}{{device: other, request: testRecordParsedRequest(t, stored)}, {device: device, request: request}} {
+		record := filed.device.open()
+		if _, err := record.Approvals().FileRequest(filed.request); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// each is ingested by itself, so that the other's stands first
+		for range 2 {
+			if err := adminRecord.Ingester().Ingest(t.Context(), world.teamRecordId); err != nil {
+				t.Fatal(err)
+			}
+			if err := adminRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	waits := func() (own bool, others bool) {
+		t.Helper()
+		pending, err := adminRecord.Approvals().Pending(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, waiting := range pending {
+			if bytes.Equal(waiting.Request.Bytes, request.Bytes) {
+				own = true
+			} else {
+				others = true
+			}
+		}
+		return own, others
+	}
+	if own, others := waits(); !own || !others {
+		t.Fatalf("before the cancel the admin lists their own %t, the other %t", own, others)
+	}
+	if _, err := adminRecord.Approvals().FileCancel(t.Context(), world.teamRecordId, admin.cancel(request)); err != nil {
+		t.Fatalf("the admin it asks: %v", err)
+	}
+	if err := adminRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if own, others := waits(); own || !others {
+		t.Errorf("after the cancel the admin lists their own %t, the other %t", own, others)
+	}
+}

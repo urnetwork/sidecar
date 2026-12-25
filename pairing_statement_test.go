@@ -25,6 +25,7 @@ type testPairedStatementWorld struct {
 	other     testConfigDevice
 }
 
+// One network's three devices, each with a key of its own.
 func newTestPairedStatementWorld() *testPairedStatementWorld {
 	device := func(label string) testConfigDevice {
 		return testConfigDevice{sidecarId: testConfigId("paired statement " + label), key: testConfigDeviceKey("paired statement " + label)}

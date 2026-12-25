@@ -15,8 +15,8 @@
 //	             head keeps for the repo's life (§8.8): the repo's creation and deletion, a current admin's add, a
 //	             device's consent and revocation, and a Suspend in force; a removed admin's earlier right is not told
 //	             there and fails closed until question acl-m2-06-access-log-positions is answered
-//	admins       the directory's creator and every config writer, each a consented member device, standing and not
-//	             read_only (owner decision 8; §7.8's admin scope)
+//	admins       every config writer, the directory's creator while it is one, each a consented member device, standing
+//	             and not read_only (owner decision 8; §7.8's admin scope)
 //	approvers    §16.11's Requests table: a general or record repo's admins; an owner-bound repo's owner's consented
 //	             devices, never an admin; a worker's or a socket's reach by the requests rule the request's
 //	             CanonicalAction names, autogroup:dst-owner resolved by ACL, a socket's listeners read as
@@ -640,19 +640,15 @@ func (self *configDirectoryAuth) DirectoryAdmins(pin *bridge.AuthPin) ([]Id, err
 	return directoryAdminsIn(state), nil
 }
 
-// The directory's admins in one state: its creator and every config writer, each a consented member device that
-// stands and is not read_only.
+// The directory's admins in one state: every config writer that is a consented member device, stands and is not
+// read_only. Its creator's row counts for no more than that (§8.8's directory row; aclTeamOwnRow).
 func directoryAdminsIn(state *ConfigState) []Id {
-	directory, ok := directoryOfState(state)
-	if !ok {
+	if _, ok := directoryOfState(state); !ok {
 		return []Id{}
 	}
 	admins := []Id{}
 	for _, sidecarId := range state.SidecarIds() {
-		creator := slices.ContainsFunc(directory.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
-			return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
-		})
-		if !creator && !state.IsConfigWriter(sidecarId) {
+		if !state.IsConfigWriter(sidecarId) {
 			continue
 		}
 		row := state.SidecarRow(sidecarId)

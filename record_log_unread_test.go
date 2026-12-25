@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -30,6 +31,11 @@ func TestRecordLogNameWaitsForTheNetworksLog(t *testing.T) {
 		if err := recordNotReader(record.writer.auth(), logId); !errors.Is(err, ErrRecordNotReader) || !errors.Is(err, ErrRecordLogUnread) {
 			t.Errorf("the read of a log named by its id: %v", err)
 		}
+		if refs, err := record.Attest(t.Context(), &RecordAttestArgs{
+			Statement: RecordStatementReviewed, Commits: []string{strings.Repeat("1", 40)}, Confirmed: true,
+		}); !errors.Is(err, ErrRecordLogUnread) || errors.Is(err, ErrRecordAttestNoMember) || len(refs) != 0 {
+			t.Errorf("a person's statement with no state read: %d entries, %v", len(refs), err)
+		}
 		projection := &RecordProjection{record: record}
 		for _, name := range []string{"", RecordProjectionLogVault, RecordProjectionLogTeam, RecordProjectionLogDirectory, recordChainIdText(logId)} {
 			if log, err := projection.ResolveLog(name); log != nil || !errors.Is(err, ErrRecordLogUnread) || errors.Is(err, ErrRecordProjectionLog) {
@@ -38,6 +44,10 @@ func TestRecordLogNameWaitsForTheNetworksLog(t *testing.T) {
 		}
 		if _, err := projection.ResolveLog("mail"); !errors.Is(err, ErrRecordProjectionLog) || errors.Is(err, ErrRecordLogUnread) {
 			t.Errorf("a tool's log of no known form with no state read: %v", err)
+		}
+		// a page with no run would tell ur doctor that a restart interrupts none
+		if page, err := projection.Coverage(t.Context(), nil); page != nil || !errors.Is(err, ErrRecordLogUnread) {
+			t.Errorf("the runs with no state read: %+v, %v", page, err)
 		}
 		if log, _, err := projection.AppendLog(RecordKindNote); log != nil || !errors.Is(err, ErrRecordLogUnread) || errors.Is(err, ErrRecordProjectionLog) {
 			t.Errorf("the log a tool's note goes to with no state read: %+v, %v", log, err)

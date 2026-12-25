@@ -9,6 +9,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/shieldedvtpm"
 )
 
+// Gives sidecar's own tests the vTPM stand-in of a package that imports sidecar, which they cannot.
 func init() {
 	sidecar.NewShieldedVtpmForTest = func(keys ...*sidecar.ShieldedVtpmKeyForTest) (sidecar.ShieldedVtpmForTest, error) {
 		held := make([]*shieldedvtpm.AttestationKey, 0, len(keys))

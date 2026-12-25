@@ -39,6 +39,7 @@ type testConfigVetoWorld struct {
 	entries []*SidecarAuthorityEntry
 }
 
+// A network whose owner bound a recovery key, and a phone to veto from.
 func newTestConfigVetoWorld(t *testing.T) *testConfigVetoWorld {
 	world := &testConfigVetoWorld{testConfigClientWorld: newTestConfigClientWorld(t)}
 	net := world.net
@@ -682,6 +683,7 @@ type testConfigVetoRecord struct {
 	locked bool
 }
 
+// What was kept, or that the store is locked.
 func (self *testConfigVetoRecord) ReadOwnVetoes() ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -691,6 +693,7 @@ func (self *testConfigVetoRecord) ReadOwnVetoes() ([]byte, error) {
 	return bytes.Clone(self.encoded), nil
 }
 
+// Keeps encoded in place of what was there.
 func (self *testConfigVetoRecord) WriteOwnVetoes(encoded []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -892,6 +895,55 @@ func TestAStoreThatComesBackBringsItsVetoes(t *testing.T) {
 	world.goesOn(client)
 }
 
+// The log moves to another store while the vetoes in the one it leaves do not read. They stay there until the new store
+// holds them, over a write there that fails too: a peer's veto is kept nowhere else on the device.
+func TestAVetoUnreadInTheStoreTheLogLeavesIsNotLost(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	record := &testConfigVetoRecord{}
+	world.record = record
+	client := world.phoneClient(true)
+	world.caughtUp(client)
+	if err := client.HoldVeto(context.Background(), world.veto); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	world.locksVetoes(record, true)
+	client = world.phoneClient(true)
+	world.caughtUp(client)
+	left, kept := world.store, newTestConfigClientStore()
+	client.keepIn(kept)
+	testConfigRollbackFollow(t, client, nil)
+	if !left.has(configVetoFileName) || left.has(configClientFileName) || !kept.has(configClientFileName) {
+		t.Fatalf("while the veto does not read: the veto left there %t, the log left there %t, the log moved %t",
+			left.has(configVetoFileName), left.has(configClientFileName), kept.has(configClientFileName))
+	}
+	// the new store takes nothing for a while
+	failCommits := func(count int) {
+		kept.stateLock.Lock()
+		defer kept.stateLock.Unlock()
+		kept.failCommitCount = count
+	}
+	failCommits(1000)
+	world.locksVetoes(record, false)
+	testConfigRollbackFollow(t, client, nil)
+	if len(client.Vetoes()) != 1 || !left.has(configVetoFileName) {
+		t.Fatalf("read, and not kept yet: %d held, still there %t", len(client.Vetoes()), left.has(configVetoFileName))
+	}
+	failCommits(0)
+	testConfigRollbackFollow(t, client, nil)
+	if left.has(configVetoFileName) || !kept.has(configVetoFileName) {
+		t.Fatalf("the veto is in the store it left %t, in the new one %t", left.has(configVetoFileName), kept.has(configVetoFileName))
+	}
+	client.Close()
+	world.store = kept
+	before := world.net.n
+	a := world.takesEffect()
+	client = world.phoneClient(true)
+	world.refuses(client, before)
+	world.revoke(testConfigCompromise, a)
+	world.goesOn(client)
+}
+
 // api shows the reversal and then another history without it: the device that began to go on stops at the first entry it
 // was not shown, and nothing acted on what came between.
 func TestADeviceGoesOnOnlyThroughTheReversalItSaw(t *testing.T) {
@@ -934,6 +986,7 @@ type testConfigTurningProjection struct {
 	entries [][]byte
 }
 
+// Serves the turned log from the turn'th read on, its own before.
 func (self *testConfigTurningProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	whole := self.testConfigProjection.entries
 	if self.turnAt != 0 && self.turnAt <= self.testConfigProjection.reads+1 {

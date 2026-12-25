@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// That session over a test's control route, and the incarnation it serves.
 func newTestListenersRootSession(t *testing.T) (*listenersSshRootSession, *testSshControlRoute, Id) {
 	t.Helper()
 	route := &testSshControlRoute{test: newTestSshCommand(t), t: t}
@@ -80,10 +81,12 @@ type testListenersWaitingRoute struct {
 	waiting chan struct{}
 }
 
+// Whether the route stands: its caller is there and nothing revoked it.
 func (self *testListenersWaitingRoute) current(ctx context.Context) bool {
 	return ctx.Err() == nil && !self.revoked.Load()
 }
 
+// Tells that it waits, and is refused as it ends.
 func (self *testListenersWaitingRoute) invoke(ctx context.Context, client *sshCommandClient) error {
 	close(self.waiting)
 	<-ctx.Done()

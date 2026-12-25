@@ -338,6 +338,11 @@ func (self *testBridgeShareModeConfig) Log() *ConfigLog {
 	return self.net.log
 }
 
+// The log keeps what it applies at once.
+func (self *testBridgeShareModeConfig) KeptState() *ConfigState {
+	return self.net.log.State()
+}
+
 func (self *testBridgeShareModeConfig) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -349,6 +354,11 @@ func (self *testBridgeShareModeConfig) AddEntryCallback(callback SidecarAuthorit
 		defer self.stateLock.Unlock()
 		delete(self.callbacks, key)
 	}
+}
+
+// The log judges each rule at its entry, with every key it needs.
+func (self *testBridgeShareModeConfig) AddBridgeJudgedCallback(callback func()) func() {
+	return func() {}
 }
 
 // The log's state once it holds n; a log behind n waits for ctx, since this log moves only by the test's posts.

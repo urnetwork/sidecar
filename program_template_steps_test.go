@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,10 +35,12 @@ type templateTestSteps struct {
 	commands [][]string
 }
 
+// A tool that is its own name, by that name's digest.
 func (self *templateTestSteps) Tool(ctx context.Context, name, version string) (io.ReadCloser, ProgramSha256, error) {
 	return io.NopCloser(strings.NewReader(name)), sha256.Sum256([]byte(name)), nil
 }
 
+// Records the command and answers the check's output, which exits 0 where it found nothing.
 func (self *templateTestSteps) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	self.commands = append(self.commands, check.Command)
 	output := self.check(tree, check)
@@ -48,6 +51,7 @@ func (self *templateTestSteps) CheckTree(ctx context.Context, tree map[string]st
 	return []byte(output), exit, ctx.Err()
 }
 
+// Records the request and answers the test's fix, its reply where one is set.
 func (self *templateTestSteps) Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error) {
 	self.requests = append(self.requests, request)
 	if self.reply != "" {
@@ -56,10 +60,12 @@ func (self *templateTestSteps) Fix(ctx context.Context, request ProgramTemplateF
 	return self.fix(request), ctx.Err()
 }
 
+// The failures the test witnessed.
 func (self *templateTestSteps) RegressionFailures(ctx context.Context, base, candidate map[string]string) (map[string]bool, error) {
 	return maps.Clone(self.witness), ctx.Err()
 }
 
+// The evidence set.
 func (self *templateTestSteps) FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
 	return self.evidence, ctx.Err()
 }
@@ -371,6 +377,59 @@ func TestProgramTemplateFuzzRun(t *testing.T) {
 	}
 }
 
+// Two languages' targets share the run's hour alike: the first row takes no more than its part, and a target nothing is
+// left for says how many had it.
+func TestProgramTemplateFuzzSharesTheHour(t *testing.T) {
+	base := map[string]string{"go.mod": "module acme.example/api\n", "parse/parse_test.go": "package parse\n", "fuzz/Cargo.toml": "[package]\n"}
+	for i := range 6 {
+		base["parse/parse_test.go"] += fmt.Sprintf("func FuzzPart%d(f *testing.F) {}\n", i)
+		base[fmt.Sprintf("fuzz/fuzz_targets/part%d.rs", i)] = "fuzz_target!(|data: &[u8]| {});\n"
+	}
+	for _, row := range []struct {
+		// How many times its seconds each target's command says it took, how many targets that leaves time for, and what
+		// the others' notes end in.
+		times, fuzzed int
+		left          string
+	}{
+		{times: 1, fuzzed: 12},
+		{times: 3, fuzzed: 4, left: ": not fuzzed; 4 of 12 targets took the run's time"},
+	} {
+		run, work := newTemplateTestSteps("properties", "Go", base, "go fuzz")
+		rust, _ := newTemplateTestSteps("properties", "Rust", base, "cargo-fuzz")
+		if len(run.checks) != 1 || len(rust.checks) != 1 {
+			t.Fatalf("the release fuzzes with %d and %d rows", len(run.checks), len(rust.checks))
+		}
+		run.checks = append(run.checks, rust.checks...)
+		maps.Copy(run.pins, rust.pins)
+		given := map[string]int{}
+		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
+			given[check.Command[4]]++
+			seconds, err := strconv.Atoi(check.Command[4])
+			if err != nil {
+				t.Fatal(err)
+			}
+			return fmt.Sprintf("ur-fuzz from 0\nur-fuzz at 3s 8\nur-fuzz end %d\n", row.times*seconds)
+		}
+		run.stepped, run.crashes = true, map[int][]templateCrash{}
+		for i := range run.checks {
+			if _, err := run.fuzz(t.Context(), i); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(given) != 1 || given["300"] != row.fuzzed {
+			t.Errorf("the targets got %v, by seconds", given)
+		}
+		if len(run.notes) != 12 {
+			t.Fatalf("%d targets of 12 have their note", len(run.notes))
+		}
+		for i, note := range run.notes {
+			if i < row.fuzzed && strings.Contains(note.Text, "not fuzzed") || row.fuzzed <= i && !strings.HasSuffix(note.Text, row.left) {
+				t.Errorf("target %d: %q", i, note.Text)
+			}
+		}
+	}
+}
+
 // A worker whose replays of a crash never end.
 type templateTestHungReplays struct {
 	*templateTestSteps
@@ -378,6 +437,7 @@ type templateTestHungReplays struct {
 	limit time.Duration
 }
 
+// Hangs a crash's replay until its limit passes, and answers any other check.
 func (self *templateTestHungReplays) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	if check.Reader == templateFuzzReader && check.Command[5] != "" {
 		self.clock.Advance(self.limit)
@@ -905,6 +965,37 @@ func TestProgramTemplateScoreRatchet(t *testing.T) {
 		again, err := templateRecordedScore(result.written)
 		if err != nil || *again != *result.score {
 			t.Errorf("%s: the repository would keep %q", row.name, result.written)
+		}
+	}
+}
+
+// A name that a source file has in a string is somebody's way in, alone or as the end of a path of names. A sentence,
+// another name and a file that is no source are none.
+func TestProgramTemplateSweepReadsNamesInStrings(t *testing.T) {
+	for _, row := range []struct {
+		file, text string
+		entered    bool
+	}{
+		{file: "shop/tasks.py", text: `run("close_basket")`, entered: true},
+		{file: "shop/tasks.py", text: `run('close_basket')`, entered: true},
+		{file: "shop/settings.py", text: `HOOKS = ["shop.cart.close_basket"]`, entered: true},
+		{file: "shop/settings.py", text: `HOOKS = ["shop.cart:close_basket"]`, entered: true},
+		{file: "web/hooks.ts", text: "const hook = `close_basket`;", entered: true},
+		{file: "web/hooks.ts", text: `const hook = "Cart#close_basket";`, entered: true},
+		{file: "shop/tasks.py", text: `log("close_basket is gone")`},
+		{file: "shop/tasks.py", text: `run("shop.cart.close_baskets")`},
+		{file: "shop/tasks.py", text: `run("reclose_basket")`},
+		{file: "shop/tasks.py", text: `run("shop/close_basket.html")`},
+		{file: "NOTES.md", text: "It was `close_basket`."},
+	} {
+		files := map[string]string{"shop/cart.py": "def close_basket():\n    pass\n", row.file: row.text + "\n"}
+		item := &templateSweepItem{symbol: "close_basket", file: "shop/cart.py", line: 1}
+		entry, want := templateEntry(item, templateDeclarationOf(item, files), files), ""
+		if row.entered {
+			want = "its name is in a string at " + row.file
+		}
+		if entry != want {
+			t.Errorf("%s in %s: %q, want %q", row.text, row.file, entry, want)
 		}
 	}
 }
