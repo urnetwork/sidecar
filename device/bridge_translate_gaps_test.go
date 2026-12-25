@@ -117,6 +117,39 @@ func TestBridgeTranslatorCarriesTheHostsIcmpErrors(t *testing.T) {
 	}
 }
 
+// The error a ping's way to the instance answers quotes the ping as the host's stack sent it, by which that stack finds
+// whose it was: an unreachable instance is then told to the person who pings it, not a silence that waits.
+func TestBridgeTranslatorTellsAPingItsError(t *testing.T) {
+	test := newTranslateTest(t)
+	own := netip.MustParseAddr("fd12:3456:789a::1")
+	instance := test.bridge.TranslatedAddress(netip.MustParseAddr("100.80.1.4"))
+	for _, echo := range []struct{ icmpv6, icmpv4 byte }{{icmpv6: 128, icmpv4: 8}, {icmpv6: 129, icmpv4: 0}} {
+		message := make([]byte, 64)
+		message[0] = echo.icmpv6
+		binary.BigEndian.PutUint16(message[4:6], 7)
+		binary.BigEndian.PutUint16(message[6:8], 3)
+		sent := translateTestSend(t, test, routeTestIpv6Packet(58, own.String(), instance.String(), message))
+		if sent[9] != 1 || sent[20] != echo.icmpv4 {
+			t.Fatalf("echo %d as ICMPv4 %x", echo.icmpv6, sent[:28])
+		}
+		unreachable := append([]byte{3, 1, 0, 0, 0, 0, 0, 0}, sent...)
+		out := make([]byte, 256)
+		n, translated := test.bridge.TranslateReply(out, routeTestPacket(1, "100.80.1.4", "100.80.0.46", unreachable))
+		if !translated || n < 48+48 {
+			t.Fatalf("the error of echo %d is not translated", echo.icmpv6)
+		}
+		back := out[:n]
+		if back[40] != 1 || back[41] != 0 || !translateTestChecksumHolds(back[8:24], back[24:40], 58, back[40:]) {
+			t.Fatalf("host unreachable as ICMPv6 %x", back[40:48])
+		}
+		quoted := back[48:]
+		if quoted[6] != 58 || netip.AddrFrom16([16]byte(quoted[24:40])) != instance || quoted[40] != echo.icmpv6 ||
+			binary.BigEndian.Uint16(quoted[44:46]) != 7 || binary.BigEndian.Uint16(quoted[46:48]) != 3 {
+			t.Errorf("the error quotes %x, not the host's echo %d", quoted[:48], echo.icmpv6)
+		}
+	}
+}
+
 func TestBridgeTranslatorCarriesAFragmentedReply(t *testing.T) {
 	test := newTranslateTest(t)
 	own := netip.MustParseAddr("fd12:3456:789a::1")
