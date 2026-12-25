@@ -252,6 +252,40 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 	return self.readResult(binding, viewEntry, args, func() io.ReadCloser { return content.Reader() })
 }
 
+// The repo one message stands in now, as List and Read would find it, for what asks only whether it still stands: nothing
+// of it is answered. seenIn is the repo it was last seen in, zero for none known. ErrMailViewEntryAbsent where it was
+// erased; errMailViewMonthPart, which is one too, where this device cannot tell; errMailReceiverAway where the receiver
+// this device is paired with, whose kept copies say nothing of an erasure since, does not answer.
+func (self *MailClient) messageRepo(ctx context.Context, month MailYearMonth, id Id, seenIn Id) (Id, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return Id{}, err
+		}
+		return remote.messageRepo(ctx, month, id)
+	}
+	view, err := self.readView()
+	if err != nil {
+		return Id{}, err
+	}
+	binding, _, err := self.bound()
+	if err != nil {
+		return Id{}, err
+	}
+	repoId, err := view.entryRepo(ctx, month, id, seenIn)
+	if !errors.Is(err, ErrMailViewEntryAbsent) {
+		return repoId, err
+	}
+	// one that waits in a read-only mailbox is in no month before it is filed
+	waiting, waitingErr := self.readWaitingMessage(ctx, binding, &MailReadArgs{Month: month, Id: id})
+	switch {
+	case waitingErr == nil:
+		return waiting.RepoId, nil
+	case errors.Is(waitingErr, ErrMailViewEntryAbsent):
+		return Id{}, err
+	}
+	return Id{}, waitingErr
+}
+
 // The message viewEntry shows, of its m/ file's content, which open answers a new reader of each time.
 func (self *MailClient) readResult(binding *MailBinding, viewEntry *MailViewEntry, args *MailReadArgs, open func() io.ReadCloser) (*MailReadResult, error) {
 	parseSettings := self.settings.Ingest.Parse
