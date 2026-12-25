@@ -112,16 +112,23 @@ func newTemplateAgentTest(t *testing.T, calls ...*harnessScriptedCall) (context.
 // The run and its world on a container, with the run's own context and the one that opens its agent.
 func newTemplateAgentTestOn(t *testing.T, container HarnessContainer, calls ...*harnessScriptedCall) (context.Context, context.Context, *templateRun, *templateTestRunWork, *harnessTestWorld) {
 	t.Helper()
+	return newTemplateAgentTestTools(t, container, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]}, calls...)
+}
+
+// The same with an approval of other tools.
+func newTemplateAgentTestTools(t *testing.T, container HarnessContainer, tools map[string]*HarnessToolSpec, calls ...*harnessScriptedCall) (context.Context, context.Context, *templateRun, *templateTestRunWork, *harnessTestWorld) {
+	t.Helper()
 	router := newHarnessScriptedRouter(t)
 	router.script(calls...)
-	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]}, &HarnessArgs{Container: container})
-	run, tools := testTemplateRepair("clean")
+	names := slices.Sorted(maps.Keys(tools))
+	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Container: container})
+	run, work := testTemplateRepair("clean")
 	program := &Program{Id: NewId(), Kind: ProgramKindTemplate, Name: "Guardrails", Entry: "fixer", Trusted: true, Template: run.template,
-		Agents: []ProgramAgent{{Spec: HarnessAgentSpec{Name: "fixer", Model: harnessTestModel, Profile: HarnessProfileEnclave, Tools: []string{harnessToolBash}}}}}
+		Agents: []ProgramAgent{{Spec: HarnessAgentSpec{Name: "fixer", Model: harnessTestModel, Profile: HarnessProfileEnclave, Tools: slices.Clone(names)}}}}
 	start := &ProgramScheduledStart{RunId: NewId(), ApprovalId: NewId(), Version: &ProgramVersion{Program: program, EntryId: NewId(), WriterSidecarId: NewId()}, Approval: run.approval}
 	start.Approval.Schedule = ProgramStandingSchedule{ProgramId: program.Id, ScheduleId: NewId(), RunnerSidecarId: NewId(), PauseLimitMinutes: 60}
 	start.Approval.Agents = []*ProgramStandingAgent{{Name: "fixer", Model: harnessTestModel, Label: string(ComputeLabelA1), Reviewer: ProgramStandingReviewer{Choice: "none"}}}
-	start.Approval.Tools = []string{harnessToolBash}
+	start.Approval.Tools = slices.Clone(names)
 	start.Approval.RunBudget.Amount = 100 * harnessRunBudgetTestWorstCase
 	start.Approval.MonthBudget.Amount = start.Approval.RunBudget.Amount
 	run.recheck = func(context.Context) (uint64, int, error) { return 90 * harnessRunBudgetTestWorstCase, 4, nil }
@@ -137,7 +144,7 @@ func newTemplateAgentTestOn(t *testing.T, container HarnessContainer, calls ...*
 	ctx, cancel := context.WithTimeout(origin.bind(t.Context()), time.Minute)
 	t.Cleanup(cancel)
 	open := context.WithValue(ctx, programTemplateRunKey{}, &programTemplateRunAccess{start: start, preview: &ProgramTemplatePreview{Checks: run.checks}})
-	return ctx, open, run, tools, world
+	return ctx, open, run, work, world
 }
 
 // The text of each message of a request.

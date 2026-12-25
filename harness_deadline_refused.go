@@ -13,12 +13,14 @@ import (
 // The steps of a first pass still to deliver that are called done though a file of theirs was refused and isn't there, by
 // id, and each such file. The gate is a switch of its own, so this doesn't wait for the checks of single steps.
 func (self *harnessAgent) refusedSteps() (ids []string, files []string) {
-	if len(self.amplifier.unparsed) == 0 || self.spec.continuousProgram {
+	refused := self.refusedFiles()
+	if len(refused) == 0 || self.spec.continuousProgram {
 		return nil, nil
 	}
 	state := &self.deadline
 	state.lock.Lock()
-	open := state.current.Revision != 0 && state.scope != nil && state.current.FirstReady.IsZero()
+	// a later attempt of a template's run needs no new plan, so its plan is the one before it
+	open := state.current.Revision != 0 && (state.scope != nil || self.template != nil) && state.current.FirstReady.IsZero()
 	state.lock.Unlock()
 	plan, _ := self.run.work.deadlinePlan()
 	if !open || plan == nil {
@@ -28,30 +30,26 @@ func (self *harnessAgent) refusedSteps() (ids []string, files []string) {
 		if step.Pass == AgentWorkLater || step.State != AgentWorkDone {
 			continue
 		}
-		refused := false
+		missing := false
 		for _, name := range step.Makes {
 			// a file that a command made since stands
-			if _, held, err := self.workspace.Stat(name); errors.Is(err, fs.ErrNotExist) && self.amplifier.unparsed[held] {
-				refused = true
+			if _, held, err := self.workspace.Stat(name); errors.Is(err, fs.ErrNotExist) && refused[held] {
+				missing = true
 				files = append(files, HarnessSanitizeLine(held))
 			}
 		}
-		if refused {
+		if missing {
 			ids = append(ids, HarnessSanitizeLine(step.Id))
 		}
 	}
 	return ids, files
 }
 
-// Fails the check of a run that ends with such a step, in the words that hold later work back by its name (§35.6).
+// Fails the check of a run that ends with such a step.
 func (self *harnessAgent) withRefused(checks harnessOutcome) harnessOutcome {
-	ids, files := self.refusedSteps()
-	if len(ids) == 0 {
+	failures := self.refusedFailures()
+	if len(failures) == 0 {
 		return checks
-	}
-	failures := []string{"finish the first pass first: " + harnessOpenSteps(ids) + " open"}
-	for _, name := range files {
-		failures = append(failures, name+" isn't there: its write was refused, since it doesn't parse")
 	}
 	if checks.status == "failed" {
 		failures = append(failures, checks.detail)

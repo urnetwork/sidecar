@@ -171,7 +171,14 @@ func (self *programTemplateAgent) attempt(ctx context.Context, request *ProgramT
 	if request.Reply != nil {
 		request.Reply.Text = message
 	}
-	return templateAgentStop(self.agent, reason)
+	if err := templateAgentStop(self.agent, reason); err != nil {
+		return err
+	}
+	if ids, _ := self.agent.refusedSteps(); len(ids) != 0 {
+		// the checks would read a tree without the file and could pass it
+		return &templateOpenWork{open: harnessOpenSteps(ids) + " open", reason: strings.Join(self.agent.refusedFailures(), "\n")}
+	}
+	return nil
 }
 
 // Waits for what a turn left behind: a command that went on as a job wakes the agent for another turn, whose words are

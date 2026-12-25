@@ -312,6 +312,8 @@ type harnessAgent struct {
 	reviewStart harnessReviewStart
 	reviewer    *harnessDeliveryReviewer
 	amplifier   harnessAmplifier
+	// The files refused to the agents under this one, beside its own in the amplifier (harness_deadline_refused_kept.go).
+	childRefusals harnessChildRefusals
 	// How many commands of its own the agent has ended, over all its prompts. Its amplifier holds a prompt's by digest.
 	commandCount int
 	// The immutable teacher pack whose lines this prompt actually advertised.

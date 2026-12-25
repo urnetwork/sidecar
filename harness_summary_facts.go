@@ -59,19 +59,24 @@ func (self *harnessSummaryFacts) restore(nodes []*HarnessJournalNode, runId Id) 
 		if message.Role() != HarnessPiRoleToolResult || message.IsError() || call == nil {
 			continue
 		}
-		written := struct {
-			Path string `json:"path"`
-		}{}
-		switch call.Name {
-		case "write", "edit":
-			json.Unmarshal(call.Arguments, &written)
-		case "apply_patch":
-			if patch, err := harnessParsePatch(call.Arguments); err == nil {
-				written.Path = patch.Path
-			}
-		}
-		self.completed(written.Path, call)
+		self.completed(harnessWrittenName(call), call)
 	}
+}
+
+// The file a recorded call of a file tool writes, as the call names it, "" for any other call.
+func harnessWrittenName(call *HarnessPiToolCall) string {
+	written := struct {
+		Path string `json:"path"`
+	}{}
+	switch call.Name {
+	case "write", "edit":
+		json.Unmarshal(call.Arguments, &written)
+	case "apply_patch":
+		if patch, err := harnessParsePatch(call.Arguments); err == nil {
+			written.Path = patch.Path
+		}
+	}
+	return written.Path
 }
 
 // The run's facts for a summary, which every agent of the member reads: a secret in a command or a request is covered

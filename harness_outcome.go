@@ -57,10 +57,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 			self.commandCount++
 		}
 		if result.unparsedPath != "" {
-			if self.amplifier.unparsed == nil {
-				self.amplifier.unparsed = map[string]bool{}
-			}
-			self.amplifier.unparsed[result.unparsedPath] = true
+			self.noteRefused(result.unparsedPath)
 		}
 		return
 	}
@@ -72,8 +69,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 		}
 		self.amplifier.files[result.writtenPath] = true
 		if held, err := harnessWorkspacePath(result.writtenPath); err == nil {
-			// written after all, so a command that moves it later leaves no refused file behind
-			delete(self.amplifier.unparsed, held)
+			self.noteWritten(held)
 		}
 		self.memory.repair.changed(result.writtenPath)
 	}
