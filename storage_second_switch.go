@@ -154,7 +154,7 @@ func (self *storageSecondRun) giveOver(ctx context.Context) (goesOn bool, err er
 			return false, self.begin(StorageMoveStageFiles)
 		}
 		// what is new since goes over while the store still takes writes, so that it's closed for as short as it can be
-		if err := self.move.copyRounds(ctx, repo); err != nil {
+		if err := self.moveOf(repo).copyRounds(ctx, repo); err != nil {
 			if gone, goneErr := self.deletedHere(ctx, repo.RepoId); goneErr == nil && gone {
 				err = self.leaveDeleted(ctx, repo)
 			}
@@ -193,7 +193,14 @@ func (self *storageSecondRun) giveOver(ctx context.Context) (goesOn bool, err er
 	if self.sent() {
 		return false, storageSecondPending(errors.Join(err, judgeErr))
 	}
-	return false, errors.Join(err, self.reopenHome(reopenCtx))
+	if reopenErr := self.reopenHome(reopenCtx); reopenErr != nil {
+		return false, errors.Join(err, reopenErr)
+	}
+	var mismatch *storageSecondMismatchError
+	if errors.As(err, &mismatch) && ctx.Err() == nil {
+		return false, self.copyAnew(mismatch.repo, mismatch.key, err)
+	}
+	return false, err
 }
 
 // Whether the merge entry was sent, or stands, by the mark on the disk; true too where that can't be read.
@@ -216,7 +223,7 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 		if err := self.save(); err != nil {
 			return false, err
 		}
-		if err := self.move.cutOver(ctx, repo); err != nil {
+		if err := self.moveOf(repo).cutOver(ctx, repo); err != nil {
 			return false, err
 		}
 		if err := self.save(); err != nil {
@@ -230,7 +237,7 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 		if repo.Finished() {
 			continue
 		}
-		if err := self.move.copyRound(ctx, repo); err != nil {
+		if err := self.moveOf(repo).copyRound(ctx, repo); err != nil {
 			return false, err
 		}
 		if err := self.compareClosed(ctx, repo); err != nil {
@@ -283,17 +290,14 @@ func (self *storageSecondRun) compareClosed(ctx context.Context, repo *SidecarMi
 		return err
 	}
 	if key == "" {
-		err := self.move.keys.checkCutover(ctx, self.migration.MigrationId, repo.RepoId)
+		err := self.move.keys.checkCutover(ctx, self.arrivalId(repo), repo.RepoId)
 		if !errors.Is(err, ErrGkmReformRefused) {
 			return err
 		}
 		// somebody was removed here since the copy got its keys
 		key = "gkm"
 	}
-	// The servers can't make a hidden copy anew under the same move yet, so the move ends here, and the store here
-	// stays in use.
-	repo.MismatchKey = key
-	return fmt.Errorf("%w: repo %s: %s", ErrStorageMigrateMismatch, repo.RepoId, key)
+	return &storageSecondMismatchError{repo: repo, key: key}
 }
 
 // Opens the repos here again that a change-over closed, before anything was sent. It needs no connection. The store's log
@@ -331,13 +335,13 @@ func (self *storageSecondRun) reopenHome(ctx context.Context) error {
 				continue
 			}
 			// closed by a call whose answer was lost: the same call names its cut
-			cutId, err := home.Repo(repo.RepoId).moveProtectedSource(ctx, self.migration.MigrationId, Id{}, protocol.EvsRepoState_EVS_REPO_MOVING, unspecified)
+			cutId, err := home.Repo(repo.RepoId).moveProtectedSource(ctx, self.arrivalId(repo), Id{}, protocol.EvsRepoState_EVS_REPO_MOVING, unspecified)
 			if err != nil {
 				return err
 			}
 			repo.SourceCutId = &cutId
 		}
-		if _, err := home.Repo(repo.RepoId).moveProtectedSource(ctx, self.migration.MigrationId, *repo.SourceCutId, protocol.EvsRepoState_EVS_REPO_ACTIVE, unspecified); err != nil {
+		if _, err := home.Repo(repo.RepoId).moveProtectedSource(ctx, self.arrivalId(repo), *repo.SourceCutId, protocol.EvsRepoState_EVS_REPO_ACTIVE, unspecified); err != nil {
 			return err
 		}
 		repo.Step, repo.SourceCutId = SidecarMigrationStepCopied, nil
@@ -415,12 +419,13 @@ func storageSecondOpened(repo *SidecarMigrationRepo) bool {
 // The engine's activation (storageMigrationRun.activate) under a standing entry, where no mismatch may open the store here
 // again or drop the copy: it stays pending, whatever it is.
 func (self *storageSecondRun) openCopy(ctx context.Context, repo *SidecarMigrationRepo) error {
-	migrationId, destination := self.migration.MigrationId, self.move.destination.Repo(repo.RepoId)
+	move := self.moveOf(repo)
+	migrationId, destination := move.migration.MigrationId, move.destination.Repo(repo.RepoId)
 	if len(repo.ActivationDigest) == 0 {
-		if err := self.move.keys.prepareActivationDeliveries(ctx, migrationId, repo.RepoId); err != nil {
+		if err := move.keys.prepareActivationDeliveries(ctx, migrationId, repo.RepoId); err != nil {
 			return err
 		}
-		digest, err := self.move.fileMoved(ctx, repo.RepoId)
+		digest, err := move.fileMoved(ctx, repo.RepoId)
 		if err != nil {
 			return err
 		}
@@ -434,7 +439,7 @@ func (self *storageSecondRun) openCopy(ctx context.Context, repo *SidecarMigrati
 		return err
 	}
 	// its boundaries were filed anew since: the same ones, or nothing opens
-	digest, fileErr := self.move.fileMoved(ctx, repo.RepoId)
+	digest, fileErr := move.fileMoved(ctx, repo.RepoId)
 	if fileErr != nil {
 		return errors.Join(err, fileErr)
 	}

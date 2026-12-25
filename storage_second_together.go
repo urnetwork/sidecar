@@ -183,13 +183,13 @@ func (self *storageSecondRun) freeRepo(ctx context.Context, repo *SidecarMigrati
 		next := repo.Step
 		switch repo.Step {
 		case SidecarMigrationStepFreeing:
-			step, err := self.move.finishMergeSource(ctx, repo)
+			step, err := self.moveOf(repo).finishMergeSource(ctx, repo)
 			if err != nil {
 				return err
 			}
 			next = step
 		case SidecarMigrationStepDelivering:
-			result, err := self.move.deliverMergeKeys(ctx, repo)
+			result, err := self.moveOf(repo).deliverMergeKeys(ctx, repo)
 			if err != nil {
 				return err
 			}

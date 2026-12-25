@@ -185,11 +185,14 @@ type SidecarMigrationRepo struct {
 	GrantsRefiled bool `json:"grants_refiled,omitempty"`
 	// A scoped listener handler or verified prefix reached the merged step. Older generic replays lack this marker.
 	ListenerMergeApplied bool `json:"listener_merge_applied,omitempty"`
-	// A move to the hosted store's own (storage_upgrade_repo.go): the id that the repo arrives under, nil for the
+	// A move to the hosted store's own (storage_upgrade_repo.go, storage_second_anew.go): the id that the repo arrives under, nil for the
 	// migration's, since one that was taken back never arrives under the same id again; and whether it arrives as a repo
 	// that moved before.
 	ArrivalId    *Id  `json:"arrival_id,omitempty"`
 	WholeArrival bool `json:"whole_arrival,omitempty"`
+	// The second device's: its hidden copy no longer matches this device's repo, by MismatchKey, and is taken back before
+	// another one is made (storage_second_anew.go).
+	GivenUp bool `json:"given_up,omitempty"`
 	// Such a move has closed it on this device, nil while it hasn't.
 	Closed *SidecarMigrationClosed `json:"closed,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
@@ -1283,8 +1286,10 @@ func (self *StorageMigrationEngine) pauseAsked(migrationId Id) bool {
 
 // One run of a migration.
 type storageMigrationRun struct {
-	engine      *StorageMigrationEngine
-	migration   *SidecarMigration
+	engine    *StorageMigrationEngine
+	migration *SidecarMigration
+	// The record, where migration is one repo's part of it under an id of its own, nil where migration is the record.
+	recorded    *SidecarMigration
 	source      *EvsClient
 	destination *EvsClient
 	mergeAccess *StorageMigrationMergeAccess
@@ -1430,6 +1435,9 @@ func (self *storageMigrationRun) barrier(ctx context.Context, barrier StorageMig
 
 // Records the run's migration, before the next step starts.
 func (self *storageMigrationRun) save() error {
+	if self.recorded != nil {
+		return self.engine.save(self.recorded)
+	}
 	return self.engine.save(self.migration)
 }
 

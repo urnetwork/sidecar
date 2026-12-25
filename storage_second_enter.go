@@ -176,7 +176,7 @@ func (self *storageSecondSplit) record(migration *SidecarMigration, byteRate int
 		byteCount += repo.ByteCount
 	}
 	for _, known := range migration.Repos {
-		if known.Step != SidecarMigrationStepNone && !slices.Contains(repos, known) {
+		if (known.Step != SidecarMigrationStepNone || known.ArrivalId != nil) && !slices.Contains(repos, known) {
 			// it's gone here, and entered there (leaveDeleted)
 			repos = append(repos, known)
 		}
@@ -662,20 +662,32 @@ func (self *storageSecondRun) copyFiles(ctx context.Context) error {
 		if err := self.copyRepo(ctx, repo); err != nil {
 			return err
 		}
+		if self.migration.Stage != StorageMoveStageFiles {
+			return nil
+		}
 	}
 	return self.begin(StorageMoveStageSwitch)
 }
 
 func (self *storageSecondRun) copyRepo(ctx context.Context, repo *SidecarMigrationRepo) error {
 	for {
+		if repo.GivenUp {
+			if err := self.takeCopyBack(ctx, repo); err != nil {
+				return err
+			}
+		}
 		next := repo.Step
 		var err error
 		switch repo.Step {
 		case SidecarMigrationStepNone, SidecarMigrationStepInventoried:
 			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
-			next, err = SidecarMigrationStepPlaced, self.move.place(ctx, repo)
+			next, err = SidecarMigrationStepPlaced, self.moveOf(repo).place(ctx, repo)
+			if errors.Is(err, ErrGkmReformRefused) {
+				// the keys here changed since the copy got its own, in a run before this one
+				return self.copyAnew(repo, "gkm", err)
+			}
 		case SidecarMigrationStepPlaced:
-			next, err = SidecarMigrationStepCopied, self.move.copyRounds(ctx, repo)
+			next, err = SidecarMigrationStepCopied, self.moveOf(repo).copyRounds(ctx, repo)
 		default:
 			return nil
 		}
