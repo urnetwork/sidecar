@@ -228,7 +228,9 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 type testRemoteChildParent struct {
 	reached func()
 	// the link that a start gets, nil for none
-	link    func() *HarnessRemoteSession
+	link func() *HarnessRemoteSession
+	// what a start with no link is refused with, nil for the constant refusal
+	refused error
 	core    *Sidecar
 	harness *Harness
 	parent  *harnessAgent
@@ -257,6 +259,9 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 				if session := world.link(); session != nil {
 					return session, nil
 				}
+			}
+			if world.refused != nil {
+				return nil, world.refused
 			}
 			return nil, ErrHarnessRpcRefused
 		},

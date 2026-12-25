@@ -34,6 +34,7 @@ type testEnclaveStops struct {
 	writes     []EnclaveStopRecord
 }
 
+// An enclave stopped at a fixed time, with nothing recorded of it yet.
 func newTestEnclaveStops(t *testing.T) *testEnclaveStops {
 	at := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
 	self := &testEnclaveStops{
@@ -48,6 +49,7 @@ func newTestEnclaveStops(t *testing.T) *testEnclaveStops {
 	return self
 }
 
+// A reader of the stop over the test's entries and suspension.
 func (self *testEnclaveStops) reader() *EnclaveStopReader {
 	return &EnclaveStopReader{
 		Entries: func(context.Context) ([]*RecordReadEntry, func(Id) bool, error) {

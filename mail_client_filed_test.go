@@ -19,6 +19,7 @@ type mailClientDaemonParts struct {
 	*mailClientTestParts
 }
 
+// The world's repos, with nothing to file a statement by.
 func (self *mailClientDaemonParts) repos(args *MailReposArgs) *MailRepos {
 	repos := self.mailClientTestParts.repos(args)
 	repos.fileStatement = nil

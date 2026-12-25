@@ -281,6 +281,6 @@ func (self *urRemovalRow) preview(cli *urCli) error {
 		fmt.Fprintf(&out, "keeping shared skill %q while another install needs it\n", path)
 	}
 	out.WriteString(self.plan.Diff())
-	_, err := fmt.Fprint(cli.stdout, out.String())
+	_, err := fmt.Fprint(cli.printed(), out.String())
 	return err
 }

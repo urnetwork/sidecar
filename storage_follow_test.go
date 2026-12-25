@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,6 +100,7 @@ func (self *storageFollowTestStore) took() []string {
 	return calls
 }
 
+// The path's answer, the call kept unless it is the device's own ask.
 func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	body, _ := io.ReadAll(request.Body)
 	self.stateLock.Lock()
@@ -182,6 +184,8 @@ type storageFollowTestWorld struct {
 	arrivalAsks int
 }
 
+// A device whose network's store went from a holder to the hosted one, both of them stores by path, and a key client
+// beside it.
 func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 	t.Helper()
 	left := &storageFollowTestStore{name: "left"}
@@ -310,6 +314,9 @@ func (self *storageFollowTestWorld) listen(marks ...string) {
 	self.holder.comeBack()
 }
 
+// A repo that moved up is read and written at the hosted store alone. One that has not, or is still arriving there,
+// is its old holder's for a read and a write, sent without the credentials meant for the hosted store, until it
+// moves.
 func TestStorageFollowReadsAndWritesWhatHasNotMovedAtItsHolder(t *testing.T) {
 	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
 	world := newStorageFollowTestWorld(t)
@@ -787,6 +794,60 @@ func TestStorageFollowDeletesARepoWhereItIs(t *testing.T) {
 	}
 }
 
+// A device's disk that takes no new file while it is full.
+type storageFollowTestDisk struct {
+	SidecarStoreBackend
+	full atomic.Bool
+}
+
+func (self *storageFollowTestDisk) CreateTemp() (SidecarStoreBackendFile, error) {
+	if self.full.Load() {
+		return nil, ErrSidecarStoreFailed
+	}
+	return self.SidecarStoreBackend.CreateTemp()
+}
+
+// A device that joined in the middle of the move and cannot keep that it follows it, its disk being full, says that the repo
+// is still moving. The hosted store's 404 would have ended a deletion as done and dropped the repo's keys, its content still
+// at the holder, and had a read told that there is no such repo. With room again the holder is asked.
+func TestStorageFollowThatIsNotKeptSaysTheRepoStillMoves(t *testing.T) {
+	for _, method := range []string{http.MethodDelete, http.MethodGet} {
+		world := newStorageFollowTestWorld(t)
+		disk := &storageFollowTestDisk{SidecarStoreBackend: world.device.instance.backend}
+		world.device.instance.backend = disk
+		network := newTestConfigNet(t)
+		repoId := world.named(t, network)
+		path := "/evs/v1/repos/" + evsUrlId(repoId)
+		called := path + "/refs"
+		if method == http.MethodDelete {
+			network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+				Header: network.header(), RepoId: repoId.Bytes(), DeletionId: NewId().Bytes(), Now: true,
+			})
+			world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+			called = path + "?now=1"
+		}
+		world.record(t, func(record *StorageStateRecord) {
+			record.StoreFollowed, record.StoreFollowedHeardMs, record.StoreFollowOver = nil, 0, nil
+		})
+		world.device.storageFollow().beginAgain()
+		world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+
+		disk.full.Store(true)
+		var offline *EvsHolderOfflineError
+		if status, _, err := world.call(t, method, called, ""); !errors.As(err, &offline) || !offline.Moving || offline.HolderId != world.holder.holderId {
+			t.Errorf("%s with a full disk: %d, %v", method, status, err)
+		}
+		if _, followed := world.device.storeFollowed(); followed {
+			t.Errorf("%s with a full disk: the following reads as kept", method)
+		}
+		disk.full.Store(false)
+		if status, answer, err := world.call(t, method, called, ""); err != nil || status != http.StatusOK || answer != "left" {
+			t.Errorf("%s with room again: %d %q, %v", method, status, answer, err)
+		}
+	}
+}
+
 // A hosted store that answers 503 is asked once ahead of each try of a call: the call's own tries wait it out, and an ask
 // with tries of its own took the time of the one it was made for.
 func TestStorageFollowAsksAStoreThatIsBusyOnce(t *testing.T) {
@@ -1009,6 +1070,8 @@ func TestStorageFollowSendsAKeyGroupsCallsWhereItsRepoIs(t *testing.T) {
 	}
 }
 
+// While the old holder is away, a repo it still has is said to be behind it, and its keys unreachable, which is no
+// refusal. A repo the network's log does not name is not there, whoever is away.
 func TestStorageFollowSaysThatAnUnmovedReposHolderIsAway(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	network := newTestConfigNet(t)
@@ -1037,6 +1100,8 @@ func TestStorageFollowSaysThatAnUnmovedReposHolderIsAway(t *testing.T) {
 	}
 }
 
+// The move is listed as its holder last told of it while the holder is away, which does not end it, and until the
+// holder says that it is done.
 func TestStorageFollowKeepsTheHoldersMoveUntilItIsDone(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	device := world.device
@@ -1854,6 +1919,7 @@ func TestStorageFollowReadsTheEndThoughItsHolderHangs(t *testing.T) {
 	}
 }
 
+// A device that starts again still follows the store its network left.
 func TestStorageFollowIsKeptAcrossARestart(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	restarted := newTestStorageSidecar(t, world.device.instance, world.holder.peer.SidecarId)
@@ -1863,6 +1929,7 @@ func TestStorageFollowIsKeptAcrossARestart(t *testing.T) {
 	}
 }
 
+// A store that moved up tells its devices of that one move, and refuses to start, pause or move anything.
 func TestStorageMovedAnswersHowItsMoveEndedAlone(t *testing.T) {
 	engine := newStorageMigrateDriverTestEngine(t)
 	driverId, thisId := NewId(), NewId()
@@ -1920,6 +1987,7 @@ func TestStorageMovedAnswersHowItsMoveEndedAlone(t *testing.T) {
 	}
 }
 
+// Only a store that this device itself moved up to the hosted one is answered for, and only for the time it is given.
 func TestStorageMovedAnswersForItsTime(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
 	thisId := NewId()

@@ -14,21 +14,43 @@ type HarnessWatchOptions struct {
 	Agents []string          `json:"agents,omitempty"`
 	From   map[string]uint64 `json:"from,omitempty"`
 	Level  string            `json:"level,omitempty"`
+	// Set where From is what a watch had shown when its link ended (harnessWatchResumeNamed, harnessWatchResumeAll).
+	resume string
 }
+
+// How a watch is taken up again on a new link. A cursor of a first watch that
+// the host can't read from is refused. One of a watch taken up again is
+// answered at what the host still has, and names the agent as lost, since a
+// refusal would be met again at every dial.
+const (
+	// The agents the options name, or those that stand now.
+	harnessWatchResumeNamed = "named"
+	// The whole Harness: an agent without a cursor was launched since, and is
+	// read from its first event.
+	harnessWatchResumeAll = "all"
+)
 
 // What a management subscription's success says: the seq each agent's events
 // begin after. A link that ends before the first event resumes from there.
 type harnessWatchStart struct {
 	From map[string]uint64 `json:"from"`
+	// The agents whose events since the cursor given are not all kept.
+	Lost []string `json:"lost,omitempty"`
 }
 
-// A start names only agents the options select, and never moves a cursor they gave.
+// A start names only agents the options select, and never moves a cursor they gave but where it says so.
 func (self *harnessWatchStart) valid(options *HarnessWatchOptions) bool {
+	for _, name := range self.Lost {
+		_, given := options.From[name]
+		if _, ok := harnessWatchId(name); !ok || options.resume == "" || !given && options.resume != harnessWatchResumeAll {
+			return false
+		}
+	}
 	for name, seq := range self.From {
 		if _, ok := harnessWatchId(name); !ok || len(options.Agents) != 0 && !slices.Contains(options.Agents, name) {
 			return false
 		}
-		if after, given := options.From[name]; given && after != seq {
+		if after, given := options.From[name]; given && after != seq && !slices.Contains(self.Lost, name) {
 			return false
 		}
 	}
@@ -81,6 +103,13 @@ func harnessWatchOptions(cmd *HarnessRpcCommand, session Id) (*HarnessWatchOptio
 	if cmd.Field("level") != nil {
 		count++
 		if !cmd.Decode("level", &opts.Level) || opts.Level != "status" && opts.Level != "all" {
+			return nil, false
+		}
+	}
+	if cmd.Field("resume") != nil {
+		count++
+		if !cmd.Decode("resume", &opts.resume) || opts.resume != harnessWatchResumeNamed && opts.resume != harnessWatchResumeAll ||
+			opts.resume == harnessWatchResumeAll && len(opts.Agents) != 0 {
 			return nil, false
 		}
 	}

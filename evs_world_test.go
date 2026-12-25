@@ -230,6 +230,9 @@ type evsTestWorld struct {
 	base          *protocol.EvsOverlay
 	deleted       bool
 	immutable     bool
+	// the ref is the repo's erasure ref, each push of which is an ERASE of nextErased (erasureRef)
+	erasure    bool
+	nextErased []*EvsErasedKey
 	// a ref a request names that the world never made is made empty on first use, as helper refs an import names
 	autoRefs bool
 	// the next push's flags, and the new objects it introduces beside its entries' segments
@@ -267,6 +270,8 @@ type evsTestWorld struct {
 	nextBaseVersion uint64
 	// the ref is its signer's owned ref, as a record-class stream is, rather than the shared main
 	owned bool
+	// what sets the push ids of another history of the ref, or of another ref, apart from this one's at the same versions
+	pushLabel string
 	// the auth version the world's pushes pin, 0 for 1, and the next push's index_epoch, which builds it as format 2
 	authVersion    uint64
 	nextIndexEpoch uint64
@@ -675,7 +680,7 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 		self.nextBaseVersion = 0
 	}
 	self.stateLock.Unlock()
-	pushId := evsTestId(fmt.Sprint("world push ", version, " ", self.generation))
+	pushId := evsTestId(fmt.Sprint("world push ", version, " ", self.generation) + self.pushLabel)
 	keys := evsTestKeys(self.t, self.repoId, self.generation)
 	self.stateLock.Lock()
 	current := self.currentWithLock()
@@ -697,6 +702,9 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 	if self.owned {
 		owner := self.signer.sidecarId
 		plan.RefKind, plan.OwnerSidecarId = protocol.EvsRefKind_EVS_REF_OWNED, &owner
+	}
+	if self.erasure {
+		plan.RefKind, plan.Flags, plan.Erased = protocol.EvsRefKind_EVS_REF_ERASURE, uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE), self.nextErased
 	}
 	if self.authVersion != 0 {
 		plan.Auth.Version = self.authVersion
@@ -867,6 +875,9 @@ func (self *evsTestWorld) headSummaryWithLock() *protocol.EvsHeadSummary {
 	}
 	if self.owned {
 		head.RefKind, head.OwnerSidecarId = protocol.EvsRefKind_EVS_REF_OWNED, self.signer.sidecarId.Bytes()
+	}
+	if self.erasure {
+		head.RefKind = protocol.EvsRefKind_EVS_REF_ERASURE
 	}
 	if self.due != nil {
 		head.PathEpoch.DueGeneration, head.PathEpoch.DueBlocksCreation = self.due.GetDueGeneration(), self.due.GetDueBlocksCreation()
@@ -1378,6 +1389,34 @@ func (self *evsTestWorld) otherRef(refName []byte) *evsTestWorld {
 	}
 	self.others[refId] = other
 	return other
+}
+
+// The repo's erasure ref, made on first use as otherRef makes one, its ERASEs signed by signer, a repo admin.
+func (self *evsTestWorld) erasureRef(signer *evsTestSigner) *evsTestWorld {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	refId := EvsErasureRefId(self.repoId)
+	if other := self.others[refId]; other != nil {
+		return other
+	}
+	if self.others == nil {
+		self.others = map[Id]*evsTestWorld{}
+	}
+	other := &evsTestWorld{
+		t: self.t, repoId: self.repoId, refId: refId, signer: signer, config: self.config, gkm: self.gkm,
+		generation: self.generation, paths: map[string]*evsTestPath{}, segments: self.segments, window: self.window,
+		serveVersion: map[string]uint64{}, mode: protocol.EvsRefMode_EVS_REF_FILE, gitState: map[string]EvsGitOid{},
+		erasure: true, pushLabel: " of the erasure ref",
+	}
+	self.others[refId] = other
+	return other
+}
+
+// Pushes an ERASE of keys on an erasure ref.
+func (self *evsTestWorld) erase(keys ...*EvsErasedKey) uint64 {
+	self.t.Helper()
+	self.nextErased = keys
+	return self.push()
 }
 
 // The other ref a request names, nil for the world's own: a read's by its body's ref id, which is left for the

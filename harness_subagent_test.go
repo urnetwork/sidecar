@@ -242,6 +242,30 @@ func TestHarnessSubagentWaitsForItsParkedApproval(t *testing.T) {
 	}
 }
 
+// A run that a model's refusal ended says why beside its stop reason, so its asker knows what to change; a run that ends
+// well says nothing there.
+func TestHarnessSubagentSaysWhyItFailed(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	const why = "the request was refused"
+	world.router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: why}}, harnessTextCall("Read."))
+	for _, failure := range []string{why, ""} {
+		subagent, err := world.harness.StartSubagent(t.Context(), &HarnessSubagentStart{Asker: &RunAsker{Agent: "builder", Depth: 1},
+			Model: harnessTestModel, Task: "read the notes"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := testSubagentUntil(t, subagent, HarnessSubagentDone)
+		if failure == "" {
+			if done.StopReason != HarnessStopEnded || done.Failure != "" {
+				t.Fatalf("a run that ended well: %+v", done)
+			}
+		} else if done.StopReason != HarnessStopError || !strings.Contains(done.Failure, failure) {
+			t.Fatalf("a run that a refusal ended: %+v", done)
+		}
+		testSubagentClosed(t, world, subagent)
+	}
+}
+
 // A run is at work while a job of its runs with no turn: it ends with what it makes of the job's result.
 func TestHarnessSubagentWaitsForItsJob(t *testing.T) {
 	finish := make(chan struct{})
