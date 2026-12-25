@@ -197,7 +197,7 @@ func urItsOwnProgram() (string, error) {
 			return running, nil
 		}
 	}
-	return os.Executable()
+	return urRunningExecutable()
 }
 
 // A desktop's settings, with ur's own limit of one module: it comes in one answer of the daemon's, in base64 inside one

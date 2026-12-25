@@ -138,7 +138,7 @@ func TestUrUninstallDaemonRefusedWhileAStoreDesignationStands(t *testing.T) {
 // the purge itself, deletes nothing, signs nothing out and leaves the unit; a store whose state cannot be read stops
 // the purge before any question; a yes to both signs out, removes the unit and deletes the state.
 func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
-	networkId := sidecar.NewId()
+	hosted := newTestUrHosted(t)
 	holderId := sidecar.NewId()
 	island := &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
 		Mode: "island", Holder: "desk", HolderId: &holderId, HolderThis: true, StoreBytes: 3 << 20,
@@ -167,6 +167,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		{name: "an older store left here", status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}},
 			signOut: sidecar.SidecarLogoutStorageOwn, lines: []string{"n"}},
 	} {
+		networkId := sidecar.NewId()
 		runner := &testUnitRunner{}
 		target := &testStoreUrDaemonTarget{
 			testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
@@ -181,7 +182,7 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		migrations := &testUrMigrations{status: c.status}
 		daemon := startTestStoreUrDaemon(t, target, migrations)
 		// logout is network-scoped: the daemon hosts the network the purge signs out of (CORE-M3-05)
-		if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+		if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
 			t.Fatal(err)
 		}
 		cli, tty, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
