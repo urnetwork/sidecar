@@ -39,7 +39,8 @@
 //	           new_tip, carrying nothing (8.2.10), so a push that loses its turn to one is never non-fast-forward
 //	           (8.2.10's losing row). An import or a site loss that took b itself moved the tip too, where the ref's
 //	           pin fell for it and the head stands on another push at b; with no pin fallen, versions that do not
-//	           follow C_b are refused, with an alarm
+//	           follow C_b are refused, with an alarm. A head at b itself on another chain than C_b moved the tip too:
+//	           a push there would name an old tip the ref never had, which stops every reader at it
 //	           412 PATH_EPOCH is the sender's retoken, a first push planned again; SEGMENT_STALE, SEGMENT_GONE,
 //	           SLOT_STALE, TIME_STALE and GATE_CLOSED build again under a new push id, at most PushRebuildCount
 //	           times; 412 PATH_EPOCH_DUE, a mapper's block, waits as WritePaths does, ErrEvsPathEpochDue past its
@@ -226,7 +227,7 @@ func evsGitPublish(ctx context.Context, args *EvsGitPublishArgs, open func(ctx c
 	}
 	rebuilds, dueWaits := 0, 0
 	for {
-		result, err := update.publishOnce(ctx, baseVersion, &rebuilds)
+		result, err := update.publishOnce(ctx, baseVersion, baseChain, &rebuilds)
 		moved := (*EvsGitHeadMovedError)(nil)
 		if err != nil && !errors.As(err, &moved) && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NON_FAST_FORWARD) {
 			head, headErr := repo.readHeadAlone(ctx, refId, true)
@@ -800,8 +801,9 @@ func (self *evsGitPublishTree) EntriesAt(ctx context.Context, path string) ([]Ev
 	return entries, true, nil
 }
 
-// One attempt on base version baseVersion: steps 3 to 6 of the file header, under a fresh generation and push ids.
-func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion uint64, rebuilds *int) (*EvsGitPublishResult, error) {
+// One attempt on base version baseVersion, whose chain is baseChain: steps 3 to 6 of the file header, under a fresh
+// generation and push ids.
+func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion uint64, baseChain [sha256.Size]byte, rebuilds *int) (*EvsGitPublishResult, error) {
 	repo := self.repo
 	// step 3's prefix check, at the state whose pin this attempt's statement carries, before anything is planned
 	if err := self.checkPrefix(ctx); err != nil {
@@ -817,7 +819,7 @@ func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion ui
 	git := proto.Clone(self.git).(*protocol.EvsGitUpdate)
 	planArgs := &EvsGitPlanArgs{
 		RefName: self.args.RefName, RefId: self.refId, Update: git, Changes: self.changes, BaseVersion: baseVersion,
-		Base: self.base, Blobs: self.objects, Generation: repoKey.Generation(),
+		BaseChain: &baseChain, Base: self.base, Blobs: self.objects, Generation: repoKey.Generation(),
 		RunTainted: self.args.RunTainted, AgentId: self.args.AgentId,
 	}
 	if 0 < len(self.tainted) {
