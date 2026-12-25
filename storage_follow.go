@@ -317,10 +317,12 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 			return nil, err
 		}
 		if absent && response.StatusCode == http.StatusNotFound {
-			// a repo that is there answers so for what it does not have, a snapshot or an object, and no holder is asked for it
+			// a repo that is there answers so for what it does not have, a snapshot or an object, and no holder is asked for
+			// it. It may have come only since that answer, so the call goes there once more
 			if served, err := self.serves(sidecar, request.Context(), repoId); err == nil && served {
 				follow.setLanded(store, repoId)
-				absent = false
+				response.Body.Close()
+				return self.askHostedAgain(request)
 			}
 		}
 		if !absent {
@@ -345,10 +347,15 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	if err != nil || gone {
 		left.Body.Close()
 		follow.setBehind(store, key, false)
-		if refused != nil {
-			return refused, nil
+		switch {
+		case refused == nil:
+			return self.hosted.RoundTrip(request)
+		case left.StatusCode == http.StatusConflict:
+			// the repo moved after the hosted store had said that it is not there
+			refused.Body.Close()
+			return self.askHostedAgain(request)
 		}
-		return self.hosted.RoundTrip(request)
+		return refused, nil
 	}
 	if refused != nil {
 		refused.Body.Close()
@@ -356,6 +363,18 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 	closeRequestBody(request)
 	follow.setBehind(store, key, true)
 	return left, nil
+}
+
+// Sends the hosted store a call that it has answered once, with its body from the start.
+func (self *storageFollowTransport) askHostedAgain(request *http.Request) (*http.Response, error) {
+	again := request.Clone(request.Context())
+	if request.GetBody != nil {
+		var err error
+		if again.Body, err = request.GetBody(); err != nil {
+			return nil, err
+		}
+	}
+	return self.hosted.RoundTrip(again)
 }
 
 // Closes a request's body as a RoundTripper that sent a copy of it must.

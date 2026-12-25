@@ -410,6 +410,38 @@ func TestStorageFollowWritesNoKeysOnTheHostedStoresEarlierWord(t *testing.T) {
 	}
 }
 
+// A repo that comes to the hosted store in the middle of a call, after that store said that it is not there: the call is
+// answered by the store that has it, body and all, and does not say that the repo is not there.
+func TestStorageFollowAnswersACallThatARepoMovedUnder(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	for _, beforeAsk := range []bool{true, false} {
+		world := newStorageFollowTestWorld(t)
+		repoId := NewId()
+		path := "/evs/v1/repos/" + evsUrlId(repoId)
+		world.left.set(path, served)
+		moves := func() {
+			world.hosted.set(path, served)
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+		}
+		transport := world.client.Transport.(*storageFollowTransport)
+		transport.serves = func(*Sidecar, context.Context, Id) (bool, error) {
+			// the repo comes before the ask, or right after its answer
+			serves := beforeAsk
+			moves()
+			return serves, nil
+		}
+		status, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+		if err != nil || status != http.StatusOK || answer != "hosted" {
+			t.Fatalf("a repo that came before the ask %t: %d %q, %v", beforeAsk, status, answer, err)
+		}
+		world.hosted.stateLock.Lock()
+		if bodies := world.hosted.bodies; len(bodies) != 2 || bodies[1] != "what is written" {
+			t.Errorf("a repo that came before the ask %t: the hosted store was sent %q", beforeAsk, bodies)
+		}
+		world.hosted.stateLock.Unlock()
+	}
+}
+
 // A store that moves up once more, after a move down: evs keeps the first stay's repo as moved, for good, and until its turn
 // comes again the holder reads and writes it. Once the plan names the holder's store again, moved is the way to it.
 func TestStorageFollowReadsWhatMovedDownBeforeAtItsHolder(t *testing.T) {
