@@ -18381,8 +18381,8 @@ suppresses  adds a suppression or widens one: `//nolint`, `//lint:ignore`, `# no
             format or a condition out of a check: `# ruff: noqa`, `# mypy:` and `# pyright:` settings but
             `strict`, `@ts-nocheck`, `@file:Suppress`, `# fmt: off`, `prettier-ignore`, `swiftformat:disable`,
             `#[rustfmt::skip]`, `#[mutants::skip]` and an `allow` inside `#[cfg_attr(…)]`
-configures  changes a check's config, its rules or their tests, a CI workflow, CODEOWNERS, the template's
-            own files, or a lockfile beyond what the fix needs
+configures  changes a check's config, its rules or their tests, a `.gitignore`, which formatters and linters
+            read, a CI workflow, CODEOWNERS, the template's own files, or a lockfile beyond what the fix needs
 lowers      lowers a threshold, cuts a time or example budget, or grows a baseline, a known-violations
             list, an ignore list or the quarantine
 untests     deletes, skips, focuses or ignores a test, marks it expected to fail, or drops a test id the base
