@@ -629,7 +629,7 @@ func urDaemonMethods(instance string, target urDaemonTarget, keyStoreKind osKeyS
 	for _, extension := range urDaemonMethodExtensions {
 		methods = append(methods, extension(target)...)
 	}
-	return methods
+	return urSayWhyUnread(target, methods)
 }
 
 // The control methods of this file's own commands.

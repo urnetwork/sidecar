@@ -172,8 +172,9 @@ type testUrStandingMount struct {
 	refused error
 }
 
-func (self *testUrStandingMount) awaitStanding(ctx context.Context, timeout time.Duration) {
+func (self *testUrStandingMount) awaitStanding(ctx context.Context, timeout time.Duration) error {
 	self.waited = timeout
+	return nil
 }
 
 func (self *testUrStandingMount) evsClient() (*sidecar.EvsClient, error) {

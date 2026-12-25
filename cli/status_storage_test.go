@@ -20,6 +20,9 @@ func TestUrStatusStorageLine(t *testing.T) {
 		"storage:    network on indexer":                             {Mode: "network", Holder: "indexer", HolderId: &indexerId, HolderReachable: true},
 		"storage:    network on indexer, offline":                    {Mode: "network", Holder: "indexer", HolderId: &indexerId},
 		"storage:    network on " + indexerId.String() + ", offline": {Mode: "network", HolderId: &indexerId},
+		"storage:    island on this device (desk), not open: this device's disk is full. Make room, and it opens by itself": {
+			Mode: "island", Holder: "desk", HolderThis: true, NotOpen: sidecar.StorageNotOpenDiskFull,
+		},
 		// nobody known to be away: a device that waits for its approval, and one that read no holder yet
 		"storage:    island on a device not known yet":  {Mode: "island"},
 		"storage:    network on a device not known yet": {Mode: "network"},

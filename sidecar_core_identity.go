@@ -217,12 +217,14 @@ func (self *Sidecar) reconcileOpen() {
 		}
 		defer clear(connectIdentitySeed)
 		if err := persistSidecarConnectIdentitySeed(secrets, identity, connectIdentitySeed); err != nil {
-			if errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarStoreFailed) || errors.Is(err, ErrSidecarKeystoreLost) {
+			failed := errors.Is(err, ErrSidecarStoreFailed) && !storeDiskFull(err)
+			if failed || errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarKeystoreLost) {
 				self.connectIdentityFailed(err, observedRecord)
 				return
 			}
-			// the keychain is open and the write did not finish: the client runs on the seed all the same, and a later
-			// start that finds no record of it draws another, a restart costing its peers' contracts as without one
+			// the keychain is open and the write did not finish, as on a full disk: the client runs on the seed all the
+			// same, and a later start that finds no record of it draws another, a restart costing its peers' contracts as
+			// without one
 			self.log.Warningf("[sidecar]generation %d's connect identity was not kept: %s", identity.Generation, err)
 		}
 	}
