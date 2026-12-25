@@ -6,6 +6,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -169,5 +170,37 @@ func TestStoreSpoolFileIsAFile(t *testing.T) {
 		t.Fatal(err)
 	} else if _, ok := spool.(*memorySpoolFile); !ok {
 		t.Fatalf("a spool without a store: %T", spool)
+	}
+}
+
+// What a spool file fails with goes to the log of the device that holds the store, and never says where on that device the
+// file was: the system's temporary directory may stand in the person's own folder.
+func TestSpoolFileErrorsNameNoPath(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "alice-example")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, missing := openSpoolFile(spoolPlace{directory: filepath.Join(home, "none")})
+	if !errors.Is(missing, os.ErrNotExist) {
+		t.Fatalf("a spool in no directory: %v", missing)
+	}
+	spool, err := openSpoolFile(spoolPlace{directory: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := spool.ReadAt(make([]byte, 1), 0); err != io.EOF {
+		t.Fatalf("a read past the end: %v", err)
+	}
+	if err := spool.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, read := spool.ReadAt(make([]byte, 1), 0)
+	_, written := spool.WriteAt([]byte{1}, 0)
+	for name, err := range map[string]error{
+		"open": missing, "read": read, "write": written, "truncate": spool.Truncate(1), "close": spool.Close(),
+	} {
+		if err == nil || strings.Contains(err.Error(), "alice-example") {
+			t.Errorf("%s fails with %v", name, err)
+		}
 	}
 }

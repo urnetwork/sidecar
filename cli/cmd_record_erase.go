@@ -111,11 +111,7 @@ func parseUrRecordEraseReason(text string) (sidecar.RecordErasureReason, error) 
 // The erasure request for params on the hosted record, with whether pid runs under a harness: its entries, a run's by
 // scope where it names one, each session entry's blobs added.
 func (self *urDaemonNetwork) recordEraseArgs(ctx context.Context, params *urRecordEraseParams, pid int) (*sidecar.SidecarRecord, *sidecar.RecordEraseArgs, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, nil, err
-	}
-	record, err := running.Record()
+	running, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, nil, err
 	}

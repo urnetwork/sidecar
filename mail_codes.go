@@ -146,7 +146,9 @@ func (self *MailClient) Vault() (*MailVault, error) {
 	if winner := self.vaults[mailboxId]; winner != nil {
 		return winner, nil
 	}
-	self.vaults[mailboxId] = vault
+	if self.standsWithLock(binding) {
+		self.vaults[mailboxId] = vault
+	}
 	return vault, nil
 }
 

@@ -18,7 +18,7 @@
 //
 // Each message carries network_id, this side's auth pin, at most HeadCheckMaxListCount each of groups,
 // gens and refs, rotating per peer so a fork between two communicating peers shows within
-// ceil(shared items / 16) exchanges, at most HeadCheckMaxVetoCount vetoes, and the relay rows' proven
+// ceil(shared items / 16) exchanges, at most HeadCheckMaxVetoCount vetoes, rotating too, and the relay rows' proven
 // and unverified (at most HeadCheckMaxUnverifiedSendCount): about 5.2 KB at its caps, which Call chunks
 // into two envelopes. Any admitted sidecar answers, agents and read_only devices included; the sources
 // answer only what both sides hold, so agents and wrap-reading member devices send no group heads.
@@ -143,6 +143,7 @@ type headCheckRotation struct {
 	groups int
 	gens   int
 	refs   int
+	vetoes int
 }
 
 // Joins HeadCheck to this dispatcher until the answer is called: the HEAD_CHECK and
@@ -226,18 +227,18 @@ func (self *headCheckTransport) goWorker(work func()) bool {
 }
 
 // The next window of items, rotating from where the peer's last one ended: at most
-// HeadCheckMaxListCount, in the source's stable order, wrapping at its end.
-func headCheckRotate[T any](items []T, offset *int) []T {
-	if len(items) <= HeadCheckMaxListCount {
+// maxCount, in the source's stable order, wrapping at its end.
+func headCheckRotate[T any](items []T, offset *int, maxCount int) []T {
+	if len(items) <= maxCount {
 		*offset = 0
 		return items
 	}
 	start := *offset % len(items)
-	window := make([]T, 0, HeadCheckMaxListCount)
-	for i := 0; i < HeadCheckMaxListCount; i += 1 {
+	window := make([]T, 0, maxCount)
+	for i := 0; i < maxCount; i += 1 {
 		window = append(window, items[(start+i)%len(items)])
 	}
-	*offset = (start + HeadCheckMaxListCount) % len(items)
+	*offset = (start + maxCount) % len(items)
 	return window
 }
 
@@ -251,17 +252,14 @@ func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*pro
 		return nil, errHeadCheckNoState
 	}
 	var groups []*protocol.GroupHead
+	var vetoes [][]byte
 	gens := self.sources.Gens.GenHeads(peerSidecarId)
 	refs := self.sources.Refs.RefHeads(peerSidecarId)
 	message := &protocol.HeadCheck{NetworkId: self.stop.env.NetworkId.Bytes()}
 	if !otherStore {
 		groups = self.sources.Groups.GroupHeads(peerSidecarId)
-		vetoes := self.sources.Auth.Vetoes()
-		if HeadCheckMaxVetoCount < len(vetoes) {
-			vetoes = vetoes[:HeadCheckMaxVetoCount]
-		}
+		vetoes = self.sources.Auth.Vetoes()
 		message.Auth = headCheckPinCopy(pin)
-		message.Vetoes = vetoes
 		message.Proven, message.Unverified = self.stop.relayed(peerSidecarId)
 	}
 	func() {
@@ -272,9 +270,12 @@ func (self *headCheckTransport) message(peerSidecarId Id, otherStore bool) (*pro
 			rotation = &headCheckRotation{}
 			self.peerRotations[peerSidecarId] = rotation
 		}
-		message.Groups = headCheckRotate(groups, &rotation.groups)
-		message.Gens = headCheckRotate(gens, &rotation.gens)
-		message.Refs = headCheckRotate(refs, &rotation.refs)
+		message.Groups = headCheckRotate(groups, &rotation.groups, HeadCheckMaxListCount)
+		message.Gens = headCheckRotate(gens, &rotation.gens, HeadCheckMaxListCount)
+		message.Refs = headCheckRotate(refs, &rotation.refs, HeadCheckMaxListCount)
+		if !otherStore {
+			message.Vetoes = headCheckRotate(vetoes, &rotation.vetoes, HeadCheckMaxVetoCount)
+		}
 	}()
 	return message, nil
 }

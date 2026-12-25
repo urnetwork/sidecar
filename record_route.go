@@ -72,11 +72,15 @@ type recordRoute struct {
 }
 
 // This sidecar's author's vault, and whether it deposits there: errRecordUnrouted when it has no author, the author
-// has no vault, or the vault takes neither its stream nor its deposits.
+// has no vault, or the vault takes neither its stream nor its deposits, and ErrRecordLogUnread beside it while this
+// device has no state that would name one.
 func recordVaultRoute(auth RecordAuthView, sidecarId Id) (*recordRoute, error) {
 	authorId, ok := auth.Member(sidecarId)
 	if !ok {
 		authorId, ok = auth.Sponsor(sidecarId)
+	}
+	if !ok && auth.Pin() == nil {
+		return nil, fmt.Errorf("%w: %w", errRecordUnrouted, ErrRecordLogUnread)
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: no author", errRecordUnrouted)

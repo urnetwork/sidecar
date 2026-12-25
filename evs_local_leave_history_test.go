@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -64,6 +65,20 @@ func TestEvsLocalDamagedIsOfTheBranchsOwnHistory(t *testing.T) {
 		{name: "the tip gone", damaged: true, befalls: func(_ *EvsLocalRepo, file func(string) string) (*EvsGitOid, error) {
 			return nil, os.Remove(file(left.tip.String()))
 		}},
+		{name: "a file broken inside a pack", damaged: true, befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
+			evsTestGit(t, mount.BareDir, "repack", "-adq")
+			return nil, evsTestBreakInPack(t, mount.BareDir, blob)
+		}},
+		{name: "another branch's file broken inside a pack", befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
+			other := strings.TrimSpace(evsTestGit(t, mount.BareDir, "hash-object", "-w", "HEAD"))
+			evsTestGit(t, mount.BareDir, "update-ref", "refs/ur/other", other)
+			evsTestGit(t, mount.BareDir, "repack", "-adq")
+			return nil, evsTestBreakInPack(t, mount.BareDir, other)
+		}},
+		{name: "a read that failed for a moment", befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
+			mount.git = evsTestGitFailingOnce(t, "fsck", "exit 2")
+			return nil, nil
+		}},
 		{name: "the tip overwritten", damaged: true, befalls: func(_ *EvsLocalRepo, file func(string) string) (*EvsGitOid, error) {
 			return nil, os.WriteFile(file(left.tip.String()), []byte("no object of git's"), 0o600)
 		}},
@@ -92,6 +107,52 @@ func TestEvsLocalDamagedIsOfTheBranchsOwnHistory(t *testing.T) {
 			t.Errorf("%s: the error names a path: %v", c.name, err)
 		}
 	}
+}
+
+// Breaks one object of the one pack that bareDir holds, as a disk that lost a sector does.
+func evsTestBreakInPack(t *testing.T, bareDir string, oid string) error {
+	t.Helper()
+	packs, err := filepath.Glob(filepath.Join(bareDir, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("the packs are %v, %v", packs, err)
+	}
+	for _, line := range strings.Split(evsTestGit(t, bareDir, "verify-pack", "-v", packs[0]), "\n") {
+		// oid, type, size, size in the pack, offset
+		fields := strings.Fields(line)
+		if len(fields) < 5 || fields[0] != oid {
+			continue
+		}
+		offset, err := strconv.Atoi(fields[4])
+		if err != nil {
+			return err
+		}
+		pack, err := os.ReadFile(packs[0])
+		if err != nil {
+			return err
+		}
+		// past the object's own header and its stream's
+		pack[offset+4] ^= 0xff
+		return errors.Join(os.Chmod(packs[0], 0o600), os.WriteFile(packs[0], pack, 0o600))
+	}
+	return errors.New("the pack does not hold the object")
+}
+
+// A branch broken inside a pack, as most of a mount's objects are kept, stays and holds up nothing: no pass would ever bring
+// it, and the changes of its repo waited behind it without end.
+func TestEvsQueueOfALeftDeviceKeepsABranchBrokenInsideAPack(t *testing.T) {
+	own, _ := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	left.leave(t)
+	bareDir := left.receiver.mount.BareDir
+	blob := strings.TrimSpace(evsTestGit(t, bareDir, "rev-parse", "refs/heads/main:edit.txt"))
+	evsTestGit(t, bareDir, "repack", "-adq")
+	if err := evsTestBreakInPack(t, bareDir, blob); err != nil {
+		t.Fatal(err)
+	}
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	left.says(t, "a branch broken inside a pack", "", "")
 }
 
 // While a branch's history is read no gc of the mount takes a pack from under git, which would call its objects gone.

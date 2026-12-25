@@ -27,7 +27,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 

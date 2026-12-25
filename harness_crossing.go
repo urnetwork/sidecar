@@ -77,18 +77,25 @@ func (self *harnessCrossingLock) release() {
 
 // Waits for the crossing's turn, within ctx, and answers what gives it up. It is
 // a call behind another call's hold on the same thing, which is the container.
+// The call becomes no job until then, however long its person takes.
 func (self *HarnessRun) takeCrossing(ctx context.Context) (func(), error) {
 	wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: self.runId, AgentId: self.agentId,
 		On: "another call's crossing between private data and the container"}
+	answered := func() {}
 	if call, ok := HarnessCallFromContext(ctx); ok {
 		wait.CallId = call.ToolCallId()
+		answered = call.job.stay(ctx)
 	}
 	for {
 		taken := self.crossingLock.take()
 		if taken == nil {
-			return self.crossingLock.release, nil
+			return func() {
+				self.crossingLock.release()
+				answered()
+			}, nil
 		}
 		if err := self.harness.Wait(ctx, wait, taken, nil); err != nil {
+			answered()
 			return nil, err
 		}
 	}

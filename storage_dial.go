@@ -14,8 +14,8 @@
 //	StorageHolderLink    the device's link to its holder: a dial that finds no listener, or no ACCEPT within the
 //	                  dial's accept timeout, makes the link offline, and every dial then answers
 //	                  ErrStorageHolderOffline at once while it redials in the background at HolderRetryInterval,
-//	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground or the person's
-//	                  retry, redials at once. While somebody waits for an answer (Await), a call of theirs having found
+//	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground, the person's
+//	                  retry or this device's return to the network, redials at once. While somebody waits for an answer (Await), a call of theirs having found
 //	                  the holder away within HolderWaitWindow, it redials as a device tries a store it was just told of:
 //	                  Device.ListenRetryInterval, 1 s, doubling to HolderRetryInterval, and then goes on with the long
 //	                  schedule where that stood. Any answer from the holder makes it online again

@@ -12,8 +12,9 @@
 //	                credited to the customer's balance (SubscriptionCancelCredit), customer.subscription.deleted queued
 //	invoices        GET by id; GET /v1/invoice_payments?invoice= naming the PaymentIntent that paid it
 //	renewals        RenewSubscription bills the next month on the default card: invoice.paid, or invoice.payment_failed
-//	                with the subscription past_due, Stripe's billing retry; RetryInvoice pays a failed invoice with
-//	                another card, as the customer updating their card does
+//	                with the subscription past_due, Stripe's billing retry; BeginRenewal and FinalizeInvoice are its two
+//	                halves, the draft Stripe leaves for about an hour between them; RetryInvoice pays a failed invoice
+//	                with another card, as the customer updating their card does
 //
 // A yearly subscription, and the customer's balance an invoice is settled against, are stores_stripe_yearly.go's.
 //
@@ -519,6 +520,17 @@ func (self *FakeStripe) serveInvoicePayments(writer http.ResponseWriter, request
 // on; or, the card failing, the invoice open, invoice.payment_failed queued and the subscription past_due, the period
 // moved on as Stripe's billing retry runs. Answers the invoice's id.
 func (self *FakeStripe) RenewSubscription(subscriptionId string) (string, error) {
+	invoiceId, err := self.BeginRenewal(subscriptionId)
+	if err != nil {
+		return "", err
+	}
+	return invoiceId, self.FinalizeInvoice(invoiceId)
+}
+
+// Begins subscriptionId's next month from its period's end: the period moves on, and its invoice at the price the
+// subscription has now stands as a draft, as Stripe leaves one for about an hour before it is charged
+// (FinalizeInvoice). A change of the subscription meanwhile leaves the draft as it is. Answers the invoice's id.
+func (self *FakeStripe) BeginRenewal(subscriptionId string) (string, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	subscription := self.subscriptionWithLock(subscriptionId)
@@ -528,18 +540,40 @@ func (self *FakeStripe) RenewSubscription(subscriptionId string) (string, error)
 	if subscription.status == "canceled" {
 		return "", fmt.Errorf("%w: the subscription is canceled", ErrFakeStoreState)
 	}
-	method := self.paymentMethodWithLock(subscription.paymentMethod)
-	if method == nil {
+	if self.paymentMethodWithLock(subscription.paymentMethod) == nil {
 		return "", fmt.Errorf("%w: the subscription has no default payment method", ErrFakeStoreState)
 	}
 	subscription.periodStart, subscription.periodEnd = subscription.periodEnd, fakeStripePeriodEnd(subscription.interval, subscription.periodEnd)
 	invoice := self.newInvoiceWithLock(subscription, subscription.unitAmount, fakeStripeBillingReasonCycle, subscription.periodStart, subscription.periodEnd)
+	return invoice.id, nil
+}
+
+// Finalizes invoiceId, a renewal's draft, and charges it on its subscription's card. The metadata it carries of its
+// subscription is the subscription's now, not the draft's: Stripe keeps its copy at the finalization.
+func (self *FakeStripe) FinalizeInvoice(invoiceId string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	invoice := self.invoiceWithLock(invoiceId)
+	if invoice == nil {
+		return ErrFakeStoreUnknown
+	}
+	if invoice.status != "draft" {
+		return fmt.Errorf("%w: the invoice is %s", ErrFakeStoreState, invoice.status)
+	}
+	subscription := self.subscriptionWithLock(invoice.subscription)
+	if subscription == nil {
+		return ErrFakeStoreUnknown
+	}
+	method := self.paymentMethodWithLock(subscription.paymentMethod)
+	if method == nil {
+		return fmt.Errorf("%w: the subscription has no default payment method", ErrFakeStoreState)
+	}
+	invoice.metadata = fakeStripeMetadataCopy(subscription.metadata)
 	if failure := self.payInvoiceWithLock(invoice, method); failure != nil {
 		subscription.status = "past_due"
 		self.emitWithLock("customer.subscription.updated", self.renderSubscriptionWithLock(subscription))
-		return invoice.id, nil
 	}
-	return invoice.id, nil
+	return nil
 }
 
 // Pays invoiceId, open after a failure, with card, which becomes its subscription's default, as the customer updating

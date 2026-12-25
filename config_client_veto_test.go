@@ -6,9 +6,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -23,6 +27,11 @@ type testConfigVetoWorld struct {
 	proposal []byte
 	// the phone's veto of it, off the log
 	veto []byte
+
+	// where the phone's client keeps its own vetoes again; nil for nowhere
+	record ConfigVetoRecord
+	// the phone's MaxHeldVetoCount, 0 for the default
+	maxHeldVetoCount int
 
 	alarms  []*ConfigRecoveryAlarm
 	ended   [][]byte
@@ -53,17 +62,21 @@ func (self *testConfigVetoWorld) phoneClient(fullTail bool) *ConfigClient {
 	self.t.Helper()
 	settings := DefaultConfigClientSettings()
 	settings.RetainFullTail = fullTail
+	if self.maxHeldVetoCount != 0 {
+		settings.MaxHeldVetoCount = self.maxHeldVetoCount
+	}
 	client := self.clientWith(settings, func(args *ConfigClientArgs) {
 		args.RecoveryAlarm = func(alarm *ConfigRecoveryAlarm) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.alarms = append(self.alarms, alarm)
 		}
-		args.RefusalEnded = func(proposalId []byte) {
+		args.RefusalEnded = func(proposalIds [][]byte) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.ended = append(self.ended, proposalId)
+			self.ended = append(self.ended, proposalIds...)
 		}
+		args.OwnVetoes = self.record
 	})
 	client.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
 		self.stateLock.Lock()
@@ -401,12 +414,284 @@ func TestADeviceGoesOnOnceEveryRecoveryItRefusedIsReversed(t *testing.T) {
 		t.Fatal(verdict.Refusal)
 	}
 	secondAt := net.n
-	world.revoke(testConfigCompromise, a)
 	world.refuses(client, before)
+	world.revoke(testConfigCompromise, a)
+	// the person revoked the device they were told of first, and hears what else holds theirs
+	world.refuses(client, before)
+	if len(world.alarms) != 2 || *world.alarms[1].SidecarId != accomplice.sidecarId || world.alarms[1].Position != secondAt || !world.alarms[1].Refused {
+		t.Fatalf("the person was told of %d recoveries", len(world.alarms))
+	}
+	if refusal := client.Refusal(); refusal == nil || !bytes.Equal(refusal.ProposalId, second) || refusal.Position != secondAt {
+		t.Errorf("the status names %+v", refusal)
+	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
 		Header: net.header(), SidecarId: accomplice.sidecarId.Bytes(), Reason: testConfigCompromise, SinceN: secondAt,
 	})
 	world.publish()
+	world.goesOn(client)
+	if len(world.ended) != 2 {
+		t.Errorf("%d of 2 recoveries are told as reversed", len(world.ended))
+	}
+}
+
+// Whoever holds the recovery key signs body as a proposal, and the phone a veto of it; neither shows it on the log.
+func (self *testConfigVetoWorld) proposes(signedType bridge.SignedType, body proto.Message) (proposalId []byte, veto []byte) {
+	self.t.Helper()
+	proposed := self.net.postByRecovery(self.key, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, self.net.longProposal(signedType, body))
+	if !proposed.Accepted() {
+		self.t.Fatal(proposed.Refusal)
+	}
+	proposalId = bytes.Clone(proposed.StatementId[:])
+	veto = self.vetoes(self.phone, proposalId)
+	self.publish()
+	return proposalId, veto
+}
+
+// A veto of a proposal by one device, off the log.
+func (self *testConfigVetoWorld) vetoes(signer testConfigDevice, proposalId []byte) []byte {
+	return self.net.sign(signer, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: self.net.header(), ProposalId: proposalId})
+}
+
+// A tick that names two recoveries of one device activates neither, at every reader alike: the device that vetoed both
+// goes on with the others, and refuses the one that takes effect after.
+func TestATickThatActivatesNothingIsNoRefusal(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	net := world.net
+	second, veto := world.proposes(bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(world.thief, nil, false, 0, 0))
+	client := world.phoneClient(true)
+	world.caughtUp(client)
+	for _, signed := range [][]byte{world.veto, veto} {
+		if err := client.HoldVeto(context.Background(), signed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	net.wait(72 * testConfigHourMs)
+	if verdict := net.tick(&bridge.ApiTick{ActivatedProposalIds: [][]byte{world.proposal, second}}); verdict.Accepted() {
+		t.Fatal("two admissions of one device took effect")
+	}
+	world.publish()
+	testConfigRollbackFollow(t, client, nil)
+	if client.Fork() != nil || client.Pin().GetVersion() != net.n || len(client.Vetoes()) != 2 {
+		t.Fatalf("at %d of %d, fork %v, %d vetoes", client.Pin().GetVersion(), net.n, client.Fork(), len(client.Vetoes()))
+	}
+	before := net.n
+	a := world.takesEffect()
+	world.refuses(client, before)
+	world.revoke(testConfigCompromise, a)
+	testConfigRollbackFollow(t, client, nil)
+	if client.Fork() != nil || client.Pin().GetVersion() != net.n {
+		t.Fatalf("at %d of %d, fork %v", client.Pin().GetVersion(), net.n, client.Fork())
+	}
+}
+
+// Whoever holds the recovery key proposes what no later entry can reverse, and api keeps the veto to itself: the device
+// would refuse it for good, so it applies it and its person hears. What ends the vetoing device itself it refuses still.
+func TestAnActivationNothingCouldReverseStopsNoDevice(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		body func(world *testConfigVetoWorld, tablet testConfigDevice) (bridge.SignedType, proto.Message)
+		own  bool
+		// it stops the phone, which nothing ends
+		refused bool
+	}{
+		{name: "the AdminSet as it is", body: func(world *testConfigVetoWorld, tablet testConfigDevice) (bridge.SignedType, proto.Message) {
+			return bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: world.net.header(), Owners: [][]byte{world.net.ownerMemberId.Bytes()}}
+		}},
+		{name: "another device's end", own: true, body: func(world *testConfigVetoWorld, tablet testConfigDevice) (bridge.SignedType, proto.Message) {
+			return bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{Header: world.net.header(), SidecarId: tablet.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST}
+		}},
+		{name: "this device's end", own: true, refused: true, body: func(world *testConfigVetoWorld, tablet testConfigDevice) (bridge.SignedType, proto.Message) {
+			return bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{Header: world.net.header(), SidecarId: world.phone.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST}
+		}},
+	} {
+		world := newTestConfigVetoWorld(t)
+		net := world.net
+		tablet := net.device("owner tablet", net.ownerMemberId)
+		net.admitDevice(net.owner, tablet, 0)
+		signedType, body := row.body(world, tablet)
+		proposal, veto := world.proposes(signedType, body)
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		hold := func() error { return client.HoldVeto(context.Background(), veto) }
+		if row.own {
+			hold = func() error { return client.HoldOwnVeto(veto, false) }
+		}
+		if err := hold(); err != nil {
+			t.Fatalf("%s: %v", row.name, err)
+		}
+		before := net.n
+		net.wait(72 * testConfigHourMs)
+		if verdict := net.activate(proposal); !verdict.Accepted() {
+			t.Fatalf("%s: %v", row.name, verdict.Refusal)
+		}
+		a := net.n
+		world.publish()
+		if row.refused {
+			testConfigRollbackFollow(t, client, ErrConfigFork)
+			if client.State().Pin().GetVersion() != before || len(world.alarms) != 1 || !world.alarms[0].Refused {
+				t.Errorf("%s: at %d, %d alarms", row.name, client.State().Pin().GetVersion(), len(world.alarms))
+			}
+			continue
+		}
+		testConfigRollbackFollow(t, client, nil)
+		if client.Fork() != nil || client.Pin().GetVersion() != a || len(client.Vetoes()) != 0 {
+			t.Fatalf("%s: at %d of %d, fork %v, %d vetoes", row.name, client.Pin().GetVersion(), a, client.Fork(), len(client.Vetoes()))
+		}
+		if len(world.alarms) != 1 || world.alarms[0].Refused || !bytes.Equal(world.alarms[0].ProposalId, proposal) || world.alarms[0].Position != a {
+			t.Errorf("%s: the person heard %d alarms", row.name, len(world.alarms))
+		}
+	}
+}
+
+// A recovery that changes the AdminSet is refused until authority put back what stood when it took effect, not what
+// stood when the veto was signed.
+func TestAnAdminSetTakenByRecoveryIsRefusedUntilItIsPutBack(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	net := world.net
+	memberId := testConfigId("accomplice")
+	net.admitMember(net.owner, memberId, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	proposal, veto := world.proposes(bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: net.header(),
+		Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{memberId.Bytes()}})
+	client := world.phoneClient(true)
+	world.caughtUp(client)
+	if err := client.HoldVeto(context.Background(), veto); err != nil {
+		t.Fatal(err)
+	}
+	role := func(role bridge.MemberRole) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{Header: net.header(), MemberId: memberId.Bytes(), Role: role})
+	}
+	role(bridge.MemberRole_MEMBER_ROLE_AUDITOR)
+	before := net.n
+	net.wait(72 * testConfigHourMs)
+	if verdict := net.activate(proposal); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	world.publish()
+	refuses := func() {
+		t.Helper()
+		testConfigRollbackFollow(t, client, ErrConfigFork)
+		if fork := client.Fork(); fork == nil || !bytes.Equal(fork.Refused, proposal) || client.State().Pin().GetVersion() != before {
+			t.Fatalf("at %d, fork %v", client.State().Pin().GetVersion(), fork)
+		}
+	}
+	refuses()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}})
+	world.publish()
+	refuses()
+	role(bridge.MemberRole_MEMBER_ROLE_AUDITOR)
+	world.publish()
+	testConfigRollbackFollow(t, client, nil)
+	if client.Fork() != nil || client.Pin().GetVersion() != net.n || len(client.Vetoes()) != 0 {
+		t.Fatalf("at %d of %d, fork %v, %d vetoes", client.Pin().GetVersion(), net.n, client.Fork(), len(client.Vetoes()))
+	}
+}
+
+// Peers' vetoes are bounded by who signed them: a stolen device that vetoes one recovery after another crowds out no
+// other's, nor this device's own.
+func TestOneDevicesVetoesCrowdOutNoOthers(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	net := world.net
+	world.maxHeldVetoCount = 1
+	accomplice := net.device("another recovered device", net.ownerMemberId)
+	second, flooding := world.proposes(bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(accomplice, nil, false, 0, 0))
+	third, _ := world.proposes(bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("a third recovered device", net.ownerMemberId), nil, false, 0, 0))
+	client := world.phoneClient(true)
+	world.caughtUp(client)
+	if err := client.HoldVeto(context.Background(), flooding); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.HoldVeto(context.Background(), world.vetoes(world.phone, third)); !errors.Is(err, ErrConfigVetoesFull) {
+		t.Fatalf("one signer's veto past the bound: %v", err)
+	}
+	if err := client.HoldVeto(context.Background(), world.vetoes(net.owner, world.proposal)); err != nil {
+		t.Fatalf("another signer's veto: %v", err)
+	}
+	if err := client.HoldOwnVeto(world.vetoes(world.phone, third), false); err != nil {
+		t.Fatalf("the device's own veto: %v", err)
+	}
+	if vetoes := client.Vetoes(); len(vetoes) != 3 || !bytes.Equal(vetoes[1], flooding) {
+		t.Fatalf("%d vetoes for the peers, the device's own not first", len(vetoes))
+	}
+	before := net.n
+	world.takesEffect()
+	world.refuses(client, before)
+	if held := client.vetoes.held.of(second); held == nil {
+		t.Error("the first veto is gone")
+	}
+}
+
+// Where a device keeps its own vetoes beside its store.
+type testConfigVetoRecord struct {
+	stateLock sync.Mutex
+	encoded   []byte
+}
+
+func (self *testConfigVetoRecord) ReadOwnVetoes() ([]byte, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return bytes.Clone(self.encoded), nil
+}
+
+func (self *testConfigVetoRecord) WriteOwnVetoes(encoded []byte) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.encoded = bytes.Clone(encoded)
+	return nil
+}
+
+// A store that lost the file of vetoes, came back older than it, or holds one that does not decode changes nothing for a
+// veto the device signed itself.
+func TestADevicesOwnVetoOutlivesItsStoresFile(t *testing.T) {
+	for name, lose := range map[string]func(world *testConfigVetoWorld, older map[string][]byte){
+		"lost":     func(world *testConfigVetoWorld, older map[string][]byte) { world.store.Remove(configVetoFileName) },
+		"put back": func(world *testConfigVetoWorld, older map[string][]byte) { world.store.files = older },
+		"cut short": func(world *testConfigVetoWorld, older map[string][]byte) {
+			world.store.files[configVetoFileName] = []byte("{")
+		},
+	} {
+		world := newTestConfigVetoWorld(t)
+		record := &testConfigVetoRecord{}
+		world.record = record
+		client := world.phoneClient(true)
+		world.caughtUp(client)
+		older := maps.Clone(world.store.files)
+		if err := client.HoldOwnVeto(world.veto, false); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		client.Close()
+		lose(world, older)
+		before := world.net.n
+		a := world.takesEffect()
+		client = world.phoneClient(true)
+		world.refuses(client, before)
+		world.revoke(testConfigCompromise, a)
+		world.goesOn(client)
+		if len(record.encoded) != 0 {
+			t.Errorf("%s: the settled veto is still recorded", name)
+		}
+	}
+}
+
+// A store that was away while the device started brings the vetoes it holds along.
+func TestAStoreThatComesBackBringsItsVetoes(t *testing.T) {
+	world := newTestConfigVetoWorld(t)
+	client := world.phoneClient(true)
+	world.caughtUp(client)
+	if err := client.HoldVeto(context.Background(), world.veto); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	away := world.store
+	world.store = newTestConfigClientStore()
+	client = world.phoneClient(true)
+	world.caughtUp(client)
+	client.keepIn(away)
+	testConfigRollbackFollow(t, client, nil)
+	world.store = away
+	before := world.net.n
+	a := world.takesEffect()
+	world.refuses(client, before)
+	world.revoke(testConfigCompromise, a)
 	world.goesOn(client)
 }
 

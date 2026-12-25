@@ -63,6 +63,13 @@ func (self *harnessScriptedRouter) script(calls ...*harnessScriptedCall) {
 	self.calls = append(self.calls, calls...)
 }
 
+// Takes back the calls scripted and not made yet.
+func (self *harnessScriptedRouter) leave() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.calls = nil
+}
+
 // The requests made so far.
 func (self *harnessScriptedRouter) made() []*InferRequest {
 	self.stateLock.Lock()

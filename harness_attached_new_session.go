@@ -111,7 +111,12 @@ type AttachedNewSession interface {
 // Under the host lock, but for the calls to session.
 type attachedNewSession struct {
 	// Why the run has one, in the words its card says.
-	why     string
+	why string
+	// The session its harness opened, until the run's thread could be read once more and its asker reads that it started.
+	open *attachedOpenedSession
+	// The opened session's name once this host counts it among its own, which are offered to nobody.
+	name string
+	// The session the run is in from then on.
 	session AttachedNewSession
 	// The run's turn was handed over.
 	submitted bool
@@ -129,14 +134,31 @@ type attachedNewSession struct {
 	turn *AttachedNewSessionEvent
 }
 
+// What came of asking a harness for a run's session: the session, or why there is none.
+type attachedOpenedSession struct {
+	opening AttachedSessionOpening
+	session AttachedNewSession
+	err     error
+}
+
+// Ends the session, where one opened.
+func (self *attachedOpenedSession) close() {
+	if self.session != nil {
+		self.session.Close()
+	}
+}
+
 // Ends the session where one opened. A second end does nothing.
 func (self *attachedNewSession) close() {
 	if self.closed {
 		return
 	}
 	self.closed = true
-	if self.session != nil {
+	switch {
+	case self.session != nil:
 		self.session.Close()
+	case self.open != nil:
+		self.open.close()
 	}
 }
 
@@ -295,37 +317,48 @@ func (self *AttachedHarnessHost) sessionRuns(row *attachedHostSession) []*attach
 
 // Takes the run's place, has the harness open its session, and hands the task
 // over once the session's own record names the run and its asker reads that it
-// started, and why.
+// started, and why. A run whose thread can't be read then keeps the session it
+// was opened, and a later pass goes on from there.
 func (self *AttachedHarnessHost) openNewSession(ctx context.Context, candidate *attachedHostSession, held *attachedReservation) {
-	starter, opening, origin := self.takeNewSession(ctx, candidate, held)
-	if starter == nil {
-		return
-	}
-	settings := self.newSessionSettings()
-	openCtx, cancel := context.WithTimeout(ctx, settings.NewSessionOpenTimeout)
-	defer cancel()
-	opened, err := starter.Open(openCtx, opening)
-	if err == nil && opened == nil {
-		err = errAttachedApart
-	}
-	if err == nil {
-		err = opening.confirms(opened.Facts())
-	}
-	if err == nil {
-		err = opened.RecordStart(openCtx, origin)
-	}
-	text, ok := self.startNewSession(ctx, candidate, held, opening, opened, err)
-	if !ok {
-		if opened != nil {
-			opened.Close()
+	open := self.openedSession(held)
+	if open == nil {
+		starter, opening, origin := self.takeNewSession(ctx, candidate, held)
+		if starter == nil {
+			return
 		}
+		open = &attachedOpenedSession{opening: opening}
+		openCtx, cancel := context.WithTimeout(ctx, self.newSessionSettings().NewSessionOpenTimeout)
+		defer cancel()
+		open.session, open.err = starter.Open(openCtx, opening)
+		if open.err == nil && open.session == nil {
+			open.err = errAttachedApart
+		}
+		if open.err == nil {
+			open.err = opening.confirms(open.session.Facts())
+		}
+		if open.err == nil {
+			open.err = open.session.RecordStart(openCtx, origin)
+		}
+	}
+	text, ok := self.startNewSession(ctx, candidate, held, open)
+	if !ok {
 		return
 	}
-	callCtx, cancelCall := context.WithTimeout(ctx, settings.NewSessionCallTimeout)
+	callCtx, cancelCall := context.WithTimeout(ctx, self.newSessionSettings().NewSessionCallTimeout)
 	defer cancelCall()
-	if err := opened.Submit(callCtx, text); err != nil {
+	if err := open.session.Submit(callCtx, text); err != nil {
 		self.endNewSession(ctx, candidate, held, "", "delivery_unknown", "")
 	}
+}
+
+// The session an earlier pass had opened for the run, nil for none.
+func (self *AttachedHarnessHost) openedSession(held *attachedReservation) *attachedOpenedSession {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if held.extra == nil {
+		return nil
+	}
+	return held.extra.open
 }
 
 // The settings of this device's connected harnesses, the defaults while its
@@ -404,21 +437,46 @@ func (self *AttachedSessionOpening) confirms(facts AttachedNewSessionFacts) erro
 }
 
 // Binds the opened session to the run and tells its asker, answering the text
-// to hand over. False leaves nothing of the run behind: it was refused, taken
-// back, or its session is over.
-func (self *AttachedHarnessHost) startNewSession(ctx context.Context, candidate *attachedHostSession, held *attachedReservation, opening AttachedSessionOpening, opened AttachedNewSession, cause error) (string, bool) {
+// to hand over. False leaves nothing of the run behind, since it was refused,
+// taken back, or its session is over, unless its thread is unread for now: it
+// left the queue already, so it keeps its place and its session until a read
+// decides.
+func (self *AttachedHarnessHost) startNewSession(ctx context.Context, candidate *attachedHostSession, held *attachedReservation, open *attachedOpenedSession) (string, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	row := self.registered(candidate)
 	if !row.holds(held) {
+		if held.extra == nil || held.extra.open != open {
+			// the run was over before its harness answered, so nothing else ends the session
+			open.close()
+		}
 		return "", false
+	}
+	// whatever ends the run from here on ends the session too
+	held.extra.open = open
+	if open.err == nil && held.extra.name == "" {
+		name := open.session.Facts().Session
+		if other := self.sessions[name]; self.ownSessions[name] || other != nil && len(other.tasks) != 0 {
+			// a session of someone's
+			open.err = errAttachedApart
+		} else {
+			self.ownNewSession(ctx, held, name)
+		}
 	}
 	vault, err := self.vault()
 	if err != nil {
-		self.release(row, held.opening.Message.Thread)
 		return "", false
 	}
 	card, _, err := held.latest(ctx, vault)
+	if err == nil && !card.finished() && !card.started {
+		if _, replyErr := vault.prepareReply(ctx, card); replyErr != nil {
+			// the thread reads, but not all that its asker's answer needs
+			err = errAttachedStale
+		}
+	}
+	if held.readAgain(vault, self.clock.Now(), err) {
+		return "", false
+	}
 	if err != nil || card.finished() || card.started {
 		self.release(row, held.opening.Message.Thread)
 		return "", false
@@ -433,32 +491,17 @@ func (self *AttachedHarnessHost) startNewSession(ctx context.Context, candidate 
 		vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &nothing, StopReason: "withdrawn"}, receipt)
 		return "", false
 	}
-	if cause != nil {
-		cause = errAttachedApart
-	} else {
+	cause := errAttachedApart
+	if open.err == nil {
 		cause = self.checkTask(ctx, vault, row, card)
 	}
-	name := ""
-	if cause == nil {
-		name = opened.Facts().Session
-		if other := self.sessions[name]; self.ownSessions[name] || other != nil && len(other.tasks) != 0 ||
-			row.hook.Permission != opening.Permission || row.hook.ReadOnly && !opening.ReadOnly {
-			// a session of someone's, or the busy one was narrowed meanwhile
-			cause = errAttachedApart
-		}
+	if cause == nil && (row.hook.Permission != open.opening.Permission || row.hook.ReadOnly && !open.opening.ReadOnly) {
+		// the busy session was narrowed meanwhile
+		cause = errAttachedApart
 	}
 	if cause != nil {
 		self.refuse(ctx, vault, row, card, cause)
 		return "", false
-	}
-	if self.ownSessions == nil {
-		self.ownSessions = map[string]bool{}
-	}
-	self.ownSessions[name] = true
-	if self.sessions[name] != nil {
-		// its first hook came before the harness said which session it opened
-		self.forget(name)
-		self.publish(ctx)
 	}
 	start, err := NewAgentMessageId()
 	if err == nil {
@@ -476,12 +519,25 @@ func (self *AttachedHarnessHost) startNewSession(ctx context.Context, candidate 
 		return "", false
 	}
 	held.last = self.clock.Now()
-	held.extra.session, held.extra.submitted = opened, true
+	held.extra.session, held.extra.submitted, held.extra.open = open.session, true, nil
 	text := held.opening.Message.Run.Task
 	if held.opening.attachedTaint {
 		text = HarnessUntrustedText(string(held.opening.Trust.Sender.Name), text)
 	}
 	return text, true
+}
+
+// Counts the session opened for a run among this host's own until the run ends.
+func (self *AttachedHarnessHost) ownNewSession(ctx context.Context, held *attachedReservation, name string) {
+	if self.ownSessions == nil {
+		self.ownSessions = map[string]bool{}
+	}
+	self.ownSessions[name], held.extra.name = true, name
+	if self.sessions[name] != nil {
+		// its first hook came before the harness said which session it opened
+		self.forget(name)
+		self.publish(ctx)
+	}
 }
 
 // What one pass has to tell a run's own session.

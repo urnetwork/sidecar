@@ -4,8 +4,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +83,54 @@ func TestHarnessDeadlineDeliversPartialFirstPass(t *testing.T) {
 		}
 		if events := log.until(t, HarnessEventFirstPass); !strings.Contains(string(events[len(events)-1].Field("stage")), harnessPassPartial) {
 			t.Fatalf("%s announced %s", stop, events[len(events)-1].Field("stage"))
+		}
+	}
+}
+
+// The device's own journal takes a checkpoint of any number of checked files, and all of them read back. It keeps an
+// entry past 16 KiB only by setting its largest strings apart, 64 at most, so a run that wrote more files than that
+// ended with an error in place of its delivery.
+func TestHarnessRecordsManyCheckedFiles(t *testing.T) {
+	for _, count := range []int{2, 32, 33, 700} {
+		world := newHarnessRecordTestWorld(t, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		world.router.script(harnessTextCall("Ready."))
+		harnessPromptIdle(t, agent, "Prepare the report.")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string][]byte{}
+		for i := range count {
+			files[fmt.Sprintf("site/pages/\"chapter\" %03d.json", i)] = fmt.Appendf(nil, "{\"chapter\": %d, \"text\": %q}", i, strings.Repeat("words ", i))
+		}
+		id, err := agent.checkpointOutputs(t.Context(), agent.passBranch("first-pass"), files)
+		if err != nil {
+			t.Fatalf("%d files: %v", count, err)
+		}
+		var held *harnessCheckedFiles
+		for _, node := range testPinsRecordedNodes(t, world) {
+			if node.Entry.Id() == id {
+				if err := json.Unmarshal(node.Entry.Field("data"), &held); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if held == nil || held.Branch != agent.passBranch("first-pass") || (len(held.Files) == count) != (count <= 32) {
+			t.Fatalf("%d files: the journal holds %+v", count, held)
+		}
+		read, rest := held.Files, held.Bytes
+		if held.Names != "" {
+			read = map[string][]byte{}
+			for line := range strings.Lines(held.Names) {
+				size, name := 0, ""
+				if _, err := fmt.Sscanf(line, "%d %q", &size, &name); err != nil || len(rest) < size {
+					t.Fatalf("%d files: %q with %d bytes left, %v", count, line, len(rest), err)
+				}
+				read[name], rest = rest[:size], rest[size:]
+			}
+		}
+		if len(rest) != 0 || !maps.EqualFunc(read, files, bytes.Equal) {
+			t.Fatalf("%d files: %d read back, with %d bytes left", count, len(read), len(rest))
 		}
 	}
 }

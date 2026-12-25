@@ -64,28 +64,38 @@ func evsTestStopImportAfter(t *testing.T, count int) func() {
 	return resume
 }
 
-// What somebody pushed to a shared target while its import was cut off stays there. Past the source's tip the import is
-// done, and short of it the rest is refused.
+// What somebody pushed to a target while its import was cut off stays there, on a shared ref and on one that this sidecar
+// owns, with force too, which was given for what the target had then. Past the source's tip the import is done, and short
+// of it the rest is refused.
 func TestEvsLocalImportTakesNobodysPushOffItsTarget(t *testing.T) {
 	for _, c := range []struct {
 		pushes int
 		whole  bool
-	}{{pushes: 1}, {pushes: 3, whole: true}} {
+		owned  bool
+		force  bool
+	}{
+		{pushes: 1}, {pushes: 3, whole: true}, {pushes: 1, owned: true}, {pushes: 3, whole: true, owned: true},
+		{pushes: 1, owned: true, force: true}, {pushes: 3, whole: true, owned: true, force: true},
+	} {
 		publisher, sync := newEvsTestImporter(t)
-		dir := publisher.sourceRepository(publisher.foreignLine(40, "lib.c", nil))
+		name := "main"
+		if c.owned {
+			name = string(EvsOwnedRefName(publisher.writer.test.client.args.Identity().SidecarId, "work"))
+		}
+		args := &EvsImportArgs{Dir: publisher.sourceRepository(publisher.foreignLine(40, "lib.c", nil)), Target: []byte(name), Force: c.force}
 		resume := evsTestStopImportAfter(t, c.pushes)
-		if _, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: dir}); err == nil {
+		if _, err := publisher.writer.repo.Import(t.Context(), args); err == nil {
 			t.Fatalf("the import went on past push %d", c.pushes)
 		}
 		resume()
-		pushed := publisher.pushOnTop("main", sync, map[string]string{"lib.c": "lib.c 0\n", "own.txt": "a line"})
+		pushed := publisher.pushOnTop(name, sync, map[string]string{"lib.c": "lib.c 0\n", "own.txt": "a line"})
 
-		_, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: dir})
+		_, err := publisher.writer.repo.Import(t.Context(), args)
 		if c.whole && err != nil || !c.whole && !errors.Is(err, ErrEvsImportRefused) {
-			t.Errorf("after %d pushes the rerun is %v", c.pushes, err)
+			t.Errorf("%+v: the rerun is %v", c, err)
 		}
-		if _, exported := publisher.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != pushed {
-			t.Errorf("after %d pushes main stands at %+v, not at the push %v", c.pushes, exported.Refs, pushed)
+		if _, exported := publisher.export(name); len(exported.Refs) != 1 || exported.Refs[0].Tip != pushed {
+			t.Errorf("%+v: the target stands at %+v, not at the push %v", c, exported.Refs, pushed)
 		}
 	}
 }

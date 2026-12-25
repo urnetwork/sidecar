@@ -763,7 +763,7 @@ func (self *MailClient) ImapStore() (*MailImapStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, parts, err := self.bound()
+	binding, parts, err := self.bound()
 	if err != nil {
 		return nil, err
 	}
@@ -793,7 +793,9 @@ func (self *MailClient) ImapStore() (*MailImapStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	self.imapStores[mailboxId] = store
+	if self.standsWithLock(binding) {
+		self.imapStores[mailboxId] = store
+	}
 	return store, nil
 }
 
