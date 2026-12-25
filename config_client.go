@@ -446,6 +446,10 @@ type configVerifiedHead struct {
 	// SHA-256 of the BridgeBlock record this device held from that base on, nil for none, which a state the head
 	// anchors holds, so a restart keeps a block it held whose signer no longer stands (QD-1205)
 	bridgeBlockRecordSha256 []byte
+	// SHA-256 over the head's policy files and over the bridge's that an admin alone changes, which the next base's head
+	// is compared with (config_base_changes.go)
+	policySha256      []byte
+	bridgeAdminSha256 []byte
 }
 
 // Holds the decrypted head with the version and digest the client verified for offline policy tests.
@@ -1931,6 +1935,8 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 					settingsRecordSha256:        bytes.Clone(verified.settingsRecordSha256),
 					versioningRulesRecordSha256: bytes.Clone(verified.versioningRulesRecordSha256),
 					bridgeBlockRecordSha256:     bytes.Clone(verified.bridgeBlockRecordSha256),
+					policySha256:                bytes.Clone(verified.policySha256),
+					bridgeAdminSha256:           bytes.Clone(verified.bridgeAdminSha256),
 				}, nil
 			}
 		}
@@ -2011,6 +2017,8 @@ func (self *ConfigClient) rememberHead(headSha256 []byte, configVersion uint64, 
 		settingsRecordSha256:        bytes.Clone(facts.settingsRecordSha256),
 		versioningRulesRecordSha256: bytes.Clone(facts.versioningRulesRecordSha256),
 		bridgeBlockRecordSha256:     bytes.Clone(facts.bridgeBlockRecordSha256),
+		policySha256:                bytes.Clone(facts.policySha256),
+		bridgeAdminSha256:           bytes.Clone(facts.bridgeAdminSha256),
 	}
 }
 

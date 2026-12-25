@@ -415,7 +415,7 @@ func (self *EnclaveLifecycle) change(ctx context.Context, id Id, remove bool) (*
 	if remove && enclaveUnfinished(file) {
 		return self.changeUnfinished(ctx, read)
 	}
-	target, _, err := enclaveKeeperTarget(file, self.Store.settings)
+	target, _, err := enclaveAdmittedTarget(file, self.Store.settings)
 	if err != nil {
 		return nil, nil, err
 	}

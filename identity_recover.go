@@ -509,10 +509,14 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 	case bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED:
 		result.Waiting = "the admission waits for one admin's cosign: ur approve on an admin's device"
 	case bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY:
-		result.ActivatesAfter = time.UnixMilli(row.GetWindowTimeMs() + sidecarAuthorityRecoverySettings(authority).Window.Milliseconds())
+		result.ActivatesAfter = sidecarAuthorityWindowEnd(authority, row.GetWindowTimeMs())
 		result.Waiting = "the admission waits out the recovery window, in which an admin may veto it, and for its cosigns where the network needs more than one admin"
-		if _, result.Alone = sidecarAuthorityRecoveryRule(authority, record.StatementId); result.Alone {
+		switch rule := sidecarAuthorityRecoveryRule(authority, record.StatementId); {
+		case rule.Alone:
+			result.Alone = true
 			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it. Nobody else has to sign it"
+		case rule.StopBy == SidecarStopByOwner:
+			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it, and for another admin's cosign: a later recovery with the same code came after it"
 		}
 	}
 	return result

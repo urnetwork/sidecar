@@ -81,11 +81,14 @@ const (
 // A link to another device of the person. Every other purpose is a saved login's.
 const purposeDeviceLink = "device_link"
 
-// The first pass over all of ur's keys on this computer, a recovery code of a network, and a network's first set-up.
+// The first pass over all of ur's keys on this computer, a recovery code of a network, a network's first set-up, the move of
+// its storage to URnetwork, and going on without the device that did the moving.
 const (
-	purposeFirstPass    = "first_pass"
-	purposeRecoveryCode = "recovery_code"
-	purposeNetworkStart = "network_start"
+	purposeFirstPass          = "first_pass"
+	purposeRecoveryCode       = "recovery_code"
+	purposeNetworkStart       = "network_start"
+	purposeStorageMove        = "storage_move"
+	purposeStorageMoveWithout = "storage_move_without"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -110,6 +113,9 @@ var actions = map[string]string{
 	purposeFirstPass:    "network.ur.unlock.first-pass",
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
 	purposeNetworkStart: "network.ur.unlock.network-start",
+
+	purposeStorageMove:        "network.ur.unlock.storage-move",
+	purposeStorageMoveWithout: "network.ur.unlock.storage-move-without",
 }
 
 // The purposes that are a request's.
@@ -165,11 +171,16 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{}
-	case purposeRecoveryCode, purposeNetworkStart:
+	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove:
 		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}
 		details = map[string]string{"network": quoted(name)}
+	case purposeStorageMoveWithout:
+		if !says(name) || detail != "" {
+			return answerFailed, nil
+		}
+		details = map[string]string{"device": quoted(name)}
 	}
 	user, err := self.user(string(caller))
 	if err != nil {

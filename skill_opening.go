@@ -2,8 +2,8 @@
 
 // Whether a run opened a skill (DESIGN-THIRD-PASS entry 3, §54.2), read from the record its own harness wrote. A model
 // decides for itself whether to open a skill, so a skill that seems useless may only have gone unread. The bench gives
-// this the record of a run it started in a home it made. Nothing in the product calls it, and no person's session is
-// read with it.
+// this the record of a run it started in a home it made, and the eval suite that of a test run inside the test's own
+// guest (§54.3). No person's session is read with it.
 //
 // A skill is opened when its text reached the model as a tool's answer:
 //
@@ -36,6 +36,15 @@ const (
 	// which the number of such runs is shown.
 	SkillOpeningNotKnown SkillOpening = "not known"
 )
+
+// Whether a run may say this of itself: one of the three where it had a skill to open, and nothing where it had none.
+func (self SkillOpening) fits(skill string) bool {
+	switch self {
+	case SkillOpened, SkillNotOpened, SkillOpeningNotKnown:
+		return skill != ""
+	}
+	return self == "" && skill == ""
+}
 
 // Which program wrote a record, and so how it is read.
 type SkillTranscriptForm string

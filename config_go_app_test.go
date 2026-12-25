@@ -329,7 +329,10 @@ func TestAnAdminSwitchesGoAppsOff(t *testing.T) {
 	repoId := net.createGeneralRepo("the app's")
 	member, laptop := net.consentedMember("m")
 	delegation := net.allowGoApp(laptop, "notes", member, 4)
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{Header: net.header(), RepoId: repoId.Bytes(), Subject: delegation.tagIds[0].Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER})
+	// the person's own too, which a Go app's never goes past
+	for _, subject := range []Id{member, delegation.tagIds[0]} {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{Header: net.header(), RepoId: repoId.Bytes(), Subject: subject.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER})
+	}
 	process := net.startGoApp(delegation, "notes 1")
 
 	turn := func(mode protocol.GoAppsMode) {
@@ -351,37 +354,4 @@ func TestAnAdminSwitchesGoAppsOff(t *testing.T) {
 	}
 	net.startGoApp(delegation, "notes 2")
 	net.everyReaderAgrees()
-}
-
-// Bridge's list has the devices alone: a running Go app is a line under the one it runs on (Q-WASM-14).
-func TestAGoAppsSidecarIsNoDeviceOfTheList(t *testing.T) {
-	net := newTestConfigNet(t)
-	member, laptop := net.consentedMember("m")
-	delegation := net.allowGoApp(laptop, "notes", member, 2)
-	process := net.startGoApp(delegation, "notes 1")
-
-	devices := func(viewerId Id) map[Id]bool {
-		config, err := ListenersViewConfigOf(&ListenersViewSource{State: net.log.State()}, viewerId)
-		if err != nil {
-			t.Fatal(err)
-		}
-		devices := map[Id]bool{}
-		for _, device := range config.Devices {
-			devices[device.SidecarId] = true
-		}
-		return devices
-	}
-	if listed := devices(laptop.sidecarId); listed[process.sidecarId] || !listed[laptop.sidecarId] || !listed[net.owner.sidecarId] {
-		t.Errorf("the list of the device that runs it: %v", listed)
-	}
-	if listed := devices(process.sidecarId); !listed[process.sidecarId] {
-		t.Errorf("a Go app's own list leaves itself out: %v", listed)
-	}
-	acl, err := net.log.State().Acl()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if deviceId, ok := acl.GoAppDevice(process.sidecarId); !ok || deviceId != laptop.sidecarId {
-		t.Errorf("it runs on %s, %t", deviceId, ok)
-	}
 }

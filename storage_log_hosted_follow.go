@@ -55,8 +55,10 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 		if away {
 			watch()
 			err = self.readHostedLog(ctx, service)
-		} else {
-			err = service.ConfigSequencer().AskHosted(ctx, service.networkId)
+		}
+		if !away || errors.Is(err, ErrConfigHandoffNotStarted) {
+			// or taken back, or its going could not be written down
+			err = service.AskHostedLog(ctx)
 			away = service.logAtHosted.Load()
 			if away && err == nil {
 				continue
@@ -101,6 +103,10 @@ func (self *storageComponent) followHostedLog(ctx context.Context, service *Stor
 
 // One read of the hosted log into the held store.
 func (self *storageComponent) readHostedLog(ctx context.Context, service *StorageService) error {
+	if self.mergeStoppedLog(ctx, service) {
+		service.hostedLogHeard()
+		return nil
+	}
 	self.stateLock.Lock()
 	api := self.api
 	self.stateLock.Unlock()

@@ -336,10 +336,13 @@ type StorageService struct {
 	// one at a time (ConfigSequencer)
 	gateBehind uint64
 	// whether the log went on at the hosted store, and when this store last read it there (storage_service_hosted.go)
-	logAtHosted   atomic.Bool
-	hostedHeardAt atomic.Pointer[time.Time]
+	logAtHostedLock sync.Mutex
+	logAtHosted     atomic.Bool
+	hostedHeardAt   atomic.Pointer[time.Time]
 	// woken when it went there while the store is open, and when this device connected
 	hostedWake chan struct{}
+	// closed while the store's storage is merged into the hosted store (storage_merge_gate.go)
+	writes     storageWriteGate
 	classifier *StoragePeerClassifier
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
@@ -573,6 +576,13 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		},
 		Answered: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, base bool) error {
 			return self.awaitGate(ctx, pin.GetVersion())
+		},
+		// what takes an Owner's signature (config_owner.go), as api asks it of the logs it keeps
+		CheckStatement: func(ctx context.Context, networkId Id, state *ConfigState, signed []byte, verdict ConfigVerdict, timeMs int64) error {
+			if state == nil {
+				return nil
+			}
+			return state.CheckOwnerSigned(signed, timeMs)
 		},
 		Hosted: self.hostedLogAnswer(args.HostedLog),
 	})
@@ -816,6 +826,12 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		http.Error(w, "the engine is not ready", http.StatusServiceUnavailable)
 		return
 	}
+	leave, ok := self.admitWrite(peer, request)
+	if !ok {
+		http.Error(w, "the store takes no writes while its storage moves", http.StatusServiceUnavailable)
+		return
+	}
+	defer leave()
 	if !peer.InProcess {
 		request = request.WithContext(WithStoragePeer(request.Context(), classified))
 	}

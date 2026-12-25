@@ -157,6 +157,8 @@ type ProgramTemplateApproval struct {
 	Prefix        string                     `json:"prefix"`
 	Files         []string                   `json:"files"`
 	Update        bool                       `json:"update"`
+	// The eval suite writes a first skill for this library, with the model of Drafts (§54.6). "" for none.
+	Library string `json:"library,omitempty"`
 }
 
 // The program and its schedule (QD-1511's ProgramScheduleFields), and the version reviewed.
@@ -476,6 +478,9 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 				return fmt.Errorf("%w: draft recipient or budget", ErrProgramActionInvalid)
 			}
 		}
+		if template.Library != "" && (template.Id != "evals" || template.Drafts == nil || programActionText("library", template.Library, settings, false, false) != nil) {
+			return fmt.Errorf("%w: a library to teach", ErrProgramActionInvalid)
+		}
 		if template.Prefix != "ur/"+template.Id+"/" || strings.Contains(template.Id, "/") ||
 			template.Sha256 == (ProgramSha256{}) || template.PreviewSha256 == (ProgramSha256{}) ||
 			template.DraftChange && (template.Id != "evals" || template.Update || template.Files != nil) ||
@@ -735,7 +740,7 @@ func (self *ProgramStandingApproval) Lines() []string {
 				fmt.Sprintf("First run in the enclave, preview SHA-256 %s", template.PreviewSha256))
 		}
 		if template.Drafts != nil {
-			lines = append(lines, template.Drafts.line())
+			lines = append(lines, template.Drafts.line(template.Library))
 		}
 		for _, file := range template.Files {
 			lines = append(lines, "File "+file)

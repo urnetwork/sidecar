@@ -125,6 +125,21 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 			return quote, nil
 		}
 	}
+	if reader, ok := s.provider.(programTemplateTeachProvider); ok {
+		repo.TeachOffer = func(library string) (ProgramTemplateTeachOffer, error) {
+			if err := held.current(ctx); err != nil {
+				return ProgramTemplateTeachOffer{}, err
+			}
+			found, err := reader.TemplateLibrary(ctx, s.owner, v.Revision, task, library)
+			if err != nil {
+				return ProgramTemplateTeachOffer{}, err
+			}
+			if err := held.current(ctx); err != nil {
+				return ProgramTemplateTeachOffer{}, err
+			}
+			return found, nil
+		}
+	}
 	repo.Installed = func(ctx context.Context, program, schedule Id, release string) (*ProgramTemplateResult, error) {
 		if program == (Id{}) || schedule == (Id{}) || release == "" {
 			return nil, ErrProgramStandingNotCovered
