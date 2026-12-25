@@ -39,7 +39,7 @@ type ProgramImportGateSettings struct {
 	// The resolver's port, which every library asks.
 	DnsPort uint16
 	// How many names one setup may be given an address for, and how many of its connections run at once. A connection
-	// past them waits in its listener.
+	// past them waits until one ends. A name nobody is connected to takes no place among them.
 	HostMaxCount       int
 	ConnectionMaxCount int
 	QueryMaxCount      int
@@ -190,18 +190,18 @@ func (self *programImportGate) accept(listener net.Listener, slots chan struct{}
 	self.running.Go(func() {
 		defer self.drop(listener)
 		for {
-			select {
-			case slots <- struct{}{}:
-			case <-self.ctx.Done():
-				return
-			}
 			conn, err := listener.Accept()
 			if err != nil {
-				<-slots
 				return
 			}
 			if !self.hold(conn) {
-				<-slots
+				return
+			}
+			// taken for a connection and never for the wait for one, or as many quiet names as slots would end every other
+			select {
+			case slots <- struct{}{}:
+			case <-self.ctx.Done():
+				self.drop(conn)
 				return
 			}
 			self.running.Go(func() {

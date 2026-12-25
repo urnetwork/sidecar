@@ -54,13 +54,15 @@ func programImportSealedPaths(workspace string) []string {
 	workspace = strings.TrimPrefix(workspace, "/")
 	paths := []string{programImportManagedFolder, "etc/codex", programImportStateFolder}
 	for _, name := range []string{
-		".agents", ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md", ".claude/plugins", ".claude/skills",
-		".claude/commands", ".claude/agents", ".claude/hooks", ".claude/output-styles", ".codex/config.toml", ".codex/hooks.json",
-		".codex/AGENTS.md", ".codex/plugins", ".codex/skills", ".codex/prompts", ".codex/rules",
+		".agents", ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md", ".claude/rules", ".claude/plugins",
+		".claude/skills", ".claude/commands", ".claude/agents", ".claude/hooks", ".claude/output-styles", ".codex/config.toml",
+		".codex/hooks.json", ".codex/AGENTS.md", ".codex/AGENTS.override.md", ".codex/plugins", ".codex/skills", ".codex/prompts",
+		".codex/rules",
 	} {
 		paths = append(paths, path.Join(programImportHomeFolder, name))
 	}
-	for _, name := range []string{"pack", "CLAUDE.md", "AGENTS.md", ".claude", ".codex", ".mcp.json"} {
+	// Claude Code reads a CLAUDE.local.md beside its CLAUDE.md, and Codex an AGENTS.override.md in its AGENTS.md's place
+	for _, name := range []string{"pack", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".claude", ".codex", ".mcp.json"} {
 		paths = append(paths, path.Join(workspace, name))
 	}
 	return paths
