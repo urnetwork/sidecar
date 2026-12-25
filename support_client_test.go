@@ -282,6 +282,8 @@ type testSupportHost struct {
 	spendAction []byte
 	// the requests withdrawn, in order (support_outbox_acts.go's Discard)
 	withdrawn []Id
+	// no vault takes an entry
+	noRecords bool
 	// what the person's list and patterns find, nil for nothing
 	scanShared func(text []byte) ([]RedactMatch, error)
 	// brings what the person decided on their other devices, nil for nothing, and how often it was asked for
@@ -366,6 +368,9 @@ func (self *testSupportHost) Runs() (*RunStore, error) {
 }
 
 func (self *testSupportHost) supportRecords() (RecordWriter, error) {
+	if self.noRecords {
+		return nil, errors.New("no vault in this test")
+	}
 	return self, nil
 }
 
