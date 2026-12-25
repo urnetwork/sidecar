@@ -924,6 +924,14 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 		}
 	}
 	if replaces {
+		putBack := self.reviewer.standing()
+		defer func() {
+			// An item that isn't kept leaves the delivery as the verdict before its own judged it. So does one an enclave
+			// keeps, which is on its branch and never in the checkout the run delivers.
+			if d.checkout != nil || result.Stage != "kept" {
+				putBack()
+			}
+		}()
 		if refusal := self.reviewLater(ctx, checks); ctx.Err() != nil {
 			return ctx.Err()
 		} else if refusal != "" {

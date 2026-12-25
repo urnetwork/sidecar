@@ -610,18 +610,27 @@ func (self *harnessAgent) reviewLater(ctx context.Context, checks harnessOutcome
 	defer func() { guard.checks = before }()
 	// the result is the first pass's files with the item's, less what the item removed (deliveredNames)
 	guard.checks = checks
-	last, fingerprint, reviewed, tree := reviewer.last, reviewer.fingerprint, reviewer.files, reviewer.tree
 	review, err := reviewer.later(ctx)
 	if err != nil {
 		self.harness.log.Infof("[harness]a later item was not reviewed: %v", err)
 		return harnessLaterReviewNone
 	}
 	if !review.Verdict.Pass {
-		// the delivery stays what the verdict before this one judged
-		reviewer.last, reviewer.fingerprint, reviewer.files, reviewer.tree = last, fingerprint, reviewed, tree
 		return harnessLaterReviewFailed
 	}
 	return ""
+}
+
+// What the last verdict judged, for the caller to put back where the delivery stays that one: after a later item's verdict
+// the reviewer else compares the run's own files with the copy the item was in (stands).
+func (self *harnessDeliveryReviewer) standing() (putBack func()) {
+	if self == nil {
+		return func() {}
+	}
+	last, fingerprint, files, tree, commands := self.last, self.fingerprint, self.files, self.tree, self.commands
+	return func() {
+		self.last, self.fingerprint, self.files, self.tree, self.commands = last, fingerprint, files, tree, commands
+	}
 }
 
 // The verdict on the delivery with the later item in hand, against what the
