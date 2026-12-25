@@ -1,13 +1,14 @@
 // ur admin settings (§7.9's Settings fields; owner decisions 302, 305; QD-204; question
 // service-settings-7-9-admin-settings-command, built on its recommendation):
 //
-//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>]
+//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>]
 //	ur admin settings --feature=<feature>
 //
-// Each value is on or off. With no option it prints the three as this device honors them: mail_strict, §15.4's
+// Each value is on or off. With no option it prints them as this device honors them: mail_strict, §15.4's
 // mail.strict, off unless set; record_cost, whether per-run cost totals go to the team record as well as each
 // member's vault, on unless the Team turns it off; record_required, whether each member's ur install writes
-// fail-closed hooks, off unless set; and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
+// fail-closed hooks, off unless set; go_apps, whether the members' Go apps may join the network, on unless the Team
+// turns it off (DESIGN-COMPUTE §58.6; CO-201); and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
 // device may turn it on. Otherwise it signs, only after a yes on /dev/tty, through a Confirm method: the daemon files
 // every option given in one ServiceSettings into the config head, the head's other settings kept, from an Owner's or
 // Admin's device that runs the network's config writer (sidecar.SaveServiceSettings), and refuses any other device
@@ -53,7 +54,7 @@ const (
 var _ = registerUrAdminPart(&urAdminPart{
 	word: "settings",
 	usage: []string{
-		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--network=<network>]",
+		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--network=<network>]",
 		"  ur admin settings --feature=<feature> [--network=<network>]",
 	},
 	run: runUrAdminSettings,
@@ -70,11 +71,12 @@ type urAdminSettingsParams struct {
 	MailStrict     string `json:"mail_strict,omitempty"`
 	RecordCost     string `json:"record_cost,omitempty"`
 	RecordRequired string `json:"record_required,omitempty"`
+	GoApps         string `json:"go_apps,omitempty"`
 	// admin.settings.feature's alone: the feature's name.
 	Feature string `json:"feature,omitempty"`
 }
 
-// The three as this device honors them, or as a change filed them, each on or off, and the authorization features.
+// The settings as this device honors them, or as a change filed them, each on or off, and the authorization features.
 type urAdminSettingsReply struct {
 	// The network is a Team's: its config names a team record or a directory.
 	Team bool `json:"team,omitempty"`
@@ -83,6 +85,7 @@ type urAdminSettingsReply struct {
 	MailStrict     string `json:"mail_strict,omitempty"`
 	RecordCost     string `json:"record_cost,omitempty"`
 	RecordRequired string `json:"record_required,omitempty"`
+	GoApps         string `json:"go_apps,omitempty"`
 	// Each authorization feature as this device sees it, in bit order; absent where the daemon could not say.
 	Features []*sidecar.AuthFeatureStatus `json:"features,omitempty"`
 	// The head's records whose signer no longer stands, for an Owner or Admin to file anew (QD-1207); empty while every
@@ -183,6 +186,7 @@ func urAdminSettingsReplyOf(honored *sidecar.ConfigTeamSettings) *urAdminSetting
 		MailStrict:     urAdminSettingsWord(honored.MailStrict),
 		RecordCost:     urAdminSettingsWord(honored.RecordCost),
 		RecordRequired: urAdminSettingsWord(honored.RecordRequired),
+		GoApps:         urAdminSettingsWord(honored.GoApps),
 	}
 }
 
@@ -197,6 +201,9 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 		return nil, err
 	}
 	if change.RecordRequired, err = urAdminSettingsValue("--record-required", params.RecordRequired); err != nil {
+		return nil, err
+	}
+	if change.GoApps, err = urAdminSettingsValue("--go-apps", params.GoApps); err != nil {
 		return nil, err
 	}
 	return change, nil
@@ -309,6 +316,7 @@ func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error
 		MailStrict:     urOptionString(options, "--mail-strict"),
 		RecordCost:     urOptionString(options, "--record-cost"),
 		RecordRequired: urOptionString(options, "--record-required"),
+		GoApps:         urOptionString(options, "--go-apps"),
 		Feature:        urOptionString(options, "--feature"),
 	}
 	if _, err := urAdminSettingsChangeOf(params); err != nil {
@@ -379,6 +387,9 @@ func printUrAdminSettings(cli *urCli, reply *urAdminSettingsReply) {
 	}
 	cli.printf("record_cost:     %s: per-run cost totals go to %s\n", reply.RecordCost, where)
 	cli.printf("record_required: %s\n", reply.RecordRequired)
+	if reply.GoApps != "" {
+		cli.printf("go_apps:         %s: whether members' Go apps may join the network\n", reply.GoApps)
+	}
 	if !reply.Team {
 		cli.printf("this network names no team record or directory: record_cost changes nothing until it does\n")
 	}
@@ -460,7 +471,7 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if params.Feature != "" {
 		return runUrAdminSettingsFeature(ctx, cli, params)
 	}
-	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" {
+	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" && params.GoApps == "" {
 		reply := &urAdminSettingsReply{}
 		if err := cli.callDaemon(ctx, urMethodAdminSettingsShow, params, false, reply); err != nil {
 			return err
@@ -477,6 +488,9 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	if params.RecordRequired != "" {
 		changes = append(changes, "record_required "+params.RecordRequired)
+	}
+	if params.GoApps != "" {
+		changes = append(changes, "go_apps "+params.GoApps)
 	}
 	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Sign the network's ServiceSettings with %s?", strings.Join(changes, ", ")))
 	if err != nil {

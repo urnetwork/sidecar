@@ -154,6 +154,9 @@ message Delegation {                   // owner, admin, or tag-owning network ad
   ForwardScope forward = 7;            // set means a forwarding Delegation (D-TEAM-33, owner decision 197):
                                        //   no tag_ids, max_admits 0 and not_after 0, so a reader that does
                                        //   not know this field refuses the statement for its missing not_after
+  bytes go_app = 8;                    // 16 random bytes: a Go app's Delegation (DESIGN-COMPUTE.md §58.6; CO-200,
+                                       //   CO-201), signed by any member's own device, never with forward; its
+                                       //   one tag is derived from the signer's member and these bytes
 }
 
 message DelegationRevoke {
@@ -191,6 +194,12 @@ enum SelfAdmitMode {                   // owner decision 112; device-signed self
   SELF_ADMIT_MODE_UNSPECIFIED = 0;     // on
   SELF_ADMIT_MODE_ON = 1;
   SELF_ADMIT_MODE_OFF = 2;
+}
+
+enum GoAppsMode {                      // whether the members' Go apps join the network (CO-201)
+  GO_APPS_MODE_UNSPECIFIED = 0;        // on
+  GO_APPS_MODE_ON = 1;
+  GO_APPS_MODE_OFF = 2;
 }
 
 enum DirectoryRunsMode {
@@ -257,6 +266,7 @@ message ServiceSettings {
   // Admin's activation of implicit_tag_owners reviewed, which a head with no document must still hold for its compile
   // to project the direct-admission list (AclRows.implicit_admission_tag_ids); empty for none
   bytes implicit_tag_inventory_sha256 = 12;
+  GoAppsMode go_apps = 13;             // on (CO-201)
 }
 
 enum VersioningMode {
