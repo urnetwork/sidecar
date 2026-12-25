@@ -43,6 +43,11 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 		self.stateLock.Unlock()
 		return ErrHarnessAgentClosed
 	}
+	if self.jobs.readByModel(item.job) {
+		// the agent took the result itself, with job_read or job_wait, and answered before its notice came
+		self.stateLock.Unlock()
+		return nil
+	}
 	if self.running || self.paused != nil || !item.wake {
 		if item.followUp {
 			self.followUps = append(self.followUps, item)

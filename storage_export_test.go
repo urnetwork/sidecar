@@ -322,6 +322,8 @@ type storageExportTestStore struct {
 	tip       *bridge.AuthPin
 	repoId    sidecar.Id
 	refId     sidecar.Id
+	// the device its next export is made on, none for the zero id
+	exporterId sidecar.Id
 }
 
 func newStorageExportTestStore(t *testing.T) *storageExportTestStore {
@@ -419,7 +421,7 @@ func (self *storageExportTestStore) export(t *testing.T, root string, stopAfter 
 		t.Fatal(err)
 	}
 	return sidecar.ExportStorage(ctx, &sidecar.StorageExportArgs{
-		Source: snapshot, Folder: folder, Sign: self.sign,
+		Source: snapshot, Folder: folder, Sign: self.sign, ExporterId: self.exporterId,
 		Progress: func(progress sidecar.StorageExportProgress) {
 			if 0 < stopAfter && stopAfter <= progress.ObjectCount {
 				cancel()
@@ -551,6 +553,50 @@ func storageExportTestLive(t *testing.T, backend *sidecar.StorageBackend) map[st
 	}
 	defer hold.Release()
 	return storageExportTestObjects(t, hold)
+}
+
+// Two of a person's devices may export to one disk, at the same time too, and neither can tell whether the other's is
+// running still: each goes on with its own unfinished export alone, and changes nothing of the other's.
+func TestStorageExportLeavesAnotherDevicesUnfinishedOneAlone(t *testing.T) {
+	store := newStorageExportTestStore(t)
+	root := t.TempDir()
+	laptopId, phoneId := sidecar.NewId(), sidecar.NewId()
+	stopAfter := int64(len(storageExportTestLive(t, store.backend)) - 2)
+	store.exporterId = laptopId
+	if _, err := store.export(t, root, stopAfter); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the laptop's export: %v", err)
+	}
+	begun := storageExportTestTree(t, root)
+	// what the laptop wrote has gone from the store the phone exports
+	storageExportTestDelete(t, store.backend, store.objectKey(0))
+	want := storageExportTestLive(t, store.backend)
+	store.exporterId = phoneId
+	phone, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageExportTestWhole(t, root, phone.Directory, want)
+	after := storageExportTestTree(t, root)
+	for name, content := range begun {
+		if after[name] != content {
+			t.Fatalf("the phone's export changed or removed %s of the laptop's", name)
+		}
+	}
+	store.exporterId = laptopId
+	laptop, err := store.export(t, root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if laptop.Directory == phone.Directory || laptop.KeptByteCount == 0 {
+		t.Fatalf("the laptop went on in %s, keeping %d bytes, beside the phone's %s", laptop.Directory, laptop.KeptByteCount, phone.Directory)
+	}
+	storageExportTestWhole(t, root, laptop.Directory, want)
+	storageExportTestWhole(t, root, phone.Directory, want)
+	for name := range storageExportTestTree(t, root) {
+		if strings.HasSuffix(name, ".resume") {
+			t.Fatalf("%s is left after both exports", name)
+		}
+	}
 }
 
 func TestStorageExportResumesWithNoStaleObject(t *testing.T) {

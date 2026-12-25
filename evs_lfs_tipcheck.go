@@ -205,26 +205,42 @@ func (self *EvsGitReceiver) lfsTipCheck(ctx context.Context, old *EvsGitOid, new
 }
 
 // The folders in which git-lfs may keep the objects of dir, a repository or a checkout: its own, and, by git's word, those of
-// the repository that a linked worktree is of, or where lfs.storage puts them. A dir that is gone has none.
-func evsLfsObjectsDirs(ctx context.Context, git *EvsGitRunner, dir string) []string {
+// the repository that a linked worktree is of, or where lfs.storage puts them. A dir that is gone has none. An error is no
+// word of git's on dir, and the folders beside it are not all.
+func evsLfsObjectsDirs(ctx context.Context, git *EvsGitRunner, dir string) ([]string, error) {
 	dirs := []string{filepath.Join(dir, ".git", "lfs", "objects"), filepath.Join(dir, "lfs", "objects")}
-	within := func(base string, out []byte) string {
-		path := filepath.FromSlash(strings.TrimRight(string(out), "\r\n"))
+	env := []string{}
+	if home, err := os.UserHomeDir(); err == nil {
+		// git-lfs reads the person's own configuration, which may name one folder for all their repositories
+		env = append(env, "HOME="+home)
+	}
+	asks := func(args ...string) (string, error) {
+		out, err := git.RunWith(ctx, &EvsGitRunArgs{Dir: dir, Args: args, Env: env})
+		if err != nil && !evsGitRefused(err) {
+			return "", err
+		}
+		return filepath.FromSlash(strings.TrimRight(string(out), "\r\n")), nil
+	}
+	within := func(base string, path string) string {
 		if filepath.IsAbs(path) {
 			return path
 		}
 		return filepath.Join(base, path)
 	}
-	out, err := git.Run(ctx, dir, "rev-parse", "--git-common-dir")
+	common, err := asks("rev-parse", "--git-common-dir")
+	if err != nil || common == "" {
+		return dirs, err
+	}
+	common = within(dir, common)
+	// git-lfs takes it as it is written, a ~ too, and an empty one as none
+	storage, err := asks("config", "--get", "lfs.storage")
 	if err != nil {
-		return dirs
+		return dirs, err
 	}
-	common := within(dir, out)
-	storage := filepath.Join(common, "lfs")
-	if out, err := git.Run(ctx, dir, "config", "--type=path", "--get", "lfs.storage"); err == nil {
-		storage = within(common, out)
+	if storage == "" {
+		storage = "lfs"
 	}
-	return append(dirs, filepath.Join(storage, "objects"))
+	return append(dirs, filepath.Join(within(common, storage), "objects")), nil
 }
 
 // An import's uploads (§11.11's import row): each object the imported tip requires that one of dirs' git-lfs stores holds,
@@ -257,7 +273,11 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGi
 	}
 	objectsDirs := []string{}
 	for _, dir := range dirs {
-		objectsDirs = append(objectsDirs, evsLfsObjectsDirs(ctx, self.mount.git, dir)...)
+		of, err := evsLfsObjectsDirs(ctx, self.mount.git, dir)
+		if err != nil {
+			return err
+		}
+		objectsDirs = append(objectsDirs, of...)
 	}
 	store := NewEvsLfsStore(self.repo)
 	elsewhere := []*EvsLfsRequirement{}

@@ -92,7 +92,7 @@ func (self *Sidecar) reconcileOpen() {
 	if runGeneration && self.runningGeneration() == nil && self.enrollLock.TryLock() {
 		bound, err := self.resumeBinding(self.ctx, networkId, false, sidecarBindingSource{operation: bindingRecovery}, nil)
 		unfinished := err != nil && !errors.Is(err, ErrSidecarStoreFailed) && !errors.Is(err, ErrSidecarKeystoreLost) &&
-			!errors.Is(err, ErrSidecarStoreLocked) && !restored
+			!errors.Is(err, ErrSidecarStoreLocked) && !restored && !(sidecarBearerRefused(err) && self.committedBindingStands(self.ctx, secrets))
 		if unfinished {
 			// under enrollLock still, so a logout that holds the identity again for its sign-out does not lose it here
 			self.setIdentity(nil, nil)

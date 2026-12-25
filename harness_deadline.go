@@ -56,8 +56,14 @@ type HarnessDeadlineSettings struct {
 	PinnedTestByteCount int
 	// The most checked files one journal entry names each with its bytes: 32. An entry past the session record's item
 	// (RecordBodySettings.SessionItemByteCount) sets its largest strings apart, SessionPartCount of them at most, so it
-	// holds more files than this as two texts.
+	// holds more files than this as texts of all of them.
 	CheckedFileCount int
+	// The most bytes of file names, or of step titles, that one journal entry holds each on its own: 2 KiB. Names are
+	// never set apart from their entry, and a set apart file's place repeats its name, so longer ones are one text.
+	JournalNameByteCount int
+	// The most bytes of checked files in one text of a journal entry: 32 MiB. The record keeps a text past
+	// RecordBodySettings.SessionPartWholeByteCount by its hash alone, and this is a third more there, as base64.
+	CheckedPartByteCount int
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.

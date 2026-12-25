@@ -134,3 +134,26 @@ func TestTlsNegativeCacheRemembersABoundedCountOfAnswers(t *testing.T) {
 		}
 	}
 }
+
+// A name was away for long, so its no_listener is cached for one browser's ALPN set. Once a visitor with another set finds
+// it back, that browser's visitors are asked for again too. A denied stands, and so does another port's entry.
+func TestTlsNegativeCacheLetsInAfterAnotherVisitorWasAnswered(t *testing.T) {
+	cache := newTlsNegativeCache(30*time.Second, 16, time.Minute, newTestManualClock())
+	browser := []string{"h2", "http/1.1"}
+	cache.Add("tls/443/room", 443, browser, TlsNegativeNoListener)
+	cache.Add("tls/443/room", 8443, browser, TlsNegativeNoListener)
+	cache.Add("tls/443/room", 443, []string{"bogus"}, TlsNegativeDenied)
+	if _, ok := cache.Lookup("tls/443/room", 443, browser); !ok {
+		t.Fatal("a name nobody answered on is asked for again")
+	}
+	cache.Answered("tls/443/room", 443)
+	if _, ok := cache.Lookup("tls/443/room", 443, browser); ok {
+		t.Error("a browser is refused though the app answered another visitor since")
+	}
+	if _, ok := cache.Lookup("tls/443/room", 8443, browser); !ok {
+		t.Error("an answer on one port lifted another's entry")
+	}
+	if reason, ok := cache.Lookup("tls/443/room", 443, []string{"bogus"}); !ok || reason != TlsNegativeDenied {
+		t.Errorf("a denied after the answer: %q, %v", reason, ok)
+	}
+}

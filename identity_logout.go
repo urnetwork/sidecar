@@ -151,6 +151,8 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			self.lifecycle.state, self.lifecycle.reason = SidecarStateUnenrolled, ""
 			self.state.Set(SidecarStateUnenrolled)
 		}
+		// a later enrollment is a first one, whose generations count from 1 again, as after a start over
+		self.lifecycle.generation = 0
 	}()
 	event := sidecarQueuedEvent{
 		SidecarEvent: SidecarEvent{Kind: SidecarEventState, State: SidecarStateUnenrolled},

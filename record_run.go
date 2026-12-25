@@ -149,10 +149,13 @@ func IsNativeHarnessRunName(name string) bool {
 }
 
 // §16.6's run file, with the harness process's identity (MCP.md's reading 6). Local only: none of it is shown or
-// leaves the device.
+// leaves the device, but for the harness's name and version in a report the person's grant covers (support_report.go).
 type RunFile struct {
 	RunId   Id     `json:"run_id"`
 	Harness string `json:"harness"`
+	// The version the harness gave of itself, "" until one did. With its name, what an agent's report of a failure says
+	// of it, in the report's format (§28.4).
+	HarnessVersion string `json:"harness_version,omitempty"`
 	// Set at creation by the embedded Harness, independently of the name.
 	NativeHarness bool `json:"native_harness,omitempty"`
 	// The program a native run is of and its agent's name in the definition, set at creation by the embedded Harness.

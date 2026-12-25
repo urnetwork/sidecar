@@ -318,10 +318,5 @@ func (self *readAttempt) streamVersion(stream *readStream, objects *readStreamVe
 			return false
 		}
 	}
-	for _, slotId := range objects.slotIds {
-		if !self.streamSlot(stream, slotId) {
-			return false
-		}
-	}
-	return true
+	return self.streamSlots(stream, objects.slotIds)
 }

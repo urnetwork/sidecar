@@ -39,9 +39,6 @@ const McpSubagentHarness = "ur"
 // harness_run's on for the network's MCP enclave.
 const McpSubagentOnEnclave = "enclave"
 
-// Harness.SubagentDepthMax's default: a subagent's own subagents nest this deep, and no deeper (§51.11).
-const DefaultHarnessSubagentDepthMax = 2
-
 // The outward kind of a subagent started on another device or the enclave: tainted_send (entry 29 item 6).
 const McpSubagentOutwardKind = 24
 
@@ -113,7 +110,7 @@ func AdmitMcpSubagent(
 	depthMax int,
 ) (*McpSubagentStart, error) {
 	if depthMax <= 0 {
-		depthMax = DefaultHarnessSubagentDepthMax
+		depthMax = sidecar.DefaultHarnessSubagentDepthMax
 	}
 	if request.On == McpSubagentOnEnclave && request.Harness != "" && request.Harness != McpSubagentHarness {
 		return nil, ErrMcpSubagentNotUr

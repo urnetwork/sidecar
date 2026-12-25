@@ -98,6 +98,9 @@ var (
 		"no), logs, and files: at most 3 paths in your workspace, UTF-8 text, PNG or JPEG")
 	// The run's agent has no registered name, which every support message and read names.
 	errHarnessSupportNoAgent = errors.New("support needs the agent's registered name, which this run has none of")
+	// ErrSupportUnchecked, as the agent reads it.
+	errHarnessSupportUnchecked = errors.New("nothing was sent: the scan that keeps secrets and what your person hides out of a " +
+		"message cannot run now, so tell them")
 )
 
 // Registers the tools and the card.
@@ -346,8 +349,8 @@ func harnessSupportResult(answer any, trust string) (*HarnessToolResult, error) 
 }
 
 // A refusal as the tool answers it: its code and what the agent does next, never a message's text; the release's
-// switch off as unavailable; and any other error, the device's, as unavailable, logged, so nothing of a message rides
-// an error to the model.
+// switch off as unavailable; a scan that cannot run as that; and any other error, the device's, as unavailable, logged, so
+// nothing of a message rides an error to the model.
 func (self *harnessSupportTool) error(err error) error {
 	var refusal *SupportRefusalError
 	if errors.As(err, &refusal) {
@@ -355,6 +358,9 @@ func (self *harnessSupportTool) error(err error) error {
 	}
 	if !errors.Is(err, ErrSupportUnavailable) {
 		self.harness.log.Warningf("[harness]%s: %v", self.name, err)
+	}
+	if errors.Is(err, ErrSupportUnchecked) {
+		return errHarnessSupportUnchecked
 	}
 	return ErrSupportUnavailable
 }

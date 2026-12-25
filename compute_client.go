@@ -944,7 +944,8 @@ var computeBudgetPeriods = map[string]uint32{
 type ComputeBudgetRaiseArgs struct {
 	// The agent whose budget passes; nil where GrantId names a gateway grant's instead.
 	AgentId *Id `json:"agent_id,omitempty"`
-	// A gateway grant the raise passes (§8.6), sealed in the action's detail.
+	// A gateway grant the raise passes (§8.6), sealed in the action's detail. The action names the grant's agent beside
+	// it, whose budgets the broker lifts, so one approval raises both (QD-1436).
 	GrantId *Id `json:"grant_id,omitempty"`
 	// day, month or run.
 	Period string `json:"period"`
@@ -959,6 +960,11 @@ type ComputeBudgetRaiseArgs struct {
 	// The approval an earlier answer to this raise named, which a caller still waiting asks about: it hears that one's
 	// decision, a denial too. Nil asks for the raise, which a denied, ended or failed one before it does not answer.
 	ApprovalId *Id `json:"approval_id,omitempty"`
+}
+
+// Names the agent a standing gateway grant's calls are charged to. A Sidecar that serves a gateway is one.
+type computeGrantAgents interface {
+	gatewayGrantAgentId(grantId Id) (Id, error)
 }
 
 // What a filed raise came to: done once the approved raise reached the broker, or pending on the approval a person
@@ -1090,6 +1096,13 @@ func (self *ComputeClient) BudgetRaiseAction(ctx context.Context, args *ComputeB
 		budget.AgentId = args.AgentId.Bytes()
 	} else {
 		detail.GrantId = args.GrantId.Bytes()
+		if grants, ok := self.host.(computeGrantAgents); ok {
+			agentId, err := grants.gatewayGrantAgentId(*args.GrantId)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseInvalid, err)
+			}
+			budget.AgentId = agentId.Bytes()
+		}
 	}
 	clear := &protocol.CanonicalAction{
 		Kind:    uint32(SidecarActionComputeBudgetRaise),

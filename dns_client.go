@@ -47,6 +47,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"sync"
@@ -340,6 +341,22 @@ func (self *DnsClient) fetchZone(ctx context.Context) (*DnsZone, error) {
 	return cloneDnsZone(zone), nil
 }
 
+// The user's RRset of owner and recordType as the zone holds it now, and the zone's version with it, past the cache and
+// whatever this sidecar may see of the zone. An error from a block that tells no single RRset.
+func (self *DnsClient) namedRecordSet(ctx context.Context, owner string, recordType string) (*DnsZoneNamed, uint64, error) {
+	query := url.Values{DnsZoneNameQuery: {owner}, DnsZoneTypeQuery: {recordType}}
+	answer, err := self.do(ctx, "GET "+DnsZonePath, http.MethodGet, DnsZonePath+"?"+query.Encode(), nil, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	zone := &DnsZone{}
+	if err := json.Unmarshal(answer, zone); err != nil || zone.NetworkId != self.networkId ||
+		zone.Named == nil || zone.Named.Name != owner || zone.Named.Type != recordType {
+		return nil, 0, fmt.Errorf("%w: GET %s", ErrDnsClientReply, DnsZonePath)
+	}
+	return zone.Named, zone.Version, nil
+}
+
 // End this snapshot's use by a listening mail receiver. The next reader subscribes to the next snapshot.
 func (self *DnsClient) notifyMailPolicyWithLock() {
 	if self.mailPolicyChanged != nil {
@@ -510,6 +527,33 @@ type DnsRecordEffect struct {
 // when it is set.
 func (self *DnsClient) RecordEffect(canonical []byte, expectVersion *uint64) *DnsRecordEffect {
 	return &DnsRecordEffect{client: self, canonical: append([]byte{}, canonical...), expectVersion: expectVersion}
+}
+
+var _ SidecarEndedEffect = (*DnsRecordEffect)(nil)
+
+// Whether what a done write left stands no more: a later write of the zone removed the RRset or gave it another value,
+// or set one again where this one had deleted it. The same write asked for again is then a new act, which a person
+// decides again, and never the outcome of the first, which would answer written with nothing there. A zone that does not
+// answer, that is older than the write or whose block tells no single RRset says nothing.
+func (self *DnsRecordEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	written, err := parseDnsRecordsAnswer(effectRef)
+	if err != nil {
+		return false
+	}
+	request, err := dnsRecordsRequestOfAction(self.canonical)
+	if err != nil {
+		return false
+	}
+	if len(request.Deletes) == 1 {
+		named, version, err := self.client.namedRecordSet(ctx, request.Deletes[0].Name, request.Deletes[0].Type)
+		return err == nil && written.Version < version && len(named.Values) != 0
+	}
+	upsert := request.Upserts[0]
+	named, version, err := self.client.namedRecordSet(ctx, upsert.Name, upsert.Type)
+	if err != nil || version <= written.Version {
+		return false
+	}
+	return len(named.Values) != 1 || !dnsRecordValuesEqual(upsert.Type, named.Values[0], upsert.Values[0])
 }
 
 // The write, idempotent per effectKey through the server's use row: under a standing grant, effectKey empty, the

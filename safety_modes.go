@@ -343,6 +343,7 @@ func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope s
 			scope.noteSent()
 			return nil
 		},
+		refused: scope.noteRefused,
 	}
 	var edited bool
 	_, err := store.updateAt(writeCtx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
@@ -457,7 +458,8 @@ type safetyApprovalScope struct {
 	authorityChanges uint64
 	instanceChanged  <-chan struct{}
 	followerChanged  <-chan struct{}
-	// Set before each push of a write bound to the scope is handed to the store, nil where nobody asks.
+	// Set before each push of a write bound to the scope is handed to the store, and cleared once the store refused all of
+	// them. Nil where nobody asks.
 	sent *atomic.Bool
 }
 
@@ -465,6 +467,13 @@ type safetyApprovalScope struct {
 func (self safetyApprovalScope) noteSent() {
 	if self.sent != nil {
 		self.sent.Store(true)
+	}
+}
+
+// Notes that the store refused each push handed to it, so that none landed or will.
+func (self safetyApprovalScope) noteRefused() {
+	if self.sent != nil {
+		self.sent.Store(false)
 	}
 }
 

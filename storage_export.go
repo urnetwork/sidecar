@@ -8,8 +8,9 @@
 //	          StorageBackend.HoldExport), and the log's tip, every repo/ and every ref's head/ are read from what the
 //	          hold froze, as every page of its listing is. GC, purge, drop and shred go on, the hold keeping aside
 //	          what they remove until the export is done
-//	resume    an export killed before its manifest leaves <dir>/ur-store-<network_id>.resume naming its directory; the
-//	          next export of the network to that folder writes into the same directory, only what it lacks: an object
+//	resume    an export killed before its manifest leaves <dir>/ur-store-<network_id>.<sidecar_id>.resume naming its
+//	          directory; that device's next export to that folder, and no other device's, whose export may be running
+//	          still, writes into the same directory, only what it lacks: an object
 //	          whose file has the snapshot's size and SHA-256 is kept, any other written again whole, and a name the
 //	          new snapshot lacks removed first, a killed write's leavings among them, so no stale object stays. A
 //	          folder that cannot remove (StorageFolderRemover) gets a new directory each run
@@ -97,6 +98,9 @@ type StorageExportArgs struct {
 	Folder StorageFolder
 	// Signs the manifest's body: the exporting device's identity key, purpose store-export.
 	Sign func(body []byte) (*bridge.Signed, error)
+	// The exporting device, whose own unfinished export a run goes on with: two devices that write to one folder share
+	// no directory there. The zero id names none, for a folder one device alone writes to.
+	ExporterId Id
 	// Called as the export goes; nil for none.
 	Progress func(progress StorageExportProgress)
 	// nil for the defaults.
@@ -126,7 +130,8 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 	if tip == nil || len(source.GenesisSha256()) != sha256.Size {
 		return nil, fmt.Errorf("%w: a store with no log", ErrStorageExportInvalid)
 	}
-	exportId, resumed, err := storageExportBegin(args.Folder, networkId)
+	resumeName := storageExportResumeName(networkId, args.ExporterId)
+	exportId, resumed, err := storageExportBegin(args.Folder, networkId, resumeName)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +182,7 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 	}
 	if remover, ok := args.Folder.(StorageFolderRemover); ok {
 		// one left behind names a finished export, which the next run reads as none to resume
-		remover.RemoveFile(storageExportResumeName(networkId))
+		remover.RemoveFile(resumeName)
 	}
 	run.progress.Done = true
 	run.report()
@@ -187,9 +192,14 @@ func ExportStorage(ctx context.Context, args *StorageExportArgs) (*StorageExport
 	}, nil
 }
 
-// <dir>/ur-store-<network_id>.resume: the id of the network's export under way in a folder.
-func storageExportResumeName(networkId Id) string {
-	return StorageExportDirectoryPrefix + networkId.String() + ".resume"
+// <dir>/ur-store-<network_id>.<sidecar_id>.resume: the id of the export exporterId has under way in a folder; with no
+// exporterId, <dir>/ur-store-<network_id>.resume.
+func storageExportResumeName(networkId Id, exporterId Id) string {
+	name := StorageExportDirectoryPrefix + networkId.String()
+	if exporterId != (Id{}) {
+		name += "." + exporterId.String()
+	}
+	return name + ".resume"
 }
 
 // Writes content at name, whole.
@@ -205,11 +215,10 @@ func storageFolderWrite(folder StorageFolder, name string, content []byte) error
 	return file.Commit()
 }
 
-// The export to write: the unfinished one the folder names for the network, resumed, else a new one, which the folder
-// names from here on where it can remove what a resume must.
-func storageExportBegin(folder StorageFolder, networkId Id) (exportId Id, resumed bool, err error) {
+// The export to write: the unfinished one the folder's file resumeName names, resumed, else a new one, which that file
+// names from here on where the folder can remove what a resume must.
+func storageExportBegin(folder StorageFolder, networkId Id, resumeName string) (exportId Id, resumed bool, err error) {
 	_, removes := folder.(StorageFolderRemover)
-	resumeName := storageExportResumeName(networkId)
 	if removes {
 		exportId, resumed, err = storageExportUnfinished(folder, networkId, resumeName)
 		if err != nil || resumed {
@@ -850,9 +859,14 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 		return nil, err
 	}
 	defer snapshot.Release()
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
 	return ExportStorage(ctx, &StorageExportArgs{
-		Source: snapshot,
-		Folder: folder,
+		Source:     snapshot,
+		Folder:     folder,
+		ExporterId: identity.SidecarId,
 		Sign: func(body []byte) (*bridge.Signed, error) {
 			return self.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
 		},

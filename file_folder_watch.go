@@ -57,6 +57,21 @@ func fileFolderPath(folder, home string) (string, error) {
 	return root, err
 }
 
+// Whether folder is the home folder or one above it, however its path is written. Another case names the same directory
+// on most Macs, as does the path through the data volume, and links resolve to neither.
+func fileFolderHolds(folder fs.FileInfo, home string) bool {
+	for {
+		if held, err := os.Stat(home); err == nil && os.SameFile(held, folder) {
+			return true
+		}
+		above := filepath.Dir(home)
+		if above == home {
+			return false
+		}
+		home = above
+	}
+}
+
 // Pin the selected directory's identity through opening and later reads.
 // A replacement directory at the same path is a different registration.
 func fileFolderAnchor(folder, home string) (string, fs.FileInfo, error) {
@@ -71,7 +86,7 @@ func fileFolderAnchor(folder, home string) (string, fs.FileInfo, error) {
 	if err != nil || canonical == filepath.Dir(canonical) {
 		return "", nil, errHarnessDesignNotAllowed
 	}
-	if relative, err := filepath.Rel(canonical, personal); err == nil && filepath.IsLocal(relative) {
+	if relative, err := filepath.Rel(canonical, personal); err == nil && filepath.IsLocal(relative) || fileFolderHolds(info, personal) {
 		return "", nil, errHarnessDesignNotAllowed
 	}
 	if parent, err := os.Stat(filepath.Dir(canonical)); err == nil {

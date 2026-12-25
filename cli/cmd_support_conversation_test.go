@@ -593,8 +593,11 @@ func TestUrSupportPageAndMarkReadServeThePerson(t *testing.T) {
 func TestUrSupportListShowsThePausedSender(t *testing.T) {
 	cli, out, _ := newTestUrCli("")
 	renderUrSupportList(cli, &urSupportListReply{Items: []*sidecar.SupportItemStub{
-		{Status: "not_sent", Hold: sidecar.SupportHoldPaused}, {Status: "sending"},
+		{Status: "not_sent", Hold: sidecar.SupportHoldPaused}, {Status: "sending"}, {Status: "not_sent", Hold: sidecar.SupportHoldSecret},
 	}})
+	if strings.Count(out.String(), "secret_in_message") != 1 {
+		t.Fatal("the list does not say why a message with a hidden value was not sent")
+	}
 	if strings.Count(out.String(), "support_paused") != 1 || !strings.Contains(out.String(), "not_sent") {
 		t.Fatal("sender pause was hidden or applied to another draft")
 	}
