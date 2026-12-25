@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -269,6 +270,66 @@ func TestEvsMovedOfADeviceThatIsGoneVouchesNoMore(t *testing.T) {
 		}
 		if err := world.signAgain(joiner); !errors.Is(err, sidecar.ErrEvsMovedUnproven) {
 			t.Errorf("%s: a device that never verified the history signed for it: %v", name, err)
+		}
+	}
+}
+
+// Two devices that sign for the phone at once leave one of the two, and both are done. When the device whose signing
+// stands is lost in turn, the other signs for it the same way.
+func TestEvsMovedSignedAgainByTwoAtOnce(t *testing.T) {
+	world := newMovedRemovalWorld(t, false)
+	world.admit(world.joiner)
+	devices := map[sidecar.Id]*AdmissionDevice{world.laptop.SidecarId: world.laptop, world.joiner.SidecarId: world.joiner}
+	clients, owedOf := map[sidecar.Id]*sidecar.EvsClient{}, map[sidecar.Id][]*sidecar.EvsMovedOwed{}
+	for sidecarId, device := range devices {
+		clients[sidecarId] = world.start(device, NewFakeStore().Root())
+		if err := world.readsMerged(clients[sidecarId]); err != nil {
+			t.Fatalf("%s before: %v", device.Name, err)
+		}
+	}
+	movedRemovalEnds()["revoked"](world)
+	for sidecarId, client := range clients {
+		owed, err := client.Repo(world.repoId).MovedOwed(world.ctx, nil)
+		if err != nil || len(owed) == 0 {
+			t.Fatalf("%d refs are owed: %v", len(owed), err)
+		}
+		owedOf[sidecarId] = owed
+	}
+	var signing sync.WaitGroup
+	for sidecarId, client := range clients {
+		signing.Add(1)
+		go func() {
+			defer signing.Done()
+			err := client.Repo(world.repoId).SignMovedAgain(world.ctx, owedOf[sidecarId])
+			for _, ref := range owedOf[sidecarId] {
+				err = errors.Join(err, ref.Err)
+			}
+			if err != nil {
+				t.Errorf("%s signs at once with another: %v", devices[sidecarId].Name, err)
+			}
+		}()
+	}
+	signing.Wait()
+
+	owed, err := clients[world.laptop.SidecarId].Repo(world.repoId).MovedOwed(world.ctx, []sidecar.Id{world.laptop.SidecarId, world.joiner.SidecarId})
+	if err != nil || len(owed) == 0 {
+		t.Fatalf("who signed: %d refs, %v", len(owed), err)
+	}
+	lost, stays := devices[owed[0].SignerId], world.laptop
+	if lost == world.laptop {
+		stays = world.joiner
+	}
+	world.file(world.log.Owner(), bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		SidecarId: lost.SidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
+	})
+	if err := world.signAgain(clients[stays.SidecarId]); err != nil {
+		t.Fatalf("%s signs for %s: %v", stays.Name, lost.Name, err)
+	}
+	for bases := 1; bases <= 2; bases += 1 {
+		world.admitAnother()
+		world.log.Fold(true)
+		if err := world.readsMerged(world.start(stays, NewFakeStore().Root())); err != nil {
+			t.Errorf("a device that starts anew after base %d: %v", bases, err)
 		}
 	}
 }

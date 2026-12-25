@@ -270,24 +270,33 @@ func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigStat
 	if client == nil || identity == nil {
 		return nil
 	}
+	held, err := client.signMovedAgainLeaving(ctx, state, identity.SidecarId, leavingIds)
+	if err != nil {
+		return err
+	}
+	return inboxKeysHold(held)
+}
+
+// signMovedAgainBefore as the device ownId: the repos where its signing did not come to stand.
+func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigState, ownId Id, leavingIds []Id) ([]*InboxKeys, error) {
 	held := []*InboxKeys{}
-	for _, repoId := range client.movedReposOf(state, leavingIds) {
-		if !state.movedReads(repoId, identity.SidecarId) || !slices.Contains(state.movedSigners(repoId, leavingIds), identity.SidecarId) {
+	for _, repoId := range self.movedReposOf(state, leavingIds) {
+		if !state.movedReads(repoId, ownId) || !slices.Contains(state.movedSigners(repoId, leavingIds), ownId) {
 			continue
 		}
-		owed, err := client.lookMovedAgain(ctx, state, repoId, leavingIds)
+		owed, err := self.lookMovedAgain(ctx, state, repoId, leavingIds)
 		if err == nil && len(owed) != 0 {
-			err = client.signMovedAgainOwed(ctx, repoId, owed)
+			err = self.signMovedAgainOwed(ctx, repoId, owed)
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		if err != nil {
 			self.log.Warningf("[evs]repo %s: what the devices to be removed moved in is not signed for: %v", repoId, err)
 			held = append(held, &InboxKeys{RepoId: repoId, Moved: true, Keys: InboxKeysWaiting})
 		}
 	}
-	return inboxKeysHold(held)
+	return held, nil
 }
 
 // The repos leavingIds administer now that a merge may have made, as far as this device knows.
@@ -306,23 +315,35 @@ func (self *EvsClient) movedReposOf(state *ConfigState, leavingIds []Id) []Id {
 // The repos leavingIds moved something into that nobody has signed for again, as this device sees them (InboxKeys.Moved),
 // with leavingMemberId's own repos left out where a removal ends that member, nil for a device alone. In id order.
 func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, leavingIds []Id, leavingMemberId *Id) ([]*InboxKeys, error) {
-	client, identity := self.EvsClient(), self.currentIdentity()
+	identity := self.currentIdentity()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	rows, err := self.EvsClient().movedRowsAfter(ctx, state, identity.SidecarId, leavingIds, leavingMemberId)
+	if err != nil {
+		return nil, err
+	}
 	names, _ := self.RepoNames()
+	for _, row := range rows {
+		row.Name = names[row.RepoId]
+	}
+	return rows, nil
+}
+
+// movedReposAfter's rows as the device ownId sees them. A nil client reads no repo.
+func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, ownId Id, leavingIds []Id, leavingMemberId *Id) ([]*InboxKeys, error) {
 	rows := []*InboxKeys{}
 	repoIds := state.movedRepoIds()
-	if client != nil {
-		repoIds = client.movedReposOf(state, leavingIds)
+	if self != nil {
+		repoIds = self.movedReposOf(state, leavingIds)
 	}
 	for _, repoId := range repoIds {
 		if !state.movedAdminLeaves(repoId, leavingIds) || !state.movedReadersStay(repoId, leavingIds, leavingMemberId) {
 			continue
 		}
 		signers := state.movedSigners(repoId, leavingIds)
-		row := &InboxKeys{RepoId: repoId, Moved: true, Name: names[repoId]}
-		if client == nil || !state.movedReads(repoId, identity.SidecarId) {
+		row := &InboxKeys{RepoId: repoId, Moved: true}
+		if self == nil || !state.movedReads(repoId, ownId) {
 			// whoever may sign does so once it sees the removal; where nobody may, the person asks a reader first
 			if gone, _ := state.movedRowAdminsGone(repoId, leavingIds); len(signers) == 0 && len(gone) != 0 {
 				row.Keys = InboxKeysUnread
@@ -330,7 +351,7 @@ func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, le
 			}
 			continue
 		}
-		owed, err := client.lookMovedAgain(ctx, state, repoId, leavingIds)
+		owed, err := self.lookMovedAgain(ctx, state, repoId, leavingIds)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -338,7 +359,7 @@ func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, le
 			continue
 		}
 		proven := err == nil && !slices.ContainsFunc(owed, func(ref *EvsMovedOwed) bool { return ref.Err != nil })
-		switch mine := slices.Contains(signers, identity.SidecarId); {
+		switch mine := slices.Contains(signers, ownId); {
 		case len(signers) == 0:
 			row.Keys = InboxKeysNobody
 		case mine && proven:
