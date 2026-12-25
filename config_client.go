@@ -254,8 +254,9 @@ type ConfigClientSettings struct {
 	// ProtocolSettings.HeadCheckMaxProofByteCount, which also bounds what AuthProof serves (owner decision 821).
 	RetainedEntryByteCount int
 	// Whether this device keeps every entry's verbatim bytes from the retention point, about two fold spans, and the
-	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts. False keeps the 1 MiB
-	// and its pin, and a restart reads the rest from api, held to that pin.
+	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts, and every device of a
+	// store it joined (SidecarConfigFollower.clientSettings). False keeps the 1 MiB and its pin, and a restart reads the
+	// rest from api, held to that pin.
 	RetainFullTail bool
 	// The fewest entries a start's replay of a head's records applies between two times it keeps how far it is, for a
 	// start that is stopped to go on (config_records_saved.go): 1,024, about a second's.

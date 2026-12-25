@@ -28,6 +28,7 @@ acl_compute_ssh.go
 acl_consent.go
 acl_eval.go
 acl_evs.go
+acl_go_app.go
 acl_grant.go
 acl_grant_route.go
 acl_hujson.go
@@ -35,8 +36,10 @@ acl_implicit.go
 acl_implicit_tag_preview_projection.go
 acl_kind.go
 acl_limits.go
+acl_mail_rules.go
 acl_member_check.go
 acl_policy.go
+acl_policy_roles.go
 acl_prefix_settings.go
 acl_reach.go
 acl_request.go
@@ -51,6 +54,7 @@ acl_subject.go
 acl_tls_block.go
 acl_tls_publish_class.go
 acl_tls_publish_refile.go
+act_outcome.go
 api_client.go
 api_dpop.go
 api_limits.go
@@ -62,6 +66,8 @@ api_token_schedule.go
 api_token_source.go
 api_transport.go
 api_transport_connect.go
+api_waiting.go
+approval_channels.go
 approval_compute_kinds.go
 approval_compute_program.go
 approval_compute_support.go
@@ -114,7 +120,10 @@ config_coverage.go
 config_delegation.go
 config_enclave.go
 config_forwarding.go
+config_go_app.go
 config_head.go
+config_held.go
+config_hosted_merge.go
 config_indexer.go
 config_indexer_held_none.go
 config_keys.go
@@ -133,6 +142,7 @@ config_records_in_force.go
 config_records_replay.go
 config_records_saved.go
 config_recovery.go
+config_recovery_owner.go
 config_recovery_veto.go
 config_replay.go
 config_replay_indexed.go
@@ -146,6 +156,7 @@ config_state_at.go
 config_unrecorded.go
 config_versioning.go
 config_writer.go
+daemon_proc_table.go
 directory_auth.go
 directory_client.go
 directory_component.go
@@ -173,6 +184,7 @@ evs_checkpoint.go
 evs_chunk.go
 evs_client.go
 evs_config_head.go
+evs_content_guard.go
 evs_creates_only.go
 evs_digest.go
 evs_directory.go
@@ -199,6 +211,7 @@ evs_plan_transition.go
 evs_plan_versionless.go
 evs_proof.go
 evs_push_record.go
+evs_push_time.go
 evs_read.go
 evs_read_extension.go
 evs_reconstruct.go
@@ -237,6 +250,7 @@ gkm_hints.go
 gkm_holders.go
 gkm_keys.go
 gkm_ladder.go
+gkm_log.go
 gkm_members.go
 gkm_moved_ladder.go
 gkm_moved_peer.go
@@ -273,6 +287,7 @@ identity_binding.go
 identity_committer.go
 identity_credential.go
 identity_devices.go
+identity_erase_extension.go
 identity_extension.go
 identity_first_device.go
 identity_host_stores_other.go
@@ -298,6 +313,7 @@ keys_recovery_seal.go
 keys_recovery_words.go
 keys_root.go
 keys_unlock.go
+lazy_regexp.go
 log.go
 log_connect.go
 mail_vault_gate.go
@@ -354,6 +370,7 @@ record_export.go
 record_export_ocsf.go
 record_export_otel.go
 record_file_opening.go
+record_gate_flights.go
 record_hash.go
 record_hidden.go
 record_ingest.go
@@ -379,6 +396,7 @@ record_redact_rules.go
 record_refused.go
 record_route.go
 record_run.go
+record_run_git_host.go
 record_run_index.go
 record_seal.go
 record_seam.go
@@ -455,6 +473,7 @@ sidecar_stats.go
 sidecar_status.go
 sidecar_store_handle_none.go
 sidecar_types.go
+sidecar_unfinished_enclaves.go
 sidecar_yield.go
 signing_keys.go
 smtp_proof.go
@@ -476,9 +495,12 @@ storage_engines_none.go
 storage_http_delivery_extension.go
 storage_http_framing.go
 storage_limits.go
+storage_merge_home.go
 storage_migrate_boundary.go
 storage_state.go
 storage_status.go
+store_answers.go
+store_no_answer_page.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go

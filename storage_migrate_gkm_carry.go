@@ -304,10 +304,12 @@ func (self *verifiedStorageMigrateGkmKeys) seedMovedLadder(ctx context.Context, 
 	}
 	defer lockGkmRepoRecords(repoId)()
 	destination := self.destination
-	if err := destination.records.checkForgotten(repoId); err != nil {
+	// the ladder is the source's until its form is taken, and the destination's from then on
+	source, target := self.args.SourceGenesis[:], self.args.DestinationGenesis[:]
+	if err := destination.records.checkForgottenIn(repoId, source, target); err != nil {
 		return err
 	}
-	if err := self.source.records.checkForgotten(repoId); err != nil {
+	if err := self.source.records.checkForgottenIn(repoId, source); err != nil {
 		return err
 	}
 	if last, err := destination.newestHeldGeneration(repoId); err == nil {
