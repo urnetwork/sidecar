@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // The joins a device reads itself, for a person whose only device runs `ur` (api_member_joins.go), on the Sidecars of
 // member_invite_test.go: every waiting device over all pages becomes an item, a device without an invite asks api
 // nothing, and a new device takes its anchor from its link (DESIGN §7.5).
