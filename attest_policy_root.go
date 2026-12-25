@@ -12,7 +12,9 @@
 //
 // A device takes both signatures of one of them, never one of each. No updater knows the build machine's pair, and its
 // list of a nightly's files is signed by another key under another label, so neither key signs for the other's purpose.
-// Who signed changes nothing about age: a device refuses an older version than it has seen from either.
+// Who signed changes nothing about age: a device refuses an older version than it has seen from either. That number
+// outlives the build machine's keys, so the versions it may sign end at BuilderPolicyMaxVersion, and the owner can
+// always sign a higher one.
 //
 // Whoever controls either Mac can change the policy, which the owner knows. What the format keeps from the design
 // before it: both signatures are required, none is good for more than a year, a policy ends within 90 days, and each
