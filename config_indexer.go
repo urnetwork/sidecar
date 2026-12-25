@@ -861,13 +861,20 @@ type indexerStoreEnd struct {
 }
 
 // The ends of every store designation state holds beside subjectId's, in the order that never has an older word hold the
-// store between two of them: the newest first, the store indexer's after each that stands.
+// store between two of them: the newest first, the store indexer's after each that stands. A paired device's keeps no
+// service, since the log takes a designation of one for the store alone. Nor does a suspended or parked device's whose
+// services do not open here: it runs none now, and a device the person may have lost keeps the store from no other.
 func (self *Sidecar) indexerStoreEnds(state *ConfigState, subjectId Id) ([]*indexerStoreEnd, error) {
 	ends := []*indexerStoreEnd{}
 	for _, indexer := range state.otherStoreDesignations(subjectId) {
-		services, err := self.indexerServices(state, indexer)
-		if err != nil {
-			return nil, err
+		subject := state.SidecarRow(indexer.SidecarId)
+		services := []protocol.IndexerService{}
+		if !configRowPaired(subject) {
+			opened, err := self.indexerServices(state, indexer)
+			if err != nil && subject.GetParkedAt() == 0 && !state.Suspended(indexer.SidecarId) {
+				return nil, err
+			}
+			services = opened
 		}
 		ends = append(ends, &indexerStoreEnd{
 			statement: &protocol.IndexerSet{SidecarId: indexer.SidecarId.Bytes(), Scope: indexer.Scope, Retire: len(services) == 0},
