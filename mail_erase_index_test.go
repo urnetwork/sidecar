@@ -175,7 +175,7 @@ func (self *mailEraseIndexTestWorld) lacks(erasureId Id, documents []*IndexCutDo
 	for _, document := range self.listed[erasureId] {
 		erasure.Docs = append(erasure.Docs, &protocol.IndexErased{DocKey: document.Key[:], Version: document.Version})
 	}
-	return indexEraseLacks(erasure, documents)
+	return indexEraseLacks(erasure, documents, indexErasePartProgress{})
 }
 
 // A mail erasure has no part of its own: a file erasure's alone, which this fake does not run.
