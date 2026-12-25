@@ -665,6 +665,8 @@ type evsFileEraseCommitted struct {
 	erase *EvsErasure
 	// Each ERASE of it that destroys keys, oldest first: that one, then its index files'.
 	erases []*EvsErasure
+	// As erases, under the ids of its parts (evs_index_parts.go): the index files' of an erasure of many documents.
+	partErases []*EvsErasure
 	// Its newest ERASE says complete.
 	complete bool
 	// The keys other erasures' ERASEs named.
@@ -681,12 +683,19 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 	if err != nil {
 		return nil, err
 	}
+	parts := indexErasurePartHeadOf(erasureId)
 	committed := &evsFileEraseCommitted{others: map[EvsErasedKey]bool{}, completed: map[EvsErasedKey]bool{}}
 	notes, ended, order := map[Id]*evsFileEraseNote{}, map[Id]bool{}, []Id{}
 	for _, erasure := range erasures {
 		id, complete, applies := erasure.completionState()
 		for _, key := range erasure.Keys {
 			committed.completed[*key] = erasure.Completion
+		}
+		if _, part := parts.through(id); part {
+			if !erasure.Completion {
+				committed.partErases = append(committed.partErases, erasure)
+			}
+			continue
 		}
 		if id != erasureId {
 			for _, key := range erasure.Keys {
@@ -721,16 +730,17 @@ func (self *EvsRepo) fileEraseCommitted(ctx context.Context, erasureId Id) (*evs
 }
 
 // Ends an erasure whose ERASE committed, reading nothing of its path. evs rewrites the slots after the commit, so an
-// ERASE whose answer never came may have left a key in one, of the file or of an index file that held it: each one's keys
-// are named to evs again first, which finishes the slot or answers that nothing is left. They go together, in as few
-// ERASEs as hold them: evs keeps a record of each answer that nothing is left, and holds every ERASE of the repo back
-// while it keeps all it may (evsservice/refuse.go). Only then may the erasure be said to be complete, so that ERASE says no
-// more than the newest does, and what follows completes it.
+// ERASE whose answer never came may have left a key in one, of the file or of an index file that held it, which an
+// erasure of many documents destroys under its parts' ids: each one's keys are named to evs again first, which finishes
+// the slot or answers that nothing is left. They go together, in as few ERASEs as hold them: evs keeps a record of each
+// answer that nothing is left, and holds every ERASE of the repo back while it keeps all it may (evsservice/refuse.go).
+// Only then may the erasure be said to be complete, so that ERASE says no more than the newest does, and what follows
+// completes it.
 func (self *EvsRepo) fileEraseCarryOn(ctx context.Context, target *evsFileEraseTarget, erasureId Id, committed *evsFileEraseCommitted) (*EvsFileErased, error) {
 	note := fileEraseNoteOf(target, committed)
 	named := map[EvsErasedKey]bool{}
 	keys := []*EvsErasedKey{}
-	for _, erase := range committed.erases {
+	for _, erase := range slices.Concat(committed.erases, committed.partErases) {
 		for _, key := range erase.Keys {
 			if !named[*key] {
 				named[*key] = true

@@ -8,9 +8,11 @@ package sidecartest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -262,12 +264,22 @@ func TestEvsFileEraseTakesUpNoNoteOfAnotherIdEndToEnd(t *testing.T) {
 	}
 }
 
+// The id of a part of an erasure's search documents, as every device names it (DESIGN-DETAILS 15.2.13).
+func fileErasePartId(erasureId sidecar.Id) sidecar.Id {
+	head := sha256.Sum256(append([]byte("UR evs 1.0 erasure part"), erasureId.Bytes()...))
+	return sidecar.Id(append(slices.Clone(head[:12]), 0x40, 0, 0, 0))
+}
+
 // An erasure's later ERASEs destroy the old keys of the index files that held the file. One whose slot evs could not
-// rewrite after the commit leaves such a key: the erasure's next try names it to evs again, as it does the file's own.
+// rewrite after the commit leaves such a key: the erasure's next try names it to evs again, as it does the file's own. The
+// index files of an erasure of many documents go under the ids of its parts.
 func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
-	for _, complete := range []bool{false, true} {
-		t.Logf("Case the last ERASE complete: %t", complete)
+	for _, c := range []struct {
+		part     bool
+		complete bool
+	}{{}, {complete: true}, {part: true}, {part: true, complete: true}} {
+		t.Logf("Case the last ERASE %+v", c)
 		world := newFileEraseWorld(t)
 		w, v := world.format2Device("w"), world.format2Device("v")
 		if _, err := w.write(path, []byte("secret")); err != nil {
@@ -288,7 +300,10 @@ func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		erasureId := v.onlyErasure().ErasureId
-		if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: complete}); err == nil || world.slotKeyCount(keys[0].SlotId) == 0 {
+		if c.part {
+			erasureId = fileErasePartId(erasureId)
+		}
+		if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: c.complete}); err == nil || world.slotKeyCount(keys[0].SlotId) == 0 {
 			t.Fatalf("an ERASE whose slot was not rewritten: %v", err)
 		}
 		world.host.Blobs.Faults().Clear()
