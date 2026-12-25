@@ -246,8 +246,13 @@ func (self *EvsComponent) Close() {
 }
 
 // A reset's notice on evs:<repo_id>: handed to the running generation's queue without waiting, as a hint is, false
-// when there is none or the topic is not an evs repo's.
+// when there is none or the topic is not an evs repo's. One on evs: alone says that any repo may have moved, and every
+// subscribed one is read.
 func (self *EvsComponent) receiveResync(topic string, version uint64) bool {
+	if topic == PushTopicEvsPrefix {
+		self.client.NoteIncompleteReset()
+		return true
+	}
 	idText, found := strings.CutPrefix(topic, PushTopicEvsPrefix)
 	if !found {
 		return false

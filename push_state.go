@@ -58,7 +58,8 @@
 // looked, may show in no page. A page that omits a topic the one before it showed, that comes an hour or more
 // after it, or that comes late and shows nothing as that one did, may have missed one, and so may the first page
 // once the push has been away for longer than UnhintedRefetchInterval (setReached). The next page someone looks
-// at, or the first once the push is back, then tells the subscribers of every topic it omits to look. A native
+// at, or the first once the push is back, then tells the subscribers of every topic it omits to look, and those
+// of the repos to look at every repo they follow, since a repo's first hint may be the lost one. A native
 // client's pages do none of this.
 //
 // A Community device's holder lanes (push_holder.go; §6.8's Local stores, D-PROTO-24) feed the same machine
@@ -136,6 +137,8 @@ func DefaultPushClientSettings() *PushClientSettings {
 // What a subscriber is told: a hint that raised a topic, or a resync notice that its state may have
 // moved without one.
 type PushNotice struct {
+	// The topic, or evs: alone on a resync notice for every repo of the family, those the client never held a version of
+	// among them.
 	Topic   string
 	Version uint64
 	// The hint's owner MessageType and bytes, when a hint raised the topic: ids, kinds and versions,
@@ -406,6 +409,8 @@ func (self *pushMachine) standIn(topicVersions map[string]uint64, askedAt time.T
 			action.notices = append(action.notices, PushNotice{Topic: topic, Version: omitted[topic], Resync: true})
 		}
 	}
+	// and so may a repo, which no topic held names
+	action.notices = append(action.notices, PushNotice{Topic: PushTopicEvsPrefix, Resync: true})
 }
 
 // Whether ver may have expired and been made anew since the last page: that one showed topics of it, and every one was
@@ -922,14 +927,14 @@ func (self *pushFeed) subscribeCaughtUp(topic string, callback PushNoticeFunctio
 	return remove, nil
 }
 
-// Every subscriber notice reaches, snapshot under the lock.
+// Every subscriber notice reaches, snapshot under the lock. A family's prefix alone reaches those of the family.
 func (self *pushFeed) subscribersOfWithLock(topic string) []*pushSubscriber {
 	subscribers := []*pushSubscriber{}
 	for subscriber := range self.topicSubscribers[topic] {
 		subscribers = append(subscribers, subscriber)
 	}
 	for _, prefix := range []string{PushTopicGkmGroupPrefix, PushTopicEvsPrefix} {
-		if len(prefix) < len(topic) && topic[:len(prefix)] == prefix {
+		if strings.HasPrefix(topic, prefix) {
 			for subscriber := range self.familySubscribers[prefix] {
 				subscribers = append(subscribers, subscriber)
 			}
