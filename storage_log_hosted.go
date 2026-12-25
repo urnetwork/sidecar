@@ -1,0 +1,270 @@
+//go:build !sidecar_http && !ios_extension
+
+// The authorization log's way from a store a device holds to the hosted store (§7.9's upgrade row; owner decision
+// 1322), seen from the device: what storage_log_handoff.go is between two devices.
+//
+//	stop     api reserves the log's arrival at one tip under the move's id, writing nothing of the log. The device then
+//	         stops its log at exactly that tip (StopForHosted), only where the log names this device as the one the
+//	         network's storage comes from, and sends api the same run to adopt
+//	back     the stop is taken back only for the reservation it names, once api says that reservation has ended
+//	         (TakeBackFromHosted). An adopt that is still on its way finds it ended
+//	ask      a disk brought back from a backup knows nothing of the stop. So before the first append since a store
+//	         opened, its holder asks api whether the log is there (ConfigSequencerHooks.Hosted): a log that is there is
+//	         marked as gone, one that is being written there takes nothing. An api that can't be reached refuses nothing,
+//	         since a network that keeps its own storage works without it, and is asked again a minute later
+//	follow   the stopped log goes on at the hosted store, and the store that still holds the network's repos judges by
+//	         it: FollowHosted reads on from there, checked as any handoff, and writes the entries behind its own. The
+//	         stop stands, so this store appends nothing whatever it holds
+//
+// So the log has at most one writer: this store until its stop, nobody until api has the whole log, and api from then
+// on.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+var (
+	// The hosted store is writing the log's arrival, which this device finishes or ends before its own log goes on.
+	ErrConfigLogAtHosted = errors.New("the log is arriving at the hosted store")
+	// The hosted store's log does not continue this store's, or did not stop for the reservation named.
+	ErrConfigHostedLog = errors.New("the hosted store's log is not this store's log's continuation")
+)
+
+// How long an unanswered question whether the hosted store has the log waits for the next append that asks it again.
+const configHostedAskInterval = time.Minute
+
+// Where the hosted store stands with a log, as api says it.
+type ConfigHostedLogState int
+
+const (
+	// It has no log of this Genesis, and no reservation of one stands.
+	ConfigHostedLogNone ConfigHostedLogState = iota
+	// It is writing it, or a reservation that could not be ended still stands.
+	ConfigHostedLogArriving
+	// It has it, and appends to it.
+	ConfigHostedLogHeld
+)
+
+// Api's answer about a log, and the move it came or comes by, zero where none is known.
+type ConfigHostedLog struct {
+	State       ConfigHostedLogState
+	MigrationId Id
+}
+
+// Stops this store's log for the hosted store, durably, at tip, the one reserved there for the move migrationId: every
+// later append answers 409 local_store_moved with no holder. sourceId is this device, which the log must name as the
+// one whose storage moves now (ConfigState.HostedStorageSource). The same stop again answers nil; one that stands for
+// another move refuses, and that move's reservation has to be settled first.
+func (self *ConfigSequencer) StopForHosted(ctx context.Context, id Id, sourceId Id, migrationId Id, tip *bridge.AuthPin) error {
+	if migrationId == (Id{}) || sourceId == (Id{}) {
+		return configLogBadRequest(errors.New("a stop for the hosted store names its move and its device"))
+	}
+	return self.HandOff(ctx, id, Id{}, tip, func(state *ConfigState) error {
+		if source, moving := state.HostedStorageSource(); !moving || source.SidecarId != sourceId {
+			return ErrConfigHandoffNotStarted
+		}
+		return nil
+	}, func(context.Context) (Id, error) { return migrationId, nil })
+}
+
+// Lets this store's log go on at the tip it stopped at for migrationId, whose reservation api has ended: the caller
+// heard that from api, and never takes a missing answer for it. Nil where the log is not stopped; refused where it is
+// stopped for another move or went on at the hosted store.
+func (self *ConfigSequencer) TakeBackFromHosted(ctx context.Context, id Id, migrationId Id) error {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return err
+	}
+	checkpoint := network.checkpoint
+	if checkpoint.Moved == nil {
+		return nil
+	}
+	if checkpoint.Moved.HolderId != (Id{}) || checkpoint.Moved.MigrationId != migrationId || checkpoint.restoring() {
+		return ErrConfigHostedLog
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return err
+	}
+	if network.log == nil || !equalConfigAdoptionPin(network.log.Pin(), checkpoint.Moved.Tip) {
+		return ErrConfigHostedLog
+	}
+	checkpoint.Moved, checkpoint.Arriving = nil, nil
+	return self.checkpointWrite(ctx, network, checkpoint)
+}
+
+// The file header's ask row, at an append and under its gate: nil where the log may take it.
+func (self *ConfigSequencer) askHosted(ctx context.Context, network *configSequencerNetwork) error {
+	now := self.settings.Clock.Now()
+	if self.hooks.Hosted == nil || network.hostedAsked || now.Before(network.hostedAskAt) {
+		return nil
+	}
+	hosted, err := self.hooks.Hosted(ctx, network.id, sha256.Sum256(network.genesis))
+	if err != nil {
+		if ctx.Err() != nil {
+			return configSequencerUnavailable(network.log.Pin(), ctx.Err())
+		}
+		network.hostedAskAt = now.Add(configHostedAskInterval)
+		return nil
+	}
+	switch hosted.State {
+	case ConfigHostedLogNone:
+		network.hostedAsked = true
+		return nil
+	case ConfigHostedLogHeld:
+		if err := self.catchUp(ctx, network); err != nil {
+			return configSequencerUnavailable(nil, err)
+		}
+		checkpoint := network.checkpoint
+		checkpoint.Moved = &ConfigSequencerHandoff{MigrationId: hosted.MigrationId, Tip: proto.Clone(network.log.Pin()).(*bridge.AuthPin)}
+		if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
+			return configSequencerUnavailable(network.log.Pin(), err)
+		}
+		return network.checkpoint.refusal()
+	default:
+		return configSequencerUnavailable(network.log.Pin(), ErrConfigLogAtHosted)
+	}
+}
+
+// What a stopped log is followed at the hosted store with.
+type ConfigLogFollowArgs struct {
+	// The hosted store's log. Required.
+	Source ConfigProjectionReader
+	// A pin of that log that this device verified itself, which a log read whole has to hold. Required.
+	Floor *bridge.AuthPin
+	// The Signed EvsPushes of the config repo's versions after `after` through the one base names, oldest first.
+	// Required.
+	ConfigPushes func(ctx context.Context, after uint64, base *bridge.ProjectionHeader) ([][]byte, error)
+}
+
+// Reads on where the hosted store's log went since this store's stopped, and answers the state at its tip, which the
+// store's gates judge by from then on (the file header's follow row). It reads what comes after this store's own tip, and
+// the whole log where the hosted store no longer keeps the next entry, or a kill cut an earlier call. Refused for a log
+// that is not stopped for the hosted store. One call at a time.
+func (self *ConfigSequencer) FollowHosted(ctx context.Context, id Id, args *ConfigLogFollowArgs) (*ConfigState, error) {
+	if args == nil || args.Source == nil || args.ConfigPushes == nil || !validConfigAdoptionPin(args.Floor) {
+		return nil, errors.New("following the hosted log needs its source, the config repo and this device's own pin")
+	}
+	checkpoint, err := self.checkpointNow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if checkpoint.Moved == nil || checkpoint.Moved.HolderId != (Id{}) {
+		return nil, ErrConfigHandoffNotStarted
+	}
+	if !checkpoint.restoring() {
+		run, err := self.readHostedOn(ctx, id, args)
+		if err == nil {
+			err = self.writeRun(ctx, id, run, configAdoptArriving)
+		}
+		if err == nil {
+			return run.State(), nil
+		}
+		if !errors.Is(err, ErrConfigAdoptDisagrees) {
+			return nil, err
+		}
+	}
+	genesis, err := self.get(ctx, ConfigEntryKey(id, 0), self.settings.EntryMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(genesis)
+	run, err := self.readHandoff(ctx, id, &ConfigLogTakeOverArgs{
+		Source: configHostedLogSource{args.Source}, GenesisSha256: digest[:], Floor: args.Floor,
+		ConfigPushes: func(ctx context.Context, base *bridge.ProjectionHeader) ([][]byte, error) {
+			return args.ConfigPushes(ctx, 0, base)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := self.writeRun(ctx, id, run, configAdoptArriving); err != nil {
+		return nil, err
+	}
+	return run.State(), nil
+}
+
+// The hosted log after this store's tip, verified on this store's own verifier. ErrConfigAdoptDisagrees where the
+// hosted store's next entry isn't this store's next one.
+func (self *ConfigSequencer) readHostedOn(ctx context.Context, id Id, args *ConfigLogFollowArgs) (*ConfigAdoptedRun, error) {
+	var from *bridge.AuthPin
+	var oldBase *bridge.ProjectionHeader
+	if err := self.WithNetwork(ctx, id, func(log *ConfigLog) error {
+		if log == nil {
+			return ErrConfigAdoptDisagrees
+		}
+		from, oldBase = log.Pin(), log.State().Base()
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var entries, rows [][]byte
+	for after := from.GetVersion(); ; {
+		page, err := args.Source.ReadConfigProjection(ctx, after)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, page.Entries...)
+		rows = append(rows, page.Rows...)
+		if !page.More {
+			break
+		}
+		if page.Tip.GetVersion() <= after {
+			return nil, fmt.Errorf("%w: the log's reads stall after position %d", ErrSidecarApiReply, after)
+		}
+		after = page.Tip.GetVersion()
+	}
+	var newest *bridge.ProjectionHeader
+	for i, body := range entries {
+		entry, err := parseConfigSequencerEntry(id, body)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 && from.GetVersion()+1 < entry.pin.GetVersion() {
+			return nil, ErrConfigAdoptDisagrees
+		}
+		if entry.header != nil && from.GetVersion() < entry.pin.GetVersion() {
+			newest = entry.header
+		}
+	}
+	var configPushes [][]byte
+	if newest != nil && oldBase.GetConfigVersion() < newest.GetConfigVersion() {
+		var err error
+		if configPushes, err = args.ConfigPushes(ctx, oldBase.GetConfigVersion(), newest); err != nil {
+			return nil, err
+		}
+	}
+	var run *ConfigAdoptedRun
+	err := self.WithNetwork(ctx, id, func(log *ConfigLog) error {
+		if log == nil {
+			return ErrConfigAdoptDisagrees
+		}
+		var err error
+		run, err = log.VerifyContinuation(entries, rows, configPushes)
+		return err
+	})
+	return run, err
+}
+
+// The hosted log as a handover's source, which nobody asks to stop.
+type configHostedLogSource struct {
+	ConfigProjectionReader
+}
+
+func (self configHostedLogSource) PostConfigHandoff(context.Context, *bridge.AuthPin) error {
+	return &ConfigSequencerError{Status: http.StatusConflict, Code: configHandoffNotStartedCode, Err: ErrConfigHandoffNotStarted}
+}
