@@ -308,6 +308,9 @@ func TestStatementClockDatesKeyStatements(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if read := upkeep.clockRead(); read != (skew != 0) {
+			t.Errorf("sequencer %s ahead: the upkeep's clock is read %t, want it to follow api's first answer", skew, read)
+		}
 		engine, err := device.MlsEngineArgs(make([]byte, sha256.Size), nil)
 		if err != nil {
 			t.Fatal(err)
