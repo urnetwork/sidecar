@@ -155,7 +155,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, err
 				}
 				return newDaemonTeamRoleReply(call.Sidecar.signRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.addresses(), params.Digest,
-					SidecarActConfirmed, daemon.PresencePrompt(call.Sidecar)))
+					SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
 		{
@@ -196,7 +196,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, err
 				}
 				return newDaemonTeamRoleReply(call.Sidecar.CosignTeamProposal(ctx, params.ProposalId, params.Addresses, params.Digest, SidecarActConfirmed,
-					daemon.PresencePrompt(call.Sidecar)))
+					daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
 		{

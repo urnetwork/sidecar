@@ -94,7 +94,7 @@ func (self *urDaemonNetwork) decideApproval(ctx context.Context, approvalId side
 	if err != nil {
 		return err
 	}
-	return running.DecideApproval(ctx, approvalId, decision, sidecar.SidecarActConfirmed, self.presenceCheck(running))
+	return running.DecideApproval(ctx, approvalId, decision, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 }
 
 func (self *urDaemonNetwork) approvalRevokePlan(ctx context.Context, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
@@ -128,7 +128,7 @@ func (self *urDaemonNetwork) approvalCleanupRevoke(ctx context.Context, approval
 	if err != nil {
 		return nil, err
 	}
-	return running.RevokeCleanup(ctx, approvalId, sidecar.SidecarActConfirmed, self.presenceCheck(running))
+	return running.RevokeCleanup(ctx, approvalId, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 }
 
 // approvals.cleanup_revoke's reply: the Workers whose revocation the act signed, and the proposal_id, in hex, of each
@@ -669,7 +669,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 	}
 	if cleanupList != nil {
 		reply := &urCleanupRevokeReply{}
-		if err := cli.callDaemon(ctx, urMethodApprovalsCleanupRevoke, &urApprovalRevokePlanParams{Network: item.network, ApprovalId: item.ApprovalId}, true, reply); err != nil {
+		if err := cli.callDaemonPresence(ctx, urMethodApprovalsCleanupRevoke, &urApprovalRevokePlanParams{Network: item.network, ApprovalId: item.ApprovalId}, reply); err != nil {
 			return err
 		}
 		cli.printf("%s: revoked %d page Workers\n", item.ApprovalId, len(reply.Revoked))
@@ -681,7 +681,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		}
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodApprovalsDecide, &urDecideParams{Network: item.network, ApprovalId: item.ApprovalId, Decision: decision}, true, nil); err != nil {
+	if err := cli.callDaemonPresence(ctx, urMethodApprovalsDecide, &urDecideParams{Network: item.network, ApprovalId: item.ApprovalId, Decision: decision}, nil); err != nil {
 		return err
 	}
 	cli.printf("%s: %s\n", item.ApprovalId, decision)
@@ -752,7 +752,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		return nil
 	}
 	reply := &sidecar.DaemonDevicesCosignReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesCosign, params, true, reply); err != nil {
+	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesCosign, params, reply); err != nil {
 		return err
 	}
 	switch {
