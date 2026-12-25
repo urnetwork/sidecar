@@ -184,6 +184,33 @@ func (self *RecordApprovals) fileOwn(request *StoredApprovalRequest, kind Record
 	return ref, nil
 }
 
+// Owes the notice, or its change, of an entry of the family that waited in the spool and was sealed at ref just now: a
+// request filed while the vault was not finished, or while this device was locked. As at a filing, only where this device
+// writes its own stream of its author's vault.
+func (self *RecordApprovals) noteDrained(draft *recordSpoolDraft, ref *RecordEntryRef) {
+	holder := self.notices.Load()
+	if holder == nil || draft.TeamOnly {
+		return
+	}
+	if route, err := self.route(); err != nil || route.deposit || route.logId != ref.LogId {
+		return
+	}
+	switch kind := RecordKind(draft.Kind); kind {
+	case RecordKindApproval:
+		if request, err := ParseStoredApprovalRequest(draft.Body); err == nil {
+			holder.noter.noteRequest(ref, request)
+		}
+	case RecordKindApprovalDecision:
+		if decision, err := ParseStoredApprovalDecision(draft.Body); err == nil {
+			holder.noter.noteAnswer(ref, recordIdOf(decision.Decision.GetApprovalId()), kind)
+		}
+	case RecordKindApprovalCancel:
+		if approvalId, ok := recordCancelApprovalId(draft.Body); ok {
+			holder.noter.noteAnswer(ref, approvalId, kind)
+		}
+	}
+}
+
 // Appends one approval-family draft through the writer, which routes it to this device's author's vault.
 func (self *RecordApprovals) appendOne(draft *RecordDraft) (*RecordEntryRef, error) {
 	refs, err := self.writer.Append(draft)
@@ -496,14 +523,19 @@ func recordAnswerApprovalId(entry *RecordReadEntry) (Id, bool) {
 		}
 		return recordIdOf(decision.Decision.GetApprovalId()), true
 	case RecordKindApprovalCancel:
-		signed := &bridge.Signed{}
-		cancel := &protocol.ApprovalCancel{}
-		if proto.Unmarshal(entry.Body, signed) != nil || proto.Unmarshal(signed.GetBody(), cancel) != nil || len(cancel.GetApprovalId()) != recordIdByteCount {
-			return Id{}, false
-		}
-		return recordIdOf(cancel.GetApprovalId()), true
+		return recordCancelApprovalId(entry.Body)
 	}
 	return Id{}, false
+}
+
+// The approval_id a stored cancel names, false for bytes that are none.
+func recordCancelApprovalId(stored []byte) (Id, bool) {
+	signed := &bridge.Signed{}
+	cancel := &protocol.ApprovalCancel{}
+	if proto.Unmarshal(stored, signed) != nil || proto.Unmarshal(signed.GetBody(), cancel) != nil || len(cancel.GetApprovalId()) != recordIdByteCount {
+		return Id{}, false
+	}
+	return recordIdOf(cancel.GetApprovalId()), true
 }
 
 // The requester's poll: the first decision on approvalId in its request's log, which must name the request by its

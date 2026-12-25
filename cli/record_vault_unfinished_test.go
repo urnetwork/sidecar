@@ -472,19 +472,7 @@ func TestNothingIsSealedForAVaultNobodyFinished(t *testing.T) {
 			}
 			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-			looks := 0
-			world.await("a while with the vault unfinished", func() (bool, string) {
-				refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true,
-					Body: &protocol.CoordinationBody{Text: fmt.Sprintf("note %d", looks)}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(refs) != 1 || !refs[0].Spooled {
-					t.Fatalf("note %d was sealed for a vault nobody finished: %+v", looks, refs[0])
-				}
-				looks++
-				return looks == 200, ""
-			})
+			world.awaitNothingSealed(record)
 			world.say(first, run, "0000000b", "0000000a", "and somebody has to be there")
 			// a thread can't wait in the spool, and says why
 			_, err = record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindThread, Source: sidecar.RecordSourceObserved, NoSession: true, LogId: &begun,
@@ -503,6 +491,90 @@ func TestNothingIsSealedForAVaultNobodyFinished(t *testing.T) {
 				t.Fatalf("a note once the vault is finished: %+v %v", refs, err)
 			}
 		})
+	}
+}
+
+// Has the device of record write for a while, and requires that all of it waits in the spool.
+func (self *testMemberVaultWorld) awaitNothingSealed(record *sidecar.SidecarRecord) {
+	self.t.Helper()
+	looks := 0
+	self.await("a while with the vault unfinished", func() (bool, string) {
+		refs, err := record.Writer().Append(testVaultNote(looks))
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		if len(refs) != 1 || !refs[0].Spooled {
+			self.t.Fatalf("note %d was sealed for a vault nobody finished: %+v", looks, refs[0])
+		}
+		looks++
+		return looks == 200, ""
+	})
+}
+
+func testVaultNote(count int) *sidecar.RecordDraft {
+	return &sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true,
+		Body: &protocol.CoordinationBody{Text: fmt.Sprintf("note %d", count)}}
+}
+
+// The device that began the vault starts again and writes all the while: nothing of it is sealed for the vault at any
+// moment of the start.
+func TestNothingIsSealedAsTheMakerOfAnUnfinishedVaultStartsAgain(t *testing.T) {
+	world, first := newTestMemberVaultNetwork(t)
+	world.stopMaker(first, testVaultStopKeyed.plan)
+	if err := world.instances["first"].Restart(); err != nil {
+		t.Fatal(err)
+	}
+	first = world.instances["first"].Sidecar(world.networkId)
+	record, err := first.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan struct{})
+	written := make(chan error, 1)
+	go func() {
+		written <- func() error {
+			for count := 0; count < 3000; count++ {
+				select {
+				case <-opened:
+					return nil
+				default:
+				}
+				refs, err := record.Writer().Append(testVaultNote(count))
+				if err != nil {
+					return err
+				}
+				if len(refs) != 1 || !refs[0].Spooled {
+					return fmt.Errorf("note %d was sealed for a vault nobody finished: %+v", count, refs[0])
+				}
+			}
+			return nil
+		}()
+	}()
+	world.open(first)
+	close(opened)
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	world.awaitNothingSealed(record)
+}
+
+// evs has the vault as deleted, and the network's log doesn't say so yet: the device seals nothing for it, and doesn't
+// take it for finished.
+func TestNothingIsSealedForAVaultDeletedJustNow(t *testing.T) {
+	world, begun, others := newTestUnfinishedVaultWorld(t, testVaultFormed, "second")
+	second := others[0]
+	world.changeRepoObject(begun, func(object *protocol.EvsRepoObject) {
+		object.State, object.StateMs = protocol.EvsRepoState_EVS_REPO_DELETED, world.net.Clock().Now().UnixMilli()
+		object.DeletionId, object.StateSigner = sidecar.NewEvsRepoId().Bytes(), sidecar.NewId().Bytes()
+	})
+	record, err := second.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.open(second)
+	world.awaitNothingSealed(record)
+	if left := world.oneVault(second); left != begun {
+		t.Fatalf("the member's vault was %s and is %s", begun, left)
 	}
 }
 

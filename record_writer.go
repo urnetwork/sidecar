@@ -646,6 +646,9 @@ type recordWriter struct {
 	// whether logId is this device's member's vault under auth and may still be put away unfinished
 	// (record_vault_unfinished.go); nil takes every vault as finished
 	vaultUnfinished func(auth RecordAuthView, logId Id) bool
+	// what is owed for a draft the drain sealed at ref, which its caller could not know (record_approval_log.go); nil
+	// owes nothing
+	drained func(draft *recordSpoolDraft, ref *RecordEntryRef)
 	// the other ledgers a draft's team entry is copied to (record_other_ledger.go); nil copies to none
 	ledgerCopies func(kind RecordKind, runId *Id, body []byte) []Id
 	// how long a riding entry waits for a push to carry it (DESIGN-COMPUTE §24.5); non-positive sends it as any
@@ -786,6 +789,13 @@ func (self *recordWriter) addCommitHook(hook func(logId Id)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.commitHooks = append(self.commitHooks, hook)
+}
+
+// Installs what is told of each draft the drain sealed, with no lock of the writer's state held.
+func (self *recordWriter) setDrained(drained func(draft *recordSpoolDraft, ref *RecordEntryRef)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.drained = drained
 }
 
 // Asks unfinished of a vault before anything is sealed for it (record_vault_unfinished.go).
@@ -1443,6 +1453,11 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 	if err := self.load(); err != nil {
 		return err
 	}
+	drained := func() func(draft *recordSpoolDraft, ref *RecordEntryRef) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.drained
+	}()
 	taint, other, mark, generation := func() (func(SpoolRecordId, *SpoolRecord) error, func(SpoolRecordId, *SpoolRecord) error, *SpoolRecordId, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1479,7 +1494,11 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			return fmt.Errorf("%w: %v", errRecordSpoolUnhandled, err)
 		}
 		if err == nil {
-			_, err = self.sealRoutes(draft, routes, encodeSpoolRecordId(id))
+			var refs []*RecordEntryRef
+			refs, err = self.sealRoutes(draft, routes, encodeSpoolRecordId(id))
+			if drained != nil && err == nil && len(refs) != 0 {
+				drained(draft, refs[0])
+			}
 		}
 		if err != nil && (draft.captureUncertain || !recordDraftNeverSeals(err)) {
 			// locked again, or a write that failed: the drain stops here and takes this record again later

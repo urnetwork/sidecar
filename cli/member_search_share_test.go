@@ -27,15 +27,14 @@ func TestEnrolledAppSearchesSharedVaultAtOwnersIndexer(t *testing.T) {
 	t.Cleanup(peerHost.Close)
 	owner := peerHost.Sidecar()
 	ownerMember, ownerId, readerId := sidecar.NewId(), owner.Identity().SidecarId, app.Identity().SidecarId
-	if _, err := world.engines.PostStatement(ctx, app, bridge.SignedType_SIGNED_MEMBER_ADMIT, func(h *bridge.StatementHeader) proto.Message {
-		return &protocol.MemberAdmit{Header: h, MemberId: ownerMember.Bytes(), Role: bridge.MemberRole_MEMBER_ROLE_MEMBER}
-	}); err != nil {
+	if err := testLetFirstDeviceIn(ctx, world.net, app, owner, ownerMember); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.engines.PostStatement(ctx, app, bridge.SignedType_SIGNED_SIDECAR_ADMIT, func(h *bridge.StatementHeader) proto.Message {
-		return &protocol.SidecarAdmit{Header: h, NetworkId: network.Bytes(), SidecarId: ownerId.Bytes(), MemberId: ownerMember.Bytes(),
-			IdentityPublicKey: owner.Identity().IdentityPublicKey, IdentityAlg: "mldsa65-ed25519", Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)}
-	}); err != nil {
+	tip, err := world.engines.Api().Tip(ctx, network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.client.WaitFor(ctx, tip.GetVersion()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.InstallAuthority(world.client.Authority()))
