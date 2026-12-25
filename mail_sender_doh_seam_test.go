@@ -154,7 +154,7 @@ func newTestMailSenderRun(t *testing.T, prover SmtpProver, factory func() (*Mail
 	client := world.client
 	client.settings.Send.ResolverFactory = factory
 	instance, _, _ := enrolledInstance(t)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Connect.SmtpProver = prover
 	client.sidecar = &Sidecar{instance: instance, networkId: &testNetworkId, settings: settings}
 	client.setNetworkRow(testMailIngestNetwork())

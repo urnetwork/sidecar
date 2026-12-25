@@ -356,6 +356,7 @@ func startTestUpdateDaemon(t *testing.T, world *testUpdateWorld) *testUpdateRunn
 		StateDirectory: directory,
 		SocketPath:     filepath.Join(directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        testUpdateOld,
 	})
 	if err != nil {

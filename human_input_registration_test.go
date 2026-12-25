@@ -23,7 +23,7 @@ func (self *testHumanProvider) HumanInputFor(*Sidecar) *HumanInput {
 // calls see enrollment and removal without rebuilding the Sidecar.
 func TestHumanInputLateEnrollment(t *testing.T) {
 	provider := &testHumanProvider{}
-	owner := &Sidecar{settings: DefaultSidecarSettings(), host: provider}
+	owner := &Sidecar{settings: testDefaultSettings(), host: provider}
 	component, err := newSidecarServiceComponent(owner)
 	if err != nil {
 		t.Fatal(err)

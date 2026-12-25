@@ -11,6 +11,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // One of a person's devices behind its own daemon, as ur and the desktop apps reach it.
@@ -27,7 +28,7 @@ func newTestUrGitDevice(t *testing.T, world *testUrFollowWorld, running *sidecar
 	t.Helper()
 	networkId, directory := world.networks[0].NetworkId(), shortTestDirectory(t)
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
-		Instance: "test", StateDirectory: directory, SocketPath: filepath.Join(directory, "s"), Local: sidecar.DefaultSidecarSettings().LocalSettings,
+		Instance: "test", StateDirectory: directory, SocketPath: filepath.Join(directory, "s"), Local: sidecar.DefaultSidecarSettings().LocalSettings, Ingest: sidecartest.IngestFrom(os.Getpid()),
 		Version: sidecar.Version, Labels: &testUrGitLabels{networkId: networkId}, LabelRoot: "sidecartest.example",
 	})
 	if err != nil {

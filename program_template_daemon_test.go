@@ -70,7 +70,7 @@ func TestProgramTemplateApprovalRender(t *testing.T) {
 func TestEnclaveProviderDaemonMethod(t *testing.T) {
 	daemon := newDispatchTestDaemon(t)
 	t.Cleanup(daemon.cancel)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	underHarness := false
 	method := enclaveProviderMethod(func(context.Context, *DaemonCall) bool { return underHarness }, func(call *DaemonCall, network string) (*Sidecar, error) {
 		if network != "net" {
