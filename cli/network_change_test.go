@@ -30,6 +30,8 @@ type testNetworkHost struct {
 	stateLock sync.Mutex
 	routes    []urDefaultRoute
 	links     map[int]urNetworkLink
+	// how many of the next readings of the routes fail
+	failureCount int
 }
 
 func newTestNetworkHost() *testNetworkHost {
@@ -55,6 +57,10 @@ func (self *testNetworkHost) DefaultRoutes() ([]urDefaultRoute, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.reads <- struct{}{}
+	if 0 < self.failureCount {
+		self.failureCount -= 1
+		return nil, errors.New("the routes did not read")
+	}
 	return slices.Clone(self.routes), nil
 }
 
@@ -72,6 +78,12 @@ func (self *testNetworkHost) set(routes []urDefaultRoute, links map[int]urNetwor
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.routes, self.links = slices.Clone(routes), maps.Clone(links)
+}
+
+func (self *testNetworkHost) failReads(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.failureCount = count
 }
 
 func (self *testNetworkHost) notice(t *testing.T) {
@@ -273,6 +285,25 @@ func TestNetworkWatchReadsThroughEndlessNotices(t *testing.T) {
 		watch.clock.Advance(step)
 	}
 	watch.awaitRead(t)
+	if count := watch.changeCount(t); count != 1 {
+		t.Fatalf("%d changes", count)
+	}
+}
+
+// A change whose last notice met a reading that failed is told all the same, with no further notice.
+func TestNetworkWatchReadsAgainAfterAFailure(t *testing.T) {
+	host := newTestNetworkHost()
+	host.set([]urDefaultRoute{testDefaultRoute(4, "192.0.2.1", 0)}, map[int]urNetworkLink{4: testNetworkLink("192.0.2.20/24")})
+	watch := newTestNetworkWatch(t, host)
+	if count := watch.changeCount(t); count != 0 {
+		t.Fatalf("%d changes at the start", count)
+	}
+	host.set([]urDefaultRoute{testDefaultRoute(5, "203.0.113.1", 0)}, map[int]urNetworkLink{5: testNetworkLink("203.0.113.9/24")})
+	host.failReads(2)
+	watch.settle(t, 1)
+	// no notice from here on: the second failure, and the reading that finds the new path
+	watch.settle(t, 0)
+	watch.settle(t, 0)
 	if count := watch.changeCount(t); count != 1 {
 		t.Fatalf("%d changes", count)
 	}
