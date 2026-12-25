@@ -955,7 +955,7 @@ func TestHelloTellsTheHostOfItsPeersWords(t *testing.T) {
 	expect("its answer", a, testRpcHeardWord{sidecarId: b.sidecarId, answer: true})
 	remove, err := b.subprotocol.Handle(testCallType, func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
 		return nil, nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
