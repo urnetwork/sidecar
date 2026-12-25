@@ -18,8 +18,9 @@
 //	         LinkDownTimeout, while Route answers its packets with rejects
 //	target   what marks a built link down also tells of the link's target, whose binding the sidecar role reads again
 //	         (bridge_refused_client.go), since the target may have paired again as another client; so does each
-//	         LinkDownTimeout in which a link still without a session was sent a packet, and a window client's failed
-//	         establishment, which alone marks nothing down
+//	         LinkDownTimeout in which a link still without a session was sent a packet, or one whose latest contract was
+//	         refused or whose latest session failed, and a window client's failed establishment, which alone marks
+//	         nothing down
 //	close    on the manager's own goroutine, outside every lock, never inside a client's callback (CODESTYLE's
 //	         CloseAndWait rule): a client's callbacks only set flags and wake it
 //	share    a share link (§17.9, C18) reaches a host of another network: its target's binding must name that network
@@ -206,6 +207,9 @@ type bridgeLinkBuilt struct {
 	refused atomic.Bool
 	// a window client's session was not established, which run has not seen yet
 	establishFailed atomic.Bool
+	// a refusal or a failed session came after the latest session or granted contract: the window client's next try, which
+	// alone would tell of the target again, may be FixedDestinationRetryMax away
+	failing atomic.Bool
 	// run's own: until when the link's target is not told of again, and the route second it was last told of
 	targetToldUntil  time.Time
 	targetToldSecond uint32
@@ -613,6 +617,9 @@ func (self *BridgeLinkManager) maintain() time.Time {
 							unestablished = true
 						}
 					}
+				} else if built.failing.Load() && built.targetToldSecond < link.lastRouteSecond.Load() {
+					// the target may have paired again since it was last told of, as a device that was removed first
+					unestablished = true
 				}
 				if refused {
 					downs = append(downs, link.id)
@@ -1000,8 +1007,12 @@ func (self *bridgeLinkBuilt) destinationAllowed(destinationId connect.Id, destin
 
 // A contract status of a window client: any refusal of a contract marks the link down (#15).
 func (self *bridgeLinkBuilt) contractStatus(status *connect.ContractStatus) {
-	if status != nil && status.Error != nil {
+	switch {
+	case status == nil:
+	case status.Error != nil:
 		self.refuse()
+	default:
+		self.failing.Store(false)
 	}
 }
 
@@ -1015,9 +1026,11 @@ func (self *bridgeLinkBuilt) encryptionEvent(event *connect.EncryptionEvent) {
 	switch event.Type {
 	case connect.EncryptionEventSealed:
 		self.sealed.Store(true)
+		self.failing.Store(false)
 	case connect.EncryptionEventIdentityFailed, connect.EncryptionEventKeyIdentityRejected:
 		self.refuse()
 	case connect.EncryptionEventEstablishFailed:
+		self.failing.Store(true)
 		self.establishFailed.Store(true)
 		self.manager.wakeRun()
 	}
@@ -1025,6 +1038,7 @@ func (self *bridgeLinkBuilt) encryptionEvent(event *connect.EncryptionEvent) {
 
 // Notes a refusal for run to report, never blocking: callers include a client's own callbacks.
 func (self *bridgeLinkBuilt) refuse() {
+	self.failing.Store(true)
 	self.refused.Store(true)
 	self.manager.wakeRun()
 }
