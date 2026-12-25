@@ -5,10 +5,10 @@
 //
 //	asked      by host, for this exact file: the person's yes is a permission like a folder's. A call names what the
 //	           program wants; what is refused by any rule below is refused before anybody is asked
-//	where      a public address and nothing else. Never this device, its local network, a link-local or a metadata
-//	           address, the network's own addresses and names, or a service of URnetwork's: by its written name, and
-//	           again by each address that the name answered, one bad address refusing them all. The dial then takes only
-//	           the addresses that were checked, with no lookup of its own
+//	where      a public address and nothing else. Never this device, its local network, by a public address of theirs
+//	           either, a link-local or a metadata address, the network's own addresses and names, or a service of
+//	           URnetwork's: by its written name, and again by each address that the name answered, one bad address
+//	           refusing them all. The dial then takes only the addresses that were checked, with no lookup of its own
 //	way out    the one that the network's policy gives a web fetch now, exit and all, and none where the policy gives
 //	           none (goAppConnector.openOut). Nothing here opens a socket of this device's
 //	counted    as one of the device's web fetches, in the window kept for the run, under the limits that agents have
@@ -37,6 +37,8 @@ import (
 type goAppConnector interface {
 	// the hosts of the services that this device uses, which no Go app reaches
 	serviceHosts() []string
+	// the networks that this device's own interfaces are on, whose addresses may be public ones too
+	localPrefixes() []netip.Prefix
 	// The way out for one connection of a run's to host and port, after its turn among the device's web fetches: a
 	// session that checks each address it answers or dials. The caller closes it, which ends the connection.
 	openOut(ctx context.Context, run *goAppRun, host string, port uint16) (FetchSession, error)
@@ -282,8 +284,8 @@ func readGoAppHost(args *wire.DialRequest, services []string) (*goAppHost, error
 }
 
 // The addresses of a host to dial, looked up through the way out and each checked: public, none of a service of ours
-// under another name, and of the kind that was asked for.
-func (self *goAppHost) resolve(ctx context.Context, session FetchSession, services []string) ([]netip.Addr, error) {
+// under another name, none of this device's or of a neighbour's in local, and of the kind that was asked for.
+func (self *goAppHost) resolve(ctx context.Context, session FetchSession, services []string, local []netip.Prefix) ([]netip.Addr, error) {
 	answered, err := session.Resolve(ctx, self.name)
 	if err != nil {
 		return nil, err
@@ -291,6 +293,13 @@ func (self *goAppHost) resolve(ctx context.Context, session FetchSession, servic
 	// the session checked them. This is the stricter list, which holds whatever session it is
 	addrs, err := checkProviderKeyAddrs(answered, nil)
 	if err != nil {
+		return nil, errGoAppNotPublic
+	}
+	// a cloud computer's own address, and with IPv6 any neighbour's, is public, and a direct way out would reach it from inside
+	// of the firewall
+	if slices.ContainsFunc(addrs, func(addr netip.Addr) bool {
+		return slices.ContainsFunc(local, func(prefix netip.Prefix) bool { return prefix.Contains(addr.Unmap()) })
+	}) {
 		return nil, errGoAppNotPublic
 	}
 	if err := checkGoAppServices(ctx, session, services, addrs); err != nil {
@@ -383,7 +392,7 @@ func (self *goAppRun) dialOut(ctx context.Context, host *goAppHost, services []s
 		return nil, nil, err
 	}
 	conn, err := func() (net.Conn, error) {
-		addrs, err := host.resolve(ctx, session, services)
+		addrs, err := host.resolve(ctx, session, services, self.network.localPrefixes())
 		if err != nil {
 			return nil, err
 		}
@@ -428,6 +437,47 @@ func goAppDialError(err error) error {
 // See goAppConnector.
 func (self *goAppSidecarNetwork) serviceHosts() []string {
 	return providerKeyServiceHosts(self.sidecar.settings)
+}
+
+// The shortest prefixes that are taken for a local network: a tunnel's interface may claim far more than its neighbours.
+const (
+	goAppLocalPrefixBits4 = 16
+	goAppLocalPrefixBits6 = 48
+)
+
+// See goAppConnector. None where the system doesn't say, as on Android: no way out there is a direct one.
+func (self *goAppSidecarNetwork) localPrefixes() []netip.Prefix {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	return goAppLocalPrefixes(addrs)
+}
+
+// The networks of an interface's addresses, or the address alone where its network is too wide for one.
+func goAppLocalPrefixes(addrs []net.Addr) []netip.Prefix {
+	prefixes := []netip.Prefix{}
+	for _, addr := range addrs {
+		ipNet, ok := addr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		own, ok := netip.AddrFromSlice(ipNet.IP)
+		if !ok {
+			continue
+		}
+		own = own.Unmap()
+		shortest := goAppLocalPrefixBits6
+		if own.Is4() {
+			shortest = goAppLocalPrefixBits4
+		}
+		bits, size := ipNet.Mask.Size()
+		if size != own.BitLen() || bits < shortest {
+			bits = own.BitLen()
+		}
+		prefixes = append(prefixes, netip.PrefixFrom(own, bits).Masked())
+	}
+	return prefixes
 }
 
 // See goAppConnector. The policy is read for each connection, so one that it takes the way out from opens no more.

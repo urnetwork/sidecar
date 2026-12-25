@@ -35,6 +35,8 @@ type goAppTestConnector struct {
 	// what each host answers, or why it doesn't
 	hostAddrs map[string][]netip.Addr
 	hostErrs  map[string]error
+	// the networks that the device is on
+	local []netip.Prefix
 	// why there is no way out
 	openErr error
 	// how many ways out were opened, and are open
@@ -97,6 +99,12 @@ func (self *goAppTestConnector) connect(dial string, remote net.Addr) net.Conn {
 }
 
 func (self *goAppTestNetwork) serviceHosts() []string { return []string{"control.example.net"} }
+
+func (self *goAppTestNetwork) localPrefixes() []netip.Prefix {
+	self.connector.stateLock.Lock()
+	defer self.connector.stateLock.Unlock()
+	return self.connector.local
+}
 
 func (self *goAppTestNetwork) openOut(ctx context.Context, run *goAppRun, host string, port uint16) (FetchSession, error) {
 	connector := &self.connector
@@ -336,6 +344,8 @@ func TestGoAppDialChecksWhatTheHostAnswers(t *testing.T) {
 		{what: "this device", network: "tcp", addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, want: GoAppCodeRefused},
 		{what: "this device as IPv6", network: "tcp", addrs: []netip.Addr{netip.MustParseAddr("::ffff:127.0.0.1")}, want: GoAppCodeRefused},
 		{what: "metadata", network: "tcp", addrs: []netip.Addr{netip.MustParseAddr("169.254.169.254")}, want: GoAppCodeRefused},
+		{what: "this device's public address", network: "tcp", addrs: []netip.Addr{netip.MustParseAddr("198.51.100.7")}, want: GoAppCodeRefused},
+		{what: "a neighbour's public address", network: "tcp", addrs: []netip.Addr{netip.MustParseAddr("2607:f8b0:1:2::9")}, want: GoAppCodeRefused},
 		{what: "a service of ours under another name", network: "tcp", addrs: []netip.Addr{goAppTestPublicAddr, goAppTestServiceAddr}, want: GoAppCodeRefused},
 		{what: "a service of ours that can't be looked up", network: "tcp", addrs: []netip.Addr{goAppTestPublicAddr},
 			service: sidecarEgressRefusal(SidecarEgressCodeTimeout, nil, "no answer"), want: GoAppCodeFailed},
@@ -353,6 +363,15 @@ func TestGoAppDialChecksWhatTheHostAnswers(t *testing.T) {
 	world := newGoAppTestWorld(t)
 	device := world.addDevice("laptop", world.host())
 	connector := &device.network.connector
+	connector.set(func() {
+		connector.local = goAppLocalPrefixes([]net.Addr{
+			&net.IPNet{IP: net.ParseIP("198.51.100.7"), Mask: net.CIDRMask(32, 32)},
+			&net.IPNet{IP: net.ParseIP("2607:f8b0:1:2::1"), Mask: net.CIDRMask(64, 128)},
+			// a tunnel that claims everything stands for its own address alone
+			&net.IPNet{IP: net.ParseIP("198.51.100.8"), Mask: net.CIDRMask(0, 32)},
+			&net.IPNet{IP: net.ParseIP("2607:f8b0:3::1"), Mask: net.CIDRMask(3, 128)},
+		})
+	})
 	device.build(goAppTestSource, func(program *goAppTestProgram) int {
 		for _, each := range cases {
 			connector.answer("feeds.example.com", each.addrs...)
