@@ -56,6 +56,12 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 			// what it did before it was stopped or failed stands in the workspace, though it is no command that ran
 			self.commandCount++
 		}
+		if result.unparsedPath != "" {
+			if self.amplifier.unparsed == nil {
+				self.amplifier.unparsed = map[string]bool{}
+			}
+			self.amplifier.unparsed[result.unparsedPath] = true
+		}
 		return
 	}
 	self.amplifier.readback.add(result.readback)

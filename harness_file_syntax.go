@@ -14,6 +14,22 @@ func harnessFileSyntax(ctx context.Context, path, contents string) error {
 	if !ok || !call.parseGates {
 		return nil
 	}
-	_, err := harnessParseFile(path, []byte(strings.TrimPrefix(contents, "\uFEFF")))
-	return err
+	if _, err := harnessParseFile(path, []byte(strings.TrimPrefix(contents, "\uFEFF"))); err != nil {
+		held, _ := harnessWorkspacePath(path)
+		return &harnessUnparsedError{path: held, err: err}
+	}
+	return nil
 }
+
+// A change refused because the file would not parse after it. The model reads the parser's own words.
+type harnessUnparsedError struct {
+	// The file in the workspace's own form.
+	path string
+	err  error
+}
+
+// The parser's words alone.
+func (self *harnessUnparsedError) Error() string { return self.err.Error() }
+
+// The parser's error.
+func (self *harnessUnparsedError) Unwrap() error { return self.err }
