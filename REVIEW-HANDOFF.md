@@ -442,7 +442,8 @@ To find more, search `drafted.txt` for "Nothing constructs", "no Sidecar builds"
 
 - **QD-1028.** Move server-hosted sidecar code into `sidecar/{model,controller,work,handler}`. It runs as a barrier
   when the next phase starts.
-- **QD-1035.** Remove presence-key attestation.
+- **QD-1035.** Done 2026-12-25: presence keys register with no attestation, and its verifier, vectors and labels are
+  removed.
 - **QD-1040.** MLS is set aside. Rework key formation onto KeyDelivery wraps, and keep the MLS code dark.
 - **QD-706.** The settings sweep.
 - **QD-641.** The storage-first engine work.

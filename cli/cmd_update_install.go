@@ -66,8 +66,9 @@ func (self *urUpdater) stillInstalled(install *urUpdateInstall) error {
 	return nil
 }
 
-// The first word of a cloud indexer image's marker.
-const urUpdateImageIndexer = "indexer"
+// The first word of a cloud indexer image's marker, as build's cloud/indexer/build.sh writes it: "ur-indexer <version>
+// <cloud>". An enclave image's is ur-enclave.
+const urUpdateImageIndexer = "ur-indexer"
 
 // The kind the image's marker names, "" for one that does not read. It is read as far as the administrator's file beside
 // it (SystemConfigByteCount).
