@@ -179,14 +179,9 @@ func (self *memberHarnessConfigStateAuthority) FormerConfigWriter(sidecarId Id, 
 	return self.acl.ConsentedForBeforeRemoval(sidecarId, memberId, authPosition)
 }
 
-// Its row revoked, or its member gone.
+// Its row revoked, as a member's own removal leaves each device of theirs.
 func (self *memberHarnessConfigStateAuthority) Removed(sidecarId Id) bool {
-	row := self.state.SidecarRow(sidecarId)
-	if row == nil {
-		return false
-	}
-	memberId, untagged := configRowMember(row)
-	return row.GetRevokedAt() != 0 || untagged && self.state.Member(memberId) == nil
+	return self.state.SidecarRow(sidecarId).GetRevokedAt() != 0
 }
 
 // AclState.ApprovalCapable, refusing an enclave's row as well.
