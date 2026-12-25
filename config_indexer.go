@@ -599,7 +599,8 @@ func (self *ConfigState) searchIndexersAt(searcherId Id, repoId Id, services fun
 
 // Whether the sidecar is the subject of a live EvsShare of the repo at this state's time, as §8.5 gives its read: a
 // share whose signer counts (a consented device of the repo's owner, outside every cascade), unexpired, whose subject
-// names the sidecar as §8.6 reads a share's subject.
+// names the sidecar as §8.6 reads a share's subject, and which no config writer's RepoRevoke voids
+// (AclState.shareReaches): a sidecar that still reads the repo by another right is no share's subject by one that ended.
 func (self *ConfigState) evsShareSubject(acl *AclState, sidecarId Id, repoId Id) bool {
 	return self.evsShareSubjectAt(acl, sidecarId, repoId, self.timeMs)
 }
@@ -612,11 +613,7 @@ func (self *ConfigState) evsShareSubjectAt(acl *AclState, sidecarId, repoId Id, 
 		return false
 	}
 	for i := range repo.shares {
-		share := &repo.shares[i]
-		if !share.valid || (share.expiresMs != 0 && share.expiresMs <= atMs) {
-			continue
-		}
-		if acl.namesSidecar(sidecar, share.subject, sidecar.ephemeral) {
+		if acl.shareReaches(sidecar, repo, &repo.shares[i], atMs) {
 			return true
 		}
 	}

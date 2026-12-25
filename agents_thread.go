@@ -289,12 +289,12 @@ func (self *agentPreparedSend) crossMember() bool {
 }
 
 // The repo the person's me holds threads in, zero where the member's me card names none, each card as the pass's
-// cardReader answers it.
+// cardReader answers it, however many cards the member has.
 func (self *AgentsClient) personRepo(ctx context.Context, place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) (AgentName, Id) {
 	if place.agentsRepo == nil {
 		return "", Id{}
 	}
-	views, _, err := self.cardsRead(ctx, place, false, readCard)
+	views, _, err := self.everyCardRead(ctx, place, false, readCard)
 	if err != nil {
 		return "", Id{}
 	}

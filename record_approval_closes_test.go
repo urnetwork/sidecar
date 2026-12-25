@@ -116,10 +116,12 @@ type testCancelsLog struct {
 	cancels [][]byte
 }
 
+// The first cancel, as the family's log answers one.
 func (self *testCancelsLog) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
 	return self.cancels[0], nil
 }
 
+// Every cancel.
 func (self *testCancelsLog) Cancels(ctx context.Context, approvalId Id) ([][]byte, error) {
 	return self.cancels, nil
 }
@@ -150,6 +152,7 @@ type testRequesterStates struct {
 	memberIds map[Id]Id
 }
 
+// The member the test gives the requester.
 func (self *testRequesterStates) requesterMember(requesterId Id) (Id, bool) {
 	memberId, ok := self.memberIds[requesterId]
 	return memberId, ok
@@ -246,6 +249,7 @@ type testNotAskedLog struct {
 	*testApproverLog
 }
 
+// Refuses a cancel, as this member was not asked.
 func (self *testNotAskedLog) FileCancel(ctx context.Context, logId Id, storedSigned []byte) (*RecordEntryRef, error) {
 	return nil, ErrRecordApprovalNotAsked
 }

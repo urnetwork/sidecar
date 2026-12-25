@@ -59,36 +59,37 @@ func init() {
 	})
 }
 
-// What the acl methods act on.
+// What the acl methods act on: the network a call names, "" as aclNetwork says.
 type urAclTarget interface {
-	aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello) (*sidecar.AclPolicyDocument, error)
-	testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error)
-	planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error)
-	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error)
+	aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error)
+	testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte) (*sidecar.AclPolicyTestReport, error)
+	planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error)
+	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error)
 	aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error)
 }
 
-func (self *urDaemonNetwork) aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello) (*sidecar.AclPolicyDocument, error) {
-	running, err := self.aclNetwork(hello)
+func (self *urDaemonNetwork) aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error) {
+	running, err := self.aclNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
 	return running.AclPolicyDocument(ctx)
 }
 
-func (self *urDaemonNetwork) testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error) {
-	running, err := self.aclNetwork(hello)
+func (self *urDaemonNetwork) testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte) (*sidecar.AclPolicyTestReport, error) {
+	running, err := self.aclNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
 	return running.TestAclPolicy(ctx, source)
 }
 
-func (self *urDaemonNetwork) aclNetwork(hello *sidecar.DaemonHello) (*sidecar.Sidecar, error) {
+// The hosted network a call names, else that of the .ur at its caller's folder, else the only one hosted (§5.8).
+func (self *urDaemonNetwork) aclNetwork(hello *sidecar.DaemonHello, network string) (*sidecar.Sidecar, error) {
 	if self.daemon == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
-	id, err := self.daemon.ResolveNetwork(hello, "")
+	id, err := self.daemon.ResolveNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
@@ -107,8 +108,8 @@ func (self *urDaemonNetwork) aclSubjects(members map[string]sidecar.Id) *sidecar
 	return subjects
 }
 
-func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error) {
-	running, err := self.aclNetwork(hello)
+func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error) {
+	running, err := self.aclNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +117,8 @@ func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.D
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error) {
-	running, err := self.aclNetwork(hello)
+func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error) {
+	running, err := self.aclNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +126,7 @@ func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.D
 }
 
 func (self *urDaemonNetwork) aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error) {
-	running, err := self.aclNetwork(hello)
+	running, err := self.aclNetwork(hello, "")
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +173,11 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodAclShow,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				return acl.aclPolicyDocument(ctx, call.Hello)
+				params := &urAclParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				return acl.aclPolicyDocument(ctx, call.Hello, params.Network)
 			},
 		},
 		{
@@ -182,7 +187,7 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				report, err := acl.testAclPolicy(ctx, call.Hello, []byte(params.Source))
+				report, err := acl.testAclPolicy(ctx, call.Hello, params.Network, []byte(params.Source))
 				if err != nil {
 					return nil, err
 				}
@@ -196,7 +201,7 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return sidecar.AclPolicyPlanAnswerOf(acl.planAclPolicy(ctx, call.Hello, []byte(params.Source), params.Members))
+				return sidecar.AclPolicyPlanAnswerOf(acl.planAclPolicy(ctx, call.Hello, params.Network, []byte(params.Source), params.Members))
 			},
 		},
 		{
@@ -211,7 +216,7 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				pin, err := acl.saveAclPolicy(ctx, call.Hello, []byte(params.Source), digest, params.Members)
+				pin, err := acl.saveAclPolicy(ctx, call.Hello, params.Network, []byte(params.Source), digest, params.Members)
 				if err != nil {
 					return nil, err
 				}

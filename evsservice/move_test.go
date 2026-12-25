@@ -227,6 +227,28 @@ func TestMoveGivesBackTheRepoItsWholeMoveLeftBehind(t *testing.T) {
 	requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
 }
 
+// A mover that ended while a head's witness was being registered leaves the arrival with that still to write. Its place is
+// given back all the same: what the registration would write goes with the copy.
+func TestMoveGivesBackAnArrivalWithARegistrationCutOff(t *testing.T) {
+	fixture := newMigrateFixture(t)
+	fixture.putRepoObject(&protocol.EvsRepoObject{
+		State: protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, MigrationId: fixture.migrationId.Bytes(), MigrationWitnessRevision: 1,
+		MigrationGroupForms:    make([]byte, sidecar.GkmWholeFormsInventoryByteCount),
+		MigrationWitnessUpdate: make([]byte, sidecar.EvsWholeWitnessUpdateByteCount),
+	})
+	result := fixture.call(fixture.token(fixture.adminId, "admin"), http.MethodPost, "/move", &protocol.EvsMoveRequest{
+		MigrationId: fixture.migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND,
+	})
+	if result.Code != http.StatusOK {
+		t.Fatalf("the give-back: %d %s", result.Code, refusalOf(t, result).GetCode())
+	}
+	repo := fixture.repoObject()
+	if repo.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED || repo.GetMovedTo() != protocol.EvsStoreMode_EVS_STORE_ISLAND ||
+		len(repo.GetMigrationWitnessUpdate()) != 0 || len(repo.GetMigrationGroupForms()) != 0 || repo.GetMigrationWitnessRevision() != 0 {
+		t.Fatalf("the repo left behind: %v", repo)
+	}
+}
+
 // A cut's body held to its row: a migration id, a target of moving, moved or active, and moved_to named for moved
 // alone, each else 400.
 func TestMoveRefusesABodyOutOfItsRow(t *testing.T) {

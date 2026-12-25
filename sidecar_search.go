@@ -634,6 +634,21 @@ func (self *Sidecar) SearchAllCacheByteCount() int64 {
 	return self.settings.Search.AllCacheByteCount
 }
 
+// The bytes of all this device keeps of its network on its disk now, 0 where the cache cannot be read or lives in
+// memory. Its host counts them as free, as its cap is a share of the space there is for all: a share of what all leaves
+// would fall as all is fetched, and a window's end would evict what the cap before it let in.
+func (self *Sidecar) SearchAllKeptByteCount() int64 {
+	cache, err := self.SearchCache()
+	if err != nil || cache.memory {
+		return 0
+	}
+	byteCount, err := cache.allByteCountBut(Id{}, Id{})
+	if err != nil {
+		return 0
+	}
+	return byteCount
+}
+
 // Runs one background window (§18.5's RunBackgroundSync): ctx's deadline is its budget, read on the Sidecar's clock, so
 // the sync stops there and resumes at the next window. A ctx with no deadline is refused, since an OS window always has
 // one. Answers nil when the window ends at its budget.
