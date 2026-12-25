@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -340,6 +341,88 @@ func TestStorageMigrateDriverAnswersAnActThatDidItsPart(t *testing.T) {
 	transport.again(t, pause)
 	if held, err := engine.Get(merge.MigrationId); err != nil || held.State != SidecarMigrationRunning {
 		t.Errorf("a pause that came again paused the move that was resumed since: %+v, %v", held, err)
+	}
+}
+
+// A store that has the next file it is given wait, telling that it was reached.
+type storageMigrateDriverHeldStore struct {
+	SidecarStore
+	once    sync.Once
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (self *storageMigrateDriverHeldStore) Create(name string) (SidecarStoreWriter, error) {
+	self.once.Do(func() {
+		close(self.reached)
+		<-self.release
+	})
+	return self.SidecarStore.Create(name)
+}
+
+// A pause that comes after a resume holds, however far the resume's job came: the record reads paused until the job
+// recorded that the move runs. Where that job took the move, the pause stops its run. Where it has yet to take it, the
+// person hears that the pause was not taken, and not that the move is paused, which it would be no longer.
+func TestStorageMigrateDriverPausesAMoveWhoseResumeIsUnderWay(t *testing.T) {
+	ctx := t.Context()
+	engine := newStorageMigrateDriverTestEngine(t)
+	driverId := NewId()
+	route := newStorageMigrateDriverTestRoute(engine, driverId, nil)
+	defer route.close()
+	driver, err := NewStorageMigrateDriver(StorageEndpoint{Url: StorageServiceUrl, Transport: &storageMigrateDriverTestTransport{
+		route: route,
+		peer:  &StoragePeer{SidecarId: driverId, IdentityPublicKey: []byte{1}, Class: StoragePeerAdmitted},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holderId, destinationId := NewId(), NewId()
+	merge, err := engine.Propose(ctx, &StorageMigrationProposal{
+		MigrationId:  NewId(),
+		Reason:       SidecarMigrationDesignated,
+		Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &holderId},
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &destinationId}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.Start(ctx, merge.MigrationId, destinationId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	route.jobs.Wait()
+	if paused, err := driver.Pause(ctx, merge.MigrationId, SidecarActConfirmed); err != nil || paused.State != SidecarMigrationPaused {
+		t.Fatalf("a pause: %+v, %v", paused, err)
+	}
+
+	// the resume's job took the move and is about to record that it runs
+	held := &storageMigrateDriverHeldStore{SidecarStore: engine.args.Store, reached: make(chan struct{}), release: make(chan struct{})}
+	engine.args.Store = held
+	if _, err := driver.Resume(ctx, merge.MigrationId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	<-held.reached
+	_, err = driver.Pause(ctx, merge.MigrationId, SidecarActConfirmed)
+	close(held.release)
+	route.jobs.Wait()
+	if err != nil {
+		t.Errorf("a pause while the resume before it starts its run: %v", err)
+	}
+	if standing, err := engine.Get(merge.MigrationId); err != nil || standing.State != SidecarMigrationPaused {
+		t.Errorf("the move that was paused after its resume: %+v, %v", standing, err)
+	}
+
+	// a job of the move's that has yet to take it
+	begin := make(chan struct{})
+	route.job(&StorageMigrateDriverRequest{MigrationId: &merge.MigrationId}, func(ctx context.Context) { <-begin })
+	_, err = driver.Pause(ctx, merge.MigrationId, SidecarActConfirmed)
+	close(begin)
+	route.jobs.Wait()
+	if !errors.Is(err, ErrStorageMigrationState) {
+		t.Errorf("a pause ahead of the run it would have to stop: %v", err)
+	}
+	if paused, err := driver.Pause(ctx, merge.MigrationId, SidecarActConfirmed); err != nil || paused.State != SidecarMigrationPaused {
+		t.Errorf("the pause asked for again once no job is under way: %+v, %v", paused, err)
 	}
 }
 

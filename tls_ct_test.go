@@ -501,6 +501,29 @@ func TestTlsCtWatchSourcesDownIsDegradedAndNoAlarm(t *testing.T) {
 	}
 }
 
+// What a source shows before it fails is judged in that pass, the watch degraded, and the next pass goes on from there:
+// crt.sh gives the zone's certificate and fails at the second, and Cert Spotter is down. A certificate nobody attested
+// waited until one read of crt.sh had every answer.
+func TestTlsCtWatchJudgesWhatASourceShowedBeforeItFailed(t *testing.T) {
+	fixture := newTlsCtFixture(t)
+	const lastCrtShEntry = "7000003"
+	certificate := fixture.transport.crtSh.Certificates[lastCrtShEntry]
+	delete(fixture.transport.crtSh.Certificates, lastCrtShEntry)
+	fixture.transport.fail(TlsCtSourceCertSpotter, 503, "")
+	if alarms := fixture.pass(); alarms != 1 || !fixture.watch.Degraded() || len(fixture.eventsSoFar()) != 1 {
+		t.Fatalf("%d alarms, degraded %t, %d events", alarms, fixture.watch.Degraded(), len(fixture.eventsSoFar()))
+	}
+	state, err := fixture.watch.readState()
+	if err != nil || state.Cursors[TlsCtSourceCrtSh+" "+tlsCtTestZone] != "7000002" || len(state.Cursors) != 1 {
+		t.Fatalf("the state %+v, %v", state, err)
+	}
+	fixture.transport.crtSh.Certificates[lastCrtShEntry] = certificate
+	fixture.transport.fail(TlsCtSourceCertSpotter, 0, "")
+	if alarms := fixture.pass(); alarms != 2 || fixture.watch.Degraded() || len(fixture.eventsSoFar()) != 2 {
+		t.Errorf("%d alarms, degraded %t, %d events with both sources back", alarms, fixture.watch.Degraded(), len(fixture.eventsSoFar()))
+	}
+}
+
 func TestTlsCtWatchJudgesNothingWithoutRowsNamesOrConfig(t *testing.T) {
 	blind := []struct {
 		name   string
