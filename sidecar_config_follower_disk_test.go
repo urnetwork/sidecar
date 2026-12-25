@@ -26,6 +26,7 @@ type configFollowTestDisk struct {
 	refused chan struct{}
 }
 
+// No space, and told, while the disk is full.
 func (self *configFollowTestDisk) CreateTemp() (sidecar.SidecarStoreBackendFile, error) {
 	if self.full.Load() {
 		select {
@@ -37,13 +38,16 @@ func (self *configFollowTestDisk) CreateTemp() (sidecar.SidecarStoreBackendFile,
 	return self.SidecarStoreBackend.CreateTemp()
 }
 
-// A daemon that starts on a full disk can't lay out the log it keeps, so it judges nothing yet. It stands on that log
-// by itself once there is room, with no restart: a refusal would have lasted as long as the daemon ran.
-func TestConfigFollowerWaitsForRoomToReadTheLogItKeeps(t *testing.T) {
+// A device on a disk that filled after it stood, whose follower started again there and could not read the log it kept:
+// the follower waits retryInterval before its next try. The answer's position is the one the device kept.
+func startConfigFollowOnFullDisk(t *testing.T, retryInterval time.Duration) (*configFollowWorld, *sidecar.Sidecar, *configFollowTestDisk, uint64) {
+	t.Helper()
 	settings := func() *sidecar.SidecarConfigFollowerSettings {
 		followerSettings := sidecar.DefaultSidecarConfigFollowerSettings()
 		followerSettings.TrustFirstUse = true
-		followerSettings.AnchorRetryInterval = time.Millisecond
+		followerSettings.AnchorRetryInterval = retryInterval
+		followerSettings.AnchorRetryMaxInterval = max(followerSettings.AnchorRetryMaxInterval, retryInterval)
+		followerSettings.DiskRetryMaxInterval = max(followerSettings.DiskRetryMaxInterval, retryInterval)
 		followerSettings.ConfigClient = sidecar.DefaultConfigClientSettings()
 		followerSettings.ConfigClient.RetainFullTail = true
 		return followerSettings
@@ -54,7 +58,7 @@ func TestConfigFollowerWaitsForRoomToReadTheLogItKeeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer instance.Close()
+	t.Cleanup(func() { instance.Close() })
 	world.instance = instance
 	network := world.networks[0]
 	running := world.host(network, nil)
@@ -81,6 +85,15 @@ func TestConfigFollowerWaitsForRoomToReadTheLogItKeeps(t *testing.T) {
 	if follower := running.ConfigFollower(); follower.Client() != nil || running.Admitted() {
 		t.Fatal("the device judges by a log it could not read")
 	}
+	return world, running, disk, kept.GetVersion()
+}
+
+// A daemon that starts on a full disk can't lay out the log it keeps, so it judges nothing yet. It stands on that log
+// by itself once there is room, with no restart: a refusal would have lasted as long as the daemon ran.
+func TestConfigFollowerWaitsForRoomToReadTheLogItKeeps(t *testing.T) {
+	world, running, disk, kept := startConfigFollowOnFullDisk(t, time.Millisecond)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
 	disk.full.Store(false)
 	stood := make(chan error, 1)
 	go func() {
@@ -96,11 +109,31 @@ func TestConfigFollowerWaitsForRoomToReadTheLogItKeeps(t *testing.T) {
 			if err != nil {
 				t.Fatalf("with room again: %v", err)
 			}
-			if pin := running.ConfigFollower().Client().Pin(); pin.GetVersion() < kept.GetVersion() {
-				t.Fatalf("the device stands at %d, below the %d it kept", pin.GetVersion(), kept.GetVersion())
+			if pin := running.ConfigFollower().Client().Pin(); pin.GetVersion() < kept {
+				t.Fatalf("the device stands at %d, below the %d it kept", pin.GetVersion(), kept)
 			}
 			return
 		case <-added:
 		}
+	}
+}
+
+// Once there is room, a person who asks for something of the network gets it at once: the follower they wait for reads
+// the log then, not at its next try, which is an hour off here.
+func TestConfigFollowerReadsAtOnceForAPersonOnceThereIsRoom(t *testing.T) {
+	world, running, disk, kept := startConfigFollowOnFullDisk(t, time.Hour)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	disk.full.Store(false)
+	running.ConfigFollower().FollowNow()
+	client, err := running.ConfigFollower().WaitStanding(ctx)
+	if err != nil {
+		t.Fatalf("with room again, asked for the log: %v, %+v", err, running.ConfigFollower().Status())
+	}
+	if pin := client.Pin(); pin.GetVersion() < kept {
+		t.Fatalf("the device stands at %d, below the %d it kept", pin.GetVersion(), kept)
+	}
+	if status := running.ConfigFollower().Status(); !status.FailingSince.IsZero() || status.Reason != "" {
+		t.Fatalf("the follower that stands says %+v", status)
 	}
 }

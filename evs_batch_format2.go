@@ -163,6 +163,16 @@ func EvsBatchRecordBytesWithoutStaged(record *EvsBatchRecord, tail *EvsBatchReco
 	return record.Bytes(tail)
 }
 
+// Whether a batch holds record with tail at all, alone if need be: the record within 1 MiB, its tail counted. Nothing
+// makes one that does not fit fit later, so a caller settles it before it writes anything for the record.
+func EvsBatchRecordFits(record *EvsBatchRecord, tail *EvsBatchRecordTail) bool {
+	recordByteCount := EvsBatchRecordHeaderByteCount + len(record.Body)
+	if !tail.Empty() {
+		recordByteCount += evsBatchRecordTailItemCount*evsBatchItemLengthByteCount + len(tail.Staged) + len(tail.PurgeList)
+	}
+	return recordByteCount <= EvsBatchMaxRecordByteCount
+}
+
 // Adds a record of either format and gives its place: with a non-empty tail, a format-2 record, which turns the batch
 // to format 2; else format 1's form, as Add writes it. A seal or reseed record stages nothing, and every bound
 // counts the tail.

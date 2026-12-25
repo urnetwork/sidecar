@@ -361,6 +361,22 @@ func TestAdminMembersRemoveIsHeldForAnInboxsKeys(t *testing.T) {
 	if code := cli.main(context.Background(), remove); code != urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
 		t.Fatalf("a removal with nothing to hold it: exit %d, signed with %v", code, target.loses)
 	}
+
+	// held for a repo alone: no word of an inbox that nobody named
+	moved := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Moved: true, Keys: sidecar.InboxKeysNobody}
+	target.plan.Inboxes = []*sidecar.InboxKeys{moved}
+	stderr.Reset()
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), remove); code == urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
+		t.Fatalf("a removal held for a repo: exit %d, signed with %v", code, target.loses)
+	}
+	if !strings.Contains(tty.written.String(), moved.Notice()) || !strings.Contains(stderr.String(), "a repo what they moved into it") {
+		t.Errorf("a removal held for a repo says:\n%s\n%s", tty.written.String(), stderr.String())
+	}
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), append(slices.Clone(remove), "--lose-inboxes")); code != urExitOk || strings.Contains(tty.written.String(), "these inboxes") {
+		t.Errorf("a repo's loss confirmed: exit %d: %s", code, tty.written.String())
+	}
 }
 
 // A device that can't read the team's log to its end, its store away or gone for good, can't say what a removal takes
@@ -388,7 +404,7 @@ func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
 	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 {
 		t.Fatalf("a log not read: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
 	}
-	for _, words := range []string{"nothing changed", "--lose-inboxes", away.Error()} {
+	for _, words := range []string{"nothing changed", "a shared inbox would lose its keys", "a repo what they moved into it", "--lose-inboxes", away.Error()} {
 		if !strings.Contains(stderr.String(), words) {
 			t.Errorf("the refusal lacks %q: %s", words, stderr.String())
 		}
@@ -404,7 +420,7 @@ func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
 	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 1 || !slices.Equal(target.loses, []bool{true}) {
 		t.Errorf("a removal all the same: exit %d, %d runs, signed with %v: %s", code, len(*runs), target.loses, stderr.String())
 	}
-	for _, words := range []string{away.Error(), "lose", sidecar.MemberRemovalNotice, "the server denies the member at once", "is owed until"} {
+	for _, words := range []string{away.Error(), "a shared inbox may lose its keys", "a repo what they moved into it", "lose what may go with them?", sidecar.MemberRemovalNotice, "the server denies the member at once", "is owed until"} {
 		if shown := tty.written.String(); !strings.Contains(shown, words) {
 			t.Errorf("what the person reads before the question lacks %q: %s", words, shown)
 		}

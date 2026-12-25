@@ -145,6 +145,8 @@ type urNetworkStatus struct {
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
 	// What keeps this device's record entries back: steps, logs, times and why, nothing secret. Absent while they go.
 	RecordHolds []sidecar.RecordHold `json:"record_holds,omitempty"`
+	// api asks for a newer release than this one, for security (§6.4's raised floor).
+	SecureUpdateDue bool `json:"secure_update_due,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -320,6 +322,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			IndexShare:  status.IndexShare,
 			RecordHolds: status.RecordHolds,
 		}
+		networkStatus.SecureUpdateDue = status.SecureUpdateDue
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}
@@ -393,7 +396,9 @@ func (self *urDaemonNetwork) unlock(pass []byte) error {
 		}
 	}
 	if err := self.instance.Unlock(pass); err != nil {
-		if refusal := self.keyStoreRefusal(); refusal != "" {
+		// a pass that was refused, or typed too often, is no answer of the key store's
+		byStore := errors.Is(err, sidecar.ErrSidecarStoreLocked) || errors.Is(err, sidecar.ErrSidecarStoreFailed)
+		if refusal := self.keyStoreRefusal(); refusal != "" && byStore {
 			return fmt.Errorf("%w: the system's key store holds what opens it, and %s", err, urKeyStoreRefusalText(refusal))
 		}
 		if len(pass) == 0 && errors.Is(err, sidecar.ErrSidecarStoreLocked) {
@@ -632,7 +637,7 @@ func urDaemonMethods(instance string, target urDaemonTarget, keyStoreKind osKeyS
 	for _, extension := range urDaemonMethodExtensions {
 		methods = append(methods, extension(target)...)
 	}
-	return methods
+	return urSayWhyUnread(target, methods)
 }
 
 // The control methods of this file's own commands.

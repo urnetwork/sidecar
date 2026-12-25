@@ -7,8 +7,10 @@
 //
 // The job runs in the daemon (sidecar.GkmRekey), in pushes of at most 1,024 entry writes and at most 50 files a
 // second, and keeps its place after each push that commits, so the command returns at once and a daemon restarted
-// midway goes on from the last committed push when the command is run again. --ref names a ref by its name (main when
-// none is given) and each path a file or a directory with everything below it.
+// midway goes on from the last committed push when the command is run again; where the repo's keys turned meanwhile, as
+// after a removal, it begins at the first file again, since what it had rewritten opens with a key the removed reader
+// holds. --ref names a ref by its name (main when none is given) and each path a file or a directory with everything
+// below it.
 //
 // It covers the refs and paths named and says so, never the whole repo: evs cannot list a repo's refs (question
 // evs1-m2-01-ref-creation-fields), so a ref not named is not walked, and with no path each named ref is walked from
@@ -259,7 +261,7 @@ func printUrEvsRekey(cli *urCli, repoId sidecar.Id, reply *urEvsRekeyReply) {
 		if reply.StopReason != "" {
 			cli.printf("  stopped: %s\n", reply.StopReason)
 		}
-		cli.printf("  run ur evs rekey %s again to go on from the last push that committed\n", repoId)
+		cli.printf("  run ur evs rekey %s again to go on from the last push that committed, or from the first file if the repo's keys have changed since\n", repoId)
 	case string(sidecar.GkmRekeyStateDone):
 		if 0 < reply.Left {
 			cli.printf("  the repo is not at the generation until the files left are rekeyed\n")

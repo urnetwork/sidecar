@@ -24,11 +24,15 @@
 //	         opens the network store where this device is its indexer, which a process's first Opened cannot tell. No
 //	         answer of api is needed for it, so a store indexer that starts offline, or after its account closed,
 //	         serves what is on its disk
+//	retry    a store that did not open, as on a full disk, is tried again each Storage.Device.OpenRetryInterval, and
+//	         until it opens the status says why it is not (retryOpen)
 //	Attach   asks api for the limits now and each Storage.Device.LimitsRefreshInterval on the generation's api, on
 //	         every host, and opens or closes the store when the mode they give moves
 //	app      an app's or a browser's stores run their jobs, the nightly count that a cap waits for among them, while
 //	         the app is open (followApp): from each store's open, off the network too, until the app role's pause ends
 //	         its generation (sidecar_pause.go), and again at the next generation's Attach
+//	listing  the island's evs/store registration follows its log at each pass of the join (followPairingListen): the
+//	         streams of a device its newest state refuses reset, and a registration the service ended is made anew
 //	Locked   drains, fsyncs and closes the store (StorageService.Close)
 //	Close    the same, for good
 //
@@ -67,6 +71,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 )
 
 // The component's name, its keychain namespace and its directory's.
@@ -111,7 +116,13 @@ type storageComponent struct {
 	reconciling    bool
 	reconcileAgain bool
 	networkId      *Id
-	service        *StorageService
+	// why the held store did not open, "" while it is open or none is held, with the status's source that says so and
+	// the end of the wait for the next try (retryOpen)
+	notOpen       string
+	notOpenSaid   string
+	removeNotOpen func()
+	stopRetry     func() bool
+	service       *StorageService
 	// the held store's wakes through api, closed with it (storage_backend_wake.go)
 	wake *StorageWake
 	// the store held is the network store
@@ -122,7 +133,12 @@ type storageComponent struct {
 	closeDriver func()
 	// the island's evs/store registration while pairing wants it (storage_pair_route.go)
 	pairingListener *StorageListener
-	closed          bool
+	// one goroutine lists the island again after the service ended its registration; the wait before the next try, 0
+	// for none, and what ends it (relistPairing)
+	relisting   bool
+	relistRetry time.Duration
+	stopRelist  func() bool
+	closed      bool
 	// the downgrade grace's source and warnings while the instance is open (storage_grace_status.go)
 	grace *StorageGraceStatus
 	// the island this device left, open as its move's source (storage_component_source.go)
@@ -240,6 +256,7 @@ func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
 	self.stateLock.Unlock()
+	self.openEnded()
 	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeSource()
@@ -253,6 +270,7 @@ func (self *storageComponent) Close() {
 	self.closed = true
 	self.networkId = nil
 	self.stateLock.Unlock()
+	self.openEnded()
 	self.closeIslandPairings()
 	self.closeGrace()
 	self.closeSource()
@@ -399,6 +417,7 @@ func (self *storageComponent) reconcileOnce() {
 	hold, network, err := self.holds()
 	if err != nil {
 		self.sidecar.log.Warningf("[storage]no store opened: %s", err)
+		self.openEnded()
 		self.closeStore()
 		self.syncSource()
 		return
@@ -410,6 +429,7 @@ func (self *storageComponent) reconcileOnce() {
 	self.stateLock.Unlock()
 	switch {
 	case !hold:
+		self.openEnded()
 		self.closeStore()
 	case same:
 	default:
@@ -418,8 +438,9 @@ func (self *storageComponent) reconcileOnce() {
 		err := self.openStore(*networkId, network)
 		opened()
 		if err != nil {
-			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
+			self.retryOpen(err)
 		} else {
+			self.openEnded()
 			// a component that found no store to use as it attached, the daemon's key client, attaches again
 			self.sidecar.wake()
 		}
@@ -435,6 +456,61 @@ func (self *storageComponent) reconcileOnce() {
 	self.sidecar.islandPairings().syncListen()
 }
 
+// The store this device holds did not open: the status says why, and it is tried again after OpenRetryInterval, for as
+// long as this device holds it. The next limits answer is a refresh interval away, and never comes to a device that is
+// off the network, while a full disk has room again as soon as a person makes some.
+func (self *storageComponent) retryOpen(err error) {
+	reason := StorageNotOpenAgain
+	if errors.Is(err, ErrStorageDiskFull) || storeDiskFull(err) {
+		reason = StorageNotOpenDiskFull
+	}
+	interval := self.sidecar.storageOpenRetryInterval()
+	held, said := false, false
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.networkId == nil {
+			return
+		}
+		held, said = true, self.notOpenSaid == err.Error()
+		self.notOpen, self.notOpenSaid = reason, err.Error()
+		if self.stopRetry != nil {
+			self.stopRetry()
+		}
+		self.stopRetry = self.sidecar.clock.AfterFunc(interval, self.reconcile)
+		if self.removeNotOpen == nil {
+			self.removeNotOpen = self.sidecar.RegisterStorageStatusSource("not_open", func(state *SidecarStorageState) {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				state.NotOpen = self.notOpen
+			})
+		}
+	}()
+	if !held {
+		// locked or closed meanwhile
+		return
+	}
+	if !said {
+		self.sidecar.log.Warningf("[storage]the store did not open, and is tried again each %s: %s", interval, err)
+	}
+	self.sidecar.StorageChanged()
+}
+
+// The held store opened, or this device holds none: no try waits, and the status says nothing of it.
+func (self *storageComponent) openEnded() {
+	self.stateLock.Lock()
+	remove, stop := self.removeNotOpen, self.stopRetry
+	self.removeNotOpen, self.stopRetry = nil, nil
+	self.notOpen, self.notOpenSaid = "", ""
+	self.stateLock.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if remove != nil {
+		remove()
+	}
+}
+
 // The island's log stands, which names the devices this one is paired with. A start opens the store before that, reads
 // no pairing and lists nothing, and the next limits answer is a refresh interval away: until then a peer that unpaired
 // this device while its app was closed could not tell it, and its app would show it paired. The listing asks the
@@ -446,6 +522,14 @@ func (self *storageComponent) followerStanding() {
 	if open {
 		go self.sidecar.islandPairings().syncListen()
 	}
+}
+
+var _ SidecarClockComponent = (*storageComponent)(nil)
+
+// Reads the wall clock again after a sleep or a clock step (SidecarClockComponent; core_clock_check.go): the pairing
+// window the device slept past ends now, and its island is listed no longer.
+func (self *storageComponent) CheckClock() {
+	self.sidecar.checkIslandPairingClock()
 }
 
 // Sets D-PROTO-25's restricted sessions by the mode: on for Community's island and network modes, off for hosted,
@@ -709,21 +793,10 @@ func (self *storageComponent) closeStore() {
 	}
 }
 
-// Closes listener, an ended registration of the island's, and forgets it where it is still the one held.
-func (self *storageComponent) dropPairingListener(listener *StorageListener) {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.pairingListener == listener {
-			self.pairingListener = nil
-		}
-	}()
-	listener.Close()
-}
-
 // Registers the island held on evs/store, marked island with its Genesis digest, or drops the registration, as wanted
 // says. No island open, or one whose Genesis this device has not read, registers nothing and says so. A registration
-// that stands stays, its open streams judged again by the store's newest state; one the service ended is made anew.
+// that stands stays, its open streams judged again by the store's newest state. One the service ended is made anew, and
+// stays held until the new one stands, so that the next pass of the join tries again (followPairingListen).
 func (self *storageComponent) syncPairingListen(ctx context.Context, networkId Id, wanted bool) error {
 	self.stateLock.Lock()
 	if ctx.Err() != nil || self.networkId == nil || *self.networkId != networkId {
@@ -743,15 +816,14 @@ func (self *storageComponent) syncPairingListen(ctx context.Context, networkId I
 		return nil
 	}
 	self.stateLock.Unlock()
-	if listener != nil {
-		select {
-		case <-listener.served:
-			// the service ended the registration, so no device finds this one: the island lists itself anew
-			self.dropPairingListener(listener)
-		default:
-			listener.StoreChanged()
-			return nil
-		}
+	ended := listener
+	switch {
+	case listener == nil:
+	case listener.ended():
+		listener.Close()
+	default:
+		listener.StoreChanged()
+		return nil
 	}
 	ref := self.sidecar.currentStoreRef()
 	if ref.Mode != StorageModeIsland || len(ref.GenesisSha256) == 0 {
@@ -768,7 +840,7 @@ func (self *storageComponent) syncPairingListen(ctx context.Context, networkId I
 		return err
 	}
 	self.stateLock.Lock()
-	if ctx.Err() != nil || self.service != service || self.pairingListener != nil {
+	if ctx.Err() != nil || self.service != service || self.pairingListener != ended {
 		// the store closed, or another call registered first
 		self.stateLock.Unlock()
 		listener.Close()
@@ -776,7 +848,75 @@ func (self *storageComponent) syncPairingListen(ctx context.Context, networkId I
 	}
 	self.pairingListener = listener
 	self.stateLock.Unlock()
+	go self.watchPairingListen(listener)
 	return nil
+}
+
+// Wakes the join's pass once the service ended listener, the island's registration: nothing else would list the island
+// again before the next limits answer, a refresh interval away.
+func (self *storageComponent) watchPairingListen(listener *StorageListener) {
+	<-listener.served
+	held := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.pairingListener == listener
+	}()
+	if held {
+		self.sidecar.storageJoin().signal(false)
+	}
+}
+
+// At each pass of the join, which every entry of the island's log wakes (storage_join.go): the streams open to the
+// island are judged by its newest state, as the network store's are, so a device that was unpaired or an agent that was
+// revoked keeps none; and a registration the service ended is made anew, off the pass's goroutine.
+func (self *storageComponent) followPairingListen() {
+	listener, relists := func() (*StorageListener, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		listener := self.pairingListener
+		if listener == nil || !listener.ended() {
+			return listener, false
+		}
+		relists := !self.relisting
+		self.relisting = true
+		return nil, relists
+	}()
+	if listener != nil {
+		listener.StoreChanged()
+	}
+	if relists {
+		go self.relistPairing()
+	}
+}
+
+// Lists the island again after its registration ended. A listing that does not stand is tried again from
+// ListenRetryInterval on, doubling to HolderRetryInterval, as the network store's is.
+func (self *storageComponent) relistPairing() {
+	err := self.sidecar.islandPairings().syncListen()
+	settings, device := self.sidecar.storageJoinSettings()
+	join := self.sidecar.storageJoin()
+	first := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.relisting = false
+		if self.stopRelist != nil {
+			self.stopRelist()
+			self.stopRelist = nil
+		}
+		if err == nil || self.closed || self.networkId == nil {
+			self.relistRetry = 0
+			return false
+		}
+		first := self.relistRetry == 0
+		self.relistRetry = storageListenRetry(self.relistRetry, settings, device)
+		self.stopRelist = clockOrReal(self.sidecar.clock).AfterFunc(self.relistRetry, func() {
+			join.signal(false)
+		})
+		return first
+	}()
+	if first {
+		self.sidecar.log.Infof("[storage]the island is not listed for its devices again yet: %s", err)
+	}
 }
 
 // Sets the person's cap on the store held, if any: storage.cap's effect at once.

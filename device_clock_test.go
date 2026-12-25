@@ -63,6 +63,7 @@ func TestDeviceClockMessages(t *testing.T) {
 // A source that measured one skew and always answers it.
 type testDeviceClockSource DeviceClockSkew
 
+// The skew it measured.
 func (self testDeviceClockSource) DeviceClockSkew() DeviceClockSkew {
 	return DeviceClockSkew(self)
 }

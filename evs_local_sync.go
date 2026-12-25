@@ -263,8 +263,8 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 
 // The engine's restart steps (DESIGN-DETAILS 8.2.9's restart row, the parts that are the sync engine's): stale git
 // lock files and half written packs removed with no git child of this mount alive, git's own writes synced from here on,
-// settle for each ref whose applied_tip is not its tip, and each branch's name index registered. The receive path's steps
-// (RECEIVED entries, resolve) are its own.
+// settle for each ref whose applied_tip is not its tip, one that fails holding back no other and settled at its next
+// replay, and each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
 func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 	if err := self.mount.removeStaleLocks(); err != nil {
 		return err
@@ -322,11 +322,14 @@ func (self *EvsGitSyncEngine) settle(ctx context.Context, refId Id) error {
 	return self.queueConflict(ctx, settled)
 }
 
-// Deletes every *.lock under the bare repository's refs/ and its packed-refs.lock (DESIGN-DETAILS 8.2.11): what a git
-// killed mid-update leaves, which would refuse every later update of that ref.
+// Deletes every *.lock under the bare repository's refs/ and its packed-refs.lock, HEAD.lock and config.lock
+// (DESIGN-DETAILS 8.2.11): what a git killed mid-update leaves, which would refuse every later update of that ref, or of
+// the settings. Only while no git child of the mount is alive.
 func (self *EvsLocalRepo) removeStaleLocks() error {
-	if err := os.Remove(filepath.Join(self.BareDir, "packed-refs.lock")); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, name := range []string{"packed-refs.lock", "HEAD.lock", "config.lock"} {
+		if err := os.Remove(filepath.Join(self.BareDir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return filepath.WalkDir(filepath.Join(self.BareDir, "refs"), func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -403,8 +406,11 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 	if ref, err = self.restartPastImport(ctx, ref, false); err != nil {
 		return nil, err
 	}
+	if ref, err = self.restartPastReseed(ctx, ref, head.Version); err != nil {
+		return nil, err
+	}
 	if head.Version < ref.Version {
-		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied (a re-seed's lowering is not built)", ErrEvsHeadForked, refId)
+		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied, and this device took no loss of it", ErrEvsHeadForked, refId)
 	}
 	through := head.Version
 	if upTo != 0 && upTo < through {

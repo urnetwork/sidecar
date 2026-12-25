@@ -696,8 +696,8 @@ func marshalDeterministic(message proto.Message) ([]byte, error) {
 }
 
 // 5c's migration states (§11.12's Migration; storage-wire-readings, QD-1714): moving answers 409 MOVING, which refuses
-// nothing, moved 409 MOVED naming the destination's mode, final, and arriving 409 REPO_KEYING, as keying's, outside
-// the migration's own route. nil for every other state, which the rest of 5c judges.
+// nothing, moved 409 MOVED naming the destination's mode, final, and arriving 409 REPO_KEYING, as keying's, a whole
+// move's saying so, outside the migration's own route. nil for every other state, which the rest of 5c judges.
 func checkMigrationState(repo *protocol.EvsRepoObject) *EvsCheckRefusal {
 	switch repo.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_MOVING:
@@ -708,7 +708,9 @@ func checkMigrationState(repo *protocol.EvsRepoObject) *EvsCheckRefusal {
 		return refusal
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
 		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
-		return newEvsCheckRefusal(EvsCheckReasonRepoArriving, "repo/ arriving")
+		refusal := newEvsCheckRefusal(EvsCheckReasonRepoArriving, "repo/ arriving")
+		refusal.Arriving = sidecar.EvsRepoWholeArrival(repo.GetState())
+		return refusal
 	}
 	return nil
 }

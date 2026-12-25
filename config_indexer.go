@@ -334,6 +334,15 @@ func (self *ConfigState) StoreIndexer() (ConfigIndexer, bool) {
 	return earliest, found
 }
 
+// Whether a store designation of the device stands behind the store indexer's, the earliest: the end of that one, which a
+// naming signs beside it, never landed.
+func (self *ConfigState) namedBehindStore(sidecarId Id) bool {
+	holder, named := self.StoreIndexer()
+	return named && holder.SidecarId != sidecarId && slices.ContainsFunc(self.Indexers(), func(indexer ConfigIndexer) bool {
+		return indexer.Store && indexer.SidecarId == sidecarId
+	})
+}
+
 // Every store designation the state holds beside subjectId's whose end the log takes, newest first: that of a suspended or
 // parked device too, which serves again once that ends. Two of the person's devices that each name a holder at once leave
 // two, of which the earliest holds; whoever names a holder next ends them all, or an older word would hold the store
@@ -714,6 +723,14 @@ func (self *ConfigAuthority) configVerifiedState() *ConfigState {
 		return nil
 	}
 	return self.client.State()
+}
+
+// The verified state of authority, nil before it stands and for an authority that is no config follower's.
+func configStateOf(authority SidecarAuthority) *ConfigState {
+	if states, ok := authority.(configStateAuthority); ok {
+		return states.configVerifiedState()
+	}
+	return nil
 }
 
 // The installed authority's newest verified state: ErrSidecarActNoAuthority with none, or with an authority that is no

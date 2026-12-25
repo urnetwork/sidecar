@@ -406,7 +406,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 			if again {
 				next = ", and is started again now that its parent's run is tainted"
 			}
-			self.log.Warningf("[harness]an agent for another device did not start: %s: %v%s", attempt.step, err, next)
+			self.log.Warningf("[harness]an agent for another device did not start: %s: %v%s", attempt.step, sshEnclaveLogged(err), next)
 		}
 		if again {
 			continue

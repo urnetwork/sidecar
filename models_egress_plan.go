@@ -13,7 +13,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"sync"
+	"sync/atomic"
 )
 
 // A plan's signed origins and the provider the person picked for its traffic.
@@ -194,13 +196,22 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 			return window.DialPinned(withoutClientTrace(ctx), host, serviceEgressHttpsPort, addrs)
 		},
 	}
-	out := request.Clone(ctx)
+	var reached atomic.Bool
+	out := request.Clone(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// from here a byte of the request may be on the wire
+		GotConn: func(httptrace.GotConnInfo) { reached.Store(true) },
+	}))
 	if definition.SignIn.Referrer != "" {
 		out.Header.Set("Referer", definition.SignIn.Referrer)
 	}
 	response, err := transport.RoundTrip(out)
 	if err != nil {
 		window.Close()
+		var refused *PlanRefusal
+		if !reached.Load() && !errors.As(err, &refused) {
+			// nothing was sent, so a renewal token it held is unspent (plan_renew.go)
+			return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "no connection reached the company")
+		}
 		return nil, err
 	}
 	response.Body = &planEgressBody{ReadCloser: response.Body, window: window}

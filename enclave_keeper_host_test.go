@@ -42,6 +42,7 @@ func (self *testEnclaveKeeperHost) EnclaveCommitment(ctx context.Context, networ
 	return self.EnclaveKeeperHost.EnclaveCommitment(ctx, networkId, enclaveId)
 }
 
+// A keeper's host over a choice of keeper, its hour set by hand.
 func newTestEnclaveKeeperHost(t *testing.T, owner bool, indexer bool) *testEnclaveKeeperHost {
 	t.Helper()
 	test := &testEnclaveKeeperHost{testEnclaveKeeperChoice: newTestEnclaveKeeperChoice(t, owner, indexer), hour: 6_000_000}

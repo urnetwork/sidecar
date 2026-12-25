@@ -55,6 +55,7 @@ func (self *testCalendarLinkRepos) versionlessAdmitted() bool {
 	return self.versionless
 }
 
+// The test's answer where it set one, else whether versionless forms are admitted.
 func (self *testCalendarLinkRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
 	if self.awaitVersionless != nil {
 		return self.awaitVersionless(ctx, timeout)
@@ -358,6 +359,7 @@ type testCalendarLinkBrokenRepo struct {
 	reads int
 }
 
+// Fails for the one repo.
 func (self *testCalendarLinkBrokenRepo) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	if repoId == self.repoId {
 		self.reads += 1

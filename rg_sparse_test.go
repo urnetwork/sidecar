@@ -51,6 +51,7 @@ type testRgSparseHost struct {
 	refuse  func(paths []string) error
 }
 
+// The paths the test rules out, the ask noted.
 func (self *testRgSparseHost) ruleOut(ctx context.Context, worktree *rgSparseWorktree, query *SearchQuery, paths []string) ([]string, error) {
 	self.asked = append(self.asked, slices.Clone(paths))
 	out := []string{}
@@ -62,6 +63,7 @@ func (self *testRgSparseHost) ruleOut(ctx context.Context, worktree *rgSparseWor
 	return out, nil
 }
 
+// Fetches the blobs of paths, or refuses, the ask noted.
 func (self *testRgSparseHost) fetch(ctx context.Context, worktree *rgSparseWorktree, paths []string) error {
 	self.fetched = append(self.fetched, slices.Clone(paths))
 	if self.refuse != nil {
