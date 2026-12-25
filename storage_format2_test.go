@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A store's second format: its header, who turns it on, and what then stands (storage_format2.go).
+
 import (
 	"context"
 	"errors"

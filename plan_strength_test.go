@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The strength a plan's signed definition gives its models (plan_strength.go).
+
 import (
 	"encoding/json"
 	"errors"

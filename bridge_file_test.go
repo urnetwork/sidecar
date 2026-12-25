@@ -815,7 +815,7 @@ func TestBridgeFilerRefusesWhatIsNotItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.filer.claimAddress(ctx, world.mcp(), view, world.laptop.sidecarId, testBridgeIpv4(100, 80, 3, 7)); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := world.filer.claimAddress(ctx, world.mcp(), view, world.laptop.sidecarId, testBridgeIpv4(100, 80, 3, 7), 0); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("an address for another sidecar_id: %v", err)
 	}
 	for _, act := range []SidecarActOrigin{SidecarActMcp, SidecarActHook} {
@@ -833,7 +833,7 @@ func TestBridgeFilerRefusesWhatIsNotItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.filer.claimAddress(ctx, world.mcp(), view, world.hostId, testBridgeIpv4(100, 80, 3, 9)); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := world.filer.claimAddress(ctx, world.mcp(), view, world.hostId, testBridgeIpv4(100, 80, 3, 9), 0); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("a second address through the map's path: %v", err)
 	}
 

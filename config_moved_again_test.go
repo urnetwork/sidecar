@@ -283,13 +283,14 @@ func TestMovedAgainIsSignedInTurn(t *testing.T) {
 // The keys a merge carried in, which wait for one of the admins to vouch for them.
 type testMovedKeys struct {
 	GkmClient
+	repoId     Id
 	owed       bool
 	vouchErr   error
 	vouchCount int
 }
 
 func (self *testMovedKeys) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (bool, error) {
-	return self.owed, nil
+	return self.owed && repoId == self.repoId, nil
 }
 
 func (self *testMovedKeys) VouchMovedForm(ctx context.Context, repoId Id) error {
@@ -308,7 +309,7 @@ func TestMovedKeysAreVouchedForInTurn(t *testing.T) {
 	state := net.log.State()
 	start := time.UnixMilli(state.TimeMs())
 	for turn, ownId := range state.movedSigners(repoId, nil) {
-		keys := &testMovedKeys{owed: true, vouchErr: errTestMovedAgainAway}
+		keys := &testMovedKeys{repoId: repoId, owed: true, vouchErr: errTestMovedAgainAway}
 		client := (&testMovedAgainStore{repoId: repoId, signerId: second.sidecarId, state: net.log.State}).client(ownId)
 		client.args = &EvsClientArgs{Gkm: keys}
 		due := time.Duration(turn) * client.settings.MovedAgainTurnWait

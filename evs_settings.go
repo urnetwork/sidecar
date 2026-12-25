@@ -348,7 +348,8 @@ type EvsSettings struct {
 	GroupFormWait      time.Duration
 	GroupFormWaitCount int
 	// A Team's directory and team record (team_repos.go): the network's first Owner device files them at once, and any
-	// other device that may waits TeamRepoOtherWait, 1 min, first, so that two do not file at once. A filing that fails
+	// other device that may waits TeamRepoOtherWait, 1 min, first, so that two do not file at once; as long after it
+	// first sees one another device filed, it asks evs whether that one stands and goes on with it if not. What fails
 	// goes again after TeamRepoRetryWait, 10 s, doubled to at most TeamRepoMaxRetryWait, 10 min. Where the log shows
 	// members and api's last word is no Team, this device asks api again as the log moves, TeamRepoTierWait, 1 min,
 	// apart.
@@ -445,6 +446,9 @@ type EvsSettings struct {
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
 	PinChainCount int
+	// How many statements' signatures a client keeps as found good, so that a walk that meets one again computes none
+	// (evs_verified_signatures.go): 8,192, at most about 2 MiB, the pushes of a few busy repos. Non-positive keeps none.
+	VerifiedSignatureCount int
 	// What evs may serve of a repo's import, its refs with it (evs_imported.go), in bytes: 1 MiB, some 18,000 refs, which
 	// is also the most a driver signs for.
 	ImportedMaxByteCount int64
@@ -507,10 +511,13 @@ type EvsSettings struct {
 	DropDeleteStartAfter time.Duration
 	// The erasure previews a client keeps for EraseFile to name: 16, the oldest out first.
 	FileErasePreviewKeepCount int
-	// The most a file's indexed text outgrows its stored bytes by, 4, and the most search documents one file erasure
-	// cuts, 256, both as mail's erasures read them (MailEraseSettings).
+	// The most a file's indexed text outgrows its stored bytes by, 4, and the most search documents of one file erasure
+	// its ref's erasure set holds at once, 256, both as mail's erasures read them (MailEraseSettings). An erasure of more
+	// goes out in parts, a CUT each (evs_index_parts.go), at most FileErasePartMaxCount of them, 64: 16,384 documents,
+	// twice what a file of EvsFileMaxByteCount gives.
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
+	FileErasePartMaxCount     int
 	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
 	// not yet: 30 s.
 	FileEraseGateWaitTimeout time.Duration
@@ -737,6 +744,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadStaleRetryCount:            4,
 		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
+		VerifiedSignatureCount:         8192,
 		ImportedMaxByteCount:           1024 * 1024,
 		ImportAskTimeout:               30 * time.Second,
 		ImportAskAgainInterval:         10 * time.Second,
@@ -763,6 +771,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileErasePreviewKeepCount:      16,
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
+		FileErasePartMaxCount:          64,
 		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The featured programs of ur.io's page (page_featured.go).
+
 import (
 	"context"
 	"encoding/json"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Who receives a network store's block set.
+
 import (
 	"errors"
 	"slices"

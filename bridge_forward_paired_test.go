@@ -317,11 +317,11 @@ func TestForwardingCommunityHandsEachPairedDevicesSignedAnswer(t *testing.T) {
 		pages, answered = append(pages, page), answered+count
 		return nil
 	}
-	if err := forwardingCommunityHandPaired(t.Context(), peers[:1], settings, 1<<20, reach, send); err != nil || len(pages) != 1 || answered != 1 {
+	if err := forwardingCommunityHandPaired(t.Context(), peers[:1], settings, 1024*1024, reach, send); err != nil || len(pages) != 1 || answered != 1 {
 		t.Fatalf("one device: %d pages, %d answers, %v", len(pages), answered, err)
 	}
 	pages, answered = nil, 0
-	if err := forwardingCommunityHandPaired(t.Context(), peers, settings, 1<<20, reach, send); err == nil || len(pages) != 1 || answered != 2 {
+	if err := forwardingCommunityHandPaired(t.Context(), peers, settings, 1024*1024, reach, send); err == nil || len(pages) != 1 || answered != 2 {
 		t.Fatalf("a silent device and one past the bound: %d pages, %d answers, %v", len(pages), answered, err)
 	}
 	if len(pages[0].Paired) != 3 {
@@ -338,7 +338,7 @@ func TestForwardingCommunityHandsEachPairedDevicesSignedAnswer(t *testing.T) {
 		}
 	}
 	pages = nil
-	if err := forwardingCommunityHandPaired(t.Context(), nil, settings, 1<<20, reach, send); err != nil || len(pages) != 1 || len(pages[0].Paired) != 1 || len(pages[0].Paired[0]) != 0 {
+	if err := forwardingCommunityHandPaired(t.Context(), nil, settings, 1024*1024, reach, send); err != nil || len(pages) != 1 || len(pages[0].Paired) != 1 || len(pages[0].Paired[0]) != 0 {
 		t.Fatalf("none paired: %+v, %v", pages, err)
 	}
 }

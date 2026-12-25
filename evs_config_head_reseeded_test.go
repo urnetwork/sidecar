@@ -23,8 +23,8 @@ func TestEvsConfigHeadReadsAReseededConfigRepo(t *testing.T) {
 	ctx := context.Background()
 	world := newEvsTestWorld(t)
 	files := map[string][]byte{
-		ConfigHeadPolicyPath: evsConfigHeadTestContent(t, ConfigHeadPolicyPath, 2<<10),
-		ConfigHeadNamesPath:  evsConfigHeadTestContent(t, ConfigHeadNamesPath, 3<<10),
+		ConfigHeadPolicyPath: evsConfigHeadTestContent(t, ConfigHeadPolicyPath, 2*1024),
+		ConfigHeadNamesPath:  evsConfigHeadTestContent(t, ConfigHeadNamesPath, 3*1024),
 	}
 	paths := slices.Sorted(maps.Keys(files))
 	version, chain := evsConfigHeadTestPush(t, world, newTestConfigNet(t).signedGenesis, files)

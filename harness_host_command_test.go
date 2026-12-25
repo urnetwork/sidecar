@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which shell commands a host takes for a build or a test (harness_host_command.go).
+
 import "testing"
 
 // DUE-18. Each shape an agent writes a build or a test in, and those that

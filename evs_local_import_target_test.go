@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An import whose target somebody pushed to while it was cut off.
+
 import (
 	"context"
 	"errors"

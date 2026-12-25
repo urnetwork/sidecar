@@ -9,8 +9,8 @@
 //	        at this one, and Effect digests them. ReadMemberProposals adds the shared inboxes whose keys the removal
 //	        or role change may take along, as the cosigner's own device finds them (config_inbox_keys.go)
 //	cosign  CosignMemberProposal reads the proposal again and signs only while its Effect is the one the person was
-//	        shown; one that closed, expired or came to do something else signs nothing. Under one presence check where
-//	        the log covers it
+//	        shown; one that closed, expired or came to do something else signs nothing, be it while the person took the
+//	        presence check. Under one such check where the log covers it
 //	who     a device of another Owner or Admin, as every verifier counts them: never the member it changes, and never
 //	        one whose member signed already
 
@@ -279,6 +279,21 @@ func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosig
 		return nil, ErrSidecarActPresence
 	}
 	cosign := &MemberCosign{Proposal: proposal}
+	act.recheck = func() error {
+		newest, err := self.MemberProposal(args.ProposalId)
+		if err != nil {
+			return err
+		}
+		if newest.Effect != args.Effect {
+			return ErrMemberProposalChanged
+		}
+		if !newest.MaySign {
+			return ErrMemberProposalSigner
+		}
+		// whether this signature completes it is told by who had signed by now
+		proposal, cosign.Proposal = newest, newest
+		return nil
+	}
 	proposalIdHex := hex.EncodeToString(proposal.ProposalId)
 	testHookBarrier("config.member_cosign.sign.before", proposalIdHex)
 	pins, runErr := act.Run(ctx, args.Check)
