@@ -559,7 +559,7 @@ func TestLoginDoneDaemonAsksForOneUnlock(t *testing.T) {
 
 	answers := world.call(DaemonMethodMailLoginEnd, session, params, nil)
 	shown := world.prompt()
-	if words := shown.Words(); words != "burn the address for good and delete the login for a synthetic shop (shop.example), account otter@acme.example" {
+	if words := shown.Words(); words != "leave any mailing lists, burn the address for good and delete the login for a synthetic shop (shop.example), account otter@acme.example" {
 		t.Errorf("the prompt says %q", words)
 	}
 	shown.answer <- nil
