@@ -162,3 +162,111 @@ func TestSafetyComponentScoresTheSidecarsRuns(t *testing.T) {
 		t.Errorf("the run's inputs %+v", got)
 	}
 }
+
+// The first tainted run in auto mode has the device's files fetched, off its own path: it asks, and what comes after is
+// scored. A person whose mode asks, and a build that pins no classifier, fetch nothing.
+func TestSafetyComponentFetchesAtTheFirstTaintedRun(t *testing.T) {
+	sidecar := newTestSafetySidecar(t)
+	component, err := sidecar.Safety()
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.settings.FetchRetryInterval = 0
+	asked, wanted := 0, false
+	component.wantsFetch = func(ctx context.Context) bool {
+		asked += 1
+		return wanted
+	}
+	host := newTestSafetyReleaseHost(t)
+	store := func(manifest *SafetyManifest) *SafetyModelStore {
+		return newTestSafetyStore(t, host, manifest, "ios/arm64", InferDeviceClassPhone, t.TempDir())
+	}
+	runs, err := sidecar.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// registers one input of a new tainted run, and answers its score once the fetch it started has ended
+	read := func(when string) *SafetyScore {
+		t.Helper()
+		runId := createTestRun(t, runs)
+		if err := runs.Taint(context.Background(), runId, RunTaintUntrustedData); err != nil {
+			t.Fatal(err)
+		}
+		component.Inputs().Cover(runId, 1)
+		component.Inputs().Register(runId, &SafetyInputItem{Pointer: "/text", Text: "the"})
+		ctx, cancel := context.WithTimeout(context.Background(), testSafetyWait)
+		defer cancel()
+		if err := component.Inputs().Wait(ctx, runId); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		component.fetches.Wait()
+		got := component.Inputs().RunInputs(runId)
+		if len(got.Inputs) != 1 {
+			t.Fatalf("%s, the run's inputs are %+v", when, got)
+		}
+		return got.Inputs[0].Score
+	}
+
+	component.SetRuntime(&testSafetyScriptedScorer{}, store(&SafetyManifest{Version: safetyManifestVersion}))
+	if score := read("with nothing pinned"); score != nil || asked != 0 {
+		t.Fatalf("a build that pins no classifier scored %+v and read the mode %d times", score, asked)
+	}
+	component.SetRuntime(&testSafetyScriptedScorer{}, store(testSafetyStoreManifest(t, host, "linux/amd64", true)))
+	if score := read("in ask mode"); score != nil || asked != 1 || len(host.taken()) != 0 {
+		t.Fatalf("a person whose mode asks: score %+v after %d looks at the mode", score, asked)
+	}
+	wanted = true
+	if score := read("at the first tainted run"); score != nil {
+		t.Fatalf("the first run was scored before the files were here: %+v", score)
+	}
+	if requests := host.taken(); len(requests) == 0 {
+		t.Fatal("the first tainted run in auto mode fetched nothing")
+	}
+	if score := read("at the second"); score == nil || asked != 2 {
+		t.Fatalf("a run after the fetch has the score %+v after %d looks at the mode", score, asked)
+	}
+	if requests := host.taken(); len(requests) != 0 {
+		t.Fatalf("files in place were asked for again: %q", requests)
+	}
+}
+
+// The files are fetched only where the member's mode, their device and the network all let the check decide.
+func TestSafetyFetchFollowsWhoDecides(t *testing.T) {
+	for _, c := range []struct {
+		capable bool
+		mode    testSafetyMode
+		kinds   []SidecarActionKind
+		want    bool
+	}{
+		{capable: true, mode: testSafetyMode{auto: true, acknowledged: true}, kinds: safetyAutoKinds, want: true},
+		{capable: true, mode: testSafetyMode{auto: true}, kinds: safetyAutoKinds, want: true},
+		{capable: true, mode: testSafetyMode{acknowledged: true}, kinds: safetyAutoKinds},
+		{capable: true, mode: testSafetyMode{auto: true, err: errors.New("unread")}, kinds: safetyAutoKinds},
+		{capable: true, mode: testSafetyMode{auto: true, acknowledged: true}},
+		{mode: testSafetyMode{auto: true, acknowledged: true}, kinds: safetyAutoKinds},
+	} {
+		sources := &SafetyAutoSources{
+			AutoCapable: func(memberId Id) (bool, error) { return c.capable, nil },
+			Mode:        &c.mode,
+			Policy:      &testSafetyPolicy{kinds: c.kinds},
+		}
+		if got := safetyDecidesAlone(t.Context(), NewId(), sources); got != c.want {
+			t.Errorf("a device that may decide %t, mode %+v, with %d kinds allowed: fetches %t, want %t", c.capable, c.mode, len(c.kinds), got, c.want)
+		}
+	}
+}
+
+// The Sidecar's own approver asks its calendar component for a calendar write's facts: a request of any other kind has
+// none.
+func TestSafetyAutoApproverReadsCalendarFacts(t *testing.T) {
+	approver, err := newTestSafetySidecar(t).SafetyAutoApprover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approver.args.Calendar == nil {
+		t.Fatal("the approver has no reader of a calendar write's facts, so every tainted one asks")
+	}
+	if facts, err := approver.args.Calendar(t.Context(), &StoredApprovalRequest{}); err == nil {
+		t.Fatalf("a request naming no calendar write has facts: %+v", facts)
+	}
+}
