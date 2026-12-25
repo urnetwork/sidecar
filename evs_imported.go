@@ -345,6 +345,7 @@ type evsImportUnanswered struct {
 	at    time.Time
 }
 
+// The words told beside the fork, the cause at their end.
 func (self *evsImportUnanswered) Error() string {
 	return fmt.Sprintf("the ask for an import that would explain it came to nothing: %v", self.cause)
 }
