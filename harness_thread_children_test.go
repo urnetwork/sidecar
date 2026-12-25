@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A child's open threads until its root ends (harness_thread_children.go).
+
 import (
 	"context"
 	"encoding/json"

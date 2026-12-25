@@ -201,6 +201,12 @@ func TestADeviceHoldsToTheVetoItSigned(t *testing.T) {
 		if items := testPendingOfKind(t, device.sidecar, SidecarApprovalRecoveryUnseen); len(items) != 0 {
 			t.Errorf("%s: the offer is open still", row.name)
 		}
+		// a device that applied the recovery was asked about it as of any device none of its own let in; one that refused it
+		// is asked nothing of a device its person has just revoked
+		asked, alarmed := testPendingOfKind(t, device.sidecar, SidecarApprovalAdmissionAlarm), device.events.of(SidecarEventAdmissionAlarm)
+		if want := map[bool]int{true: 1}[row.late]; len(asked) != want || len(alarmed) != want {
+			t.Errorf("%s: asked %d times and alarmed %d times about the recovered device's admission", row.name, len(asked), len(alarmed))
+		}
 	}
 }
 

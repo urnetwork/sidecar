@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An import's pull request, from its card to the host (program_import_pull_wait.go).
+
 import (
 	"context"
 	"errors"

@@ -153,7 +153,7 @@ type HarnessCall struct {
 	// credential substitution by the service.
 	dispatchHash []byte
 	// Whether the call asks for its crossing before it starts, and the enclave of the yes it then got, for the one
-	// crossing its tool makes (crossAhead).
+	// crossing its tool makes in each attempt (crossAhead, executeOnHost).
 	crossingAhead bool
 	crossed       *harnessCrossingView
 	toolCallId    string

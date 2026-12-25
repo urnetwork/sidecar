@@ -61,6 +61,9 @@ type GkmCreateGroupArgs struct {
 	Inbox protocol.RepoInbox
 	// The member an owner-bound repo belongs to, nil for any other.
 	OwnerMemberId *Id
+	// A group another device formed is as good, once this device holds its key: any admin's device finishes a Team's
+	// directory or record (team_repos.go). ErrGkmGroupFormed while it holds none.
+	FormedByAny bool
 }
 
 // A key client that says whether it holds a key of a repo and when it next takes one, as GkmConfigJoiner does.

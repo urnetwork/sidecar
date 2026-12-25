@@ -104,6 +104,50 @@ func TestStreamPeerTimeoutResets(t *testing.T) {
 	testStreamsSettled(t, a)
 }
 
+// A peer that is simply off, with a thousand streams open toward it: the asks for a new contract go by the peer and not by
+// the stream, two in all, and end with its streams at the bound, however long it stays away.
+func TestStreamSilenceAsksForAContractByThePeer(t *testing.T) {
+	const streamCount = 1000
+	pair, a, b := newTestStreamSides(t, func(settings *SidecarProtocolSettings) {
+		// small windows, so that a peer's credit holds this many
+		settings.StreamInitialWindowByteCount = 1024
+		settings.StreamMinWindowByteCount = settings.StreamPeerCreditByteCount / (2 * streamCount)
+	})
+	incomings := testStreamAccepting(t, a, testStreamTarget)
+	accepted := make([]*SubprotocolStream, streamCount)
+	for i := range accepted {
+		_, accepted[i] = testStreamOpen(t, b, a, incomings, nil)
+	}
+	start := a.clock.Now()
+	testAwaitStreamKeepaliveArmed(t, a, start.Add(a.settings.PingTimeout))
+	testPartition(pair, b)
+
+	at := time.Duration(0)
+	for _, next := range []time.Duration{
+		a.settings.PingTimeout,
+		a.settings.PingTimeout + a.settings.ContractRenewTimeout,
+		a.settings.PingTimeout + 2*a.settings.ContractRenewTimeout,
+		a.settings.PeerSilenceTimeout,
+	} {
+		testAwaitStreamKeepaliveArmed(t, a, start.Add(next))
+		a.clock.Advance(next - at)
+		at = next
+	}
+	var resetErr *StreamResetError
+	for i, stream := range accepted {
+		if _, err := stream.Read(make([]byte, 8)); !errors.As(err, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_PEER_TIMEOUT {
+			t.Fatalf("stream %d with a peer that is off reads %v", i, err)
+		}
+	}
+	// nothing more is due with it
+	testAwaitStreamKeepaliveArmed(t, a, time.Time{})
+	a.clock.Advance(time.Hour)
+	testAwaitStreamKeepaliveArmed(t, a, time.Time{})
+	if stats := a.subprotocol.StreamStats(); stats.ContractRenewCount != 2 || stats.PingCount != 1 || stats.PeerTimeoutResetCount != streamCount {
+		t.Errorf("stats %+v, want 2 asks for a contract, 1 Ping and %d resets", stats, streamCount)
+	}
+}
+
 // WEB-4's loss of Redis: the platform forgets the pair's open contract and drops what either side sends, until a new
 // contract of the pair is made. The keepalive asks for one, and the stream runs on past the bound it was silent toward.
 func TestStreamSilenceWithoutAContractEndsWithANewOne(t *testing.T) {

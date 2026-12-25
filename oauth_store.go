@@ -541,6 +541,16 @@ func (self *ConnectionStore) draft(args *ConnectionSaveArgs, me *deviceSealSelf)
 	return connection, definition, token, clientSecret, nil
 }
 
+// nil once this device knows that its network can keep a connection. An answer still on its way is waited for, since a
+// login a service gave once is lost with a refused save (PlanStore.awaitKept).
+func (self *ConnectionStore) awaitKept(ctx context.Context) error {
+	admitted, err := self.repos.awaitVersionlessAdmitted(ctx, self.settings.ConnectionGateWaitMax)
+	if err == nil && !admitted {
+		err = errConnectionVersionless
+	}
+	return err
+}
+
 // Saves a new connection: see the file header. The saved entry, as read back once written, before which the caller
 // uses none of its tokens.
 func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs) (*ConnectionEntry, error) {
@@ -554,8 +564,8 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	if me.Platform == DeviceSealPlatformPage {
 		return nil, ErrConnectionRefused
 	}
-	if !self.repos.versionlessAdmitted() {
-		return nil, errConnectionVersionless
+	if err := self.awaitKept(ctx); err != nil {
+		return nil, err
 	}
 	if !ConnectionLabelValid(args.Label, self.settings) {
 		return nil, fmt.Errorf("%w: a label outside [a-z0-9][a-z0-9-]{0,%d}", ErrConnectionInvalid, max(0, self.settings.LabelMaxByteCount-1))

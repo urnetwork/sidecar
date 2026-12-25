@@ -53,12 +53,14 @@ func (self *evsVerifiedSignatures) verify(statement *EvsStatement, identityKey [
 	return nil
 }
 
+// Whether the signature was found good and is still kept.
 func (self *evsVerifiedSignatures) holds(signature evsVerifiedSignature) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.good[signature]
 }
 
+// Keeps a signature found good, in the oldest one's place once maxCount are kept.
 func (self *evsVerifiedSignatures) keep(signature evsVerifiedSignature) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -813,6 +813,13 @@ sockets, its Redis, or     streams continue; new edge, mail and evs/store      r
                            so a Community device finds no holder or
                            receiver anew, working from its cache (owner
                            decision 816's answer 23); senders retry for days
+connect's Redis            device traffic stops within 5 s, since no message   fail over
+                           passes without a contract it shows; streams outlast
+                           about 35 s of it, and past 45 s of silence reset
+                           PEER_TIMEOUT (§6.7), opens and calls failing until
+                           it answers; where it comes back empty, open streams
+                           go on within the same bound, and traffic without one
+                           within connect's 60 s
 gkm                        reads, deposits and gated writes continue; joins    restart
                            and removals wait (§10 KF7)
 evs killed with v1         evacuation's sweep deletes them within ~26 h        none

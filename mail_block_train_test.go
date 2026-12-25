@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which of a mailbox's devices trains its filter on a decision.
+
 import (
 	"errors"
 	"testing"

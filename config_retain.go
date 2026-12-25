@@ -148,5 +148,5 @@ func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
 		}
 		baseRows[digest] = rows
 	}
-	self.baseRows = baseRows
+	self.setBaseRows(baseRows)
 }

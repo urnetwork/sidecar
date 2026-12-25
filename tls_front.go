@@ -99,6 +99,9 @@ type TlsFrontSettings struct {
 	// How often the front probes the local service for serving: 10 s, a reading. Non-positive disables the probe,
 	// and serving stays as the listener began.
 	TargetProbeInterval time.Duration
+	// How often it probes a local service that did not answer, so visitors reach an app soon after it restarts: 2 s, as
+	// a listen forward does (SidecarSocketForwardSettings.TargetProbeInterval). TargetProbeInterval bounds it.
+	TargetProbeAwayInterval time.Duration
 	// The least time between two probes, so a run of failing dials probes at most this often: 1 s, a reading.
 	TargetProbeMinInterval time.Duration
 	// net/http's bound on a request's headers after the first request, which FirstRequestTimeout bounds: 30 s,
@@ -132,8 +135,8 @@ type TlsFrontSettings struct {
 	IssuerResponseMaxByteCount int64
 	// How long the issuer's id- key set is used before it is fetched again: 1 h, a reading.
 	JwksLifetime time.Duration
-	// The least time between two fetches of the key set, so tokens under unknown kids fetch at most this often:
-	// 1 min, a reading.
+	// How long after a fetch that gave the key set a kid it lacks fetches it again, so tokens under unknown kids fetch at
+	// most this often: 1 min, a reading. A fetch that failed starts no wait.
 	JwksRefetchMinInterval time.Duration
 	// The longest path and query a login returns the visitor to; a longer one returns to /: 2 KiB, a reading.
 	ReturnPathMaxByteCount int
@@ -217,6 +220,7 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		VisitorIpv6PrefixBitCount:  64,
 		TargetDialTimeout:          5 * time.Second,
 		TargetProbeInterval:        10 * time.Second,
+		TargetProbeAwayInterval:    2 * time.Second,
 		TargetProbeMinInterval:     1 * time.Second,
 		RequestHeaderTimeout:       30 * time.Second,
 		IdleTimeout:                5 * time.Minute,
@@ -261,6 +265,7 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 func (self *TlsFrontSettings) validate() error {
 	positiveTimes := []time.Duration{
 		self.HandshakeTimeout, self.FirstRequestTimeout, self.TargetDialTimeout, self.TargetProbeMinInterval,
+		self.TargetProbeAwayInterval,
 		self.RequestHeaderTimeout, self.IdleTimeout, self.ChallengeBackdate, self.SessionLifetime, self.PreLoginLifetime,
 		self.IdTokenMaxLifetime, self.IssuerRequestTimeout, self.JwksLifetime, self.JwksRefetchMinInterval,
 		self.DeviceLoginLifetime, self.LinkCookieLifetime, self.NoticeLifetime, self.LimitsCacheTimeout,
@@ -1091,6 +1096,11 @@ func (self *TlsFront) runProbe() {
 			return
 		}
 		self.setServing(serving)
+		interval := self.settings.TargetProbeInterval
+		if !serving {
+			// no visitor's dial wakes the probe of a front that does not serve
+			interval = min(interval, self.settings.TargetProbeAwayInterval)
+		}
 		select {
 		case <-self.ctx.Done():
 		case <-self.clock.After(self.settings.TargetProbeMinInterval):
@@ -1100,7 +1110,7 @@ func (self *TlsFront) runProbe() {
 		}
 		select {
 		case <-self.ctx.Done():
-		case <-self.clock.After(self.settings.TargetProbeInterval - self.settings.TargetProbeMinInterval):
+		case <-self.clock.After(max(0, interval-self.settings.TargetProbeMinInterval)):
 		case <-self.probeWake:
 		}
 	}

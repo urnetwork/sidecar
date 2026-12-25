@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The day's budget of an agent opened with none of its own.
+
 import (
 	"testing"
 

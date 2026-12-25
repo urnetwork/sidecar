@@ -815,20 +815,23 @@ type agentsReplyTarget struct {
 // the member's me; a message's reply_to where it names the sender's own member (the person's me, for work the person
 // asked for), so a report goes there; another member's person only by such a reply_to. The caller is the agent caller,
 // or with person the member's person, whose own words it never answers. ErrAgentSendRecipient where that sender cannot
-// be verified.
+// be verified, and the label key's own error where a reply_to waits for it.
 func agentsReplyRecipient(ctx context.Context, client *AgentsClient, caller AgentName, person bool, thread *AgentThreadRead, toAll bool) (*agentsReplyTarget, error) {
 	place, err := client.placeWithRepo()
 	if err != nil {
 		return nil, err
 	}
-	labeled := client.labeler(ctx, place)
-	replyTo := func(message *AgentMessageRead) *AgentAddress {
+	labeled := client.labelReader(ctx, place)
+	replyTo := func(message *AgentMessageRead) (*AgentAddress, error) {
 		to := message.Message.ReplyTo
-		if to == nil || to.MemberId != message.Trust.Sender.MemberId || to.RepoId == (Id{}) || !labeled(to.MemberId, to.Name, to.RepoId) {
-			return nil
+		if to == nil || to.MemberId != message.Trust.Sender.MemberId || to.RepoId == (Id{}) {
+			return nil, nil
+		}
+		if holds, err := labeled(to.MemberId, to.Name, to.RepoId); err != nil || !holds {
+			return nil, err
 		}
 		copied := *to
-		return &copied
+		return &copied, nil
 	}
 	senderOf := func(message *AgentMessageRead) (*agentsReplyTarget, bool, error) {
 		trust := message.Trust
@@ -848,7 +851,10 @@ func agentsReplyRecipient(ctx context.Context, client *AgentsClient, caller Agen
 		case !trust.FromVerified:
 			return nil, false, ErrAgentSendRecipient
 		}
-		if address := replyTo(message); address != nil {
+		// without the reply_to that could not be checked, the reply would go to the agent and not to who asked for the work
+		if address, err := replyTo(message); err != nil {
+			return nil, false, err
+		} else if address != nil {
 			return &agentsReplyTarget{Address: address}, true, nil
 		}
 		if trust.Sender.Name == "" {

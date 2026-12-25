@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The addresses of a message a tap may open (mail_links.go).
+
 import (
 	"strings"
 	"testing"

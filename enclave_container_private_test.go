@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Which system runs a private command, and as which user (enclave_container_private.go).
+
 import (
 	"bytes"
 	"context"
