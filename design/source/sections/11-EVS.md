@@ -3538,7 +3538,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           history; a queued change keeps its repo's name, for a device that was off as the store left reads no head that
           names it, and a repo with no name is called "changes of" and the start of its old id; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
           brings a repository in, and the file changes are applied in the order made. Should the two stores come
-          together again they meet as two repos of one name. A change of the list of what the device listens on ends,
+          together again they meet as two repos of one name. A device that a second store leaves goes to one more
+          island, which takes the changes that waited for either store, what stayed on the island before among them. A change of the list of what the device listens on ends,
           for it writes its own again on its island. What an island cannot take stays on the device: a
           deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
           makes one of, a tag, and a branch an import refuses, as one whose files need a git-lfs object that
@@ -3559,8 +3560,11 @@ move      moving store to another indexer, or removing the store indexer, moves 
           came is not made again: what had not come stays. What the person writes or deletes on the island while older
           changes still come is newer than each of them: a write is held to the version the queue wrote last there, none
           for a path it has not written, and one that finds another stays, while a removal has nothing left to do. What
+          the queue wrote is told by its push, never by its content. One that the island takes at no try stays too, as a
+          file below a path where the person keeps a file, and with each change that stays every later one of its path,
+          of what is below it or of what holds it, a removal among them. What
           stays goes to the store left should that take the
-          device back. Until then storage.status counts it (left, apart from queued, which on an island counts what is
+          device back, held there to what the changes before it that the island took were held to. Until then storage.status counts it (left, apart from queued, which on an island counts what is
           still on its way there and on a network's store what waits for that store alone), on another network's store
           too, which takes none of it, `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
