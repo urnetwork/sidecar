@@ -623,7 +623,7 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 			return nil, inferSelectionRefused(call)
 		}
 	} else {
-		call.cacheRetention = self.fanout.retention(call, self.cacheLonger, callCtx)
+		call.cacheRetention = self.fanout.retention(call, self.remotePaths.apiForm(call.Entry), self.cacheLonger, callCtx)
 	}
 	if refused := call.confirmRemoteAdmission(callCtx); refused != nil {
 		if release != nil {

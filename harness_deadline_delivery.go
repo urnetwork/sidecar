@@ -190,9 +190,11 @@ func (self *harnessDelivery) pinned() harnessDelivery {
 
 // Keep step counts separate from the final merged gate. A step without its own
 // independent check remains open here until the run's checks pass together.
+// One whose check fails is counted again in the time that is left.
 func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 	d := &self.delivery
 	all, changed := true, false
+	failed := map[string]bool{}
 	for _, step := range steps {
 		if step.Pass == AgentWorkLater {
 			continue
@@ -209,12 +211,14 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 			data, _, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
 			if err != nil || !self.amplifier.files[name] {
 				ok = false
-				break
+				continue
 			}
 			known, err := harnessParseFile(name, data)
 			if !known || err != nil {
 				ok = false
-				break
+			}
+			if known && err != nil {
+				failed[step.Id] = true
 			}
 		}
 		if ok {
@@ -229,7 +233,25 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 		state.current.FirstChecked = min(state.current.FirstCount, len(d.passed))
 		state.lock.Unlock()
 	}
+	self.setFailedSteps(failed)
 	return all
+}
+
+// Holds the steps whose check failed, and measures again what is left of the first pass where they changed. The clock's
+// revision stays, as it does for the count: no bound moves.
+func (self *harnessAgent) setFailedSteps(failed map[string]bool) {
+	state := &self.deadline
+	state.lock.Lock()
+	same := maps.Equal(state.failed, failed)
+	state.failed = failed
+	state.lock.Unlock()
+	if same {
+		return
+	}
+	minutes := harnessDueMinutes(self.correctedPath(self.remainingPass()))
+	state.lock.Lock()
+	state.current.RemainingMinutes = minutes
+	state.lock.Unlock()
 }
 
 // Confirm that prior outputs and the original tests still stand. The
@@ -386,6 +408,7 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 		return nil
 	}
 	reading.FirstReady, reading.FirstChecked, reading.RemainingMinutes = at, reading.FirstCount, 0
+	state.failed = nil
 	self.setDeadlineWithLock(reading, at)
 	state.lock.Unlock()
 	self.recordDeliveryTime(reading)

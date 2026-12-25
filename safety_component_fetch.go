@@ -3,7 +3,8 @@
 // When a device fetches the classifier's files (DESIGN-COMPUTE §27.5's Shipping; SAFE-M13-10): at its first tainted
 // run in auto mode, never at install and never for a person whose mode asks. An input of a tainted run that finds no
 // classifier starts the fetch, off the turn's path, and stays unscored, so that run asks; the runs after it are scored
-// once the files verify. What a fetch wrote before it failed is kept, and the next one waits FetchRetryInterval.
+// once the files verify. What a fetch wrote before it failed is kept, and the next one waits FetchRetryInterval. A look
+// that wants none asked the release host nothing, so the next waits FetchLookInterval alone: the person may turn auto on.
 // A build that pins no classifier for this device, or ships its switch off, fetches nothing.
 
 package sidecar
@@ -22,8 +23,8 @@ func (self *SafetyComponent) scoringForRun(ctx context.Context) (*SafetyScoring,
 	return scoring, err
 }
 
-// Starts one fetch on the Sidecar's lifetime where the files are missing and none runs or failed just now. It returns
-// at once.
+// Starts one fetch on the Sidecar's lifetime where the files are missing and none runs, failed or was not wanted just
+// now. It returns at once.
 func (self *SafetyComponent) fetchForRun() {
 	now := self.clock.Now()
 	store := func() *SafetyModelStore {
@@ -41,7 +42,12 @@ func (self *SafetyComponent) fetchForRun() {
 	}
 	go func() {
 		defer self.fetches.Done()
-		if store.pins(self.fetchCtx) && self.wantsFetch(self.fetchCtx) {
+		wait := self.settings.FetchRetryInterval
+		switch {
+		case !store.pins(self.fetchCtx):
+		case !self.wantsFetch(self.fetchCtx):
+			wait = self.settings.FetchLookInterval
+		default:
 			self.log.Infof("[safety]fetching the classifier's files for the first tainted run")
 			if err := self.Fetch(self.fetchCtx, nil); err != nil {
 				self.log.Infof("[safety]the classifier's files were not fetched: %s", err)
@@ -51,7 +57,7 @@ func (self *SafetyComponent) fetchForRun() {
 		defer self.stateLock.Unlock()
 		self.fetching = false
 		if self.store == store {
-			self.fetchAfter = self.clock.Now().Add(self.settings.FetchRetryInterval)
+			self.fetchAfter = self.clock.Now().Add(wait)
 		}
 	}()
 }

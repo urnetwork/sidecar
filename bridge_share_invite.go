@@ -36,8 +36,11 @@
 //	RevokeShare   X: the grant's GrantRevoke, which ends the share at every host (the pin file counts only while its
 //	              grant is live).
 //	ReleaseShare  Y: a BridgeAlias release for each alias the share holds, which drain and then free their blocks.
-//	EndShare      either side, by the share's id: RevokeShare where this network's config pins the share, else
-//	              ReleaseShare.
+//	EndShare      either side, by the share's id: RevokeShare where this network's config pins the share, ReleaseShare
+//	              where it holds the share's aliases, and then the share's row at api, which binds the two networks for
+//	              what reads it (§5.15's identities, a Community network's contracts) and which neither can take up
+//	              again once it is gone. An invite nobody accepted, or whose share was never activated, is its row
+//	              alone. A row api could not be asked to drop is owed: the same act asked again finishes it.
 //
 // Errors name the rule broken, never a table's rows or a key (I-13). Safe for concurrent use.
 
@@ -51,6 +54,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/netip"
 	"slices"
 	"time"
@@ -1014,6 +1018,9 @@ func (self *BridgeFiler) RevokeShare(ctx context.Context, origin *BridgeFileOrig
 type BridgeShareEnded struct {
 	GrantId            []byte
 	ReleasedAliasCount int
+	// Why api still holds the share's row, nil once it holds none. The share has ended on this network's devices all
+	// the same.
+	RowErr error
 }
 
 // Ends a share from this network's own side of it (the file's EndShare row): a person knows a share by its id alone,
@@ -1026,18 +1033,40 @@ func (self *BridgeFiler) EndShare(ctx context.Context, origin *BridgeFileOrigin,
 	gave := slices.ContainsFunc(ReadBridgeShareGrants(acts.view.head), func(pin *bridge.BridgeShareGrant) bool {
 		return bytes.Equal(pin.GetShareId(), shareId.Bytes())
 	})
-	if gave {
+	ended := &BridgeShareEnded{}
+	acted := true
+	switch {
+	case gave:
 		filing, err := self.RevokeShare(ctx, origin, shareId)
 		if err != nil {
 			return nil, err
 		}
-		return &BridgeShareEnded{GrantId: filing.GrantId}, nil
+		ended.GrantId = filing.GrantId
+	case 0 < len(bridgeShareAliasesHeld(acts.view.ledger, shareId)):
+		if ended.ReleasedAliasCount, err = self.ReleaseShare(ctx, origin, shareId); err != nil {
+			return nil, err
+		}
+	default:
+		acted = false
 	}
-	released, err := self.ReleaseShare(ctx, origin, shareId)
-	if err != nil {
-		return nil, err
+	// the log's side went first: the hosts serve the share by its grant, which ends even where api cannot be asked
+	testHookBarrier("bridge_share.end.before", shareId.String())
+	rowErr := acts.api.EndBridgeShare(ctx, shareId)
+	testHookBarrier("bridge_share.end.after", shareId.String())
+	refusal := (*SidecarApiError)(nil)
+	gone := errors.As(rowErr, &refusal) && refusal.Status == http.StatusNotFound
+	switch {
+	case rowErr == nil:
+	case gone && acted:
+		// the other network ended it first
+	case gone:
+		return nil, fmt.Errorf("%w: this network has no such share", ErrBridgeFileRefused)
+	case acted:
+		ended.RowErr = rowErr
+	default:
+		return nil, fmt.Errorf("%w: the share's end was not taken: %w", ErrBridgeFileUncertain, rowErr)
 	}
-	return &BridgeShareEnded{ReleasedAliasCount: released}, nil
+	return ended, nil
 }
 
 // Ends a share this network accepted (the file's ReleaseShare row): each alias it holds is released and drains.

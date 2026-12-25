@@ -6,8 +6,8 @@
 // nothing else to go by:
 //
 //	derived    ur/index and ur/lfs, which export never writes (§11.11, §11.14)
-//	record     a log of the agents' record or its merge stream, which RECORD.md section 9 has a person export with who,
-//	           confirm and receipt rows of its own; one a caller names is exported
+//	record     a log of the agents' record, its merge stream or a vouch for one, which RECORD.md section 9 has a person
+//	           export with who, confirm and receipt rows of its own; one a caller names is exported
 //	helper     an unfinished import's helper ref, which goes when the import ends (DESIGN-DETAILS 8.2.6)
 //	unnamed    a ref whose name does not open with the keys this device holds or stands nowhere in the store, and a ref
 //	           of files under a name git has no ref of
@@ -27,13 +27,6 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// One ref an export did not write, and why, in words a person reads.
-type EvsExportLeftOut struct {
-	// Its git name, refs/heads/<b> or refs/tags/<t>; its ref id's hex where no key opens its name.
-	GitRef string
-	Reason string
-}
 
 // Whether git takes a full ref name (git check-ref-format's rules): one it does not would be a line git misreads in
 // packed-refs.
@@ -70,7 +63,9 @@ func evsExportLeftOutReason(refName []byte, named bool) string {
 	if ownerId, owned := EvsOwnedRefOwner(refName); owned && bytes.Equal(refName, RecordStreamRefName(ownerId)) {
 		return "a log of the agents' record, which ur record export writes"
 	}
-	if _, _, merge := recordMergeStreamOf(refName); merge {
+	_, _, merge := recordMergeStreamOf(refName)
+	_, _, _, vouch := recordMergeVouchOf(refName)
+	if merge || vouch {
 		return "a log of the agents' record, which ur record export writes"
 	}
 	if !evsExportGitTakes(EvsGitRefOfName(refName)) {

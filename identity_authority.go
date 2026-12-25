@@ -58,7 +58,7 @@ type SidecarRecoveryWindow struct {
 	// (QD-1034).
 	RecoverySigned bool
 	// activated: the log reversed it since. This device refused the activation, holding a veto, and applies it only now,
-	// with the reversal (§7.9's precedence row), or it reads the activation only after the recovered device was revoked.
+	// with the reversal (§7.9's precedence row).
 	Reversed bool
 }
 

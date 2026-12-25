@@ -3,7 +3,8 @@
 // record_evs_merge.go's merge streams over the evs engine (§11.12's vault row, §11.13.1's boundary row): what
 // RunRecordStreamsSuite's merge cases do not hold a binding to. A push of headers alone, which has no key slot; a
 // stream found by its name after the repo's key rotated; a push after the close, which readers refuse; and a merge
-// ref kept in the driver's own store across a restart. Synthetic values only.
+// ref kept in the driver's own store across a restart. And another admin's vouch for a closed stream, over a rotation and
+// a restart. Synthetic values only.
 
 package sidecar_test
 
@@ -81,10 +82,20 @@ func (self *recordEvsMergeTest) head() *sidecar.RecordMergeHead {
 // Closes the driver's merge stream at head, with the EvsMoved it signed.
 func (self *recordEvsMergeTest) close(driver *sidecar.RecordEvsStreams, head *sidecar.RecordMergeHead) []byte {
 	self.t.Helper()
+	moved := self.moved(self.driverId, head)
+	if err := driver.CloseMerged(self.t.Context(), self.repoId, self.migrationId, moved); err != nil {
+		self.t.Fatalf("the close: %v", err)
+	}
+	return moved
+}
+
+// The EvsMoved a sidecar signs of the merge stream at head.
+func (self *recordEvsMergeTest) moved(signerId sidecar.Id, head *sidecar.RecordMergeHead) []byte {
+	self.t.Helper()
 	signer := func() *sidecartest.FakeGkmSigner {
 		self.world.stateLock.Lock()
 		defer self.world.stateLock.Unlock()
-		return self.world.signerWithLock(self.driverId)
+		return self.world.signerWithLock(signerId)
 	}()
 	moved, err := sidecar.SignEvsMoved(signer.Sign, &sidecar.EvsMovedArgs{
 		RepoId: self.repoId, RefId: head.RefId, Version: head.Version, Chain: [32]byte(head.Chain),
@@ -92,9 +103,6 @@ func (self *recordEvsMergeTest) close(driver *sidecar.RecordEvsStreams, head *si
 	})
 	if err != nil {
 		self.t.Fatal(err)
-	}
-	if err := driver.CloseMerged(self.t.Context(), self.repoId, self.migrationId, moved); err != nil {
-		self.t.Fatalf("the close: %v", err)
 	}
 	return moved
 }
@@ -152,6 +160,52 @@ func TestRecordEvsMergeStreamShowsAPushPastItsClose(t *testing.T) {
 	past := test.head()
 	if past.Version != 3 || bytes.Equal(past.Chain, head.Chain) || !bytes.Equal(past.Moved, moved) {
 		t.Fatalf("a merge stream pushed past its close reads %+v", past)
+	}
+}
+
+// Another admin's vouch is a ref of its own: the stream it is for reads as it did, a reader that opens the repo after its
+// key rotated finds it, and the binding a restart makes knows the one that stands and files no second.
+func TestRecordEvsMergeVouchStandsBesideItsStream(t *testing.T) {
+	test := newRecordEvsMergeTest(t)
+	driver := test.driver()
+	if err := test.push(driver, true, "e/0/0/1"); err != nil {
+		t.Fatal(err)
+	}
+	moved := test.close(driver, test.head())
+	closed := test.head()
+	if len(closed.Vouches) != 0 {
+		t.Fatalf("a stream nobody vouched for reads %+v", closed)
+	}
+	adminId := sidecar.NewId()
+	if err := test.world.Grant(test.repoId, adminId, sidecartest.RecordStreamsScope{Read: true, Write: true, Admin: true}); err != nil {
+		t.Fatal(err)
+	}
+	client, store := test.world.newClient(adminId, sidecartest.NewFakeStore().Root()), sidecartest.NewFakeStore().Root()
+	vouch := test.moved(adminId, closed)
+	if err := test.world.streamsOn(adminId, client, store).VouchMerged(t.Context(), test.repoId, test.driverId, test.migrationId, vouch); err != nil {
+		t.Fatalf("the vouch: %v", err)
+	}
+	test.world.SetGateClosed(test.repoId, true)
+	test.world.SetGateClosed(test.repoId, false)
+	if err := test.world.streamsOn(adminId, client, store).VouchMerged(t.Context(), test.repoId, test.driverId, test.migrationId, test.moved(adminId, closed)); err != nil {
+		t.Fatalf("the vouch again after a restart: %v", err)
+	}
+	vouched := test.head()
+	if vouched.Version != closed.Version || !bytes.Equal(vouched.Chain, closed.Chain) || !bytes.Equal(vouched.Moved, moved) ||
+		len(vouched.Vouches) != 1 || !bytes.Equal(vouched.Vouches[0], vouch) {
+		t.Fatalf("the merge stream reads %+v with its vouch", vouched)
+	}
+	reader := test.world.For(test.readerId)
+	versions, err := reader.(sidecar.RecordMergeStreams).ReadMerged(t.Context(), test.repoId, test.driverId, test.migrationId, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sidecar.CloseRecordStreamVersions(versions)
+	if len(versions) != 1 || len(versions[0].Entries) != 1 {
+		t.Fatalf("the merge stream's versions read %+v", versions)
+	}
+	if streams, err := reader.Streams(t.Context(), test.repoId); err != nil || len(streams) != 0 {
+		t.Fatalf("the vouch among the streams: %+v, %v", streams, err)
 	}
 }
 

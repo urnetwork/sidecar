@@ -5,7 +5,9 @@
 //	admission_alarm      on member M's devices, every admission under M none of them signed, recovery-key ones
 //	                     included; approval_pending beside it for one M has not consented
 //	recovery_rebind      on each of M's devices, every RecoveryRebind of M it did not itself sign, another device of
-//	                     M's included, and each binding of M a cascade voids
+//	                     M's included, each binding of M a cascade voids, and each compromise rebind, its own too. For
+//	                     the last two it names the span this device's keychain.wrap was sealed to the code that goes:
+//	                     a backup from inside it opens with that code
 //	recovery_window      on every member device, while an authority statement with a recovery-key signature is
 //	                     pending, from its window start p
 //	recovery_unseen      when the window activates under 72 h minus 10 min after this device applied p, or though
@@ -18,15 +20,17 @@
 //
 // §7.9's time row compares device-local application times, never api's entry times, which are server-asserted: so
 // the watcher keeps, per window, the time this device applied p, by its own clock. What it has raised persists in
-// the core namespace's alarms record with the newest entry it applied, so an entry that comes again raises nothing twice
-// (at least once: a kill between an alarm and its record raises it once more). Each alarm
-// that a person answers also opens an approval item, which PendingApprovals lists until DecideApproval closes it, and
-// again, under a new id, where the statement of their answer was refused or lapsed (identity_approvals.go).
+// the core namespace's alarms record with the newest entry it applied, so an entry it is told again raises nothing
+// twice (at least once: a kill between an alarm and its record raises it once more). Each alarm that a person answers
+// also opens an approval item, which PendingApprovals lists until DecideApproval closes it, and again, under a new id,
+// where the statement of their answer was refused or lapsed (identity_approvals.go).
 //
-// Entries go by without a call: those the log took while this device was off and read before the watcher stood, those
-// past api's retention point, and one a kill came after. What they brought is read from the verified state's rows, at
-// each install and at each entry that does not follow the one recorded (missedAlarmEntries, config_missed_entries.go),
-// so an admission or a recovery nobody at this device saw is told all the same.
+// The config client keeps an entry before it tells it (QD-669) and tells it once, so what the watcher missed never comes
+// again by itself: the entries a device applied after a start, before its authority was installed, as after each stretch
+// it was off; and those applied while the keychain was locked or did not take the record. So the record's newest entry
+// says where to go on, and at each installation, at each entry past the next one and as the keychain opens again the
+// watcher has the log told from there (config_client_replay.go). A device with no record yet begins at its own
+// admission. A window that opened and closed meanwhile is told by how it ended alone.
 //
 // head_alarm, member_added, member_removed, key_changed and refused come from the components that see them (§6.4's
 // HeadStopState, gkm's upkeep, the MLS groups), which relay them through Sidecar.Alarm. Evidence and events carry
@@ -130,9 +134,12 @@ type sidecarApprovalRecord struct {
 type sidecarAlarmRecord struct {
 	Version int `json:"version"`
 	// the newest entry applied
-	AppliedThrough uint64                         `json:"applied_through"`
-	Windows        map[string]*sidecarAlarmWindow `json:"windows"`
-	Items          []*sidecarApprovalRecord       `json:"items"`
+	AppliedThrough uint64 `json:"applied_through"`
+	// the log that entry is of, by its genesis: a device that joined another store's log goes by another's positions.
+	// Empty in a record written before it was kept, which is of the log at hand
+	LogGenesis []byte                         `json:"log_genesis,omitempty"`
+	Windows    map[string]*sidecarAlarmWindow `json:"windows"`
+	Items      []*sidecarApprovalRecord       `json:"items"`
 	// admissions_near_cap was raised at this count, so it raises again only once the count rises past it
 	NearCapRaisedCount int `json:"near_cap_raised_count,omitempty"`
 	// the AdminSet's members as the newest entry that named them left it, whose devices veto and alarm near the cap
@@ -141,7 +148,14 @@ type sidecarAlarmRecord struct {
 
 // The watcher's state on a Sidecar, under its own lock.
 type sidecarAlarms struct {
+	// held from reading how far the record goes to recording what came after, so an installation and an entry, which come
+	// on goroutines of their own, raise nothing twice. Taken before stateLock, and never held while an event goes out
+	entryLock sync.Mutex
 	stateLock sync.Mutex
+	// the record may lack entries this device applied: none was read, or it did not take them
+	behind bool
+	// the items told of though the record did not take them, so a record that goes on failing tells of each once
+	unrecorded map[Id]bool
 	// the subscription to the installed authority's entries
 	removeCallback func()
 	// config_admissions as GET /sidecar/limits last answered it (QD-250; identity_cleanup.go reads it), which
@@ -208,9 +222,7 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 		self.alarms.removeCallback = remove
 	}()
 	// what this authority's state holds already comes in no entry
-	if identity, pin := self.currentIdentity(), authority.Pin(); identity != nil && pin != nil {
-		self.raiseAlarms(authority, identity, self.missedAlarmEntries(authority, identity, pin.GetVersion()))
-	}
+	self.applyAlarmEntry(authority, nil)
 	self.closeSettledItems(authority)
 	self.settleOwnProposals(authority, nil, false)
 	self.watchOwnProposals()
@@ -220,7 +232,7 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 
 // Whether the entry bound, replaced or voided a member's recovery code.
 func sidecarRecoveryBindingMoved(entry *SidecarAuthorityEntry) bool {
-	return entry.Landed || 0 < len(entry.VoidedBindings) || slices.ContainsFunc(entry.Effects, func(effect *SidecarAuthorityEffect) bool {
+	return 0 < len(entry.VoidedBindings) || slices.ContainsFunc(entry.Effects, func(effect *SidecarAuthorityEffect) bool {
 		return effect.Type == bridge.SignedType_SIGNED_RECOVERY_BIND || effect.Type == bridge.SignedType_SIGNED_RECOVERY_REBIND
 	})
 }
@@ -359,6 +371,19 @@ type sidecarAlarmFacts struct {
 	admissions map[Id]*sidecarAlarmAdmissionFacts
 }
 
+// One entry the watcher applies, with its facts; standing for what the newest state holds, which is no entry.
+type sidecarAlarmStep struct {
+	entry    *SidecarAuthorityEntry
+	facts    *sidecarAlarmFacts
+	standing bool
+}
+
+// One alarm, and the item that asks about it.
+type sidecarRaisedAlarm struct {
+	event  SidecarEvent
+	itemId Id
+}
+
 // One admission's facts.
 type sidecarAlarmAdmissionFacts struct {
 	unsigned    bool
@@ -390,9 +415,12 @@ func sidecarReadAlarmFacts(authority SidecarAuthority, identity *SidecarIdentity
 		devices := slices.DeleteFunc(authority.MemberDevices(facts.memberId), func(device *AclSidecar) bool {
 			return device.Row == nil || bytes.Equal(device.Row.GetSidecarId(), admittedId.Bytes())
 		})
+		// a device revoked since waits for nobody's consent, though one that heard of it late still says it was let in
+		admitted := authority.Admission(admittedId)
+		revoked := admitted != nil && admitted.Row != nil && admitted.Row.GetRevokedAt() != 0
 		facts.admissions[admittedId] = &sidecarAlarmAdmissionFacts{
 			unsigned: !sidecarSignedByOneOf(effect.Signers, devices),
-			unconsented: !admit.GetEphemeral() && !authority.Consented(admittedId, facts.memberId) &&
+			unconsented: !revoked && !admit.GetEphemeral() && !authority.Consented(admittedId, facts.memberId) &&
 				!sidecarEnclaveConsented(authority, admit, effect.Signers, facts.memberId),
 		}
 	}
@@ -408,114 +436,251 @@ func sidecarEnclaveConsented(authority SidecarAuthority, admit *protocol.Sidecar
 	})
 }
 
-// Applies one entry, after what the alarms missed before it; a landing brings nothing but what was missed.
+// Applies one entry, nil for none, and whatever the log holds before it that the record lacks: raises their alarms,
+// records them and the windows, then emits, once per entry.
 func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarAuthorityEntry) {
-	if entry == nil || entry.Pin == nil {
+	if entry != nil && entry.Pin == nil {
 		return
+	}
+	if entry != nil && entry.Landed {
+		// it brings nothing but what came before it
+		entry = nil
 	}
 	identity := self.currentIdentity()
 	if identity == nil {
+		self.noteAlarmsBehind(true)
 		return
 	}
-	through := entry.Pin.GetVersion()
-	if !entry.Landed && 0 < through {
-		through -= 1
-	}
-	self.raiseAlarms(authority, identity, append(self.missedAlarmEntries(authority, identity, through), entry))
-}
-
-// The entries up to through that no callback told these alarms of, as authority's state still shows them: nil where they
-// saw every one, for a device that raises no alarm, and for an authority that is no config follower's. A device's alarms
-// begin at its own admission.
-func (self *Sidecar) missedAlarmEntries(authority SidecarAuthority, identity *SidecarIdentity, through uint64) []*SidecarAuthorityEntry {
-	state := configStateOf(authority)
-	if state == nil {
-		return nil
-	}
-	row := state.SidecarRow(identity.SidecarId)
-	memberId, untagged := configRowMember(row)
-	if !untagged || row.GetRevokedAt() != 0 || row.GetEphemeral() {
-		return nil
-	}
-	var held []*sidecarAlarmWindow
-	appliedThrough, err := func() (uint64, error) {
-		self.alarms.stateLock.Lock()
-		defer self.alarms.stateLock.Unlock()
-		record, err := self.loadAlarmRecord()
-		if err != nil {
-			return 0, err
-		}
-		for _, window := range record.Windows {
-			copied := *window
-			held = append(held, &copied)
-		}
-		return record.AppliedThrough, nil
-	}()
-	if err != nil {
-		self.log.Warningf("[identity]what the alarms missed was not read: %s", err)
-		return nil
-	}
-	if through <= appliedThrough {
-		return nil
-	}
-	entries := state.missedEntries(memberId, max(appliedThrough, configAdmissionSince(row)), through)
-	last := entries[len(entries)-1]
-	last.Windows = append(last.Windows, state.foldedWindows(held, through)...)
-	return entries
-}
-
-// Raises the alarms of entries, in order, records them and the windows, then emits, once per entry. The verified state
-// is read first, outside the record's lock; the follower delivers one entry at a time, and an install may meet one.
-func (self *Sidecar) raiseAlarms(authority SidecarAuthority, identity *SidecarIdentity, entries []*SidecarAuthorityEntry) {
-	if len(entries) == 0 {
-		return
-	}
-	facts := make([]*sidecarAlarmFacts, len(entries))
-	for i, entry := range entries {
-		facts[i] = sidecarReadAlarmFacts(authority, identity, entry)
-	}
-	events := []SidecarEvent{}
-	askedAgain := false
-	err := func() error {
-		self.alarms.stateLock.Lock()
-		defer self.alarms.stateLock.Unlock()
-		record, err := self.loadAlarmRecord()
-		if err != nil {
-			return err
-		}
-		applied := false
-		for i, entry := range entries {
-			n := entry.Pin.GetVersion()
-			if n <= record.AppliedThrough {
-				// raised already
-				continue
-			}
-			events = append(events, self.alarmsOfEntry(facts[i], identity, entry, record)...)
-			record.AppliedThrough = n
-			applied = true
-		}
-		if !applied {
-			return nil
-		}
-		askedAgain = slices.ContainsFunc(record.Items, (*sidecarApprovalRecord).asksAgain)
-		return self.persistAlarmRecord(record)
-	}()
-	if err != nil {
-		// the next entry finds this one missed, and raises them again
+	raised, unheard, askedAgain, err := self.recordEntryAlarms(authority, identity, entry)
+	if err != nil && !errors.Is(err, ErrSidecarNoIdentity) {
 		self.log.Warningf("[identity]an entry's alarms were not recorded: %s", err)
 	}
-	for _, event := range events {
-		self.emitEvent(event)
+	for _, alarm := range raised {
+		self.emitEvent(alarm.event)
 	}
 	if askedAgain {
 		self.closeSettledItems(authority)
 	}
+	// the acts this device signed among what it had not heard, as applyOwnProposalEntry opens them
+	opened := false
+	for _, unheardEntry := range unheard {
+		if unheardEntry.Signed == nil || !sidecarSignedBy(unheardEntry.Signers, identity.SidecarId) {
+			continue
+		}
+		if item := self.ownProposalOfEntry(authority, unheardEntry); item != nil {
+			opened = true
+			if _, err := self.openOwnProposal(item); err != nil {
+				self.log.Warningf("[identity]a proposal that waits for others was not recorded: %s", err)
+			}
+		}
+	}
+	if opened {
+		self.settleOwnProposals(authority, nil, false)
+	}
 }
 
-// The alarms one entry raises on this device, given facts, recorded in record. Runs under the alarm lock and calls
-// nothing outside this sidecar.
-func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarIdentity, entry *SidecarAuthorityEntry, record *sidecarAlarmRecord) []SidecarEvent {
-	events := []SidecarEvent{}
+// applyAlarmEntry's work on the record: what it raised, the entries it was told only now that follow what the record
+// held, and whether an item is asked again.
+func (self *Sidecar) recordEntryAlarms(authority SidecarAuthority, identity *SidecarIdentity, entry *SidecarAuthorityEntry) (raised []sidecarRaisedAlarm, unheard []*SidecarAuthorityEntry, askedAgain bool, returnErr error) {
+	self.alarms.entryLock.Lock()
+	defer self.alarms.entryLock.Unlock()
+	defer func() {
+		self.noteAlarmsBehind(returnErr != nil)
+	}()
+	record, err := func() (*sidecarAlarmRecord, error) {
+		self.alarms.stateLock.Lock()
+		defer self.alarms.stateLock.Unlock()
+		return self.loadAlarmRecord()
+	}()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	// the verified state is read outside the record's lock
+	steps, start := self.missedAlarmSteps(authority, identity, record, entry)
+	if start == nil || start.through == record.AppliedThrough {
+		for _, step := range steps {
+			if !step.standing {
+				unheard = append(unheard, step.entry)
+			}
+		}
+	}
+	if len(steps) == 0 && entry != nil {
+		steps = append(steps, &sidecarAlarmStep{entry: entry, facts: sidecarReadAlarmFacts(authority, identity, entry)})
+	}
+	if len(steps) == 0 {
+		return nil, nil, false, nil
+	}
+
+	self.alarms.stateLock.Lock()
+	defer self.alarms.stateLock.Unlock()
+	record, err = self.loadAlarmRecord()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	before, err := json.Marshal(record)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if start != nil {
+		record.startAt(start)
+	}
+	for _, step := range steps {
+		n := step.entry.Pin.GetVersion()
+		if !step.standing && n <= record.AppliedThrough {
+			// told again: raised already
+			continue
+		}
+		raised = append(raised, self.alarmsOfEntry(step.facts, identity, step.entry, record)...)
+		record.AppliedThrough = max(record.AppliedThrough, n)
+	}
+	// nothing is told of a question that a later one of these entries answered
+	raised = slices.DeleteFunc(raised, func(alarm sidecarRaisedAlarm) bool {
+		return self.alarms.unrecorded[alarm.itemId] || slices.ContainsFunc(record.Items, func(item *sidecarApprovalRecord) bool {
+			return item.ItemId == alarm.itemId && item.Decided
+		})
+	})
+	askedAgain = slices.ContainsFunc(record.Items, (*sidecarApprovalRecord).asksAgain)
+	if after, err := json.Marshal(record); err == nil && bytes.Equal(before, after) {
+		return raised, unheard, askedAgain, nil
+	}
+	if err := self.persistAlarmRecord(record); err != nil {
+		if self.alarms.unrecorded == nil {
+			self.alarms.unrecorded = map[Id]bool{}
+		}
+		for _, alarm := range raised {
+			self.alarms.unrecorded[alarm.itemId] = true
+		}
+		return raised, unheard, askedAgain, err
+	}
+	self.alarms.unrecorded = nil
+	return raised, unheard, askedAgain, nil
+}
+
+// Where a record goes on in a log it holds nothing of: the log's genesis, and the entry it takes as applied.
+type sidecarAlarmStart struct {
+	logGenesis []byte
+	through    uint64
+}
+
+// Goes on at start, in a log this record held nothing of. What it held of another log's windows is over: nothing here
+// moves them.
+func (self *sidecarAlarmRecord) startAt(start *sidecarAlarmStart) {
+	if 0 < self.AppliedThrough && !bytes.Equal(self.LogGenesis, start.logGenesis) && 0 < len(self.LogGenesis) {
+		for proposalId := range self.Windows {
+			self.closeItems(SidecarApprovalRecoveryWindow, proposalId)
+		}
+		self.Windows = map[string]*sidecarAlarmWindow{}
+		self.AdminMemberIds = nil
+		self.NearCapRaisedCount = 0
+	}
+	self.LogGenesis, self.AppliedThrough = start.logGenesis, start.through
+}
+
+// The steps this device applied unheard, entry's own among them, oldest first and what stands now last, from an authority
+// that tells its entries again: none where record holds everything before entry. The start says where a record goes on
+// that holds nothing of this log or does not say whose it is; nil keeps the record's own.
+func (self *Sidecar) missedAlarmSteps(authority SidecarAuthority, identity *SidecarIdentity, record *sidecarAlarmRecord, entry *SidecarAuthorityEntry) ([]*sidecarAlarmStep, *sidecarAlarmStart) {
+	replay, ok := authority.(SidecarAuthorityReplay)
+	if !ok {
+		return nil, nil
+	}
+	logGenesis, through := replay.LogGenesis(), record.AppliedThrough
+	var start *sidecarAlarmStart
+	switch {
+	case through == 0 || 0 < len(record.LogGenesis) && !bytes.Equal(record.LogGenesis, logGenesis):
+		// an admission asks nothing of the device it let in, and what came before it was not this device's to hear
+		through = authority.Pin().GetVersion()
+		if own := authority.Admission(identity.SidecarId); own != nil && own.Row != nil {
+			through = own.Row.GetAdmittedAt()
+		}
+		start = &sidecarAlarmStart{logGenesis: logGenesis, through: through}
+	case len(record.LogGenesis) == 0:
+		start = &sidecarAlarmStart{logGenesis: logGenesis, through: through}
+	case entry != nil && entry.Pin.GetVersion() <= through+1:
+		return nil, nil
+	}
+	replayed := []*SidecarAuthorityEntry{}
+	standing := replay.ReplayEntries(through, func(entry *SidecarAuthorityEntry) {
+		replayed = append(replayed, entry)
+	})
+	if standing == nil {
+		return nil, nil
+	}
+	if start == nil || start.through == record.AppliedThrough {
+		record.endFoldedWindows(replayed, standing)
+	}
+	steps := make([]*sidecarAlarmStep, 0, len(replayed)+1)
+	for _, entry := range replayed {
+		steps = append(steps, &sidecarAlarmStep{entry: entry, facts: sidecarReadAlarmFacts(authority, identity, entry)})
+	}
+	return append(steps, &sidecarAlarmStep{entry: standing, facts: sidecarReadAlarmFacts(authority, identity, standing), standing: true}), start
+}
+
+// Says how the windows this record holds open ended whose end a base folded, which neither an entry of replayed nor
+// standing names any more: activated at the entry where a recovery key's signature let in the device it was to admit,
+// and else over, which raises nothing.
+func (self *sidecarAlarmRecord) endFoldedWindows(replayed []*SidecarAuthorityEntry, standing *SidecarAuthorityEntry) {
+	for proposalId, held := range self.Windows {
+		id, err := hex.DecodeString(proposalId)
+		if err != nil || held.Closed || held.ActivatedAtMs != 0 {
+			continue
+		}
+		names := func(entry *SidecarAuthorityEntry) bool {
+			return slices.ContainsFunc(entry.Windows, func(window SidecarRecoveryWindow) bool {
+				return bytes.Equal(window.ProposalId, id) && (entry == standing || window.State != SidecarRecoveryWindowPending)
+			})
+		}
+		if names(standing) || slices.ContainsFunc(replayed, names) {
+			continue
+		}
+		window := SidecarRecoveryWindow{ProposalId: id, State: SidecarRecoveryWindowExpired, Start: held.Start, MemberId: held.MemberId, SidecarId: held.SidecarId}
+		ended := standing
+		if held.SidecarId != nil {
+			if i := slices.IndexFunc(replayed, func(entry *SidecarAuthorityEntry) bool { return entry.recovers(*held.SidecarId) }); 0 <= i {
+				window.State, ended = SidecarRecoveryWindowActivated, replayed[i]
+			}
+		}
+		ended.Windows = append(ended.Windows, window)
+	}
+}
+
+// Whether the entry admits sidecarId by a recovery key's signature.
+func (self *SidecarAuthorityEntry) recovers(sidecarId Id) bool {
+	return slices.ContainsFunc(self.Effects, func(effect *SidecarAuthorityEffect) bool {
+		admit := &protocol.SidecarAdmit{}
+		return effect.Type == bridge.SignedType_SIGNED_SIDECAR_ADMIT && proto.Unmarshal(effect.Body, admit) == nil &&
+			bytes.Equal(admit.GetSidecarId(), sidecarId.Bytes()) &&
+			slices.ContainsFunc(effect.Signers, func(signer ConfigSigner) bool { return signer.Kind == ConfigSignerRecovery })
+	})
+}
+
+// Notes whether the record may lack entries this device applied.
+func (self *Sidecar) noteAlarmsBehind(behind bool) {
+	self.alarms.stateLock.Lock()
+	defer self.alarms.stateLock.Unlock()
+	self.alarms.behind = behind
+}
+
+// Raises what was left unrecorded, once the keychain opens: a log nobody writes to brings no entry that would. Costs one
+// lock where nothing was left.
+func (self *Sidecar) raiseMissedAlarms() {
+	behind := func() bool {
+		self.alarms.stateLock.Lock()
+		defer self.alarms.stateLock.Unlock()
+		return self.alarms.behind
+	}()
+	if authority := self.authority(); behind && authority != nil {
+		self.applyAlarmEntry(authority, nil)
+	}
+}
+
+// The alarms one entry raises on this device, given facts, each with its item recorded in record. Runs under the alarm
+// lock and calls nothing outside this sidecar.
+func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarIdentity, entry *SidecarAuthorityEntry, record *sidecarAlarmRecord) []sidecarRaisedAlarm {
+	raised := []sidecarRaisedAlarm{}
+	raise := func(itemId Id, event SidecarEvent) {
+		raised = append(raised, sidecarRaisedAlarm{event: event, itemId: itemId})
+	}
 	n := entry.Pin.GetVersion()
 	nowMs := self.clock.Now().UnixMilli()
 	memberDevice := facts.memberDevice
@@ -535,12 +700,12 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			}
 			// one item, which approve answers with OwnerConfirm, revoke with RevokeDevice and deny dismisses
 			itemId := sidecarApprovalItemId(SidecarApprovalAdmissionAlarm, admittedId.Bytes(), n)
-			record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalAdmissionAlarm, SidecarId: &admittedId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
+			itemId = record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalAdmissionAlarm, SidecarId: &admittedId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
 			if admission.unsigned {
-				events = append(events, SidecarEvent{Kind: SidecarEventAdmissionAlarm, SidecarId: &admittedId})
+				raise(itemId, SidecarEvent{Kind: SidecarEventAdmissionAlarm, SidecarId: &admittedId})
 			}
 			if admission.unconsented {
-				events = append(events, SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &admittedId, ApprovalId: &itemId})
+				raise(itemId, SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &admittedId, ApprovalId: &itemId})
 			}
 
 		case bridge.SignedType_SIGNED_RECOVERY_REBIND:
@@ -549,14 +714,24 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 				continue
 			}
 			rebindMemberId, err := IdFromBytes(rebind.GetMemberId())
-			if err != nil || rebindMemberId != memberId || sidecarSignedBy(effect.Signers, identity.SidecarId) {
+			if err != nil || rebindMemberId != memberId {
 				continue
 			}
-			signerId := sidecarSignerOf(effect.Signers)
-			events = append(events, SidecarEvent{Kind: SidecarEventRecoveryRebind, SidecarId: signerId})
-			subject := rebind.GetSigningKeySha256()
-			itemId := sidecarApprovalItemId(SidecarApprovalRecoveryRebind, subject, n)
-			record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryRebind, SidecarId: signerId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
+			signerId, signed := sidecarSignerOf(effect.Signers), sidecarSignedBy(effect.Signers, identity.SidecarId)
+			event := SidecarEvent{Kind: SidecarEventRecoveryRebind, SidecarId: signerId}
+			if rebind.GetReason() == bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE {
+				event.Evidence = self.recoverySealEvidence(rebind.GetPrevSha256(), entry.Pin)
+			}
+			itemId := sidecarApprovalItemId(SidecarApprovalRecoveryRebind, rebind.GetSigningKeySha256(), n)
+			switch {
+			case !signed:
+				itemId = record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryRebind, SidecarId: signerId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
+				raise(itemId, event)
+			case 0 < len(event.Evidence[0]):
+				// its own person asked for it, so there is nothing to ask them, but what their backups still open they
+				// have yet to hear
+				raise(itemId, event)
+			}
 		}
 	}
 
@@ -568,13 +743,18 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 		if id, err := IdFromBytes(voided.Signer); err == nil {
 			signerId = &id
 		}
+		itemId := sidecarApprovalItemId(SidecarApprovalRecoveryRebind, voided.KeySha256, n)
+		itemId = record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryRebind, SidecarId: signerId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
 		// the span this device's keychain.wrap was sealed to the voided binding (§5.9's backup rule): a backup taken
 		// inside it holds a sealing to that binding
-		events = append(events, SidecarEvent{Kind: SidecarEventRecoveryRebind, SidecarId: signerId, Evidence: self.recoverySealEvidence(voided.KeySha256, entry.Pin)})
-		itemId := sidecarApprovalItemId(SidecarApprovalRecoveryRebind, voided.KeySha256, n)
-		record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryRebind, SidecarId: signerId, MemberId: &memberId, Position: n, RaisedAtMs: nowMs})
+		raise(itemId, SidecarEvent{Kind: SidecarEventRecoveryRebind, SidecarId: signerId, Evidence: self.recoverySealEvidence(voided.KeySha256, entry.Pin)})
 	}
 
+	unseen := func(window SidecarRecoveryWindow, proposalId string) {
+		itemId := sidecarApprovalItemId(SidecarApprovalRecoveryUnseen, window.ProposalId, n)
+		itemId = record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryUnseen, SidecarId: window.SidecarId, MemberId: &window.MemberId, ProposalId: proposalId, Position: n, RaisedAtMs: nowMs})
+		raise(itemId, SidecarEvent{Kind: SidecarEventRecoveryUnseen, SidecarId: window.SidecarId})
+	}
 	for _, window := range entry.Windows {
 		if !memberDevice || len(window.ProposalId) != sha256.Size {
 			continue
@@ -587,10 +767,10 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 				// p applied now, by this device's clock; a late recovery cosign moves p and restarts it
 				held = &sidecarAlarmWindow{ProposalId: proposalId, Start: window.Start, AppliedAtMs: nowMs, MemberId: window.MemberId, SidecarId: window.SidecarId}
 				record.Windows[proposalId] = held
-				events = append(events, SidecarEvent{Kind: SidecarEventRecoveryWindow, SidecarId: window.SidecarId})
 				itemId := sidecarApprovalItemId(SidecarApprovalRecoveryWindow, window.ProposalId, window.Start)
 				windowMemberId := window.MemberId
-				record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryWindow, SidecarId: window.SidecarId, MemberId: &windowMemberId, ProposalId: proposalId, Position: window.Start, RaisedAtMs: nowMs})
+				itemId = record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryWindow, SidecarId: window.SidecarId, MemberId: &windowMemberId, ProposalId: proposalId, Position: window.Start, RaisedAtMs: nowMs})
+				raise(itemId, SidecarEvent{Kind: SidecarEventRecoveryWindow, SidecarId: window.SidecarId})
 			}
 		case SidecarRecoveryWindowActivated:
 			// a window this device never applied p of is one it could not have seen at all
@@ -599,10 +779,7 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 			// a veto the log took would have closed the window, so this person's never landed in time: they believe the
 			// recovery stopped, and it did not
 			if !window.Reversed && (tooSoon || record.vetoed(proposalId)) {
-				events = append(events, SidecarEvent{Kind: SidecarEventRecoveryUnseen, SidecarId: window.SidecarId})
-				itemId := sidecarApprovalItemId(SidecarApprovalRecoveryUnseen, window.ProposalId, n)
-				windowMemberId := window.MemberId
-				record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryUnseen, SidecarId: window.SidecarId, MemberId: &windowMemberId, ProposalId: proposalId, Position: n, RaisedAtMs: nowMs})
+				unseen(window, proposalId)
 			}
 			if held == nil {
 				held = &sidecarAlarmWindow{ProposalId: proposalId, Start: window.Start, MemberId: window.MemberId, SidecarId: window.SidecarId}
@@ -616,10 +793,7 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 		case SidecarRecoveryWindowVetoed:
 			if held != nil && held.ActivatedAtMs != 0 {
 				// a valid veto this device first verifies after applying the activation
-				events = append(events, SidecarEvent{Kind: SidecarEventRecoveryUnseen, SidecarId: window.SidecarId})
-				itemId := sidecarApprovalItemId(SidecarApprovalRecoveryUnseen, window.ProposalId, n)
-				windowMemberId := window.MemberId
-				record.open(&sidecarApprovalRecord{ItemId: itemId, Kind: SidecarApprovalRecoveryUnseen, SidecarId: window.SidecarId, MemberId: &windowMemberId, ProposalId: proposalId, Position: n, RaisedAtMs: nowMs})
+				unseen(window, proposalId)
 			}
 			if held != nil {
 				held.Closed = true
@@ -641,9 +815,11 @@ func (self *Sidecar) alarmsOfEntry(facts *sidecarAlarmFacts, identity *SidecarId
 		if admissionCap == 0 {
 			admissionCap = self.alarms.admissionCap
 		}
-		events = append(events, record.nearCap(entry.AdmissionCount, admissionCap, n, nowMs)...)
+		for _, event := range record.nearCap(entry.AdmissionCount, admissionCap, n, nowMs) {
+			raise(*event.ApprovalId, event)
+		}
 	}
-	return events
+	return raised
 }
 
 // admissions_near_cap's step at count of admissionCap, on an admin device (§7.10's cleanup row): from 90% of the cap,

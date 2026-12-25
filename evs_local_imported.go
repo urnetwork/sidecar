@@ -22,7 +22,29 @@ import (
 	"context"
 	"encoding/hex"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
+
+func init() {
+	evsImportedApplied = evsLocalApplied
+}
+
+// The version and chain each git-mode ref of the repo stands at in a mount of this device, none where it has no mount.
+func evsLocalApplied(client *EvsClient, repoId Id) ([]*EvsPin, error) {
+	state := &evsLocalState{store: client.args.Store, repoId: repoId}
+	refs, err := state.gitRefs()
+	if err != nil {
+		return nil, err
+	}
+	applied := []*EvsPin{}
+	for _, ref := range refs {
+		if ref.Mode != protocol.EvsRefMode_EVS_REF_FILE && ref.Version != 0 {
+			applied = append(applied, &EvsPin{RepoId: repoId, RefId: ref.RefId, Version: ref.Version, Chain: ref.Chain})
+		}
+	}
+	return applied, nil
+}
 
 // The ref prefix at which a mount keeps the tips an import took.
 const evsLocalKeptRefPrefix = evsLocalDaemonRefPrefix + "/kept/"

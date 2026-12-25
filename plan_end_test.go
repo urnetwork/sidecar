@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -223,6 +224,49 @@ func TestPlanLostDeviceOffersReplace(t *testing.T) {
 	}
 }
 
+// The listing goes again by itself while it fails. The person hears of a login to replace once for each device they lost,
+// however many tries another list of the same device or the next lost device's takes.
+func TestPlanLostDevicesOfferReplaceOnceThroughFailedTries(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	first, second := fixture.device(nil), fixture.device(nil)
+	id := fixture.connect().Entry.RepoId
+	lifecycle := fixture.deviceA.Device.Lifecycle()
+	offered := func() int {
+		count := 0
+		for _, event := range lifecycle.Events() {
+			if event == "plan_replace "+id.String() {
+				count += 1
+			}
+		}
+		return count
+	}
+	tries := func(what string, want int) {
+		t.Helper()
+		for range 3 {
+			lifecycle.Step(t.Context())
+		}
+		if count := offered(); count != want {
+			t.Errorf("%s: the login offered %d times, want %d", what, count, want)
+		}
+	}
+	away := errors.New("the calendar's store is away")
+	for _, device := range []*sidecar.ConnectDeviceForTest{first.Device, second.Device} {
+		lifecycle.FailCalendar(device, away)
+		fixture.world.Revoke(device, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true})
+	}
+	tries("while the first device's calendar links do not list", 0)
+	lifecycle.FailCalendar(first.Device, nil)
+	tries("while the second's do not", 1)
+	lifecycle.FailCalendar(second.Device, nil)
+	tries("once all lists", 2)
+	if calendars := lifecycle.CalendarRevoked(); len(calendars) != 2 {
+		t.Errorf("the calendar links listed %d times for two devices", len(calendars))
+	}
+	// taken again by a compromise's cascade: a new position, and a new offer
+	fixture.world.Revoke(first.Device, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true, Compromise: true})
+	tries("after the first device is found compromised", 3)
+}
+
 // Leaves an attempt to renew id's login standing, as a device that stopped in the middle of it does. A lost one is a
 // login no device renews any more.
 func (self *testSigninWorld) abandonRenewal(id sidecar.Id, lost bool) {
@@ -277,5 +321,23 @@ func TestPlanEndWaitsForARenewalInFlightOnly(t *testing.T) {
 	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
 	if err != nil || !result.Deleted || !fixture.world.Deleted(id) {
 		t.Fatalf("a device that stopped in its renewal still holds the login: %+v, %v", result, err)
+	}
+}
+
+// A device whose clock runs hours ahead stopped in its renewal: the person ends the login now, not once their own clock
+// has come that far.
+func TestPlanEndWaitsForNoRenewalDatedAhead(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, false)
+	if _, err := fixture.deviceA.Plans.Update(t.Context(), id, func(connection *sidecar.Connection) (*sidecar.Connection, error) {
+		connection.Refresh.AtMs += (6 * time.Hour).Milliseconds()
+		return connection, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !result.Deleted || !fixture.world.Deleted(id) {
+		t.Fatalf("a device whose clock runs ahead holds the login: %+v, %v", result, err)
 	}
 }

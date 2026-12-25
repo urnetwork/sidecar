@@ -310,7 +310,9 @@ func CheckEvsRepoTransition(prior *protocol.EvsRepoObject, next *protocol.EvsRep
 		}
 		return nil
 	}
-	if len(prior.GetMigrationWitnessUpdate()) != 0 || len(next.GetMigrationWitnessUpdate()) != 0 {
+	// a whole arrival that is given back drops what a cut off registration left to write, with the rest of its copy
+	givenBack := from == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && to == protocol.EvsRepoState_EVS_REPO_MOVED
+	if len(prior.GetMigrationWitnessUpdate()) != 0 && !givenBack || len(next.GetMigrationWitnessUpdate()) != 0 {
 		return refuse("a state change during a witness update")
 	}
 	receipt := next.GetMigrationActivationReceipt()

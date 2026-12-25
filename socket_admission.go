@@ -356,15 +356,18 @@ func (self *socketAdmission) allowsUntil(policy SocketPolicy, request *socketAdm
 	return false, time.Time{}
 }
 
-// Whether every decision allows, and the soonest end of the rules they stand on, zero where none ends.
+// Whether every decision allows, and the soonest end of the rules they stand on and of their subjects' own admissions, as an
+// ephemeral agent's: zero where none ends.
 func socketDecisionsUntil(decisions ...AclDecision) (bool, time.Time) {
 	endMillis := int64(0)
 	for _, decision := range decisions {
 		if !decision.Allowed {
 			return false, time.Time{}
 		}
-		if expireMillis := decision.Rule.GetExpires(); 0 < expireMillis && (endMillis == 0 || expireMillis < endMillis) {
-			endMillis = expireMillis
+		for _, expireMillis := range [...]int64{decision.Rule.GetExpires(), decision.SubjectExpires} {
+			if 0 < expireMillis && (endMillis == 0 || expireMillis < endMillis) {
+				endMillis = expireMillis
+			}
 		}
 	}
 	if endMillis == 0 {

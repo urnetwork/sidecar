@@ -463,6 +463,13 @@ type EvsExportResult struct {
 	LeftOut []*EvsExportLeftOut
 }
 
+// One ref an export did not write, and why, in words a person reads.
+type EvsExportLeftOut struct {
+	// Its git name, refs/heads/<b> or refs/tags/<t>; its ref id's hex where no key opens its name.
+	GitRef string
+	Reason string
+}
+
 // One exported ref.
 type EvsExportedRef struct {
 	GitRef string

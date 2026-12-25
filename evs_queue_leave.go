@@ -49,7 +49,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -457,8 +456,9 @@ func (self *evsQueue) passLeftGit(store SidecarStore, records []*evsQueueRecord)
 }
 
 // The changes that wait for another store than the one in use, which has genesis, and those an import set aside
-// (evs_imported_aside.go), in the order made, with the names their repos had. On island, this device's own, those on their
-// way onto it are left out; on the network's store none is. RECORD's are left out: its writer's journals hold every entry.
+// (evs_imported_aside.go) that do not go there, in the order made, with the names their repos had. On island, this
+// device's own, those on their way onto it are left out; on the network's store none is. RECORD's are left out: its
+// writer's journals hold every entry.
 func (self *evsQueue) leftBehind(genesis [sha256.Size]byte, island bool) ([]*evsQueueRecord, map[string]string, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -474,8 +474,9 @@ func (self *evsQueue) leftBehind(genesis [sha256.Size]byte, island bool) ([]*evs
 		return nil, nil, err
 	}
 	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
-		return !record.Filling && (record.Kept != nil || record.Kind != EvsQueueKindRecord && record.Source != nil &&
-			record.Source.GenesisSha256 != genesis && !(island && left.carries(record)))
+		elsewhere := record.Source != nil && record.Source.GenesisSha256 != genesis
+		return !record.Filling && (record.setAside() ||
+			elsewhere && (record.Kept != nil || record.Kind != EvsQueueKindRecord && !(island && left.carries(record))))
 	})
 	names := map[string]string{}
 	if left != nil {
@@ -593,19 +594,14 @@ func (self *evsQueue) followsWhatStays(store SidecarStore, record *evsQueueRecor
 	return 0 < len(stays), err
 }
 
-// Whether two paths are one, or one is below the other.
-func evsQueuePathsMeet(a string, b string) bool {
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
-}
-
 // Has record stay, for why, which names no path: the person's own change on the island is newer, or the island takes no
 // such change (the file header's person and kind rows).
 func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord, why string) error {
 	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
-		// a store it goes to later counts its own refusals
-		record.Passed, record.Failures = true, 0
+		// the next island counts its own refusals
+		record.Passed, record.IslandFailures = true, 0
 		if err := self.writeRecord(store, record); err != nil {
 			self.loaded = false
 			return err
@@ -735,7 +731,7 @@ func (self *evsQueue) pushLeft(ctx context.Context, store SidecarStore, genesis 
 	}
 	if evsQueueLeftRefused(err) {
 		// one refusal may be of a race with what the person writes, which the next try is planned past
-		if record.Failures += 1; record.Failures < self.client.settings.QueueFailureCount {
+		if record.IslandFailures += 1; record.IslandFailures < self.client.settings.QueueFailureCount {
 			return errors.Join(err, self.keep(record))
 		}
 		return self.passLeft(store, record, "the island's store refused it each time")

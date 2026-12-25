@@ -8,7 +8,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -77,7 +76,7 @@ func urStatusDirectoryOf(hosted []sidecar.DaemonNetwork, lines func(running *sid
 func printUrStatusDirectory(ctx context.Context, cli *urCli) {
 	reply := &urStatusDirectoryReply{}
 	if err := cli.callDaemon(ctx, urMethodStatusDirectory, struct{}{}, false, reply); err != nil {
-		fmt.Fprintf(cli.stdout, "directory:  not read: %s\n", err)
+		cli.printf("directory:  not read: %s\n", err)
 		return
 	}
 	printUrDirectoryReply(cli, reply)
@@ -87,7 +86,7 @@ func printUrStatusDirectory(ctx context.Context, cli *urCli) {
 func printUrDirectoryReply(cli *urCli, reply *urStatusDirectoryReply) {
 	for _, network := range reply.Networks {
 		for _, line := range network.Lines {
-			fmt.Fprintf(cli.stdout, "%s\n", line)
+			cli.printf("%s\n", line)
 		}
 	}
 }
