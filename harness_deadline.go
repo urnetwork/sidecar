@@ -81,6 +81,13 @@ type HarnessDeadline struct {
 	EstimateMinutes  int       `json:"estimate_minutes,omitempty"`
 	RemainingMinutes int       `json:"remaining_minutes,omitempty"`
 	BehindMinutes    int       `json:"behind_minutes,omitempty"`
+	// How long the run has stood at a question, no part of the time it had; Due is that much later.
+	Paused time.Duration `json:"paused,omitempty"`
+}
+
+// The instant the run's time counts from: when it was asked for, later by what it stood at a question.
+func (self *HarnessDeadline) began() time.Time {
+	return self.Requested.Add(self.Paused)
 }
 
 // A card binds each action to the clock the person actually saw.
@@ -277,7 +284,7 @@ func (self *harnessAgent) setDeadlineWithLock(reading HarnessDeadline, at time.T
 	reading.Revision = state.current.Revision + 1
 	reading.WrapAt, reading.FinalizeAt = time.Time{}, time.Time{}
 	if !reading.Due.IsZero() {
-		span := max(0, reading.Due.Sub(reading.Requested))
+		span := max(0, reading.Due.Sub(reading.began()))
 		wrap := settings.WrapPercent
 		if self.controls.DeadlineWrapPercent > 0 {
 			wrap = self.controls.DeadlineWrapPercent
@@ -312,11 +319,11 @@ func (self *HarnessDeadline) phaseAt(at time.Time, settings HarnessDeadlineSetti
 	if self.Due.IsZero() {
 		return
 	}
-	span := max(0, self.Due.Sub(self.Requested))
+	span := max(0, self.Due.Sub(self.began()))
 	left := self.Due.Sub(at)
 	target := self.Due.Add(-span / 100 * time.Duration(settings.BufferPercent))
 	if self.EstimateMinutes > 0 && self.EstimateMinutes < harnessDueMinutes(span) {
-		if estimated := self.Requested.Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
+		if estimated := self.began().Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
 			target = estimated
 		}
 	}
@@ -429,6 +436,28 @@ func (self *harnessAgent) changeDeadline(now time.Time, change HarnessDeadlineCh
 	self.setDeadlineWithLock(reading, now)
 	result := state.current
 	return &result, nil
+}
+
+// Moves the run's limit by the time it stood at a question since then: a paused run doesn't work, so the wait is no part
+// of its time. The limit stays within its parent's.
+func (self *harnessAgent) resumeDeadline(since time.Time) {
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	now := self.harness.clock.Now()
+	reading := state.current
+	waited := now.Sub(since)
+	if reading.Revision == 0 || reading.Stopped || reading.Due.IsZero() || waited <= 0 {
+		return
+	}
+	reading.Due, reading.Paused = reading.Due.Add(waited), reading.Paused+waited
+	if !reading.GraceEnd.IsZero() {
+		reading.GraceEnd = reading.GraceEnd.Add(waited)
+	}
+	if !state.limit.IsZero() && state.limit.Before(reading.Due) {
+		reading.Due = state.limit
+	}
+	self.setDeadlineWithLock(reading, now)
 }
 
 // Append one revision in accepted order. Retain a failed write for retry.
