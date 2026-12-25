@@ -604,7 +604,8 @@ func TestHarnessRemoteWatchTakenUpAgain(t *testing.T) {
 	expect("with an agent that came to rest past what the host keeps", map[Id][]uint64{second: {18, 19}})
 }
 
-// The surface reads what was kept for it before it is told that the host dropped what came next.
+// The surface reads what was kept for it before it is told that the host dropped what came next, at each place where the
+// host did.
 func TestHarnessRemoteViewTellsOfAGap(t *testing.T) {
 	agent := NewId()
 	view := &harnessRemoteControlView{control: &HarnessRemoteControl{settings: DefaultHarnessSettings()}, name: "enclave:studio", attached: agent}
@@ -617,10 +618,14 @@ func TestHarnessRemoteViewTellsOfAGap(t *testing.T) {
 	deliver(2)
 	view.missed()
 	deliver(9)
+	view.missed()
+	// the link ended again before anything came
+	view.missed()
+	deliver(14)
 	for i, want := range []struct {
 		count int
 		gap   bool
-	}{{count: 2}, {count: 1, gap: true}, {}} {
+	}{{count: 2}, {count: 1, gap: true}, {count: 1, gap: true}, {}} {
 		if raw, gap, err := view.read(); err != nil || len(raw) != want.count || gap != want.gap {
 			t.Fatalf("read %d gave %d events, gap %t, %v; want %+v", i, len(raw), gap, err, want)
 		}
