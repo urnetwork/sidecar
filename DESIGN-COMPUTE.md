@@ -5111,7 +5111,7 @@ Transitions run in the broker's orchestrator (`computeservice`, §14) and on the
 
 **Interrupted provisioning (entry 28 item 5, QD-1669, QD-1670).** Retry interrupted enclave provisioning from the start. A different device must sign in for itself. Transfer no credential, incomplete step or sign-in session. Cloud stack progress on the creator device is separate (QD-2013). The first `Create` callback identifies the stack. With the creator device and control confirmation, `Resume` can observe an active creation and continue a stopped one by that ID, including after restart. Never spend a consumed plan again. The existing timeouts, failure counts and approval limits in §11.6 still apply.
 
-**A start cut off just before its end (written, not joined yet, no test of it has run, 2026-12-25).** Where the creator device stopped after the broker marked the enclave running and before it saved step 9, nothing is provisioned again. Until step 9 is saved, no list, session or keeper takes the enclave, though it runs and is charged. Once it has run for 5 minutes, any device of the member that may stop it saves step 9, on the broker's word for the same incarnation and bootstrap: `ur daemon` in its regular pass, a phone's app with its own list. It leaves the file alone where that holds a newer version that doesn't count, for the person to look at. The device writes no running entry in the record, since it didn't check the enclave's answer itself. A session still checks the enclave's keys and admission.
+**A start cut off just before its end (in the code, its tests not run yet, 2026-12-25).** Where the creator device stopped after the broker marked the enclave running and before it saved step 9, nothing is provisioned again. Until step 9 is saved, no list, session or keeper takes the enclave, though it runs and is charged. Once it has run for 5 minutes, any device of the member that may stop it saves step 9, on the broker's word for the same incarnation and bootstrap: `ur daemon` in its regular pass, a phone's app with its own list. It leaves the file alone where that holds a newer version that doesn't count, for the person to look at. The device writes no running entry in the record, since it didn't check the enclave's answer itself. A session still checks the enclave's keys and admission.
 
 **The bound identity (QD-1736).** The setup statement’s `Signed.public_key` carries the full double key. `EnclavePublicKeys.identity_public_key` carries its 32-byte `SigningKeyHash`. Use those same 32 bytes in H at step 5. Verify the binding to the full key before admission. The evidence length stays the same.
 
@@ -24163,7 +24163,7 @@ ur.io       a MessagePort
 |---|---|---|
 | **Calls** | EVS, mail, calendars, search, web fetch, the record, DNS, agents, enclaves, models | the root package's tool handlers, with their tiers and checks, run on the process's own sidecar. Phones link those and not `mcp/`, so an area only `mcp/` has moves its handler to the root first |
 | **Streams** | `ListenTls`, `Listen`, `Dial`, a model's tokens, `Watch` (58.5.1) | the same calls a sidecar has today |
-| **Go's own `net`** | `http.Get`, `net.Dial`, so modules that use them work | a patch to the library we ship, on the process's own device: public addresses leave through a provider, as any device's do |
+| **Go's own `net`** | `http.Get`, `net.Dial`, so modules that use them work | a patch to the library we ship, on the process's own device: public addresses leave through a provider, as any device's do, and only to hosts the person allowed (58.6) |
 | **Never** | keys, secrets and stand-ins' values; approving; members, devices and policy; the person's own device and sidecar; other Go apps; the daemon's control calls | absent from the protocol, and the process's sidecar has no right to them |
 
 **What stays with the host device**
@@ -24235,6 +24235,11 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **Shown under its device.** Running Go apps are a line on the device they run on, in Bridge and in the member's devices, never devices of their own in the list (Q-WASM-14).
 - **Never twice unasked.** Where a mail began and nobody knows how it ended, since the app closed or the answer was lost, the next mail waits for the person, whatever permission stands. They are told of the earlier one as with an agent's act (§7.10): when it began, and whether it is this same mail. Their yes settles the one that they were told of. The marks are each device's own, as a Go app's runs are: one that is kept running on a second device begins anew there.
 - **Serving strangers.** While it publishes to anyone outside the network, it counts as a tainted run (§7.8): it reads and writes its own folder and answers its visitors, and each outward act or spend waits for the person.
+- **Its own connections** ([owner decision 1395](DESIGN.md#od-1395), the lead's; being built, 2026-12-25).
+  - **To the internet,** host by host, and only for the exact file. The first one marks the run as having read untrusted data (§7.8), so each of its mails waits for the person from then on. The question says so.
+  - **After the mark.** A run marked by its own connections alone may go on connecting to the hosts allowed for this file. One marked by anything else, because it serves strangers or read other untrusted data, may not. So in this release an app that is open to the public can't call another service.
+  - **In the person's own network,** to a device or from one, it is asked for by exact name and for the exact file, and logged under the app's name and hash.
+  - **Run by an agent,** it has no network.
 - **Built by an agent,** a Go app the agent runs has no more than that run's own permissions, taint included, by a Delegation that lasts as long as the run, until the person approves the file for themselves.
 - **Spending.** Models, search and enclaves draw on the person's balance only under a daily budget the person sets, zero until then.
 - **On ur.io** exactly two of these acts ask for the person's passkey: publishing a Go app's address, and setting its daily budget ([owner decision 1294](DESIGN.md#od-1294), the lead's; Go apps are in no app yet, 2026-12-24).
@@ -24265,6 +24270,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - No cgo, no subprocesses, no window of its own. A Go app's screen is a page it publishes (Q-WASM-6).
 - **EVS keeps files; it isn't a database.** Each write is one signed push, made on the version it read. When two devices change one file, the later write is refused and the app reads again. It suits notes and settings, not many small writes a second.
 - On ur.io, `ListenTls` returns an error that says a page can't serve, and names the person's devices that can.
+- An app that strangers can reach can't call another service, and a Go app that an agent runs has no network (58.6; [owner decision 1395](DESIGN.md#od-1395)).
 
 ### 58.9 The stores
 
