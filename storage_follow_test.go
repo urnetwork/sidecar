@@ -525,6 +525,8 @@ func TestStorageFollowAsksAStoreThatIsBusyOnce(t *testing.T) {
 	world := newStorageFollowTestWorld(t)
 	device := world.device
 	path := "/evs/v1/repos/" + evsUrlId(NewId())
+	// as evs names a repo that is not there: a 404 without the code says nothing of it, and the call asks once more
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
 	busy, asked := false, 0
 	hosted := evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
