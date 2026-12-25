@@ -761,16 +761,27 @@ func approvalSameDecision(a *StoredApprovalDecision, b *StoredApprovalDecision) 
 	return bytes.Equal(a.Bytes, b.Bytes) && bytes.Equal(a.Signed.GetSignerId(), b.Signed.GetSignerId())
 }
 
-// The requester's poll for a cancel: an asked member's first ApprovalCancel on approvalId in its request's logs
-// (recordAnswerCloses), its Signed as stored, whether or not a decision came before it, which Decision would answer
-// instead. ErrRecordApprovalPending while none is there, and Decision's other errors. That the cancel's signer is its
-// approver's is the requester's to check (§16.6's cancel row, MCP-M3-05's inbox).
+// The first of Cancels, with its errors.
 func (self *RecordApprovals) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
+	cancels, err := self.Cancels(ctx, approvalId)
+	if err != nil {
+		return nil, err
+	}
+	return cancels[0], nil
+}
+
+// The requester's poll for a cancel: every ApprovalCancel on approvalId in its request's logs that closes it
+// (recordAnswerCloses), each its Signed as stored, the same bytes once, whether or not a decision came before it, which
+// Decision would answer instead. ErrRecordApprovalPending while none is there, and Decision's other errors. That a
+// cancel's signer is its approver's is the requester's to check (§16.6's cancel row, MCP-M3-05's inbox): the first here
+// may be a member's whose approval nobody gave, and the approver's own come after it.
+func (self *RecordApprovals) Cancels(ctx context.Context, approvalId Id) ([][]byte, error) {
 	places, err := self.requestPlaces(ctx, approvalId)
 	if err != nil {
 		return nil, err
 	}
 	auth := self.writer.auth()
+	cancels := [][]byte{}
 	for _, place := range places {
 		request, err := ParseStoredApprovalRequest(place.entry.Body)
 		if err != nil {
@@ -778,12 +789,16 @@ func (self *RecordApprovals) Cancel(ctx context.Context, approvalId Id) ([]byte,
 		}
 		for _, entry := range self.reader.Entries(place.logId) {
 			if answered, ok := recordAnswerApprovalId(entry); ok && answered == approvalId && entry.Kind() == RecordKindApprovalCancel &&
-				recordAnswerCloses(auth, request, entry) {
-				return bytes.Clone(entry.Body), nil
+				recordAnswerCloses(auth, request, entry) &&
+				!slices.ContainsFunc(cancels, func(cancel []byte) bool { return bytes.Equal(cancel, entry.Body) }) {
+				cancels = append(cancels, bytes.Clone(entry.Body))
 			}
 		}
 	}
-	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	if len(cancels) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	}
+	return cancels, nil
 }
 
 // See ApprovalAnswerLog: the logs requestPlaces reads.

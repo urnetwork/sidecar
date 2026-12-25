@@ -1,0 +1,74 @@
+//go:build !sidecar_http && !ios_extension
+
+// Denials and cancels in a record log that close nothing, on sidecartest's streams: what approval_status, the request's
+// notice and the device that would file one make of them. External, as record_approval_log_test.go, on its world.
+
+package sidecar_test
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// device's cancel of request with the name of another device on it.
+func (self *testRecordDevice) cancelAs(request *sidecar.StoredApprovalRequest, named *testRecordDevice) []byte {
+	self.t.Helper()
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(self.cancel(request), signed); err != nil {
+		self.t.Fatal(err)
+	}
+	signed.SignerId = named.sidecarId.Bytes()
+	stored, err := proto.Marshal(signed)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return stored
+}
+
+// The requester reads every cancel that closes its request, in the log's order and the same bytes once, and none that a
+// device signed in another's name.
+func TestRecordApprovalsReadEveryCancel(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, phone, tablet := world.device(true), world.device(true), world.device(true)
+	requesterRecord, phoneRecord, tabletRecord := requester.open(), phone.open(), tablet.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+	if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := requesterRecord.Approvals().Cancels(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+		t.Errorf("before any cancel: %v", err)
+	}
+	phones, tablets := phone.cancel(request), tablet.cancel(request)
+	for _, filed := range []struct {
+		record *sidecar.SidecarRecord
+		cancel []byte
+	}{{tabletRecord, tablet.cancelAs(request, phone)}, {phoneRecord, phones}, {phoneRecord, phones}, {tabletRecord, tablets}} {
+		if _, err := filed.record.Approvals().FileCancel(t.Context(), world.vaultId, filed.cancel); err != nil {
+			t.Fatal(err)
+		}
+		if err := filed.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancels, err := requesterRecord.Approvals().Cancels(t.Context(), request.ApprovalId())
+	if err != nil || len(cancels) != 2 {
+		t.Fatalf("%d cancels, %v", len(cancels), err)
+	}
+	for _, cancel := range [][]byte{phones, tablets} {
+		if !bytes.Equal(cancels[0], cancel) && !bytes.Equal(cancels[1], cancel) {
+			t.Error("a cancel that closes the request is not read")
+		}
+	}
+	if cancel, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId()); err != nil || !bytes.Equal(cancel, cancels[0]) {
+		t.Errorf("the first cancel is not the first of all: %v", err)
+	}
+}

@@ -175,6 +175,15 @@ type ApprovalAnswerLog interface {
 
 var _ ApprovalAnswerLog = (*RecordApprovals)(nil)
 
+// What an ApprovalLog may also answer: every cancel on an approval, in its log's order. A log holds the cancel of each
+// member that a request asks, and only the word of the one who approved, or of the requester's own member, takes an
+// approval away: that one may come after another's. Cancel's errors.
+type ApprovalCancelsLog interface {
+	Cancels(ctx context.Context, approvalId Id) ([][]byte, error)
+}
+
+var _ ApprovalCancelsLog = (*RecordApprovals)(nil)
+
 // What the requester's approval state runs on, which Sidecar.ApprovalArgs fills from the sidecar's own state and a test
 // from fakes.
 type ApprovalArgs struct {
@@ -988,13 +997,18 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 	if err := self.pollDelivered(ctx, approvalId); err != nil || self.cancelKept(approvalId) {
 		return true, err
 	}
-	storedSigned, err := self.args.Approvals.Cancel(ctx, approvalId)
+	cancels, err := self.logCancels(ctx, approvalId)
 	switch {
 	case err == nil:
-		if _, err := self.ReceiveCancel(ctx, storedSigned); err != nil {
+		for _, storedSigned := range cancels {
+			_, err := self.ReceiveCancel(ctx, storedSigned)
+			if err == nil {
+				break
+			}
 			if errors.Is(err, ErrApprovalNoState) {
 				return true, err
 			}
+			// another member's, which takes this approval from nobody: its approver's may come after it
 			self.log.Warningf("[approval]a cancel of approval %s was not kept: %s", approvalId, err)
 		}
 		return true, nil
@@ -1003,6 +1017,18 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 		return true, nil
 	}
 	return true, err
+}
+
+// The cancels the log holds on approvalId, the first alone from a log that answers no more.
+func (self *ApprovalInbox) logCancels(ctx context.Context, approvalId Id) ([][]byte, error) {
+	if log, ok := self.args.Approvals.(ApprovalCancelsLog); ok {
+		return log.Cancels(ctx, approvalId)
+	}
+	storedSigned, err := self.args.Approvals.Cancel(ctx, approvalId)
+	if err != nil {
+		return nil, err
+	}
+	return [][]byte{storedSigned}, nil
 }
 
 // Asks the log for one approval's decision, as Poll does.

@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"testing"
 
@@ -104,5 +105,39 @@ func TestAnswerClosesFromAnApprovingDeviceAlone(t *testing.T) {
 		if closes := recordAnswerCloses(auth, test.request, test.answer); closes != test.closes {
 			t.Errorf("%s closes the request: %t", test.name, closes)
 		}
+	}
+}
+
+// The approval family's log with every cancel it holds, in order.
+type testCancelsLog struct {
+	*testApprovalLog
+	cancels [][]byte
+}
+
+func (self *testCancelsLog) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
+	return self.cancels[0], nil
+}
+
+func (self *testCancelsLog) Cancels(ctx context.Context, approvalId Id) ([][]byte, error) {
+	return self.cancels, nil
+}
+
+// The approver's cancel takes the approval away though another asked member's, which takes it from nobody, came first.
+func TestApproversCancelCountsAfterAnotherMembers(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	request := world.approved(world.mailAction("someone@example.com"))
+	if got := world.status(request.ApprovalId()); got != ApprovalStatusApproved {
+		t.Fatalf("before any cancel: %s", got)
+	}
+	log := &testCancelsLog{testApprovalLog: world.log, cancels: [][]byte{world.cancel(request, world.spend.otherDevice)}}
+	world.args.Approvals = log
+	for _, want := range []ApprovalStatusState{ApprovalStatusApproved, ApprovalStatusCancelled} {
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := world.status(request.ApprovalId()); got != want {
+			t.Fatalf("with %d cancels in the log: %s", len(log.cancels), got)
+		}
+		log.cancels = append(log.cancels, world.cancel(request, world.spend.phone))
 	}
 }
