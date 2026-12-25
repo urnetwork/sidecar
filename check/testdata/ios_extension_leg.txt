@@ -108,6 +108,7 @@ config_client_start_read.go
 config_client_store.go
 config_client_store_json.go
 config_client_store_read.go
+config_client_veto.go
 config_compile.go
 config_coverage.go
 config_delegation.go
@@ -123,6 +124,7 @@ config_leaves.go
 config_member_cosign.go
 config_member_remove.go
 config_member_role.go
+config_moved_again.go
 config_names.go
 config_presence.go
 config_projection_local_extents.go
@@ -184,15 +186,18 @@ evs_format_settings.go
 evs_git_delta.go
 evs_git_object.go
 evs_hint.go
-evs_imported.go
 evs_http.go
+evs_imported.go
 evs_key.go
 evs_log_reply.go
 evs_log_transcript.go
 evs_merkle.go
 evs_mirror_layout.go
+evs_moved_again.go
+evs_moved_again_state.go
 evs_moved_statement.go
 evs_name.go
+evs_online_native.go
 evs_padme.go
 evs_payload.go
 evs_pin_read_changes.go
@@ -226,6 +231,7 @@ evs_statement.go
 evs_subscribe.go
 evs_subscribe_pin_wait.go
 evs_token.go
+evs_verified_signatures.go
 evs_verify.go
 evs_window.go
 evs_witness.go
@@ -249,6 +255,7 @@ gkm_late_ask.go
 gkm_members.go
 gkm_moved_ladder.go
 gkm_moved_peer.go
+gkm_moved_vouch.go
 gkm_paths.go
 gkm_pinned_read.go
 gkm_pins.go
@@ -284,9 +291,11 @@ identity_devices.go
 identity_extension.go
 identity_host_stores_other.go
 identity_keys.go
+identity_own_proposals.go
 identity_pending.go
 identity_readonly.go
 identity_recover.go
+identity_recovery_refused.go
 identity_remove_api.go
 identity_retry.go
 identity_revoke_cloud.go
@@ -455,6 +464,7 @@ sidecar_core.go
 sidecar_gate.go
 sidecar_generation.go
 sidecar_host.go
+sidecar_moved_again_none.go
 sidecar_new_connect.go
 sidecar_queue.go
 sidecar_state.go

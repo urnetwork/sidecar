@@ -1,5 +1,7 @@
-// What a client answers of §19.11's format2 gate, on every leg, since the write planner asks it on every leg
-// (evs_plan.go). A leg that sets no source (evs_format_client.go) answers false, so it writes format 1.
+//go:build !ios_extension
+
+// What a client answers of §19.11's format2 gate, on every leg that writes (evs_write.go). A leg that sets no
+// source (evs_format_client.go) answers false, so it writes format 1.
 
 package sidecar
 

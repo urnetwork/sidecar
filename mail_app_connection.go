@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 package sidecar
 
 // A mail app on another computer as the daemon's IMAP and submission met it (mail_app_tls.go), which ur mail status and
