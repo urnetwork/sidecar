@@ -4,7 +4,8 @@
 // what ApprovalInbox does with an ApprovalDelivery sealed to this sidecar, which record_approval_open.go opens.
 //
 //	named     the answer counts where an approver the request names gave it: a decision's own approver, or the member
-//	          whose approval-capable device signed the cancel. The intake then holds it to what a decision from a log is
+//	          whose approval-capable device signed the cancel, which may also be this sidecar's own member or sponsor,
+//	          asked or not (recordApprovalCancels). The intake then holds it to what a decision from a log is
 //	          held to, so a delivery carries nothing an entry could not. A denial or a cancel stands though its device
 //	          was revoked since, an approval does not
 //	first     a poll takes what was delivered before what its log holds, so an admin's refusal stands before the
@@ -139,14 +140,13 @@ func (self *ApprovalInbox) receiveDelivered(ctx context.Context, request *Stored
 		return err
 	}
 	refused := fmt.Errorf("%w: a cancel of a request that names no approver", ErrApprovalRefused)
-	if !slices.ContainsFunc(request.Request.GetApprovers(), func(approver []byte) bool {
-		approverId := recordIdOf(approver)
-		if refused = checkApprovalCancelBy(signed, approvalId.Bytes(), approverId, states); refused == nil {
-			return true
-		}
+	asked := slices.ContainsFunc(request.Request.GetApprovers(), func(approver []byte) bool {
+		refused = checkApprovalCancelBy(signed, approvalId.Bytes(), recordIdOf(approver), states)
+		return refused == nil
+	})
+	if !asked && !(approvalCancelNames(signed, approvalId) &&
 		// one whose device was revoked since stands, as a denial's does (record_approval_quorum.go)
-		return approvalCancelNames(signed, approvalId) && approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, approverId, states)
-	}) {
+		(approvalCancelOfAsked(signed, request, states) || approvalByRequesterMember(signed, self.args.SidecarId, states))) {
 		return refused
 	}
 	written, err := self.keepCancel(approvalId, signed)
@@ -193,9 +193,9 @@ func (self *ApprovalInbox) copyDelivered(ctx context.Context, now time.Time) err
 	}()
 	errs := []error{}
 	for _, approvalId := range live {
-		answers, err := self.args.Deliveries.DeliveredAnswers(ctx, approvalId)
-		if err != nil || len(answers) == 0 {
-			// one that did not read is asked for at the next poll
+		// beside an error, what did read: the ledger holds what of it counts, and the rest is asked for at the next poll
+		answers, _ := self.args.Deliveries.DeliveredAnswers(ctx, approvalId)
+		if len(answers) == 0 {
 			continue
 		}
 		state, request, err := self.heldRequest(approvalId)

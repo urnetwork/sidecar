@@ -23,6 +23,7 @@ type testHeldAgentsRepo struct {
 	err      error
 }
 
+// The versions the hold shows alone.
 func (self *testHeldAgentsRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	if self.err != nil {
 		return nil, self.err
@@ -47,6 +48,7 @@ func (self *testHeldAgentsRepo) History(ctx context.Context, args *EvsReadArgs) 
 	return history, nil
 }
 
+// Reads no version the hold hides, and none without a bound.
 func (self *testHeldAgentsRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
 	if args.MaxByteCount <= 0 {
 		return nil, ErrHarnessHoldUnavailable

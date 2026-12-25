@@ -9,8 +9,8 @@
 //	record     a log of the agents' record, its merge stream or a vouch for one, which RECORD.md section 9 has a person
 //	           export with who, confirm and receipt rows of its own; one a caller names is exported
 //	helper     an unfinished import's helper ref, which goes when the import ends (DESIGN-DETAILS 8.2.6)
-//	unnamed    a ref whose name does not open with the keys this device holds, and a ref of files under a name git has
-//	           no ref of
+//	unnamed    a ref whose name does not open with the keys this device holds or stands nowhere in the store, and a ref
+//	           of files under a name git has no ref of
 //	nothing    a named ref with no version, or one deleted
 //
 // Deposit refs and the erasure ref carry no name and no file of the person's, so they are not spoken of.
@@ -27,13 +27,6 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// One ref an export did not write, and why, in words a person reads.
-type EvsExportLeftOut struct {
-	// Its git name, refs/heads/<b> or refs/tags/<t>; its ref id's hex where no key opens its name.
-	GitRef string
-	Reason string
-}
 
 // Whether git takes a full ref name (git check-ref-format's rules): one it does not would be a line git misreads in
 // packed-refs.
@@ -108,7 +101,11 @@ func (self *EvsRepo) exportRefNames(ctx context.Context) ([][]byte, []*EvsExport
 			return nil, nil, err
 		}
 		if refName == nil {
-			unnamed = append(unnamed, &EvsExportLeftOut{GitRef: "ref " + refId.String(), Reason: "its name does not open with the keys this device holds"})
+			reason := "its name does not open with the keys this device holds"
+			if len(head.GetSealedRefName()) == 0 {
+				reason = "the store holds no name of it, so export it with --ref and its name"
+			}
+			unnamed = append(unnamed, &EvsExportLeftOut{GitRef: "ref " + refId.String(), Reason: reason})
 			continue
 		}
 		refNames = append(refNames, refName)
@@ -127,29 +124,26 @@ func (self *EvsRepo) exportRefNames(ctx context.Context) ([][]byte, []*EvsExport
 }
 
 // The name a listed ref's head seals, under the generation of the push that made the ref: the head's own until the
-// repo's key rotates, and after that its first version's. nil for one that opens under neither.
+// repo's key rotates, and an older one after that, a later one than its first version's where the ref was deleted and
+// made again. nil for one that opens under none of them, and for a head that seals no name, as a ref of files made by its
+// first write has none.
 func (self *EvsRepo) listedRefName(ctx context.Context, keys *evsReadKeys, refId Id, head *protocol.EvsHeadSummary) ([]byte, error) {
-	open := func(generation uint64) ([]byte, error) {
+	if len(head.GetSealedRefName()) == 0 {
+		return nil, nil
+	}
+	for generation := head.GetGeneration(); 0 < generation; generation -= 1 {
 		manifest, err := keys.manifest(ctx, generation)
+		if errors.Is(err, ErrGkmKeyMissing) && generation < head.GetGeneration() {
+			// this device's keys reach no further down
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}
 		refName, err := EvsOpenRefName(manifest, refId, head.GetSealedRefName())
-		if errors.Is(err, ErrEvsSealInvalid) {
-			return nil, nil
+		if !errors.Is(err, ErrEvsSealInvalid) {
+			return refName, err
 		}
-		return refName, err
-	}
-	refName, err := open(head.GetGeneration())
-	if err != nil || refName != nil {
-		return refName, err
-	}
-	first, err := self.client.verifier.Walk(ctx, self.repoId, refId, 0, EvsChainStart(self.repoId, refId), 1)
-	if err != nil || len(first) == 0 {
-		return nil, err
-	}
-	if generation := first[0].Statement.Push.GetGeneration(); generation != head.GetGeneration() {
-		return open(generation)
 	}
 	return nil, nil
 }

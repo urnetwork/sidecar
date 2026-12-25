@@ -270,10 +270,12 @@ func (self *testSocketBackend) label() string {
 	return self.labelValue
 }
 
+// Whether the network is out of reach now.
 func (self *testSocketBackend) offline() bool {
 	return self.offlineValue.Load()
 }
 
+// The network's label, unavailable while none is set.
 func (self *testSocketBackend) readLabel(ctx context.Context) (string, error) {
 	if self.labelValue == "" {
 		return "", &SocketCodeError{Err: ErrSocketUnavailable}
@@ -526,6 +528,7 @@ type testServingListener struct {
 	refused chan struct{}
 }
 
+// Notes what the listener was told, and says once that it serves.
 func (self *testServingListener) SetServing(serving bool) {
 	if serving {
 		self.once.Do(self.onServing)

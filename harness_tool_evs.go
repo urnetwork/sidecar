@@ -283,6 +283,10 @@ type harnessHolderOfflineError struct {
 
 // The code, the holder and what to do.
 func (self *harnessHolderOfflineError) Error() string {
+	if self.offline.Moving && self.offline.HolderId == (Id{}) {
+		// the hosted store alone says so, which knows no holder
+		return EvsHolderOfflineCode + ": the repo is still moving to the hosted store: send the same call again once it is there"
+	}
 	holder := "sidecar " + self.offline.HolderId.String()
 	if self.offline.Holder != "" {
 		holder = strconv.Quote(self.offline.Holder) + " (" + holder + ")"

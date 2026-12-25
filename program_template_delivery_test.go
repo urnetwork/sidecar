@@ -37,6 +37,7 @@ type templateTestHost struct {
 
 var _ templatePublishHost = (*templateTestHost)(nil)
 
+// The target and the account, unless the host is away.
 func (self *templateTestHost) State(ctx context.Context) (*templateHostState, error) {
 	if self.away != nil {
 		return nil, self.away
@@ -44,6 +45,7 @@ func (self *templateTestHost) State(ctx context.Context) (*templateHostState, er
 	return &templateHostState{Target: "main", TargetHead: self.target, Account: "dana@example.com"}, nil
 }
 
+// The pull request by its number, nil for none.
 func (self *templateTestHost) Pull(ctx context.Context, number string) (*templateHostPull, error) {
 	if pull, open := self.pulls[number]; open {
 		return &pull, nil
@@ -51,6 +53,7 @@ func (self *templateTestHost) Pull(ctx context.Context, number string) (*templat
 	return nil, nil
 }
 
+// The branch's head, "" for none.
 func (self *templateTestHost) Head(ctx context.Context, branch string) (string, error) {
 	if self.unread {
 		return "", errors.New("no answer")
@@ -58,6 +61,7 @@ func (self *templateTestHost) Head(ctx context.Context, branch string) (string, 
 	return self.branches[branch], nil
 }
 
+// The one pull request open from branch, "" for none or several.
 func (self *templateTestHost) Open(ctx context.Context, branch string) (string, error) {
 	open := []string{}
 	for number, pull := range self.pulls {
@@ -71,6 +75,7 @@ func (self *templateTestHost) Open(ctx context.Context, branch string) (string, 
 	return open[0], nil
 }
 
+// Pushes the proposal and opens its request, unless the branch moved or the test answers for it.
 func (self *templateTestHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
 	self.asked = append(self.asked, args)
 	if self.answer != nil {
@@ -98,6 +103,7 @@ func (self *templateTestHost) Deliver(ctx context.Context, args *templateDeliver
 	return &templateDelivered{Pull: number, Request: NewId()}, nil
 }
 
+// The next look at CI, the last one repeated; no checks where none is set.
 func (self *templateTestHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
 	if len(self.checks) == 0 {
 		return 0, false, true, nil
@@ -109,6 +115,7 @@ func (self *templateTestHost) Checks(ctx context.Context, head string) (int, boo
 	return next()
 }
 
+// Marks the request ready, on a host that knows how.
 func (self *templateTestHost) Ready(ctx context.Context, delivery *ProgramTemplateRunDelivery) error {
 	if self.noReady {
 		return errTemplateNoHost
@@ -133,18 +140,21 @@ type templateTestClock struct {
 	now       time.Time
 }
 
+// The time its waits moved it to.
 func (self *templateTestClock) Now() time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.now
 }
 
+// Moves the time on.
 func (self *templateTestClock) Advance(by time.Duration) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.now = self.now.Add(by)
 }
 
+// Passes timeout at once.
 func (self *templateTestClock) After(timeout time.Duration) <-chan time.Time {
 	self.Advance(timeout)
 	fired := make(chan time.Time, 1)
@@ -164,6 +174,7 @@ type templateTestDelivery struct {
 	review *HarnessReview
 }
 
+// Those runs before the first one, nothing pushed.
 func newTemplateTestDelivery(t *testing.T) *templateTestDelivery {
 	t.Helper()
 	self := &templateTestDelivery{repository: newTemplateTestRepository(), files: templateTestTree(),
@@ -173,6 +184,7 @@ func newTemplateTestDelivery(t *testing.T) *templateTestDelivery {
 	return self
 }
 
+// The next run's delivery over the same repository and host.
 func (self *templateTestDelivery) run() *templateDelivery {
 	settings := DefaultProgramTemplateDeliverySettings()
 	return &templateDelivery{settings: settings, clock: self.clock, words: templateDeliveryWords{name: "Guardrails", version: "1.0.0", sha256: "ab", why: "Findings shrink.",
@@ -430,6 +442,7 @@ type templateTestHungHost struct {
 	looked int
 }
 
+// Pending at the first look, and no answer at the second.
 func (self *templateTestHungHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
 	if self.looked++; self.looked == 1 {
 		return 0, true, true, nil
@@ -596,6 +609,7 @@ func TestTemplateDeliveryFindsWhatItsAnswerDidNotSay(t *testing.T) {
 // The one credential a test's device holds. See SafetySecretMatcher.
 type templateTestSecret string
 
+// Whether text holds the credential.
 func (self templateTestSecret) Matches(text []byte) bool {
 	return strings.Contains(string(text), string(self))
 }

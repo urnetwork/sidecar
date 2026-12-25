@@ -1305,7 +1305,10 @@ change        a policy takes effect at the next expiry pass, on existing entries
               entries already erased
 expiry        once a UTC day on each log admin's daemon, 0-10 min after it first syncs the work, the first commit
               winning and a NOTHING_TO_ERASE counting as done (§11.12; in D, §16.11's runner): ERASE the expired
-              entries, every copy of each (§16.8; below), write one erasure entry per batch with reason 2, then weekly
+              entries, every copy of each (§16.8; below), write one erasure entry per batch with reason 2, a batch of
+              more search documents than one erasure lists in halves, an entry that alone is too many left for a later
+              pass, and a batch that stopped before anything of it went made again by the next pass alone, under the
+              policies of then; then weekly
               an admin BASE re-listing the live set, which removes only entries whose erasure is complete (owner
               decision 461); a BASE removes no class 7 entry, and a reader that held one and sees a BASE remove it,
               or an ERASE name its key, alarms; a preservation hold pauses only §11.13's GC (§21.9)
@@ -1474,7 +1477,8 @@ cosign      each witness's lines as it returns them; verifiers take Ed25519 (typ
             c2sp.org/tlog-checkpoint recommends); M6's entry picks the ML-DSA code under §4's dependency rules
 resume      after a crash, step 5 re-sends the journaled entry with its bytes unchanged (section 5.3's retry), and an
             entry already in this stream counts as sent, so a crash files no second entry for a batch; step 6 then
-            re-sends the filed note; a witness already there answers 200 with old equal to size; a log never signs two
+            re-sends the filed note, as it does for a daemon that stopped while its witnesses were asked, which counts
+            none of them as missed; a witness already there answers 200 with old equal to size; a log never signs two
             roots at one size (c2sp.org/tlog-checkpoint), so step 3 never re-runs for a journaled batch
 successor   when a checkpointer is gone, a log admin names another with a new log_settings: its own log key, from_batch
             the first batch the admin has not read; the successor replays every batch first, and since every note a

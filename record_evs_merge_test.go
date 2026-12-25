@@ -29,6 +29,7 @@ type recordEvsMergeTest struct {
 	store  sidecar.SidecarStore
 }
 
+// A record's repo granted to a driver, which administers it, and to a reader; the driver's client over it.
 func newRecordEvsMergeTest(t *testing.T) *recordEvsMergeTest {
 	t.Helper()
 	world := newRecordEvsWorld(t)

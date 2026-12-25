@@ -447,7 +447,10 @@ func (self *mcpHarnessRun) wait(ctx context.Context, timeout time.Duration) (*mc
 	if progress.State == sidecar.HarnessSubagentDone || progress.State == sidecar.HarnessSubagentStopped {
 		self.runs.finish(self)
 	}
-	return &mcpHarnessRunWaitOut{HarnessSubagentProgress: progress}, nil
+	// one field says why, whichever harness ran the task
+	out := &mcpHarnessRunWaitOut{HarnessSubagentProgress: progress, Reason: progress.Failure}
+	progress.Failure = ""
+	return out, nil
 }
 
 func (self *mcpHarnessRun) steer(ctx context.Context, call *McpCall, text string, followUp bool) (string, error) {
@@ -1021,7 +1024,10 @@ func (self *mcpHarnessRunTools) wait(ctx context.Context, call *McpCall, in *mcp
 		out.Tools[i] = mcpHarnessWord(result, tool)
 	}
 	out.StopReason = mcpHarnessWord(result, out.StopReason)
-	texts := []*string{&out.Result, &out.Message, &out.Reason}
+	if out.Reason, err = mcpHarnessReason(call, result, out.Reason); err != nil {
+		return nil, err
+	}
+	texts := []*string{&out.Result, &out.Message}
 	if out.Prompt != nil {
 		texts = append(texts, &out.Prompt.Text)
 	}
@@ -1031,6 +1037,34 @@ func (self *mcpHarnessRunTools) wait(ctx context.Context, call *McpCall, in *mcp
 		}
 	}
 	return out, nil
+}
+
+// What a wait answers in the place of a reason that holds a secret.
+const mcpHarnessReasonWithheld = "the words that say why hold a credential or a token, so they are left out: the person reads them in ur"
+
+// A run's reason, fenced, or what says that it was left out for a secret in it, as the output of a test that failed can
+// hold one. A secret in any text refuses the whole result, so every wait would keep from the asker that its run ended.
+func mcpHarnessReason(call *McpCall, result *McpResult, reason string) (string, error) {
+	if reason == "" {
+		return "", nil
+	}
+	network, ok := mcpToolNetworkOf(call)
+	if !ok {
+		return "", errMcpNoToolNetwork
+	}
+	matcher, err := network.SecretMatcher()
+	if err != nil {
+		return "", errMcpMatcher
+	}
+	fenced := result.Fence(reason)
+	data, err := json.Marshal(fenced)
+	if err != nil {
+		return "", errMcpFailed
+	}
+	if matcher.Matches(data) || matcher.MatchesDecoded(data) {
+		return mcpHarnessReasonWithheld, nil
+	}
+	return fenced, nil
 }
 
 // Marks the asking run with a run's marks before it reads the run's words, since the marks follow what the words were

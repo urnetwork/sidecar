@@ -51,6 +51,7 @@ type ImportBranchForTest struct {
 	Connection Id
 }
 
+// The repository's threads and git of an import, for tests outside the package.
 func NewImportRepositoryForTest(t *testing.T, args *ImportRepositoryArgsForTest) *ImportRepositoryForTest {
 	t.Helper()
 	program, _ := testProgramImportDefinition(t)

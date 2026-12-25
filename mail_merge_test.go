@@ -68,6 +68,14 @@ func (self *mailMergeTestDestination) Create(ctx context.Context, path string, c
 	return err == nil, err
 }
 
+func (self *mailMergeTestDestination) CreateOnce(ctx context.Context, path string, content BlobSource) (bool, error) {
+	_, err := self.world.store.Write(ctx, []*mailStoreWrite{{Path: path, Source: content, CreateOnce: true}})
+	if mailStoreConflictOn(err, path) || errors.Is(err, ErrEvsPathMoved) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // The ingest authority with the merge's question answered: the writers named.
 type mailMergeTestAuthority struct {
 	*mailIngestTestAuthority
@@ -322,6 +330,8 @@ func TestMailMergeRefusesBeforeItWrites(t *testing.T) {
 	source.ingest(source.ingestor(nil))
 	source.store.put("vault/aa/one", []byte("one"))
 	source.store.put("vault/aa/two", []byte("two"))
+	source.store.put("rcpt/aa/one", []byte("one"))
+	source.store.put("o/aa/two", []byte("two"))
 	for name, settings := range map[string]*MailMergeSettings{
 		"past the rows": func() *MailMergeSettings {
 			settings := DefaultMailMergeSettings()
@@ -336,6 +346,11 @@ func TestMailMergeRefusesBeforeItWrites(t *testing.T) {
 		"past the saved files": func() *MailMergeSettings {
 			settings := DefaultMailMergeSettings()
 			settings.VaultEntryMaxCount = 1
+			return settings
+		}(),
+		"past the records and the waiting mail": func() *MailMergeSettings {
+			settings := DefaultMailMergeSettings()
+			settings.RecordMaxCount = 1
 			return settings
 		}(),
 	} {

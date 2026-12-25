@@ -234,6 +234,8 @@ type EvsVerifiedHead struct {
 	// A walk read a page at a time, which keeps no statement: C at each version after FromVersion it passed, in order,
 	// where Statements is empty (evsWalkTrail), what its raise is judged by
 	walkChains [][sha256.Size]byte
+	// and its DROPs, for the cache (evs_mirror_cache_destroyed.go)
+	walkDrops []*EvsVerifiedStatement
 	// The walk starts at its reader's own verified state, a copy's, a mirror's, a mount's or a replay's, not at a pin
 	// of this store's: a start above the pin that nothing the store holds places raises as Raise raises one
 	ownStart bool
@@ -313,9 +315,9 @@ func EvsRepoKindTeams(kind protocol.RepoKind) bool {
 
 // Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and those its kind
 // gives it (evsKindAdmin). In the network's admin inbox a row counts only while it names an untagged device of an Owner
-// or Admin, and in the Team record one its device filed for itself only while that writes config heads and is consented,
-// as aclRepoState.administeredBy has both (§15.8, §8.8), so one that outlived its member's role erases, drops, moves and
-// re-seeds nothing.
+// or Admin, and in a Team's record or directory one its device filed for itself only while that writes config heads and
+// is consented, as aclRepoState.administeredBy has both (§15.8, §8.8), so one that outlived its member's role erases,
+// drops, moves and re-seeds nothing.
 func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
 	if evsKindAdmin(state, repo, sidecarId) {
 		return true
@@ -323,7 +325,7 @@ func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool 
 	if !evsRepoAdminRowStands(repo, sidecarId) {
 		return false
 	}
-	if aclTeamRecordOwnRow(repo, sidecarId) {
+	if aclTeamOwnRow(repo, sidecarId) {
 		writers, ok := state.(evsKindAdminState)
 		if !ok {
 			// a state that holds no roles takes the row's word
@@ -355,8 +357,8 @@ func evsRepoAdminRowStands(repo *protocol.AclRepo, sidecarId Id) bool {
 }
 
 // EvsRepoAdminIn of the signer of a statement that was judged as it was made, at a pin the state no longer retains. In
-// the Team record its row answers whatever its role is now, as in any other repo: the record an Owner's device brought
-// to another store has to read on after that Owner's role ended.
+// a Team's record or directory its row answers whatever its role is now, as in any other repo: the record an Owner's device
+// brought to another store has to read on after that Owner's role ended.
 func EvsRepoAdminOnce(state GkmAuthView, repoId Id, sidecarId Id) bool {
 	if EvsRepoAdminIn(state, repoId, sidecarId) {
 		return true
@@ -365,7 +367,7 @@ func EvsRepoAdminOnce(state GkmAuthView, repoId Id, sidecarId Id) bool {
 		return false
 	}
 	repo := state.Repo(repoId)
-	return repo != nil && aclTeamRecordOwnRow(repo, sidecarId)
+	return repo != nil && aclTeamOwnRow(repo, sidecarId)
 }
 
 // A state that names its config writers and holds its repos' access: *ConfigState.
@@ -1279,6 +1281,10 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 	barrierKey := verified.RepoId.String() + ":" + verified.RefId.String()
 	testHookBarrier("evs.pin.raise.before", barrierKey)
 	defer testHookBarrier("evs.pin.raise.after", barrierKey)
+	if evsCacheDestroyed != nil {
+		// first, so that a kill between the two leaves no pin past an ERASE or a DROP the cache never heard of
+		evsCacheDestroyed(self.client, verified)
+	}
 	if verified.ask != nil {
 		standing, mine, err := self.client.pins.raiseRead(pin, verified)
 		if err != nil {

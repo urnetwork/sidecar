@@ -32,6 +32,7 @@ type evsTestMountPrune struct {
 	marks     map[Id]EvsLfsPruneMark
 }
 
+// That repo, taking format 2, with its clone; no object is pushed yet.
 func newEvsTestMountPrune(t *testing.T) *evsTestMountPrune {
 	t.Helper()
 	publisher := newEvsTestPublisher(t)
@@ -47,6 +48,7 @@ func newEvsTestMountPrune(t *testing.T) *evsTestMountPrune {
 	}
 }
 
+// The clock the repo's writer runs on.
 func (self *evsTestMountPrune) clock() *evsTestClock {
 	return self.publisher.writer.test.clock
 }
@@ -91,6 +93,7 @@ func (self *evsTestMountPrune) commit(at time.Time, message string, files map[st
 	return self.head()
 }
 
+// The commit the clone's HEAD names.
 func (self *evsTestMountPrune) head() EvsGitOid {
 	self.t.Helper()
 	oid, err := evsGitOidDecodeHex([]byte(self.git(self.clock().Now(), "rev-parse", "HEAD")))
@@ -127,6 +130,7 @@ func (self *evsTestMountPrune) put(content string) (*string, EvsLfsOid) {
 	return &pointer, oid
 }
 
+// Whether the store says that it still has oid.
 func (self *evsTestMountPrune) present(oid EvsLfsOid) bool {
 	self.t.Helper()
 	objects, err := NewEvsLfsStore(self.repo).Newest(context.Background(), []EvsLfsOid{oid}, true)
@@ -136,6 +140,7 @@ func (self *evsTestMountPrune) present(oid EvsLfsOid) bool {
 	return objects[0].Present()
 }
 
+// The prune's arguments over the mount and the store, as a host gives them.
 func (self *evsTestMountPrune) args() *EvsLfsPruneArgs {
 	mount := self.receiver.mount
 	return &EvsLfsPruneArgs{
@@ -158,6 +163,7 @@ func (self *evsTestMountPrune) pushedSince(since time.Time, marks map[Id]EvsLfsP
 	return commits, err
 }
 
+// A pointer to text, for the fields where none is nil.
 func evsTestText(text string) *string {
 	return &text
 }

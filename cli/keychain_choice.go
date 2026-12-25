@@ -3,8 +3,8 @@
 // a choice made anew at each start would ask the key file for what the Secret Service holds, read Absent, and take a
 // device for lost that is not (D-CORE-15):
 //
-//	first     nothing is wrapped yet: the Secret Service where one answers, else the key file, and the choice goes to
-//	          <state>/keystore/kind before anything is wrapped
+//	first     nothing is wrapped yet: the Secret Service where one answers and has a default collection to keep an item in,
+//	          else the key file, and the choice goes to <state>/keystore/kind before anything is wrapped
 //	after     the recorded store and no other. A Secret Service that does not answer now is Failed, never Absent and
 //	          never the key file, and it is asked again, over a new connection where the old one ended
 //	older     a state of before the record: the key file where it holds U's wrap, else the Secret Service
@@ -49,6 +49,8 @@ func (self failedKeyStore) DeleteSecret(name string) sidecar.SidecarKeyStoreStat
 // Secret Service calls over one connection.
 type secretServiceConnection interface {
 	secretServiceCalls
+	// An error where the service has no default collection, locked or not, or does not say: it can keep no item.
+	usable() error
 	// Whether the connection still stands. One that ended answers nothing again.
 	connected() bool
 	close()
@@ -92,6 +94,19 @@ func (self *reconnectingSecretService) drop(connection secretServiceConnection) 
 		self.current = nil
 	}
 	connection.close()
+}
+
+// See secretServiceConnection.
+func (self *reconnectingSecretService) usable() error {
+	connection, err := self.connection()
+	if err != nil {
+		return err
+	}
+	if err := connection.usable(); err != nil {
+		self.drop(connection)
+		return err
+	}
+	return nil
 }
 
 // See secretServiceCalls.
@@ -224,7 +239,11 @@ func (self *osKeyStoreChoice) open() (sidecar.SidecarKeyStore, osKeyStoreKind, e
 	service := &reconnectingSecretService{connect: self.Connect}
 	free := kind == ""
 	var connectErr error
-	if kind != osKeyStoreKeyFile {
+	if free {
+		// a host reached over ssh may offer a service that has no collection there, or does not start: it would take the
+		// choice and never the wrap
+		connectErr = service.usable()
+	} else if kind != osKeyStoreKeyFile {
 		_, connectErr = service.connection()
 	}
 	if free {
