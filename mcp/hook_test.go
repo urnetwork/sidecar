@@ -130,13 +130,17 @@ func TestRunNamesTheVersionOfItsSessionsHarness(t *testing.T) {
 	if err := claude.Hook(claude.Payload("s1", "SessionStart", map[string]any{"source": "startup"})); err != nil {
 		t.Fatal(err)
 	}
-	version := func() string {
+	versionOf := func(sessionId string) string {
 		t.Helper()
-		run, err := env.network.runs.Get(env.runOf("claude", "s1"))
+		run, err := env.network.runs.Get(env.runOf("claude", sessionId))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return run.HarnessVersion
+	}
+	version := func() string {
+		t.Helper()
+		return versionOf("s1")
 	}
 	session := env.server.newSession(claude.RelayHello("builder"))
 	session.setHarnessVersion("2.1.334", env.server.settings.Ingest.ContextHarnessVersionByteCount)
@@ -147,6 +151,14 @@ func TestRunNamesTheVersionOfItsSessionsHarness(t *testing.T) {
 	env.call(env.server.newSession(claude.RelayHello("builder")))
 	if version() != "2.1.334" {
 		t.Fatalf("the run's harness says version %q", version())
+	}
+	// the harness's next session has a run of its own on the connection it opened before
+	if err := claude.SessionStart("s2", "clear"); err != nil {
+		t.Fatal(err)
+	}
+	env.call(session)
+	if versionOf("s2") != "2.1.334" {
+		t.Errorf("the harness of the next session's run says version %q", versionOf("s2"))
 	}
 }
 
