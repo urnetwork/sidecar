@@ -428,8 +428,8 @@ func TestARemovalsPlansNameWhatWasMovedIn(t *testing.T) {
 }
 
 // A role ends the word of whoever administers by it alone. The Team record that an Admin's device signed for by its role
-// is signed for again before the role changes, and holds the change where this device can't. An admin its row names goes
-// on whatever the role, and a role that administers the record too ends nothing.
+// is signed for again before the role changes, and holds the change where this device can't. An admin whom another
+// device's row names goes on whatever the role, and a role that administers the record too ends nothing.
 func TestAChangeOfRolesIsSignedForAsARemovalIs(t *testing.T) {
 	net := newTestConfigNet(t)
 	member, laptop := net.consentedMember("an admin by role")
@@ -476,6 +476,69 @@ func TestAChangeOfRolesIsSignedForAsARemovalIs(t *testing.T) {
 	net.repoAdmin(net.owner, repoId, laptop.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
 	if leaving := change(testRoleMember).leavingIds(net.log.State(), repoId); len(leaving) != 0 {
 		t.Errorf("a change of roles ends %v, which the repo's row names", leaving)
+	}
+}
+
+// The device that moved the Team record in made it there, so the record has its row, by its own word: that counts only
+// while its member is an Owner or Admin (§8.8's team_record row). The change of role is signed for first, as without a
+// row. Where it was not, no base passes it before the store is asked and another admin signed, though the rows name no
+// position of that end.
+func TestATeamRecordsMakerIsSignedForAsTheirRoleEnds(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, laptop := net.consentedMember("an admin who moved the Team record in")
+	_, phone := net.consentedMember("another member")
+	adminSet := func(admins ...[]byte) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+			Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: admins,
+		})
+	}
+	adminSet(member.Bytes())
+	repoId := testConsentRowsRepo(net, laptop, "a Team record its maker moved in", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	store := &testMovedAgainStore{repoId: repoId, signerId: laptop.sidecarId, state: net.log.State, proofErr: ErrEvsMovedUnproven}
+	state := net.log.State()
+	end := state.movedRoleChange(MemberRoleMove{MemberId: member, Role: testRoleAdmin, NewRole: testRoleMember})
+	rows, err := store.client(net.owner.sidecarId).movedRowsAfter(t.Context(), state, net.owner.sidecarId, end)
+	if err != nil || len(rows) != 1 || rows[0].RepoId != repoId || rows[0].Keys != InboxKeysWaiting || inboxKeysHold(rows) == nil {
+		t.Errorf("before the change: %d rows, %v", len(rows), err)
+	}
+
+	hold := func(client *EvsClient) error {
+		state := net.log.State()
+		return client.holdBaseMovedOwed(t.Context(), state, net.owner.sidecarId, true, time.UnixMilli(state.TimeMs()))
+	}
+	store.lookCount, store.proofErr, store.signErr = 0, nil, errTestMovedAgainAway
+	if err := hold(store.client(net.owner.sidecarId)); err != nil || store.lookCount != 0 {
+		t.Errorf("a base while the maker stands asks the store %d times: %v", store.lookCount, err)
+	}
+	adminSet()
+	if gone, at := net.log.State().movedRowAdminsGone(repoId, nil); !slices.Equal(gone, []Id{laptop.sidecarId}) || at != 0 {
+		t.Fatalf("after the change %v are gone, at %d", gone, at)
+	}
+	// a device that starts now has looked at nothing yet, so a store that is away may hide what the maker signed
+	store.lookErr = errTestMovedAgainAway
+	if err := hold(store.client(net.owner.sidecarId)); !errors.Is(err, ErrConfigBaseMovedOwed) || store.signCount != 0 {
+		t.Errorf("a base passes over a store that is away, signed for %d times: %v", store.signCount, err)
+	}
+	store.lookErr = nil
+	client := store.client(net.owner.sidecarId)
+	if err := hold(client); !errors.Is(err, ErrConfigBaseMovedOwed) || store.signCount != 1 {
+		t.Errorf("a base passes what the maker moved in, signed for %d times: %v", store.signCount, err)
+	}
+	store.signErr = nil
+	for range 2 {
+		if err := hold(client); err != nil || store.signerId != net.owner.sidecarId || store.signCount != 2 {
+			t.Errorf("signed again, %d times: %v", store.signCount, err)
+		}
+	}
+	looks := store.lookCount
+	if err := hold(client); err != nil || store.lookCount != looks {
+		t.Errorf("what is signed is asked about %d times more: %v", store.lookCount-looks, err)
+	}
+	// the last look tells who signs there now, so that a device which ends elsewhere holds no base while the store is away
+	net.revokeLost(net.owner, phone.sidecarId)
+	store.lookErr = errTestMovedAgainAway
+	if err := hold(client); err != nil || store.lookCount == looks {
+		t.Errorf("after another device ended, %d looks more: %v", store.lookCount-looks, err)
 	}
 }
 
