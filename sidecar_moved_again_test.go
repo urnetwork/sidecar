@@ -436,6 +436,7 @@ type testMovedKeysOwed struct {
 	signedCounts []int
 }
 
+// Counts the question. Nobody vouches for a repo's keys until this device does.
 func (self *testMovedKeysOwed) MovedFormOwed(ctx context.Context, state GkmAuthView, repoId Id) (voucherId Id, owed bool, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -443,6 +444,7 @@ func (self *testMovedKeysOwed) MovedFormOwed(ctx context.Context, state GkmAuthV
 	return Id{}, !slices.Contains(self.vouchedIds, repoId), nil
 }
 
+// Keeps the vouch, with how many histories were signed for by then.
 func (self *testMovedKeysOwed) VouchMovedForm(ctx context.Context, repoId Id) error {
 	signedCount := func() int {
 		self.stores.stateLock.Lock()
@@ -494,84 +496,58 @@ func TestMovedKeysAreVouchedForAfterEveryHistory(t *testing.T) {
 	}
 }
 
-// No base waits for a vault's merge streams, so what a held base was for is saved right after a pass that leaves nothing
-// else to be signed for, also where the store of a vault that no merge made does not answer.
-func TestAVaultsMergeStreamsKeepNoBaseHeld(t *testing.T) {
+// A merged vault's keys need no record: they are vouched for while the record, which looks at the vault's merge streams,
+// is not bound here, and the vault is looked at again at each pass until it is.
+func TestAMergedVaultsKeysWaitForNoRecord(t *testing.T) {
 	net := newTestConfigNet(t)
-	phone := net.admitAdmin("lost phone")
-	repoId := net.movedRepo(net.owner, "a vault")
-	net.repoAdmin(net.owner, repoId, phone.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
-	net.revokeLost(net.owner, phone.sidecarId)
-	state := net.log.State()
-	now := time.UnixMilli(state.TimeMs())
-	history := &EvsMovedOwed{RefId: testConfigId("a ref"), Version: 1, SignerId: phone.sidecarId}
-	stream := &EvsMovedOwed{
-		RefId: testConfigId("a merge stream"), Version: 1, SignerId: phone.sidecarId,
-		vouch: func(ctx context.Context, auth *bridge.AuthPin) error { return errTestMovedAgainAway },
-	}
-	for i, row := range []struct {
-		merged    bool
-		owed      []*EvsMovedOwed
-		lookErr   error
-		wantOwing bool
-	}{
-		{owed: []*EvsMovedOwed{stream}},
-		{merged: true, owed: []*EvsMovedOwed{stream}},
-		{merged: true, owed: []*EvsMovedOwed{stream, history}, wantOwing: true},
-		{lookErr: errTestMovedAgainAway},
-		{merged: true, lookErr: errTestMovedAgainAway, wantOwing: true},
-	} {
-		client := &EvsClient{settings: DefaultEvsSettings(), log: NewNoopLogger()}
-		client.movedAgain.look = func(ctx context.Context, lookedId Id, leavingIds []Id) (*evsMovedLook, error) {
-			if lookedId != repoId {
-				return &evsMovedLook{}, nil
-			}
-			return &evsMovedLook{merged: row.merged, vault: true, signerIds: []Id{phone.sidecarId}, owed: row.owed}, row.lookErr
-		}
-		client.movedAgain.sign = func(ctx context.Context, repoId Id, owed []*EvsMovedOwed) error { return errTestMovedAgainAway }
-		// an earlier look, which tells what the vault is where the store does not answer
-		client.movedAgain.keep(repoId, &evsMovedLook{merged: row.merged, vault: true, signerIds: []Id{phone.sidecarId}}, 0)
-		_, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, now, true)
-		if owing := client.movedAgain.isOwing(); !errors.Is(err, errTestMovedAgainAway) || owing != row.wantOwing {
-			t.Errorf("row %d: a base waits %v: %v", i, owing, err)
-		}
-	}
-}
-
-// A vault that a merge made is looked at in every pass until the record is bound, which alone knows its merge streams.
-// The keys that merge carried in need nothing of the record: they are vouched for at once, and once.
-func TestAVaultsKeysAreVouchedForBeforeItsRecordIsBound(t *testing.T) {
-	net := newTestConfigNet(t)
-	repoId := net.movedRepo(net.owner, "a vault moved in")
-	state := net.log.State()
+	repoId := net.movedRepo(net.owner, "a merged vault")
 	keys := &testMovedKeys{repoId: repoId, owed: true}
 	client := &EvsClient{settings: DefaultEvsSettings(), log: NewNoopLogger(), args: &EvsClientArgs{Gkm: keys}}
-	lookCount, unbound := 0, true
+	lookCount := 0
 	client.movedAgain.look = func(ctx context.Context, lookedId Id, leavingIds []Id) (*evsMovedLook, error) {
 		if lookedId != repoId {
 			return &evsMovedLook{}, nil
 		}
 		lookCount += 1
-		return &evsMovedLook{merged: true, vault: true, unbound: unbound, signerIds: []Id{net.owner.sidecarId}}, nil
+		return &evsMovedLook{merged: true, vault: true, unbound: true, signerIds: []Id{net.owner.sidecarId}}, nil
 	}
-	for i, row := range []struct {
-		unbound             bool
-		lookCount, askCount int
-	}{
-		{unbound: true, lookCount: 1, askCount: 1},
-		// asked once more, since the store alone says that the vouch stands
-		{unbound: true, lookCount: 2, askCount: 2},
-		{unbound: true, lookCount: 3, askCount: 2},
-		{lookCount: 4, askCount: 2},
-		{lookCount: 4, askCount: 2},
-	} {
-		unbound = row.unbound
-		// the owner alone may sign, so it is its turn at once
-		if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, time.UnixMilli(state.TimeMs()), false); err != nil {
-			t.Fatalf("pass %d: %v", i+1, err)
+	state := net.log.State()
+	for pass := range 2 {
+		wait, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, time.UnixMilli(state.TimeMs()), false)
+		if err != nil || wait != 0 || keys.vouchCount != 1 || lookCount != pass+1 {
+			t.Errorf("pass %d: %d looks, vouched for the keys %d times, waits %s: %v", pass+1, lookCount, keys.vouchCount, wait, err)
 		}
-		if lookCount != row.lookCount || keys.askCount != row.askCount || keys.vouchCount != 1 {
-			t.Errorf("after pass %d: %d looks, asked %d times about the keys and vouched for %d times", i+1, lookCount, keys.askCount, keys.vouchCount)
+	}
+}
+
+// What a held base was for is saved again once a pass leaves no history owed: a vault's merge streams that nobody could
+// vouch for keep it no more than keys do, and a ref that a merge moved does.
+func TestMergeStreamsThatAreOwedLeaveNoBaseWaiting(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		net := newTestConfigNet(t)
+		phone := net.admitAdmin("lost phone")
+		repoId := net.movedRepo(net.owner, "a vault")
+		net.repoAdmin(net.owner, repoId, phone.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+		net.revokeLost(net.owner, phone.sidecarId)
+		client := &EvsClient{settings: DefaultEvsSettings(), log: NewNoopLogger()}
+		client.movedAgain.look = func(ctx context.Context, lookedId Id, leavingIds []Id) (*evsMovedLook, error) {
+			if lookedId != repoId {
+				return &evsMovedLook{}, nil
+			}
+			look := &evsMovedLook{merged: moved, vault: true, signerIds: []Id{phone.sidecarId}}
+			look.owed = append(look.owed, &EvsMovedOwed{RefId: testConfigId("a merge stream"), Version: 1, SignerId: phone.sidecarId, vouch: func(ctx context.Context, auth *bridge.AuthPin) error {
+				return errTestMovedAgainAway
+			}})
+			if moved {
+				look.owed = append(look.owed, &EvsMovedOwed{RefId: testConfigId("a ref"), Version: 1, SignerId: phone.sidecarId})
+			}
+			return look, nil
+		}
+		client.movedAgain.sign = func(ctx context.Context, signedId Id, owed []*EvsMovedOwed) error { return errTestMovedAgainAway }
+		state := net.log.State()
+		_, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, time.UnixMilli(state.TimeMs()), false)
+		if !errors.Is(err, errTestMovedAgainAway) || client.movedAgain.isOwing() != moved {
+			t.Errorf("with a moved ref %v: a base waits: %v, %v", moved, client.movedAgain.isOwing(), err)
 		}
 	}
 }

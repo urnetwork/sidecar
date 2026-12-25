@@ -334,6 +334,11 @@ func (self *ConfigState) OldestRetained() *ConfigState {
 	return self
 }
 
+// OldestRetained as gkm judges by it (gkm_moved_vouch.go).
+func (self *ConfigState) OldestRetainedView() GkmAuthView {
+	return self.OldestRetained()
+}
+
 // The identity key that checks what sidecarId signed at pin, a pin StateAt answers ErrConfigPinNotRetained, which is
 // not judged (see the file header): the key the oldest retained rows that admit the signer give it, the window's first
 // state where it lies at or below this one, then this one's. ErrConfigSignerNotAdmitted where neither admits the

@@ -218,7 +218,7 @@ func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, co
 		version := base.link.Version
 		write.IfBaseVersion = &version
 	}
-	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}})
+	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}, saves: true})
 	if err != nil {
 		return nil, fileEvsEditError(err)
 	}

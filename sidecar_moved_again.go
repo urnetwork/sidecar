@@ -61,6 +61,11 @@ func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, r
 	return look.owed, nil
 }
 
+// Whether a base waits for any of owed: not for a vault's merge streams.
+func evsMovedHoldsBase(owed []*EvsMovedOwed) bool {
+	return slices.ContainsFunc(owed, func(ref *EvsMovedOwed) bool { return ref.vouch == nil })
+}
+
 // A look at one repo of several, and what it answered.
 type evsMovedAsk struct {
 	repoId     Id
@@ -260,8 +265,7 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			}
 			fail(ask, err)
 		}
-		// no base waits for a vault's merge streams (holdBaseMovedOwed)
-		owing = owing || slices.ContainsFunc(owed, func(ref *EvsMovedOwed) bool { return ref.vouch == nil })
+		owing = owing || evsMovedHoldsBase(owed)
 	}
 	// after every history, since bases wait for those and for no keys
 	for _, ask := range asks {
