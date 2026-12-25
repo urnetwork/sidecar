@@ -683,6 +683,11 @@ type SidecarTlsSettings struct {
 	// How long a device key serves before TlsKeyRotationDue answers true and a successor is ordered:
 	// 180 days (§13.8). The old key serves until its successor's certificate installs.
 	KeyRotationInterval time.Duration
+	// The longest a scheduled or requested successor, the network's certificate on it installed, waits from its making
+	// for each custom host's own, which an ordering desktop issues when one is online: 30 days, a reading, inside a
+	// custom certificate's 45. Past it the key is swapped and a host still without a chain on it serves none until its
+	// desktop issues one. Non-positive waits for none.
+	KeyRotationCustomWait time.Duration
 	// How long a self-signed leaf is valid: 30 days, a reading, since §13.8 and §15.5 set none. Past
 	// half of it the next call makes a new one on the same key, which TlsCertificateFingerprint
 	// answers alike, since that pins the key.
@@ -812,9 +817,10 @@ func DefaultSidecarAgentSubkeySettings() *SidecarAgentSubkeySettings {
 // A fresh value each call.
 func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 	return &SidecarTlsSettings{
-		KeyRotationInterval: 180 * 24 * time.Hour,
-		SelfSignedLifetime:  30 * 24 * time.Hour,
-		SelfSignedBackdate:  1 * time.Hour,
+		KeyRotationInterval:   180 * 24 * time.Hour,
+		KeyRotationCustomWait: 30 * 24 * time.Hour,
+		SelfSignedLifetime:    30 * 24 * time.Hour,
+		SelfSignedBackdate:    1 * time.Hour,
 
 		CertsExchangeRetryCount:        3,
 		CertsExchangeRetryWait:         time.Second,
