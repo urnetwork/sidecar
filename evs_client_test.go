@@ -849,6 +849,40 @@ func TestEvsDeleteOfARepoNeverMade(t *testing.T) {
 	}
 }
 
+// The same from another of the owner's devices, no admin of the repo yet: it joins the admins, waits out the gate that lags
+// behind that entry, and the repo that was never made is deleted by the statement there too.
+func TestEvsDeleteOwnedOfARepoNeverMade(t *testing.T) {
+	for _, one := range []struct {
+		code    protocol.EvsRefusalCode
+		status  int
+		deleted bool
+	}{
+		{code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, status: http.StatusConflict, deleted: true},
+		{code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, status: http.StatusNotFound, deleted: true},
+		{code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, status: http.StatusConflict},
+	} {
+		sent := 0
+		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			sent += 1
+			if sent == 1 {
+				evsTestRefuse(writer, &evsTestRefusal{status: http.StatusForbidden, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}})
+				return
+			}
+			evsTestRefuse(writer, &evsTestRefusal{status: one.status, reply: &protocol.EvsRefusalReply{Code: one.code}})
+		}), newEvsTestStore(t))
+		view := &evsTestRepoView{row: &protocol.AclRepo{Admins: []*protocol.AclRepoAdminRow{{SidecarId: evsTestId("phone").Bytes()}}}}
+		test.client.args.Config = func() GkmAuthView { return view }
+		err := test.client.Repo(evsTestId("repo")).DeleteOwned(t.Context(), true)
+		if (err == nil) != one.deleted || !one.deleted && !IsEvsRefusal(err, one.code) || sent != 2 {
+			t.Errorf("evs answers %s: %v after %d requests", one.code, err, sent)
+		}
+		want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_ADMIN, bridge.SignedType_SIGNED_REPO_DELETE}
+		if !slices.Equal(test.poster.filed, want) {
+			t.Errorf("evs answers %s: filed %v", one.code, test.poster.filed)
+		}
+	}
+}
+
 // QD-927: a placement evs answers 409 REPO_PLACED, its id placed by another creator first, is filed and placed again
 // under another random id, at most RepoPlacedRetryCount times, and the repo made is the one placed; a create resuming
 // its id gets the refusal back with nothing filed; STATEMENT_MISSING keeps the id (the test above).

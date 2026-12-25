@@ -628,6 +628,10 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	admin, _ := source.eraserDevice()
 	depositing, _ := source.eraserDevice()
 	writer := source.device(true)
+	// an owner's consented device deposits as it writes (§8.8's vault row)
+	sourceVault := source.fixture.Repos[source.vaultId]
+	sourceVault.Depositors = append(sourceVault.Depositors, depositing.sidecarId)
+	source.publish()
 	merge.know(eraser, admin, depositing, writer)
 	own := merge.destination.device(true)
 	ownRecord := own.open()

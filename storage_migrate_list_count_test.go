@@ -2,6 +2,8 @@
 
 package sidecar
 
+// How often a move asks again for a listing that cannot be answered for now.
+
 import (
 	"net/http"
 	"testing"

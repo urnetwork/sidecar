@@ -157,9 +157,16 @@ func TestEnclavesKeptAndEndedForAPerson(t *testing.T) {
 func TestEnclavesKeptByIndexerNamesWhatRestsOnIt(t *testing.T) {
 	const scope = protocol.IndexerScope_INDEXER_SCOPE_MEMBER
 	test, daemon, _ := newTestDaemonKeeping(t)
-	test.designate(scope, false)
 	test.enclave(t, "build", &test.device.sidecarId)
-	params := &DaemonEnclavesKeptByIndexerParams{Scope: int32(scope)}
+	params := &DaemonEnclavesKeptByIndexerParams{Scope: int32(scope), Store: true}
+	if answer := callTestKeptMethod[DaemonEnclavesKept](t, daemon, DaemonMethodEnclavesKeptByIndexer, params); !slices.Equal(testKeptNames(answer.Enclaves), []string{"build"}) || answer.Unread {
+		t.Fatal("what rests on a designation of the store alone", testKeptNames(answer.Enclaves), answer.Unread)
+	}
+	test.designate(scope, false)
+	if answer := callTestKeptMethod[DaemonEnclavesKept](t, daemon, DaemonMethodEnclavesKeptByIndexer, params); len(answer.Enclaves) != 0 || answer.Unread {
+		t.Fatal("what goes with the store of one that names services", testKeptNames(answer.Enclaves), answer.Unread)
+	}
+	params.Store = false
 	if answer := callTestKeptMethod[DaemonEnclavesKept](t, daemon, DaemonMethodEnclavesKeptByIndexer, params); !slices.Equal(testKeptNames(answer.Enclaves), []string{"build"}) || answer.Unread {
 		t.Fatal("what rests on the designation", testKeptNames(answer.Enclaves), answer.Unread)
 	}
@@ -172,7 +179,7 @@ func TestEnclavesKeptByIndexerNamesWhatRestsOnIt(t *testing.T) {
 	if answer := callTestKeptMethod[DaemonEnclavesKept](t, daemon, DaemonMethodEnclavesKeptByIndexer, params); len(answer.Enclaves) != 0 || answer.Unread {
 		t.Fatal("what rests on it beside the unit", testKeptNames(answer.Enclaves), answer.Unread)
 	}
-	test.checkEnded(t, "after three questions")
+	test.checkEnded(t, "after the questions")
 }
 
 // A daemon of an earlier release has none of the methods, which a command tells from a failure.

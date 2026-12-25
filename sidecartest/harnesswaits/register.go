@@ -15,24 +15,24 @@ import (
 	"strings"
 )
 
-// CauseOutside is the cause of a row that holds the build and not a run, which no code names (§34.5).
+// The cause of a row that holds the build and not a run, which no code names (§34.5).
 const CauseOutside = "outside"
 
-// Causes are the causes a run's wait may have (§34.5).
+// The causes a run's wait may have (§34.5).
 var Causes = []string{"person", "approval", "job", "agent", "provider", "store", "session", "device", "key", "host"}
 
 // Why no code names the rows of the browser's own engine (K-14, K-15): the owner holds that feature until after version 1
 // (CO-145), so nothing of it waits.
 const laterEngine = "§6.5, the browser's own engine, held until after version 1"
 
-// RowsAwaitingCode are the rows of Appendix K a run's work waits on whose waits the code makes its own way, not yet
+// The rows of Appendix K a run's work waits on whose waits the code makes its own way, not yet
 // through Harness.Wait, each with the sections its code lives in. A row both named by the code and listed fails as
 // stale, so the list only shrinks.
 var RowsAwaitingCode = map[string]string{
 	"K-14": laterEngine, "K-15": laterEngine,
 }
 
-// Row is one row of Appendix K, or of a decided amendment to it, its cells as the design writes them.
+// One row of Appendix K, or of a decided amendment to it, its cells as the design writes them.
 type Row struct {
 	Id       string
 	Wait     string
@@ -128,7 +128,7 @@ func amendedLines(appendix string, amendments string) ([]string, error) {
 	return lines, nil
 }
 
-// Rows answers Appendix K's rows from DESIGN-COMPUTE.md with DESIGN-SECOND-PASS.md's decided amendments applied, in
+// Appendix K's rows from DESIGN-COMPUTE.md with DESIGN-SECOND-PASS.md's decided amendments applied, in
 // the design's order, refusing a row that does not read.
 func Rows(design []byte, amendments []byte) ([]*Row, error) {
 	start := bytes.Index(design, []byte("\n## Appendix K. The waits register\n"))
@@ -172,7 +172,7 @@ func Rows(design []byte, amendments []byte) ([]*Row, error) {
 	return rows, nil
 }
 
-// NoDeadline answers whether the row's deadline is "none", in any of the forms that say why.
+// Whether the row's deadline is "none", in any of the forms that say why.
 func (self *Row) NoDeadline() bool {
 	return strings.HasPrefix(self.Deadline, "none")
 }
@@ -181,7 +181,7 @@ func (self *Row) NoDeadline() bool {
 // clock predicts one, so a wait of its row may carry no time.
 var eventDeadlinePattern = regexp.MustCompile(`\bend\b|\bfsync\b|\bown limits\b|^room on |'s call$|'s fetch$|^a direct call's `)
 
-// EventDeadline answers whether the row's deadline is another event's end.
+// Whether the row's deadline is another event's end.
 func (self *Row) EventDeadline() bool {
 	return !self.NoDeadline() && eventDeadlinePattern.MatchString(self.Deadline)
 }
@@ -196,7 +196,7 @@ var heldWords = map[string]string{
 // The words of a holds cell.
 var heldWordPattern = regexp.MustCompile(`[a-z]+`)
 
-// Allows answers whether the row's holds cell names what a wait holds: call, agent, run or session. A row that holds
+// Whether the row's holds cell names what a wait holds: call, agent, run or session. A row that holds
 // nothing, or a thing that is none of the four (a message, a restart, a held version), names a call, the least a wait
 // can hold. What the cell says it never holds is no part of it.
 func (self *Row) Allows(holds string) bool {
@@ -214,7 +214,7 @@ func (self *Row) Allows(holds string) bool {
 	return !named && holds == "call"
 }
 
-// RowFindings names each row that has no deadline and does not say why (R-PAR-6).
+// Names each row that has no deadline and does not say why (R-PAR-6).
 func RowFindings(rows []*Row) []string {
 	findings := []string{}
 	for _, row := range rows {
@@ -239,7 +239,7 @@ func RowFindings(rows []*Row) []string {
 	return findings
 }
 
-// Call is one HarnessWait the code builds, its fields as written: empty where the code computes one as it runs, which
+// One HarnessWait the code builds, its fields as written: empty where the code computes one as it runs, which
 // Harness.Wait checks against the register then.
 type Call struct {
 	// file:line
@@ -254,7 +254,7 @@ type Call struct {
 	Missing []string
 }
 
-// Code is what a set of sources waits on.
+// What a set of sources waits on.
 type Code struct {
 	// Every HarnessWait literal that names a cause or a row, in file order.
 	Calls []*Call
@@ -265,7 +265,7 @@ type Code struct {
 	RowTests map[string][]string
 }
 
-// ReadCode reads the waits of the root package's sources, by file name. The register itself and the helper, which name
+// Reads the waits of the root package's sources, by file name. The register itself and the helper, which name
 // rows without waiting on one, and test files are left out.
 func ReadCode(sources map[string][]byte) (*Code, error) {
 	code := &Code{RowPlaces: map[string][]string{}, RowTests: map[string][]string{}}
@@ -374,7 +374,7 @@ func readCall(at string, literal *ast.CompositeLit) *Call {
 	return call
 }
 
-// CallFindings holds every wait the code builds to its row's cause, what it holds, its deadline and its default, and
+// Holds every wait the code builds to its row's cause, what it holds, its deadline and its default, and
 // every row the code names to the register, naming the row and the call.
 func CallFindings(rows []*Row, code *Code) []string {
 	idRows := map[string]*Row{}
@@ -417,7 +417,7 @@ func CallFindings(rows []*Row, code *Code) []string {
 	return findings
 }
 
-// StaleFindings names each row of a run's work whose wait the code does not make and awaiting does not list, and each
+// Names each row of a run's work whose wait the code does not make and awaiting does not list, and each
 // row awaiting lists that the code names or the register lacks.
 func StaleFindings(rows []*Row, code *Code, awaiting map[string]string) []string {
 	findings := []string{}

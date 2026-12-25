@@ -160,9 +160,12 @@ func harnessToolsCall(calls ...[3]string) *harnessScriptedCall {
 }
 
 // The context journal and renderer HARN-M11-04's tests write through, standing in for CTXH's SessionJournal and harness-1
-// renderer: each node fsynced to a file in the test's temp directory before Journal returns, and each request rendered
+// renderer: each node written to a file in the test's temp directory before Journal returns, and each request rendered
 // from the run's nodes, the path from the input node to its root, its newest compaction honored, untrusted nodes between
-// the markers.
+// the markers. It never syncs the file. No test here reads what a power cut leaves, which TestAppendDurableBeforeReturn
+// and TestPageJournalDurableBeforeCall hold the journal itself to, and on darwin a Sync flushes the whole drive
+// (F_FULLFSYNC): beside other work on it that takes a second a node, and a run then journals for longer than a test
+// waits for it.
 type harnessTestJournal struct {
 	file *os.File
 
@@ -187,7 +190,7 @@ func newHarnessTestJournal(t *testing.T) *harnessTestJournal {
 	return &harnessTestJournal{file: file, runNodes: map[Id]map[string]*HarnessJournalNode{}}
 }
 
-// Journals node, fsynced.
+// Journals node.
 func (self *harnessTestJournal) Journal(ctx context.Context, node *HarnessJournalNode) error {
 	gate := func() func(node *HarnessJournalNode) error {
 		self.stateLock.Lock()
@@ -206,9 +209,6 @@ func (self *harnessTestJournal) Journal(ctx context.Context, node *HarnessJourna
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if _, err := self.file.Write(append(line, '\n')); err != nil {
-		return err
-	}
-	if err := self.file.Sync(); err != nil {
 		return err
 	}
 	nodes, ok := self.runNodes[node.RunId]

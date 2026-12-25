@@ -9,6 +9,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -111,6 +113,16 @@ func (self *attachedObservation) run(ctx context.Context) {
 	if ctx.Err() != nil || self.queue.ctx.Err() != nil {
 		return
 	}
+	// The adapters read what another program wrote, and no caller is left
+	// to take their panic. One that panics observed nothing: its end is the
+	// bound's, which withdraws the session before a successor runs.
+	connect.HandleError(func() {
+		self.report(ctx)
+	}, cancel)
+}
+
+// Completes the hook through its adapter and gives it to the host.
+func (self *attachedObservation) report(ctx context.Context) {
 	relay, hook := self.relay, self.hook
 	if relay.Current == nil || !relay.Current() {
 		return

@@ -419,30 +419,56 @@ func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T
 	}
 }
 
-// evs withholds what a dropped version of a small file names, its slot with it, so there is no key for an erasure to
-// name: the file is erased already, and no erasure of it is begun.
-func TestEvsFileEraseOfADroppedInboxFileReadsErasedEndToEnd(t *testing.T) {
+// An inbox file's versions name their slot after a drop too, and the slot holds its key until the drop's job deletes it.
+// Erasing the dropped file destroys the key at once. Where the job has run no key is left to name, and the erasure ends
+// all the same.
+func TestEvsFileEraseOfADroppedInboxFileEndsEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
-	world := newFileEraseWorld(t)
-	world.allowDrops()
-	w := world.format2Device("w")
-	for _, content := range [][]byte{[]byte("secret"), nil} {
-		if _, err := w.write(path, content); err != nil {
+	for _, jobRan := range []bool{false, true} {
+		t.Logf("Case the drop's job ran: %t", jobRan)
+		world := newFileEraseWorld(t)
+		world.allowDrops()
+		w := world.format2Device("w")
+		if _, err := w.write(path, []byte("secret")); err != nil {
 			t.Fatal(err)
 		}
-	}
-	preview, err := w.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{
-		PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview), Now: true, ConfirmNow: sidecar.EvsDropConfirmNow,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	world.clock.Advance(time.Minute)
-	world.requireNoVersionOpens("dropped", path, 2)
-	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) || w.fileEraseRecordCount() != 0 {
-		t.Fatalf("a dropped file erased: %v, %d records", err, w.fileEraseRecordCount())
+		keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{path})
+		if err != nil || len(keys) != 1 {
+			t.Fatalf("%d keys: %v", len(keys), err)
+		}
+		if _, err := w.write(path, nil); err != nil {
+			t.Fatal(err)
+		}
+		preview, err := w.repo.DropHistoryPreview(world.ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{
+			PreviewId: preview.PreviewId, ConfirmPath: sidecar.EvsDropConfirmText(preview), Now: true, ConfirmNow: sidecar.EvsDropConfirmNow,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(time.Minute)
+		world.requireNoVersionOpens("dropped", path, 2)
+		if count := world.slotKeyCount(keys[0].SlotId); count != 1 {
+			t.Fatalf("the dropped file's slot holds %d keys before the drop's job", count)
+		}
+		if jobRan {
+			if err := world.cluster.Delete(world.ctx, evsservice.SlotKey(world.repoId, keys[0].SlotId)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if erased, err := w.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone || w.fileEraseRecordCount() != 0 {
+			t.Fatalf("a dropped file erased: %+v, %v, %d records", erased, err, w.fileEraseRecordCount())
+		}
+		if count := world.slotKeyCount(keys[0].SlotId); 0 < count {
+			t.Fatalf("the erased file's slot holds %d keys", count)
+		}
+		if jobRan {
+			continue
+		}
+		if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
+			t.Fatalf("an erased file erased again: %v", err)
+		}
 	}
 }

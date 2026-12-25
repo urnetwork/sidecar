@@ -20,31 +20,43 @@ type evsMovedKnown struct {
 	lookedAt  uint64
 }
 
+// When this device first saw what is owed in a repo, and the end of a repo admin it saw it for.
+type evsMovedSeen struct {
+	time time.Time
+	end  uint64
+}
+
 // What an EvsClient knows of merged repos. In memory: a device that starts looks at each repo it may sign in once.
 type evsMovedAgainState struct {
 	stateLock sync.Mutex
 	known     map[Id]*evsMovedKnown
 	// when this device first saw something owed in the repo, none once nothing is
-	seenTimes map[Id]time.Time
+	seen map[Id]*evsMovedSeen
 	// the repo a pass ended at, after which the next goes on, so that one that fails keeps no other waiting
 	passedId Id
 	// a base was held, so what it was for is still to be saved
 	held bool
+	// one value once a base is held, which starts the wait before it is saved again
+	heldSignal chan struct{}
 	// one signing at a time, so that this device files one RepoAdmin of itself
 	signing chan struct{}
-	// a test's store, in place of EvsRepo's calls
+	// a test's store, in place of EvsRepo's calls, and its writer
 	look func(ctx context.Context, repoId Id, leavingIds []Id) (*evsMovedLook, error)
 	sign func(ctx context.Context, repoId Id, owed []*EvsMovedOwed) error
+	save func(ctx context.Context)
+}
+
+// What this device's last look at the repo found, nil for none.
+func (self *evsMovedAgainState) knownOf(repoId Id) *evsMovedKnown {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.known[repoId]
 }
 
 // Whether this device looked at the repo, and whether another look could find something owed there: whoever signed stands
 // no more, or a device ended since the look, which may have signed after it. A repo no merge made never has any.
 func (self *evsMovedAgainState) due(state *ConfigState, repoId Id) (looked bool, due bool) {
-	known := func() *evsMovedKnown {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.known[repoId]
-	}()
+	known := self.knownOf(repoId)
 	if known == nil {
 		return false, true
 	}
@@ -53,6 +65,23 @@ func (self *evsMovedAgainState) due(state *ConfigState, repoId Id) (looked bool,
 	}
 	return true, known.lookedAt < state.movedNewestEnd(repoId) ||
 		slices.ContainsFunc(known.signerIds, func(signerId Id) bool { return !EvsRepoAdminStands(state, repoId, signerId) })
+}
+
+// Whether the log and this device's last look tell of an admin of the repo who is gone: one its rows name that ended past
+// the position passed, or one who signed there. A repo that is due without it needs a look only because some device
+// ended, which most often signed nothing there.
+func (self *evsMovedAgainState) adminGone(state *ConfigState, repoId Id, passed uint64) bool {
+	if _, end := state.movedRowAdminsGone(repoId, nil); passed < end {
+		return true
+	}
+	known := self.knownOf(repoId)
+	return known != nil && slices.ContainsFunc(known.signerIds, func(signerId Id) bool { return !EvsRepoAdminStands(state, repoId, signerId) })
+}
+
+// Whether one of leavingIds signed in the repo, as this device's last look found it.
+func (self *evsMovedAgainState) signedBy(repoId Id, leavingIds []Id) bool {
+	known := self.knownOf(repoId)
+	return known != nil && slices.ContainsFunc(known.signerIds, func(signerId Id) bool { return slices.Contains(leavingIds, signerId) })
 }
 
 // Remembers what a look at state found.
@@ -72,17 +101,22 @@ func (self *evsMovedAgainState) forget(repoId Id) {
 	delete(self.known, repoId)
 }
 
-// When this device first saw something owed in the repo, now the first time.
-func (self *evsMovedAgainState) seenTime(repoId Id, now time.Time) time.Time {
+// When this device first saw what is owed in the repo at state, now the first time. end is the newest end of whoever
+// signed it, 0 where the log names none. Once a base passed the end it was seen for, a later end is seen anew: else a
+// hold that ended once would hold no base for the next device either.
+func (self *evsMovedAgainState) seenTime(state *ConfigState, repoId Id, end uint64, now time.Time) time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if seen, ok := self.seenTimes[repoId]; ok {
-		return seen
+	if seen := self.seen[repoId]; seen != nil && (end <= seen.end || state.Base().GetVersion() < seen.end) {
+		return seen.time
 	}
-	if self.seenTimes == nil {
-		self.seenTimes = map[Id]time.Time{}
+	if end == 0 {
+		end = state.Pin().GetVersion()
 	}
-	self.seenTimes[repoId] = now
+	if self.seen == nil {
+		self.seen = map[Id]*evsMovedSeen{}
+	}
+	self.seen[repoId] = &evsMovedSeen{time: now, end: end}
 	return now
 }
 
@@ -90,16 +124,32 @@ func (self *evsMovedAgainState) seenTime(repoId Id, now time.Time) time.Time {
 func (self *evsMovedAgainState) clearSeen(repoId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.seenTimes, repoId)
+	delete(self.seen, repoId)
 }
 
 // Sets whether a base was held, answering what was set before.
 func (self *evsMovedAgainState) swapHeld(held bool) bool {
+	before := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		before := self.held
+		self.held = held
+		return before
+	}()
+	if held {
+		configSignal(self.heldBase())
+	}
+	return before
+}
+
+// Holds one value once a base was held since it was last read.
+func (self *evsMovedAgainState) heldBase() chan struct{} {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	before := self.held
-	self.held = held
-	return before
+	if self.heldSignal == nil {
+		self.heldSignal = make(chan struct{}, 1)
+	}
+	return self.heldSignal
 }
 
 // repoIds from the one after where the last pass ended, and round.
@@ -136,4 +186,41 @@ func (self *evsMovedAgainState) lockSigning(ctx context.Context) (unlock func(),
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// Calls do for each i below count, in turn and at most parallelCount at once, until one answers false. Returns once every
+// call it made has.
+func evsMovedEach(count int, parallelCount int, do func(i int) bool) {
+	var stateLock sync.Mutex
+	next, stopped := 0, false
+	take := func() (int, bool) {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		if stopped || count <= next {
+			return 0, false
+		}
+		next += 1
+		return next - 1, true
+	}
+	var workers sync.WaitGroup
+	for range min(max(parallelCount, 1), count) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for {
+				i, ok := take()
+				if !ok {
+					return
+				}
+				if !do(i) {
+					func() {
+						stateLock.Lock()
+						defer stateLock.Unlock()
+						stopped = true
+					}()
+				}
+			}
+		}()
+	}
+	workers.Wait()
 }

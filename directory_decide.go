@@ -348,16 +348,32 @@ func (self *DirectoryAccessRequests) journal() *DirectoryDecideJournal {
 	return NewDirectoryDecideJournal(self.bound().Journal)
 }
 
-// Whether this device's decision on the request is signed and appended, so that nothing but its notice waits: the person
-// has answered, though the notice reads pending until a sync reads the entry back. A decision that stopped before its
-// entry can be made again, and so can one whose journal does not read.
+// Whether this device's decision on the request is signed and appended, or the grant it signed goes again by itself: the
+// person has answered, though the notice reads pending until a sync reads the entry back. A decision that stopped before
+// its entry otherwise can be made again, a grant that was refused among them, and so can one whose journal does not read.
 func (self *DirectoryAccessRequests) answered(requestId Id) bool {
 	journal := self.journal()
 	if journal == nil {
 		return false
 	}
 	state, err := journal.state(requestId)
-	return err == nil && state != nil && state.entry != nil
+	if err != nil || state == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return state.entry != nil || state.statement != nil && !state.intent.Reach && !self.unfiled[requestId]
+}
+
+// Notes how the last filing of a request's grant ended (answered).
+func (self *DirectoryAccessRequests) noteFiling(requestId Id, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err == nil || errors.Is(err, ErrSidecarActPending) {
+		delete(self.unfiled, requestId)
+	} else {
+		self.unfiled[requestId] = true
+	}
 }
 
 // Holds a worker approval to the services its worker announces: the request's ports each a bridge port of the
@@ -644,6 +660,7 @@ func (self *DirectoryAccessRequests) advance(ctx context.Context, journal *Direc
 			if err == nil && position == 0 {
 				err = fmt.Errorf("%w: a filed statement with no position", ErrDirectoryStatementsUnbound)
 			}
+			self.noteFiling(requestId, err)
 			if err == nil {
 				state.statement = &directoryDecideStatement{Signed: state.statement.Signed, Position: position}
 				err = journal.append(requestId, DirectoryDecideStepStatement, state.statement, Id{}, nowMillis)

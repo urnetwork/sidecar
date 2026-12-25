@@ -313,7 +313,7 @@ func (self *fakeAntigravityWriter) WriteHeader(status int) {
 // Keeps each request before it is served, and its status after.
 func (self *FakeAntigravityGoogle) keep(host string, handler http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		body, err := io.ReadAll(io.LimitReader(request.Body, 8<<20))
+		body, err := io.ReadAll(io.LimitReader(request.Body, 8*1024*1024))
 		if err != nil {
 			http.Error(writer, "bad body", http.StatusBadRequest)
 			return

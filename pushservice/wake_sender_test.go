@@ -617,6 +617,67 @@ func TestVendorRetryAfterPastTheEntrysAgeHoldsNoWorker(t *testing.T) {
 	}
 }
 
+// Phones whose vendor asks for a wait inside the 60 s keep no other phone's wake: with one worker and two such entries
+// waiting, a third phone wakes at once. At the retry the ack is read again, so a phone that came by itself is let be, and
+// the window and FCM's one a minute, taken for the first submission, hold back no retry.
+func TestVendorRetryAfterKeepsNoOtherPhonesWake(t *testing.T) {
+	settings := testWakeSenderSettings()
+	settings.SendConcurrency = 1
+	env := newTestSenderEnv(t, settings)
+	start := env.clock.Now()
+	env.start("a")
+	first, awake, behind := testWakeClient(1), testWakeClient(2), testWakeClient(3)
+	for _, client := range []connect.Id{first, awake, behind} {
+		env.token(client, pushservice.WakePlatformFcm, 1)
+	}
+	putOff := &pushservice.WakeVendorResult{Outcome: pushservice.WakeVendorRetry, Status: 429, RetryAfter: 20 * time.Second}
+	env.fcm.Answer(putOff, putOff)
+	env.enqueue(first, "mail", 1, 0, 0)
+	came := env.enqueue(awake, "mail", 1, 0, 0)
+	for range 2 {
+		select {
+		case <-env.fcm.Submitted():
+		case <-time.After(testWakeSenderTimeout):
+			t.Fatal("a phone waits behind another's retry")
+		}
+	}
+	env.enqueue(behind, "mail", 1, 0, 0)
+	env.expect(behind, pushservice.WakeSettledSent)
+	env.ack(awake, came.StreamId)
+	env.awaitTimerAt(start.Add(20 * time.Second))
+	env.clock.Advance(20 * time.Second)
+	results := map[connect.Id]pushservice.WakeSettledResult{}
+	for range 2 {
+		settled := env.next()
+		results[settled.ClientId] = settled.Result
+	}
+	if results[first] != pushservice.WakeSettledSent || results[awake] != pushservice.WakeSettledAcked {
+		t.Fatalf("results %v", results)
+	}
+	submissions := env.fcm.Submissions()
+	if len(submissions) != 4 || !submissions[2].At.Equal(start) || !submissions[3].At.Equal(start.Add(20*time.Second)) {
+		t.Fatalf("submissions %+v", submissions)
+	}
+}
+
+// A retry the sender comes to past the entry's 60 s is given up with what the vendor said, and not submitted.
+func TestRetryPastTheEntrysAgeIsGivenUp(t *testing.T) {
+	env := newTestSenderEnv(t, nil)
+	env.start("a")
+	client := testWakeClient(1)
+	env.token(client, pushservice.WakePlatformFcm, 1)
+	env.fcm.Answer(&pushservice.WakeVendorResult{Outcome: pushservice.WakeVendorRetry, Status: 503, RetryAfter: 20 * time.Second})
+	env.enqueue(client, "mail", 1, 0, 0)
+	env.awaitTimerAt(env.clock.Now().Add(20 * time.Second))
+	env.clock.Advance(env.settings.MaxAge + time.Second)
+	if settled := env.expect(client, pushservice.WakeSettledGivenUp); settled.Status != 503 || settled.Platform != pushservice.WakePlatformFcm || !settled.Acked {
+		t.Fatalf("%+v", settled)
+	}
+	if submissions := env.fcm.Submissions(); len(submissions) != 1 {
+		t.Errorf("submissions %d", len(submissions))
+	}
+}
+
 // A sender closed while it holds an entry leaves it pending; another sender claims it once it has idled 30 s
 // and wakes it.
 func TestAutoclaimRedelivers(t *testing.T) {

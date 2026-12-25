@@ -6,9 +6,10 @@
 //	                           export changes no store: the daemon starts the job and answers at once, and ur asks again
 //	                           each StorageExportPollInterval, printing what is written, until it ends. Run again into
 //	                           the same dir while it runs, it follows that job; after a kill, it resumes what dir holds
-//	ur storage import <dir>    checks the export in dir whole, after the person's yes on /dev/tty, then restores the
-//	                           store it holds beside this device's own (storage.import, a Confirm method). It takes as
-//	                           long as the export is large; Ctrl-C stops it, and the same command goes on from there
+//	ur storage import <dir>    checks the export in dir, the newest where it holds several, or the one dir itself is,
+//	                           whole, after the person's yes on /dev/tty, then restores the store it holds beside this
+//	                           device's own (storage.import, a Confirm method). It takes as long as the export is large;
+//	                           Ctrl-C stops it, and the same command goes on from there
 //	ur storage migrate         the wizard on /dev/tty, for each migration not done, oldest first: what moves (ST7), its
 //	                           destination asked where it offers more than one, then Continue; each clash, one at a time
 //	                           in D-UI-5's order, with only its choices (ST8); moving, its progress from the storage
