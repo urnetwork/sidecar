@@ -773,8 +773,9 @@ func TestSealedStatementsShowOnlyIds(t *testing.T) {
 		{message: "BridgeWithdraw", fields: []string{"header", "mode", "rule_id"}},
 		// DESIGN-COMPUTE §11.10's designation of an enclave: its id, which the broker's compute-4 already holds, in place
 		// of a sidecar's (compute-plan-enc-readings (4), QD-1243); and api-7 shows a Community network's store flag in the
-		// clear (owner decision 816; D-TEAM-35)
-		{message: "IndexerSet", fields: []string{"enclave_id", "header", "retire", "scope", "sealed_services", "sidecar_id", "store"}},
+		// clear (owner decision 816; D-TEAM-35); and merge, a store given over: hashes, the move's random id and
+		// sidecar ids (owner decision 1347)
+		{message: "IndexerSet", fields: []string{"enclave_id", "header", "merge", "retire", "scope", "sealed_services", "sidecar_id", "store"}},
 		{
 			message: "RecoveryBind",
 			fields:  []string{"header", "member_id", "prev_sha256", "sealed_body", "signing_key_sha256"},
@@ -844,6 +845,8 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 			"auth_features": 11,
 			// the seal of the implicit tag inventory an Owner or Admin reviewed (QD-1754, QD-1801)
 			"implicit_tag_inventory_sha256": 12,
+			// whether the members' Go apps join the network (CO-201)
+			"go_apps": 13,
 		},
 		"ServiceDirectorySettings": {"runs": 1, "workers": 2},
 		"VersioningRules":          {"rules": 1},

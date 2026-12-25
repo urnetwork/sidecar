@@ -130,7 +130,7 @@ func TestTuningsWaitTheirTurnAfterTheReturn(t *testing.T) {
 // the person's act, plays it once more. On a plan and on this computer it is played again, and so is a run that a model
 // refused before it took anything.
 func TestTuningAsksOnceWhereItMayHavePaid(t *testing.T) {
-	limits := map[sidecar.InferCatalogKind]Limit{sidecar.InferCatalogKindDirect: {NanoUsd: 100_000_000_000}, sidecar.InferCatalogKindKey: {NanoUsd: 100_000_000_000},
+	limits := map[sidecar.InferCatalogKind]Limit{sidecar.InferCatalogKindDirect: {NanoUsd: 100_000_000_000}, sidecar.InferCatalogKindKey: {NanoUsd: testAmpleNanoUsd},
 		sidecar.InferCatalogKindPlan: {Runs: 400}, sidecar.InferCatalogKindLocal: {Runs: 400}}
 	for why, failure := range map[string]testOutcome{
 		"a lost call":             {failure: &sidecar.InferError{Code: sidecar.InferErrorEngineFailed}, lost: true},

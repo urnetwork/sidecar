@@ -406,6 +406,7 @@ func (self *McpEnclaveBroker) birthRequest(networkId sidecar.Id, row *McpEnclave
 	}
 	bootstrapSha256 := sidecar.EnclaveBootstrapSha256(bootstrap)
 	return &EnclaveLaunchRequest{
+		agentOnly: true,
 		NetworkId: networkId, SidecarId: row.SidecarId, Role: role, Egress: birth.Egress, Shape: birth.Shape,
 		PricePerHourNanoUsd: birth.PricePerHourNanoUsd, Tier: birth.Tier, AccountCpuMaxCount: birth.AccountCpuMaxCount,
 		Authorization: mcpEnclaveBirthAuthorization(networkId, row.BirthKey),
@@ -562,7 +563,10 @@ func (self *McpEnclaveBroker) Successor(ctx context.Context, networkId sidecar.I
 	if err != nil {
 		return nil, err
 	}
-	return self.launcher.Create(ctx, launch)
+	// the row says that the network is agent-only
+	successor := *launch
+	successor.agentOnly = true
+	return self.launcher.Create(ctx, &successor)
 }
 
 // The running incarnation admitted its successor (mcpenclave.Authority.Replace checked its evidence): the row switches

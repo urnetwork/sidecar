@@ -260,7 +260,7 @@ func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
 		t.Fatalf("the mail the person opened is %s", mail)
 	}
 	// then what the models wait for, one value changed and the others kept as shown
-	answers := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Answers: []string{"models.allow", "models.egress", "models.residency", "models.tee_only"}}
+	answers := &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Answers: []string{"models.allow", "models.egress", "models.residency", "models.tee_only", "models.tiers"}}
 	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, answers, func(key *HarnessModelsKey) error {
 		key.TeeOnly = true
 		return nil

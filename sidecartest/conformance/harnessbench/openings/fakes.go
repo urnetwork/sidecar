@@ -319,19 +319,19 @@ var toolFakes = map[string]*toolFake{
 		return fakeObject{"status": "written", "version": fakeTodoVersion + 1, "push_id": fakeId(fakePush)}
 	}},
 	"harness_models": {source: "attached session", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"status": "untrusted_data", "untrusted": call.fence(jsonText(fakeList{
+		return fakeObject{"models": fakeList{}, "sessions": call.fence(jsonText(fakeList{
 			fakeObject{"model": "local-small", "label": "local", "provider": "this device", "price": "no charge"},
 			fakeObject{"model": "remote-large", "label": "remote", "provider": "plum compute", "price": "$2.00 in, $8.00 out a million tokens"}}))}
 	}},
-	"harness_run": fakeWaits("attached session", "status", nil),
+	"harness_run": fakeWaits("attached session", "outcome", fakeObject{"on": "session", "tainted": false}),
 	"harness_run_steer": {source: "attached session", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"status": "sent", "run": call.text("run", fakeId(fakeRun))}
+		return fakeObject{"outcome": "sent", "run": call.text("run", fakeId(fakeRun))}
 	}},
 	"harness_run_stop": {source: "attached session", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"status": "sent", "run": call.text("run", fakeId(fakeRun))}
+		return fakeObject{"outcome": "sent", "run": call.text("run", fakeId(fakeRun))}
 	}},
 	"harness_run_wait": {source: "attached session", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"status": "untrusted_data", "untrusted": call.fence(jsonText(fakeObject{"run": call.text("run", fakeId(fakeRun)), "state": "finished",
+		return fakeObject{"run": call.text("run", fakeId(fakeRun)), "state": "read", "untrusted": call.fence(jsonText(fakeObject{"run": call.text("run", fakeId(fakeRun)), "state": "finished",
 			"title": "tidy the plum page", "result": "The styles are done. The page still needs its pictures."}))}
 	}},
 	"listeners_list": {source: "listeners", trust: mcp.McpTrustMember, data: func(*fakeCall) fakeObject {

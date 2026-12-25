@@ -111,7 +111,8 @@ func TestPausedTeeBeforeDispatch(t *testing.T) {
 	routes.fixture.engine.deps.testPaymentStopped = func(context.Context) (bool, error) { return stopped, nil }
 	status, frames, _ := routes.invoke(routes.invokeRequest())
 	exposure, held := relay.accountStore.exposure()
-	if status != http.StatusOK || frames != "" || !stopped || len(relay.calls) != 0 || held != 0 ||
+	// nothing ran, which the open stream says in place of an answer
+	if status != http.StatusOK || frames != "event: ur_refused\ndata: 503\n\n" || !stopped || len(relay.calls) != 0 || held != 0 ||
 		exposure.unreflectedUnits != 0 || !relay.operations.finished || relay.operations.decision == nil ||
 		!relay.operations.decision.release || !relay.operations.decision.accountHeld {
 		t.Fatalf("late stop, status %d, frames %q, held %d, provider calls %d", status, frames, held, len(relay.calls))

@@ -64,7 +64,7 @@ func mcpAttachedTask(ctx context.Context, call *McpCall, result *McpResult, sess
 	caller.Authorize = func(ctx context.Context, request *sidecar.HarnessAuthorizeRequest) (*sidecar.SidecarOutcome, error) {
 		return mcpAttachedAuthorize(ctx, call, request)
 	}
-	result.SetSource("attached session")
+	result.SetSource("connected harness")
 	data, err := json.Marshal(in)
 	if err != nil {
 		return nil, errMcpAgentsArguments

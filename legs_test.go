@@ -441,8 +441,8 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		t.Fatalf("go test -c: %v\n%s", err, output)
 	}
 
-	// these two read the source tree, which a Worker has no file system for
-	skip := "^(TestHookFilesSplitOnTag|TestHooksEmptyWithoutTag)$"
+	// these read the source tree, which a Worker has no file system for
+	skip := "^(TestHookFilesSplitOnTag|TestHooksEmptyWithoutTag|TestAgentMarksAreTakenFromTheTests)$"
 	output, err := runInWorkerHarness(t, wasmPath, "-test.v", "-test.count=1", "-test.skip", skip)
 	if err != nil {
 		t.Fatalf("the leg's tests failed: %v\n%s", err, output)

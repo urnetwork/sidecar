@@ -9,16 +9,19 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
-// A struct's fields as declared: name, type and tag, in order.
+// A struct's fields as declared: name, type and tag, in order. One of these types stands without its package, which is
+// operator on every leg but sidecar_http and sidecar there.
 func quotaTwinFields(structType reflect.Type) []string {
 	fields := []string{}
 	for index := 0; index < structType.NumField(); index += 1 {
 		field := structType.Field(index)
-		fields = append(fields, field.Name+" "+field.Type.String()+" "+string(field.Tag))
+		name := strings.NewReplacer("*operator.", "*", "*sidecar.", "*").Replace(field.Type.String())
+		fields = append(fields, field.Name+" "+name+" "+string(field.Tag))
 	}
 	return fields
 }
