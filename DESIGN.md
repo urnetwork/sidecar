@@ -21148,7 +21148,11 @@ k approvers  a rule asking for k needs k decisions with one request_sha256 from 
              admin clause where that applies, never one of the k (owner decision 471); the budget is the
              smallest uses, the expiry the earliest not_after; an approval whose device or presence decision was
              signed by a device revoked, or no longer consented, before a use was filed counts for nothing: the
-             request waits again, and its approver's other devices list it again, under a k of 1 too
+             request waits again, and its approver's other devices list it again, under a k of 1 too; so does one
+             in a member's name that never verified. The approval given in its place stands in every use, whose
+             Reserve names what it set aside (set_aside, the SHA-256 of each), so a restart's Lookup carries the
+             decisions the use spent on. Once a use was filed the approval is not asked for again: with its device
+             revoked and none in its place it spends no more, and the next action it covers is asked for afresh
 multi-use    a decision with uses > 1 binds a template, a CanonicalAction with scope = true whose non-empty
              fields every use equals, recipients a subset, and the fields its kind binds too, set or empty: an
              egress_change's require_default_egress, so a template that leaves it empty covers only uses that
@@ -21309,7 +21313,9 @@ cancel      an approver signs ApprovalCancel{approval_id}, delivered like a deci
             decision's not_after, each ON CONFLICT DO NOTHING, so a racing gate's insert conflicts on the
             primary key, finds no use left and answers 409 SPENT by step 2, and many cancelled rows fit
             UNIQUE (approval_id, effect_key), since Postgres takes NULLs as distinct; a local reservation
-            made before the cancel still completes, a server-gated one only if its gate committed first
+            made before the cancel still completes, a server-gated one only if its gate committed first; a
+            denial or a cancel that a device of the approver's signed before it was revoked stands for the
+            daemon that reads it later, since it opens nothing and the approvers list the request no more
 expiry      a local use is reserved until not_after and completes until not_after + 10 min; a server-gated
             use is reserved until not_after - 60 s, a first presentation past not_after (server time) is
             refused, and a replay gets its stored result while the row lasts; past these, a retry only reconciles
