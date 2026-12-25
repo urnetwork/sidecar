@@ -466,7 +466,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
-		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
+		text := item.text
+		if given := self.jobs.givenNotice(item.job, *newMessages); given != "" {
+			text = given
+		}
+		message := NewHarnessPiUserMessage(text, nil, self.harness.clock.Now().UnixMilli())
 		message.decisions = item.decisions
 		harnessStampPerson(message, item.origin)
 		startsPrompt := followUp && i == 0
