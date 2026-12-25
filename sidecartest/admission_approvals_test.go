@@ -118,11 +118,13 @@ func TestDeviceThatMayNotAdmitSignsNothing(t *testing.T) {
 		world.AddHost("other laptop", otherId, owner, testInvited),
 		world.AddHost("billing laptop", billingId, owner, testInvited),
 		world.AddHost("owner page", owner.MemberId, owner, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)),
-		// admitted by the first owner alone and from no invite, so the second owner has not consented to it
-		world.AddHost("second owner laptop", secondOwnerId, owner, 0),
 	}
+	// who has no device of their own becomes no Owner
+	world.AddHost("second owner phone", secondOwnerId, owner, testInvited)
 	admission.MustLand(admission.Sign(owner, bridge.SignedType_SIGNED_ADMIN_SET,
 		admission.AdminSet([]sidecar.Id{owner.MemberId, secondOwnerId}, nil, 0)))
+	// admitted by the first owner alone and from no invite, so the second owner has not consented to it
+	hosts = append(hosts, world.AddHost("second owner laptop", secondOwnerId, owner, 0))
 	world.Settle()
 	phone := admission.Device("m phone", memberId)
 	for _, host := range hosts {

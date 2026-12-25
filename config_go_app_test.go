@@ -179,8 +179,11 @@ func TestAGoAppHoldsItsGrantsAlone(t *testing.T) {
 	}
 	shrunk := net.log.State().ShrunkAt(repoId)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(process, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
-	if net.log.State().ShrunkAt(repoId) != shrunk || net.goAppRights(process, repoId) != 0 {
-		t.Error("a Go app's end shrank its repo, or left it a right")
+	if rights := net.goAppRights(process, repoId); rights != 0 {
+		t.Errorf("a Go app's end left it rights %b", rights)
+	}
+	if at := net.log.State().ShrunkAt(repoId); at != shrunk {
+		t.Errorf("a Go app's end shrank its repo at %d, before at %d", at, shrunk)
 	}
 
 	// taken back
