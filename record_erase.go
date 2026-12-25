@@ -61,7 +61,9 @@
 //	late      a log admin's daemon that reads, at a later sync, a live copy of an entry an erasure names ERASEs that
 //	          copy's key row under the same erasure id, its note the erasure's own, then takes steps 4 to 6 for that
 //	          copy, the CUT adding its documents to the erasure's set entry (EraseLateCopies); no second erasure entry
-//	          is written, the first naming the entry. Its rewrite lists before it trusts a complete it reads
+//	          is written, the first naming the entry. Where the erasure was not complete before, its device may never
+//	          list the rest, and this copy's part would end it all the same, so that CUT lists every document of the
+//	          entries the note names. Its rewrite lists before it trusts a complete it reads
 //	          (IndexRewriteArgs.Relisted), so another device's ERASE that ended the erasure after this copy's reopened
 //	          it leaves no file holding the copy's documents unrewritten
 //	complete  in a format-2 log an erasure is complete while its newest ERASE says so (recordEraseNewestStore and the
@@ -1742,6 +1744,7 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 			}
 		}
 	}
+	complete := recordEraseCompleteByNewest(erasures, (*RecordStreamErasure).completionState)
 	groups, err := read(entryErasureIds, journaled, erasedKeys)
 	if err != nil {
 		return nil, err
@@ -1776,9 +1779,15 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 			for _, key := range keys {
 				lateKeys[*key] = true
 			}
-			documents, cards, err := self.documentsOf(ctx, index, logId, entryIds, func(entryCopy *RecordEntryCopy) bool {
+			listed, include := entryIds, func(entryCopy *RecordEntryCopy) bool {
 				return lateKeys[RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}]
-			})
+			}
+			if !complete[erasureId] {
+				// the device that began it has not ended it, and may never: the end of this copy's part is the erasure's, so
+				// it lists all that the erasure took
+				listed, include = recordErasureEntryIds(body), nil
+			}
+			documents, cards, err := self.documentsOf(ctx, index, logId, listed, include)
 			if err != nil {
 				return results, err
 			}
@@ -1801,6 +1810,17 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 		}
 	}
 	return results, nil
+}
+
+// The entries an erasure's body names.
+func recordErasureEntryIds(body *protocol.ErasureBody) []Id {
+	entryIds := []Id{}
+	for _, entryId := range body.GetEntryIds() {
+		if len(entryId) == len(Id{}) {
+			entryIds = append(entryIds, Id(entryId))
+		}
+	}
+	return entryIds
 }
 
 // Takes up, in a format-2 log, each erasure another device began and did not end (§11.12's reconcile row; §16.8's
@@ -1867,12 +1887,7 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 			continue
 		}
 		body, _ := recordErasureNoteBody(first)
-		entryIds := []Id{}
-		for _, entryId := range body.GetEntryIds() {
-			if len(entryId) == len(Id{}) {
-				entryIds = append(entryIds, Id(entryId))
-			}
-		}
+		entryIds := recordErasureEntryIds(body)
 		documents, cards, err := self.documentsOf(ctx, index, logId, entryIds, nil)
 		if err != nil {
 			return results, err
