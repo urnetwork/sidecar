@@ -93,8 +93,9 @@ func StorageModeOfLimits(limits *QuotaLimits) StorageMode {
 	}
 }
 
-// Whether this build moves a network's own storage to our servers (storage_move_run.go).
-var storageMovesToHosted func() bool
+// Whether this build offers the move of a network's own storage to our servers (storage_move_run.go). One that holds no
+// storage itself, such as ur.io's page, then names the device that has it (StorageMoves.Look).
+var storageMovesToHosted bool
 
 // What limits say of the network's storage with our servers, for a page. A network that pays nothing has room there for
 // its settings alone, which nobody is shown.
@@ -103,7 +104,7 @@ func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
 	switch {
 	case !known, limits.Tier == storageTierCommunity:
 	case local:
-		self.CanMoveToHosted = limits.StorageMoveOpen && storageMovesToHosted != nil && storageMovesToHosted()
+		self.CanMoveToHosted = limits.StorageMoveOpen && storageMovesToHosted
 	default:
 		self.HostedBytes, self.IncludedBytes = limits.StoredByteCount, max(0, limits.StorageIncluded)
 	}

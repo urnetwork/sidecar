@@ -48,8 +48,8 @@ func TestStorageWithoutDeletesOnlyWhatIsThePersons(t *testing.T) {
 // A device that can't read the network's log now goes on without nobody, and records nothing.
 func TestStorageWithoutWaitsForTheLog(t *testing.T) {
 	moves, _, _ := newTestStorageMoves(t, t.Context())
-	mover := &storageTeamMover{sidecar: moves.sidecar}
-	if err := mover.GoOnWithout(t.Context(), NewId(), nil); !errors.Is(err, ErrStorageMoveAway) {
+	without := &storageMoveWithout{sidecar: moves.sidecar}
+	if err := without.goOnWithout(t.Context(), NewId(), nil); !errors.Is(err, ErrStorageMoveAway) {
 		t.Fatal(err)
 	}
 	store, _, err := moves.sidecar.storageStateStore()

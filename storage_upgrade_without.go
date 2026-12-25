@@ -45,7 +45,7 @@ var (
 )
 
 // What keeps this device from going on without the one that gave its store over. The person can turn that one on again, or
-// say yes once more to going on without these repos (GoOnWithout's leave).
+// say yes once more to going on without these repos (StorageMoves.GoOnWithout's leave).
 type StorageMoveLeftError struct {
 	// Their copies with the hosted store aren't whole, or are another Owner's own to open.
 	RepoIds []Id
@@ -105,12 +105,18 @@ func (self *storageWithoutRecord) takesIn(left *StorageMoveLeftError, leave []Id
 	return true
 }
 
-// See StorageTeamMover.
-func (self *storageTeamMover) GoOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
-	return storageUpgradeMissing(self.goOnWithout(ctx, migrationId, leave))
+// Goes on without a device. It needs no storage here and names nothing of the mover's (storage_upgrade.go), which holds a
+// store open: ur.io's page, whose program has no store in it, does it too.
+type storageMoveWithout struct {
+	sidecar *Sidecar
 }
 
-func (self *storageTeamMover) goOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
+// See StorageMoves.
+func (self *storageMoveWithout) goOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
+	return storageUpgradeMissing(self.goOn(ctx, migrationId, leave))
+}
+
+func (self *storageMoveWithout) goOn(ctx context.Context, migrationId Id, leave []Id) error {
 	identity, follower := self.sidecar.currentIdentity(), self.sidecar.ConfigFollower()
 	if identity == nil || follower == nil || follower.Client() == nil {
 		return ErrStorageMoveAway
@@ -179,7 +185,7 @@ func (self *storageTeamMover) goOnWithout(ctx context.Context, migrationId Id, l
 }
 
 // What the person's yes to go on without migrationId's device is about. It writes nothing.
-func (self *storageTeamMover) beginWithout(ctx context.Context, state *ConfigState, migrationId Id) (*storageWithoutRecord, error) {
+func (self *storageMoveWithout) beginWithout(ctx context.Context, state *ConfigState, migrationId Id) (*storageWithoutRecord, error) {
 	served, err := self.sidecar.StorageMoves().Served(ctx)
 	if err != nil {
 		return nil, err
@@ -237,7 +243,7 @@ type storageGivenOpener struct {
 
 // Opens what the device of entry brought and didn't open itself, before anything of that device ends. The answers are the
 // log as it is then, and what can't be kept.
-func (self *storageTeamMover) openGiven(ctx context.Context, state *ConfigState, entry ConfigHostedMerge) (*ConfigState, *StorageMoveLeftError, error) {
+func (self *storageMoveWithout) openGiven(ctx context.Context, state *ConfigState, entry ConfigHostedMerge) (*ConfigState, *StorageMoveLeftError, error) {
 	missing, err := self.notArrived(ctx, state)
 	if err != nil {
 		return nil, nil, err
@@ -327,7 +333,7 @@ func (self *storageGivenOpener) keyless(ctx context.Context, state *ConfigState,
 }
 
 // Files this device as the repo's admin, whose word the hosted store takes, and waits for the log to say so.
-func (self *storageTeamMover) becomeAdmin(ctx context.Context, repo *protocol.AclRepo, ownId Id) (*ConfigState, error) {
+func (self *storageMoveWithout) becomeAdmin(ctx context.Context, repo *protocol.AclRepo, ownId Id) (*ConfigState, error) {
 	act, err := self.sidecar.newAct(SidecarActConfirmed)
 	if err != nil {
 		return nil, err
@@ -339,11 +345,11 @@ func (self *storageTeamMover) becomeAdmin(ctx context.Context, repo *protocol.Ac
 	if err != nil {
 		return nil, storageActPending(err)
 	}
-	return self.awaitLog(ctx, pins[len(pins)-1])
+	return storageLogAt(ctx, self.sidecar, pins[len(pins)-1])
 }
 
 // The network's repos that aren't in use with the hosted store, those left out that were deleted.
-func (self *storageTeamMover) notArrived(ctx context.Context, state *ConfigState) ([]Id, error) {
+func (self *storageMoveWithout) notArrived(ctx context.Context, state *ConfigState) ([]Id, error) {
 	acl, err := state.Acl()
 	if err != nil {
 		return nil, err
@@ -366,7 +372,7 @@ func (self *storageTeamMover) notArrived(ctx context.Context, state *ConfigState
 }
 
 // Deletes each of repoIds that is this person's to delete, so that it can be undone for 7 days.
-func (self *storageTeamMover) deleteLost(ctx context.Context, state *ConfigState, repoIds []Id) error {
+func (self *storageMoveWithout) deleteLost(ctx context.Context, state *ConfigState, repoIds []Id) error {
 	acl, err := state.Acl()
 	if err != nil {
 		return err
@@ -393,7 +399,7 @@ func (self *storageTeamMover) deleteLost(ctx context.Context, state *ConfigState
 }
 
 // Ends the device's designation, so that nothing is waited for any more.
-func (self *storageTeamMover) endSource(ctx context.Context, state *ConfigState, sidecarId Id) (*ConfigState, error) {
+func (self *storageMoveWithout) endSource(ctx context.Context, state *ConfigState, sidecarId Id) (*ConfigState, error) {
 	act, err := self.sidecar.newAct(SidecarActConfirmed)
 	if err != nil {
 		return nil, err
@@ -405,7 +411,7 @@ func (self *storageTeamMover) endSource(ctx context.Context, state *ConfigState,
 	if err != nil {
 		return nil, storageActPending(err)
 	}
-	return self.awaitLog(ctx, pins[len(pins)-1])
+	return storageLogAt(ctx, self.sidecar, pins[len(pins)-1])
 }
 
 // Whether a repo that was on the lost device alone is this person's to delete.

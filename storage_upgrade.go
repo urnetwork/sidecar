@@ -30,7 +30,10 @@ import (
 )
 
 func init() {
-	newStorageTeamMover = makeStorageTeamMover
+	// it holds a store open, so with it ur.io's page would have the whole storage service in its program, which opens none
+	if !sidecarEnrolledPageLeg {
+		newStorageTeamMover = makeStorageTeamMover
+	}
 }
 
 // A Sidecar's mover. Whether a move can begin is our servers' word (Look): until they are open for it, none is offered.
@@ -482,9 +485,14 @@ func (self *storageTeamMover) readConfigPushes(ctx context.Context, source *stor
 	return pushes[after:], nil
 }
 
-// The verified state of the network's log once it holds position n.
+// See storageLogAt.
 func (self *storageTeamMover) awaitLog(ctx context.Context, pin *bridge.AuthPin) (*ConfigState, error) {
-	follower := self.sidecar.ConfigFollower()
+	return storageLogAt(ctx, self.sidecar, pin)
+}
+
+// The verified state of the network's log once it holds pin's position.
+func storageLogAt(ctx context.Context, sidecar *Sidecar, pin *bridge.AuthPin) (*ConfigState, error) {
+	follower := sidecar.ConfigFollower()
 	if follower == nil || follower.Client() == nil {
 		return nil, ErrSidecarActNoAuthority
 	}
