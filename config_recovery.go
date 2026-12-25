@@ -492,7 +492,7 @@ func (self *ConfigState) checkActivation(proposalId []byte, n uint64, timeMs int
 	switch bridge.ProposalKind(proposal.row.GetKind()) {
 	case bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY:
 		statement.alone = self.recoversAlone(proposal, timeMs)
-		if !statement.alone && !self.authorityAt(statement.signers, targets, timeMs) {
+		if !statement.alone && !self.recoverySigned(proposal, statement.signers, targets, timeMs) {
 			return nil, fmt.Errorf("%w: an activation short of k", ErrConfigAuthority)
 		}
 	default:
