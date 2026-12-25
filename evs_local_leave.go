@@ -432,7 +432,7 @@ func (self *EvsRepo) gitTipStands(ctx context.Context, branch []byte, tip EvsGit
 	if err != nil {
 		return false, err
 	}
-	state, err := sync.Ref(ctx, refId)
+	state, err := evsGitRefNow(ctx, sync, refId)
 	if err != nil || state.Tip == nil {
 		return false, err
 	}
