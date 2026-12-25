@@ -3132,6 +3132,9 @@ several    many attachers may read one session; commands are applied in arrival 
 reconnect  each event has its seq; a client that reconnects sends subscribe {from_seq} and the remote replays from
            the incarnation's own journal of the run; entries from before this incarnation the local side
            reads from the vault (§7.7)
+dialogs    a dialog the person was shown stays open while the link is down: its answer goes over the next link, or is
+           said to be unsent and may be given again. A subscribe that names no seq begins just before the oldest
+           dialog of the agent's that still waits, so a person who attaches later is asked too
 harness    the Harness in the enclave profile, the only harness attach reaches; enclaves ship no PiG (CO-117)
 endpoint   the enclave's SSH server, outside the agents' container, verifies the session's origin (§12.5)
            and joins an exec of ur harness rpc to the Harness, which runs in the daemon's namespaces
