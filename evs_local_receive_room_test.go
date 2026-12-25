@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,11 @@ func TestEvsLocalReceiveQueueWaitsForRoom(t *testing.T) {
 		queued := newEvsTestQueuedRef(t)
 		queued.refuseNext(refusal)
 		receiver := queued.receiver.mount.receiver
-		receiver.dueQueue()
+		// the queue's round takes the push off once it is due
+		queued.publisher.writer.test.clock.advance(receiver.settings.QueueFirstDelay)
+		if due, _ := receiver.dueQueue(); !slices.Equal(due, []Id{queued.refId}) {
+			t.Errorf("%s: the refs due after the first delay are %v", code, due)
+		}
 		asked := receiver.clock.Now()
 		if err := receiver.publishQueued(ctx, queued.refId); err != nil {
 			t.Errorf("%s: the queue answered %v", code, err)
