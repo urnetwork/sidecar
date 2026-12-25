@@ -13,7 +13,8 @@
 //	             rule takes any number near the word "code", which a report about a program is full of
 //
 // A message that waits, for the network or the person's decision, is scanned once more as it leaves, since the person may
-// have hidden a value it holds by then.
+// have hidden a value it holds by then. One its person confirmed is asked about the list alone, and leaves with the places
+// they confirmed and no others: their yes to one value is none to another they hid after it.
 //
 // A match says its class and where it starts, never the match. Package-level functions are safe for concurrent use.
 
@@ -61,48 +62,112 @@ func (self *supportScanner) find(text []byte) (*SecretMatch, error) {
 	return supportSignIn(text, self.settings), nil
 }
 
-// The first secret in text, the files' names and each text file, read by index in the message's order: read answers a
-// text file's bytes whole, which the scan reads whole (§28.7), and a release the scan calls once it is done with them, so
-// a file read from storage is held one at a time; read's error ends the scan with it. An image the scan cannot read is
-// never read.
-func (self *supportScanner) scan(text string, names []string, fileTypes []uint32, read func(index int) ([]byte, func(), error)) (*SupportRefusalError, error) {
-	refused := func(data []byte, fileIndex int) (*SupportRefusalError, error) {
-		match, err := self.find(data)
-		if match == nil || err != nil {
-			return nil, err
-		}
-		return &SupportRefusalError{Refusal: SupportRefusalSecretInMessage, SecretClass: match.Class, SecretOffset: match.Offset, FileIndex: fileIndex}, nil
-	}
-	if found, err := refused([]byte(text), -1); found != nil || err != nil {
-		return found, err
+// Reads text, the files' names and each text file in the message's order, by index, until visit answers true or an error:
+// read answers a text file's bytes whole, which the scan reads whole (§28.7), and a release the walk calls once visit is
+// done with them, so a file read from storage is held one at a time; read's error ends the walk with it. An image the scan
+// cannot read is never read, which is why a file always asks the person (§28.7).
+func supportScanWalk(text string, names []string, fileTypes []uint32, read func(index int) ([]byte, func(), error),
+	visit func(data []byte, place supportScanPlace) (bool, error)) error {
+	if done, err := visit([]byte(text), supportScanPlace{File: -1}); done || err != nil {
+		return err
 	}
 	for i, name := range names {
-		found, err := refused([]byte(name), i)
-		if err != nil {
-			return nil, err
-		}
-		if found != nil {
-			// an offset in the file would point into its bytes
-			found.SecretOffset = 0
-			return found, nil
+		if done, err := visit([]byte(name), supportScanPlace{File: i, Name: true}); done || err != nil {
+			return err
 		}
 	}
 	for i, fileType := range fileTypes {
 		if fileType != supportFileTypeText {
-			// an image the scan cannot read, which is why a file always asks the person (§28.7)
 			continue
 		}
 		data, release, err := read(i)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		found, err := refused(data, i)
+		done, err := visit(data, supportScanPlace{File: i})
 		release()
-		if found != nil || err != nil {
-			return found, err
+		if done || err != nil {
+			return err
 		}
 	}
-	return nil, nil
+	return nil
+}
+
+// Where in a message the scan reads: its text at File -1, else the name or the bytes of the file at that index.
+type supportScanPlace struct {
+	File int  `json:"file"`
+	Name bool `json:"name,omitempty"`
+}
+
+// One match of the person's list in a message, by its bytes in the place it stands in. A queued message never changes, so
+// a place names the same bytes whenever it is scanned, and the outbox keeps no copy of a value.
+type supportHiddenSpan struct {
+	supportScanPlace
+	Start int `json:"start"`
+	End   int `json:"end"`
+	rule  string
+}
+
+// Every match of the person's list in a message.
+type supportHiddenSpans struct {
+	Spans []supportHiddenSpan `json:"spans"`
+}
+
+// Whether span lies in one of these.
+func (self *supportHiddenSpans) covers(span supportHiddenSpan) bool {
+	return slices.ContainsFunc(self.Spans, func(held supportHiddenSpan) bool {
+		return held.supportScanPlace == span.supportScanPlace && held.Start <= span.Start && span.End <= held.End
+	})
+}
+
+// The first secret in text, the files' names and each text file (supportScanWalk), nil for none.
+func (self *supportScanner) scan(text string, names []string, fileTypes []uint32, read func(index int) ([]byte, func(), error)) (*SupportRefusalError, error) {
+	var found *SupportRefusalError
+	err := supportScanWalk(text, names, fileTypes, read, func(data []byte, place supportScanPlace) (bool, error) {
+		match, err := self.find(data)
+		if match == nil || err != nil {
+			return false, err
+		}
+		found = supportSecretFound(match.Class, match.Offset, place)
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
+}
+
+// The refusal of a match of class at offset in place.
+func supportSecretFound(class string, offset int, place supportScanPlace) *SupportRefusalError {
+	if place.Name {
+		// an offset in the file would point into its bytes
+		offset = 0
+	}
+	return &SupportRefusalError{Refusal: SupportRefusalSecretInMessage, SecretClass: class, SecretOffset: offset, FileIndex: place.File}
+}
+
+// Every match of the person's list in the message, the list asked about all of it. An error is a list that cannot be
+// asked, so the message is not sent. A place with more than SupportSettings.HiddenSpanMaxCount counts as one match, all
+// of it, so what the outbox keeps of a file of nothing but listed values stays small.
+func (self *supportScanner) hidden(text string, names []string, fileTypes []uint32, read func(index int) ([]byte, func(), error)) (*supportHiddenSpans, error) {
+	hidden := &supportHiddenSpans{Spans: []supportHiddenSpan{}}
+	err := supportScanWalk(text, names, fileTypes, read, func(data []byte, place supportScanPlace) (bool, error) {
+		matches, err := self.shared(data)
+		if err != nil {
+			return false, err
+		}
+		if self.settings.HiddenSpanMaxCount < len(matches) {
+			matches = []RedactMatch{{Rule: matches[0].Rule, Start: 0, End: len(data)}}
+		}
+		for _, match := range matches {
+			hidden.Spans = append(hidden.Spans, supportHiddenSpan{supportScanPlace: place, Start: match.Start, End: match.End, rule: match.Rule})
+		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return hidden, nil
 }
 
 // What each message is scanned with; secrets are those the host adds, nil for none. A message no scan can read is never
@@ -120,34 +185,51 @@ func (self *SupportClient) scanner(secrets SupportSecretSource) (*supportScanner
 }
 
 // Refuses a message that waited where it holds what the person hid since it was written, as Send would now: it stays on
-// this device as not sent, for the person to remove or to send again as it is. An automatic report has nobody's words.
-func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOutboxItem) error {
-	if item.SecretConfirmed || item.Auto != nil {
-		return nil
+// this device as not sent, for the person to remove or to send again as it is. The matches of their list come with the
+// refusal, nil for none: those are what a Resend confirms. One they confirmed is refused for a place they did not confirm.
+// An automatic report has nobody's words.
+func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOutboxItem) (*supportHiddenSpans, error) {
+	if item.Auto != nil || item.SecretConfirmed && item.Hidden == nil {
+		// an earlier build kept only that the person confirmed it
+		return nil, nil
 	}
 	body := &SupportBody{}
 	if err := json.Unmarshal(item.Body, body); err != nil {
-		return err
+		return nil, err
 	}
 	scanner, err := self.scanner(self.currentSources().Secrets)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	names := make([]string, 0, len(body.Files))
 	for _, file := range body.Files {
 		names = append(names, file.Name)
 	}
-	found, err := scanner.scan(body.Text, names, item.FileTypes, func(index int) ([]byte, func(), error) {
+	read := func(index int) ([]byte, func(), error) {
 		data, err := self.readOutboxAttachment(item.ClientRef, index+1, owner.store.Open)
 		return data, func() { clear(data) }, err
-	})
+	}
+	var found *SupportRefusalError
+	if !item.SecretConfirmed {
+		if found, err = scanner.scan(body.Text, names, item.FileTypes, read); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
+		}
+		if found == nil {
+			return nil, nil
+		}
+	}
+	hidden, err := scanner.hidden(body.Text, names, item.FileTypes, read)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
+		return nil, fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
 	}
-	if found != nil {
-		return found
+	if item.SecretConfirmed {
+		i := slices.IndexFunc(hidden.Spans, func(span supportHiddenSpan) bool { return !item.Hidden.covers(span) })
+		if i < 0 {
+			return nil, nil
+		}
+		found = supportSecretFound(hidden.Spans[i].rule, hidden.Spans[i].Start, hidden.Spans[i].supportScanPlace)
 	}
-	return nil
+	return hidden, found
 }
 
 // What may stand between a code and the phrase before it: "(OTP) is ", " for Example is ", " - ", "\": \"". And between a

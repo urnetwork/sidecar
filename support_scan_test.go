@@ -93,14 +93,24 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	inFile := world.harnessArgs("see the log", testSupportCleanRun("call-2"))
 	inFile.Surface, inFile.Sender, inFile.Run = SupportSurfacePerson, nil, nil
 	inFile.Files = []*SupportFile{{Name: "one.txt", Data: []byte("it stops at " + hidden)}}
-	confirmed := &SupportSendArgs{Surface: SupportSurfacePerson, Text: "I mean " + hidden, SecretConfirmed: true}
+	hide := func(text []byte) ([]RedactMatch, error) {
+		if start := bytes.Index(text, []byte(hidden)); 0 <= start {
+			return []RedactMatch{{Rule: "listed", Start: start, End: start + len(hidden)}}, nil
+		}
+		return nil, nil
+	}
 	refs := []string{}
-	for _, args := range []*SupportSendArgs{world.harnessArgs("the sync stops at "+hidden, testSupportCleanRun("call-1")), inFile, confirmed} {
+	for _, args := range []*SupportSendArgs{world.harnessArgs("the sync stops at "+hidden, testSupportCleanRun("call-1")), inFile} {
 		sent, err := world.send(args)
 		if err != nil || sent.Outcome != SupportOutcomeQueued {
 			t.Fatalf("a message before its value was hidden: %+v, %v", sent, err)
 		}
 		refs = append(refs, sent.ClientRef)
+	}
+	world.host.scanShared = hide
+	if sent, err := world.send(&SupportSendArgs{Surface: SupportSurfacePerson, Text: "I mean " + hidden, SecretConfirmed: true}); err != nil ||
+		sent.Outcome != SupportOutcomeQueued {
+		t.Fatalf("a message its person confirmed: %+v, %v", sent, err)
 	}
 	posted := func() []string {
 		texts := []string{}
@@ -111,21 +121,17 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 		return texts
 	}
 
+	// a list that cannot be asked sends nothing, whatever its person confirmed (§28.6)
 	world.host.scanShared = func([]byte) ([]RedactMatch, error) { return nil, ErrRedactionListUnavailable }
 	world.pass()
-	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden}) {
+	if texts := posted(); len(texts) != 0 {
 		t.Fatalf("with no list to ask %q left", texts)
 	}
 	if message := testSupportOutboxMessage(world.outbox(), refs[0]); message == nil || message.State != "sending" {
 		t.Fatalf("with no list to ask the message is %+v", message)
 	}
 
-	world.host.scanShared = func(text []byte) ([]RedactMatch, error) {
-		if start := bytes.Index(text, []byte(hidden)); 0 <= start {
-			return []RedactMatch{{Rule: "listed", Start: start, End: start + len(hidden)}}, nil
-		}
-		return nil, nil
-	}
+	world.host.scanShared = hide
 	world.clock.advance(world.client.settings.RetryMaxInterval)
 	world.pass()
 	for _, ref := range refs[:2] {
@@ -133,7 +139,7 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 			t.Errorf("with its value hidden the message is %+v", message)
 		}
 	}
-	if texts := posted(); len(texts) != 1 {
+	if texts := posted(); !slices.Equal(texts, []string{"I mean " + hidden}) {
 		t.Fatalf("with the value hidden %q left", texts)
 	}
 
@@ -146,7 +152,6 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	}
 
 	// one given up for the network alone told its person of no value, so their Resend is no answer about one
-	hide := world.host.scanShared
 	world.host.scanShared, world.service.failNext = nil, 1<<20
 	unsent, err := world.send(testSupportPersonArgs("later I saw " + hidden))
 	if err != nil {
@@ -166,6 +171,88 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 		if left := slices.Contains(posted(), "later I saw "+hidden); left != sent || !sent && (message == nil || message.Hold != SupportHoldSecret) {
 			t.Fatalf("sent again, it left: %t, want %t, and it is %+v", left, sent, message)
 		}
+	}
+}
+
+// What a person confirms is the matches a message held then (§28.6): a value they hide while it waits holds it again, in
+// its text, a file or a file's name, until they send it once more, and one they keep meanwhile does not.
+func TestSupportConfirmedMessageIsHeldForAValueHiddenAfterIt(t *testing.T) {
+	hiddenFirst, hiddenLater := "blue-harbor-4417", "green-meadow-9026"
+	scan := func(values ...string) func(text []byte) ([]RedactMatch, error) {
+		return func(text []byte) ([]RedactMatch, error) {
+			matches := []RedactMatch{}
+			for _, value := range values {
+				if start := bytes.Index(text, []byte(value)); 0 <= start {
+					matches = append(matches, RedactMatch{Rule: "listed", Start: start, End: start + len(value)})
+				}
+			}
+			slices.SortFunc(matches, func(a RedactMatch, b RedactMatch) int { return a.Start - b.Start })
+			return matches, nil
+		}
+	}
+	for name, step := range map[string]struct {
+		text  string
+		files []*SupportFile
+	}{
+		"text": {text: "it goes from " + hiddenFirst + " to " + hiddenLater},
+		"file": {text: "it is at " + hiddenFirst, files: []*SupportFile{{Name: "one.txt", Data: []byte("then at " + hiddenLater)}}},
+		"name": {text: "it is at " + hiddenFirst, files: []*SupportFile{{Name: hiddenLater + ".txt", Data: []byte("plain")}}},
+	} {
+		world := newTestSupportWorld(t)
+		world.host.scanShared = scan(hiddenFirst)
+		args := &SupportSendArgs{Surface: SupportSurfacePerson, Text: step.text, Files: step.files}
+		if _, err := world.send(args); SupportRefusalOf(err) != SupportRefusalSecretWarned {
+			t.Fatalf("%s: the first value warns: %v", name, err)
+		}
+		args.SecretConfirmed = true
+		sent, err := world.send(args)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		world.host.scanShared = scan(hiddenFirst, hiddenLater)
+		world.pass()
+		if posts := world.service.snapshot(); len(posts) != 0 {
+			t.Fatalf("%s: it left with a value hidden after its person confirmed it: %d posts", name, len(posts))
+		}
+		message := testSupportOutboxMessage(world.outbox(), sent.ClientRef)
+		if message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret {
+			t.Fatalf("%s: with its other value hidden the message is %+v", name, message)
+		}
+
+		// they send it all the same, and the value they keep since is no reason to ask them again
+		if _, err := world.client.Resend(t.Context(), sent.ClientRef); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		world.host.scanShared = scan(hiddenLater)
+		world.pass()
+		if posts := world.service.snapshot(); len(posts) != 1 {
+			t.Fatalf("%s: sent again by its person, it left %d times", name, len(posts))
+		}
+	}
+}
+
+// A file with more matches than a message keeps is confirmed whole, and one of an earlier build, which kept only that its
+// person confirmed it, goes as it did.
+func TestSupportConfirmedMessageKeepsABoundedCountOfMatches(t *testing.T) {
+	world := newTestSupportWorld(t)
+	world.client.settings.HiddenSpanMaxCount = 2
+	matches := []RedactMatch{{Rule: "listed", Start: 0, End: 3}, {Rule: "listed", Start: 4, End: 7}, {Rule: "listed", Start: 8, End: 11}}
+	world.host.scanShared = func(text []byte) ([]RedactMatch, error) { return matches, nil }
+	scanner, err := world.client.scanner(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := scanner.hidden("one two six and more", nil, nil, nil)
+	if err != nil || len(hidden.Spans) != 1 || hidden.Spans[0].Start != 0 || hidden.Spans[0].End != len("one two six and more") {
+		t.Fatalf("past the count: %+v, %v", hidden, err)
+	}
+	matches = matches[:2]
+	if hidden, err = scanner.hidden("one two six and more", nil, nil, nil); err != nil || len(hidden.Spans) != 2 {
+		t.Fatalf("within the count: %+v, %v", hidden, err)
+	}
+	if found, err := world.client.checkHidden(supportWriteOwner{}, &supportOutboxItem{SecretConfirmed: true, Body: []byte("{}")}); err != nil || found != nil {
+		t.Fatalf("an earlier build's confirmed message: %+v, %v", found, err)
 	}
 }
 

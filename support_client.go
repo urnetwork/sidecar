@@ -587,20 +587,24 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	for _, source := range args.FileSources {
 		names = append(names, source.Name)
 	}
-	found, err := scanner.scan(text, names, fileTypes, func(index int) ([]byte, func(), error) {
+	read := func(index int) ([]byte, func(), error) {
 		if index < len(args.Files) {
 			return args.Files[index].Data, func() {}, nil
 		}
 		// a file from storage, read whole for the scan alone and cleared once it is read
 		data, err := fromStorage.files[index-len(args.Files)].readChecked()
 		return data, func() { clear(data) }, err
-	})
-	if err != nil {
+	}
+	unchecked := func(err error) error {
 		var refusal *SupportRefusalError
 		if errors.As(err, &refusal) {
-			return nil, self.refuse(args, refusal)
+			return self.refuse(args, refusal)
 		}
-		return nil, fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
+		return fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
+	}
+	found, err := scanner.scan(text, names, fileTypes, read)
+	if err != nil {
+		return nil, unchecked(err)
 	}
 	if found != nil {
 		if !person {
@@ -609,6 +613,13 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		if !args.SecretConfirmed {
 			found.Refusal = SupportRefusalSecretWarned
 			return nil, found
+		}
+	}
+	var hidden *supportHiddenSpans
+	if person && args.SecretConfirmed {
+		// what they say yes to, kept with the message: a value they hide while it waits is no part of it (support_scan.go)
+		if hidden, err = scanner.hidden(text, names, fileTypes, read); err != nil {
+			return nil, unchecked(err)
 		}
 	}
 
@@ -736,6 +747,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		Scope:         scope,
 
 		SecretConfirmed: person && args.SecretConfirmed,
+		Hidden:          hidden,
 	}
 	if args.Sender != nil {
 		item.AgentId = args.Sender.AgentId
@@ -1444,8 +1456,9 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if err == nil {
 		err = self.checkApprovedFiles(owner, item)
 	}
+	var hidden *supportHiddenSpans
 	if err == nil {
-		err = self.checkHidden(owner, item)
+		hidden, err = self.checkHidden(owner, item)
 	}
 	if owner.current(self.ctx) != nil {
 		return
@@ -1499,6 +1512,10 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 				stored.Hold = SupportHoldPaused
 			} else if SupportRefusalOf(err) == SupportRefusalSecretInMessage {
 				stored.Hold = SupportHoldSecret
+				if hidden != nil {
+					// what the person is told of, and confirms by a Resend
+					stored.Hidden = hidden
+				}
 			}
 			stored.Attempts = attempts
 			if givenUp {
