@@ -176,6 +176,12 @@ func urEnclaveAskDisclosure(ctx context.Context, cli *urCli, network string, pro
 		return err
 	}
 	view := urDisclosureView(list, "enclave:"+provider)
+	if view != nil && view.OnPage {
+		if view.Version != version {
+			return sidecar.ErrDisclosureChanged
+		}
+		return urAcceptModelTiers(ctx, cli, network)
+	}
 	if view == nil || !view.Asks || view.Version != version || view.Scope != sidecar.ComputeDisclosureScopePerson {
 		return sidecar.ErrDisclosureChanged
 	}

@@ -94,8 +94,7 @@ type SmtpProverHostArgs struct {
 	Mailbox SmtpMailbox
 	// This host, whose record is p/<sidecar_id>.
 	SidecarId Id
-	// Whether the member has enabled mail on this device: until then nothing is checked or fetched, since the key
-	// check fetches transcripts (§2.8 smtp-7). nil is never.
+	// Whether the member has enabled mail on this device: until then nothing is checked or measured. nil is never.
 	MailEnabled func() bool
 	// Whether the member's mailbox is read-only for now, its hosted store in a downgrade's or a lapse's grace
 	// (mail_grace.go; D-SMTP-24): the host measures as ever but writes no p/ record, the newest measure written at the

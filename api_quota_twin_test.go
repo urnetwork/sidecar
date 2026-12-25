@@ -42,11 +42,22 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 		`GraceKind string json:"grace_kind,omitempty"`,
 		`GraceEndTime *time.Time json:"grace_end_time,omitempty"`,
 		`StoredByteCount int64 json:"stored_byte_count,omitempty"`,
+		`StorageIncluded int64 json:"storage_included,omitempty"`,
 		`StorageHosted *bool json:"storage_hosted,omitempty"`,
 		`StorageRule string json:"storage_rule,omitempty"`,
+		`Move *QuotaStorageMove json:"move,omitempty"`,
 	}
 	if fields := quotaTwinFields(reflect.TypeFor[QuotaLimits]()); !slices.Equal(fields, limitsFields) {
 		t.Errorf("QuotaLimits's fields are %q, want %q", fields, limitsFields)
+	}
+	moveFields := []string{
+		`Files bool json:"files"`,
+		`Wait string json:"wait"`,
+		`MissingNanoUsd int64 json:"missing_nano_usd,omitempty"`,
+		`RoomByteCount int64 json:"room_byte_count,omitempty"`,
+	}
+	if fields := quotaTwinFields(reflect.TypeFor[QuotaStorageMove]()); !slices.Equal(fields, moveFields) {
+		t.Errorf("QuotaStorageMove's fields are %q, want %q", fields, moveFields)
 	}
 
 	refusal := QuotaRefusal{LimitKey: "evs_stored_bytes", Limit: 1 << 40, Used: 1<<40 + 1, RetryAfterMs: 60000, Upgrade: true}
