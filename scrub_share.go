@@ -1045,7 +1045,6 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 			clean[device] = last
 		}
 	}
-	passes := self.rewrite.await(uncovered)
 	result, err := self.rewrite.run(ctx, list, values, max(sinceMillis, 0), clean)
 	self.left = map[string]int{}
 	for id, left := range result.left {
@@ -1063,6 +1062,8 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		// the erasures are read back, and confirmed, at the next pass
 		self.pushed()
 	}
+	// once the scan is over: it read nothing of what was erased as it began
+	passes := self.rewrite.await(uncovered)
 	erasing, err := self.rewrite.erasing(made)
 	if err != nil {
 		return err
