@@ -385,6 +385,55 @@ func TestDirectoryDecideInAnAppGoesOnAfterARestart(t *testing.T) {
 	}
 }
 
+// A sync that panics over what a member wrote stops neither an app's own upkeep, which nothing stands around, nor what its
+// person asks: the ask shows the copy as it stands, and the decision goes on at the next answer.
+func TestDirectoryDecideInAnAppOutlivesASyncThatPanics(t *testing.T) {
+	env := newTestDecideEnv(t)
+	client := env.approver.client
+	sidecar.SetDirectorySyncOnAsk(client)
+	filed := env.mustFile(env.requester, env.ask())
+	statements := env.statements[env.approver.writer.sidecarId]
+	statements.fileErr, statements.fileErrors = fmt.Errorf("%w: the answer was lost", sidecar.ErrSidecarActPending), 1
+	if _, err := env.decide(env.approver, filed.RequestId, true); !errors.Is(err, sidecar.ErrSidecarActPending) {
+		t.Fatalf("an approval whose answer was lost: %v", err)
+	}
+	cards := &testPanickingCards{DirectoryCards: env.world.cardsFor(env.approver.writer.sidecarId)}
+	client.Bind(cards, nil)
+	survives := func(of string, act func() error) error {
+		t.Helper()
+		defer func() {
+			if panicked := recover(); panicked != nil {
+				t.Errorf("%s panicked: %v", of, panicked)
+			}
+		}()
+		cards.panicked.Store(false)
+		err := act()
+		if !cards.panicked.Load() {
+			t.Errorf("%s made no sync, so this test shows nothing", of)
+		}
+		return err
+	}
+	if err := survives("a grant's answer", func() error { return sidecar.TakeUpDirectoryGrant(t.Context(), client, statements.signed[0]) }); err == nil {
+		t.Error("a decision whose sync panicked went on")
+	}
+	env.world.clock.Advance(sidecar.DefaultSidecarSettings().Directory.ViewCoalesce)
+	if err := survives("the person's ask", func() error {
+		views, err := client.GetRequests(t.Context(), &sidecar.DirectoryRequestFilter{RequestId: &filed.RequestId})
+		if err == nil && len(views) != 1 {
+			err = fmt.Errorf("%d requests", len(views))
+		}
+		return err
+	}); err != nil {
+		t.Errorf("the ask after a sync that panicked: %v", err)
+	}
+	if err := sidecar.TakeUpDirectoryGrant(t.Context(), client, statements.signed[0]); err != nil {
+		t.Fatal(err)
+	}
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestApproved || statements.signCount != 1 {
+		t.Errorf("the requester reads its request as %s, on %d grants signed", view.State, statements.signCount)
+	}
+}
+
 // An approval whose grant goes again by itself is a decision made: this device asks its person about the request no more,
 // though nobody else reads it as decided yet. One whose grant the log refused is asked about again, and an approval then
 // signs another grant.
