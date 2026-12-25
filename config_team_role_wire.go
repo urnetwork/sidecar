@@ -78,7 +78,7 @@ type TeamRolePersonAnswer struct {
 	MemberId *Id    `json:"member_id,omitempty"`
 	// Their built-in role's word.
 	Role string `json:"role,omitempty"`
-	// The role gives its people another built-in role's management rights, which this person holds once that role is
+	// The role gives its people management rights this person's built-in role has not, which they hold once that role is
 	// theirs by its own signed change (admin.members.role).
 	ManagementDue bool `json:"management_due,omitempty"`
 }
@@ -119,11 +119,12 @@ type TeamRolePlanAnswer struct {
 	NeedMembers []string `json:"need_members,omitempty"`
 	Digest      string   `json:"digest,omitempty"`
 	// This device can show the change and not save it.
-	PreviewOnly  bool            `json:"preview_only,omitempty"`
-	Previous     *TeamRoleAnswer `json:"previous,omitempty"`
-	Role         *TeamRoleAnswer `json:"role,omitempty"`
-	RulesAdded   int             `json:"rules_added,omitempty"`
-	RulesRemoved int             `json:"rules_removed,omitempty"`
+	PreviewOnly bool            `json:"preview_only,omitempty"`
+	Previous    *TeamRoleAnswer `json:"previous,omitempty"`
+	Role        *TeamRoleAnswer `json:"role,omitempty"`
+	// What the save of the team's rules does, as every save of them is shown before it is signed (§8.8's Saving): the
+	// members its emails now name, proposed by the server, and the readers it changes among it.
+	Rules *AclSavePreviewAnswer `json:"rules,omitempty"`
 	// The team's own tests of its rules that would fail, which stop the save.
 	FailedTestCount int `json:"failed_test_count,omitempty"`
 }
@@ -141,6 +142,21 @@ func teamRoleBuiltInWord(role bridge.MemberRole) string {
 	return strings.ToLower(strings.TrimPrefix(role.String(), "MEMBER_ROLE_"))
 }
 
+// Whether a member who holds the built-in role held has the management rights of wanted already, by §7.5's table: an
+// Owner has all, an Admin every one but billing, and each but a Member reads as an Auditor does. Such a person is not
+// told to take wanted, which would replace the role they hold.
+func teamRoleManages(held bridge.MemberRole, wanted bridge.MemberRole) bool {
+	switch {
+	case held == wanted, held == bridge.MemberRole_MEMBER_ROLE_OWNER, wanted == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED:
+		return true
+	case wanted == bridge.MemberRole_MEMBER_ROLE_AUDITOR:
+		return held != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && held != bridge.MemberRole_MEMBER_ROLE_MEMBER
+	case held == bridge.MemberRole_MEMBER_ROLE_ADMIN:
+		return wanted == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN || wanted == bridge.MemberRole_MEMBER_ROLE_IT_ADMIN
+	}
+	return false
+}
+
 // The view as it is answered, nil for none.
 func (self *TeamRoleView) Answer() *TeamRoleAnswer {
 	if self == nil {
@@ -156,7 +172,7 @@ func (self *TeamRoleView) Answer() *TeamRoleAnswer {
 		if person.MemberId != (Id{}) {
 			memberId := person.MemberId
 			row.MemberId = &memberId
-			row.ManagementDue = role.ManagementRole != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && person.Role != role.ManagementRole
+			row.ManagementDue = !teamRoleManages(person.Role, role.ManagementRole)
 		}
 		answer.People = append(answer.People, row)
 	}
@@ -193,6 +209,6 @@ func TeamRolePlanAnswerOf(plan *TeamRolePlan, err error) (*TeamRolePlanAnswer, e
 	}
 	return &TeamRolePlanAnswer{
 		Digest: hex.EncodeToString(plan.Digest[:]), PreviewOnly: plan.Save.PreviewOnly, Previous: plan.Previous.Answer(), Role: plan.Role.Answer(),
-		RulesAdded: len(plan.Save.Preview.RulesAdded), RulesRemoved: len(plan.Save.Preview.RulesRemoved), FailedTestCount: len(plan.Save.Tests.Failures),
+		Rules: plan.Save.Preview.Answer(), FailedTestCount: len(plan.Save.Tests.Failures),
 	}, nil
 }

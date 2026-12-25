@@ -17,7 +17,9 @@
 // them. set changes a role, its range only so that every device in it stays in it; rm takes it away, its devices keeping
 // the addresses they hold.
 //
-// Each shows what changes, asks on /dev/tty, and signs through a Confirm method: the daemon of an Owner's or Admin's
+// Each shows what changes, the save of the team's rules under it as ur acl push shows its own, with the member each new
+// email names, and who keeps management rights the role no longer gives, which only ur admin members role takes back. Then
+// it asks on /dev/tty, and signs through a Confirm method: the daemon of an Owner's or Admin's
 // device, whose member directory read names the people's members as ur acl push's does, writes the role's record and the
 // team's rules in one config head (sidecar.SaveTeamRole). The daemon refuses a caller with a harness process among its
 // ancestors, by the pid it read off the socket, and no MCP tool reaches any of it.
@@ -28,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -184,6 +187,24 @@ func (self *urCli) printAdminRole(role *sidecar.TeamRoleAnswer) {
 	}
 }
 
+// Prints who keeps the built-in role previous gave its people management rights by, though role, nil for one taken away,
+// no longer gives them those: the change signs nobody out of a built-in role.
+func (self *urCli) printAdminRoleRightsKept(previous *sidecar.TeamRoleAnswer, role *sidecar.TeamRoleAnswer) {
+	if previous == nil || previous.ManagementRole == "" {
+		return
+	}
+	for _, person := range previous.People {
+		if person.MemberId == nil || person.Role != previous.ManagementRole {
+			continue
+		}
+		if role != nil && role.ManagementRole == previous.ManagementRole &&
+			slices.ContainsFunc(role.People, func(other *sidecar.TeamRolePersonAnswer) bool { return other.Email == person.Email }) {
+			continue
+		}
+		self.printf("  person %s stays %s until ur admin members role %s gives them another\n", person.Email, person.Role, person.MemberId)
+	}
+}
+
 // Lists the roles, or plans a change, shows it and saves it after a yes on /dev/tty.
 func runUrAdminRoles(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &sidecar.TeamRoleRequest{Network: urOptionString(options, "--network")}
@@ -233,7 +254,7 @@ func runUrAdminRoles(ctx context.Context, cli *urCli, options docopt.Opts) error
 			return err
 		}
 	}
-	if plan.Digest == "" {
+	if plan.Digest == "" || plan.Rules == nil {
 		return errors.New("the daemon returned no complete preview of the role")
 	}
 	question := ""
@@ -247,7 +268,8 @@ func runUrAdminRoles(ctx context.Context, cli *urCli, options docopt.Opts) error
 	default:
 		return errors.New("the daemon returned no complete preview of the role")
 	}
-	cli.printf("%d rules added, %d removed\n", plan.RulesAdded, plan.RulesRemoved)
+	cli.printAdminRoleRightsKept(plan.Previous, plan.Role)
+	cli.printAclPlan(plan.Rules)
 	if plan.FailedTestCount != 0 {
 		return fmt.Errorf("nothing saved: %d of the team's own tests of its rules would fail", plan.FailedTestCount)
 	}
