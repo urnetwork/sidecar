@@ -324,10 +324,10 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("%s  the team's people: %s  approve\n", proposal.ProposalId, urMemberMovesText(proposal))
 		}
 		if requestsErr != nil {
-			fmt.Fprintf(cli.stderr, "ur approve: the requests did not list: %s\n", requestsErr)
+			fmt.Fprintf(cli.stderr, "ur approve: the requests did not list: %s\n", urTerminalText(requestsErr.Error()))
 		}
 		if proposalsErr != nil {
-			fmt.Fprintf(cli.stderr, "ur approve: the changes to the team's people did not list: %s\n", proposalsErr)
+			fmt.Fprintf(cli.stderr, "ur approve: the changes to the team's people did not list: %s\n", urTerminalText(proposalsErr.Error()))
 		}
 		return nil
 	}

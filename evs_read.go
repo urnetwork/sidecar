@@ -231,6 +231,8 @@ var (
 	evsReadCache       func(repo *EvsRepo) evsReadCacheFunction
 	evsReadOffline     evsReadOfflineFunction
 	evsObserveReadDrop evsReadDropFunction
+	// what a verified head says was destroyed, before it is pinned (evs_mirror_cache_destroyed.go)
+	evsCacheDestroyed func(client *EvsClient, head *EvsVerifiedHead)
 )
 
 // Called before any object of a read is decrypted, with the ids of the objects it names (segments and slots): the

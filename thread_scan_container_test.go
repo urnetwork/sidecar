@@ -33,6 +33,7 @@ type testThreadContainer struct {
 	git func(ctx context.Context, directory string, args []string) (*GitResult, error)
 }
 
+// The test's git, or no worker at all.
 func (self *testThreadContainer) threadContainerGit(ctx context.Context, harness *Harness, directory string, args []string) (*GitResult, error) {
 	if self.git == nil {
 		return nil, errThreadContainerWorker
@@ -40,6 +41,7 @@ func (self *testThreadContainer) threadContainerGit(ctx context.Context, harness
 	return self.git(ctx, directory, args)
 }
 
+// Keeps the request, and answers, stalls or runs the worker as the test says.
 func (self *testThreadContainer) threadContainerRun(ctx context.Context, request []byte, limit int64) ([]byte, error) {
 	asked := &threadContainerRequest{}
 	if err := json.Unmarshal(request, asked); err != nil {
@@ -378,6 +380,7 @@ type testThreadContainerWorker struct {
 	process *testHarnessBashProcess
 }
 
+// Runs the program over descriptors of its own, or cannot start one.
 func (self *testThreadContainerWorker) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
 	if self.program == nil {
 		return nil, errors.New("no process can start")

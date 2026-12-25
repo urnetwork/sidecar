@@ -297,12 +297,12 @@ func TestPrivateCreateCheckFailsClosed(t *testing.T) {
 		t.Errorf("another's directory: filed %d, routes %v", len(creator.posted), creator.routes)
 	}
 
-	// a deleted directory takes no second
+	// a deleted directory takes a second only from a person's command, which the refusal names
 	deletion := &protocol.RepoDelete{Header: team.header(), RepoId: filed.RepoId.Bytes(), DeletionId: NewId().Bytes()}
 	team.mustPost(team.owner, bridge.SignedType_SIGNED_REPO_DELETE, deletion)
 	deleted := &directoryPrivateRepoArgs{directory: none, state: team.log.State, teamTier: tier}
 	err = directoryReadyPrivateRepo(t.Context(), creator.client, general, deleted)
-	if !errors.Is(err, ErrDirectoryPrivateNeedsDirectory) || !strings.Contains(err.Error(), "deleted") {
+	if !errors.Is(err, ErrDirectoryPrivateNeedsDirectory) || !strings.Contains(err.Error(), "deleted") || !strings.Contains(err.Error(), "ur admin directory new") {
 		t.Errorf("a deleted directory: %v", err)
 	}
 	if len(creator.posted) != 0 {

@@ -134,6 +134,41 @@ func TestEvsLocalImportAsksForATargetItsMountHoldsNothingOf(t *testing.T) {
 	}
 }
 
+// So is a branch whose deletion is the last its mount heard of, and which another device made again while this one was off.
+func TestEvsLocalImportAsksForATargetItsMountHoldsDeleted(t *testing.T) {
+	publisher, sync := newEvsTestImporter(t)
+	publish := func(tip *EvsGitOid) {
+		t.Helper()
+		if _, err := publisher.publish("topic", tip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := publisher.commit(map[string]string{"topic.txt": "first"})
+	publish(&first)
+	publish(nil)
+	refId := publisher.ref("topic").refId
+	if err := sync.Replay(t.Context(), refId); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := sync.Ref(t.Context(), refId); err != nil || !state.Deleted || state.Tip != nil {
+		t.Fatalf("the mount holds topic at %+v, %v", state, err)
+	}
+	again := publisher.commit(map[string]string{"topic.txt": "again"})
+	publish(&again)
+
+	args := &EvsImportArgs{Dir: publisher.sourceRepository(publisher.foreignLine(3, "lib.c", nil)), Target: []byte("topic")}
+	if _, err := publisher.writer.repo.Import(t.Context(), args); !errors.Is(err, ErrEvsImportRefused) {
+		t.Errorf("the import is %v", err)
+	}
+	status, err := publisher.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), publisher.writer.world.repoId)
+	if err != nil || len(status.Unfinished) != 0 {
+		t.Errorf("the imports are %+v, %v", status, err)
+	}
+	if _, exported := publisher.export("topic"); len(exported.Refs) != 1 || exported.Refs[0].Tip != again {
+		t.Errorf("topic stands at %+v, want %v", exported.Refs, again)
+	}
+}
+
 // An import that was cut off, and whose target came to keep files, says how it ends, and ends so.
 func TestEvsLocalImportIntoWhatCameToKeepFilesSaysHowItEnds(t *testing.T) {
 	publisher, sync := newEvsTestImporter(t)

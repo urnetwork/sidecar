@@ -1414,6 +1414,41 @@ func TestTunIpDeviceAsksBeforeItAssigns(t *testing.T) {
 	}
 }
 
+// ur tun ip with a --device that names none, as an unset shell variable leaves it, is refused and asks the daemon for
+// nothing: it claimed the address for this host.
+func TestTunIpDeviceThatNamesNoneClaimsNothing(t *testing.T) {
+	claims := &testUrSocketDaemon{}
+	assigns := &testUrBridgeDaemon{}
+	cli, _, stderr := startTestUrSocketCli(t,
+		claims.method(urMethodTunIp, func(params json.RawMessage) (any, error) {
+			return &urTunIpReply{Block: "100.70.0.0/16", Claimed: "100.70.32.7"}, nil
+		}),
+		assigns.method(urMethodTunIpAssign, true, func(callCount int) (any, error) {
+			return &urTunIpAssignReply{SidecarId: sidecar.NewId(), Address: "100.70.32.7"}, nil
+		}))
+	cli.openTty = func() (urTty, error) { t.Fatal("asked"); return nil, nil }
+	for _, arguments := range [][]string{
+		{"ur", "tun", "ip", "100.70.32.7", "--device="},
+		{"ur", "tun", "ip", "auto", "--device= "},
+		{"ur", "tun", "ip", "--device="},
+	} {
+		if code := cli.main(context.Background(), arguments); code == urExitOk {
+			t.Errorf("%v was taken", arguments)
+		}
+	}
+	claimed := func() int {
+		claims.stateLock.Lock()
+		defer claims.stateLock.Unlock()
+		return len(claims.params)
+	}()
+	if calls, _ := assigns.calls(); claimed != 0 || len(calls) != 0 {
+		t.Fatalf("%d claims and %d assignments for a device with no name", claimed, len(calls))
+	}
+	if said := stderr.String(); strings.Count(said, "names no device") != 3 {
+		t.Fatalf("it said:\n%s", said)
+	}
+}
+
 // The commands against a daemon whose tun methods a test stands in for: ur tun prints the device, the block, the
 // address, each route and the names, that under exits IPv6 goes nowhere, refused at once (QD-881, QD-970), and ur tun
 // ip what it shows.

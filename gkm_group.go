@@ -185,6 +185,8 @@ type GkmGroupClientArgs struct {
 	// nil is real time.
 	Clock Clock
 	Log   Logger
+	// Whether Clock shows api's time by now, false until an answer of api's has set it. Nil is a clock that is right.
+	clockRead func() bool
 	// Foreground-only hosts park the actual hint work between operations.
 	beforeWork sidecarWorkWait
 }
@@ -641,6 +643,10 @@ type gkmGroupManager struct {
 	flowLock gkmFlowLock
 	// serializes held key reads with a shred and publishing the result of a recovery anchor
 	keyReadLock sync.RWMutex
+	// guards writableTurn; held for no I/O, and no other lock is taken under it
+	turnLock sync.Mutex
+	// the writers that wait for flowLock, nil while none waits (gkm_access.go)
+	writableTurn *gkmWritableTurn
 }
 
 // The keychain records' version byte.

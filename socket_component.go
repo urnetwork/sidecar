@@ -263,7 +263,9 @@ type SocketComponent struct {
 	generation    *socketGeneration
 	generationSeq uint64
 	policy        SocketPolicy
-	labels        *SocketNetworkLabels
+	// what the streams already open are judged by (openStreamPolicy)
+	openPolicy SocketPolicy
+	labels     *SocketNetworkLabels
 	// the live listeners, each taking its target on every generation's dispatcher
 	listeners map[*SocketListener]bool
 	// the grant filer a tls/ or smtp/ listen's action is built and activated by where the component has no host, which
@@ -463,9 +465,23 @@ func (self *SocketComponent) Listens() []SocketListenName {
 // Installs this device's own evaluation of its config, which admission's step 6 and a dialer's listen check read.
 // nil takes it away, and both refuse again.
 func (self *SocketComponent) SetPolicy(policy SocketPolicy) {
+	self.setPolicies(policy, policy)
+}
+
+// Installs the policy new streams are admitted by, and in the same step the one that streams already open are judged by.
+func (self *SocketComponent) setPolicies(policy SocketPolicy, openPolicy SocketPolicy) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.policy = policy
+	self.openPolicy = openPolicy
+}
+
+// What the streams already open are judged by now: the policy new ones are admitted by, or the newest base's rows while
+// its detail is read and nothing new opens (installSocketConfig). Nil for neither.
+func (self *SocketComponent) openStreamPolicy() SocketPolicy {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.openPolicy
 }
 
 // Installs the network's labels: its own 10-character label, which every stream target names, and the resolver a

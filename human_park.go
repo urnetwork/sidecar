@@ -88,7 +88,9 @@ func (self *harnessHumanPrompt) ask(ctx context.Context) {
 	if err != nil || answer == nil || ctx.Err() != nil {
 		answer.clear()
 		self.unanswered = harnessHumanWhyEnded
-		if errors.Is(err, ErrHumanInputDeclined) && ctx.Err() == nil {
+		// a host answers the same where the request's time ran out as it asked, by its clock and before ctx is canceled: the
+		// person declined nothing then, and the request expired (watchHuman)
+		if errors.Is(err, ErrHumanInputDeclined) && ctx.Err() == nil && self.input.settings.Clock.Now().UnixMilli() < self.request.NotAfterMs {
 			self.unanswered = harnessHumanWhyDeclined
 			self.input.noteDecline(self.run, self.request.Fields)
 		}

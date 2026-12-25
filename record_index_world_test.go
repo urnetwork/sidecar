@@ -29,6 +29,7 @@ type recordIndexAuth struct {
 	testRecordEvsPinnedAuth
 }
 
+// The same rights at every pin.
 func (self recordIndexAuth) At(pin *bridge.AuthPin) (sidecar.RecordAuthView, error) {
 	return self, nil
 }
@@ -51,6 +52,7 @@ type recordIndexWorld struct {
 	host   *sidecar.RecordIndexTestHost
 }
 
+// That authority over a record with one log, its index on a store of its own.
 func newRecordIndexWorld(t *testing.T) *recordIndexWorld {
 	t.Helper()
 	world := newRecordEvsWorld(t)

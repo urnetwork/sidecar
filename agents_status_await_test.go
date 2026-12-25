@@ -18,6 +18,7 @@ type testAwaitedContext struct {
 	awaited chan struct{}
 }
 
+// Tells the first wait.
 func (self *testAwaitedContext) Done() <-chan struct{} {
 	self.once.Do(func() { close(self.awaited) })
 	return self.Context.Done()

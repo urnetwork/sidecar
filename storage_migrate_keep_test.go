@@ -24,6 +24,7 @@ type storageRemovalTestSteps struct {
 	nonce []byte
 }
 
+// Has the naming signed where a nonce is set, and answers where it stands.
 func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, naming StorageRemovalNaming, signs func(nonce []byte) error) (uint64, error) {
 	if self.nonce != nil {
 		if err := signs(self.nonce); err != nil {
@@ -33,6 +34,7 @@ func (self *storageRemovalTestSteps) Name(_ context.Context, _ StorageStoreRef, 
 	return max(naming.NamedAt, 7), self.nameErr
 }
 
+// Records the position the store is kept from.
 func (self *storageRemovalTestSteps) Keep(_ context.Context, _ StorageStoreRef, naming StorageRemovalNaming) error {
 	self.kept = append(self.kept, naming.NamedAt)
 	return self.keepErr
@@ -403,6 +405,57 @@ func TestStoreRemovalNobodyStartedGoesAtANamingsFirstHalf(t *testing.T) {
 				t.Fatalf("what stands is %+v, %v", standing, err)
 			}
 			if recorded, err := engine.List(); err != nil || (len(recorded) == 0) != c.since {
+				t.Fatalf("%d moves are recorded, %v", len(recorded), err)
+			}
+		}()
+	}
+}
+
+// Asking for a removal again answers the one recorded while it stands. Where the ask itself is what brings a person's naming
+// since, the old one goes and the new one stands: the next look over what is recorded does not take away what they asked for.
+func TestStoreRemovalAskedForAgainStandsAfterANaming(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		named bool
+	}{
+		{name: "nobody named a device since"},
+		{name: "a first half since", named: true},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			across := newStorageAcrossTestNet(t)
+			net, held := across.net, across.store(across.holder)
+			named := net.device("another device", net.ownerMemberId)
+			net.admitDevice(net.owner, named, 0)
+			device := newStorageJoinTestDevice(t, net.networkId, across.next)
+			engine, identity := newStorageMigrateDriverTestEngine(t), device.sidecar.currentIdentity()
+			ask := func() *SidecarMigration {
+				state := net.log.State()
+				indexer, _ := state.StoreIndexer()
+				removal := newStorageRemovalTest(across.holder.sidecarId, across.next.sidecarId)
+				removal.Destinations[0].GenesisSha256 = held.GenesisSha256
+				migration, err := device.sidecar.recordStoreRemoval(t.Context(), engine, identity, held, state, &StorageMigrationProposal{
+					Reason: SidecarMigrationStoreRemoved, Source: held, Destinations: removal.Destinations, Repos: []*SidecarMigrationRepo{},
+					StoreProposedAt: indexer.At, StoreProposedThrough: state.Pin().GetVersion(),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return migration
+			}
+			first := ask()
+			if c.named {
+				net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(named))
+			}
+			again := ask()
+			if (again.MigrationId == first.MigrationId) == c.named {
+				t.Errorf("asked for again it is %s after %s", again.MigrationId, first.MigrationId)
+			}
+			standing, err := device.sidecar.standingStoreRemoval(engine, identity, held, net.log.State())
+			if err != nil || standing == nil || standing.MigrationId != again.MigrationId {
+				t.Fatalf("what stands is %+v, %v", standing, err)
+			}
+			if recorded, err := engine.List(); err != nil || len(recorded) != 1 {
 				t.Fatalf("%d moves are recorded, %v", len(recorded), err)
 			}
 		}()

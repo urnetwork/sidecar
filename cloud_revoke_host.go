@@ -328,7 +328,7 @@ func (self *cloudRevokeHost) inventory(ctx context.Context, attempt CloudRevokeA
 		}
 		cloud.standingRetry = original.standingRetry
 	}
-	if !sidecar.cloudRevokeVerified(cloud, nil) {
+	if !sidecar.cloudRevokeVerified(ctx, cloud, nil) {
 		return nil, zero, ErrCloudStackUnreadable
 	}
 	ids, err := self.stacks(ctx)
@@ -352,7 +352,7 @@ func (self *cloudRevokeHost) inventory(ctx context.Context, attempt CloudRevokeA
 		inventory.Stacks = append(inventory.Stacks, stack)
 	}
 	current, err := self.stacks(ctx)
-	if err != nil || inventory.signIns != self.signInCount() || !slices.Equal(current, ids) || ctx.Err() != nil || !self.current() || !proto.Equal(authority.Pin(), pin) || !sidecar.cloudRevokeVerified(cloud, nil) {
+	if err != nil || inventory.signIns != self.signInCount() || !slices.Equal(current, ids) || ctx.Err() != nil || !self.current() || !proto.Equal(authority.Pin(), pin) || !sidecar.cloudRevokeVerified(ctx, cloud, nil) {
 		return nil, zero, ErrCloudStackUnreadable
 	}
 	encoded, err := json.Marshal(inventory)
