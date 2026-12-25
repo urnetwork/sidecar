@@ -22,6 +22,7 @@ func (self *ComputeDisclosureCheck) requireHarness(ctx context.Context, binary s
 	if err != nil {
 		return err
 	}
+	// the page's acceptance counts as a personal one for a session on one of the person's own devices
 	if verdict.Scope != ComputeDisclosureScopePerson || !verdict.Asks || !verdict.Covered {
 		summary, _ := self.registry.Line(id, "")
 		return verdict.Required(summary)

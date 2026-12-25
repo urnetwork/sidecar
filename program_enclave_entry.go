@@ -84,6 +84,9 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 	if !args.enclaveAuthorized(ctx) || args.enclaveHost != nil && args.enclaveHost != self {
 		return nil, ErrProgramConfirmationRequired
 	}
+	if err := self.enclaveWorkAllowed(ctx, args.Enclave); err != nil {
+		return nil, err
+	}
 	digest, err := ProgramManifestSha256(version.Program)
 	if err != nil {
 		return nil, err

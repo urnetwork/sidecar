@@ -46,6 +46,8 @@ const (
 	ComputeSearchOffReasonClause = "clause"
 	// The compute block's search.enabled is false.
 	ComputeSearchOffReasonPolicy = "policy"
+	// The network has the tier Not private off, which every search provider is.
+	ComputeSearchOffReasonTier = "tier"
 	// No compute:search query rule names the caller.
 	ComputeSearchOffReasonQuery = "query"
 	// A sanctions record suspends the network's search until reviewed.

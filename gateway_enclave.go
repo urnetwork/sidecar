@@ -194,7 +194,7 @@ func gatewayContainerModels(harness string, key *HarnessModelsKeyRead, listing *
 		i := slices.IndexFunc(listing.Entries, func(entry *InferModelsEntry) bool {
 			// no enclave has a copy of a person's own key
 			return entry != nil && entry.Signed && entry.Kind != InferCatalogKindKey && entry.Unavailable == "" && entry.Tools && slices.Contains(entry.Names, name) &&
-				(!key.Key.TeeOnly || entry.Kind == InferCatalogKindLocal || entry.Label.Tee())
+				slices.Contains(key.Key.TiersOn(), entry.Tier)
 		})
 		if i < 0 {
 			return nil, nil, nil, ErrGatewayGrantInvalid

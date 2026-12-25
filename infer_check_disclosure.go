@@ -1,6 +1,13 @@
 //go:build !ios_extension && !sidecar_http
 
-// The disclosure check (DESIGN-COMPUTE §6.4, §2.8; CO-34, D-INFER-6, R-INFER-8): before any call to a model labeled
+// The disclosure check. Where the signed policy carries the tiers' page (§59.4, D-PMT-3), its acceptance, models:tiers,
+// is the one permission before any call off this device, a TEE model's included. The person's, the sponsor's or the
+// network's covers it as below, it is asked for as below, and no provider's own text asks at a call. A plan's or a key's
+// text was accepted as the person connected it, at whatever version, and a call holds only to that. A schedule's approval
+// still names each recipient, and stands in for no page. A run nobody watches is refused here too: the Harness then
+// waits for the person (askDisclosure).
+//
+// With a policy from before the page, each provider's text asks (§6.4, §2.8; CO-34, D-INFER-6, R-INFER-8): before any call to a model labeled
 // none, the router reads the acknowledgments that cover the caller, the person's compute.disclosures on their own
 // devices, an enclave's sponsor's, or on a tagged or cloud sidecar the network's (CO-41), which CTRUST's source decides,
 // and the call passes only where they cover its provider's disclosure, inference:<provider>, at the newest verified
@@ -106,6 +113,9 @@ func inferDisclosureRequired(call *InferCall, disclosure *ComputePolicyDisclosur
 		fix = fmt.Sprintf("the enclave's sponsor acknowledges %s on one of their devices", disclosure.Id)
 	}
 	message := fmt.Sprintf("%s's provider runs outside any TEE, and its disclosure %s version %d is not acknowledged: %s", call.Name, disclosure.Id, disclosure.Version, fix)
+	if disclosure.Id == ComputeDisclosureIdModelTiers {
+		message = fmt.Sprintf("%s runs outside this device, and the page on who can read your work, %s version %d, is not accepted yet: %s", call.Name, disclosure.Id, disclosure.Version, fix)
+	}
 	if reason == InferDisclosureReasonDeclined {
 		message = fmt.Sprintf("the disclosure %s version %d was not acknowledged (Not now)", disclosure.Id, disclosure.Version)
 	}
@@ -119,9 +129,43 @@ func inferDisclosureRequired(call *InferCall, disclosure *ComputePolicyDisclosur
 	}
 }
 
-// A none model's disclosure check, over policy's text for its provider.
+// What a remote call waits for under policy: the tiers' page, or without one a none model's provider's own text.
 func (self *inferSourceChecker) checkDisclosure(ctx context.Context, call *InferCall, policy *ComputePolicy) error {
-	return self.checkDisclosureOf(ctx, call, policy, call.Entry.DisclosureId())
+	id := call.Entry.DisclosureId()
+	if policy.tiersPage() == nil {
+		if call.Entry.Label.Tee() {
+			return nil
+		}
+		return self.checkDisclosureOf(ctx, call, policy, id)
+	}
+	if !call.Entry.Label.Tee() {
+		disclosure := computeDisclosureEntryOf(policy, id)
+		if disclosure == nil {
+			return inferRefused(call, InferRefusedRuleDisclosure, "the policy carries no disclosure %s, which says who reads the model's work", id)
+		}
+		if run, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun); run != nil && !run.coversInference(ctx, call, disclosure, true) {
+			return inferDisclosureRequired(call, disclosure, InferAcknowledgmentPerson, InferDisclosureReasonUnacknowledged)
+		}
+		if computeDisclosurePersonal(id) {
+			if err := self.checkConnected(ctx, call, disclosure); err != nil {
+				return err
+			}
+		}
+	}
+	return self.checkDisclosureOf(ctx, call, policy, ComputeDisclosureIdModelTiers)
+}
+
+// Whether the person accepted the text of their plan or key as they connected it. That is the sign-in's question, so a
+// call never asks it, and a later version of the text shows on the page instead.
+func (self *inferSourceChecker) checkConnected(ctx context.Context, call *InferCall, disclosure *ComputePolicyDisclosure) error {
+	set, err := self.sources.Acknowledgments.Covering(ctx)
+	if err != nil || set == nil {
+		return inferRefused(call, InferRefusedRuleSource, "the disclosure acknowledgments do not read")
+	}
+	if !inferAcknowledgmentPersonal(set.Scope) || set.Versions[disclosure.Id] == 0 {
+		return inferDisclosureRequired(call, disclosure, set.Scope, InferDisclosureReasonUnacknowledged)
+	}
+	return nil
 }
 
 // call's check of the disclosure id, over policy's text for it: the provider's, a plan's model's plan:<id>, or a key's
@@ -133,12 +177,15 @@ func (self *inferSourceChecker) checkDisclosureOf(ctx context.Context, call *Inf
 	}
 	if run, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun); run != nil {
 		// A plan or a key needs both the exact scheduled terms and the person's
-		// acknowledgment. Only the latter has ordinary grace (QD-2169).
-		if !run.coversInference(ctx, call, disclosure) {
-			return inferDisclosureRequired(call, disclosure, InferAcknowledgmentPerson, InferDisclosureReasonUnacknowledged)
-		}
-		if !computeDisclosurePersonal(id) {
-			return nil
+		// acknowledgment. Only the latter has ordinary grace (QD-2169). The page needs
+		// its acceptance alone: checkDisclosure held the call to the terms.
+		if id != ComputeDisclosureIdModelTiers {
+			if !run.coversInference(ctx, call, disclosure, false) {
+				return inferDisclosureRequired(call, disclosure, InferAcknowledgmentPerson, InferDisclosureReasonUnacknowledged)
+			}
+			if !computeDisclosurePersonal(id) {
+				return nil
+			}
 		}
 		ctx = inferCheckWithoutAsking(ctx)
 	}

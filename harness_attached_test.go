@@ -85,7 +85,7 @@ func TestAttachedModelGateAndRule(t *testing.T) {
 	for _, change := range []func(*ComputeModelGate){
 		func(g *ComputeModelGate) { g.unreadable = true },
 		func(g *ComputeModelGate) { g.providers = []string{"openai"} },
-		func(g *ComputeModelGate) { g.teeOnly = true },
+		func(g *ComputeModelGate) { g.tiers = []ModelTier{ModelTierEnterprise, ModelTierLight} },
 		func(g *ComputeModelGate) { g.floor = ComputeLabelAp },
 		func(g *ComputeModelGate) { g.allow = []string{} },
 	} {

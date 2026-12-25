@@ -51,6 +51,7 @@ package computeservice
 import (
 	"bytes"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -382,6 +383,10 @@ func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *Com
 		rows = acl.ComputeRows()
 		if rows != nil && !rows.GetSearchEnabled() {
 			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicy}
+		}
+		// whoever searches reads the question, so a search is Not private (DESIGN-COMPUTE §59.5)
+		if tiers := sidecar.ComputeRowsTiers(rows); tiers != nil && !slices.Contains(tiers, sidecar.ModelTierNotPrivate) {
+			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonTier}
 		}
 		decision := acl.ComputeAllows(sidecar.AclSidecarSubject(caller.SidecarId),
 			sidecar.AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_SEARCH},

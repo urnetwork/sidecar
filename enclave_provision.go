@@ -154,9 +154,12 @@ func (self *enclaveAttempt) current(ctx context.Context) error {
 		return err
 	}
 	disclosure := "enclave:" + review.Provider
-	v, err := launcher.check(ctx, disclosure)
+	v, err := launcher.check(ctx, disclosure, review.Label)
 	if err != nil {
 		return err
+	}
+	if v != nil && v.Page != nil && !v.Covered {
+		return v.Required("")
 	}
 	if v == nil || v.Id != disclosure || !v.Asks || !v.Covered || v.Scope != ComputeDisclosureScopePerson || v.Version != review.DisclosureVersion || v.Acknowledged < v.Version {
 		return ErrDisclosureRequired

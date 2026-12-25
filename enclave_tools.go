@@ -107,6 +107,9 @@ func (self *EnclaveTools) disclosure(ctx context.Context, provider string) (uint
 	if err != nil && !errors.Is(err, ErrDisclosureRequired) {
 		return 0, err
 	}
+	if err == nil && v != nil && v.Page != nil && !v.Covered {
+		return 0, v.Required("")
+	}
 	if err != nil || v == nil || v.Id != id || v.Scope != ComputeDisclosureScopePerson || !v.Asks || v.Version == 0 ||
 		provider == EnclaveProviderCathedral && v.Version < 2 || !v.Covered || v.Acknowledged < v.Version {
 		refusal := &DisclosureRequiredError{Id: id, Scope: ComputeDisclosureScopePerson}

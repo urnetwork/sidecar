@@ -92,7 +92,8 @@ type HarnessUiRequest struct {
 	Unattended bool
 }
 
-// The request in Pi's member order. A disclosure's carries its id, method, disclosure id and version alone.
+// The request in Pi's member order. A disclosure's carries its id, method, disclosure id and version, and that nobody
+// watches the run, alone.
 func (self *HarnessUiRequest) object() harnessPiObject {
 	object := harnessPiObject{}
 	object.set("id", self.Id)
@@ -100,6 +101,9 @@ func (self *HarnessUiRequest) object() harnessPiObject {
 	if self.Method == HarnessUiDisclosure {
 		object.set("disclosureId", self.DisclosureId)
 		object.set("disclosureVersion", self.DisclosureVersion)
+		if self.Unattended {
+			object.set("unattended", true)
+		}
 		return object
 	}
 	if self.Title != "" {
@@ -413,6 +417,10 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	if asked.Id == "" {
 		asked.Id = NewId().String()
 	}
+	if asked.Method == HarnessUiDisclosure && asked.DisclosureId == ComputeDisclosureIdModelTiers && !self.Attached(runId) {
+		// the one permission for every model off this device: the run waits for it, and the person gives it anywhere
+		asked.unwatched = true
+	}
 	asked.Unattended = asked.unwatched
 	if !asked.unwatched && !self.Attached(runId) {
 		if asked.Method == HarnessUiDisclosure {
@@ -473,7 +481,7 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	} else if 0 < asked.TimeoutMs {
 		wait.Deadline = self.clock.Now().Add(time.Duration(asked.TimeoutMs) * time.Millisecond)
 	}
-	if request.unwatched {
+	if asked.unwatched {
 		wait.Deadline = request.waitDeadline
 	}
 	if request.waitRow != "" {

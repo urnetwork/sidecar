@@ -16,7 +16,8 @@ import (
 // apply the general policy view's default AP as a label for a room that
 // has none. An explicit AP is a requirement, just like A1 or A2.
 func cathedralPolicyAllows(rows *protocol.AclComputeRows, shape string) bool {
-	return shape != "" && rows.GetEnclaveAssuranceFloor() == protocol.ComputeAssurance_COMPUTE_ASSURANCE_UNSPECIFIED &&
+	// its pill is Privacy light at most: it has no label of its own (enclaveTierOf)
+	return shape != "" && modelTierOn(ComputeRowsTiers(rows), ModelTierLight) && rows.GetEnclaveAssuranceFloor() == protocol.ComputeAssurance_COMPUTE_ASSURANCE_UNSPECIFIED &&
 		(rows.GetEnclaveShapes() == nil || slices.Contains(rows.GetEnclaveShapes(), shape))
 }
 

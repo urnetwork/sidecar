@@ -42,6 +42,7 @@ var computeDisclosureAsksWords = map[ComputeDisclosureFamily]string{
 	ComputeDisclosureFamilyHarness:   "asks before the first run there",
 	ComputeDisclosureFamilyPlan:      "asks before connecting",
 	ComputeDisclosureFamilyKey:       "asks before connecting",
+	ComputeDisclosureFamilyModels:    "asks once, before the first use of a model or provider off this device",
 }
 
 // A header line's words for a disclosure that asks nothing.
@@ -74,6 +75,8 @@ type ComputeDisclosureView struct {
 	LabelText string `json:"label_text,omitempty"`
 	// Whether it waits for an acknowledgment before use.
 	Asks bool `json:"asks"`
+	// Its use waits for the acceptance of the tiers' page, models:tiers, and Covered says whether that is given.
+	OnPage bool `json:"on_page,omitempty"`
 	// What it asks before, in words, or "asks nothing".
 	AsksText string `json:"asks_text"`
 	// The one line every card of the service shows.
@@ -118,6 +121,7 @@ func NewComputeDisclosureView(disclosure *ComputeDisclosure, locale string) *Com
 		Label:     disclosure.Label,
 		LabelText: computeDisclosureLabelText(disclosure),
 		Asks:      disclosure.Asks,
+		OnPage:    disclosure.OnPage,
 		AsksText:  computeDisclosureAsksNothing,
 		Summary:   ApprovalPrintable(text.Summary),
 		Exposed:   printable(text.Exposed),

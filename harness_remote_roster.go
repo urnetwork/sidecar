@@ -41,6 +41,9 @@ type RemoteHarnessEnclave struct {
 	EnclaveId   Id
 	Incarnation uint64
 	State       string
+	// Whose machine it runs on and its label, as the saved settings have them: its pill is made of these.
+	Provider string
+	Label    string
 }
 
 // An admission belongs to this exact enrolled caller and target, including
@@ -278,6 +281,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		tiers := self.enclaveTiers(ctx)
 		for _, enclave := range enclaves {
 			target := owner
 			target.Name, target.EnclaveId, target.Incarnation = "enclave:"+enclave.Name, enclave.EnclaveId, enclave.Incarnation
@@ -300,9 +304,13 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 			if target.writer != (Id{}) {
 				sidecarId = target.writer.String()
 			}
+			tier, tierOff := ModelTier(""), false
+			if enclave.Provider != "" {
+				tier, tierOff = tiers.of(enclave.Provider, ComputeLabel(enclave.Label))
+			}
 			list.Harnesses = append(list.Harnesses, &RemoteHarnessListEntry{RemoteHarnessView: RemoteHarnessView{
 				Id: target.Name, Name: enclave.Name, Kind: "enclave", State: enclave.State, Reach: RemoteHarnessReachUnknown,
-				SidecarId: sidecarId,
+				SidecarId: sidecarId, Tier: tier, TierOff: tierOff,
 			}})
 		}
 	}

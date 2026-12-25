@@ -40,6 +40,9 @@ func (self *Sidecar) childReach(ctx context.Context, target RemoteHarnessTarget)
 	if last == nil || last.SidecarId == nil || *last.SidecarId != target.writer || last.Incarnation != target.Incarnation || last.Step != EnclaveStepRunning {
 		return nil, ErrHarnessRpcRefused
 	}
+	if _, err := self.enclaveTierAllowed(ctx, file.Provider, ComputeLabel(file.Label)); err != nil {
+		return nil, err
+	}
 	state, err := self.verifiedConfigState()
 	if err != nil || state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves) {
 		return nil, ErrHarnessRpcRefused

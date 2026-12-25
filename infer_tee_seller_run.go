@@ -319,7 +319,7 @@ func (self *InferTeeSettings) savesAtAnyMix(picked InferOfferTier, offer InferOf
 // picked model. The picked model's own entry passes where it may be called.
 func (self *inferSourceChecker) sellerAllowed(facts *inferCheckFacts, start *inferTeeSellerStart, entry *InferCatalogEntry) bool {
 	primary := start.primary
-	if !primary.Entry.sameRendering(entry) {
+	if !primary.Entry.sameRendering(entry) || primary.Entry.modelTier() != entry.modelTier() {
 		return false
 	}
 	call := &InferCall{Entry: entry, Name: entry.Name(primary.Effort), Effort: primary.Effort}

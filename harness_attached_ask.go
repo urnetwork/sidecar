@@ -169,7 +169,8 @@ func (self *Sidecar) reviewAttached(ctx context.Context, choice *AttachedModelCh
 		if ack.Id != notice.Id || ack.Version != notice.Version {
 			return errAttachedDisclosure
 		}
-		if !notice.Acknowledged {
+		// the page is accepted on its own, never by naming a session's text
+		if !notice.Acknowledged && !notice.OnPage {
 			if err := self.AckComputeDisclosureShown(ctx, notice.shown, SidecarActConfirmed); err != nil {
 				return err
 			}

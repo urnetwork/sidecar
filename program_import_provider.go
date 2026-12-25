@@ -159,7 +159,7 @@ func programImportGatewayModel(settings *InferModelsSettings, listing *InferMode
 	}
 	for _, entry := range listing.Entries {
 		if entry != nil && entry.Signed && entry.Tools && entry.Unavailable == "" && entry.RefusedBy == "" && slices.Contains(entry.Names, model) &&
-			(entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect) && (!settings.TeeOnly || entry.Label.Tee()) {
+			(entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect) && slices.Contains(settings.Tiers, entry.Tier) {
 			return model, nil
 		}
 	}

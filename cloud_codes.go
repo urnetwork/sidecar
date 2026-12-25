@@ -41,6 +41,8 @@ const (
 	// The stack's only record is a device's that counts no longer: it starts, stops and resizes nothing, and is deleted
 	// only as the cloud itself describes the server (cloud.facts).
 	CloudCodeUnchecked = "CLOUD_UNCHECKED"
+	// The privacy tier of the enclave is off, by the person's switch or their network's (§59.5).
+	CloudCodeTierOff = "CLOUD_TIER_OFF"
 	// The cloud holds no server of the stack where the person's sign-in looked.
 	CloudCodeNotThere = "CLOUD_NOT_THERE"
 	// The server doesn't carry sidecar's own label for the stack, so it is deleted in the cloud's console alone.

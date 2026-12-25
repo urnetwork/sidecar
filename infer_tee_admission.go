@@ -46,6 +46,15 @@ type inferTeeScope struct {
 	invokeHeaders []string
 }
 
+// The most an instance of entry's model may prove: A2 where the policy pins a custody registry for its provider. The call's
+// floor then holds each instance to that proof (allowsVerifiedPlacement).
+func inferTeeReaches(policy *ComputePolicy, entry *InferCatalogEntry) ComputeLabel {
+	if label, _, uncovered := inferPolicyCovers(policy, entry); uncovered == "" {
+		return label
+	}
+	return entry.Label
+}
+
 // Resolves a router selection before any evidence or broker access.
 func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope, error) {
 	if call == nil || call.Request == nil || call.Entry == nil || call.Entry.Kind != InferCatalogKindTee || settings == nil {
@@ -58,7 +67,7 @@ func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope,
 		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the call has no matching signed TEE selection"))
 	}
 	if call.Name != entry.Name(call.Effort) || !slices.Contains(entry.Efforts, call.Effort) ||
-		!entry.Label.Tee() || !entry.Label.Meets(call.Floor) {
+		!entry.Label.Tee() || !inferTeeReaches(policy, entry).Meets(call.Floor) {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the call changes its TEE model or assurance floor"))
 	}
 	provider := policy.Provider(entry.Provider)

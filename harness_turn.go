@@ -758,6 +758,7 @@ type harnessStream struct {
 	model        string
 	provider     string
 	label        ComputeLabel
+	tier         ModelTier
 	maxOutput    int64
 	blocks       []*harnessStreamBlock
 	toolIndexes  map[string]int
@@ -928,7 +929,11 @@ func (self *harnessStream) take(event *InferEvent) {
 		self.actualUsage = usage
 	case InferEventAttestation:
 		if !self.silent {
-			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest))
+			holder := event.Attest.GetHolder()
+			if holder == inferTeeAnonymous {
+				holder = ""
+			}
+			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, event.Attest).withTier(self.tier, self.provider, holder))
 		}
 	}
 }
@@ -1086,7 +1091,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		maxOutput = resolution.Entry.MaxOutput
 	}
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
-		maxOutput: maxOutput, toolIndexes: map[string]int{}}
+		tier: resolution.Entry.modelTier(), maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	// Until ownership passes to runTools, failed calls must join and record reads they started.
 	defer func() {
 		for _, read := range stream.earlyReads {

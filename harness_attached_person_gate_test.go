@@ -64,7 +64,7 @@ func TestAttachedPersonPolicyRefusal(t *testing.T) {
 	}
 	env.world.stateLock.Unlock()
 	for _, deny := range []func(*ComputeModelGate){
-		func(g *ComputeModelGate) { g.teeOnly = true },
+		func(g *ComputeModelGate) { g.tiers = []ModelTier{ModelTierEnterprise, ModelTierLight} },
 		func(g *ComputeModelGate) { g.floor = ComputeLabelAp },
 		func(g *ComputeModelGate) { g.allow = []string{} },
 		func(g *ComputeModelGate) { g.providers = []string{"openai"} },

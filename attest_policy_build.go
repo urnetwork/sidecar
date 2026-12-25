@@ -216,6 +216,8 @@ type ComputePolicyChangeSet struct {
 	ProviderKeys       json.RawMessage `json:"provider_keys,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
+	// The highest tier of each provider, each put whole by its id. Its since_ms is the build's to set.
+	Tiers []*ComputePolicyTier `json:"tiers,omitempty"`
 	// Custody registries, each put whole by its provider.
 	Custody []*ComputePolicyCustody `json:"custody,omitempty"`
 	// Optional lines (attest_policy_optional.go), each put whole by its name.
@@ -295,6 +297,8 @@ type ComputePolicyRemovals struct {
 	Models []*ComputePolicyModelRef `json:"models,omitempty"`
 	// Disclosures by id.
 	Disclosures []string `json:"disclosures,omitempty"`
+	// Tier lines by id.
+	Tiers []string `json:"tiers,omitempty"`
 	// Custody entries by provider.
 	Custody []string `json:"custody,omitempty"`
 	// The raw lines, each where set.
@@ -700,6 +704,13 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		policy.Disclosures = slices.Delete(policy.Disclosures, index, index+1)
 		note("disclosure %s removed", id)
 	}
+	for _, id := range removals.Tiers {
+		if policy.tierLine(id) == nil {
+			return nil, refuse("the tier of %s is removed and the policy before it holds none", id)
+		}
+		policy.Tiers = slices.DeleteFunc(policy.Tiers, func(line *ComputePolicyTier) bool { return line.Id == id })
+		note("tier of %s removed", id)
+	}
 	for _, providerId := range removals.Custody {
 		index := slices.IndexFunc(policy.Custody, func(custody *ComputePolicyCustody) bool { return custody.Provider == providerId })
 		if index < 0 {
@@ -878,6 +889,22 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			return nil, err
 		}
 		note("%s", applied)
+	}
+	for _, line := range changes.Tiers {
+		if line == nil || line.SinceMs != 0 {
+			return nil, refuse("a tier change names nothing, or a since_ms, which is the build's to set")
+		}
+		put := *line
+		put.SinceMs = signedAt.UnixMilli()
+		verb := "added"
+		if index := slices.IndexFunc(policy.Tiers, func(held *ComputePolicyTier) bool { return held.Id == put.Id }); 0 <= index {
+			// it joined when it did, whatever its tier is now
+			verb, put.SinceMs = "was "+string(policy.Tiers[index].Tier), policy.Tiers[index].SinceMs
+			policy.Tiers[index] = &put
+		} else {
+			policy.Tiers = append(policy.Tiers, &put)
+		}
+		note("tier of %s, %s: %s, %s", put.Id, put.Name, put.Tier, verb)
 	}
 	for _, custody := range changes.Custody {
 		if custody == nil {
@@ -1112,7 +1139,14 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 			custodyProviders = append(custodyProviders, custody.Provider)
 		}
 	}
+	tierIds := []string{}
+	for _, line := range changes.Tiers {
+		if line != nil {
+			tierIds = append(tierIds, line.Id)
+		}
+	}
 	checks := []error{
+		once("tier of", tierIds), once("removed tier of", removals.Tiers), both("tier of", tierIds, removals.Tiers),
 		once("provider", providerIds), once("profile", profileIds), once("model", modelKeys),
 		once("disclosure", disclosureIds), once("custody of", custodyProviders),
 		once("removed provider", removals.Providers), once("removed profile", removals.Profiles),
@@ -1245,6 +1279,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkCloudEndorsement(policy); err != nil {
+		return nil, err
+	}
+	if err := policy.checkTiersWhole(); err != nil {
 		return nil, err
 	}
 	if err := self.checkFeaturedReaders(policy); err != nil {

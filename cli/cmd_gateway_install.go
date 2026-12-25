@@ -363,7 +363,7 @@ func urGatewayModel(name string, entry *sidecar.InferModelsEntry) *mcp.HarnessGa
 }
 
 // The canonical names a tier may take: each of the catalog's models this device may use that calls tools and that the
-// models key admits, by its allow globs and its tee_only floor, every effort of it, in the catalog's order.
+// models key admits, by its allow globs and its privacy tiers, every effort of it, in the catalog's order.
 func urGatewayTierChoices(listing *sidecar.InferModelsListing, settings *sidecar.InferModelsSettings) []string {
 	if settings.Allow != nil && len(settings.Allow) == 0 {
 		return nil
@@ -374,7 +374,7 @@ func urGatewayTierChoices(listing *sidecar.InferModelsListing, settings *sidecar
 		if entry == nil || entry.Kind == sidecar.InferCatalogKindAttached || entry.Attached != nil || entry.Unavailable != "" || !entry.Tools {
 			continue
 		}
-		if settings.TeeOnly && entry.Kind != sidecar.InferCatalogKindLocal && !entry.Label.Tee() {
+		if !slices.Contains(settings.Tiers, entry.Tier) {
 			continue
 		}
 		for _, name := range entry.Names {

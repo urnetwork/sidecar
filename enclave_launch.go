@@ -65,6 +65,8 @@ type EnclaveLaunchReview struct {
 	ReserveNanoUsd    uint64 `json:"reserve_nano_usd"`
 	DisclosureVersion uint32 `json:"disclosure_version"`
 	NeedsDisclosure   bool   `json:"needs_disclosure"`
+	// Its pill (§59.2). A review is refused where that tier is off or the tiers' page isn't accepted.
+	Tier ModelTier `json:"tier,omitempty"`
 }
 
 // Local services provided by the host. Quote must check the current shape, price,
@@ -88,7 +90,7 @@ type EnclaveLauncher struct {
 	device    *Sidecar
 	store     *EnclaveSettingsStore
 	state     func() (*ConfigState, error)
-	check     func(context.Context, string) (*ComputeDisclosureVerdict, error)
+	check     func(ctx context.Context, id string, label string) (*ComputeDisclosureVerdict, error)
 	seal      func(context.Context, *protocol.CanonicalAction, *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error)
 	host      EnclaveLaunchHost
 	lifecycle *EnclaveLifecycle
@@ -123,7 +125,10 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		return nil, err
 	}
 	launch := &EnclaveLauncher{
-		device: self, store: store, state: self.verifiedConfigState, check: check.Check,
+		device: self, store: store, state: self.verifiedConfigState,
+		check: func(ctx context.Context, id string, label string) (*ComputeDisclosureVerdict, error) {
+			return self.enclaveCheck(ctx, check, id, ComputeLabel(label))
+		},
 		seal: self.SealActionDetail5, host: host,
 	}
 	if controls, ok := host.(EnclaveLifecycleHost); ok {
@@ -477,7 +482,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		}
 	}
 	disclosure := "enclave:" + quote.Provider
-	verdict, err := self.check(ctx, disclosure)
+	verdict, err := self.check(ctx, disclosure, review.Label)
 	if err != nil {
 		return nil, err
 	}
@@ -486,6 +491,10 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		(quote.Provider == EnclaveProviderCathedral && verdict.Version < 2) {
 		return nil, &DisclosureRequiredError{Id: disclosure, Scope: ComputeDisclosureScopePerson}
 	}
+	if verdict.Page != nil && !verdict.Covered {
+		return nil, verdict.Required("")
+	}
+	review.Tier = verdict.tier
 	// The previous version's grace does not cover a fresh launch.
 	review.DisclosureVersion = verdict.Version
 	review.NeedsDisclosure = !verdict.Covered || verdict.Acknowledged < verdict.Version
@@ -500,7 +509,7 @@ func (self *EnclaveLauncher) recheck(ctx context.Context, spec EnclaveLaunchSpec
 		return err
 	}
 	if current.NeedsDisclosure {
-		return ErrDisclosureRequired
+		return &DisclosureRequiredError{Id: "enclave:" + current.Provider, Version: current.DisclosureVersion, Scope: ComputeDisclosureScopePerson}
 	}
 	reviewed.NeedsDisclosure = false
 	if *current != reviewed {

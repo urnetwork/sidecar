@@ -206,7 +206,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	test.launch = &EnclaveLauncher{
 		device: device, store: store, host: test,
 		state: func() (*ConfigState, error) { return net.log.State(), nil },
-		check: func(context.Context, string) (*ComputeDisclosureVerdict, error) { return &test.verdict, nil },
+		check: func(context.Context, string, string) (*ComputeDisclosureVerdict, error) { return &test.verdict, nil },
 		seal: func(ctx context.Context, clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error) {
 			return NewSealedCanonicalAction5(clear, detail, testConfigSealKey(testActionDetailGeneration), net.log.State().NetworkId(), testActionDetailRandom())
 		},

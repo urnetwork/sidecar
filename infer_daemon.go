@@ -46,6 +46,8 @@ const (
 	DaemonMethodModelsPull     = "models.pull"
 	DaemonMethodModelsRemove   = "models.remove"
 	DaemonMethodModelsSettings = "models.settings"
+	// The page on who can read a person's work (Sidecar.ModelTiersPage).
+	DaemonMethodModelTiersPage = "models.tiers.page"
 	DaemonMethodModelsSet      = "models.set"
 	DaemonMethodModelsEgresses = "models.egresses"
 	DaemonMethodInferRun       = "infer.run"
@@ -91,6 +93,12 @@ type DaemonModelsRemoveParams struct {
 // Params naming the call's network alone.
 type DaemonModelsParams struct {
 	Network string `json:"network,omitempty"`
+}
+
+// models.tiers.page's params: the call's network and the person's locale, empty for English.
+type DaemonModelTiersPageParams struct {
+	Network string `json:"network,omitempty"`
+	Locale  string `json:"locale,omitempty"`
 }
 
 // The settings lookup, with an optional egress preview for a control caller.
@@ -485,6 +493,17 @@ func DaemonInferMethods(args *DaemonInferArgs) []*DaemonMethod {
 					return settings, err
 				}
 				return &DaemonModelsEgressPreview{NetworkId: call.NetworkId, InferModelsSettings: *settings}, nil
+			},
+		},
+		{
+			Name:    DaemonMethodModelTiersPage,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonModelTiersPageParams{}
+				if err := open(call, params); err != nil {
+					return nil, err
+				}
+				return call.Sidecar.ModelTiersPage(ctx, params.Locale)
 			},
 		},
 		{

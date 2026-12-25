@@ -69,20 +69,20 @@ func (self *inferRouter) alternateSelection(ctx context.Context, primary *InferC
 	return checker.alternateSelection(ctx, self.brokerCatalog(ctx), facts, primary, route)
 }
 
-// Check the grant, limits, assurance, egress and disclosure of this exact entry.
+// Check the grant, limits, assurance, egress and disclosure of this exact entry. No run moves to another tier by itself
+// (D-PMT-6), so neither does its alternate, its hedge or its other seller.
 func (self *inferSourceChecker) alternateSelection(ctx context.Context, catalog *InferCatalog, facts *inferCheckFacts, primary *InferCatalogResolution, route *inferAlternate) *InferCatalogResolution {
 	call, err := inferAlternateCall(catalog, primary.Name, route.name)
-	if err != nil || primary.Entry.Kind.personal() || call.Entry.Label != primary.Entry.Label || call.Entry.HarnessStrength != primary.Entry.HarnessStrength ||
+	if err != nil || primary.Entry.Kind.personal() || call.Entry.Label != primary.Entry.Label || call.Entry.modelTier() != primary.Entry.modelTier() || call.Entry.HarnessStrength != primary.Entry.HarnessStrength ||
 		call.Entry.ContextWindow < primary.Entry.ContextWindow || call.Entry.MaxOutput < primary.Entry.MaxOutput ||
 		primary.Entry.Tools && !call.Entry.Tools || primary.Entry.StructuredOutput && !call.Entry.StructuredOutput {
 		return nil
 	}
 	call.Request = &InferRequest{Model: primary.Name, alternate: route}
-	label, _, _, refused := self.remoteRefusal(call, facts, false)
-	if refused != nil {
+	if _, _, _, refused := self.remoteRefusal(call, facts, false); refused != nil {
 		return nil
 	}
-	if label == ComputeLabelNone && self.checkDisclosure(inferCheckWithoutAsking(ctx), call, facts.policy) != nil {
+	if self.checkDisclosure(inferCheckWithoutAsking(ctx), call, facts.policy) != nil {
 		return nil
 	}
 	return &InferCatalogResolution{Name: call.Name, Entry: call.Entry, Effort: call.Effort}

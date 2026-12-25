@@ -73,9 +73,11 @@ type HarnessUiFacts struct {
 // One paid model, for a million tokens of each kind.
 type HarnessUiPrice struct {
 	// the option that picks it
-	Option                       string `json:"option"`
-	Model                        string `json:"model"`
-	InputNanoUsdPerMillion       int64  `json:"input_nano_usd_per_million"`
-	CachedInputNanoUsdPerMillion int64  `json:"cached_input_nano_usd_per_million"`
-	OutputNanoUsdPerMillion      int64  `json:"output_nano_usd_per_million"`
+	Option string `json:"option"`
+	Model  string `json:"model"`
+	// The model's pill.
+	Tier                         ModelTier `json:"tier,omitempty"`
+	InputNanoUsdPerMillion       int64     `json:"input_nano_usd_per_million"`
+	CachedInputNanoUsdPerMillion int64     `json:"cached_input_nano_usd_per_million"`
+	OutputNanoUsdPerMillion      int64     `json:"output_nano_usd_per_million"`
 }

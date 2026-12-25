@@ -344,7 +344,7 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 		refused := &HarnessLaunchError{Code: HarnessLaunchDisclosureRequired, Model: model, DisclosureId: inferError.DisclosureId,
 			DisclosureVersion: inferError.DisclosureVersion, Err: err,
 			Message: "the model's disclosure is not acknowledged: pick another model, or ask the person to acknowledge it"}
-		if parent.run.schedule != nil || !self.ui.Attached(runId) {
+		if parent.run.schedule != nil || !self.ui.Attached(runId) && inferError.DisclosureId != ComputeDisclosureIdModelTiers {
 			return refused
 		}
 		disclosure := &HarnessUiRequest{Method: HarnessUiDisclosure,

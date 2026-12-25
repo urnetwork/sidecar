@@ -293,6 +293,17 @@ func NewHarnessAttestationEvent(model string, label ComputeLabel, result *protoc
 	return event
 }
 
+// The event with the pill the call had and who ran it (§59.4). holder is the machine's, by the call's own evidence,
+// empty for one that isn't named.
+func (self *HarnessEvent) withTier(tier ModelTier, provider string, holder string) *HarnessEvent {
+	self.fields.set("tier", string(tier))
+	self.fields.set("provider", provider)
+	if holder != "" {
+		self.fields.set("holder", holder)
+	}
+	return self
+}
+
 // What usage shows (§7.6's cost meter; entry 25 §50.5, §50.13): the call's tokens, all its input with the fresh part,
 // the cache's reads and writes by lifetime as the provider reported them, its output and reasoning, and its charge; the
 // run's total charge, in nano-USD; and the call's cache miss as the device labeled it.

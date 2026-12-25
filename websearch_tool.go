@@ -321,6 +321,10 @@ func (self *WebSearchTool) checkNetwork(ctx context.Context, mode string) error 
 	if !search.Enabled {
 		return webSearchRefusal(WebSearchCodeSearchOff, nil, "the network's compute policy turns web search off; an Owner or Admin can turn it on")
 	}
+	if search.refused != nil {
+		return webSearchRefusal(WebSearchCodeSearchOff, search.refused,
+			"web search is off: its provider reads every question, and the person or their network has the tier Not private off. Don't try again; work without a search, or tell the person")
+	}
 	if search.Modes != nil {
 		allowed := false
 		for _, allowedMode := range search.Modes {
@@ -347,13 +351,15 @@ func (self *WebSearchTool) checkDisclosure(ctx context.Context, call *HarnessCal
 		return nil
 	}
 	summary, _ := self.disclosures.Line(webSearchDisclosureId, self.locale)
-	if !verdict.Askable || !call.Attached() {
+	// the page is waited for wherever the person is
+	if !verdict.Askable || !call.Attached() && verdict.Page == nil {
 		return verdict.Required(summary)
 	}
+	asked := verdict.Asked()
 	response, err := call.Ask(ctx, &HarnessUiRequest{
 		Method:            HarnessUiDisclosure,
-		DisclosureId:      verdict.Id,
-		DisclosureVersion: verdict.Version,
+		DisclosureId:      asked.Id,
+		DisclosureVersion: asked.Version,
 	})
 	if err != nil {
 		return err
@@ -615,7 +621,9 @@ func (self *webSearchSidecarNetworkPolicy) Search(ctx context.Context) (*Compute
 	if err != nil {
 		return nil, err
 	}
-	return view.Search(), nil
+	search := view.Search()
+	search.refused = self.sidecar.modelTierAllowed(ctx, ModelTierNotPrivate)
+	return search, nil
 }
 
 // See WebSearchNetworkPolicy: this sidecar's subject, whose agents search with it.

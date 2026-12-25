@@ -40,6 +40,7 @@ type InferPickerRow struct {
 	WholeTask       bool                   `json:"whole_task,omitempty"`
 	Own             bool                   `json:"own,omitempty"`
 	Privacy         string                 `json:"privacy"`
+	Tier            ModelTier              `json:"tier"`
 	Price           string                 `json:"price"`
 	Disabled        string                 `json:"disabled,omitempty"`
 	Acknowledge     bool                   `json:"acknowledge,omitempty"`
@@ -187,12 +188,12 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 	group, privacy, price := inferPickerMember(worker)
 	local := worker.Kind == InferCatalogKindLocal
 	row := &InferPickerRow{Id: pair.Id(), Name: pair.Worker, Group: group, Privacy: privacy, Price: price, Worker: worker, Mentor: mentor, Role: pair.Role,
-		Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.Unavailable, Tag: tag}
+		Tier: inferPickerTier(worker, mentor), Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.Unavailable, Tag: tag}
 	if worker.wholeTaskPlan() {
 		row.WholeTask = true
 		row.Disabled = cmp.Or(row.Disabled, "Run a whole task with Antigravity on a connected machine.")
 	}
-	if worker.Label == ComputeLabelNone && worker.DisclosureId != "" {
+	if worker.Label == ComputeLabelNone && worker.DisclosureId != "" && !worker.onPage {
 		row.Acknowledge = true
 	}
 	if mentor != nil {
@@ -210,7 +211,8 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		}
 		row.Price += " + " + strings.TrimPrefix(cost, "On ")
 		if worker.Label != mentor.Label || worker.Provider != mentor.Provider {
-			row.Acknowledge = true
+			// after the tiers' page the pair's pill says it, and choosing the pair is the person's word
+			row.Acknowledge = !worker.onPage
 			if pair.Role == "mentor" {
 				permission = strings.ReplaceAll(permission, " sees it", " sees what it reviews")
 			}

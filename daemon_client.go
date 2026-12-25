@@ -119,11 +119,28 @@ type DaemonRpcErrorData struct {
 	Reason string `json:"reason"`
 	// The device that storage_switching_waits waits for, nil where there is none to name.
 	HolderId *Id `json:"holder_id,omitempty"`
+	// disclosure_required's: the disclosure to accept and its version, models:tiers for the page on who reads a
+	// person's work, and whose acceptance it is.
+	Disclosure string                 `json:"disclosure,omitempty"`
+	Version    uint32                 `json:"version,omitempty"`
+	Scope      ComputeDisclosureScope `json:"scope,omitempty"`
 }
+
+// The reasons of a use refused for want of an acceptance, and for a privacy tier that is off.
+const (
+	DaemonReasonDisclosureRequired = ComputeDisclosureCodeRequired
+	DaemonReasonTierOff            = "tier_off"
+)
 
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
 func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
 	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
+	if required := (*DisclosureRequiredError)(nil); reason == "" && errors.As(err, &required) && required.cause == nil {
+		return &DaemonRpcErrorData{Reason: DaemonReasonDisclosureRequired, Disclosure: required.Id, Version: required.Version, Scope: required.Scope}
+	}
+	if refused := (*ComputeModelRefusedError)(nil); reason == "" && errors.As(err, &refused) && refused.Rule == ComputeModelRuleTier {
+		return &DaemonRpcErrorData{Reason: DaemonReasonTierOff}
+	}
 	if reason == "" {
 		return nil
 	}
@@ -150,6 +167,10 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrRecordVaultKeyNoDevice
 	case StorageSwitching, StorageSwitchingWaits:
 		return &StorageSwitchingError{Waits: self.Data.Reason == StorageSwitchingWaits, HolderId: self.Data.HolderId}
+	case DaemonReasonDisclosureRequired:
+		return &DisclosureRequiredError{Id: self.Data.Disclosure, Version: self.Data.Version, Scope: self.Data.Scope}
+	case DaemonReasonTierOff:
+		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: self.Message}
 	case SidecarAccountStands:
 		return ErrSidecarAccountStands
 	case SidecarDeletionUnheard:

@@ -115,9 +115,10 @@ func (self *inferTeeCustody) valid(pass *AttestPass, policy *ComputePolicy, now 
 
 // Device-only data revalidated through the last check before sealing.
 type inferTeePlacement struct {
-	network          ComputeResidency
-	member           ComputeResidency
-	anonymousPrivate bool
+	network ComputeResidency
+	member  ComputeResidency
+	// a private run takes a named holder's machine alone: a network's older word (ComputeNetworkModels)
+	privateNamedOnly bool
 	anonymousEu      bool
 	outsideEuAndUk   bool
 	private          bool
@@ -128,7 +129,7 @@ func inferTeePlacementOf(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 	var result inferTeePlacement
 	if network != nil {
 		result.network = network.Residency
-		result.anonymousPrivate = network.AnonymousPrivate
+		result.privateNamedOnly = network.PrivateNamedOnly
 		result.outsideEuAndUk = network.outsideEuAndUk
 		result.anonymousEu = network.AnonymousEu && network.ownerApprovedAnonymousEu
 	}
@@ -153,8 +154,8 @@ func (self inferTeePlacement) refusal(custody *inferTeeCustody) string {
 	switch {
 	case self.network != "" || self.member != "":
 		return "residency requires a verified custodian"
-	case self.private && !self.anonymousPrivate:
-		return "anonymous_private is off for this private run"
+	case self.private && self.privateNamedOnly:
+		return "the network keeps private runs from a machine whose holder isn't named"
 	case !self.outsideEuAndUk && !self.anonymousEu:
 		return "anonymous_eu has no verified exception for this network"
 	}

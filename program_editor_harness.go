@@ -42,6 +42,10 @@ func (self *Sidecar) programEditorModel(ctx context.Context) (*ProgramEditorRevi
 	if err != nil {
 		return nil, err
 	}
+	if verdict != nil && verdict.Page != nil && !verdict.Covered {
+		// the page on who reads a person's work comes first, in the app or `ur`
+		return nil, verdict.Required("")
+	}
 	registry, err := self.ComputeDisclosureRegistry()
 	if err != nil {
 		return nil, err

@@ -290,6 +290,7 @@ func computeDirectNetworkModels(rows *protocol.AclComputeRows) *sidecar.ComputeN
 	case protocol.ComputeAssurance_COMPUTE_ASSURANCE_A2:
 		network.Floor = sidecar.ComputeLabelA2
 	}
+	network.Tiers = sidecar.ComputeRowsTiers(rows)
 	if rows.Providers != nil {
 		network.Providers = slices.Clone(rows.GetProviders())
 	}

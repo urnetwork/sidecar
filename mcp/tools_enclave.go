@@ -145,11 +145,17 @@ func mcpEnclaveCaller(call *McpCall, agent sidecar.Id) func(context.Context) boo
 func mcpEnclaveError(err error) error {
 	var required *sidecar.DisclosureRequiredError
 	if errors.As(err, &required) {
+		if required.Id == sidecar.ComputeDisclosureIdModelTiers && required.Scope == sidecar.ComputeDisclosureScopePerson {
+			return NewMcpError(McpCodeRefused, sidecar.ComputeDisclosureCodeRequired+": "+required.Fix(), false)
+		}
 		provider, valid := strings.CutPrefix(required.Id, "enclave:")
 		if !valid || provider == "" || strings.Trim(provider, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || required.Scope != sidecar.ComputeDisclosureScopePerson {
 			return NewMcpError(McpCodeRefused, "disclosure_required. Check the enclave provider in the app.", false)
 		}
 		return NewMcpError(McpCodeRefused, sidecar.ComputeDisclosureCodeRequired+": "+required.Fix(), false)
+	}
+	if refused := (*sidecar.ComputeModelRefusedError)(nil); errors.As(err, &refused) && refused.Rule == sidecar.ComputeModelRuleTier {
+		return NewMcpError(McpCodeRefused, refused.Reason+". Only the person can turn it on, in their model settings. Don't try again.", false)
 	}
 	if errors.Is(err, sidecar.ErrEnclaveStopNeedsPerson) {
 		return NewMcpError(McpCodeRefused, sidecar.ErrEnclaveStopNeedsPerson.Error(), false)

@@ -711,6 +711,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"models.remove":                           methodPlain,
 	"models.set":                              methodAsksAncestry | methodConfirm,
 	"models.settings":                         methodPlain,
+	"models.tiers.page":                       methodPlain,
 	"network.erase":                           methodConfirm,
 	"network.erase_unenrolled":                methodConfirm,
 	"network.start":                           methodUnlock | methodConfirm,

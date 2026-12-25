@@ -6,7 +6,8 @@
 //	default       a canonical name (§6.3, INFER's parser), the model a run takes where it names none
 //	allow         globs within canonical names, `*` matching any run inside a name and never read as a label; absent
 //	              is every model (Q-CACL-3's (a)), [] is none
-//	tee_only      the person's own floor of AP, off by default (Q-CACL-3's (a))
+//	tiers         the privacy tiers that may be used, of enterprise, light and not_private; absent is every one (§59.5)
+//	tee_only      what tiers replaced, read as Not private off; nothing writes it on any more
 //	sign_in_mail  withhold, the default, or allow (§23.4)
 //	mcp_mail      true, the default, or false: whether MCP sessions read mail and calendars, which the daemon refuses
 //	              every MCP session's mail_list, mail_read, calendar_list and ur://mail while it is false (QD-1658,
@@ -47,6 +48,7 @@ const (
 	harnessModelsFieldPicks      = "picks"
 	harnessModelsFieldAlternates = "alternates"
 	harnessModelsFieldAllow      = "allow"
+	harnessModelsFieldTiers      = "tiers"
 	harnessModelsFieldTeeOnly    = "tee_only"
 	harnessModelsFieldResidency  = "residency"
 	harnessModelsFieldAnySeller  = "any_seller"
@@ -94,7 +96,7 @@ type HarnessModelsAgent struct {
 	Default string
 }
 
-// The person's models key (§16.4). The zero value is the defaults: every model, tee_only off, sign_in_mail withhold,
+// The person's models key (§16.4). The zero value is the defaults: every model and tier, sign_in_mail withhold,
 // mcp_mail on.
 type HarnessModelsKey struct {
 	// Canonical worker or paired ids selected explicitly, by task type.
@@ -105,7 +107,9 @@ type HarnessModelsKey struct {
 	Alternates map[string][]string
 	// The globs every model a call runs must match one of; nil is every model, empty is none.
 	Allow []string
-	// The person's floor of AP: no remote model below it.
+	// The privacy tiers that are on; nil is every one. Read through TiersOn, which holds TeeOnly too.
+	Tiers []ModelTier
+	// The setting Tiers replaced: Not private is off.
 	TeeOnly bool
 	// This member's additional restriction on where work may run.
 	Residency ComputeResidency
@@ -136,9 +140,22 @@ func (self *HarnessModelsKey) McpMailOn() bool {
 	return self.McpMail == nil || *self.McpMail
 }
 
+// The tiers that are on, in the pills' order. Not private is on only where both settings say so.
+func (self *HarnessModelsKey) TiersOn() []ModelTier {
+	if self == nil {
+		return ModelTiersAll()
+	}
+	var older []ModelTier
+	if self.TeeOnly {
+		older = []ModelTier{ModelTierEnterprise, ModelTierLight}
+	}
+	return modelTiersOnOf(self.Tiers, older)
+}
+
 // A copy sharing nothing.
 func (self *HarnessModelsKey) Clone() *HarnessModelsKey {
 	clone := *self
+	clone.Tiers = slices.Clone(self.Tiers)
 	clone.Picks = maps.Clone(self.Picks)
 	clone.AnySeller = slices.Clone(self.AnySeller)
 	clone.Egress = maps.Clone(self.Egress)
@@ -240,6 +257,10 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 			if key.Residency, err = readComputeResidency(value(member)); err != nil {
 				return nil, nil, fmt.Errorf("%w: invalid residency", ErrModelsKeyInvalid)
 			}
+		case harnessModelsFieldTiers:
+			if key.Tiers, err = limits.tiers(value(member), &warnings); err != nil {
+				return nil, nil, err
+			}
 		case harnessModelsFieldTeeOnly:
 			if err := harnessModelsDecode(value(member), &key.TeeOnly, "tee_only"); err != nil {
 				return nil, nil, err
@@ -278,7 +299,36 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 			warnings = append(warnings, fmt.Sprintf("models.%s is not known to this build", member.key))
 		}
 	}
+	if len(key.TiersOn()) == 0 {
+		return nil, nil, fmt.Errorf("%w: every tier is off", ErrModelsKeyInvalid)
+	}
 	return key, warnings, nil
+}
+
+// The tiers a list has on. A word this build doesn't know turns nothing on, and a list with none it knows is refused,
+// which leaves the whole key unread: the closed reading.
+func (self *harnessModelsLimits) tiers(value []byte, warnings *[]string) ([]ModelTier, error) {
+	words := []ModelTier{}
+	if err := harnessModelsDecode(value, &words, "tiers"); err != nil {
+		return nil, err
+	}
+	tiers := []ModelTier{}
+	for i, tier := range words {
+		switch {
+		case slices.Contains(words[:i], tier):
+			return nil, fmt.Errorf("%w: tiers names a tier twice", ErrModelsKeyInvalid)
+		case tier.Valid():
+			tiers = append(tiers, tier)
+		case self.strict:
+			return nil, fmt.Errorf("%w: tiers names an unknown tier", ErrModelsKeyInvalid)
+		default:
+			*warnings = append(*warnings, "a tier of models.tiers is not known to this build")
+		}
+	}
+	if len(tiers) == 0 {
+		return nil, fmt.Errorf("%w: tiers leaves none on", ErrModelsKeyInvalid)
+	}
+	return tiers, nil
 }
 
 // value decoded into target, or ErrModelsKeyInvalid naming field.
@@ -565,7 +615,12 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	if key.Allow != nil {
 		add(harnessModelsFieldAllow, harnessModelsJson(key.Allow))
 	}
-	add(harnessModelsFieldTeeOnly, harnessModelsJson(key.TeeOnly))
+	if key.Tiers != nil {
+		add(harnessModelsFieldTiers, harnessModelsJson(key.Tiers))
+	}
+	if key.TeeOnly || key.Tiers == nil {
+		add(harnessModelsFieldTeeOnly, harnessModelsJson(key.TeeOnly))
+	}
 	if len(key.AnySeller) > 0 {
 		add(harnessModelsFieldAnySeller, harnessModelsJson(key.AnySeller))
 	}
@@ -646,6 +701,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldResidency)
 		} else {
 			set([]byte(now.Residency), harnessModelsFieldResidency)
+		}
+	}
+	if (was.Tiers == nil) != (now.Tiers == nil) || !slices.Equal(was.Tiers, now.Tiers) {
+		if now.Tiers == nil {
+			set(nil, harnessModelsFieldTiers)
+		} else {
+			set(harnessModelsJson(now.Tiers), harnessModelsFieldTiers)
 		}
 	}
 	if was.TeeOnly != now.TeeOnly {

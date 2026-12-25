@@ -201,15 +201,19 @@ var aclComputeSupportEgresses = []string{"on", "persons", "auto_only", "off"}
 
 // The disclosure id families §2.8 names, ahead of their slug: support's among them, whose network acknowledgment covers
 // a tagged sidecar's messages to support (§28.13; CTRUST-M12-02).
-var aclComputeDisclosureFamilies = []string{"search", "inference", "enclave", "connect", "listeners", "approvals", "support"}
+var aclComputeDisclosureFamilies = []string{"search", "inference", "enclave", "connect", "listeners", "approvals", "support", "models"}
 
 // One parsed compute block. A key the block leaves out reads as its zero here, nil or 0, and §16.5's default holds
 // for it (ComputePolicyView). Immutable once parsed: lists in the order written.
 type AclComputeBlock struct {
 	// The signed network restriction and its two device-only exceptions.
-	Residency        ComputeResidency
+	Residency ComputeResidency
+	// What the tiers replaced (§59.6): false, in a block that names no tiers, still keeps a private run from a machine
+	// whose holder isn't named, until an admin has set the tiers.
 	AnonymousPrivate *bool
 	AnonymousEu      *bool
+	// The privacy tiers a member may use, nil where left out: every one (§59.5).
+	Tiers []ModelTier
 	// 0 where the block leaves it out.
 	AssuranceFloor protocol.ComputeAssurance
 	// Nil where left out; [`*`] for every provider.
@@ -357,6 +361,16 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 			return func() (err error) { block.AnonymousPrivate, err = self.readBool(); return err }
 		case "anonymous_eu":
 			return func() (err error) { block.AnonymousEu, err = self.readBool(); return err }
+		case "tiers":
+			return func() error {
+				words, err := self.readComputeNames(len(ModelTiersAll()), settings.ProviderMaxByteCount, false,
+					func(text string) bool { return ModelTier(text).Valid() })
+				block.Tiers = []ModelTier{}
+				for _, word := range words {
+					block.Tiers = append(block.Tiers, ModelTier(word))
+				}
+				return err
+			}
 		case "assurance_floor":
 			return func() (err error) {
 				block.AssuranceFloor, err = self.readComputeAssurance(false)

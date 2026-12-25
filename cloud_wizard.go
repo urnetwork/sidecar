@@ -118,6 +118,8 @@ type CloudWizard struct {
 	enclaveRuns map[Id]*cloudEnclaveRun
 	// The current personal disclosure at approval and provisioning.
 	enclaveDisclosure func(context.Context, string) (*ComputeDisclosureVerdict, error)
+	// The tier of an enclave on machineType in cloud, and why the person may not make or start one now (§59.5).
+	enclaveTier func(ctx context.Context, cloud string, machineType string) (ModelTier, error)
 }
 
 // A wizard on args.
@@ -159,6 +161,9 @@ func newCloudWizard(args *CloudWizardArgs, network cloudWizardNetwork) (*CloudWi
 				return nil, err
 			}
 			return check.Check(ctx, id)
+		},
+		enclaveTier: func(ctx context.Context, cloud string, machineType string) (ModelTier, error) {
+			return copied.Sidecar.enclaveTierAllowed(ctx, cloud, cloudEnclaveLabel(cloud, machineType))
 		},
 	}, nil
 }
@@ -350,6 +355,9 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		if err := self.checkEnclaveAdapter(plan.Kind, adapter); err != nil {
 			return nil, err
 		}
+		if err := self.checkEnclaveTier(ctx, plan.Kind, plan.Cloud, plan.MachineType); err != nil {
+			return nil, err
+		}
 		var stackId Id
 		if params.NewStackId != nil {
 			stackId = *params.NewStackId
@@ -381,6 +389,9 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		if read.Record.CreatorSidecarId != selfId {
 			return nil, cloudRefusal(CloudCodeInvalid, "create resumes on the device that began it")
 		}
+		if err := self.checkEnclaveTier(ctx, read.Record.Kind, read.Record.Cloud, read.Record.MachineType); err != nil {
+			return nil, err
+		}
 		if read.Record.Step == CloudStepEvidence && cloudEnclaveKind(read.Record.Kind) {
 			if _, err := self.verifiedEnclaveRun(read.Record); err != nil {
 				return nil, err
@@ -388,6 +399,16 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		}
 	}
 	return read, nil
+}
+
+// Nil for a plain machine, which is one of the person's own devices, and for an enclave whose tier is on once the
+// tiers' page is accepted. Asked before the cloud's sign-in and before each start.
+func (self *CloudWizard) checkEnclaveTier(ctx context.Context, kind string, cloud string, machineType string) error {
+	if !cloudEnclaveKind(kind) || self.enclaveTier == nil || self.args.Enclaves == nil {
+		return nil
+	}
+	_, err := self.enclaveTier(ctx, cloud, machineType)
+	return err
 }
 
 // The steps after read's, each written once done.
@@ -755,6 +776,9 @@ type CloudStackStatus struct {
 	Message    string `json:"message,omitempty"`
 	// In place of a record, with CLOUD_UNCHECKED: what a device wrote that counts no longer (cloud_claim.go).
 	Claim *CloudStackClaim `json:"claim,omitempty"`
+	// An enclave's pill, and that its switch is off (EnclaveSummary).
+	Tier    ModelTier `json:"tier,omitempty"`
+	TierOff bool      `json:"tier_off,omitempty"`
 }
 
 // The stack's record and the VM's state.
@@ -798,6 +822,9 @@ func (self *CloudWizard) resources(ctx context.Context, stackId Id) (*CloudStack
 func (self *CloudWizard) Start(ctx context.Context, stackId Id) error {
 	read, adapter, err := self.resources(ctx, stackId)
 	if err != nil {
+		return err
+	}
+	if err := self.checkEnclaveTier(ctx, read.Record.Kind, read.Record.Cloud, read.Record.MachineType); err != nil {
 		return err
 	}
 	return adapter.Start(ctx, read.Record.Resources)

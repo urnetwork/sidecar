@@ -55,6 +55,9 @@ type EnclaveSummary struct {
 	Egress      string `json:"egress"`
 	Keeper      *Id    `json:"keeper,omitempty"`
 	Disclosure  string `json:"disclosure,omitempty"`
+	// Its pill, empty where no policy is current, and that its switch is off: it then takes no new task.
+	Tier    ModelTier `json:"tier,omitempty"`
+	TierOff bool      `json:"tier_off,omitempty"`
 }
 
 // The saved cards for this member only. A nonempty name must resolve uniquely.
@@ -72,7 +75,15 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
 		line = registry.Line
 	}
-	return store.summaries(ctx, name, locale, inspector, line)
+	cards, err := store.summaries(ctx, name, locale, inspector, line)
+	if err != nil {
+		return nil, err
+	}
+	tiers := self.enclaveTiers(ctx)
+	for _, card := range cards {
+		card.Tier, card.TierOff = tiers.of(card.Provider, ComputeLabel(card.Label))
+	}
+	return cards, nil
 }
 
 // Inspect only after checking all names. Ambiguous names cannot select an

@@ -178,7 +178,7 @@ func (self *Sidecar) computeProviderPreviews(ctx context.Context, view *ComputeO
 			continue
 		}
 		for _, name := range entry.Names() {
-			if gate.Allows(name, entry.Label) == nil {
+			if gate.Allows(name, entry.Label) == nil && gate.AllowsTier(modelTierOf(facts.policy, entry)) == nil {
 				hardware = append(hardware, entry.Provider)
 				break
 			}

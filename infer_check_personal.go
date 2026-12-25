@@ -2,7 +2,7 @@
 
 // What a call on the person's own account at a provider holds to whatever the account is, a plan's login or a provider
 // key (DESIGN-COMPUTE §30.7; DESIGN-THIRD-PASS §56.9): their own allow first, so a model they left out names no other
-// rule, then the network's floor, providers and residency with their tee_only, then the exit they chose under the
+// rule, then the network's floor, providers and residency with the tiers both have on, then the exit they chose under the
 // network's rule on exits.
 
 package sidecar
@@ -60,7 +60,8 @@ func (self *inferSourceChecker) checkPersonal(ctx context.Context, call *InferCa
 		return nil, "", inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read")
 	}
 	personal := NewComputeModelGate(nil, key, self.settings)
-	personal.teeOnly = false
+	// theirs and the network's tiers, both below
+	personal.tiers, personal.networkTiers = ModelTiersAll(), nil
 	if refused := inferModelGateRefusal(call, personal.Allows(call.Name, ComputeLabelNone)); refused != nil {
 		return nil, "", refused
 	}

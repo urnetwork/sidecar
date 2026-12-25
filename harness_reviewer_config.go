@@ -184,6 +184,8 @@ type HarnessReviewerPreview struct {
 	Quote            string                   `json:"quote"`
 	WorstCaseNanoUsd uint64                   `json:"worst_case_nano_usd"`
 	Disclosure       *HarnessReviewDisclosure `json:"disclosure,omitempty"`
+	// The pill of a reviewer the person names; none for auto, which never goes below the workers' own.
+	Tier ModelTier `json:"tier,omitempty"`
 }
 
 // Internal state behind the preview. None of these ids are accepted from
@@ -293,6 +295,7 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 				return nil, ErrHarnessReviewUnavailable
 			}
 			view.Choice.Model = model.Name
+			view.Tier = model.Entry.modelTier()
 			if model.Entry.Kind == InferCatalogKindKey {
 				// a person's own key reviews nothing yet
 				return nil, ErrHarnessReviewUnavailable

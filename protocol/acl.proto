@@ -76,6 +76,9 @@ message AclComputeRows {
   ProgramsShareMode programs_share = 8;
   repeated string direct_stopped = 9;      // direct providers stopped by network policy (§44.6)
   string residency = 10;                  // canonical JSON, absent for anywhere
+  // The privacy tiers the network's members may use (DESIGN-COMPUTE §59.5): enterprise, light, not_private, in this
+  // order; absent for all three. A value a reader doesn't name allows nothing
+  repeated string tiers = 11;
 }
 
 // One subject's budget: per 1 subject, 2 agent, 3 member, 4 network; each amount a cap on what its subjects are

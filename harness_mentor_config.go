@@ -83,7 +83,7 @@ func (self *Harness) mentorForStart(ctx context.Context, spec *HarnessAgentSpec,
 		return spec
 	}
 	mentor, err := self.modelEntry(ctx, settings.model)
-	if err != nil || mentor.Name == worker.Name || mentor.Entry.Label != worker.Entry.Label || mentor.Entry.Remote == nil {
+	if err != nil || mentor.Name == worker.Name || harnessMentorElsewhere(mentor, worker) || mentor.Entry.Remote == nil {
 		return spec
 	}
 	price := mentor.Entry.Remote

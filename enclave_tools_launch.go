@@ -59,6 +59,7 @@ func (self *EnclaveLauncher) toolLaunch(ctx context.Context, spec EnclaveLaunchS
 		return nil, ErrSidecarGateDenied
 	}
 	if review.NeedsDisclosure {
+		// a policy from before the tiers' page: with it the plan was refused already
 		return nil, &DisclosureRequiredError{Id: "enclave:" + review.Provider, Version: review.DisclosureVersion, Scope: ComputeDisclosureScopePerson}
 	}
 	clear, detail, err := review.actionFields()

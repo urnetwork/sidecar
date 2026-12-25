@@ -143,6 +143,8 @@ type ComputePolicy struct {
 	Search json.RawMessage `json:"search,omitempty"`
 	// Every disclosure's versioned text (§2.8, D-ATTEST-7).
 	Disclosures []*ComputePolicyDisclosure `json:"disclosures"`
+	// The highest tier each provider may have (attest_policy_tiers.go).
+	Tiers []*ComputePolicyTier `json:"tiers,omitempty"`
 	// The services a connection may reach (§25.4), as the raw JSON the document holds, which CONN decodes strictly;
 	// nil where the policy carries none.
 	Services json.RawMessage `json:"services,omitempty"`
@@ -963,6 +965,7 @@ func (self *ComputePolicy) check(settings *AttestSettings) error {
 		self.checkProviders,
 		self.checkDirect,
 		self.checkDisclosures,
+		self.checkTiers,
 		self.checkCustody,
 		self.checkRevoked,
 		self.checkFeaturedDelistings,

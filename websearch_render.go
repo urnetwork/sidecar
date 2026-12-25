@@ -147,6 +147,8 @@ type WebSearchDetails struct {
 	PriceNanoUsd int64                       `json:"price_nano_usd"`
 	Transaction  string                      `json:"transaction,omitempty"`
 	Disclosure   *WebSearchDetailsDisclosure `json:"disclosure,omitempty"`
+	// The provider's pill: whoever searches reads the question.
+	Tier ModelTier `json:"tier,omitempty"`
 }
 
 // The details of a search of objective, queries and mode that answered answer, with its disclosure's line.
@@ -160,6 +162,7 @@ func NewWebSearchDetails(objective string, queries []string, answer *WebSearchAn
 		Results:      []*WebSearchDetailsResult{},
 		PriceNanoUsd: answer.PriceNanoUsd,
 		Disclosure:   disclosure,
+		Tier:         ModelTierNotPrivate,
 	}
 	if 0 < len(answer.Transaction) {
 		details.Transaction = "0x" + hex.EncodeToString(answer.Transaction)

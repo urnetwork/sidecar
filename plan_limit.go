@@ -183,7 +183,7 @@ func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) bool {
 			harnessMeterMoney(uint64(price.CachedInputNanoUsdPerMillion)),
 			harnessMeterMoney(uint64(price.OutputNanoUsdPerMillion)))
 		choices[label] = name
-		prices = append(prices, HarnessUiPrice{Option: label, Model: name, InputNanoUsdPerMillion: price.InputNanoUsdPerMillion,
+		prices = append(prices, HarnessUiPrice{Option: label, Model: name, Tier: entry.modelTier(), InputNanoUsdPerMillion: price.InputNanoUsdPerMillion,
 			CachedInputNanoUsdPerMillion: price.CachedInputNanoUsdPerMillion, OutputNanoUsdPerMillion: price.OutputNanoUsdPerMillion})
 	}
 	if len(prices) == 0 {

@@ -411,6 +411,8 @@ type InferCatalogEntry struct {
 	NeedsConnection bool `json:"needs_connection,omitempty"`
 	// The signed remote selection. Never part of a catalog's JSON.
 	policyModel *inferCatalogPolicyModel
+	// The tiers' rule, where a list refused it by that one (limit). A surface then names the switch.
+	refusedBy ComputeModelRule
 }
 
 // A copy with its own model fields. The signed selection, when present, is immutable and shared.
@@ -645,7 +647,9 @@ type InferCatalog struct {
 	// whether that is because the remote catalog didn't read, and the rules its models were refused by (infer_no_model.go)
 	remoteUnread  bool
 	remoteRefused []string
-	settings      *InferSettings
+	// the tiers that were off as the list was limited
+	tiersOff []ModelTier
+	settings *InferSettings
 	// every canonical name, alias and search id, to the entry it names
 	nameEntries map[string]*InferCatalogEntry
 	// each model's entry, by <provider>-<model>
@@ -1075,6 +1079,7 @@ func (self *InferCatalog) derive(replace func(entry *InferCatalogEntry) *InferCa
 		remoteUnavailable: self.remoteUnavailable,
 		remoteUnread:      self.remoteUnread,
 		remoteRefused:     self.remoteRefused,
+		tiersOff:          self.tiersOff,
 		settings:          self.settings,
 		nameEntries:       map[string]*InferCatalogEntry{},
 		modelEntries:      map[string]*InferCatalogEntry{},

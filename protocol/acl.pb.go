@@ -1047,6 +1047,9 @@ type AclComputeRows struct {
 	ProgramsShare ProgramsShareMode `protobuf:"varint,8,opt,name=programs_share,json=programsShare,proto3,enum=urnetwork.sidecar.ProgramsShareMode" json:"programs_share,omitempty"`
 	DirectStopped []string          `protobuf:"bytes,9,rep,name=direct_stopped,json=directStopped,proto3" json:"direct_stopped,omitempty"` // direct providers stopped by network policy (§44.6)
 	Residency     string            `protobuf:"bytes,10,opt,name=residency,proto3" json:"residency,omitempty"`                             // canonical JSON, absent for anywhere
+	// The privacy tiers the network's members may use (DESIGN-COMPUTE §59.5): enterprise, light, not_private, in this
+	// order; absent for all three. A value a reader doesn't name allows nothing
+	Tiers         []string `protobuf:"bytes,11,rep,name=tiers,proto3" json:"tiers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1149,6 +1152,13 @@ func (x *AclComputeRows) GetResidency() string {
 		return x.Residency
 	}
 	return ""
+}
+
+func (x *AclComputeRows) GetTiers() []string {
+	if x != nil {
+		return x.Tiers
+	}
+	return nil
 }
 
 // One subject's budget: per 1 subject, 2 agent, 3 member, 4 network; each amount a cap on what its subjects are
@@ -3531,7 +3541,7 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"\x10evidence_default\x18\n" +
 	" \x03(\rR\x0fevidenceDefault\x12D\n" +
 	"\fcompute_rows\x18\v \x01(\v2!.urnetwork.sidecar.AclComputeRowsR\vcomputeRows\x12;\n" +
-	"\x1aimplicit_admission_tag_ids\x18\f \x03(\fR\x17implicitAdmissionTagIds\"\xa1\x04\n" +
+	"\x1aimplicit_admission_tag_ids\x18\f \x03(\fR\x17implicitAdmissionTagIds\"\xb7\x04\n" +
 	"\x0eAclComputeRows\x12L\n" +
 	"\x0fassurance_floor\x18\x01 \x01(\x0e2#.urnetwork.sidecar.ComputeAssuranceR\x0eassuranceFloor\x12[\n" +
 	"\x17enclave_assurance_floor\x18\x02 \x01(\x0e2#.urnetwork.sidecar.ComputeAssuranceR\x15enclaveAssuranceFloor\x12\x1c\n" +
@@ -3543,7 +3553,8 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"\x0eprograms_share\x18\b \x01(\x0e2$.urnetwork.sidecar.ProgramsShareModeR\rprogramsShare\x12%\n" +
 	"\x0edirect_stopped\x18\t \x03(\tR\rdirectStopped\x12\x1c\n" +
 	"\tresidency\x18\n" +
-	" \x01(\tR\tresidency\"\x89\x01\n" +
+	" \x01(\tR\tresidency\x12\x14\n" +
+	"\x05tiers\x18\v \x03(\tR\x05tiers\"\x89\x01\n" +
 	"\x13AclComputeBudgetRow\x12\x18\n" +
 	"\asubject\x18\x01 \x01(\fR\asubject\x12\x10\n" +
 	"\x03per\x18\x02 \x01(\rR\x03per\x12 \n" +

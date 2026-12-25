@@ -190,5 +190,6 @@ func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {
 		return grant, nil
 	}
 	grant.Check, grant.Services, grant.Receives, grant.Verify = check.Check, verification.Services, verification.Receives, verification.Verify
+	grant.Tier = self.enclaveTierAllowed
 	return grant, nil
 }

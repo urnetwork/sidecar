@@ -51,6 +51,12 @@ func cloudProgressError(err error) (string, string) {
 	if errors.As(err, &refusal) {
 		return refusal.Code, refusal.Error()
 	}
+	if required := (*DisclosureRequiredError)(nil); errors.As(err, &required) {
+		return ComputeDisclosureCodeRequired, required.Error()
+	}
+	if refused := (*ComputeModelRefusedError)(nil); errors.As(err, &refused) && refused.Rule == ComputeModelRuleTier {
+		return CloudCodeTierOff, refused.Reason
+	}
 	return CloudCodeUnavailable, "the cloud operation did not complete"
 }
 
@@ -143,6 +149,9 @@ func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudSt
 		return status, read, nil
 	}
 	status.Record = read.Record
+	if cloudEnclaveKind(read.Record.Kind) && self.args.Sidecar != nil {
+		status.Tier, status.TierOff = self.args.Sidecar.enclaveTiers(ctx).of(read.Record.Cloud, cloudEnclaveLabel(read.Record.Cloud, read.Record.MachineType))
+	}
 	status.Unfinished = !held && !status.Running && self.enclaveUnfinished(read.Record)
 	if status.Unfinished {
 		self.dropEnclaveRun(stackId)

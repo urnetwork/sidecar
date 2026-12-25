@@ -178,6 +178,7 @@ var memberSettings = func() []*memberSetting {
 	settings := []*memberSetting{
 		{path: []string{harnessApprovalsKey}, floor: harnessModelsJson(map[string]string{"mode": safetyApprovalModeAsk}), stricter: stricterApprovals},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldAllow}, stricter: stricterAllow, isAsked: true},
+		{path: []string{harnessModelsKeyName, harnessModelsFieldTiers}, stricter: stricterTiers, isAsked: true},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldTeeOnly}, stricter: stricterFlag(true, false), isAsked: true},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldResidency}, stricter: stricterResidency, isAsked: true},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldEgress}, stricter: stricterEgress, isAsked: true, isBare: true},
@@ -785,6 +786,28 @@ func stricterFlag[T comparable](strict T, unset T) func(json.RawMessage, json.Ra
 		}
 		return b, true, nil
 	}
+}
+
+// The tiers both have on. Two that share none have no stricter one, since one always stays on.
+func stricterTiers(a json.RawMessage, b json.RawMessage) (json.RawMessage, bool, error) {
+	wanted, err := harnessModelsFieldOf(harnessModelsFieldTiers, b)
+	if err != nil {
+		return a, true, err
+	}
+	held, err := harnessModelsFieldOf(harnessModelsFieldTiers, a)
+	if err != nil {
+		return a, true, err
+	}
+	on := modelTiersOnOf(held.Tiers, wanted.Tiers)
+	switch len(on) {
+	case 0:
+		return nil, false, nil
+	case len(held.TiersOn()):
+		return a, true, nil
+	case len(wanted.TiersOn()):
+		return b, true, nil
+	}
+	return harnessModelsJson(on), true, nil
 }
 
 // A field of the models key that reads as one, empty for one left out.
