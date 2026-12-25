@@ -1532,7 +1532,7 @@ func (self *EvsClient) cacheRead(
 	if err := cache.loadWithLock(); err != nil {
 		return err
 	}
-	if gone, err := cache.destroyedSinceWithLock(repoId, erasurePin, result.head); err != nil || gone {
+	if gone, err := self.cacheDestroyedSinceWithLock(cache, repoId, erasurePin, result.head); err != nil || gone {
 		return err
 	}
 	if cache.offline[repoId] {

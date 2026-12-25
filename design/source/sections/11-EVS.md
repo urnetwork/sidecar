@@ -2245,7 +2245,8 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           writes (§14) among them, each sealed to the generation then current;
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
-          goes again there as it is;
+          goes again there as it is; a device that took the store over itself delivers what it had waiting to its own
+          store, and what it writes goes behind that until the last of it is in;
           a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
           that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
@@ -3001,8 +3002,9 @@ move      per repo, the kept records, one pack or parcel per repo a run across a
 delete    once every repo of a minute directory is moved, DELETE each of its batches, whole (I-EVS-7)
 skip      every P2 write for a repo (folds, moves, packing, copies) rereads repo/ when issued, not when queued (cached
           at most 5 s), and proceeds only while it shows active or deleted, or, for moves and packing, shredding
-          while a hold/ has the repo in scope (§21.9); so an unheld repo in shredding or shredded loses its batched
-          records here, and no write re-creates its objects after its shred; a deleted, restorable repo keeps them;
+          or moved (11.12's Migration) while a hold/ has the repo in scope (§21.9); so an unheld repo in shredding,
+          shredded or moved loses its batched records here, a moved one's standing at its destination, and no write
+          re-creates its objects after its shred or its move's frees; a deleted, restorable repo keeps them;
           a held network's records, a shredding repo's included, are moved as usual and nothing deletes them while
           the hold stands; phases 5-6 remove a shredding repo's once it ends (11.12)
 index     pidx/<repo>/<ref>/<v_first>-<id> (v_first zero-padded to 20 digits, <id> the container's pack_id or

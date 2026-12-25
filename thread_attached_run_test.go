@@ -842,6 +842,43 @@ func TestThreadAttachedBatchOfABranchWithUncommittedFiles(t *testing.T) {
 	}
 }
 
+// Work that a session never takes, a linked worktree's changes and files uncommitted on the default branch, stays open
+// with a line of its own, and the rest is finished. Either once had the sheet of all the person's work refused.
+func TestThreadAttachedBatchLeavesOutWorkNoSessionTakes(t *testing.T) {
+	h, store, first, driver, approvals := newThreadAttachedCheckout(t, "batch")
+	base := driver.heads.Target.Commit
+	left := []*ThreadVersion{}
+	for _, work := range []*Thread{
+		{What: ThreadWhatWorktree, Title: "worktree side", Where: ThreadWhere{Branch: "side", Worktree: driver.repo + "-side", Oid: first.Thread.Where.Oid}},
+		{What: ThreadWhatUncommitted, Title: "main", Where: ThreadWhere{Branch: "main", Worktree: driver.repo, Oid: &base}},
+	} {
+		work.Kind, work.Source, work.Where.Repository = ThreadKindWork, first.Thread.Source, driver.repo
+		left = append(left, threadActionFixture(t, store, work))
+	}
+	choice := &ThreadChoice{Verb: ThreadFinish, All: true, Repository: driver.repo, Practice: ThreadFinishMerge}
+	sheet, err := h.PreviewThread(t.Context(), choice)
+	if err != nil || sheet.Blocked != "" || sheet.Digest == "" || sheet.Plan == nil || len(sheet.Plan.Items) != 1 ||
+		sheet.Plan.Items[0].Thread != threadReviewId(first.Thread.Id) {
+		t.Fatalf("the sheet %+v, %v", sheet, err)
+	}
+	for _, branch := range []string{"side", "main"} {
+		if want := "Stays open: " + driver.repo + "  " + branch + ". This work can't be finished from here now"; !slices.Contains(sheet.Lines, want) {
+			t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
+		}
+	}
+	if err := h.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err != nil || *approvals != 1 {
+		t.Fatalf("finish: %v after %d approvals", err, *approvals)
+	}
+	if held, err := store.Get(t.Context(), first.Thread.Id); err != nil || held.Thread.State != ThreadStateFinished {
+		t.Errorf("the branch is left %+v, %v", held, err)
+	}
+	for _, version := range left {
+		if held, err := store.Get(t.Context(), version.Thread.Id); err != nil || held.EntryId != version.EntryId {
+			t.Errorf("%s is left %+v, %v", version.Thread.Title, held, err)
+		}
+	}
+}
+
 // A sheet opened for other work of the repository while a Finish still holds its session: the first row closed on its
 // evidence, and its run checks the merge once more. The sheet waits for the session, and where the run keeps it, it says
 // so and not that the person should open a harness, since one is open.

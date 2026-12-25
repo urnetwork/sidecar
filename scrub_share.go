@@ -681,6 +681,8 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 	device, own := recordProgramVault(auth, writer.sidecarId)
 	_, followed, follows := recordProgramRunnerVault(auth, writer.sidecarId)
 	if own && device == vault || follows && followed == vault {
+		// read before the list is published: what a rescan asked that ends from here on is the next pass's to publish
+		looked := list.rescanEnded()
 		if own && !list.following.Load() {
 			if err := self.publish(list, vault); err != nil {
 				return errors.Join(failed, err)
@@ -691,7 +693,7 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 		}
 		if own && failed == nil && !wants && !merged.missing && !list.following.Load() {
 			// every decision the vault holds is in the list, and the list's in the vault
-			failed = self.rescan(ctx, list, vault)
+			failed = self.rescan(ctx, list, vault, looked)
 		}
 	}
 	if failed == nil && (wants || merged.missing) {

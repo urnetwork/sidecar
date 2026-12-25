@@ -1435,7 +1435,9 @@ func TestAFoldThatPanicsOffTheReplyPathEndsAlone(t *testing.T) {
 	world.folder.budget = budget
 	commit := func() {
 		t.Helper()
-		if _, err := world.commit(nil, world.nextWrite(worldPath("a"))); err != nil {
+		// a path of its own each: a fold leaves a path that a later version changes again to that version's fold, and a
+		// fold with nothing to write asks no budget
+		if _, err := world.commit(nil, world.nextWrite(worldPath(fmt.Sprintf("a%d", world.head.Version())))); err != nil {
 			t.Fatal(err)
 		}
 		world.folder.NoteCommit("meta-1", world.repoId, world.refId, world.head.Head)

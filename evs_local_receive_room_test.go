@@ -120,3 +120,54 @@ func TestEvsLocalReceiveQueueWaitsForRoom(t *testing.T) {
 		}
 	}
 }
+
+// A push to a repo that was deleted waits QueueRetryInterval from one try to the next, whether this device's state says
+// so, when nothing is built or sent, or evs alone while the state trails. The repo restored, the push goes by itself.
+func TestEvsLocalReceiveQueueWaitsForADeletedRepo(t *testing.T) {
+	ctx := context.Background()
+	for _, stateSaysSo := range []bool{true, false} {
+		queued := newEvsTestQueuedRef(t)
+		receiver, clock := queued.receiver.mount.receiver, queued.publisher.writer.test.clock
+		repo, posted := queued.publisher.writer.world.config.repo, queued.publisher.posted()
+		if stateSaysSo {
+			repo.Deletion = &protocol.AclRepoDeletionRow{DeletionId: evsTestId("deletion").Bytes(), DeletedAt: 3}
+		} else {
+			queued.refuseNext(&evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED}})
+		}
+		clock.advance(receiver.settings.QueueFirstDelay)
+		receiver.queueRound(ctx)
+		if due, next := receiver.dueQueue(); len(due) != 0 || next.Before(clock.Now().Add(receiver.settings.QueueRetryInterval)) {
+			t.Errorf("state %t: %d refs due now, the next in %s", stateSaysSo, len(due), next.Sub(clock.Now()))
+		}
+		if stateSaysSo && queued.publisher.posted() != posted {
+			t.Error("a push to a repo known to be deleted was sent")
+		}
+		if statuses, err := receiver.JournalStatus(); err != nil || len(statuses) != 1 || statuses[0].HoldCode != "" {
+			t.Errorf("state %t: the journal %+v, %v", stateSaysSo, statuses, err)
+		}
+		repo.Deletion = nil
+		clock.advance(receiver.settings.QueueRetryInterval)
+		receiver.queueRound(ctx)
+		if version := queued.receiver.headVersion(queued.name); version != 1 {
+			t.Errorf("state %t: the push after the restore reached version %d", stateSaysSo, version)
+		}
+	}
+}
+
+// A push to a shredded repo is held with its reason and not sent again.
+func TestEvsLocalReceiveQueueHeldForAShreddedRepo(t *testing.T) {
+	ctx := context.Background()
+	queued := newEvsTestQueuedRef(t)
+	queued.refuseNext(&evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING}})
+	receiver := queued.receiver.mount.receiver
+	if err := receiver.publishQueued(ctx, queued.refId); err != nil {
+		t.Fatalf("the queue answered %v, not a hold", err)
+	}
+	if statuses, err := receiver.JournalStatus(); err != nil || len(statuses) != 1 || statuses[0].HoldCode != "SHREDDING" {
+		t.Fatalf("the hold %+v, %v", statuses, err)
+	}
+	posted := queued.publisher.posted()
+	if err := receiver.publishQueued(ctx, queued.refId); err != nil || queued.publisher.posted() != posted {
+		t.Fatalf("a held queue sent %d pushes: %v", queued.publisher.posted()-posted, err)
+	}
+}

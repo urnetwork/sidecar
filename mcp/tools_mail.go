@@ -449,12 +449,13 @@ func mcpMailClientOf(call *McpCall) (McpMailClient, error) {
 	return client, nil
 }
 
-// Whether err says the network's mail cannot serve now: no binding, mailbox, mailcfg, zone, gate or state yet.
+// Whether err says the network's mail cannot serve now: no binding, mailbox, mailcfg, zone, gate or state yet, or an
+// address record that does not open here, which is read again.
 func mcpMailUnavailableError(err error) bool {
 	for _, unavailable := range []error{
 		sidecar.ErrMailUnbound, sidecar.ErrMailNoMailbox, sidecar.ErrMailNoConfig, sidecar.ErrMailSendUnavailable,
-		sidecar.ErrMailConfigNotSynced, sidecar.ErrMailConfigNoZone, sidecar.ErrMailConfigNoGate, sidecar.ErrMailConfigUnseated,
-		sidecar.ErrMailReposNoState, sidecar.ErrApprovalNoState,
+		sidecar.ErrMailConfigNotSynced, sidecar.ErrMailConfigUnopened, sidecar.ErrMailConfigNoZone, sidecar.ErrMailConfigNoGate,
+		sidecar.ErrMailConfigUnseated, sidecar.ErrMailReposNoState, sidecar.ErrApprovalNoState,
 	} {
 		if errors.Is(err, unavailable) {
 			return true

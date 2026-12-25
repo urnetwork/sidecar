@@ -52,6 +52,35 @@ func TestMailGroupRefsPassOverAnOversizedSegment(t *testing.T) {
 	}
 }
 
+// A segment that does not open is passed over as an oversized one is, by a member's references and by the index build's
+// list of messages: what the segments after it hold is referenced and listed. A read that fails still ends both.
+func TestMailSegmentReadersPassOverOneThatDoesNotOpen(t *testing.T) {
+	month := MailYearMonth(202611)
+	away := errors.New("the store is away")
+	entry := testMailIndexEntry(2, testMailDayMillis(month, 2))
+	store := newMailTestStore()
+	store.put(MailIndexPath(month, 0), mailSegmentAppend(nil, testMailRecord(t, testMailIndexEntry(1, testMailDayMillis(month, 1)))))
+	store.put(MailIndexPath(month, 1), mailSegmentAppend(nil, testMailRecord(t, entry)))
+	for _, readErr := range []error{ErrEvsSealInvalid, ErrEvsErased, ErrEvsObjectMissing, ErrEvsEntryRefused, away} {
+		group := &mailUnopenedTestStore{mailStore: store, unopened: []string{MailIndexPath(month, 0)}, err: readErr}
+		mailbox := &mailTestRemoveStore{mailTestStore: newMailTestStore()}
+		result, err := newMailGroupRefs(NewId(), group, mailbox, newMailIngestTestRepo().Erasures, nil).Sync(t.Context())
+		listed, listErr := (&mailIndexContent{store: group}).listMessages(t.Context())
+		if readErr == away {
+			if !errors.Is(err, away) || !errors.Is(listErr, away) {
+				t.Errorf("a read that fails: %v, %v", err, listErr)
+			}
+			continue
+		}
+		if err != nil || result.Added != 1 || mailbox.file(MailGroupRefPath(month, mailEntryId(entry))) == nil {
+			t.Errorf("%v: the references: %+v, %v", readErr, result, err)
+		}
+		if listErr != nil || len(listed) != 1 || listed[MailMessagePath(month, mailEntryId(entry))] == nil {
+			t.Errorf("%v: the index build lists %d messages, %v", readErr, len(listed), listErr)
+		}
+	}
+}
+
 // A mailbox that temporarily cannot commit one reference removal.
 type mailGroupRefRemoveTestStore struct {
 	*mailTestRemoveStore

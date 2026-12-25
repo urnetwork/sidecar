@@ -279,6 +279,13 @@ func (self *tlsCustomTestKeys) SetLocalKeyFile(domain string, data []byte) error
 	return nil
 }
 
+func (self *tlsCustomTestKeys) DeleteLocalKeyFile(domain string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.locals, domain)
+	return nil
+}
+
 // A view with no devices.
 type tlsCustomTestDevices struct{}
 

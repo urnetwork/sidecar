@@ -914,9 +914,11 @@ func (self *DirectoryAccessRequests) takeUpGrant(ctx context.Context, grant []by
 
 // Goes on with each unfinished decision that takes names, as its person's own act would, with nobody asked. The
 // directory is read first, and nothing goes on where that fails: a copy that was not read since a start may hold no
-// request, and a decision on one that is gone ends there. Nothing is read where no decision waits.
-func (self *DirectoryAccessRequests) takeUp(ctx context.Context, takes func(state *directoryDecideState) bool) error {
+// request, and a decision on one that is gone ends there. Nothing is read where no decision waits. No caller stands
+// between a panic in it and the process, so it ends as the loop's does (endPanickedSync).
+func (self *DirectoryAccessRequests) takeUp(ctx context.Context, takes func(state *directoryDecideState) bool) (err error) {
 	client, journal := self.client, self.journal()
+	defer client.endPanickedSync(&err)
 	if journal == nil || client.readOnly {
 		return nil
 	}
