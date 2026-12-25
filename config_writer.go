@@ -195,8 +195,9 @@ type ConfigWriterSettings struct {
 	BridgeBlockRetryWait time.Duration
 	// How long a save or a base that somebody waits for asks again while BeforeBase holds it (ErrConfigBaseMovedOwed), and
 	// how long it waits between: 90 s, past MovedAgainSaveHold and the looks at the store about it, and 5 s. A head it
-	// pushed before the hold keeps its place, and the writer is free for other saves between the tries. Non-positive
-	// HeldBaseWait answers the hold at once.
+	// pushed before the hold keeps its place, and the writer is free for other saves between the tries. None of it counts
+	// against the bound of a request that asks, the daemon's 30 s (pauseRequest). Non-positive HeldBaseWait answers the
+	// hold at once.
 	HeldBaseWait      time.Duration
 	HeldBaseRetryWait time.Duration
 	// The fold delay's randomness, a fraction in [0, 1). Nil is crypto/rand.
@@ -508,11 +509,16 @@ func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head
 		if !errors.Is(err, ErrConfigBaseMovedOwed) || !self.clock.Now().Before(waitEnd) {
 			return pin, err
 		}
-		select {
-		case <-ctx.Done():
-		case <-self.ctx.Done():
+		func() {
+			defer pauseRequest(ctx)()
+			select {
+			case <-ctx.Done():
+			case <-self.ctx.Done():
+			case <-self.clock.After(self.settings.HeldBaseRetryWait):
+			}
+		}()
+		if self.ctx.Err() != nil {
 			return nil, err
-		case <-self.clock.After(self.settings.HeldBaseRetryWait):
 		}
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("%w: %w", err, ctx.Err())
@@ -544,7 +550,10 @@ func (self *ConfigWriter) publishOn(ctx context.Context, publishing *configWrite
 	attempt := func() (*bridge.AuthPin, error) {
 		plan, request := publishing.plan, publishing.request
 		if state := self.args.Client.State(); state != nil && self.args.BeforeBase != nil {
-			if err := self.args.BeforeBase(ctx, state, request.own); err != nil {
+			if err := func() error {
+				defer pauseRequest(ctx)()
+				return self.args.BeforeBase(ctx, state, request.own)
+			}(); err != nil {
 				return nil, err
 			}
 		}
@@ -1012,8 +1021,9 @@ func (self *ConfigWriter) run() {
 		} else {
 			foldAt = dueAt
 		}
-		if self.pendingDue() {
-			self.publishWithTimeout(false)
+		// a base that did not land is tried again as after any other look, never at once: one that is held stays so for
+		// up to MovedAgainHold
+		if self.pendingDue() && self.publishWithTimeout(false) {
 			continue
 		}
 		waitAt := self.clock.Now().Add(self.settings.CheckInterval)
@@ -1028,13 +1038,15 @@ func (self *ConfigWriter) run() {
 	}
 }
 
-// One publish bounded by PublishTimeout, its failure logged for the next pass.
-func (self *ConfigWriter) publishWithTimeout(fold bool) {
+// One publish bounded by PublishTimeout, and whether it landed; its failure is logged for the next pass.
+func (self *ConfigWriter) publishWithTimeout(fold bool) bool {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.PublishTimeout)
 	defer cancel()
-	if _, err := self.publishRequest(ctx, &configWriterRequest{fold: fold, own: true}); err != nil && self.ctx.Err() == nil {
+	_, err := self.publishRequest(ctx, &configWriterRequest{fold: fold, own: true})
+	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[config]%s a base did not land: %v", self.args.Client.NetworkId(), err)
 	}
+	return err == nil
 }
 
 // Whether a fold is due at the client's state (§7.9's fold row): the oldest statement or tick past the newest base's

@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -479,6 +481,39 @@ func TestARoleChangeBringsNoLeftOutRowToLife(t *testing.T) {
 		}
 		if !proto.Equal(saved.GetTeamRoles()[0], unread.wire()) || saved.GetWitnessBoundHours() != 48 {
 			t.Errorf("%+v drops a row it cannot read: %v", test.change, saved)
+		}
+	}
+}
+
+// What a later build says of a role in its row outlives a change this build makes to it, and is no change of its own where
+// only the role's people change, whom the policy names.
+func TestARoleChangeKeepsWhatALaterBuildSaysOfTheRole(t *testing.T) {
+	team := newTestTeamRoleNet(t)
+	contractors := testTeamRole("contractors", 0x2000, 24)
+	later := protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 7)
+	row := contractors.wire()
+	row.ProtoReflect().SetUnknown(later)
+	settings := &protocol.ServiceSettings{WitnessBoundHours: 48, TeamRoles: []*protocol.TeamRole{row}}
+	head, err := team.head.WithFile(ConfigHeadServiceSettingsPath, team.net.sign(team.net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, settings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := *contractors
+	moved.Range.HostBits = 0x4000
+	for _, test := range []struct {
+		change  *TeamRoleChange
+		role    *TeamRole
+		changed bool
+	}{
+		{change: &TeamRoleChange{Name: "contractors", AddPeople: []string{"cleo@team.example"}}, role: contractors},
+		{change: &TeamRoleChange{Name: "contractors", Range: "100.80.64.0/24"}, role: &moved, changed: true},
+	} {
+		saved, changed, err := teamRoleSettings(head, test.change, test.role)
+		if err != nil || changed != test.changed || len(saved.GetTeamRoles()) != 1 {
+			t.Fatalf("%+v: changed %t, %d roles, %v", test.change, changed, len(saved.GetTeamRoles()), err)
+		}
+		if role := saved.GetTeamRoles()[0]; !bytes.Equal(role.ProtoReflect().GetUnknown(), later) || role.GetRangeHostBits() != test.role.Range.HostBits {
+			t.Errorf("%+v leaves %v", test.change, role)
 		}
 	}
 }

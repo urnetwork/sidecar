@@ -80,9 +80,14 @@ type testHeldPublisher struct {
 	sidecar.ConfigBasePublisher
 	once   sync.Once
 	before func(ctx context.Context)
+	// runs with each base it takes
+	each func()
 }
 
 func (self *testHeldPublisher) PublishConfigBase(ctx context.Context, publish *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
+	if self.each != nil {
+		self.each()
+	}
 	self.once.Do(func() { self.before(ctx) })
 	return self.ConfigBasePublisher.PublishConfigBase(ctx, publish)
 }
@@ -183,6 +188,62 @@ func TestAPersonsSaveWaitsWhileItsBaseIsHeld(t *testing.T) {
 	}
 }
 
+// A save that waits for a held base spends nothing of the request it is asked in, whose bound is shorter than the hold: the
+// bound stands still while the hold is asked about and between the tries, and runs for the save's own work.
+func TestAHeldSaveSpendsNothingOfItsRequest(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	world.caughtUp(client)
+	testCtx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
+	defer cancel()
+	clock := sidecartest.NewFakeClock(world.clock.Now())
+	// how many waits stand the request's bound still
+	var paused atomic.Int64
+	ctx := sidecar.WithRequestPause(testCtx, func() func() {
+		paused.Add(1)
+		return func() { paused.Add(-1) }
+	})
+	var owed atomic.Bool
+	owed.Store(true)
+	publisher := &testHeldPublisher{ConfigBasePublisher: world.publisher(), before: func(ctx context.Context) {}, each: func() {
+		if paused.Load() != 0 {
+			t.Error("the save's own base is published outside its request's bound")
+		}
+	}}
+	writer, settings := world.heldWriter(client, publisher, clock, time.Hour, func(own bool) error {
+		if paused.Load() != 1 {
+			t.Error("the stores are asked within the request's bound")
+		}
+		if owed.Load() {
+			return sidecar.ErrConfigBaseMovedOwed
+		}
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		edits := 0
+		_, err := writer.SaveHead(ctx, testTipMovedEdit(&edits))
+		done <- err
+	}()
+	if err := testAwaitWait(testCtx, clock, clock.Now().Add(settings.HeldBaseRetryWait)); err != nil {
+		t.Fatal(err)
+	}
+	if paused.Load() != 1 {
+		t.Error("the wait between the tries runs the request's bound")
+	}
+	owed.Store(false)
+	clock.Advance(settings.HeldBaseRetryWait)
+	select {
+	case err := <-done:
+		if err != nil || paused.Load() != 0 {
+			t.Errorf("the save: %v, with %d waits left", err, paused.Load())
+		}
+	case <-testCtx.Done():
+		t.Error("the save waits on though nothing is owed")
+	}
+}
+
 // What stays owed holds a save for HeldBaseWait and no longer, and a caller who gives up waits no more: each reads why.
 func TestAHeldSaveEndsWithTheReason(t *testing.T) {
 	for _, gaveUp := range []bool{false, true} {
@@ -222,5 +283,72 @@ func TestAHeldSaveEndsWithTheReason(t *testing.T) {
 		case <-testCtx.Done():
 			t.Errorf("given up %v: the save waits on after %s", gaveUp, clock.Now().Sub(start))
 		}
+	}
+}
+
+// A pending head whose base is held is looked at again each CheckInterval, not without a pause until the hold is over,
+// and gets its base then.
+func TestAHeldPendingBaseIsTriedAtEachLook(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	world.caughtUp(client)
+	store := world.heads.For(world.owner.sidecarId, world.owner.key)
+	head, version, _, err := store.CurrentConfigHead(world.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := head.WithFile(sidecar.ConfigHeadPolicyPath, testTipMovedPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	push, err := store.PrepareConfigHead(world.ctx, next, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CommitConfigHead(world.ctx, push); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
+	defer cancel()
+	clock := sidecartest.NewFakeClock(world.clock.Now())
+	var tries atomic.Int64
+	var owed atomic.Bool
+	owed.Store(true)
+	_, settings := world.heldWriter(client, world.publisher(), clock, time.Minute, func(own bool) error {
+		if !own {
+			t.Error("the loop's own base is asked about as a person's")
+		}
+		if owed.Load() {
+			tries.Add(1)
+			return sidecar.ErrConfigBaseMovedOwed
+		}
+		return nil
+	})
+	look := func() {
+		t.Helper()
+		if err := clock.AwaitDeadline(ctx, clock.Now().Add(settings.CheckInterval)); err != nil {
+			t.Fatalf("the loop does not wait for its next look, %d bases tried: %v", tries.Load(), err)
+		}
+	}
+	look()
+	for clock.Now().Sub(world.clock.Now()) < settings.PendingHeadTimeout {
+		clock.Advance(settings.CheckInterval)
+		look()
+	}
+	for want := range int64(3) {
+		if tries.Load() != want+1 {
+			t.Fatalf("%d bases tried by look %d past the timeout", tries.Load(), want+1)
+		}
+		clock.Advance(settings.CheckInterval)
+		look()
+	}
+	owed.Store(false)
+	clock.Advance(settings.CheckInterval)
+	if _, err := client.WaitFor(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if base := client.State().Base(); base.GetConfigVersion() != version+1 {
+		t.Errorf("the pending head's base: %v", base)
 	}
 }
