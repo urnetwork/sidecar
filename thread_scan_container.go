@@ -9,6 +9,8 @@
 //	untrusted the agents share the container with it, so its answer is their word. The daemon takes only the findings a
 //	          scan can make, holds each to the bounds and forms of a scan's own, and files a repository whose answer
 //	          breaks them unverified, which closes nothing
+//	words     the worker has no list of the person's hidden values, so it answers more of a title and of a stash's message
+//	          than a thread keeps, and the daemon reads them whole before it cuts them (§37.8's cut row)
 //	refs      the worker reaches no remote: pushed and merged are judged by the remote-tracking refs as they stand,
 //	          whose age each thread carries, as on a device without a connection (§36.8's pushed)
 //	place     a thread names its repository by its path in the container, as the agent's thread_file does, so the
@@ -156,7 +158,10 @@ func serveThreadContainer(ctx context.Context, root string, in io.Reader, out io
 	answer := &threadContainerAnswer{Repositories: []*threadContainerRepository{}, More: scan.RepositoryCount < len(found)}
 	read := map[string]bool{}
 	for _, folder := range found[:min(len(found), scan.RepositoryCount)] {
-		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: folder, Tips: tips, Settings: request.Settings})
+		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: folder, Tips: tips, Settings: request.Settings,
+			Words: func(text string, maxCharCount int) string {
+				return threadTextCut(text, maxCharCount+scan.ContainerWordsCharCount)
+			}})
 		if err != nil {
 			if ctx.Err() == nil && threadScanNoRepository(err) {
 				continue
@@ -222,9 +227,13 @@ func threadContainerPath(name string, settings *ThreadSettings) bool {
 }
 
 // Asks the container for the scan of every repository under folder, and holds its answer to a scan's own forms. tips
-// are the commits of the threads known of a repository, which its result alone names.
-func threadContainerScans(ctx context.Context, container threadContainerWorker, folder string, tips func(repository string) []EvsGitOid, all []EvsGitOid, settings *ThreadSettings, nowMillis int64) ([]*ThreadScanResult, error) {
+// are the commits of the threads known of a repository, which its result alone names. words cuts what a finding says, as
+// ThreadScanArgs.Words, nil for threadTextCut.
+func threadContainerScans(ctx context.Context, container threadContainerWorker, folder string, tips func(repository string) []EvsGitOid, all []EvsGitOid, settings *ThreadSettings, nowMillis int64, words func(text string, maxCharCount int) string) ([]*ThreadScanResult, error) {
 	settings = threadSettingsOr(settings)
+	if words == nil {
+		words = threadTextCut
+	}
 	request := &threadContainerRequest{Folder: folder, Settings: threadContainerSettings(settings)}
 	for _, oid := range all {
 		request.Tips = append(request.Tips, oid.String())
@@ -266,7 +275,7 @@ func threadContainerScans(ctx context.Context, container threadContainerWorker, 
 			scans = append(scans, unverified(repository.Repository, errThreadContainerScan))
 			continue
 		}
-		result, err := repository.result(tips(repository.Repository), settings, nowMillis)
+		result, err := repository.result(tips(repository.Repository), settings, nowMillis, words)
 		if err != nil {
 			result = unverified(repository.Repository, err)
 		}
@@ -279,7 +288,7 @@ func threadContainerScans(ctx context.Context, container threadContainerWorker, 
 }
 
 // The scan the container answered for one repository, or an error where any part of it is none a scan makes.
-func (self *threadContainerRepository) result(tips []EvsGitOid, settings *ThreadSettings, nowMillis int64) (*ThreadScanResult, error) {
+func (self *threadContainerRepository) result(tips []EvsGitOid, settings *ThreadSettings, nowMillis int64, words func(text string, maxCharCount int) string) (*ThreadScanResult, error) {
 	scan := settings.Scan
 	branch := func(name string) bool {
 		return GitCheckRefName(GitBranchPrefix+name) == nil && threadTextValid(name, settings.WhereMaxCharCount)
@@ -351,7 +360,7 @@ func (self *threadContainerRepository) result(tips []EvsGitOid, settings *Thread
 	}
 	open := map[string]bool{}
 	for _, finding := range self.Findings {
-		thread, err := finding.thread(result, settings, nowMillis)
+		thread, err := finding.thread(result, settings, nowMillis, words)
 		if err != nil {
 			return nil, err
 		}
@@ -370,12 +379,18 @@ func (self *threadContainerRepository) result(tips []EvsGitOid, settings *Thread
 }
 
 // The thread one answered finding is, or an error where no scan would find it.
-func (self *threadContainerFinding) thread(scan *ThreadScanResult, settings *ThreadSettings, nowMillis int64) (*Thread, error) {
+func (self *threadContainerFinding) thread(scan *ThreadScanResult, settings *ThreadSettings, nowMillis int64, words func(text string, maxCharCount int) string) (*Thread, error) {
 	if self == nil || self.RefsReadMillis < 0 || self.ActivityMillis < 0 {
 		return nil, errThreadContainerAnswer
 	}
-	thread := &Thread{Kind: ThreadKindWork, What: self.What, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson, Title: self.Title, Next: self.Next,
-		Where: ThreadWhere{Repository: scan.Repository, Branch: self.Branch, Worktree: self.Worktree, Message: self.Message, Paths: self.Paths,
+	more := settings.Scan.ContainerWordsCharCount
+	if !threadTextValid(self.Title, settings.TitleMaxCharCount+more) || !threadTextValid(self.Next, settings.NextMaxCharCount+more) ||
+		!threadTextValid(self.Message, settings.WhereMaxCharCount+more) {
+		return nil, errThreadContainerAnswer
+	}
+	thread := &Thread{Kind: ThreadKindWork, What: self.What, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
+		Title: words(self.Title, settings.TitleMaxCharCount), Next: words(self.Next, settings.NextMaxCharCount),
+		Where: ThreadWhere{Repository: scan.Repository, Branch: self.Branch, Worktree: self.Worktree, Message: words(self.Message, settings.WhereMaxCharCount), Paths: self.Paths,
 			Count: self.Count, AtRisk: self.AtRisk, RefsReadMillis: min(self.RefsReadMillis, nowMillis), Fingerprint: self.Fingerprint},
 		// a time to come would keep the thread from ever aging
 		ActivityMillis: min(self.ActivityMillis, nowMillis), Unverified: self.Unverified}
@@ -454,7 +469,8 @@ func (self *harnessAgent) threadsScanContainer(ctx context.Context) []*ThreadSca
 	device := threadDeviceOf(store)
 	known, _ := store.List(ctx)
 	tips, all := threadContainerTips(known, device)
-	scans, err := threadContainerScans(ctx, container, folder, tips, all, store.Settings(), store.Now().UnixMilli())
+	runId := self.run.Id()
+	scans, err := threadContainerScans(ctx, container, folder, tips, all, store.Settings(), store.Now().UnixMilli(), threadScanWords(store, &runId))
 	if err != nil {
 		self.harness.log.Warningf("[harness]the end check read no repository in the container: %v", err)
 		return nil
@@ -499,7 +515,8 @@ func (self *harnessAgent) threadsScanContained(ctx context.Context, repository s
 		return nil
 	}
 	tips, all := threadContainerTips(known, threadDeviceOf(store))
-	scans, err := threadContainerScans(ctx, container, repository, tips, all, store.Settings(), store.Now().UnixMilli())
+	runId := self.run.Id()
+	scans, err := threadContainerScans(ctx, container, repository, tips, all, store.Settings(), store.Now().UnixMilli(), threadScanWords(store, &runId))
 	at := slices.IndexFunc(scans, func(scan *ThreadScanResult) bool { return scan.Repository == repository })
 	if err != nil || at < 0 || scans[at].Unverified != nil {
 		return nil

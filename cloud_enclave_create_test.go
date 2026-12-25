@@ -466,6 +466,29 @@ func TestCloudEnclaveCreateRefusedEvidenceDeletesTheVmAlone(t *testing.T) {
 	}
 }
 
+// A create whose evidence could not be read, here for a sign-in the cloud asks of this device again, keeps its VM and says
+// what to do; going on with it checks the same VM and files its admission. The VM was deleted for it, with all the person
+// had to do again.
+func TestCloudEnclaveCreateGoesOnAfterAnUnreadConsole(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	params := testCloudEnclaveCreateParams(CloudKindIndexerEnclave)
+	stackId := NewId()
+	params.NewStackId = &stackId
+	// the boot step's read is answered, the evidence step's is not
+	world.adapter.consoleErrs = []error{nil, cloudRefusal(CloudCodeSignIn, "sign in again")}
+	if _, err := world.currentWizard().Create(t.Context(), &params.CloudCreateParams); CloudErrorCode(err) != CloudCodeSignIn {
+		t.Fatalf("a console this device may not read: %v", err)
+	}
+	read, err := world.stacks.Read(t.Context(), stackId)
+	if err != nil || read.Record == nil || read.Record.Step != CloudStepEnroll || world.adapter.count("delete_vm") != 0 || len(world.posted(t)) != 0 {
+		t.Fatalf("after it: %+v, %v, %d VMs deleted, %d posts", read, err, world.adapter.count("delete_vm"), len(world.posted(t)))
+	}
+	resumed, err := world.currentWizard().Create(t.Context(), &CloudCreateParams{StackId: &stackId})
+	if err != nil || resumed.Pending != "admission" || world.adapter.count("create") != 1 || world.adapter.count("delete_vm") != 0 || len(world.posted(t)) != 1 {
+		t.Fatalf("gone on with: %+v, %v", resumed, err)
+	}
+}
+
 // A create interrupted after its evidence does not resume on a wizard built again: the verifier spent the nonce, and
 // an interrupted enclave provisioning is retried from the start (QD-1669). The resumed create refuses CLOUD_EVIDENCE,
 // sending nothing and deleting nothing.

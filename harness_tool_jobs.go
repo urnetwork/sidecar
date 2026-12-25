@@ -86,7 +86,7 @@ func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	}
 	result, err := harnessJobResult(view, untrusted)
 	if err == nil && (view.Status == "done" || view.Status == "stopped") {
-		caller.jobs.handOver(view.Job)
+		caller.jobs.consume(view.Job)
 	}
 	return result, err
 }
@@ -164,44 +164,46 @@ func harnessJobWaitCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 
 // Install the change notification under the same lock as the snapshot.
 // No completion can fall between reading the jobs and starting a wait.
-func (self *harnessJobs) snapshot(ids []string) (*harnessJobWaitResult, bool, <-chan struct{}, error) {
+// told is whether each settled job's own message is in the agent's queue.
+func (self *harnessJobs) snapshot(ids []string) (result *harnessJobWaitResult, untrusted bool, told bool, changed <-chan struct{}, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	result := &harnessJobWaitResult{Settled: []*harnessJobView{}, Working: []string{}}
-	untrusted := false
+	result, told = &harnessJobWaitResult{Settled: []*harnessJobView{}, Working: []string{}}, true
 	for _, id := range ids {
 		job := self.idJobs[id]
 		if job == nil {
-			return nil, false, nil, errHarnessJobUnknown
+			return nil, false, false, nil, errHarnessJobUnknown
 		}
 		if job.result == nil {
 			result.Working = append(result.Working, id)
 		} else {
 			view, taint := job.viewWithLock()
 			result.Settled = append(result.Settled, view)
-			untrusted = untrusted || taint
+			untrusted, told = untrusted || taint, told && job.told
 		}
 	}
 	if self.changed == nil {
 		self.changed = make(chan struct{})
 	}
-	return result, untrusted, self.changed, nil
+	return result, untrusted, told, self.changed, nil
 }
 
-// Recheck the ordered set after each completion or deadline.
+// Recheck the ordered set after each completion or deadline. A wait for ended jobs answers once their own messages are
+// queued, so the next request carries them with the answer: one that came after the run's last request would start
+// another turn for a result the model has read (§34.6).
 func (self *harnessJobs) wait(ctx context.Context, caller *harnessAgent, callId string, in *harnessJobWaitArgs, timeout time.Duration) (*HarnessToolResult, error) {
 	deadline := caller.harness.clock.Now().Add(timeout)
 	expired := timeout <= 0
 	for {
-		result, untrusted, changed, err := self.snapshot(in.Ids)
+		result, untrusted, told, changed, err := self.snapshot(in.Ids)
 		if err != nil {
 			return nil, err
 		}
-		if expired || len(result.Working) == 0 || in.Mode == "any" && len(result.Settled) > 0 {
+		if expired || told && (len(result.Working) == 0 || in.Mode == "any" && len(result.Settled) > 0) {
 			answer, err := harnessJobResult(result, untrusted)
 			if err == nil {
 				for _, view := range result.Settled {
-					self.handOver(view.Job)
+					self.consume(view.Job)
 				}
 			}
 			return answer, err

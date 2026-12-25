@@ -213,6 +213,9 @@ type supportHost interface {
 	supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error)
 	SecretMatcher() (*SecretMatcher, error)
 	ScanSharedWrite(text []byte) ([]RedactMatch, error)
+	// Has the list ScanSharedWrite reads take what the person decided on their other devices, within a bounded wait
+	// (scrub_sidecar.go).
+	supportTakeDecisions(ctx context.Context)
 	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
 	Runs() (*RunStore, error)
@@ -296,6 +299,8 @@ type SupportClient struct {
 	personReadings supportPersonReadings
 	// what this process keeps of automatic reports (support_auto.go)
 	autoRun supportAutoRun
+	// when the pass last had the list take the person's other devices' decisions (checkHidden); the pass's alone
+	decisionsTaken time.Time
 
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
@@ -587,14 +592,20 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	for _, source := range args.FileSources {
 		names = append(names, source.Name)
 	}
-	found, err := scanner.scan(text, names, fileTypes, func(index int) ([]byte, func(), error) {
+	read := func(index int) ([]byte, func(), error) {
 		if index < len(args.Files) {
 			return args.Files[index].Data, func() {}, nil
 		}
 		// a file from storage, read whole for the scan alone and cleared once it is read
 		data, err := fromStorage.files[index-len(args.Files)].readChecked()
 		return data, func() { clear(data) }, err
-	})
+	}
+	found, err := scanner.scan(text, names, fileTypes, read)
+	// what a person who sends it all the same was told of, nil for nothing (checkHidden)
+	var secretPlaces []byte
+	if err == nil && found != nil && person && args.SecretConfirmed {
+		secretPlaces, err = scanner.places(text, names, fileTypes, read)
+	}
 	if err != nil {
 		var refusal *SupportRefusalError
 		if errors.As(err, &refusal) {
@@ -735,7 +746,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		Disclosure:    disclosureVersion,
 		Scope:         scope,
 
-		SecretConfirmed: person && args.SecretConfirmed,
+		SecretConfirmed: secretPlaces != nil,
+		SecretPlaces:    secretPlaces,
 	}
 	if args.Sender != nil {
 		item.AgentId = args.Sender.AgentId
@@ -1444,13 +1456,16 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if err == nil {
 		err = self.checkApprovedFiles(owner, item)
 	}
+	var answer *supportEntryAnswer
 	if err == nil {
-		err = self.checkHidden(owner, item)
+		err = self.checkHidden(owner, item, false)
+		if SupportRefusalOf(err) == SupportRefusalSecretInMessage && (item.Recorded || 0 < item.Attempts) {
+			answer, err = self.arrived(owner, item, host, token, err)
+		}
 	}
 	if owner.current(self.ctx) != nil {
 		return
 	}
-	var answer *supportEntryAnswer
 	if err == nil {
 		// the vault's entry as the message first leaves (§28.6's outbox row, §28.12): its entry the item it continues or
 		// none and its seq 0, until the service's acknowledgment, which its client_ref joins
@@ -1460,7 +1475,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		}
 		host, err = self.postScope(item)
 	}
-	if err == nil {
+	if err == nil && answer == nil {
 		answer, err = self.service.postMessage(self.ctx, host, token, item.ClientRef, item.Entry, item.Body, item.Tier, item.approved())
 	}
 	if err == nil {
@@ -1485,8 +1500,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		if waitErr != nil {
 			return
 		}
-		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || SupportRefusalOf(err) == SupportRefusalSecretInMessage ||
-			held.Over(now)
+		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || held.Over(now)
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if givenUp && item.Auto != nil {
 			// nobody waits for it, so it is dropped and no one is told (FEEDBACK-SYSTEM.md section 11)
@@ -1495,10 +1509,13 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		}
 		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Hold = ""
-			if SupportRefusalOf(err) == SupportRefusalPaused {
+			switch {
+			case SupportRefusalOf(err) == SupportRefusalPaused:
 				stored.Hold = SupportHoldPaused
-			} else if SupportRefusalOf(err) == SupportRefusalSecretInMessage {
-				stored.Hold = SupportHoldSecret
+			case SupportRefusalOf(err) == SupportRefusalSecretInMessage:
+				stored.Hold, stored.SecretConfirmed, stored.SecretPlaces = SupportHoldSecret, false, item.SecretPlaces
+			case errors.Is(err, ErrSupportUnchecked):
+				stored.Hold = SupportHoldUnscanned
 			}
 			stored.Attempts = attempts
 			if givenUp {
@@ -1545,6 +1562,22 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		return
 	}
 	self.noteSent(owner, records, item, answer)
+}
+
+// What support answers of a message that is refused now for what the person hid, and that an earlier try may have brought
+// there, its answer lost. Where support holds its words they cannot stay here any more, and a message shown as not sent
+// would tell the person that they had: it is taken as posted, and only what a file of it holds is refused still. refused
+// is the answer where support holds nothing. While support cannot be asked the message waits, and nothing of it leaves.
+func (self *SupportClient) arrived(owner supportWriteOwner, item *supportOutboxItem, host string, token string, refused error) (*supportEntryAnswer, error) {
+	answer, err := self.service.lookup(self.ctx, host, token, item.ClientRef)
+	switch {
+	case err != nil && supportServiceRetryable(err):
+		return nil, err
+	case err != nil || answer == nil:
+		return nil, refused
+	}
+	answer.Replayed = true
+	return answer, self.checkHidden(owner, item, true)
 }
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.

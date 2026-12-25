@@ -2470,6 +2470,9 @@
                         "type": "string"
                       }
                     },
+                    "exposed": {
+                      "type": "string"
+                    },
                     "ports": {
                       "type": [
                         "null",

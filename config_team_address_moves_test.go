@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // When a Team's addresses start to move with its roles (TeamAddressMoves; §7.9's Authorization features, §17.4's Role
 // ranges): with a change of a role on an Owner's or Admin's device, once api lists no device of the team that could not
 // read a move, in the same head and shown before it is signed. Synthetic values only.

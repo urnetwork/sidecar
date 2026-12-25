@@ -261,8 +261,19 @@ func TestAnAlarmAnsweredAgainIsNotAskedOnceMoreAsTheLogIsRead(t *testing.T) {
 	})
 	world.authority.edit(func() { world.authority.signatures[byAdmin] = 2 })
 	alarm := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)[0]
-	again := testAskedAgain(t, world.sidecar, world.deltaApi, world.clock, world.events, alarm, SidecarDecisionRevoke, true)
-	if err := world.sidecar.DecideApproval(t.Context(), again.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); err != nil {
+	world.deltaApi.answersNext("lost")
+	if err := world.sidecar.DecideApproval(t.Context(), alarm.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatal(err)
+	}
+	world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+	if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	again := testPendingOfKind(t, world.sidecar, SidecarApprovalAdmissionAlarm)
+	if len(again) != 1 {
+		t.Fatalf("asked %d times as the first answer's time ended", len(again))
+	}
+	if err := world.sidecar.DecideApproval(t.Context(), again[0].ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	world.sidecar.settleOwnProposals(world.authority, nil, true)

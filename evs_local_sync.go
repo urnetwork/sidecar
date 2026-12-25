@@ -16,6 +16,8 @@
 //	     every ReplayBatchVersionCount versions, at ObjectSinkChunkByteCount, before a source's replay and at the
 //	     end: the sink flushed, then under L_r: the tips log, the tip index, held, born and refs/ur/evs/<r>;
 //	     EvsGitRef {version, chain, tip}; settle(r) (evs_local_apply.go)
+//	  nothing new     a ref whose local ref does not follow its record yet, its last settle cut off or held at the
+//	                  conflict bound, settles again (settleAgain)
 //	  a refused u     evs_alarm (version_rule, or tamper for a hash); stuck_at = u; nothing past u-1 applied, the local
 //	                  ref left alone; every later version is read only for the token paths it changes, which stay
 //	                  tainted, each with whether its last change removed it, until a DELETE, which carries nothing to
@@ -279,6 +281,8 @@ func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// a ref that does not settle holds back no other: the next replay of it tries again (settleAgain)
+	failures := []error{}
 	for _, ref := range refs {
 		if ref.Mode != protocol.EvsRefMode_EVS_REF_GIT {
 			continue
@@ -288,10 +292,13 @@ func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 			continue
 		}
 		if err := self.settle(ctx, ref.RefId); err != nil && !errors.Is(err, errEvsQueueStoreChanged) {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failures = append(failures, fmt.Errorf("ref %s: %w", ref.RefId, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // Settles one ref under its L_r, then queues a conflict branch it made.
@@ -396,15 +403,21 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 	if ref, err = self.restartPastImport(ctx, ref, false); err != nil {
 		return nil, err
 	}
+	if ref, err = self.restartPastReseed(ctx, ref, head.Version); err != nil {
+		return nil, err
+	}
 	if head.Version < ref.Version {
-		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied (a re-seed's lowering is not built)", ErrEvsHeadForked, refId)
+		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied, and this device took no loss of it", ErrEvsHeadForked, refId)
 	}
 	through := head.Version
 	if upTo != 0 && upTo < through {
 		through = upTo
 	}
 	if through <= ref.Version {
-		return ref, self.reachedHead(ctx, ref, head)
+		if err := self.reachedHead(ctx, ref, head); err != nil {
+			return ref, err
+		}
+		return self.settleAgain(ctx, ref)
 	}
 	replaying[refId] = true
 	defer delete(replaying, refId)
@@ -494,6 +507,24 @@ func (self *EvsGitSyncEngine) reachedHead(ctx context.Context, ref *EvsGitRef, h
 		}
 	}
 	return self.state.writeGitRef(stored)
+}
+
+// Settles a ref whose record stands at a version its local ref does not follow yet: a full disk or a git command cut off
+// ended the settle after the replay that applied it, or the conflict bound held it (evs_local_conflict.go). Nothing else
+// settles it while the daemon runs and evs has no newer version, and git would read the old tip until then. A name git
+// cannot hold beside another, as x/y beside x, holds back that ref alone: the mount serves the others, and a push or a
+// deletion that makes room for it among them.
+func (self *EvsGitSyncEngine) settleAgain(ctx context.Context, ref *EvsGitRef) (*EvsGitRef, error) {
+	if evsOidEqual(ref.AppliedTip, ref.Tip) {
+		return ref, nil
+	}
+	if err := self.settle(ctx, ref.RefId); err != nil {
+		if !evsGitRefused(err) {
+			return nil, err
+		}
+		self.client.log.Warningf("[evs]the local ref of repo %s ref %s stays where it is: %v", self.mount.RepoId, ref.RefId, err)
+	}
+	return self.loadRef(ctx, ref.RefId)
 }
 
 // The ref's record, read under its L_r.
