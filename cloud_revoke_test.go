@@ -167,9 +167,11 @@ func (self *cloudRevokeTestTransport) RoundTrip(request *http.Request) (*http.Re
 	return reply, err
 }
 
+// The bound of a wait on real goroutines, awaitTestState's: its end fails the test and decides no order. Under the race
+// detector on a busy machine a pass can take longer than a few seconds.
 func cloudRevokeTestWait(t *testing.T) context.Context {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testScaled(30 * time.Second))
 	if testDeadline, ok := t.Deadline(); ok && testDeadline.Before(deadline) {
 		deadline = testDeadline
 	}
