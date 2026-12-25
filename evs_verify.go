@@ -429,7 +429,7 @@ func (self *EvsVerifier) VerifyStatement(ctx context.Context, statementBytes []b
 	if len(identityKey) == 0 {
 		return nil, fmt.Errorf("%w: a signer the state never admitted", ErrEvsStatementRefused)
 	}
-	if err := statement.Verify(identityKey); err != nil {
+	if err := self.client.signatures.verify(statement, identityKey); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %w", ErrEvsStatementRefused, err)
 	}
 	if unsupported != nil {
