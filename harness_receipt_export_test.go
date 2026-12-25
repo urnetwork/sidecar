@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A Sidecar's own router with scripted answers, for the tests outside the package.
+
 import (
 	"context"
 	"sync/atomic"

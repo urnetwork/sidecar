@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a change of plan tells its person before they confirm it (compute_tiers.go).
+
 import (
 	"testing"
 	"time"

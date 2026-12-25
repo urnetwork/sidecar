@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The host scheduler across enrollments, sleeps and samples.
+
 import (
 	"context"
 	"errors"

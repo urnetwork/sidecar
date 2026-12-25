@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A budget's raise on the device whose caps it lifts (budget_raises.go).
+
 import (
 	"context"
 	"errors"

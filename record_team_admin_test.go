@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The team record once the device that made it is gone.
+
 import (
 	"bytes"
 	"context"

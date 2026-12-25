@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A view of a remote run that goes on after its host was away (harness_remote_resume.go).
+
 import (
 	"context"
 	"crypto/ed25519"

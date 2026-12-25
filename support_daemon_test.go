@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The daemon's support methods, for a person and for an agent (support_daemon.go).
+
 import (
 	"context"
 	"encoding/json"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The ref an address that names none opens (file_open_target.go).
+
 import (
 	"bytes"
 	"slices"

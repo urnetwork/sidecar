@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The rubric's one consult on a file task's first pass.
+
 import (
 	"encoding/json"
 	"strings"

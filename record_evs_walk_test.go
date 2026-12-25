@@ -2,6 +2,8 @@
 
 package sidecar
 
+// How far back a device walks a record's stream (record_evs_walk.go).
+
 import (
 	"context"
 	"errors"
