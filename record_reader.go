@@ -540,9 +540,11 @@ type recordReadLog struct {
 	entryIds      map[Id]*RecordReadEntry
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
-	// the redactions' erasures read, each with whether its newest ERASE says that more of it is to come: the search
-	// index's part (redactionsOpen)
-	redactionErasures map[Id]bool
+	// the redactions' erasures read, by id; every erasure whose newest ERASE says that more of it is to come, the search
+	// index's part; and the newest erasure to name each key a redaction's took (redactionsOpen)
+	redactionErasures      map[Id]*recordRedactionErasure
+	openErasureIds         map[Id]bool
+	redactionKeyErasureIds map[RecordSlotKey]Id
 	// each stream's ref id and verified pushes, in version order
 	streamRefIds map[Id]Id
 	streamPushes map[Id][]*RecordReadPush
@@ -667,7 +669,10 @@ func (self *RecordReader) readLog(logId Id) *recordReadLog {
 			writerChains:    map[Id]*recordReadChain{},
 			erasedKeys:      map[RecordSlotKey]bool{},
 			erasedEntryIds:  map[Id]bool{},
-			expiredEntryIds: map[Id]bool{}, redactionErasures: map[Id]bool{},
+			expiredEntryIds: map[Id]bool{},
+
+			redactionErasures: map[Id]*recordRedactionErasure{}, openErasureIds: map[Id]bool{}, redactionKeyErasureIds: map[RecordSlotKey]Id{},
+
 			streamRefIds: map[Id]Id{},
 			streamPushes: map[Id][]*RecordReadPush{},
 
@@ -2673,11 +2678,7 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
 		// entry lands; a note of another kind's names none
 		body, noted := recordErasureNoteBody(erasure)
-		if id, complete, applies := erasure.completionState(); applies {
-			if _, read := log.redactionErasures[id]; read || noted && body.GetReason() == recordErasureReasonRedaction {
-				log.redactionErasures[id] = !complete
-			}
-		}
+		log.takeErasureWithLock(erasure, noted && body.GetReason() == recordErasureReasonRedaction)
 		if noted {
 			for _, entryId := range body.GetEntryIds() {
 				if len(entryId) == len(Id{}) {

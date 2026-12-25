@@ -22,8 +22,10 @@
 //	          at the storage limit, has its slot named in the ERASE and is consumed, its batch's other entries then a gap
 //	erase     step 2: the ERASEs name every copy's (key_slot_id, key_index) and those deposit slots, at most
 //	          EraseKeyCount a push, the first holding the entries' own keys, so at the storage limit the bodies go at
-//	          once; each carries the erasure id, whether it completes the erasure, and as its sealed note the erasure's
-//	          ErasureBody, so a reader that holds only the ERASE knows which entries it took; NOTHING_TO_ERASE is done.
+//	          once, and none that an ERASE took before, as a redaction's of an entry the person then erases, which would
+//	          leave that erasure no key to say complete with (evs_erase_completion.go); each carries the erasure id,
+//	          whether it completes the erasure, and as its sealed note the erasure's ErasureBody, so a reader that holds
+//	          only the ERASE knows which entries it took; NOTHING_TO_ERASE is done.
 //	          evs takes them under a preservation hold too (owner decision 133)
 //	reread    step 3: the log's streams are read to their heads again and a copy found now is erased as step 2's
 //	          were, so every copy's ERASE is on the erasure ref before the CUT (15.2.10's fence)
@@ -997,6 +999,8 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 	reader := self.record.reader
 	streams := writer.boundStreams()
 	logId := journal.LogId
+	// a plan that drew no ERASE, every key gone before, is made again where the erasure stopped after it
+	journal.Erased, journal.Missing, journal.Consumes = nil, nil, nil
 	named := map[Id]bool{}
 	for _, entryId := range journal.EntryIds {
 		named[entryId] = true
@@ -1080,6 +1084,7 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 			}
 		}
 	}
+	keys = reader.keysStanding(logId, keys)
 	if index != nil {
 		// format 2: the documents its CUT would list now, a late read adding at most a few
 		documents, _, err := self.documentsOf(ctx, index, logId, journal.EntryIds, nil)
@@ -1272,7 +1277,7 @@ func (self *RecordEraser) reread(ctx context.Context, journal *recordEraseJourna
 	if journal.Listing && index == nil {
 		return ErrRecordEraseIndexUnavailable
 	}
-	erases, err := self.drawErases(keys, journal.endsAtErase())
+	erases, err := self.drawErases(reader.keysStanding(journal.LogId, keys), journal.endsAtErase())
 	if err != nil {
 		return err
 	}

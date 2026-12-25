@@ -253,7 +253,7 @@ func (self *scrubRewrite) erasing(made []Id) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	return waits || 0 < len(begun) || slices.ContainsFunc(self.record.reader.redactionsOpen(self.vault), func(id Id) bool {
+	return waits || 0 < len(begun) || slices.ContainsFunc(slices.Collect(maps.Keys(self.record.reader.redactionsOpen(self.vault))), func(id Id) bool {
 		return !slices.Contains(made, id)
 	}), nil
 }

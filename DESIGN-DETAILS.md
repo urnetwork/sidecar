@@ -12932,7 +12932,8 @@ erase(log, entries), by a device that may erase them (RECORD.md 8):
     ERASE with a key is left to say it; it is complete while its newest ERASE says so, a late copy's
     ERASE reopening it until a later completion (owner decision 658, QD-1132, QD-1137). An admin that
     ERASEs a late copy of an erasure not complete yet, whose device may never list the rest, lists every
-    document of the note's entries in that copy's CUT.
+    document of the note's entries in that copy's CUT. An ERASE names no key an ERASE took before, which
+    would leave the first one's erasure no key for its completion
   3 read the streams' heads again; ERASE a copy found now, as step 2
   4 IndexEraser.Cut on the log's ur/index:
         a copy that is a document   {its doc_key, its path's entry version}
