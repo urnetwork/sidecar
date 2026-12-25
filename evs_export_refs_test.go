@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -208,6 +209,43 @@ func TestEvsExportStoppedPartWayIsNoRepositoryUntilMadeAnew(t *testing.T) {
 	}
 	if _, err := refs.export(dir); !errors.Is(err, ErrEvsExport) {
 		t.Errorf("an export over a whole one: %v", err)
+	}
+}
+
+// An export into a folder that another one still writes is refused, however the folder is named, and takes nothing the
+// first wrote: that one ends whole. It took the half of the first for a stopped export's and removed it.
+func TestEvsExportLeavesAFolderToTheExportThatWritesIt(t *testing.T) {
+	refs := newEvsTestExportRefs(t)
+	refs.other("topic")
+	parent := t.TempDir()
+	dir, link := filepath.Join(parent, "whole.git"), filepath.Join(parent, "link.git")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip("no links on this disk")
+	}
+	begun := atomic.Bool{}
+	seconds := make(chan error, 2)
+	refs.world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if begun.CompareAndSwap(false, true) {
+			for _, name := range []string{dir, link} {
+				_, err := refs.export(name)
+				seconds <- err
+			}
+		}
+	}
+	result, err := refs.export(dir)
+	if err != nil || len(result.Refs) != 2 {
+		t.Fatalf("the first export: %+v, %v", result, err)
+	}
+	for range cap(seconds) {
+		if err := <-seconds; !errors.Is(err, ErrEvsExport) {
+			t.Errorf("an export into a folder another one writes: %v", err)
+		}
+	}
+	evsTestGit(t, dir, "fsck", "--strict", "--no-dangling")
+	for _, name := range []string{"main", "topic"} {
+		if content := evsTestGit(t, dir, "show", "refs/heads/"+name+":a.txt"); content != "of "+name+"\n" {
+			t.Errorf("%s holds %q", name, content)
+		}
 	}
 }
 

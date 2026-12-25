@@ -17,8 +17,8 @@
 //	          takes up the step the journal names. An erasure that waits, or that a failure stopped, is tried again by
 //	          the record's loop from its journal's next try (hookErasures), and one that a kill cut off at the loop's
 //	          next pass. One that is asked for again before anything of it has gone, as while the log's index side is
-//	          away, is the new one's to make: its own journal goes. An expiry that nothing of has gone is its next pass's,
-//	          never its journal's, since what is kept, and for how long, may have changed meanwhile
+//	          away, is the new one's to make: its own journal goes. An expiry of which nothing has gone is left
+//	          to its next pass, not taken up from its journal, since what is kept, and for how long, may have changed
 //	refused   what refuses an erasure, a CUT of too many documents or a journaled one in a log whose index takes part,
 //	          is asked before anything else, while its entries still read live, and is not asked again once it passed.
 //	          So a refused erasure leaves nothing behind: its journal goes, and this device's reader shows the entries

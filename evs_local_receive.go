@@ -1111,7 +1111,12 @@ func (self *EvsGitReceiver) queueRound(ctx context.Context) time.Time {
 		if err := self.publishQueued(ctx, refId); err != nil && ctx.Err() == nil {
 			self.client.log.Warningf("[evs]the queue of repo %s ref %s: %v", self.mount.RepoId, refId, err)
 			// tried again at the interval; a final refusal, and no enrolled client, hold instead (publishQueued)
-			self.queue(refId, self.settings.QueueInterval)
+			delay := self.settings.QueueInterval
+			if refusal, ok := EvsErrorOf(err); ok && evsLocalNoRoom(refusal) {
+				// each try seals and sends the whole push, and room takes somebody to make it
+				delay = self.settings.QueueRetryInterval
+			}
+			self.queue(refId, delay)
 		}
 	}
 	return next
@@ -1499,10 +1504,12 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 	}
 	if evsError, ok := EvsErrorOf(err); ok {
 		switch {
+		case first != nil && evsError.RefusesNothing() && !evsError.storeFull():
+			return errors.Join(err, self.takeBack(ctx, refId, last))
 		case evsLocalNoRoom(evsError):
 			if first != nil {
 				// the device's own write queue waits on it, and sends what makes room meanwhile (evs_queue_deliver.go)
-				return err
+				return errors.Join(err, self.takeBack(ctx, refId, last))
 			}
 			// asked again by itself, but not every QueueInterval: each time seals and sends the whole push again
 			self.client.log.Warningf("[evs]the queue of repo %s ref %s waits for room: %v", self.mount.RepoId, refId, err)
@@ -1531,6 +1538,28 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		return self.hold(ctx, refId, evsOneLine(err.Error()), heldTip)
 	}
 	return err
+}
+
+// Takes back the linked push that carried the updates through last and that evs refused for now: each send of it was
+// answered (EvsErrorOf), so it lands nowhere (I-EVS-3), and its updates wait as LOCAL again. Left SENT they would be
+// asked of the history until the statement's bound and JournalResolveMargin have passed, and the push would not go though
+// the store takes it, nor would the write queue hear that it waits for room.
+func (self *EvsGitReceiver) takeBack(ctx context.Context, refId Id, last *EvsJournalUpdate) error {
+	return self.withApply(ctx, refId, func() error {
+		journal, err := self.engine.state.journal(refId)
+		if err != nil {
+			return err
+		}
+		for _, update := range journal.Updates {
+			if update.State == EvsJournalSent && update.Seq <= last.Seq {
+				update.State = EvsJournalLocal
+			}
+		}
+		journal.Attempts = slices.DeleteFunc(journal.Attempts, func(attempt *EvsJournalAttempt) bool {
+			return attempt.Through == last.Seq
+		})
+		return self.engine.state.writeJournal(refId, journal)
+	})
 }
 
 // Holds an owned ref's queue on a final refusal: `ur status` shows the code, and the queue waits for the local ref to
