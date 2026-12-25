@@ -631,3 +631,34 @@ func TestEvsMirrorAppliesLaterErasuresOfTheStoreInUsePastOneMissing(t *testing.T
 		t.Errorf("a sync with no ERASE since: %+v", result)
 	}
 }
+
+// A sync that fails once it took an ERASE leaves the emptied slots to the next one, which reads again the copy the store
+// still has a slot for and counts the slot that went as erased, not missing.
+func TestEvsMirrorReadsErasedSlotsAgainAfterASyncThatFailed(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	erasures := world.erasureRef(check.admin)
+	gone, stripped := evsTestId("a slot that goes"), evsTestId("a slot that is stripped")
+	version := world.push(&evsTestChange{path: "keyed.txt", content: []byte("keyed in a slot"), segment: true, slotId: &gone})
+	erasures.erase(&EvsErasedKey{SlotId: gone}, &EvsErasedKey{SlotId: stripped, KeyIndex: 1})
+	delete(world.slots, string(gone.Bytes()))
+	erasures.slots = map[string][]byte{string(stripped.Bytes()): []byte("the slot without the key")}
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	holds := evsMirrorTestSlots(t, mirror, "a slot that is stripped")
+
+	world.omitVersion = version
+	if _, err := mirror.Sync(t.Context()); err == nil {
+		t.Fatal("a sync with a version left out of the log succeeded")
+	}
+	if held, ok, err := mirror.Store().Ref(erasures.refId); err != nil || !ok || held.Version != 1 || holds("a slot that is stripped") {
+		t.Fatalf("the sync that failed took no ERASE: %+v %v", held, err)
+	}
+	world.omitVersion = 0
+	result := sync()
+	if result.MissingCount != 0 || !holds("a slot that is stripped") || holds("a slot that goes") {
+		t.Fatalf("the sync after it: %+v, the slot the store still has held: %t", result, holds("a slot that is stripped"))
+	}
+	version, chain := world.head()
+	check.mirrored(t, mirror, version, chain)
+}

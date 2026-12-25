@@ -272,7 +272,8 @@ func (self *evsMirrorMissingSet) add(missing *EvsMirrorMissing) {
 
 // Brings the mirror to the head of every ref evs lists: the erasure ref and its ERASEs first, then every other ref,
 // then the slots an ERASE emptied read again. A ref whose head evs answers below the mirror is alarmed and kept as it
-// is. Answers what changed; an error leaves what was held and the state of the last whole sync.
+// is. Answers what changed; an error leaves what was held and the state of the last whole sync, but for the slots an ERASE
+// taken since left to be read again.
 func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	self.runLock.Lock()
 	defer self.runLock.Unlock()
@@ -644,6 +645,12 @@ func (self *evsMirrorRun) syncRef(
 	}
 	if err := self.reconcileCacheCancels(ctx, head, recordsThrough, endpoint); err != nil {
 		return nil, err
+	}
+	if 0 < complete && refId == EvsErasureRefId(mirror.repoId) {
+		// no later sync applies these ERASEs once the ref is raised
+		if err := self.keepStaleSlots(); err != nil {
+			return nil, err
+		}
 	}
 	for _, statement := range walked[:complete] {
 		if err := mirror.store.RaiseRef(&EvsMirrorRef{RefId: refId, Version: statement.Version, Chain: statement.Chain, MirroredAt: client.clock.Now()}); err != nil {
@@ -1612,6 +1619,18 @@ func (self *evsMirrorRun) removeErased(checked *EvsCheckedPayload) error {
 	}
 	self.result.ErasureCount += 1
 	return nil
+}
+
+// Keeps the slots to be read again in the state of the last whole sync, durably, so that they are read again though this
+// sync fails or stops before its end: their copies are gone, and one that evs holds no more would else count as missing for
+// good.
+func (self *evsMirrorRun) keepStaleSlots() error {
+	state, err := self.mirror.loadState()
+	if err != nil {
+		return err
+	}
+	state.StaleSlotIds = evsMirrorSortedKeys(self.staleSlotIds)
+	return self.mirror.saveState(state)
 }
 
 // The slots an ERASE emptied, read again from evs on the erasure ref's read: a stripped slot replaces the copy; one
