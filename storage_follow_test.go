@@ -519,6 +519,29 @@ func TestStorageFollowSaysThatItsHolderIsFull(t *testing.T) {
 	}
 }
 
+// A device that reads a repo at its holder and was given the right to write there since the move began: the holder's log does
+// not know of it, and each of its writes says that the repo is still moving, also right after a read, not that there is none.
+func TestStorageFollowSaysThatARepoStillMovesAfterAReadOfIt(t *testing.T) {
+	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+	world := newStorageFollowTestWorld(t)
+	path := "/evs/v1/repos/" + evsUrlId(world.named(t, newTestConfigNet(t)))
+	for i := range 2 {
+		world.left.set(path, served)
+		if status, answer, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || status != http.StatusOK || answer != "left" {
+			t.Fatalf("read %d of a repo that has not moved: %d %q, %v", i, status, answer, err)
+		}
+		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		world.hosted.took()
+		var offline *EvsHolderOfflineError
+		if status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written"); !errors.As(err, &offline) || !offline.Moving {
+			t.Fatalf("write %d, which the holder's log does not admit: %d, %v", i, status, err)
+		}
+		if calls := world.hosted.took(); len(calls) != 0 {
+			t.Fatalf("write %d went to the store that does not hold the repo: %v", i, calls)
+		}
+	}
+}
+
 // A hosted store that answers 503 is asked once ahead of each try of a call: the call's own tries wait it out, and an ask
 // with tries of its own took the time of the one it was made for.
 func TestStorageFollowAsksAStoreThatIsBusyOnce(t *testing.T) {
