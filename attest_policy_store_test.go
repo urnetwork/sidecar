@@ -75,7 +75,7 @@ func newTestAttestStoreWorld(t *testing.T) *testAttestStoreWorld {
 func (self *testAttestStoreWorld) policy(t *testing.T, version int) (document []byte, signature []byte) {
 	t.Helper()
 	document = testAttestPolicyVersion(t, version)
-	return document, testAttestSign(t, self.keys.policy, ComputePolicyNamespace, document)
+	return document, testAttestSign(t, self.keys.release, ComputePolicyNamespace, document)
 }
 
 // A store over the world's directory, its release's copy the vector at releaseVersion, or none at 0.
@@ -142,7 +142,7 @@ func (self *testAttestStoreWorld) policyWithLocalDisclosure(t *testing.T, versio
 	if err != nil {
 		t.Fatal(err)
 	}
-	return data, testAttestSign(t, self.keys.policy, ComputePolicyNamespace, data)
+	return data, testAttestSign(t, self.keys.release, ComputePolicyNamespace, data)
 }
 
 // A core with the test policy verifier and the counted member vault and marks store.
@@ -505,7 +505,7 @@ func TestCurrentDisclosurePolicyUsesEnrolledDirectory(t *testing.T) {
 	}
 	kept := func(version uint64, signedAt time.Time, store *ComputePolicyStore) *ComputePolicyTicket {
 		t.Helper()
-		batch := testAttestBatch(t, world.keys.policy, ComputePolicyNamespace, signedAt, version, true)
+		batch := testAttestBatch(t, world.keys.release, ComputePolicyNamespace, signedAt, version, true)
 		made := testAttestTicketAt(t, batch, signedAt)
 		ticket, err := world.verifier.VerifyTicket(made.file, world.clock.Now())
 		if err != nil {
@@ -639,11 +639,11 @@ func TestDisclosureScopeRefreshDoesNotGrantRemoteWork(t *testing.T) {
 	if _, err := other.Offer(world.policy(t, 9)); err != nil {
 		t.Fatal(err)
 	}
-	batch := testAttestBatch(t, world.keys.policy, ComputePolicyNamespace, testAttestSitting, 9, true)
+	batch := testAttestBatch(t, world.keys.release, ComputePolicyNamespace, testAttestSitting, 9, true)
 	made := testAttestTicketAt(t, batch, testAttestSitting)
 	scoped := *made.ticket
 	scoped.NotAfter = testAttestSitting.Add(4 * time.Hour)
-	scopedTicketFile := testAttestSignTicket(t, world.keys.policy, ComputePolicyNamespace, &scoped)
+	scopedTicketFile := testAttestSignTicket(t, world.keys.release, ComputePolicyNamespace, &scoped)
 	ticket, err := world.verifier.VerifyTicket(scopedTicketFile, rawNow)
 	if err != nil {
 		t.Fatal(err)
@@ -692,7 +692,7 @@ func TestDisclosureScopeRefreshDoesNotGrantRemoteWork(t *testing.T) {
 	short := *made.ticket
 	short.NotBefore = rawNow.Add(-time.Hour)
 	short.NotAfter = rawNow.Add(30 * time.Minute)
-	shortFile := testAttestSignTicket(t, world.keys.policy, ComputePolicyNamespace, &short)
+	shortFile := testAttestSignTicket(t, world.keys.release, ComputePolicyNamespace, &short)
 	shortTicket, err := world.verifier.VerifyTicket(shortFile, rawNow)
 	if err != nil || !shortTicket.Current(rawNow, DefaultAttestSettings()) {
 		t.Fatalf("the short ticket must be valid before the scoped floor is read: %v", err)
@@ -755,9 +755,13 @@ func TestDisclosureScopeRefreshDoesNotGrantRemoteWork(t *testing.T) {
 	}
 }
 
-// A scoped policy offered before its signing certificate expires must still verify after reading that scope.
+// A scoped policy offered while its signature is still young enough must still verify after reading that scope.
 func TestDisclosureScopedOfferChecksDecisionTime(t *testing.T) {
 	world := newTestAttestStoreWorld(t)
+	// a policy that outlives its signature, which the default settings' 90 days never allow
+	settings := DefaultAttestSettings()
+	settings.PolicyMaxLifetime = 2 * settings.SignatureMaxAge
+	world.verifier = newComputePolicyVerifier(settings, world.keys.release.Public(), ComputePolicyNamespace, false)
 	offeredAt := testAttestNow.Add(time.Hour)
 	floor := offeredAt.Add(time.Minute)
 	expires := offeredAt.Add(2 * time.Minute)
@@ -777,10 +781,7 @@ func TestDisclosureScopedOfferChecksDecisionTime(t *testing.T) {
 	world.store = otherDirectory
 	other := world.open(t, 3)
 	document := testAttestPolicyVersion(t, 9)
-	short := testAttestCertify(t, world.keys.policyKey, world.keys.release, testAttestCertificate{
-		principals: []string{ComputePolicyNamespace}, validAfter: offeredAt.Add(-time.Minute), validBefore: expires,
-	})
-	signature := testAttestSign(t, short, ComputePolicyNamespace, document)
+	signature := testAttestSignAt(t, world.keys.release, ComputePolicyNamespace, document, expires.Add(-settings.SignatureMaxAge))
 	if _, err := other.Offer(document, signature); err != nil {
 		t.Fatal(err)
 	}
@@ -788,7 +789,7 @@ func TestDisclosureScopedOfferChecksDecisionTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := world.verifier.Verify(document, signature, floor); err != nil {
-		t.Fatalf("the certificate must be valid at the previously used floor: %v", err)
+		t.Fatalf("the signature must be good at the previously used floor: %v", err)
 	}
 	readOther := func() []byte {
 		t.Helper()
@@ -821,12 +822,12 @@ func TestDisclosureScopedOfferChecksDecisionTime(t *testing.T) {
 	backend.armed.Store(false)
 	if adopted != nil || !errors.Is(err, errComputePolicyValidity) || !world.clock.Now().Equal(decisionTime) ||
 		backend.attempts.Load() != 1 {
-		t.Fatalf("the offered certificate expired during the scoped read: %v, %v, %d reads", adopted, err, backend.attempts.Load())
+		t.Fatalf("the offered signature grew too old during the scoped read: %v, %v, %d reads", adopted, err, backend.attempts.Load())
 	}
 	held := store.snapshot()
 	if held.newest == nil || held.newest.Version != 5 || held.highestSeen != 9 || !held.clockFloor.Equal(floor) ||
 		acceptances != 0 || !bytes.Equal(readOther(), before) {
-		t.Fatal("refusing the expired certificate changed the held policy or selected file")
+		t.Fatal("refusing the old signature changed the held policy or selected file")
 	}
 }
 
@@ -982,7 +983,7 @@ func TestComputePolicyStoreTakesOnlyHigher(t *testing.T) {
 	}
 	other := testAttestPolicyEdit(t, `"version": 3,`, `"version": 4,`)
 	other = []byte(string(other)[:len(other)-2] + " \n}\n")
-	if _, err := store.Offer(other, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, other)); !errors.Is(err, ErrComputePolicyConflict) {
+	if _, err := store.Offer(other, testAttestSign(t, world.keys.release, ComputePolicyNamespace, other)); !errors.Is(err, ErrComputePolicyConflict) {
 		t.Errorf("version 4 with other bytes: %v", err)
 	}
 	if _, err := store.Offer(testAttestPolicyVersion(t, 5), testAttestVector(t, "policy.json.sig")); !errors.Is(err, ErrComputePolicyRefused) {
@@ -1136,8 +1137,7 @@ func TestComputePolicyStoreDropsWhatThisBuildRefuses(t *testing.T) {
 	if _, err := world.open(t, 0).Offer(world.policy(t, 4)); err != nil {
 		t.Fatal(err)
 	}
-	world.verifier = newComputePolicyVerifier(DefaultAttestSettings(), nil, ComputePolicyNamespace, false)
-	world.verifier.roots = append(world.verifier.roots, world.keys.otherRelease.PublicKey())
+	world.verifier = newComputePolicyVerifier(DefaultAttestSettings(), world.keys.otherRelease.Public(), ComputePolicyNamespace, false)
 	reopened := world.open(t, 0)
 	if reopened.Newest() != nil || reopened.HighestSeen() != 4 {
 		t.Errorf("a refused state: newest %v, highest %d", reopened.Newest(), reopened.HighestSeen())
@@ -1174,12 +1174,9 @@ func TestComputePolicySourceBuildCarriesNoReleaseCopy(t *testing.T) {
 	}
 }
 
-// On a Sidecar the component is constructed with it, serves no policy in a build from this tree, and refuses every
-// offer, since the build pins no release key.
-func TestSidecarComputePolicyStoreRefusesWithNoRoot(t *testing.T) {
-	if computePolicyReleaseKeys != "" {
-		t.Skip("this build pins a release key")
-	}
+// On a Sidecar the component is constructed with it, serves no policy in a build from this tree, and refuses a policy
+// signed by keys other than the app releases' own, which every build pins.
+func TestSidecarComputePolicyStoreRefusesOtherKeys(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
 	settings := testSidecarSettings(newTestSidecarPlatform())
 	settings.Attest = DefaultAttestSettings()
@@ -1194,7 +1191,11 @@ func TestSidecarComputePolicyStoreRefusesWithNoRoot(t *testing.T) {
 		t.Errorf("a source build's store: %v, %d", store.Newest(), store.HighestSeen())
 	}
 	document := testAttestPolicyDocument(t)
-	if _, err := store.Offer(document, testAttestVector(t, "policy.json.sig")); !errors.Is(err, errComputePolicyNoRoot) {
-		t.Errorf("an offer to a build with no root: %v", err)
+	name := "policy.json.sig"
+	if computePolicyStagingBuild {
+		name = "policy.json.staging.sig"
+	}
+	if _, err := store.Offer(document, testAttestVector(t, name)); !errors.Is(err, errComputePolicySignature) {
+		t.Errorf("an offer by the test keys: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,5 +35,21 @@ func TestComputePolicyReleaseEmbeddingUsesBuildNamespace(t *testing.T) {
 		default:
 			t.Error("an entry outside this build's release policy copy was embedded")
 		}
+	}
+}
+
+// The path factury/release's compute-policy publishes to is the one this build reads, staging's apart, so neither list
+// is offered to the other's devices.
+func TestComputePolicyBuildReadsItsServingPath(t *testing.T) {
+	want := "https://apt.ur.io/compute/policy/v1"
+	if computePolicyStagingBuild {
+		want = "https://apt.ur.io/compute/policy/staging/v1"
+	}
+	settings := DefaultAttestSettings()
+	if !slices.Equal(settings.FetchBaseUrls, []string{want}) {
+		t.Errorf("this build reads %q, want %q", settings.FetchBaseUrls, want)
+	}
+	if _, err := NewComputePolicyHttpSource(want, nil, settings); err != nil {
+		t.Error(err)
 	}
 }

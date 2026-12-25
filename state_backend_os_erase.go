@@ -109,6 +109,28 @@ func (self *osStoreBackend) eraseNetworkStoreAt(networkId Id, placeId Id) error 
 	return self.removeUnderTreeWithSync(storeTreeName, nil, storePlaceName(networkId, placeId), syncLogoutDirectory)
 }
 
+// See sidecarEraseBackend: false only where the directory isn't there, or reads whole and holds none.
+func (self *osStoreBackend) hasNetworkStoreAt(networkId Id, placeId Id) (bool, error) {
+	has := false
+	err := filepath.WalkDir(filepath.Join(self.directory, storeTreeName, storePlaceName(networkId, placeId)), func(_ string, file fs.DirEntry, err error) error {
+		if err == nil && !file.IsDir() {
+			var info fs.FileInfo
+			if info, err = file.Info(); err == nil && 0 < info.Size() {
+				has = true
+				return fs.SkipAll
+			}
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return false, storeFault(err)
+	}
+	return has, nil
+}
+
 // The sizes of the files of networkId's stores but those at inUse's places, by their names alone. A link counts as itself
 // and isn't followed.
 func (self *osStoreBackend) networkStoresByteCount(networkId Id, inUse []Id) int64 {

@@ -146,7 +146,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if err := GitCheckRefName(GitBranchPrefix + step.Branch); err != nil {
 			return err
 		}
-		covered, err := host.policy.standing(*step)
+		covered, err := host.policy.standing(ctx, *step)
 		if err != nil {
 			return err
 		}
@@ -272,7 +272,7 @@ func (self *threadDecision) finishRepositories(ctx context.Context, host *thread
 		key := threadRepositoryKey(step.Repository)
 		groups[key] = append(groups[key], step)
 		if self.work.standing[step.Thread] {
-			if covered, err := host.policy.standing(step); err != nil || !covered {
+			if covered, err := host.policy.standing(ctx, step); err != nil || !covered {
 				return ErrThreadReviewChanged
 			}
 		}
@@ -389,7 +389,7 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		return ErrThreadInvalid
 	}
 	if self.work.standing[step.Thread] {
-		if covered, err := host.policy.standing(step); err != nil || !covered {
+		if covered, err := host.policy.standing(ctx, step); err != nil || !covered {
 			return ErrThreadReviewChanged
 		}
 	}
@@ -413,7 +413,7 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	// The command hook must also recheck the exact claimed row before each effect.
 	currentClaim := func(ctx context.Context) error {
 		if self.work.standing[step.Thread] {
-			if covered, err := host.policy.standing(step); err != nil || !covered {
+			if covered, err := host.policy.standing(ctx, step); err != nil || !covered {
 				return ErrThreadReviewChanged
 			}
 		}
