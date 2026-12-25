@@ -5,6 +5,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
@@ -94,8 +95,10 @@ func (self *logHostedWorld) adopt(hosted *sidecar.ConfigSequencer) error {
 }
 
 func (self *logHostedWorld) followArgs() *sidecar.ConfigLogFollowArgs {
+	digest := sha256.Sum256(self.world.SignedGenesis())
 	return &sidecar.ConfigLogFollowArgs{
-		Source: logHostedReader{hosted: self.hosted, networkId: self.world.NetworkId()}, Floor: self.tip(self.hosted),
+		Source:        logHostedReader{hosted: self.hosted, networkId: self.world.NetworkId()},
+		GenesisSha256: digest[:], Floor: self.tip(self.hosted),
 		ConfigPushes: func(_ context.Context, after uint64, base *bridge.ProjectionHeader) ([][]byte, error) {
 			return self.world.ConfigPushes(after, base.GetConfigVersion()), nil
 		},
@@ -328,16 +331,20 @@ func TestStorageUpgradeHomeFollowsTheHostedLog(t *testing.T) {
 	for _, stop := range []string{"", "adopt.verified", "adopt.dropped", "adopt.written", "adopt.published"} {
 		for _, pruned := range []bool{false, true} {
 			world := newLogHostedWorld(t)
-			if _, err := world.source.FollowHosted(t.Context(), world.world.NetworkId(), &sidecar.ConfigLogFollowArgs{
-				Source: logHostedReader{hosted: world.hosted, networkId: world.world.NetworkId()}, Floor: world.tip(world.source),
-				ConfigPushes: func(context.Context, uint64, *bridge.ProjectionHeader) ([][]byte, error) { return nil, nil },
-			}); !errors.Is(err, sidecar.ErrConfigHandoffNotStarted) {
-				t.Fatalf("a log that wasn't stopped was followed: %v", err)
-			}
-			if err := world.stop(world.tip(world.source)); err != nil {
+			tip := world.tip(world.source)
+			if err := world.stop(tip); err != nil {
 				t.Fatal(err)
 			}
 			if err := world.adopt(world.hosted); err != nil {
+				t.Fatal(err)
+			}
+			if err := world.source.TakeBackFromHosted(t.Context(), world.world.NetworkId(), world.moveId); err != nil {
+				t.Fatal(err)
+			}
+			if err := world.follow(); !errors.Is(err, sidecar.ErrConfigHandoffNotStarted) {
+				t.Fatalf("a log that wasn't stopped was followed: %v", err)
+			}
+			if err := world.stop(tip); err != nil {
 				t.Fatal(err)
 			}
 			if err := world.follow(); err != nil {
@@ -371,6 +378,43 @@ func TestStorageUpgradeHomeFollowsTheHostedLog(t *testing.T) {
 			if world.appends(world.source) {
 				t.Fatalf("%q, pruned %t: the store that follows appends", stop, pruned)
 			}
+		}
+	}
+}
+
+// A disk brought back from a backup appended for itself while api was away: once the hosted store's log shows another
+// entry there, or a shorter log, the person is told of a fork, and nothing of either log is written over.
+func TestStorageUpgradeOldDiskThatAppendedIsAFork(t *testing.T) {
+	for _, grows := range []bool{false, true} {
+		world := newLogHostedWorld(t)
+		if err := world.adopt(world.hosted); err != nil {
+			t.Fatal(err)
+		}
+		if err := world.appendAt(world.source); err != nil {
+			t.Fatal(err)
+		}
+		if grows {
+			world.world.SetTip(world.tip(world.hosted))
+			for range 2 {
+				if err := world.appendAt(world.hosted); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		before := world.log(world.source)
+		world.source = world.reopenAsking(func() (sidecar.ConfigHostedLog, error) {
+			return sidecar.ConfigHostedLog{State: sidecar.ConfigHostedLogHeld, MigrationId: world.moveId}, nil
+		})
+		if err := world.source.AskHosted(t.Context(), world.world.NetworkId()); err != nil {
+			t.Fatal(err)
+		}
+		_, err := world.source.FollowHosted(t.Context(), world.world.NetworkId(), world.followArgs())
+		var fork *sidecar.ConfigHostedForkError
+		if !errors.As(err, &fork) || !errors.Is(err, sidecar.ErrConfigFork) || !proto.Equal(fork.Own, before.Tip) || !proto.Equal(fork.Hosted, world.tip(world.hosted)) {
+			t.Fatalf("grows %t: %v", grows, err)
+		}
+		if after := world.log(world.source); !slices.EqualFunc(before.Entries, after.Entries, bytes.Equal) {
+			t.Fatalf("grows %t: this store's log changed", grows)
 		}
 	}
 }
