@@ -116,6 +116,9 @@ type EvsWritePathsArgs struct {
 	// the write's one blob budget, which its content, its plans' reads of the previous versions and its diffs share
 	// (owner decision 815): Write's, which its content's copy took first; nil for one writePathsPlanned makes
 	budget *BlobBudget
+	// the pushes the write's first plan found its held writes' versions by, which each later attempt's plan is held to
+	// (EvsPlanArgs.heldPushes); nil for ones writePathsPlanned makes
+	heldPushes map[string][]byte
 	// Keeps the planned change and its base durable before the first segment upload.
 	beforeUpload func(plan *EvsWritePlan) error
 	// the write queue's (evs_queue.go): called with each attempt built, before its statement's first POST, so the
@@ -386,6 +389,11 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		budgeted.budget = self.client.newBlobBudget()
 		args = &budgeted
 	}
+	if args.heldPushes == nil {
+		held := *args
+		held.heldPushes = map[string][]byte{}
+		args = &held
+	}
 	refName := args.RefName
 	if refName == nil {
 		refName = EvsMainRefName
@@ -546,6 +554,7 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
 		Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId, budget: args.budget,
+		heldPushes: args.heldPushes,
 	}
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)
