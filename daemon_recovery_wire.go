@@ -150,6 +150,7 @@ type DaemonRecoverReply struct {
 	ActivatesAfterMs int64                `json:"activates_after_ms,omitempty"`
 	Alone            bool                 `json:"alone,omitempty"`
 	NeedsSignature   bool                 `json:"needs_signature,omitempty"`
+	AgainMs          int64                `json:"again_ms,omitempty"`
 	Waiting          string               `json:"waiting,omitempty"`
 	Repos            []*DaemonRecoverRepo `json:"repos,omitempty"`
 	OfferRotate      bool                 `json:"offer_rotate,omitempty"`
@@ -175,6 +176,9 @@ func newDaemonRecoverReply(recovery *SidecarRecovery, stopped error) *DaemonReco
 	}
 	if !recovery.ActivatesAfter.IsZero() {
 		reply.ActivatesAfterMs = recovery.ActivatesAfter.UnixMilli()
+	}
+	if !recovery.Again.IsZero() {
+		reply.AgainMs = recovery.Again.UnixMilli()
 	}
 	for _, repo := range recovery.Repos {
 		replyRepo := &DaemonRecoverRepo{RepoId: repo.RepoId, Generation: repo.Generation, Leaf: repo.Leaf, SelfJoined: repo.SelfJoined}
@@ -207,6 +211,9 @@ func (self *DaemonRecoverReply) Recovery() *SidecarRecovery {
 	}
 	if self.ActivatesAfterMs != 0 {
 		recovery.ActivatesAfter = time.UnixMilli(self.ActivatesAfterMs)
+	}
+	if self.AgainMs != 0 {
+		recovery.Again = time.UnixMilli(self.AgainMs)
 	}
 	return recovery
 }

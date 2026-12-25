@@ -28,6 +28,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"slices"
@@ -177,10 +178,52 @@ func configCheckOwnerSigned(state *ConfigState, statement *configStatement) erro
 	if state.stopsNextRecovery(statement) {
 		return fmt.Errorf("%w: a suspension that would stop an Owner's next recovery takes another person's signature", ErrConfigAuthority)
 	}
+	if state.suspendsPersonShort(statement) {
+		return fmt.Errorf("%w: a suspension of somebody who manages the network or of their waiting device, or its end, takes k signatures", ErrConfigAuthority)
+	}
 	if memberIds := state.deviceless(statement.body, statement.timeMs); len(memberIds) != 0 {
 		return fmt.Errorf("%w: %s gives %d people more who have no device of their own", ErrConfigRule, statement.signedType, len(memberIds))
 	}
 	return nil
+}
+
+// Whether the statement suspends somebody who manages the network, as a person or by a device of theirs that waits to be let
+// in, or ends that, without the k signatures that it takes for a device of theirs that is in. Nothing that person signs
+// counts meanwhile, nor their recovery code, so somebody with one stolen device could shut out everybody else.
+func (self *ConfigState) suspendsPersonShort(statement *configStatement) bool {
+	var subject []byte
+	switch body := statement.body.(type) {
+	case *bridge.Suspend:
+		subject = body.GetSubject()
+	case *bridge.Unsuspend:
+		subject = body.GetSubject()
+	default:
+		return false
+	}
+	subjectId := configIdOrZero(subject)
+	if !self.memberManages(subjectId) && !self.waitsForManaging(subjectId, statement.timeMs) {
+		return false
+	}
+	targets, _ := configStatementTargets(self, statement)
+	return !self.authorityAt(statement.signers, targets, statement.timeMs)
+}
+
+// Whether an open proposal would let the device in for somebody who manages the network. A device the network holds already
+// is judged by its own row, since a proposal names any id.
+func (self *ConfigState) waitsForManaging(sidecarId Id, timeMs int64) bool {
+	if self.sidecars[sidecarId] != nil {
+		return false
+	}
+	for _, proposal := range self.proposals {
+		if proposal.statement == nil || !proposal.open(timeMs) {
+			continue
+		}
+		admit, ok := proposal.statement.body.(*protocol.SidecarAdmit)
+		if ok && bytes.Equal(admit.GetSidecarId(), sidecarId[:]) && self.memberManages(configIdOrZero(admit.GetMemberId())) {
+			return true
+		}
+	}
+	return false
 }
 
 // Whether a proposed statement takes effect with the signatures it has: k of them count, and one is an Owner's where it
@@ -258,7 +301,7 @@ func configMayTakeOwner(signedType bridge.SignedType) bool {
 	case bridge.SignedType_SIGNED_ADMIN_SET, bridge.SignedType_SIGNED_MEMBER_ADMIT, bridge.SignedType_SIGNED_MEMBER_REVOKE,
 		bridge.SignedType_SIGNED_ROLE_RIGHTS, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, bridge.SignedType_SIGNED_AUTHORITY_COSIGN,
 		bridge.SignedType_SIGNED_INDEXER_SET,
-		bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_SUSPEND, bridge.SignedType_SIGNED_RECOVERY_VETO,
+		bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_SUSPEND, bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_RECOVERY_VETO,
 		bridge.SignedType_SIGNED_SIDECAR_ADMIT:
 		return true
 	}
@@ -327,6 +370,9 @@ func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBy
 		proposed.signers = append(append([]ConfigSigner{}, proposed.signers...), signer)
 		proposed.n, proposed.timeMs = statement.n, statement.timeMs
 		effective = &proposed
+	}
+	if effective == statement && self.suspendsPersonShort(statement) {
+		return fmt.Errorf("%w: %s of somebody who manages the network takes k signatures", ErrConfigAuthority, statement.signedType)
 	}
 	if !self.lacksOwner(effective) && !self.stopsNextRecovery(effective) && (signer.Kind == ConfigSignerRecovery || !self.admitsRecovering(effective)) {
 		return nil

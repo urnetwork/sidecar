@@ -169,6 +169,9 @@ type SidecarRecovery struct {
 	// With ActivatesAfter: the device doesn't get in then as things stand, since an admin or another Owner has to sign too
 	// and nobody has (SidecarRecoveryRule.NeedsSignature).
 	NeedsSignature bool
+	// With NeedsSignature: from when on entering the code again here starts another recovery, which needs nobody else, in
+	// the past where that is now (SidecarRecoveryRule.AgainMs). Zero where that wouldn't help.
+	Again time.Time
 	// What it waits on, for the person, empty for nothing.
 	Waiting string
 	// Each repo KEYS-M2-24's pass left, once anchored.
@@ -516,11 +519,17 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 		result.Waiting = "the admission waits out the recovery window, in which an admin may veto it, and for its cosigns where the network needs more than one admin"
 		rule := sidecarAuthorityRecoveryRule(authority, record.StatementId)
 		result.Alone, result.NeedsSignature = rule.Alone, rule.NeedsSignature
+		if rule.AgainMs != 0 {
+			result.Again = time.UnixMilli(rule.AgainMs)
+		}
 		switch {
 		case rule.StopBy == SidecarStopByOwner && !rule.NeedsSignature:
 			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it. Nobody else has to sign it"
 		case rule.StopBy == SidecarStopByOwner:
 			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it, and for an admin's cosign: a later recovery used the same code, or it was contested. Ask an admin to sign it: ur approve"
+			if !result.Again.IsZero() {
+				result.Waiting += ". Or enter the code again, from " + result.Again.UTC().Format(time.RFC3339) + " on, to start one that nobody else has to sign"
+			}
 		}
 	}
 	return result
@@ -541,12 +550,20 @@ func (self *Sidecar) recoveryEnd(record *sidecarRecoveryRecord, authority Sideca
 	return view.RecoveryEnd(record.filed())
 }
 
-// Whether another statement may be filed in the record's place: it ended by the log as api serves it now. What this
-// device read last may be days old, and a request that seems over by it may have landed, or let the device in, meanwhile.
+// Whether another statement may be filed in the record's place: it ended by the log as api serves it now, or it waits for
+// a signature that another one wouldn't need. What this device read last may be days old, and a request that seems over by
+// it may have landed, or let the device in, meanwhile.
 // An error where the log could not be read, or where this device was removed.
 func (self *Sidecar) recoveryOver(ctx context.Context, record *sidecarRecoveryRecord, authority SidecarAuthority) (bool, error) {
-	if self.admittedBy(authority) || self.recoveryEnd(record, authority) == SidecarRecoveryEndNone {
+	if self.admittedBy(authority) {
 		return false, nil
+	}
+	if self.recoveryEnd(record, authority) == SidecarRecoveryEndNone {
+		if !self.recoveryBetterAgain(record, authority) {
+			return false, nil
+		}
+		recoveryCatchUp(ctx, authority)
+		return !self.admittedBy(authority) && self.recoveryBetterAgain(record, authority), nil
 	}
 	var end SidecarRecoveryEnd
 	var err error
@@ -562,6 +579,15 @@ func (self *Sidecar) recoveryOver(ctx context.Context, record *sidecarRecoveryRe
 		return false, fmt.Errorf("whether the last request is over is not known: %w", err)
 	}
 	return end != SidecarRecoveryEndNone, nil
+}
+
+// Whether the record's recovery waits for a signature that one begun now by the same code wouldn't need.
+func (self *Sidecar) recoveryBetterAgain(record *sidecarRecoveryRecord, authority SidecarAuthority) bool {
+	if record.Phase != SidecarRecoveryPending || !record.Proposal {
+		return false
+	}
+	againMs := sidecarAuthorityRecoveryRule(authority, record.StatementId).AgainMs
+	return againMs != 0 && againMs <= self.statementTime().UnixMilli()
 }
 
 // What is shown of a filed recovery statement.
@@ -704,7 +730,8 @@ func recoveryCatchUp(ctx context.Context, authority SidecarAuthority) {
 }
 
 // Recovers this device by its member's recovery code, in §5.6's and §7.9's order (see the file header): it files the
-// device's admission by the code's key once, again once that one ended (SidecarRecoveryEnd), and on each later call,
+// device's admission by the code's key once, again once that one ended (SidecarRecoveryEnd) or waits for a signature that
+// a new one wouldn't need (SidecarRecovery.Again), and on each later call,
 // once admitted, runs the anchor and then
 // KEYS-M2-24's pass. The code is erased whatever the outcome, and the keys it derives before this answers. origin must
 // be the person's confirmation, on /dev/tty or in an app's UI (D-CORE-13); a recovery key's statements carry no

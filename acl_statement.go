@@ -614,7 +614,8 @@ func (self configAclStatementRules) targets(state *ConfigState, statement *confi
 // An acl statement's effect on TEAM's rows at position n: an OwnerConfirm's signer and position on its sidecar's
 // row, in its confirmation history, lifting a park (TEAM's configConfirmSidecar); live_since for a member device an
 // Unsuspend left standing with no Suspend in force (§7.9's leaves row); key_dropped_at for the live Delegation that
-// admitted a suspended agent (§10.5); and a suspended subject's own forwarding Delegation's key, dropped and returned.
+// admitted a suspended agent (§10.5); a suspended subject's own forwarding Delegation's key, dropped and returned; and that a
+// suspended Owner's recovery goes in by their code alone.
 func configApplyAclEffect(next *configStateBuilder, n uint64, effect AclStatementEffect) {
 	if confirmed := effect.OwnerConfirmed; confirmed != nil {
 		configConfirmSidecar(next, n, configConfirmOwner, confirmed.Signer.Bytes(), confirmed.SidecarId)
@@ -639,6 +640,8 @@ func configApplyAclEffect(next *configStateBuilder, n uint64, effect AclStatemen
 	}
 	for _, subjectId := range effect.SuspendedSubjectIds {
 		configDropForwardingKey(next, subjectId, n)
+		// an Owner as a person, whose code signs nothing meanwhile (config_recovery_owner.go)
+		configEndAlone(next, subjectId)
 	}
 	for _, subjectId := range effect.SuspendedSubjectIds {
 		row := next.sidecar(subjectId)

@@ -46,7 +46,7 @@ func (self *Sidecar) OnlyDevice() SidecarOnlyDevice {
 		return SidecarOnlyDeviceNo
 	}
 	state, err := self.verifiedConfigState()
-	if err != nil || startOverAdmissionAt(state, own.MemberId, identity.SidecarId).By != SidecarAdmitterNobody {
+	if err != nil || startOverAdmissionAt(state, own.MemberId, identity.SidecarId, self.statementTime()).By != SidecarAdmitterNobody {
 		return SidecarOnlyDeviceNo
 	}
 	return SidecarOnlyDeviceAccess
