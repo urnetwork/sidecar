@@ -687,3 +687,51 @@ func TestEvsMirrorAlarmsARollbackOfTheStoreAnImportLeftInUse(t *testing.T) {
 	}
 	check.mirrored(t, mirror, version, chain)
 }
+
+// A clock set back or forward between a sync and an import changes nothing for a head below what the mirror holds either:
+// one the import explains raises no alarm, and one that lies below what the mirror took of the store in use since does.
+func TestEvsMirrorTellsALowerHeadsHistoryWhateverTheClockSaid(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	version, chain := check.world.head()
+	device.clock.advance(time.Hour)
+	sync()
+	device.clock.advance(-time.Hour)
+	check.bringBack(t, check.admin)
+	if _, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if result := sync(); !slices.Equal(result.LowerRefIds, []Id{check.world.refId}) {
+			t.Fatalf("a mirror of what the import took, stamped after it: %+v", result)
+		}
+	}
+	check.mirrored(t, mirror, version, chain)
+	if alarms := evsImportedTestAlarms(device); alarms != 0 {
+		t.Errorf("%d alarms of a head that the import explains", alarms)
+	}
+
+	check = newEvsImportedTestCase(t)
+	device = check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	device.clock.advance(time.Hour)
+	if _, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	device.clock.advance(-time.Hour)
+	check.world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
+	version, chain = check.world.head()
+	// held in part, so that the sync leaves this device's pin at the export's version
+	check.world.push(&evsTestChange{path: "c.txt", content: []byte("c in the new store"), segment: true})
+	check.world.missingObjects = true
+	mirror, sync = check.mirror(t, device)
+	sync()
+	check.mirrored(t, mirror, version, chain)
+	check.world.missingObjects = false
+	check.world.restore(check.export)
+	if _, err := mirror.Sync(t.Context()); err != nil || evsImportedTestAlarms(device) == 0 {
+		t.Errorf("a store in use that went back, mirrored at a time before the import: %d alarms, %v", evsImportedTestAlarms(device), err)
+	}
+	check.mirrored(t, mirror, version, chain)
+}
