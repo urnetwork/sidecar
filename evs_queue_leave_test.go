@@ -179,6 +179,51 @@ func TestEvsQueueCountsAChangeAnImportSetAsideAsLeft(t *testing.T) {
 	}
 }
 
+// A device that a second store left with nothing waiting for it goes to one more island: what still waits for the first
+// store has its repo made anew there, since the one made is on the island it had before, and a repo nothing waits for any
+// more is not made.
+func TestEvsQueueOfADeviceASecondStoreLeftMakesItsReposAnew(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.holder.goAway()
+	writer.queue(t, "notes.txt", []byte("a line"), 1, nil)
+	queue := writer.test.client.writeQueue()
+	goes := func(Id) (string, evsQueueLeftFate) { return "notes", evsQueueLeftGoes }
+	if err := queue.noteLeft(writer.holder.genesis, goes); err != nil {
+		t.Fatal(err)
+	}
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := func() *evsQueueLeft {
+		t.Helper()
+		left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
+		if err != nil || left == nil {
+			t.Fatalf("the note is %+v, %v", left, err)
+		}
+		return left
+	}
+	first := note()
+	first.Repos[0].Made, first.Repos[0].GitDone = true, true
+	first.Repos = append(first.Repos, &evsQueueLeftRepo{RepoId: evsTestId("a repo all of whose changes came"), Name: "done", IslandRepoId: NewId(), Made: true})
+	if err := evsCacheWriteJson(store, evsQueueLeftName, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.noteLeft([32]byte{5}, goes); err != nil {
+		t.Fatal(err)
+	}
+	second := note()
+	if len(second.Repos) != 1 || second.GenesisSha256 != first.GenesisSha256 {
+		t.Fatalf("the second island is to have %d repos, for the store %x", len(second.Repos), second.GenesisSha256[:2])
+	}
+	if repo := second.Repos[0]; repo.RepoId != writer.world.repoId || repo.Name != "notes" || repo.Made || repo.GitDone || repo.IslandRepoId == first.Repos[0].IslandRepoId {
+		t.Errorf("the second island's repo is noted as %+v", repo)
+	}
+	if going := queue.goingCount.Load(); going != 1 {
+		t.Errorf("%d changes are on their way", going)
+	}
+}
+
 // A repo that cannot be made or written yet keeps no other's changes back.
 func TestEvsQueueBringsTheOthersPastARepoThatCannotCome(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)

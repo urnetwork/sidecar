@@ -142,14 +142,23 @@ func (self *evsQueue) noteLeft(genesis [sha256.Size]byte, named func(repoId Id) 
 	return nil
 }
 
-// Writes the note of records, those that go along and those that stay.
+// Writes the note of records, those that go along and those that stay. With none, what an earlier store left still has on
+// its way goes on to the island this device goes to now.
 func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]byte, records []*evsQueueRecord, named func(repoId Id) (string, evsQueueLeftFate)) error {
-	if len(records) == 0 {
-		return nil
-	}
 	left, err := evsCacheReadJson[evsQueueLeft](store, evsQueueLeftName)
 	if err != nil {
 		return err
+	}
+	if left != nil {
+		if err := self.makeLeftAnewWithLock(store, left); err != nil {
+			return err
+		}
+	}
+	if len(records) == 0 {
+		if left == nil {
+			return nil
+		}
+		return self.writeLeftWithLock(store, left)
 	}
 	if left == nil || left.GenesisSha256 != genesis {
 		// what stays of a store left before this one keeps its names
@@ -159,8 +168,6 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 		}
 		left = &evsQueueLeft{Version: evsQueueLeftVersion, GenesisSha256: genesis, Names: names}
 	}
-	// made on the island this device had before the store took it back: the island it goes to now is another
-	left.Repos = slices.DeleteFunc(left.Repos, func(repo *evsQueueLeftRepo) bool { return repo.Made })
 	if left.Names == nil {
 		left.Names = map[string]string{}
 	}
@@ -177,6 +184,24 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 		left.Repos = append(left.Repos, &evsQueueLeftRepo{RepoId: record.RepoId, Name: name, IslandRepoId: NewEvsRepoId()})
 	}
 	return self.writeLeftWithLock(store, left)
+}
+
+// Has each repo of left, the note, made anew: one made already is on the island this device had before the store took it
+// back, and the island it goes to now is another. A repo nothing waits for any more is not made there at all.
+func (self *evsQueue) makeLeftAnewWithLock(store SidecarStore, left *evsQueueLeft) error {
+	waiting, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool { return evsQueueGoesAlong(record, left.GenesisSha256) })
+	if err != nil {
+		return err
+	}
+	left.Repos = slices.DeleteFunc(left.Repos, func(repo *evsQueueLeftRepo) bool {
+		return !slices.ContainsFunc(waiting, func(record *evsQueueRecord) bool { return record.RepoId == repo.RepoId })
+	})
+	for _, repo := range left.Repos {
+		if repo.Made {
+			repo.IslandRepoId, repo.Made, repo.GitDone = NewEvsRepoId(), false, false
+		}
+	}
+	return nil
 }
 
 // Applies the changes noted to the island in use, the store with genesis, and answers whether none is left to apply.
