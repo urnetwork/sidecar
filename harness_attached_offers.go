@@ -182,7 +182,16 @@ func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths, redact: self.attachedRedact, fileClock: self.statementClock()}, nil
+	return &attachedVault{vaultId: id, place: place, agents: agents, repo: repo, paths: paths, redact: self.attachedRedact, fileClock: self.offerFileClock()}, nil
+}
+
+// The sequencer's time, which every device of the person reads alike (statementClock), or the agents' own clock where a
+// test gave them one (SkillSettings.SetClockForTest): the time that passes there passes for the files too.
+func (self *Sidecar) offerFileClock() Clock {
+	if self.settings != nil && self.settings.Skill != nil && self.settings.Skill.clock != nil {
+		return self.settings.Skill.clock
+	}
+	return self.statementClock()
 }
 
 // The time the offer files go by (fileClock).
