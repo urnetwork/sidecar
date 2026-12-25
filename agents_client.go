@@ -817,6 +817,13 @@ func agentsWriteConflict(err error) bool {
 	return errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict)
 }
 
+// Whether evs refused a write of path over something beside it alone, such as a directory another writer began at the
+// same moment (evs_write.go): that says nothing of path, and where nothing stands there the write may be made again.
+func agentsWriteConflictBeside(err error, path string) bool {
+	var conflict *EvsPathConflictError
+	return errors.As(err, &conflict) && !slices.Contains(conflict.Paths, path)
+}
+
 // Retires the card at name (§20.5): its own writer's act, or for a card idle past SkillSettings.RetireAfterIdle any
 // untagged consented device of the member's, setting retired and nothing else. ErrAgentsNotWriter for any other; a card
 // already retired answers as it stands.
