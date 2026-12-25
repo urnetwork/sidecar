@@ -31,6 +31,7 @@ func testUrDaemonLogs(t *testing.T, state string) map[string]string {
 	return logs
 }
 
+// The time every test line here carries.
 func testUrDaemonLogNow() time.Time {
 	return time.Date(2026, 12, 24, 21, 30, 0, 0, time.UTC)
 }
