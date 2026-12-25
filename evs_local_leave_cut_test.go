@@ -298,6 +298,30 @@ func TestEvsQueueOfADeviceLeftAgainMakesItsReposAnew(t *testing.T) {
 	}
 }
 
+// A branch renamed below its old name, as work to work/a, leaves a deletion of the old one that waits too. The branch that
+// git answers for the old name is the new one's, so the old one has nothing to bring.
+func TestEvsQueueOfALeftDeviceBringsABranchRenamedBelowItsOldName(t *testing.T) {
+	own, _ := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
+	dir := left.receiver.clone()
+	tip := left.receiver.commit(dir, map[string]string{"edit.txt": "on work"})
+	for _, name := range []string{"work", "work/a"} {
+		left.writer.world.otherRef([]byte(name))
+	}
+	for _, refspec := range []string{"HEAD:refs/heads/work", ":refs/heads/work", "HEAD:refs/heads/work/a"} {
+		if output, ok := left.receiver.push(dir, "origin", refspec); !ok {
+			t.Fatal(output)
+		}
+	}
+	left.leave(t)
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 {
+		t.Errorf("taken %t, %v, and %d pushes stay", taken, err, stays)
+	}
+	if _, exported := own.export("work/a"); len(exported.Refs) != 1 || exported.Refs[0].Tip != tip {
+		t.Errorf("work/a stands on the island at %+v, want %v", exported.Refs, tip)
+	}
+}
+
 // A mount its record names holds its commits though this start has not opened it, so its pushes wait for it. Without a
 // record nothing holds them.
 func TestEvsQueueOfALeftDeviceWaitsForAMountNotOpened(t *testing.T) {
