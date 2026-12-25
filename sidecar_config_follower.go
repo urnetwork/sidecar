@@ -1785,15 +1785,13 @@ func (self *sidecarConfigFollowerRows) CheckHead(check *ConfigHeadCheck) (*Confi
 }
 
 // The rows of a base the log keeps, the current and previous bases', read beside the follower as BridgeEntries reads
-// entries.
+// entries: it waits for no follow.
 func (self *ConfigClient) keptBaseRows(rowsSha256 [sha256.Size]byte) ([]byte, bool) {
-	self.followLock.Lock()
-	defer self.followLock.Unlock()
 	log := self.configLog.Load()
 	if log == nil {
 		return nil, false
 	}
-	rows, kept := log.baseRows[rowsSha256]
+	rows, kept := log.keptRows(rowsSha256)
 	if !kept {
 		return nil, false
 	}

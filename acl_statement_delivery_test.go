@@ -24,7 +24,7 @@ func TestAclApprovalDeliverySignersAndShape(t *testing.T) {
 	cast := newAclStatementCast()
 	fixture := cast.fixture
 	enclave := fixture.device(cast.member, cast.laptop.Bytes())
-	fixture.admission(enclave).Row.Ephemeral = true
+	fixture.admission(enclave).Ephemeral = true
 	unconsented := fixture.device(cast.admin, nil)
 	state := fixture.state(t)
 	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_SUSPEND,
@@ -96,5 +96,50 @@ func TestApprovalDeliveryThroughTheLog(t *testing.T) {
 		t.Fatalf("an owner's: %v", verdict.Refusal)
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+	net.everyReaderAgrees()
+}
+
+// What an api or a device from before a statement kind does with one, as a build from before ApprovalDelivery does with
+// 0x1110: api refuses it, so nothing is sequenced and its device files it again later. A device that reads one refuses it
+// at its own position, keeps its rows and reads on, past every base that folds it. A base whose tail says that it took
+// effect, as a newer writer's says of one filed while it wrote, stops that device's log as a fork does.
+func TestStatementKindABuildDoesNotName(t *testing.T) {
+	unnamed := bridge.SignedType(0x12FF)
+	net := newTestConfigNet(t)
+	member := net.admitMemberDevice("requester")
+	delivery := aclTestDelivery(member.sidecarId, 4)
+	delivery.Header = net.header()
+	body := testConfigMarshal(t, delivery)
+	signed := testConfigMarshal(t, &bridge.Signed{
+		Body:      body,
+		SignerId:  net.owner.sidecarId.Bytes(),
+		Signature: net.owner.signingKey().Sign(bridge.SignedPurposeAcl, unnamed, body),
+		Type:      uint32(unnamed),
+	})
+	if verdict := net.apiAtTip().Check(signed, net.timeMs+1000); !errors.Is(verdict.Refusal, ErrConfigRule) {
+		t.Fatalf("at api: %v", verdict.Refusal)
+	}
+	before := net.log.State()
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, signed)); !errors.Is(verdict.Refusal, ErrConfigRule) {
+		t.Fatalf("in the log: %v", verdict.Refusal)
+	}
+	at := net.n
+	if !proto.Equal(before.Rows(), net.log.State().Rows()) {
+		t.Error("it moved the rows")
+	}
+	next := aclTestDelivery(member.sidecarId, 4)
+	next.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, next)
+	net.everyReaderAgrees()
+
+	// the entry in the tail, with the statement after it, which this build took
+	rows, threshold := net.statesAt[at-1].Rows(), net.statesAt[at-1].threshold
+	newer := net.makeBaseWithVerdicts(net.owner, rows, at-1, 2, threshold, configEncodeTailVerdicts([]uint8{configTailEffect, configTailEffect}))
+	if _, err := net.newReader().Apply(newer, net.source); !errors.Is(err, ErrConfigFork) {
+		t.Errorf("a base that says it took effect: %v", err)
+	}
+	if verdict := net.fold(net.owner, net.n, 2); !verdict.Accepted() {
+		t.Fatalf("a base that folds it: %v", verdict.Refusal)
+	}
 	net.everyReaderAgrees()
 }

@@ -3,10 +3,12 @@
 package sidecar
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -710,6 +712,62 @@ func TestHarnessDrivenKillsTheDeaf(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.settled(t, HarnessStopError)
+}
+
+// What a harness asks with nobody to ask is answered beside its reader: a harness that waits for its output to be read
+// takes no answer until it was.
+func TestHarnessDrivenAnswersBesideItsReader(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	for _, c := range []struct {
+		name string
+		line string
+		id   string
+	}{
+		{name: HarnessDrivenClaude, line: `{"type":"control_request","request_id":"first","request":{"subtype":"hook_callback"}}`, id: `"first"`},
+		{name: HarnessDrivenClaude, line: `{"type":"control_request","request_id":"second","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}`, id: `"second"`},
+		{name: HarnessDrivenCodex, line: `{"id":101,"method":"item/commandExecution/requestApproval","params":{}}`, id: "101"},
+		{name: HarnessDrivenCodex, line: `{"id":102,"method":"item/tool/requestUserInput","params":{}}`, id: "102"},
+		{name: HarnessDrivenCodex, line: `{"id":103,"method":"item/permissions/requestApproval","params":{}}`, id: "103"},
+		{name: HarnessDrivenCodex, line: `{"id":104,"method":"mcpServer/elicitation/request","params":{}}`, id: "104"},
+		{name: HarnessDrivenCodex, line: `{"id":105,"method":"example/unknown","params":{}}`, id: "105"},
+	} {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			reader.Close()
+			writer.Close()
+		})
+		driven := &HarnessDriven{harness: world.harness, settings: DefaultHarnessDrivenSettings(), input: writer}
+		var link harnessDrivenLink = newHarnessClaudeLink(driven)
+		if c.name == HarnessDrivenCodex {
+			link = newHarnessCodexLink(driven)
+		}
+		received := make(chan error, 1)
+		held := func() bool {
+			// as while a write waits for the harness to read its input
+			driven.inputLock.Lock()
+			defer driven.inputLock.Unlock()
+			go func() { received <- link.receive([]byte(c.line)) }()
+			select {
+			case err := <-received:
+				if err != nil {
+					t.Errorf("%s: %s: %v", c.name, c.line, err)
+				}
+				return false
+			case <-time.After(testScaled(60 * time.Second)):
+				return true
+			}
+		}()
+		if held {
+			t.Fatalf("%s: the answer to %s held up the reader", c.name, c.line)
+		}
+		answer, err := bufio.NewReader(reader).ReadString('\n')
+		if err != nil || !strings.Contains(answer, c.id) {
+			t.Errorf("%s: %s was answered with %q, %v", c.name, c.line, answer, err)
+		}
+	}
 }
 
 // A harness that ends by itself fails the turn with its status and closes Done.

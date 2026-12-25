@@ -20,7 +20,8 @@
 //	          change based on a queued one the version that one landed at, 0 where it removed the path (D-MCP-36's
 //	          IfVersion), and a conflict where that one did not land (EVS_QUEUE_BASE)
 //	deposit   sealed under the drop key then current, its request kept before its first POST and replayed until evs
-//	          answers it (evs_deposit.go's pending), so a kill never makes a second entry
+//	          settles it (evs_deposit.go's pending), so a kill never makes a second entry; no failure of a replay counts
+//	          while evs may still take the statement by its time
 //	outcomes  committed: the push, its version and the path versions kept, the content out of the cache; PATH_CONFLICT,
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
@@ -49,6 +50,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -555,6 +558,25 @@ func (self *evsQueue) judgeAttempt(ctx context.Context, repo *EvsRepo, attempt *
 	return evsQueueOutcomePending, 0, nil
 }
 
+// Whether evs may still take the request's statement at now, by this device's clock: evs judges its time within the post
+// bound either way (§11.8's 5b), and its clock may be behind this one's by as much again. False for a request that does not
+// read, and for a statement that this device's clock, set back since, has yet to come near.
+func (self *evsDepositRequest) timely(now time.Time) bool {
+	message := &protocol.EvsPushRequest{}
+	if err := proto.Unmarshal(self.Request, message); err != nil {
+		return false
+	}
+	statement, err := ParseEvsStatement(message.GetStatement())
+	if errors.Is(err, ErrEvsFormatUnsupported) {
+		statement, err = ParseEvsStatementFormat2(message.GetStatement())
+	}
+	if err != nil {
+		return false
+	}
+	age := now.Sub(time.UnixMilli(statement.Push.GetTimeMs()))
+	return -evsQueueStatementPostBound <= age && age <= 2*evsQueueStatementPostBound
+}
+
 // A deposit's delivery: see the file header's deposit row.
 func (self *evsQueue) deliverDeposit(ctx context.Context, record *evsQueueRecord) error {
 	if record.Body == nil {
@@ -600,13 +622,17 @@ func (self *evsQueue) deliverDeposit(ctx context.Context, record *evsQueueRecord
 	if record.Deposit != nil {
 		// its request is kept: replayed at the next round, and sealed again only once evs settled it (evs_deposit.go). A
 		// depositor reads nothing of its ref (FS-23), so after any other refusal of a replay it stays open whether the
-		// original was accepted: past QueueFailureCount it ends uncertain, so the queue goes on
+		// original was accepted. evs settles each at the latest once the statement's time has passed, so no failure counts
+		// before that; past QueueFailureCount after it the deposit ends uncertain, so the queue goes on
 		if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil ||
 			errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
 			return err
 		}
 		if evsError, ok := EvsErrorOf(err); ok && evsError.storeFull() {
 			// the holder has no room yet: the kept request goes again until it has
+			return err
+		}
+		if record.Deposit.timely(self.client.clock.Now()) {
 			return err
 		}
 		record.Failures += 1

@@ -106,11 +106,11 @@ func TestHarnessHostsMeasureRunningKind(t *testing.T) {
 		t.Fatalf("beside an unmeasured command: shard %q, read %q", room(shard), room(read))
 	}
 	clock.Advance(h.hosts.settings.SampleInterval)
-	sample.At, sample.Available = clock.Now(), sample.Available-2<<30
+	sample.At, sample.Available = clock.Now(), sample.Available-2*1024*1024*1024
 	if _, err := h.hosts.refresh(t.Context(), source, false); err != nil {
 		t.Fatal(err)
 	}
-	if room(shard) != "" || first.memory != harnessHostIncrease(2<<30, h.hosts.settings.PeakMargin) {
+	if room(shard) != "" || first.memory != harnessHostIncrease(2*1024*1024*1024, h.hosts.settings.PeakMargin) {
 		t.Fatalf("after its first sample: %q, peak %d", room(shard), first.memory)
 	}
 }
@@ -128,7 +128,7 @@ func TestHarnessHostsWorkspaceCopyBesideModel(t *testing.T) {
 	}
 	defer model.close()
 	model.startObservation()
-	work := harnessWorkspaceCopyWork(1 << 20)
+	work := harnessWorkspaceCopyWork(1024 * 1024)
 	work.targets = []harnessHostTarget{{id: sample.SidecarId}}
 	room := func(work harnessHostWork) string {
 		h.hosts.stateLock.Lock()
@@ -151,10 +151,10 @@ func TestHarnessHostsMeasureSharedKind(t *testing.T) {
 	clock := newHarnessTestClock()
 	sample := testHarnessHostSample(clock, Id{1})
 	sample.Physical, sample.Logical = 32, 32
-	sample.Total, sample.Available = 256<<30, 240<<30
+	sample.Total, sample.Available = 256*1024*1024*1024, 240*1024*1024*1024
 	h := testHarnessHostPool(t, clock, &sample)
 	source := h.hosts.sources[sample.SidecarId]
-	if err := h.hosts.measure(sample.SidecarId, "bash make link", 40<<30, 1, false); err != nil {
+	if err := h.hosts.measure(sample.SidecarId, "bash make link", 40*1024*1024*1024, 1, false); err != nil {
 		t.Fatal(err)
 	}
 	reserve := func(kind string) *harnessHostLease {
@@ -180,12 +180,12 @@ func TestHarnessHostsMeasureSharedKind(t *testing.T) {
 		shards = append(shards, shard)
 	}
 	clock.Advance(h.hosts.settings.SampleInterval)
-	sample.At, sample.Available = clock.Now(), sample.Available-43<<30
+	sample.At, sample.Available = clock.Now(), sample.Available-43*1024*1024*1024
 	if _, err := h.hosts.refresh(t.Context(), source, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, shard := range shards {
-		if shard.memory != harnessHostIncrease(1<<30, h.hosts.settings.PeakMargin) {
+		if shard.memory != harnessHostIncrease(1024*1024*1024, h.hosts.settings.PeakMargin) {
 			t.Fatalf("a measured shard counts as %d", shard.memory)
 		}
 	}

@@ -216,6 +216,10 @@ func (self *gatewayCallTable) loadOnce() {
 			continue
 		}
 		ended := time.UnixMilli(file.EndedMillis)
+		if now.Before(ended) {
+			// written while the clock was ahead: its life starts now at the latest, and is no longer than any other's
+			ended = now
+		}
 		if life <= 0 || !now.Before(ended.Add(life)) || file.Answer == nil || file.Unjoinable || len(file.BodySha256) != 32 {
 			store.Remove(name)
 			continue

@@ -93,6 +93,31 @@ func TestKeptAnswerEndingAsItIsReadIsDropped(t *testing.T) {
 	}
 }
 
+// A kept answer that was written while the clock was ahead lives no longer than any other once a start finds the clock set
+// back.
+func TestKeptAnswerFromAClockAheadHasOneLife(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	world.router.script(&testGatewayTurn{text: []string{"a whole answer"}, usage: &InferUsage{InputTokens: 9, OutputTokens: 4}})
+	key := map[string]string{"Idempotency-Key": "synthetic-operation-ahead"}
+	world.clock.advance(24 * time.Hour)
+	world.serveAs(context.Background(), world.caller, gatewayResponsesFront{}, testGatewayCodexBody(true), key)
+	world.awaitIdle()
+	world.clock.advance(-24 * time.Hour)
+	world.restart(false)
+	world.fronts.tableOf(context.Background(), world.caller)
+	if count := world.fronts.keptCount(); count != 1 {
+		t.Fatalf("a start found %d kept answers", count)
+	}
+	dropped := make(chan struct{}, 1)
+	world.fronts.tables.dropped = func() { dropped <- struct{}{} }
+	world.clock.advance(world.settings.KeptResponseLife)
+	select {
+	case <-dropped:
+	case <-time.After(testGatewayWait):
+		t.Fatal("the kept answer outlives its life")
+	}
+}
+
 // A clock on which the time of each AfterFunc has come as it is set.
 type testGatewayEndedClock struct {
 	Clock

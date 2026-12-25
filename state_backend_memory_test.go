@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// A log takes one small write for each entry of a record. Copying the whole
-// file each time made a long record's writes slower with every entry (DUE-29),
-// so the file moves only as it doubles, and what a reader opened stays as it was.
+// A log takes one small write for each entry of a record. Copying the whole file each time would make a long record's
+// writes slower with every entry (DUE-29), so the file moves only as it doubles, and what a reader opened stays as it
+// was.
 func TestStateMemoryBackendAppendKeepsPlace(t *testing.T) {
 	backend := NewSidecarMemoryBackend().(*memoryStoreBackend)
 	file, created, err := backend.OpenAppend("log")

@@ -4,8 +4,9 @@
 // handler holds a cent (engine.go's step 6). It reads, in this order:
 //
 //  1. DESIGN §21.7's standing, from the host's AbuseGate memory (ServiceHost.Abuse): a network §21 suspends, or one
-//     in a standing this build does not know, gets no compute either, reason standing; one the gate has not loaded
-//     answers unavailable while the gate loads it off the path, as every §21 gate does;
+//     in a standing this build does not know, gets no compute either, reason standing; one the gate has not loaded is
+//     waited for (ComputeAbuseSettings.StandingWait), since an admission is on no inline path, and answers unavailable
+//     where it did not load in that time;
 //  2. the operator's hold (model's compute_abuse_hold), placed by `sidecarctl compute suspend` through api's staff
 //     route and ended by `sidecarctl compute resume`: the projection {cmp_<network_id>}:a on the host's Redis, which
 //     every broker instance shares, or on a miss the row in Postgres, which it then projects; reason hold. A held
@@ -74,7 +75,7 @@ func computeAbuseHold(request *ComputeRequest) *ComputeRefusal {
 // The standing and the operator's hold, which refuse networkId every admission, an agent-only network's own enclave
 // launch among them (enclaveBrokerInstallation.admitsAgentLaunch). nil admits.
 func (self *ComputeEngine) networkAbuseRefusal(ctx context.Context, networkId sidecar.Id) *ComputeRefusal {
-	standing, loaded := self.host.AbuseOrUnloaded().Standing(connect.Id(networkId))
+	standing, loaded := self.networkStanding(ctx, networkId)
 	if !loaded {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
@@ -89,6 +90,24 @@ func (self *ComputeEngine) networkAbuseRefusal(ctx context.Context, networkId si
 		return &ComputeRefusal{Code: ComputeRefusalSuspended, Reason: ComputeSuspendedReasonHold}
 	}
 	return nil
+}
+
+// An AbuseGate that a request may wait on for a network it has not loaded: model.NetworkAbuseGate in server.
+type ComputeStandingWaiter interface {
+	// Standing, once the network is loaded; ok false where it was not before ctx ended, or where there is none.
+	AwaitStanding(ctx context.Context, networkId connect.Id) (sidecar.AbuseStanding, bool)
+}
+
+// networkId's standing from the host's gate, waited for no longer than the settings say. ok false is not loaded.
+func (self *ComputeEngine) networkStanding(ctx context.Context, networkId sidecar.Id) (sidecar.AbuseStanding, bool) {
+	gate, wait := self.host.AbuseOrUnloaded(), self.abuseSettings().StandingWait
+	waiter, waits := gate.(ComputeStandingWaiter)
+	if !waits || wait <= 0 {
+		return gate.Standing(connect.Id(networkId))
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	return waiter.AwaitStanding(waitCtx, connect.Id(networkId))
 }
 
 // Where a broker reads a network's hold when its projection is absent: compute_abuse_hold, over the engine's Env.
