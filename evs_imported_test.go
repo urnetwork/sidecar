@@ -561,6 +561,48 @@ func TestEvsImportAskItsCallerLeftRaisesNoAlarm(t *testing.T) {
 	}
 }
 
+// A repo whose import is being settled, its ask held open by the store, holds up no read of another repo that came back
+// from the same export.
+func TestEvsImportOfOneRepoWaitsForNoOther(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	device.client.pins.importTurn(evsTestId("another repo")) <- struct{}{}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var content bytes.Buffer
+	if _, err := device.client.Repo(check.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, &content); err != nil || content.String() != "a 2" {
+		t.Errorf("a read while another repo's import is settled: %q %v", content.String(), err)
+	}
+}
+
+// What an ask learned of the store the client has left since says nothing of the store in use: the next read asks that
+// one at once and takes its import, whether the other had said that it keeps none or had answered nothing.
+func TestEvsImportAnswerOfTheStoreLeftIsForgotten(t *testing.T) {
+	for _, answered := range []bool{true, false} {
+		check := newEvsImportedTestCase(t)
+		device := check.device(t, newEvsTestStore(t))
+		check.bringBack(t, check.admin)
+		check.site.serve(nil, check.site.imported)
+		check.site.leaveUnanswered(func(writer http.ResponseWriter, request *http.Request) {
+			device.client.pins.forgetImportAsked()
+			if !answered {
+				writer.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			// as a store that keeps none
+			(&evsImportedTestSite{world: check.world}).ServeHTTP(writer, request)
+		})
+		if _, _, err := evsTestRead(t, device, check.world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) {
+			t.Fatalf("a head of the store left, its ask answered %t: %v", answered, err)
+		}
+		check.site.leaveUnanswered(nil)
+		if got, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil || string(got) != "a 2" {
+			t.Errorf("the store in use after an ask answered %t: %q %v", answered, got, err)
+		}
+	}
+}
+
 // A store in use that answers no ask for a while, but whose heads hide nothing, is read on in, and the pins rise there.
 // Once it answers, the import takes none of that history for a loss, nor that of a ref made since, which the export does
 // not name: only what the old store alone held falls.

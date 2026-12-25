@@ -266,14 +266,17 @@ type evsPinAuthority struct {
 	refReadCounts map[evsRefKey]int
 	refChains     map[evsRefKey]*evsRefChains
 	// per repo, the imports this device settled, and the repos evs answered of, in memory only, that it keeps none to
-	// take (evs_imported.go). importTurn holds one while a read settles one
+	// take (evs_imported.go)
 	repoIdImports     map[Id][]*EvsImportTaken
 	repoIdImportAsked map[Id]bool
 	// per repo, in memory only, the last ask that had no answer, and since when reads are withheld for its import, not
 	// judged yet
 	repoIdImportUnanswered map[Id]*evsImportUnanswered
 	repoIdImportWithheld   map[Id]time.Time
-	importTurn             chan struct{}
+	// how often a client reached another store: what an ask under way then learns is not noted
+	importStoreCount uint64
+	// per repo, a channel that holds one while a read settles the repo's import, made on first use
+	repoIdImportTurn map[Id]chan struct{}
 	// The ERASEs held for an import (evs_erase_kept.go): their files' names per repo, under erasureLock with the files,
 	// and each repo's due ones, under stateLock.
 	erasureLock        sync.Mutex
@@ -328,7 +331,7 @@ func newEvsPinAuthority() *evsPinAuthority {
 
 		repoIdImportUnanswered: map[Id]*evsImportUnanswered{},
 		repoIdImportWithheld:   map[Id]time.Time{},
-		importTurn:             make(chan struct{}, 1),
+		repoIdImportTurn:       map[Id]chan struct{}{},
 
 		repoIdHeldErasures: map[Id]map[string]bool{},
 		repoIdDueErasures:  map[Id]*evsDueErasures{},
