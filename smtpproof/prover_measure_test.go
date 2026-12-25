@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // A clock that only moves when told.
@@ -314,6 +316,29 @@ func TestMeasureClosesDataWhereAUnitCannotProveInTime(t *testing.T) {
 	backend = newTestWitnessBackend()
 	send = testRunSendThrough(t, testTlsLegs()[0], testMxDefaults(), settings, job, backend, backend, nil, measure)
 	testExpectOneTransaction(t, testTlsLegs()[0], send, job)
+}
+
+// A device started again sends with the measure its record holds, and no record opens more DATA than this release allows
+// its kind of device.
+func TestAProverStartedAgainTakesItsRecordedMeasure(t *testing.T) {
+	for _, vector := range []struct {
+		ceiling, recorded, cap uint64
+	}{
+		{ceiling: 100 * 1024, recorded: 9000, cap: 9000},
+		{ceiling: 100 * 1024, recorded: math.MaxUint64, cap: 100 * 1024},
+		{ceiling: 100 * 1024, recorded: 0, cap: 0},
+		{ceiling: 0, recorded: 9000, cap: 0},
+	} {
+		prover, _ := testMeasuringProver(nil)
+		prover.settings.DataProofMaxByteCount = int(vector.ceiling)
+		if prover.sendSettings() != nil {
+			t.Fatal("a prover that has measured nothing would send")
+		}
+		prover.TakeMeasure(&sidecar.SmtpProverMeasure{DataProofBytes: vector.recorded, UnitTime: time.Second})
+		if settings := prover.sendSettings(); settings == nil || uint64(settings.DataProofBytes) != vector.cap {
+			t.Errorf("a record of %d under a ceiling of %d: %+v", vector.recorded, vector.ceiling, settings)
+		}
+	}
 }
 
 func TestMeasuredPositiveDataLimitIsAppliedBeforeMail(t *testing.T) {
