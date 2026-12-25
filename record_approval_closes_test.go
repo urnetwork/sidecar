@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -191,6 +192,33 @@ func TestRequestersMemberCancelsWhatAnotherApproved(t *testing.T) {
 	}
 	if memberId, ok := states.requesterMember(testConfigId("closes nobody")); ok {
 		t.Errorf("an unknown sidecar's member: %s", memberId)
+	}
+}
+
+// A request that this build cannot read, as one a newer build filed, is shown with the answer its log holds, and not as one
+// that still waits: the approver's lists of this build show none of it to answer.
+func TestAnAnswerToARequestThisBuildCannotReadShows(t *testing.T) {
+	net := newTestSpendNet(t)
+	auth := NewRecordAuthView(net.log.State())
+	request := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.member)
+	newer := proto.Clone(request.Request).(*protocol.ApprovalRequest)
+	newer.Version = approvalRequestVersion3 + 1
+	stored := testRecordStored(t, newer)
+	if _, err := ParseStoredApprovalRequest(stored); !errors.Is(err, ErrApprovalVersionUnknown) {
+		t.Fatalf("a request of a version no build here knows: %v", err)
+	}
+	for _, test := range []struct {
+		answer *RecordReadEntry
+		want   ApprovalStatusState
+	}{
+		{answer: net.closesDenial(request, net.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), want: ApprovalStatusDenied},
+		{answer: net.closesCancel(request, net.phone, net.phone.sidecarId), want: ApprovalStatusCancelled},
+	} {
+		approval := &recordProjectionLogApproval{request: newer, stored: stored, closings: []*RecordReadEntry{test.answer}}
+		approval.close(auth)
+		if row := recordProjectionLogApprovalRow(request.ApprovalId(), approval, time.UnixMilli(net.timeMs)); row.State != test.want {
+			t.Errorf("the request reads %s, want %s", row.State, test.want)
+		}
 	}
 }
 
