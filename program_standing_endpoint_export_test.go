@@ -61,7 +61,7 @@ func standingHostFromIdentity(t *testing.T, instance *SidecarInstance, identity 
 	t.Helper()
 	network := identity.NetworkId
 	secrets := instance.secrets(network, sidecarCoreSecretsNamespace)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Clock = clock
 	host := &Sidecar{
 		ctx: t.Context(), instance: instance, networkId: &network, identity: identity, coreSecrets: secrets,

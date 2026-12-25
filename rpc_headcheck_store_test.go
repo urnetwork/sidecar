@@ -622,7 +622,7 @@ func TestHeadCheckNativeStoreClientsFollowVerifiedConfig(t *testing.T) {
 // A new store has its own persisted stops. Returning to the first store picks up its earlier stop again.
 func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Log = NewNoopLogger()
 	running := newSidecarBase(&testSidecarHost{}, settings)
 	running.instance = instance
@@ -699,7 +699,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 		func(t *testing.T) {
 			instance, enrollment := newTestEnrolledInstance(t)
 			log := &testHeadCheckOpenLog{Logger: NewNoopLogger(), errors: make(chan error, 1)}
-			settings := DefaultSidecarSettings()
+			settings := testDefaultSettings()
 			settings.Log = log
 			running := newSidecarBase(&testSidecarHost{}, settings)
 			running.instance = instance
@@ -798,7 +798,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 
 func TestHeadCheckStoreReopensAfterCoalescedSelections(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Log = NewNoopLogger()
 	running := newSidecarBase(&testSidecarHost{}, settings)
 	running.instance = instance

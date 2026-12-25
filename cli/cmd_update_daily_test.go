@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // One daemon of a person's, stepping the daily check.
@@ -403,6 +404,7 @@ func TestUpdateStatusNamesADaemonOfAnotherRelease(t *testing.T) {
 		StateDirectory: directory,
 		SocketPath:     socketPath,
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        testUpdateOld,
 	})
 	if err != nil {

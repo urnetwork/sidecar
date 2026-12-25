@@ -38,6 +38,7 @@ func startApprovalDevicesDaemon(t *testing.T, net *Net, desktop *TestSidecar) *s
 		StateDirectory: directory,
 		SocketPath:     socketPath,
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 	})
 	if err != nil {
