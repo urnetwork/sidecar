@@ -40,12 +40,37 @@ func TestHarnessHostStatusReadsBackWhole(t *testing.T) {
 	}
 	save(sample)
 	kept(sample)
+	clock := &testHarnessHostStatusClock{Clock: world.core.clock}
+	world.core.clock = clock
 	later := sample.clone()
 	later.At, later.Load = sample.At.Add(5*time.Minute), .8
+	clock.ahead = 5 * time.Minute
 	save(later)
 	kept(later)
 	save(sample)
 	kept(later)
+
+	// a reading kept while the clock ran a day ahead stands in the way of none once the clock is right
+	ahead := sample.clone()
+	ahead.At = sample.At.Add(24 * time.Hour)
+	clock.ahead = 24 * time.Hour
+	save(ahead)
+	kept(ahead)
+	clock.ahead = 10 * time.Minute
+	right := sample.clone()
+	right.At, right.Load = sample.At.Add(10*time.Minute), .4
+	save(right)
+	kept(right)
+}
+
+// A clock a set time ahead of another.
+type testHarnessHostStatusClock struct {
+	Clock
+	ahead time.Duration
+}
+
+func (self *testHarnessHostStatusClock) Now() time.Time {
+	return self.Clock.Now().Add(self.ahead)
 }
 
 // DUE-17. A run whose first read of its machine fails keeps the status with the next report, five seconds later and not
