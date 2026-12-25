@@ -160,6 +160,7 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	self.reconcileStoreIdentity(record.identity.SidecarId)
+	self.raiseMissedAlarms()
 
 	identity := record.identity
 	if identity.Generation <= endedGeneration {
