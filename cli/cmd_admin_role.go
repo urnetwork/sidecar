@@ -371,7 +371,8 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 
 // Whom a waiting change lets in or gives a role.
 func urTeamProposalGains(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
-	ids := []sidecar.Id{}
+	// the core's own, whose addresses the signature has to carry, and whoever this ur sees gain
+	ids := slices.Clone(proposal.Gaining)
 	for _, change := range proposal.Roles {
 		if change != nil && urTeamRoleGains(change) {
 			ids = append(ids, change.MemberId)
@@ -385,7 +386,8 @@ func urTeamProposalGains(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
 	if proposal.MemberId != nil && (proposal.Change == sidecar.TeamAccessChangeMemberAdmit || proposal.Change == sidecar.TeamAccessChangeDeviceAdmit) {
 		ids = append(ids, *proposal.MemberId)
 	}
-	return ids
+	slices.SortFunc(ids, sidecar.Id.Cmp)
+	return slices.Compact(ids)
 }
 
 // Everybody whom a waiting change is about, and whoever signed it.

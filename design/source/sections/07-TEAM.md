@@ -506,7 +506,9 @@ AuthorityProposal{statement_type, statement}                           the first
 AuthorityCosign{proposal_id}                                           each further counted signer; a recovery
                                                                          key's restarts the window (Recovery)
 RecoveryVeto{proposal_id}                                              an AdminSet member's admitted device,
-                                                                         the subject's others included; never
+                                                                         the subject's others included; of an
+                                                                         Owner's recovery only another Owner's
+                                                                         or the person's own (Recovery); never
                                                                          the proposed device or a read_only
                                                                          one; countersigned as presence asks
 ProjectionHeader (below)                                               a config writer at S(n-1)
@@ -648,7 +650,8 @@ message IndexerSet {
                                        //   incarnation (DESIGN-COMPUTE.md §11.10; QD-1551, past store's 6)
 }
 message IndexerServices { repeated IndexerService services = 1; }
-enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2; }
+enum IndexerScope { INDEXER_SCOPE_UNSPECIFIED = 0; INDEXER_SCOPE_NETWORK = 1; INDEXER_SCOPE_MEMBER = 2;
+                    INDEXER_SCOPE_HOSTED = 3; }  // HOSTED: no indexer; where the storage comes from while it moves up
 enum IndexerService {                  // a reader ignores a value it does not know; embed comes later
   INDEXER_SERVICE_UNSPECIFIED = 0; INDEXER_SERVICE_MAIL = 1; INDEXER_SERVICE_MIRROR = 2;
   INDEXER_SERVICE_SEARCH = 3;
@@ -1845,6 +1848,10 @@ in the AdminSet           an AuthorityProposal plus k-1 cosigns       at an ApiT
                                                                         entry of its newest recovery-key
                                                                         signature, with no valid veto
 personal network (k = 1)  the proposal alone                          at activation, after 72 h
+an Owner, at any k        the proposal alone, for one new device of   at activation, after 72 h, with no valid
+                            that same Owner (owner decision 1355,       veto
+                            the owner's own; not in the code yet,
+                            2026-12-25)
 before      after ur login (§5.6) the device holds an unadmitted client of M; it may only read the log (GET
 admission   /network/config/projection?after=), submit a recovery-signed statement (POST
             /network/config/delta) and fetch M's recovery wraps under recovery:<member_id> (aud gkm, only
@@ -1868,6 +1875,11 @@ activation  the first ApiTick naming it with time_ms >= T_p + 72 h, once it hold
             effective at the tick's position a, unless a valid veto exists; admins thus always get 72 h to veto
             the last recovery signature, and a proposal whose p lands under 72 h before its not_after_ms expires
             unactivated
+an Owner's  a RecoveryVeto of an Owner's recovery counts only from another Owner's device or from a device of the
+            person whose recovery key it is; Admins' devices show the window without the act (owner decision
+            1343, the owner's own; not in the code yet, 2026-12-25). A SidecarRevoke for compromise of an Owner's device
+            neither voids that Owner's recovery binding nor closes their waiting recovery, unless an Owner signed
+            it (owner decision 1350; not in the code yet)
 valid veto  a RecoveryVeto whose entry lies between o and a, or one a device holds (signed, or verified in
             HeadCheck) whose at.version is >= o and < a, either carrying the countersignature the presence
             row asks of its signer (owner decision 187)
@@ -2171,7 +2183,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 
 **Q-TEAM-10.** Cross-cutting (§5.6, §10.4). May a member's own device alone admit that member's new device? **Decided by owner 2026-11-04 (owner decision 112):** (a) yes, as a scoped statement unless `self_admit` is off; an AdminSet member's new device still needs k of n, its existing device counting as one. It subsumes §10's DeviceAdmit; the signer commits the config group's Add or, if wrapped, a first wrap (owner decisions 128, 144). *Residual:* none.
 
-**Q-TEAM-11.** Cross-cutting (§5.9, §10.8). May a recovery key sign an authority statement? **Decided by owner 2026-11-04 (owner decision 127):** (b) as one signature toward k, after a 72 h window any admin device may veto. Teams with k > 1 still need other signers (owner decision 110); a personal network (k = 1) recovers alone after the window. *Residual:* §2.10's row for an operator colluding with a recovery-code thief: the window bounds admission, not reads, so the code reads at once what §10.8 says it reads, and keychain backups sealed to a code before its rebind or void stay open to it (§5.9).
+**Q-TEAM-11.** Cross-cutting (§5.9, §10.8). May a recovery key sign an authority statement? **Decided by owner 2026-11-04 (owner decision 127):** (b) as one signature toward k, after a 72 h window any admin device may veto. Teams with k > 1 still need other signers (owner decision 110); a personal network (k = 1) recovers alone after the window. *Residual:* §2.10's row for an operator colluding with a recovery-code thief: the window bounds admission, not reads, so the code reads at once what §10.8 says it reads, and keychain backups sealed to a code before its rebind or void stay open to it (§5.9). **Changed by the owner 2026-12-25 for Owners (owner decision 1355):** after the window an Owner's recovery key alone lets in one new device of that Owner, at any k. Every other statement still takes its k signatures.
 
 **Q-TEAM-12.** Cross-cutting (§8, §10, §11.13.1, §20). Who holds and writes a Community network's config repo and authorization log? **Decided by owner 2026-12-01 (owner decision 816):** its own devices, control repos included ("Everything local"): with no store indexer each device's island holds its own, and once one is designated its store indexer runs the same evs service and sequences the network store's log ("Indexer runs evs"); keeping the control repos hosted with content local, the option recommended, and gates enforcing a single store's log through api were not taken (7.9's Local stores; D-TEAM-34 to D-TEAM-39). *Residual:* none.
 
@@ -2248,6 +2260,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 | An admin's leaked recovery code signs authority statements, alone at k = 1 | Low | Critical | the 72 h window from the newest recovery signature, a late cosign included, on every member device; any admin device vetoes; a `RecoveryRebind` of the code's member voids every pending proposal the code signed or cosigned; a server hiding that signature from every admin device defeats the veto, detected on first sight |
 | A stolen recovery code admits a device under a non-admin member at once | Low | High | the member's devices alarm (owner decision 126); `RecoveryRebind` |
 | A compromised AdminSet device gossips a veto backdated before a recovery activation | Low | Medium | devices that applied the activation only alarm; those still before it fork until the log reverses it, by a compromise revocation of the recovered device, whose member then recovers again; admins revoke the vetoing device (7.9) |
+| The only Owner has lost every device, and a thief has their recovery code: nobody can stop the thief's recovery (owner decisions 1343, 1355) | Low | High | accepted by the owner; Admins are told, so they can reach the Owner; a second Owner can stop it |
 | An admin admits a device as a new member's first, consented under §8.5 or JIT | Low | High | the member's real device, parked, alarms; admins re-invite the member |
 | SCIM deprovisioning waits for an admin's signature | Medium | Medium | server denial at once; the console's unsigned-removal list; `scim_signer` on an admin's indexer |
 | No admin device online to sign a member's revocation, or no admitting device online after a reap | Medium | Medium | server denial; own-device revocations commit at once (owner decision 128); the gate refuses writes (412) |

@@ -95,6 +95,8 @@ type BridgeConfigEntry struct {
 	Denials []BridgeDenial
 	// Whether it carried denials and nothing else, so it wants no compile.
 	Pure bool
+	// Whether it was read past a hold (config_held.go), so the log may still bring what stands up to there.
+	PastHold bool
 }
 
 // One denial an entry carried: what BridgeStateSink.Revoke takes.
@@ -372,7 +374,7 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 		}
 		read := bridgeConfigEntryOf(log, entry.Pin.GetVersion())
 		if entry.PastHold {
-			read = &BridgeConfigEntry{N: entry.Pin.GetVersion(), Denials: bridgeEffectDenials(entry.Effects), Pure: true}
+			read = &BridgeConfigEntry{N: entry.Pin.GetVersion(), Denials: bridgeEffectDenials(entry.Effects), Pure: true, PastHold: true}
 		}
 		if read == nil {
 			return
@@ -810,8 +812,9 @@ func (self *BridgeComponent) compileDueAt() time.Time {
 
 // Hands the sink entries read from the log, oldest first: those above the newest it holds with ApplyDeltas, then each
 // denial of every entry above the newest whose denials it was handed, at the entry's own position, never 0. A gap
-// below the first read is filled from the log first. The compile an entry wants is wanted from a reading taken before
-// the sink is handed any of them. On run's goroutine.
+// below the first read is filled from the log first. An entry past a hold hands its denials and moves no position: once
+// a release reads on there, the log hands every entry up to it too. The compile an entry wants is wanted from a reading
+// taken before the sink is handed any of them. On run's goroutine.
 func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 	sink := self.currentSink()
 	if sink == nil || len(reads) == 0 {
@@ -837,7 +840,7 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 		}
 	}
 	for _, read := range reads {
-		if read.N <= self.revokedThrough {
+		if read.N <= self.revokedThrough && !read.PastHold {
 			continue
 		}
 		for _, denial := range read.Denials {
@@ -849,6 +852,9 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 				// a served share whose grant this revokes stands no more, before any compile drops it
 				self.shareMode.revoke(denial.Id)
 			}
+		}
+		if read.PastHold {
+			continue
 		}
 		if !read.Pure {
 			self.wantCompileAt(at)
@@ -919,7 +925,7 @@ func bridgeHeldEntries(log *ConfigLog, tip uint64) []*BridgeConfigEntry {
 			continue
 		}
 		if len(entries) == 0 || entries[len(entries)-1].N != removal.N {
-			entries = append(entries, &BridgeConfigEntry{N: removal.N, Pure: true})
+			entries = append(entries, &BridgeConfigEntry{N: removal.N, Pure: true, PastHold: true})
 		}
 		entry := entries[len(entries)-1]
 		entry.Denials = append(entry.Denials, bridgeEffectDenials(configHeldEffects([]configHeldRemoval{removal}))...)

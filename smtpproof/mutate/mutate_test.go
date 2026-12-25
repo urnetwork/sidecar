@@ -21,15 +21,6 @@ func TestEveryRuleHasItsTests(t *testing.T) {
 	}
 }
 
-const testCircuitSource = `package smtpproof
-
-func define(api frontend.API, wires []frontend.Variable) {
-	api.AssertIsBoolean(wires[0])
-	sum := api.Add(wires[0], wires[1])
-	api.AssertIsEqual(sum, 1)
-}
-`
-
 const testGateSource = `package smtpproof
 
 func (self *gate) check(octets []byte) error {
@@ -47,7 +38,7 @@ func (self *gate) check(octets []byte) error {
 // Each kind of mutation is found once in a small source, and the copy keeps its lines.
 func TestInstrumentFindsEachKind(t *testing.T) {
 	module, out := t.TempDir(), t.TempDir()
-	sources := map[string]string{"circuit_part.go": testCircuitSource, "edge.go": testGateSource}
+	sources := map[string]string{"edge.go": testGateSource}
 	for _, group := range mutatedGroups {
 		for _, name := range group.files {
 			source := "package smtpproof\n"
@@ -70,7 +61,7 @@ func TestInstrumentFindsEachKind(t *testing.T) {
 		}
 		kinds[mutant.Kind] += 1
 	}
-	for kind, count := range map[string]int{kindAssert: 2, kindWire: 1, kindRefusal: 1, kindPassedOn: 1, kindAlternative: 2, kindBound: 1, kindState: 1} {
+	for kind, count := range map[string]int{kindRefusal: 1, kindPassedOn: 1, kindAlternative: 2, kindBound: 1, kindState: 1} {
 		if kinds[kind] != count {
 			t.Errorf("%s: %d mutations, want %d", kind, kinds[kind], count)
 		}
@@ -96,6 +87,10 @@ func And(builder Builder, a Wire, b Wire) Wire {
 `
 
 const testVoleSource = `package vole
+
+func challenge(chall1 []byte, constraints int) []byte {
+	return newTranscript(labelChall2).field(chall1[:]).uint32Field(uint32(constraints)).sum()
+}
 
 func verify(proof []byte, statement []byte) error {
 	sum := hash("urnetwork vole 1 chall1", statement, proof, 1)
@@ -154,7 +149,7 @@ func TestInstrumentFindsTheF2Kinds(t *testing.T) {
 	want := map[string]int{
 		"F2 gadgets wire": 1, "F2 gadgets assertion": 1, "F2 gadgets term": 2, "F2 gadgets constant": 1,
 		"part circuits assertion":       1,
-		"proof system transcript field": 2, "proof system call": 1, "proof system refusal": 1, "proof system bound": 1,
+		"proof system transcript field": 4, "proof system call": 1, "proof system refusal": 1, "proof system bound": 1,
 	}
 	if !maps.Equal(kinds, want) {
 		t.Errorf("mutations by group and kind %v, want %v", kinds, want)

@@ -56,8 +56,8 @@ func TestUrMailStatusPrintsTheSender(t *testing.T) {
 	}
 }
 
-// Where ur has no prover, ur mail status says in plain words that this version sends nothing outside the network, before
-// the day from which the network may, and so does ur mail's help; once a release pins the key set, neither does.
+// Where ur has no prover, as with --ephemeral, ur mail status says in plain words that it sends nothing outside the
+// network, before the day from which the network may. ur mail's help never says so.
 func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
 	status := &sidecar.MailClientStatus{Enabled: true, Sender: sidecar.MailClientSenderStatus{Problem: "synthetic reason of a developer", NoProver: true},
 		Standing: &sidecar.AbuseStatus{Standing: sidecar.AbuseStandingProbation, Verified: true}}

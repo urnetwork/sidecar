@@ -25,36 +25,38 @@ func DaemonFileFindMethod() *DaemonMethod {
 		if err := json.Unmarshal(call.Params, &params); err != nil {
 			return nil, ErrSearchToolArguments
 		}
-		pid := 0
-		if call.Hello != nil {
-			pid = int(call.Hello.PeerPid)
+		guard := daemonCallGuard(daemonNoGuard{})
+		if call.daemon != nil {
+			guard = daemonCallGuardOf(call.daemon, call.Hello)
 		}
-		params.Mail = call.Sidecar.callerFindMail(ctx, pid)
-		out, err := call.Sidecar.FindFiles(ctx, params.FileFindArgs, func(ctx context.Context) error {
-			if pid <= 0 {
-				return errHarnessDesignNotAllowed
-			}
-			return call.Sidecar.TaintAncestorRuns(ctx, pid)
-		})
-		if err != nil {
-			return nil, err
-		}
-		if params.Mail == FileFindMailRun && out.Private {
-			if err := call.Sidecar.MarkAncestorRuns(ctx, pid, daemonContentPrivateMark); err != nil {
-				return nil, err
-			}
-		}
-		return out, nil
+		return daemonFindFiles(ctx, guard, params.FileFindArgs, call.Sidecar.callerFindMail, call.Sidecar.FindFiles)
 	}}
 }
 
-// What a file search of the program pid may use of the mail. The person's own command uses all of it. One that a
-// harness runs, or that nobody can tell, uses it as an MCP session does: only while the person's mcp_mail switch is on.
-func (self *Sidecar) callerFindMail(ctx context.Context, pid int) FileFindMail {
-	if pid <= 0 {
-		return FileFindMailNone
+// The caller's search with find. guard judges the caller by the runs of every hosted network, whichever was asked: an
+// agent of another network's run is none the less one, and what it reads here taints and marks that run. mail says what
+// of the asked network's mail the caller may use.
+func daemonFindFiles(ctx context.Context, guard daemonCallGuard, args FileFindArgs, mail func(ctx context.Context, underHarness bool) FileFindMail,
+	find func(ctx context.Context, args FileFindArgs, taint func(ctx context.Context) error) (*FileFindResult, error)) (*FileFindResult, error) {
+	underHarness := guard.harness(ctx)
+	args.Mail = mail(ctx, underHarness)
+	out, err := find(ctx, args, guard.taintContent)
+	if err != nil {
+		return nil, err
 	}
-	if !self.HarnessAncestor(ctx, pid) {
+	if out.Private && underHarness {
+		// sessions make an answer private as mail does
+		if err := guard.markPrivate(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// What a file search of a caller may use of the mail. The person's own command uses all of it. One that a harness runs,
+// or that nobody can tell, uses it as an MCP session does: only while the person's mcp_mail switch is on.
+func (self *Sidecar) callerFindMail(ctx context.Context, underHarness bool) FileFindMail {
+	if !underHarness {
 		return FileFindMailPerson
 	}
 	read, err := self.ModelsKey(ctx)

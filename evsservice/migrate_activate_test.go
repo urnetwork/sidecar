@@ -341,6 +341,7 @@ func TestMigrateMergePlacementBindsTheSourceGenesis(t *testing.T) {
 	fixture := newEvsFixture(t)
 	repoId, admin := testId("cross-log repo"), testId("cross-log admin")
 	fixture.projectRepo(repoId, admin)
+	fixture.engine.deps.GateViews = &hostedStorageTestGateViews{networkId: sidecar.Id(fixture.networkId), sidecarIds: []sidecar.Id{admin}}
 	migrationId := testId("cross-log move")
 	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "?migration=merge-" + sidecar.EvsKeyId(migrationId)
 	token := fixture.token(admin, repoScope(repoId, "admin"))
@@ -360,4 +361,72 @@ func TestMigrateMergePlacementBindsTheSourceGenesis(t *testing.T) {
 		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 	requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), token, nil),
 		http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+}
+
+// A gate's view of a network in which the hosted designations of sidecarIds stand.
+type hostedStorageTestGateViews struct {
+	networkId  sidecar.Id
+	sidecarIds []sidecar.Id
+}
+
+type hostedStorageTestView struct {
+	sidecar.GkmAuthView
+	sidecarIds []sidecar.Id
+}
+
+func (self *hostedStorageTestGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, EvsAuthAnswer) {
+	if networkId != self.networkId {
+		return nil, EvsAuthUnknown
+	}
+	return &hostedStorageTestView{sidecarIds: self.sidecarIds}, EvsAuthAllowed
+}
+
+func (self *hostedStorageTestView) HostedStorageSources() []sidecar.ConfigIndexer {
+	sources := []sidecar.ConfigIndexer{}
+	for i, sidecarId := range self.sidecarIds {
+		sources = append(sources, sidecar.ConfigIndexer{SidecarId: sidecarId, At: uint64(i + 1)})
+	}
+	return sources
+}
+
+// A repo of another log comes only from a device whose storage moves here by the network's own log; its admin alone
+// brings none, and nothing of a refused one is placed.
+func TestMigrateMergeArrivalNeedsADesignation(t *testing.T) {
+	repoId, admin, other := testId("undesignated repo"), testId("undesignated admin"), testId("designated other device")
+	genesis := sha256.Sum256([]byte("another log"))
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId) + "?migration=merge-" + sidecar.EvsKeyId(testId("undesignated move")) +
+		"&source_genesis=" + hex.EncodeToString(genesis[:])
+	for _, step := range []struct {
+		name       string
+		networkId  sidecar.Id
+		sidecarIds []sidecar.Id
+		status     int
+		code       protocol.EvsRefusalCode
+	}{
+		{name: "no designation", networkId: testId("network-a"), status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING},
+		{name: "another device's", networkId: testId("network-a"), sidecarIds: []sidecar.Id{other}, status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING},
+		{name: "a log that is not loaded", networkId: testId("network-b"), sidecarIds: []sidecar.Id{admin}, status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE},
+		{name: "its own", networkId: testId("network-a"), sidecarIds: []sidecar.Id{other, admin}, status: http.StatusOK},
+	} {
+		fixture := newEvsFixture(t)
+		fixture.projectRepo(repoId, admin)
+		fixture.engine.deps.GateViews = &hostedStorageTestGateViews{networkId: step.networkId, sidecarIds: step.sidecarIds}
+		recorder := fixture.serve(http.MethodPut, path, fixture.token(admin, repoScope(repoId, "admin")), nil)
+		if recorder.Code != step.status {
+			t.Errorf("%s: %d, want %d", step.name, recorder.Code, step.status)
+			continue
+		}
+		if step.status == http.StatusOK {
+			if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+				t.Errorf("%s: placed %v", step.name, state)
+			}
+			continue
+		}
+		if code := refusalOf(t, recorder).GetCode(); code != step.code {
+			t.Errorf("%s: refused with %v", step.name, code)
+		}
+		if _, err := sidecar.ReadEvsRepoPlace(t.Context(), fixture.rawCluster("meta-1"), repoId); !errors.Is(err, sidecar.ErrEvsRepoNotPlaced) {
+			t.Errorf("%s: a refused arrival is placed: %v", step.name, err)
+		}
+	}
 }

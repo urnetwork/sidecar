@@ -386,11 +386,15 @@ func (self *DaemonGoAppsBackends) agentRun(ctx context.Context, call *DaemonCall
 	if !call.UnderHarness(ctx) {
 		return nil, nil
 	}
-	if self.AncestorRun == nil || call.Agent == nil || call.Agent.Id == nil {
+	if self.AncestorRun == nil || call.Agent == nil || call.Agent.Id == nil || call.Hello == nil {
 		return nil, ErrDaemonGoAppsNoRun
 	}
 	runId, err := self.AncestorRun(ctx, call)
 	if err != nil || runId == nil {
+		return nil, errors.Join(ErrDaemonGoAppsNoRun, err)
+	}
+	if beside, err := call.Sidecar.callerRunsBeside(ctx, int(call.Hello.PeerPid)); err != nil || 0 < len(beside) {
+		// what the app gives would reach another network's run as well, which its own run can't taint
 		return nil, errors.Join(ErrDaemonGoAppsNoRun, err)
 	}
 	return call.Sidecar.goAppAgentRun(ctx, *runId, call.Agent)

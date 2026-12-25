@@ -13,6 +13,7 @@
 //	order     has no meaning for access, since grants add up (§8.2). Moving a rule moves it with the comment above it
 //	people    a group's list is edited by address. A group that a directory keeps (group:<name>@<domain>) is the
 //	          directory's
+//	roles     the Team's own are edited in acl_policy_edit_roles.go
 //	left      somebody who left the network is still named by the document, which no save takes then (§8.8). AclPolicyEditPersonDrop
 //	          takes that address out of everything these edits reach
 //
@@ -128,13 +129,19 @@ type AclPolicyEdit struct {
 	// a check's: "accept" or "deny" and its text, or "src" for the whole test
 	List  string `json:"list,omitempty"`
 	Check string `json:"check,omitempty"`
+	// a role of the Team's own, and what an added or changed one is, whole. An added one has its id in Role
+	RoleId *Id         `json:"role_id,omitempty"`
+	Role   *AclOwnRole `json:"role,omitempty"`
+	// a built-in role, and the range it gets, "" for none (acl_policy_edit_roles.go)
+	BuiltIn string `json:"built_in,omitempty"`
+	Range   string `json:"range,omitempty"`
 }
 
 // An edit that can't be made as it stands.
 type AclPolicyEditRefusal struct {
 	// its place among the edits, -1 for a part of the document that none of them wrote
 	Edit int `json:"edit"`
-	// the field of AclPolicyRuleFields, "email", "group", or "" for the whole
+	// the field of AclPolicyRuleFields, "email", "group", a role's "name", "range" or "built_in", or "" for the whole
 	Field string `json:"field,omitempty"`
 	// an AclPolicyRefused* value
 	Reason string `json:"reason"`
@@ -155,6 +162,8 @@ type AclPolicyEditChange struct {
 	After  string `json:"after,omitempty"`
 	Group  string `json:"group,omitempty"`
 	Email  string `json:"email,omitempty"`
+	// a role's name, a built-in one's as TeamAccess has it
+	Role string `json:"role,omitempty"`
 }
 
 // The document with the edits in it.
@@ -482,7 +491,7 @@ func ApplyAclPolicyEdits(source []byte, edits []*AclPolicyEdit) (*AclPolicyEdite
 		return nil, err
 	}
 	if _, err := ParseAclPolicy(document); err != nil {
-		if len(edits) == 1 && edits[0] != nil && edits[0].Rule != nil {
+		if len(edits) == 1 && edits[0] != nil && (edits[0].Rule != nil || edits[0].Role != nil) {
 			// each field is good by itself, and they do not go together
 			self.refuse(0, "", "", AclPolicyRefusedRule, err)
 			return self.edited, nil
@@ -514,10 +523,10 @@ func ApplyAclPolicyEdits(source []byte, edits []*AclPolicyEdit) (*AclPolicyEdite
 	return self.edited, nil
 }
 
-// The first edit of a rule that the readers refuse by itself, -1 for none.
+// The first edit of a rule or a role that the readers refuse by itself, -1 for none.
 func aclPolicyEditRefused(source []byte, edits []*AclPolicyEdit) int {
 	for i, edit := range edits {
-		if edit == nil || edit.Rule == nil {
+		if edit == nil || edit.Rule == nil && edit.Role == nil {
 			continue
 		}
 		if alone, err := ApplyAclPolicyEdits(source, []*AclPolicyEdit{edit}); err == nil && len(alone.Refusals) != 0 {
@@ -552,7 +561,7 @@ func (self *aclPolicyEditor) document() ([]byte, error) {
 			return nil, err
 		}
 		brackets := []byte("[]")
-		if list.key == "groups" {
+		if list.key == "groups" || list.key == "tagOwners" {
 			brackets = []byte("{}")
 		}
 		members := top.editList(document)
@@ -577,6 +586,8 @@ func (self *aclPolicyEditor) apply(i int, edit *AclPolicyEdit) error {
 		return self.applyDrop(i, edit)
 	case AclPolicyEditCheckRemove:
 		return self.applyCheck(i, edit)
+	case AclPolicyEditRoleAdd, AclPolicyEditRoleSet, AclPolicyEditRoleRemove, AclPolicyEditRoleRange:
+		return self.applyRole(i, edit)
 	}
 	return fmt.Errorf("%w: an edit of no kind", errAclPolicyEditDocument)
 }
@@ -1007,8 +1018,11 @@ func (self *aclPolicyEditor) applyGroup(i int, edit *AclPolicyEdit) error {
 		if item == nil {
 			return nil
 		}
-		if roles := self.top.member("roles"); roles != nil &&
-			bytes.Contains(self.scanner.text[roles.valueStart:roles.valueEnd], aclHujsonEditString(group.String())) {
+		_, roles, err := self.roles()
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(roles, func(role *AclOwnRole) bool { return role.Group == group.String() }) {
 			self.refuse(i, "group", group.String(), AclPolicyRefusedRole, nil)
 			return nil
 		}
