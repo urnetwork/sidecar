@@ -523,7 +523,7 @@ func mcpRunTool[In, Out any](
 		return nil, nil, covering.covered, errMcpMatcher
 	}
 	if matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher) ||
-		matcher.Matches([]byte(envelope.Source)) {
+		matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, covering.covered, errMcpResultSecret
 	}
 	resource := result.resourceUri()
@@ -569,7 +569,7 @@ func mcpRunReleaseTool[In, Out any](
 	}
 	// nil matches the redactor's token forms alone
 	var matcher *sidecar.SecretMatcher
-	if matcher.Matches(data) || matcher.Matches([]byte(envelope.Source)) {
+	if matcher.Matches(data) || matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, false, errMcpResultSecret
 	}
 	shaped, shapedBytes, err := mcpShapeResult(envelope, mcpProtocolVersion(request), catalog.settings.ResultByteCount, "")

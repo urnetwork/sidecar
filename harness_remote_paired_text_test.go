@@ -43,6 +43,8 @@ func (self *testSshPaired) queued() (texts []string, origins []*HarnessOrigin) {
 	return texts, origins
 }
 
+// A person's text reaches an agent of a paired device as the person's own. A prompt for an agent at work is refused and
+// queued nowhere, and the link takes the next text.
 func TestHarnessPersonTextReachesAPairedDevicesAgent(t *testing.T) {
 	paired := newTestSshPaired(t)
 	paired.running(t)

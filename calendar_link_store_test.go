@@ -24,6 +24,8 @@ type testCalendarLinkRepos struct {
 	*testDeviceSealDevice
 	// whether the world's evs takes versionless files; true unless a test says otherwise
 	versionless bool
+	// what a wait for that answer gives in its place, nil for the answer
+	awaitVersionless func(ctx context.Context, timeout time.Duration) (bool, error)
 	// the repos this device created
 	created []Id
 }
@@ -51,6 +53,13 @@ func (self *testCalendarLinkRepos) deleteRepo(ctx context.Context, repoId Id) er
 
 func (self *testCalendarLinkRepos) versionlessAdmitted() bool {
 	return self.versionless
+}
+
+func (self *testCalendarLinkRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
+	if self.awaitVersionless != nil {
+		return self.awaitVersionless(ctx, timeout)
+	}
+	return self.versionless, nil
 }
 
 // Records which member's repos were scanned and lets a test supersede a read after it has fetched a record.
@@ -1002,7 +1011,25 @@ func TestCalendarLinkStoreRefusals(t *testing.T) {
 	if len(desktop.repos.created) != created {
 		t.Fatal("a refused save made a repo")
 	}
-	desktop.repos.versionless = true
+	desktop.repos.awaitVersionless = func(context.Context, time.Duration) (bool, error) { return false, ErrEvsFormat2GateUnknown }
+	if _, err := desktop.store.Save(ctx, testCalendarLinkCaldavArgs("work", "an app password")); !errors.Is(err, ErrEvsFormat2GateUnknown) || errors.Is(err, errCalendarLinkVersionless) {
+		t.Fatalf("a save where the network's answer never came: %v", err)
+	}
+	if len(desktop.repos.created) != created {
+		t.Fatal("a save with no answer made a repo")
+	}
+	// an answer that comes meanwhile keeps the link, though asking once would have refused it
+	desktop.repos.awaitVersionless = func(_ context.Context, timeout time.Duration) (bool, error) {
+		if timeout != DefaultCalendarSettings().LinkGateWaitMax || timeout <= 0 {
+			t.Errorf("a save waits %v for the answer", timeout)
+		}
+		return true, nil
+	}
+	if _, err := desktop.store.Save(ctx, testCalendarLinkCaldavArgs("late", "an app password")); err != nil {
+		t.Fatalf("a save whose answer came late: %v", err)
+	}
+	created = len(desktop.repos.created)
+	desktop.repos.versionless, desktop.repos.awaitVersionless = true, nil
 	if _, err := desktop.store.Save(ctx, &CalendarLinkSaveArgs{Confirmed: true, Label: "feed", Form: CalendarLinkFormIcs, Url: "https://feeds.calendar.example", Calendar: &CalendarLinkCalendar{Name: "Feed"}}); !errors.Is(err, ErrCalendarLinkInvalid) {
 		t.Fatalf("an ics address in the URL: %v", err)
 	}

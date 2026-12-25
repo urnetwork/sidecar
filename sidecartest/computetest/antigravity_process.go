@@ -48,7 +48,7 @@ const (
 	fakeAntigravitySettings = "settings.json"
 	fakeAntigravityMethod   = "google-login"
 	fakeAntigravityAccount  = "_antigravity/account"
-	fakeAntigravityMaxLine  = 8 << 20
+	fakeAntigravityMaxLine  = 8 * 1024 * 1024
 
 	fakeAntigravityModeDefault = "default"
 	fakeAntigravityModeEdits   = "accept-edits"

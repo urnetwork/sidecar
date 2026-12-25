@@ -338,6 +338,8 @@ func (self *aclTestRun) subjects(selector AclSelector, label string) ([]AclSubje
 		if err != nil {
 			return nil, "a group whose users resolve does not hold"
 		}
+		// one the state does not hold, as who left the network, has no device to stand for
+		memberIds = slices.DeleteFunc(memberIds, func(memberId Id) bool { return self.probes.Member(memberId) == nil })
 		subjects := []AclSubject{}
 		for i, memberId := range memberIds {
 			subjects = append(subjects, self.probes.memberDevice(fmt.Sprintf("%s.member[%d]", label, i), memberId, false))

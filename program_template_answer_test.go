@@ -8,6 +8,7 @@ import (
 	"testing"
 )
 
+// A finding that waits for its person takes a yes or a no from them alone, and its card shows what either does.
 func TestTemplateFindingTakesYesOrNo(t *testing.T) {
 	for _, answer := range []string{templateAnswerYes, templateAnswerNo} {
 		world := newHarnessThreadTestWorld(t, true)

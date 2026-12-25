@@ -1058,9 +1058,39 @@ func TestConnectionSaveRefusals(t *testing.T) {
 	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a token"))); !errors.Is(err, errConnectionVersionless) {
 		t.Errorf("outside format 2's gate: %v", err)
 	}
+	desktop.repos.awaitVersionless = func(context.Context, time.Duration) (bool, error) { return false, ErrEvsFormat2GateUnknown }
+	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a token"))); !errors.Is(err, ErrEvsFormat2GateUnknown) ||
+		errors.Is(err, errConnectionVersionless) {
+		t.Errorf("a save where the network's answer never came: %v", err)
+	}
 	for _, device := range []*testConnectionDevice{desktop, readOnly, tagged, empty, phone} {
 		if len(device.repos.created) != 0 {
 			t.Errorf("%s made a repo for a refused save", device.id)
 		}
+	}
+}
+
+// A login a service gave is not lost because this device has not heard yet whether its network can keep it: the save
+// waits for the answer, within its bound, where asking once would have refused it.
+func TestConnectionSaveWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
+	_, _, _, desktop := newTestConnectionWorld(t)
+	waits := 0
+	desktop.repos.versionless = false
+	desktop.repos.awaitVersionless = func(_ context.Context, timeout time.Duration) (bool, error) {
+		waits += 1
+		if timeout != DefaultOauthSettings().ConnectionGateWaitMax || timeout <= 0 {
+			t.Errorf("a save waits %v for the answer", timeout)
+		}
+		return true, nil
+	}
+	entry, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "personal", []byte("a token")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waits != 1 {
+		t.Errorf("the save waited for the answer %d times", waits)
+	}
+	if opened := desktop.openToken(t, entry.RepoId); string(opened) != "a token" {
+		t.Errorf("the saved login opened as %q", opened)
 	}
 }

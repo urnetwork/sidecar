@@ -112,7 +112,7 @@ func (self *Sidecar) followAct(ctx context.Context, pins []*bridge.AuthPin) {
 	}
 	timeout := self.settings.ActFollowTimeout
 	if timeout <= 0 {
-		timeout = 10 * time.Second
+		timeout = DefaultSidecarSettings().ActFollowTimeout
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

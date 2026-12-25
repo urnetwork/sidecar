@@ -138,6 +138,18 @@ func TestAdminMembersRoleIsHeldForTheAdminInboxsKeys(t *testing.T) {
 		!strings.Contains(tty.written.String(), "lose what the admin inbox holds?") {
 		t.Fatalf("a change by a person who read what is lost: exit %d, %v: %s%s", code, target.loses, stdout, stderr)
 	}
+
+	// a repo that would lose what was moved into it holds the change as well, and the question speaks of it
+	moved := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Moved: true, Name: "synthetic notes", Keys: sidecar.InboxKeysNobody}
+	target.inboxes = []*sidecar.InboxKeys{moved}
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(t.Context(), words); code != urExitFailed || len(target.changes) != 1 || !strings.Contains(tty.written.String(), moved.Notice()) {
+		t.Fatalf("a change held for a moved repo: exit %d, changes %v, shown %q", code, target.changes, tty.written.String())
+	}
+	if code := cli.main(t.Context(), append(words, "--lose-inboxes")); code != urExitOk || !slices.Equal(target.loses, []bool{true, true}) ||
+		!strings.Contains(tty.written.String(), "lose what the lines above name?") {
+		t.Fatalf("a change by a person who read which repo loses what: exit %d, %v, shown %q", code, target.loses, tty.written.String())
+	}
 }
 
 func TestApproveCosignsAMemberProposalAsShown(t *testing.T) {

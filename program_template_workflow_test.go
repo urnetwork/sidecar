@@ -25,6 +25,7 @@ type testTemplateJob struct {
 	Steps []struct{ Run string }
 }
 
+// The jobs of a workflow's YAML, by name.
 func testTemplateWorkflowJobs(t *testing.T, text string) map[string]testTemplateJob {
 	t.Helper()
 	var workflow struct {

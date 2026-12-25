@@ -1137,7 +1137,11 @@ func (self *AgentsTools) checkShared(send *AgentSendArgs) error {
 	if self.args.ScanSharedWrite == nil {
 		return nil
 	}
-	for _, text := range []string{send.Subject, send.Body} {
+	texts := []string{send.Subject, send.Body}
+	for _, ref := range send.Refs {
+		texts = append(texts, ref.Path)
+	}
+	for _, text := range texts {
 		if matches, err := self.args.ScanSharedWrite([]byte(text)); err != nil || len(matches) != 0 {
 			return ErrAgentMessageSecret
 		}

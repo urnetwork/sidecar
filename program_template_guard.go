@@ -172,7 +172,7 @@ func templateDirectiveText(line, marker string, suppression bool) string {
 		}
 		pattern := templateDirectiveRules()
 		switch marker {
-		case "//lint:ignore", "//lint:file-ignore", "eslint-disable", "swiftlint:disable", "//strykerdisable", "biome-ignore":
+		case "//lint:ignore", "//lint:file-ignore", "eslint-disable", "swiftlint:disable", "//strykerdisable", "biome-ignore", "#pyright:", "#basedpyright:", "#mypy:":
 			pattern = templateDirectiveSpacedRules()
 		}
 		text += strings.TrimRight(pattern.FindString(rest), ":./- ")
@@ -190,14 +190,33 @@ func templateDirectiveText(line, marker string, suppression bool) string {
 // suppression question can never authorize deleting or disabling a test.
 func (self *templateGuard) directive(line string) (string, bool) {
 	text := templateDirective(line)
-	for _, marker := range []string{"t.skip(", "t.skipf(", "t.skipnow(", "@pytest.mark.skip", "pytest.skip(", "xfail", ".only(", ".only.", ".skip(", ".skip.", "#[ignore", "@disabled", "xctskip", "xit(", "xdescribe(", "fit(", "fdescribe(", "@ignore", "@retry", "retries:", "retry:", "reruns=", ".retry(", ".retries("} {
+	for _, marker := range []string{"t.skip(", "t.skipf(", "t.skipnow(", "@pytest.mark.skip", "pytest.skip(", "xfail", ".only(", ".only.", ".skip(", ".skip.", "#[ignore", "@disabled", "xctskip", "xit(", "xdescribe(", "fit(", "fdescribe(", "@ignore", "@retry", "retries:", "retry:", "reruns=", ".retry(", ".retries(",
+		// a test that passes because it fails
+		"it.fails(", "test.fails(", "it.failing(", "test.failing(", "unittest.expectedfailure", "@expectedfailure", "xctexpectfailure", "withknownissue"} {
 		if templateDirectiveIndex(text, marker) >= 0 {
 			return marker, false
 		}
 	}
-	for _, marker := range []string{"//nolint", "//lint:ignore", "//lint:file-ignore", "#noqa", "#type:ignore", "#pyright:ignore", "eslint-disable", "@ts-ignore", "@ts-expect-error", "#[allow(", "#![allow(", "#[expect(", "#![expect(", "swiftlint:disable", "@suppress", "//strykerdisable", "ast-grep-ignore", "biome-ignore", "istanbulignore", "pragma:nocover", "//nosec", "#nosec", "nosonar"} {
+	for _, marker := range []string{"//nolint", "//lint:ignore", "//lint:file-ignore", "#noqa", "#type:ignore", "#pyright:ignore", "eslint-disable", "@ts-ignore", "@ts-expect-error", "#[allow(", "#![allow(", "#[expect(", "#![expect(", "swiftlint:disable", "@suppress", "//strykerdisable", "ast-grep-ignore", "biome-ignore", "istanbulignore", "pragma:nocover", "//nosec", "#nosec", "nosonar",
+		// a whole file's or a formatter's own, which one line of a finding never shows
+		"#ruff:noqa", "#flake8:noqa", "#basedpyright:ignore", "@ts-nocheck", "@file:suppress", "@file:[suppress", "swiftformat:disable", "swift-format-ignore", "prettier-ignore",
+		"#fmt:off", "#fmt:skip", "rustfmt::skip", "mutants::skip", "ktlint-disable"} {
 		if templateDirectiveIndex(text, marker) >= 0 {
 			return marker, true
+		}
+	}
+	// a type checker's settings for one file, in a comment of it: only strict asks for more
+	for _, marker := range []string{"#pyright:", "#basedpyright:", "#mypy:"} {
+		if i := templateDirectiveIndex(text, marker); i >= 0 && text[i+len(marker):] != "strict" {
+			return marker, true
+		}
+	}
+	// an attribute under a condition, which may always hold
+	if _, attribute, ok := strings.Cut(text, "[cfg_attr("); ok {
+		for _, marker := range []string{"allow(", "expect("} {
+			if templateDirectiveIndex(attribute, marker) >= 0 {
+				return "[cfg_attr(", true
+			}
 		}
 	}
 	for _, marker := range self.suppressions {

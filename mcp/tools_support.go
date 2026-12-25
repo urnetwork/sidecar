@@ -76,6 +76,8 @@ func mcpSupportFilesRoot(call *McpCall, file *sidecar.RunFile) string {
 var (
 	errMcpSupportUnavailable = NewMcpError(McpCodeUnavailable,
 		"support cannot be reached from this network now; reach support through the app's form", true)
+	errMcpSupportUnchecked = NewMcpError(McpCodeFailedPrecondition,
+		"nothing was sent: the scan that keeps secrets and what your person hides out of a message cannot run now, so tell them", false)
 	errMcpSupportArguments = NewMcpError(McpCodeInvalidArguments,
 		"support_send takes text, and optionally entry (an item's id), kind (bug, feature, question, praise, security, other, review or fix_check), rating (with review, 1 to 5), worked (with fix_check, yes or no), logs, and files: at most 3 paths beneath your worktree, UTF-8 text, PNG or JPEG", false)
 	errMcpSupportNoAgent = NewMcpError(McpCodeRefused,
@@ -226,6 +228,8 @@ func mcpSupportError(err error) error {
 	switch {
 	case errors.As(err, &refusal):
 		return NewMcpError(McpCodeRefused, refusal.Error(), refusal.Refusal == sidecar.SupportRefusalRateLimited)
+	case errors.Is(err, sidecar.ErrSupportUnchecked):
+		return errMcpSupportUnchecked
 	case errors.Is(err, sidecar.ErrSupportUnavailable):
 		return errMcpSupportUnavailable
 	}

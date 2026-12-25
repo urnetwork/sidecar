@@ -695,6 +695,10 @@ func headCheckFetched(state headCheckState, mine *headCheckMine) (headCheckState
 		}
 		switch headCheckRelate(auth, myPin, fetch.pin) {
 		case headCheckRelationAhead:
+			if headCheckReadPast(auth, fetch.pin) {
+				// served, though this device refuses to go there
+				continue
+			}
 			fetch.askIfDue(mine, myPin, &step)
 			pending = append(pending, fetch)
 		case headCheckRelationConflict:
@@ -723,6 +727,11 @@ func (self *headCheckState) servedOrForked(mine *headCheckMine, myPin *bridge.Au
 		return
 	}
 	switch headCheckRelate(mine.sources.Auth, myPin, self.withheld.pin) {
+	case headCheckRelationAhead:
+		if headCheckReadPast(mine.sources.Auth, self.withheld.pin) {
+			self.withheld = nil
+			step.served = true
+		}
 	case headCheckRelationSame, headCheckRelationOnChain, headCheckRelationUnkept:
 		self.withheld = nil
 		step.served = true
@@ -747,7 +756,7 @@ func headCheckProved(state headCheckState, mine *headCheckMine, pin *bridge.Auth
 	if !headCheckPinValid(myPin) {
 		return state, headCheckStep{}
 	}
-	if headCheckRelate(auth, myPin, pin) != headCheckRelationAhead {
+	if headCheckRelate(auth, myPin, pin) != headCheckRelationAhead || headCheckReadPast(auth, pin) {
 		// reached or answered by api meanwhile, which the fetch rows judge
 		return headCheckFetched(state, mine)
 	}

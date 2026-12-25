@@ -12,8 +12,9 @@
 //	             IPv6's neighbor discovery, which the host interface needs to keep its address. The policy drops the
 //	             rest
 //	forward      a container's packets only from its own address, never IPv6, never to TCP 25, and only into the tun,
-//	             under direct to the host interfaces too, never into another container's veth; replies back to it. The
-//	             policy drops the rest
+//	             under direct to the host interfaces too, never into another container's veth; replies back to it, from
+//	             the tun alone but under direct, so a connection opened under direct carries nothing either way once
+//	             the mode is another. The policy drops the rest
 //	output       loopback; TCP 25 refused on every other interface in every mode, beside the providers' own rule; the
 //	             tun; each admitted veth; the daemon's own marked transport, the mark connect puts on every socket of
 //	             the daemon's (connect, api, evs, the broker), which ur tun's policy rule keeps off the tun; DHCP's
@@ -240,13 +241,15 @@ func EnclaveFirewallRuleset(plan *EnclaveFirewallPlan, settings *EnclaveFirewall
 			line(2, "iifname %s meta nfproto ipv6 drop", veth)
 		}
 		line(2, "tcp dport %d drop", enclaveFirewallSmtpPort)
-		line(2, "ct state established,related accept")
 		for _, network := range plan.Containers {
 			veth := quote(network.HostInterface)
 			line(2, "iifname %s oifname %s accept", veth, tun)
 			if plan.Mode != EnclaveEgressDirect {
+				// replies from the tun alone, so a connection opened under direct ends with it, both ways
+				line(2, "iifname %s oifname %s ct state established,related accept", tun, veth)
 				continue
 			}
+			line(2, "oifname %s ct state established,related accept", veth)
 			// under direct to the host interfaces too, never into another container's veth
 			for _, other := range plan.Containers {
 				if other != network {

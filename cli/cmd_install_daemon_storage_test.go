@@ -405,8 +405,8 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 		state := filepath.Join(t.TempDir(), "state")
 		// its store, the second one a move makes beside it, and another network's, which is not in the size
 		object := filepath.Join(state, "store", networkId.String(), "log", "object")
-		for name, byteCount := range map[string]int{object: 2 << 20, filepath.Join(state, "store", networkId.String()+"-0123456789abcdef", "log", "object"): 1 << 20,
-			filepath.Join(state, "store", sidecar.NewId().String(), "log", "object"): 5 << 20} {
+		for name, byteCount := range map[string]int{object: 2 * 1024 * 1024, filepath.Join(state, "store", networkId.String()+"-0123456789abcdef", "log", "object"): 1024 * 1024,
+			filepath.Join(state, "store", sidecar.NewId().String(), "log", "object"): 5 * 1024 * 1024} {
 			if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 				t.Fatal(err)
 			}

@@ -127,6 +127,8 @@ var (
 	errUrTunYield = errors.New("ur tun yields to the app's bridge")
 	// The tun is closed.
 	errUrTunClosed = errors.New("ur tun is down")
+	// A dial to an address of the network that ur tun has no route for on this host.
+	errUrTunCarriesNot = errors.New("ur tun has no route on this host for the address")
 	// A read dropped segments its batch had no room for; the read goes on.
 	errUrTunSegmentsDropped = errors.New("segments dropped")
 	// The default route stays off the tun where the plan takes it, for the reason it wraps; the sync tries again.

@@ -70,6 +70,10 @@ type OauthSettings struct {
 	LabelMaxByteCount int
 	// The connections a member keeps (§25.6): at most 16, each its own secret repo.
 	ConnectionMaxCount int
+	// How long a new connection waits to hear whether the network can keep its login, before it asks the service and
+	// before it saves what the service gave: a device asks core again after each change to the network, and knows no
+	// answer until then. 10 s, PlanSettings.SignInGateWaitMax's; zero asks once.
+	ConnectionGateWaitMax time.Duration
 	// The token entries one connection.json keeps (§25.6's tokens): at most 8, a reading past the most a definition's
 	// clients give (desktop and ios for a per_platform one, any for a per_client one), so a record a newer build
 	// widened still reads. A record with more is refused.
@@ -93,6 +97,9 @@ type OauthSettings struct {
 	// While it waits on another device's strict attempt, a device reads the record again at least every 2 s, a
 	// reading, besides each change its repo's watch reports (CONN-M13-06).
 	StrictAttemptPollInterval time.Duration
+	// A strict token's presentation goes on without the call that asked for it, to its answer's write (oauth_present.go):
+	// at most 2 minutes, a reading, past an exit's replacements and a store that comes back. Positive.
+	StrictPresentTimeout time.Duration
 	// A rotating definition's new refresh token (Microsoft's) is written back only once the stored one is 7 days old,
 	// so an hour of refreshes shows storage no write (§25.6).
 	RotatingWriteBackAge time.Duration
@@ -255,6 +262,7 @@ func DefaultOauthSettings() *OauthSettings {
 
 		LabelMaxByteCount:         32,
 		ConnectionMaxCount:        16,
+		ConnectionGateWaitMax:     10 * time.Second,
 		ConnectionTokenMaxCount:   8,
 		ConnectionWriteRetryCount: 3,
 		ListRepoWait:              250 * time.Millisecond,
@@ -262,6 +270,7 @@ func DefaultOauthSettings() *OauthSettings {
 		RefreshAttemptIdByteCount: 16,
 		StrictAttemptWait:         30 * time.Second,
 		StrictAttemptPollInterval: 2 * time.Second,
+		StrictPresentTimeout:      2 * time.Minute,
 		RotatingWriteBackAge:      7 * 24 * time.Hour,
 		RefreshBeforeExpiry:       2 * time.Minute,
 		AccessTokenMaxAge:         time.Hour,
