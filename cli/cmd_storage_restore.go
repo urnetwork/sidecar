@@ -6,7 +6,8 @@
 //	                                was made, which devices it knows and what is lost, and after the person's yes restores
 //	                                it with the words. This computer may read and write 72 hours later
 //	ur storage restore              says how far the restore is, and goes on with it by the words, entered again: once this
-//	                                computer is let in, which ends every other device's access
+//	                                computer is let in, which ends every other device's access. Where the export held a
+//	                                request open by the same words, it then asks for new words, which close that one
 //	ur storage restore --cancel     stops what runs. The same export goes on with it
 //	ur storage restore --give-up    removes what a stopped restore wrote
 //	ur storage restore --start-new  starts new, empty storage instead, before anything was restored
@@ -47,6 +48,8 @@ const (
 	urStorageRestoreLapsed   urStorageRestoreStep = "lapsed"
 	urStorageRestoreWaiting  urStorageRestoreStep = "waiting"
 	urStorageRestoreAdmitted urStorageRestoreStep = "admitted"
+	// every other device is removed, and new words close the request that the export held open by the old ones
+	urStorageRestoreNewCode urStorageRestoreStep = "new_code"
 )
 
 func urStorageRestoreStepOf(status *sidecar.DaemonStorageRestoreStatus) urStorageRestoreStep {
@@ -59,6 +62,8 @@ func urStorageRestoreStepOf(status *sidecar.DaemonStorageRestoreStatus) urStorag
 		return urStorageRestoreNone
 	case status.Phase != sidecar.StorageRestoreAloneLocked:
 		return urStorageRestoreUnknown
+	case status.Admitted && status.NeedsNewCode:
+		return urStorageRestoreNewCode
 	case status.Admitted:
 		return urStorageRestoreAdmitted
 	case status.Lapsed:
@@ -151,6 +156,9 @@ func runUrStorageRestore(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return self.goOn(ctx, step)
 	case urStorageRestoreWaiting:
 		self.tellWaiting(status)
+		return nil
+	case urStorageRestoreNewCode:
+		self.tellNewCode()
 		return nil
 	}
 	if dir == "" {
@@ -374,6 +382,9 @@ func (self *urStorageRestore) goOn(ctx context.Context, step urStorageRestoreSte
 	case urStorageRestoreWaiting:
 		self.tellWaiting(status)
 		return nil
+	case urStorageRestoreNewCode:
+		self.tellNewCode()
+		return nil
 	case urStorageRestoreNone:
 		self.cli.printf("Your storage is back, on this computer alone. ur keychain recovery-rotate gives you new 12 words\n")
 		return nil
@@ -384,6 +395,11 @@ func (self *urStorageRestore) goOn(ctx context.Context, step urStorageRestoreSte
 func (self *urStorageRestore) tellWaiting(status *sidecar.DaemonStorageRestoreStatus) {
 	self.cli.printf("Your storage is restored and waiting.\n")
 	self.tellDates(status.AdmitsAtMs, status.LapsesAtMs)
+}
+
+func (self *urStorageRestore) tellNewCode() {
+	self.cli.printf("Your storage is back, and one step is left. This export holds an open request to let in a device by your 12 words.\n")
+	self.cli.printf("Get new words, which close it: ur keychain recovery-rotate. Until then no other device can use this storage.\n")
 }
 
 func (self *urStorageRestore) tellDates(admitsAtMs int64, lapsesAtMs int64) {

@@ -39,6 +39,7 @@ func TestARestoresStandingCrossesTheDaemonWhole(t *testing.T) {
 		"waiting":                {Phase: StorageRestoreAloneLocked, Alone: &StorageAloneStatus{Locked: true, AdmitsAt: &admitsAt, LapsesAt: &lapsesAt}},
 		"lapsed":                 {Phase: StorageRestoreAloneLocked, Alone: &StorageAloneStatus{Locked: true, Lapsed: true}},
 		"admitted":               {Phase: StorageRestoreAloneLocked, Alone: &StorageAloneStatus{Locked: true, Admitted: true}},
+		"a new code is left":     {Phase: StorageRestoreAloneLocked, Alone: &StorageAloneStatus{Locked: true, Admitted: true, NeedsNewCode: true}},
 	} {
 		encoded, err := json.Marshal(newDaemonStorageRestoreStatus(standing))
 		if err != nil {

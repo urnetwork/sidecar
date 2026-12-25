@@ -140,6 +140,8 @@ func testUrRestoreAt(step urStorageRestoreStep) *sidecar.DaemonStorageRestoreSta
 		status.AdmitsAtMs, status.LapsesAtMs = export.AdmitsAtMs, export.LapsesAtMs
 	case urStorageRestoreAdmitted:
 		status.Admitted = true
+	case urStorageRestoreNewCode:
+		status.Admitted, status.NeedsNewCode = true, true
 	}
 	return status
 }
@@ -273,6 +275,8 @@ func TestStorageRestoreGoesOnFromWhereItStands(t *testing.T) {
 		{step: urStorageRestoreLapsed, after: waiting, wants: []string{"The three days start over", "You can read and write again from"}},
 		{step: urStorageRestoreAdmitted, after: testUrRestoreAt(urStorageRestoreNone),
 			wants: []string{"This computer is let in.", "Your storage is back, on this computer alone."}},
+		{step: urStorageRestoreAdmitted, after: testUrRestoreAt(urStorageRestoreNewCode),
+			wants: []string{"This computer is let in.", "one step is left", "ur keychain recovery-rotate"}},
 	} {
 		// why the restore before it ended is no answer to this one
 		at := testUrRestoreAt(c.step)
@@ -295,6 +299,11 @@ func TestStorageRestoreGoesOnFromWhereItStands(t *testing.T) {
 	restore := newTestUrRestore(t, true, []*sidecar.DaemonStorageRestoreStatus{waiting})
 	if code := restore.run(t); code != urExitOk || len(restore.restores.acts()) != 0 || !strings.Contains(restore.stdout.String(), "Your storage is restored and waiting.") {
 		t.Errorf("while it waits: exit %d: %q", code, restore.stdout)
+	}
+	// nor once new words are what is left
+	restore = newTestUrRestore(t, true, []*sidecar.DaemonStorageRestoreStatus{testUrRestoreAt(urStorageRestoreNewCode)})
+	if code := restore.run(t); code != urExitOk || len(restore.restores.acts()) != 0 || !strings.Contains(restore.stdout.String(), "ur keychain recovery-rotate") {
+		t.Errorf("with new words left: exit %d: %q", code, restore.stdout)
 	}
 }
 
@@ -347,7 +356,7 @@ func TestStorageRestoreStartsNewStorageOnlyWhereNoneWasRestored(t *testing.T) {
 			t.Errorf("%+v", acts[0])
 		}
 	}
-	for _, step := range []urStorageRestoreStep{urStorageRestoreNone, urStorageRestoreStopped, urStorageRestoreWaiting, urStorageRestoreAdmitted} {
+	for _, step := range []urStorageRestoreStep{urStorageRestoreNone, urStorageRestoreStopped, urStorageRestoreWaiting, urStorageRestoreAdmitted, urStorageRestoreNewCode} {
 		restore := newTestUrRestore(t, true, []*sidecar.DaemonStorageRestoreStatus{testUrRestoreAt(step)}, "y")
 		if code := restore.run(t, "--start-new"); code != urExitFailed || len(restore.restores.acts()) != 0 {
 			t.Errorf("%s: exit %d, %d acts", step, code, len(restore.restores.acts()))

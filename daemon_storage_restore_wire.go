@@ -72,10 +72,11 @@ type DaemonStorageRestoreStatus struct {
 	// store opens a while after the sign-in, and an act closes it for its time
 	InUse bool `json:"in_use,omitempty"`
 	// with the phase locked
-	Admitted   bool  `json:"admitted,omitempty"`
-	Lapsed     bool  `json:"lapsed,omitempty"`
-	AdmitsAtMs int64 `json:"admits_at_ms,omitempty"`
-	LapsesAtMs int64 `json:"lapses_at_ms,omitempty"`
+	Admitted     bool  `json:"admitted,omitempty"`
+	NeedsNewCode bool  `json:"needs_new_code,omitempty"`
+	Lapsed       bool  `json:"lapsed,omitempty"`
+	AdmitsAtMs   int64 `json:"admits_at_ms,omitempty"`
+	LapsesAtMs   int64 `json:"lapses_at_ms,omitempty"`
 	// with the phase stopped: when the export was made that goes on with it, and what a give-up removes
 	StoppedExportTimeMs int64 `json:"stopped_export_time_ms,omitempty"`
 	StoppedByteCount    int64 `json:"stopped_byte_count,omitempty"`
@@ -109,7 +110,7 @@ func newDaemonStorageRestoreStatus(standing *StorageRestoreAloneStanding) *Daemo
 		Reason: StorageRestoreAloneReasonOf(state.Err), ReasonAct: state.ErrAct, Export: newDaemonStorageRestoreExport(state.Export),
 	}
 	if alone := standing.Alone; alone != nil {
-		status.Admitted, status.Lapsed = alone.Admitted, alone.Lapsed
+		status.Admitted, status.NeedsNewCode, status.Lapsed = alone.Admitted, alone.NeedsNewCode, alone.Lapsed
 		if alone.AdmitsAt != nil && alone.LapsesAt != nil {
 			status.AdmitsAtMs, status.LapsesAtMs = alone.AdmitsAt.UnixMilli(), alone.LapsesAt.UnixMilli()
 		}
@@ -150,7 +151,7 @@ func (self *DaemonStorageRestoreStatus) Standing() *StorageRestoreAloneStanding 
 	}}
 	switch self.Phase {
 	case StorageRestoreAloneLocked:
-		standing.Alone = &StorageAloneStatus{Locked: true, Admitted: self.Admitted, Lapsed: self.Lapsed}
+		standing.Alone = &StorageAloneStatus{Locked: true, Admitted: self.Admitted, NeedsNewCode: self.NeedsNewCode, Lapsed: self.Lapsed}
 		if self.AdmitsAtMs != 0 && self.LapsesAtMs != 0 {
 			admitsAt, lapsesAt := time.UnixMilli(self.AdmitsAtMs), time.UnixMilli(self.LapsesAtMs)
 			standing.Alone.AdmitsAt, standing.Alone.LapsesAt = &admitsAt, &lapsesAt
