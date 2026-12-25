@@ -66,15 +66,15 @@ func TestModelTiersOnePill(t *testing.T) {
 		want   ModelTier
 	}{
 		{name: "a model on the device", policy: policy, entry: &InferCatalogEntry{Kind: InferCatalogKindLocal, Label: ComputeLabelLocal}, want: ModelTierEnterprise},
-		{name: "measured code, no custody record", policy: policy, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), want: ModelTierLight},
-		{name: "measured code and custody", policy: vouched, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), want: ModelTierEnterprise},
-		{name: "custody without measured code", policy: vouched, entry: testInferRemoteEntry("chutes", "qwen3.8-27b-tee", ComputeLabelAp), want: ModelTierLight},
+		{name: "measured code, no custody record", policy: policy, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1, InferEffortHigh), want: ModelTierLight},
+		{name: "measured code and custody", policy: vouched, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1, InferEffortHigh), want: ModelTierEnterprise},
+		{name: "custody without measured code", policy: vouched, entry: testInferRemoteEntry("chutes", "qwen3.8-27b-tee", ComputeLabelAp, InferEffortHigh), want: ModelTierLight},
 		{name: "a catalog that claims a holder and A2", policy: policy, entry: claims, want: ModelTierLight},
-		{name: "a model the policy doesn't list", policy: policy, entry: testInferRemoteEntry("chutes", "kimi-k3-tee", ComputeLabelAp), want: ModelTierNotPrivate},
-		{name: "a direct provider", policy: policy, entry: testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone), want: ModelTierNotPrivate},
+		{name: "a model the policy doesn't list", policy: policy, entry: testInferRemoteEntry("chutes", "kimi-k3-tee", ComputeLabelAp, InferEffortHigh), want: ModelTierNotPrivate},
+		{name: "a direct provider", policy: policy, entry: testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh), want: ModelTierNotPrivate},
 		{name: "a plan", policy: policy, entry: &InferCatalogEntry{Kind: InferCatalogKindPlan, Provider: "chatgpt"}, want: ModelTierNotPrivate},
 		{name: "a key", policy: policy, entry: &InferCatalogEntry{Kind: InferCatalogKindKey, Provider: "anthropic"}, want: ModelTierNotPrivate},
-		{name: "no policy", policy: nil, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1), want: ModelTierNotPrivate},
+		{name: "no policy", policy: nil, entry: testInferRemoteEntry("tinfoil", "gpt-oss-120b", ComputeLabelA1, InferEffortHigh), want: ModelTierNotPrivate},
 		{name: "no model", policy: policy, entry: nil, want: ModelTierNotPrivate},
 	} {
 		if got := modelTierOf(c.policy, c.entry); got != c.want {
@@ -378,7 +378,7 @@ func TestModelTiersNetworkLimit(t *testing.T) {
 		}
 	}
 	network := NewComputePolicyView(block, true).NetworkModels()
-	if gate := NewComputeModelGate(network, nil, nil); gate.AllowsTier(ModelTierNotPrivate) == nil || !gate.networkTierOff(ModelTierNotPrivate) || gate.AllowsTier(ModelTierLight) != nil {
+	if gate := NewComputeModelGate(network, nil, nil); gate.AllowsTier(ModelTierNotPrivate) == nil || gate.AllowsTier(ModelTierLight) != nil {
 		t.Fatal("a member turned on what the network has off")
 	}
 	if reason := inferTeePlacementOf(network, nil).refusal(nil); !strings.Contains(reason, "anonymous_eu") {

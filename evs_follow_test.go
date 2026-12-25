@@ -164,7 +164,9 @@ func TestEvsFollowBeginsBeforeItsFolder(t *testing.T) {
 	}
 }
 
-// From each change on, a follower gets exactly what came after it, also from the middle of a push of several files.
+// From each change on, a follower gets exactly what came after it, also from the middle of a push of several files. The
+// name of a file that is gone is in the push that created it alone, so from a point between the two its removal is a
+// rescan.
 func TestEvsFollowGoesOnAfterEachChange(t *testing.T) {
 	writer := newEvsFollowTestWriter(t)
 	writer.mustWrite(t, "docs/before", "one")
@@ -186,13 +188,19 @@ func TestEvsFollowGoesOnAfterEachChange(t *testing.T) {
 	if len(all.Changes) != 6 || all.Rescan {
 		t.Fatalf("it was told %v", texts(all.Changes))
 	}
+	// docs/b is created in the first push, whose last change is the third, and removed by the fifth change
+	const createdThrough, removed = 2, 4
 	for i, change := range all.Changes {
 		after, err := writer.follow(t, "docs", change.Since).Next(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := texts(after.Changes), texts(all.Changes[i+1:]); after.Rescan || !slices.Equal(got, want) {
-			t.Errorf("after change %d it was told %v, want %v", i, got, want)
+		want, rescan := texts(all.Changes[i+1:]), createdThrough <= i && i <= removed
+		if rescan {
+			want = texts(all.Changes[min(i+1, removed):removed])
+		}
+		if got := texts(after.Changes); after.Rescan != rescan || !slices.Equal(got, want) {
+			t.Errorf("after change %d it was told %v, a rescan %t, want %v, %t", i, got, after.Rescan, want, rescan)
 		}
 	}
 }
@@ -233,6 +241,21 @@ func TestEvsFollowTellsWhatItCannotName(t *testing.T) {
 			t.Errorf("following from %q: %v", made, err)
 		}
 	}
+}
+
+// A folder that was removed and made again while nobody followed is a rescan: its listing has the files of the new one
+// alone, and nobody told which the old one had.
+func TestEvsFollowKnowsNoFolderFromAfterItsRemoval(t *testing.T) {
+	writer := newEvsFollowTestWriter(t)
+	writer.mustWrite(t, "docs/deep/a", "one")
+	writer.mustWrite(t, "docs/deep/b", "one")
+	since := writer.follow(t, "docs", "").point.String()
+	writer.removeFolder(t, "docs/deep")
+	writer.mustWrite(t, "docs/deep/a", "two")
+	late := writer.follow(t, "docs", since)
+	late.wants(t, "a folder that was made anew unseen", "rescan")
+	writer.removeFolder(t, "docs/deep")
+	late.wants(t, "the same folder, removed after the rescan", "removed deep/a")
 }
 
 // A push whose record evs no longer has is a rescan, and one that it can't serve for now is read again, with nothing
@@ -325,17 +348,27 @@ func TestEvsFollowTreeKeepsNamesByFolder(t *testing.T) {
 	tree.empty("")
 	tree.add("", "a", false)
 	tree.add("", "deep", true)
-	if _, all := tree.remove("deep", false); all {
+	if _, all := tree.remove("deep", false, 9); all {
 		t.Error("a folder that was never listed gave up its files")
 	}
 	tree.add("", "deep", true)
 	tree.empty("deep")
 	tree.add("deep", "b", false)
 	tree.add("", "deeper", false)
-	if files, all := tree.remove("deep", false); !all || !slices.Equal(files, []string{"deep/b"}) {
+	if files, all := tree.remove("deep", false, 9); !all || !slices.Equal(files, []string{"deep/b"}) {
 		t.Errorf("the folder gave up %v, %t", files, all)
 	}
-	if files, all := tree.remove("", true); !all || !slices.Equal(slices.Sorted(slices.Values(files)), []string{"a", "deeper"}) {
+	for listed, want := range map[uint64]bool{8: true, 9: false, 10: false} {
+		tree.add("", "deep", true)
+		tree.empty("deep")
+		tree.add("deep", "b", false)
+		tree.folderVersions["deep"] = listed
+		if _, all := tree.remove("deep", false, 9); all != want {
+			t.Errorf("a folder that was listed at %d gave up its files to a removal at 9: %t", listed, all)
+		}
+		tree.forget("deep")
+	}
+	if files, all := tree.remove("", true, 9); !all || !slices.Equal(slices.Sorted(slices.Values(files)), []string{"a", "deeper"}) {
 		t.Errorf("the whole gave up %v, %t", files, all)
 	}
 	if _, listed := tree.folderNames[""]; !listed {

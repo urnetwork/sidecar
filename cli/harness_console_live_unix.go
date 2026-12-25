@@ -75,6 +75,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	for {
 		view := &urHarnessView{planFirst: args.planFirst, cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
 		client, err := view.openEventSession(ctx, params, view.agent)
+		err = self.orNoModel(ctx, params, err)
 		if err != nil && urHarnessConsoleNeedsPick(params, err) {
 			task, err := self.pickBeforeRun(ctx, terminal, &size, input, args.network, sidecar.PickerTask(params.Task), defaultUrHarnessConsoleSettings().escapeTimeout)
 			if task == "" || err != nil {
