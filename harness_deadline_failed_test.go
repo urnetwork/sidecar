@@ -4,6 +4,8 @@
 package sidecar
 
 import (
+	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -152,6 +154,164 @@ func TestHarnessDeadlineKeepsAStepWhoseWriteWasRefused(t *testing.T) {
 	} {
 		if read := testHarnessAskToolText(t, calls[i+2], each.id); !strings.Contains(read, each.says) || !strings.Contains(read, "0 of 60 min · "+each.meter) {
 			t.Errorf("after %q the agent read %q, not %q with the clock %q", each.id, read, each.says, each.meter)
+		}
+	}
+}
+
+// Both parts of the figures as the agent reports them, each a step of its own.
+func testRefusedPlan(state string) [3]string {
+	return [3]string{"plan-" + state, AgentToolWorkPlan, strings.ReplaceAll(`{"goal":"Work out the figures","done":"Every part parses","first_pass":["a","b"],"estimate":2,"deadline":"60 minutes","steps":[`+
+		`{"id":"a","title":"Totals","state":"STATE","makes":["a.json"],"estimate":1},{"id":"b","title":"Charts","state":"STATE","makes":["b.json"],"estimate":1}]}`, "STATE", state)}
+}
+
+// The files of a delivery's checkpoint, by name.
+func testRefusedCheckpoint(t *testing.T, world *harnessTestWorld, agent *harnessAgent, result HarnessPassResult) []string {
+	t.Helper()
+	node := world.journal.node(agent.run.Id(), result.Checkpoint)
+	if node == nil {
+		t.Fatalf("no checkpoint %q of %+v", result.Checkpoint, result)
+	}
+	var held harnessCheckedFiles
+	if err := json.Unmarshal(node.Entry.Field("data"), &held); err != nil {
+		t.Fatal(err)
+	}
+	return slices.Sorted(maps.Keys(held.Files))
+}
+
+// DUE-6. Every step is called done though a strong harness refused the file of one, and the file that was written parses.
+// No first pass is ready without the other: the check at the end of the agent's turn names the open step, also in a
+// follow-up of the same request, and the pass is delivered with both files once the refused one is there.
+func TestHarnessDeadlineHoldsTheFirstPassForARefusedFile(t *testing.T) {
+	const open = "finish the first pass first: step a is open"
+	for _, followUp := range []bool{false, true} {
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+			"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+		}, nil)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
+		agent := world.agent(t, nil).(*harnessAgent)
+		charts := [3]string{"charts", "write", `{"path":"b.json","content":"{\"charts\":[]}"}`}
+		script := []*harnessScriptedCall{
+			harnessToolsCall(testRefusedPlan("doing")),
+			harnessToolsCall([3]string{"broken", "write", `{"path":"a.json","content":"{\"totals\":"}`}, charts),
+		}
+		release := make(chan struct{})
+		if followUp {
+			answer := harnessTextCall("The charts are ready.")
+			answer.release = release
+			charts[0] = "charts-again"
+			script = append(script, answer, harnessToolsCall(charts))
+		}
+		script = append(script,
+			harnessToolsCall(testRefusedPlan("done")),
+			harnessTextCall("Both are ready."),
+			harnessToolsCall([3]string{"mended", "write", `{"path":"a.json","content":"{\"totals\":[]}"}`}),
+			harnessTextCall("Now both are ready."),
+		)
+		world.router.script(script...)
+		harnessPromptIdle(t, agent, "Work out the figures in 60 minutes")
+		if followUp {
+			for range 3 {
+				<-world.router.called
+			}
+			agent.FollowUp("Go on with the totals")
+			close(release)
+		}
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		calls, results := world.router.made(), agent.delivery.results
+		if len(calls) != len(script) {
+			t.Fatalf("follow-up %t: the run made %d model calls, not %d, and delivered %+v", followUp, len(calls), len(script), results)
+		}
+		for i, call := range calls {
+			data, err := json.Marshal(call.Messages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// the answer that called both ready is the third from the end, and every later request holds the words
+			if told := strings.Contains(string(data), open); told != (len(calls)-2 <= i) {
+				t.Errorf("follow-up %t: request %d says %q %t: %s", followUp, i, open, told, data)
+			}
+		}
+		if len(results) != 1 || results[0].Stage != "delivered" || results[0].Checks != "passed" {
+			t.Fatalf("follow-up %t: the run delivered %+v", followUp, results)
+		}
+		if files := testRefusedCheckpoint(t, world, agent, results[0]); !slices.Equal(files, []string{"a.json", "b.json"}) {
+			t.Fatalf("follow-up %t: the first pass holds %q", followUp, files)
+		}
+	}
+}
+
+// DUE-10. The deadline comes before the refused file is there. The run stops with no grace, delivers the part that works
+// and names the other as missing. It had called the first pass ready without it.
+func TestHarnessDeadlineNamesARefusedFilesStepAsMissing(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+	}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	log, release := harnessCollect(t, agent), make(chan struct{})
+	last := harnessTextCall("Both are ready.")
+	last.release = release
+	world.router.script(
+		harnessToolsCall(testRefusedPlan("doing")),
+		harnessToolsCall([3]string{"broken", "write", `{"path":"a.json","content":"{\"totals\":"}`}, [3]string{"charts", "write", `{"path":"b.json","content":"{\"charts\":[]}"}`}),
+		harnessToolsCall(testRefusedPlan("done")),
+		last,
+	)
+	harnessPromptIdle(t, agent, "Work out the figures in 5 minutes")
+	for range 4 {
+		<-world.router.called
+	}
+	// within the grace, which the step's one minute would fit
+	world.clock.Advance(5*time.Minute + time.Second)
+	close(release)
+	events := log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	results, reading := agent.delivery.results, agent.deadlineSnapshot(world.clock.Now())
+	if got := harnessStopReason(events[len(events)-1]); got != HarnessStopEnded || len(world.router.made()) != 4 || !reading.Stopped || !reading.GraceEnd.IsZero() {
+		t.Fatalf("the run ended as %q after %d calls, its clock %+v", got, len(world.router.made()), reading)
+	}
+	if len(results) != 1 || results[0].Stage != harnessPassPartial || results[0].Checks != "passed" || !slices.Equal(results[0].Missing, []string{"Totals"}) || !reading.FirstReady.IsZero() {
+		t.Fatalf("the run delivered %+v, its clock %+v", results, reading)
+	}
+	if files := testRefusedCheckpoint(t, world, agent, results[0]); !slices.Equal(files, []string{"b.json"}) {
+		t.Fatalf("the partial delivery holds %q", files)
+	}
+}
+
+// DUE-6. A file refused once and written after that is refused no longer: a command that moves it leaves its step as done
+// as any other's.
+func TestHarnessDeadlineForgetsARefusalOnceTheFileIsWritten(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+	}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	world.router.script(harnessToolsCall(testRefusedPlan("doing")), harnessTextCall("The plan stands."))
+	harnessPromptIdle(t, agent, "Work out the figures in 60 minutes")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	work := &agent.run.work
+	work.stateLock.Lock()
+	for i := range work.current.steps {
+		work.current.steps[i].step.State = AgentWorkDone
+	}
+	work.stateLock.Unlock()
+	for _, each := range []struct {
+		result *harnessCallResult
+		open   []string
+	}{
+		{result: &harnessCallResult{isError: true, unparsedPath: "a.json"}, open: []string{"a"}},
+		{result: &harnessCallResult{writtenPath: "./a.json"}},
+	} {
+		// no such file is there in either case, as after a move
+		agent.recordOutcome(each.result)
+		if open, _ := agent.refusedSteps(); !slices.Equal(open, each.open) {
+			t.Fatalf("after %+v the open steps are %q, not %q", each.result, open, each.open)
 		}
 	}
 }
