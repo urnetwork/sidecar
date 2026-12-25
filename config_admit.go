@@ -663,9 +663,9 @@ func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission
 		// Only a later pairing may lift an explicit unpairing. Never turn a full admission into a pair.
 		return configUnpairedAdmission(row, id) && row.GetRevokedAt() <= at && memberId == admission.memberId
 	}
-	// The ordinary member admission at a join replaces a standing bit-5 admission under the same key, as the member that
-	// paired it.
-	return row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && row.GetAdmittedAt() <= at && memberId == admission.memberId &&
+	// The ordinary member admission at a join replaces a standing bit-5 admission under the same key. As whose device it
+	// may, checkAdmissionPosition says: an entry's effect reads no feature.
+	return row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && row.GetAdmittedAt() <= at &&
 		admit.GetCapabilities()&^configKnownCapabilities == 0
 }
 
@@ -699,13 +699,18 @@ func (self *ConfigState) checkAdmissionPosition(admit *protocol.SidecarAdmit, ad
 	if paired.GetAdmittedAt() != row.GetAdmittedAt() || !bytes.Equal(paired.GetMemberId(), row.GetMemberId()) {
 		return false
 	}
+	// as the member that paired it, from the team_roles feature on: a log without it may hold another's
+	samePerson := bytes.Equal(row.GetMemberId(), admission.memberId.Bytes())
+	if !samePerson && self.recordedFeatureOn(AuthFeatureTeamRoles) {
+		return false
+	}
 	if prior, held := then.communityStoreIndexerAt(then.timeMs); held {
 		current, standing := self.communityStoreIndexerAt(timeMs)
 		return standing && configSameDesignation(then, prior, current)
 	}
 	// a network whose storage moves to the hosted store has no store indexer to join (owner decision 1322): its hosted
-	// designation stands in for one
-	return slices.ContainsFunc(then.HostedStorageSources(), func(prior ConfigIndexer) bool {
+	// designation stands in for one, for that member's device alone
+	return samePerson && slices.ContainsFunc(then.HostedStorageSources(), func(prior ConfigIndexer) bool {
 		current, standing := self.hostedStorageSourceOf(prior.SidecarId)
 		return standing && configSameDesignation(then, prior, current)
 	})
