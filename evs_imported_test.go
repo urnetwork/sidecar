@@ -1191,7 +1191,8 @@ func TestEvsImportTakenBeforeAPlansBaseHasTheWritePlannedAgain(t *testing.T) {
 	writer.seed(t)
 	world, client := writer.world, writer.test.client
 	path := "notes/own.txt"
-	if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+	exported, err := writer.write(t, path, []byte("in the export"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	export := world.snapshot()
@@ -1221,17 +1222,104 @@ func TestEvsImportTakenBeforeAPlansBaseHasTheWritePlannedAgain(t *testing.T) {
 	}
 	posted := writer.server.postCount()
 	result, err := writer.write(t, path, []byte("saved after the import"))
-	if err != nil || result.PathVersion != 2 || !fetched.Load() {
+	// the version after the export's, by the head's next push: one on the version lost would be a version and a push later
+	if err != nil || result.PathVersion != exported.PathVersion+1 || result.Version != version+1 || !fetched.Load() {
 		t.Fatalf("the save: %+v %v, the content of what it saves over fetched %t", result, err, fetched.Load())
 	}
 	if got := writer.server.postCount() - posted; got != 1 {
 		t.Errorf("%d pushes sent", got)
 	}
-	if got, info, err := writer.read(t, path); err != nil || string(got) != "saved after the import" || info.Version != 2 {
+	if got, info, err := writer.read(t, path); err != nil || string(got) != "saved after the import" || info.Version != result.PathVersion {
 		t.Errorf("the file read back: %q %+v %v", got, info, err)
 	}
 	if alarms := writer.test.alarms(); len(alarms) != 0 {
 		t.Errorf("alarms %v", alarms)
+	}
+}
+
+// A write held to the version its caller read, which an import takes as the write is planned or as its push goes out,
+// where the store in use holds another device's version of the file at the same number: a conflict, with nothing written.
+// Planned again, the write matched that version by its number and went over content its caller never read.
+func TestEvsImportLeavesAHeldWriteNoOtherVersionOfItsNumber(t *testing.T) {
+	for _, c := range []struct{ atPush, byBase bool }{{}, {byBase: true}, {atPush: true}, {atPush: true, byBase: true}} {
+		writer := newEvsTestWriter(t)
+		writer.countRangesAsked(t)
+		writer.seed(t)
+		world, client := writer.world, writer.test.client
+		path := "notes/own.txt"
+		if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+			t.Fatal(err)
+		}
+		export := world.snapshot()
+		version, chain := world.head()
+		// past what an entry holds inline, so a plan over it asks for it in a round of its own
+		read, err := writer.write(t, path, evsReadWorkingSetContent("after the export", 256*1024))
+		if err != nil {
+			t.Fatal(err)
+		}
+		segmentId := evsTestVersionlessId(t, world, path)
+		lost := world.snapshot()
+		world.restore(export)
+		other, err := writer.otherWriter(t, "phone").write(t, path, []byte("another device's"))
+		if err != nil || other.PathVersion != read.PathVersion {
+			t.Fatalf("%+v: another device's version: %+v %v, not at %d", c, other, err, read.PathVersion)
+		}
+		inUse := world.snapshot()
+		world.restore(lost)
+
+		var settled atomic.Bool
+		settle := func() {
+			if !settled.CompareAndSwap(false, true) {
+				return
+			}
+			world.restore(inUse)
+			func() {
+				world.stateLock.Lock()
+				defer world.stateLock.Unlock()
+				delete(world.segments, segmentId)
+			}()
+			// as another call of the client settles the import (settleImport)
+			pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+			if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), writer.test.clock.Now(), 1); err != nil {
+				t.Error(err)
+			}
+			client.forgetRefHead(world.repoId, world.refId, version)
+		}
+		if c.atPush {
+			writer.server.raceNextPush(settle)
+		} else {
+			world.beforeRead = func(read *protocol.EvsReadRequest) {
+				if len(read.GetRanges()) != 0 {
+					settle()
+				}
+			}
+		}
+		write := &EvsPathWrite{Path: path, Content: bytes.NewReader([]byte("on the version lost"))}
+		if c.byBase {
+			write.IfBaseVersion = &read.PathVersion
+		} else {
+			write.IfVersion = &read.PathVersion
+		}
+		_, err = writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+		if !settled.Load() {
+			t.Errorf("%+v: the import never came", c)
+		}
+		if c.byBase {
+			if !errors.Is(err, ErrEvsPathMoved) {
+				t.Errorf("%+v: the write: %v", c, err)
+			}
+		} else {
+			evsTestRequirePathConflict(t, err, path)
+		}
+		if head, _ := world.head(); head != other.Version {
+			t.Errorf("%+v: the head is %d, not the other device's %d", c, head, other.Version)
+		}
+		if got, info, err := writer.read(t, path); err != nil || string(got) != "another device's" || info.Version != other.PathVersion {
+			t.Errorf("%+v: the file read back: %q %+v %v", c, got, info, err)
+		}
+		if alarms := writer.test.alarms(); len(alarms) != 0 {
+			t.Errorf("%+v: alarms %v", c, alarms)
+		}
 	}
 }
 
