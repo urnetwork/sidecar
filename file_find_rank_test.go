@@ -110,6 +110,21 @@ func TestFileFindByWhatItWasCalled(t *testing.T) {
 	}
 }
 
+// A file whose own path is a secret stays out of the count of withheld files too, since a count of one says it is there.
+func TestFileFindCountsNoHiddenPath(t *testing.T) {
+	device := NewId()
+	secret := newTestFileRow("keys/hunter2.md", testFileNow)
+	plain := newTestFileRow("finance/2026.md", testFileNow)
+	set := newFileNameSet(fileScope{where: 2, deviceId: device}, "", secret, plain)
+	set.deny = func(name string) bool { return strings.Contains(name, "hunter2") }
+	access := &fileFindAccess{person: true, turns: []*fileTurn{{session: "call-notes", user: "Write up the budget", tainted: true, seconds: testFileNow.Unix(),
+		links: []*protocol.FileLink{newTestFileTurnLink(device, secret, 4, 2), newTestFileTurnLink(device, plain, 4, 2)}}}}
+	out, err := findFileNames(t.Context(), FileFindArgs{Query: "budget"}, DefaultFileFindSettings(), testFileNow, []*fileNameSet{set}, access)
+	if err != nil || len(out.Files) != 0 || out.Withheld != 1 {
+		t.Errorf("a find of an untrusted turn's words gives %+v, %v", out, err)
+	}
+}
+
 // The time order holds the newest first, still with hidden files last. The bound is one list with a count of the rest.
 func TestFileFindTimeOrderAndBound(t *testing.T) {
 	rows := []*fileCandidate{}
