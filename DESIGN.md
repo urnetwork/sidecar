@@ -25014,6 +25014,8 @@ func (self *Sidecar) SignEdgeLogin(origin string, nonceBase64 string, callback S
 	// the app's UI; an unconfirmed call signs nothing (owner decision 489)
 func (self *Sidecar) CheckClock() // never blocks; at the app's foreground and at a clock change, the core's check
 	// ends the role's streams whose grants lapsed while the device slept (§13.17, §17.8; owner decision 803)
+func (self *Sidecar) DeviceClock() (string, error) // whether this device's clock is wrong, by how much, and the text
+	// (urnetwork/localizations' key) to show in place of "can't reach" or of a write that waits (DESIGN-MCP.md 51.27)
 func (self *Sidecar) GetSidecarId() *Id
 func (self *Sidecar) GetEvs() *SidecarEvs   // nil unless registered
 func (self *Sidecar) Storage() *SidecarStorage // nil unless evs is registered: where this network's store lives, its
@@ -27779,7 +27781,9 @@ api        api            next, behind restore_hold, before api's public routes,
                           CreateContract reopen, its end clearing the hold:
                           verifies each network's proj/ entries past its restored network_acl_head as §7.9's
                           readers do, advancing the head (n, A_n, has_document), so a first policy document
-                          filed after the dumps holds; re-applies §7.10's api effects, idempotent (§7.9), for
+                          filed after the dumps holds; lists each restored head whose log the store does not
+                          hold (network-log-gone), an account or a hosted store deleted after the dump, which ops
+                          deletes again; re-applies §7.10's api effects, idempotent (§7.9), for
                           every removal or revocation recorded after the older dump's snapshot, in proj/
                           (behind the head too), projrows/' revoked_at, the restored network_admin_event rows
                           or a restored client's deactivate_time (server/db_migrations.go:3481), their DKIM and
