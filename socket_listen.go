@@ -621,8 +621,11 @@ func (self *SocketListener) checkClock() {
 
 // Reads the wall clock again after a sleep or a clock step (SidecarClockComponent; core_clock_check.go): each live
 // listener arms the wait for each of its streams' grant ends again from now, and resets with RST_REVOKED each whose end
-// has passed (socket_listen.go's comment). Safe from any goroutine; it takes only the listeners' locks and arms timers.
+// has passed (socket_listen.go's comment). The registrar looks again at what is due as well: its heartbeat's wait stood
+// still through a sleep that outlasted the leases, so the set goes now rather than when the rest of that wait has run.
+// Safe from any goroutine; it takes only the listeners' locks and arms timers.
 func (self *SocketComponent) CheckClock() {
+	self.registrar.wake()
 	listeners := func() []*SocketListener {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
