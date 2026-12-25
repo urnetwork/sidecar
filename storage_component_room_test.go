@@ -22,6 +22,41 @@ func (self *storageRoomTestFs) OpenStorageRoot(directory string) (StorageRoot, e
 	return self.StorageFs.OpenStorageRoot(directory)
 }
 
+// The device that gave the network's store to another one opens the store it gave for the rest of what that held. Where
+// that one doesn't open, its status doesn't tell the person that the network's store, open on the other device, is not.
+func TestStorageStatusTellsOnlyOfTheNetworksOwnStoreThatItIsNotOpen(t *testing.T) {
+	thisId, keeperId := NewId(), NewId()
+	for _, c := range []struct {
+		holderId Id
+		notOpen  string
+	}{{holderId: keeperId}, {holderId: thisId, notOpen: StorageNotOpenDiskFull}} {
+		instance, _, _ := enrolledInstance(t)
+		sidecar := newTestStorageSidecar(t, instance, thisId)
+		sidecar.clock = &testStorageClock{now: time.Unix(1_800_000_000, 0)}
+		inUse := storageStateStoreRef(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &c.holderId, GenesisSha256: storageCurrentTestGenesis("the network's store")})
+		if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.LastMode, record.LastHolderId, record.StoreInUse = string(StorageModeNetwork), &c.holderId, &inUse
+			record.StoreLeft = c.holderId != thisId
+		}); err != nil {
+			t.Fatal(err)
+		}
+		component := newTestStorageComponent(t, sidecar, false)
+		disk := &storageRoomTestFs{StorageFs: component.fs}
+		component.fs = disk
+		disk.full.Store(true)
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+		waits := func() bool {
+			component.stateLock.Lock()
+			defer component.stateLock.Unlock()
+			return component.notOpen == StorageNotOpenDiskFull && component.stopRetry != nil
+		}()
+		state := sidecar.StorageStatus()
+		if !waits || state.HolderThis != (c.holderId == thisId) || state.NotOpen != c.notOpen {
+			t.Errorf("held here %t: the store is tried again %t, the status is %+v", c.holderId == thisId, waits, state)
+		}
+	}
+}
+
 // A NAS that starts on a full disk can't open the store the network's other devices use, and says so. It opens it by
 // itself soon after there is room, with no restart, no limits answer and no network, and a lock ends the tries.
 func TestStorageComponentOpensItsStoreOnceItsDiskHasRoom(t *testing.T) {

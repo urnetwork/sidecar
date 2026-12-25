@@ -480,6 +480,11 @@ func (self *storageComponent) retryOpen(err error) {
 		self.stopRetry = self.sidecar.clock.AfterFunc(interval, self.reconcile)
 		if self.removeNotOpen == nil {
 			self.removeNotOpen = self.sidecar.RegisterStorageStatusSource("not_open", func(state *SidecarStorageState) {
+				if state.HolderId != nil && !state.HolderThis {
+					// the store this device gave to the holder, and opens for the rest of what it held: it says nothing of
+					// the holder's, which is the network's
+					return
+				}
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
 				state.NotOpen = self.notOpen
