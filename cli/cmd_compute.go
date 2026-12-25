@@ -424,12 +424,12 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{Network: network}, false, plans); err != nil {
 		return err
 	}
-	sale := &urComputeSale{network: network, plans: plans, balance: balance, args: args}
+	sale := &urComputeSale{network: network, plans: plans, balance: balance, args: args, asset: urOptionString(options, "--crypto")}
 	if may, err := sale.mayOpen(ctx, cli); !may {
 		return err
 	}
-	if asset := urOptionString(options, "--crypto"); asset != "" {
-		return urComputeBuyInvoice(ctx, cli, network, args.Credits, asset)
+	if sale.asset != "" {
+		return urComputeBuyInvoice(ctx, cli, sale)
 	}
 	return urComputeCheckout(ctx, cli, sale, nil)
 }
@@ -445,8 +445,9 @@ func urComputeCheckout(ctx context.Context, cli *urCli, sale *urComputeSale, rev
 		return nil
 	}
 	// kept before it opens: ur may be ended while the browser starts
-	kept := sale.opened(cli, checkout)
-	showUrComputePage(cli, &urComputePage{Url: checkout.Url, Expires: checkout.ExpireTime})
+	page := &urComputePage{Url: checkout.Url, Expires: checkout.ExpireTime}
+	kept := sale.opened(cli, page)
+	showUrComputePage(cli, page)
 	if kept != nil {
 		cli.printf("ur couldn't keep a note of this page. Before you buy again, make sure you haven't paid on it: %s\n", kept)
 	}

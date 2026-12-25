@@ -956,7 +956,7 @@ func (self *urNetworkGkm) AuthAdvanced(state sidecar.GkmAuthView) {
 	advanced := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.newest != nil && state.Pin().GetVersion() <= self.newest.Pin().GetVersion() {
+		if !sidecar.GkmAuthNewer(state, self.newest) {
 			return false
 		}
 		self.newest = state

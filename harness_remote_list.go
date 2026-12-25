@@ -32,6 +32,9 @@ type RemoteHarnessView struct {
 	// The Sidecar inside an enclave, once its admission is verified: a session that it holds names it by this. Empty for a
 	// device, whose Id has it.
 	SidecarId string `json:"sidecar_id,omitempty"`
+	// An enclave's pill, and that its switch is off (EnclaveSummary).
+	Tier    ModelTier `json:"tier,omitempty"`
+	TierOff bool      `json:"tier_off,omitempty"`
 }
 
 // The expected member's other devices with a live SSH key, from one verified config, in sidecar id order. It

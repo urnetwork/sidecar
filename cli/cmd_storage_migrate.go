@@ -50,6 +50,10 @@ const (
 	urStorageMigrateResume = "resume"
 )
 
+// Until when an export can be restored, as the apps say where one is made: StorageRestoreAloneStatus offers no restore to a
+// network whose storage is on our servers.
+const urStorageExportRestores = "You can restore it only while your network's storage is on your own devices, not once it is on our servers."
+
 // ur storage export: the job started, then its progress each StorageExportPollInterval until it ends.
 func runUrStorageExport(ctx context.Context, cli *urCli, network string, dir string) error {
 	absolute, err := urStorageAbsoluteDir(dir)
@@ -76,7 +80,7 @@ func runUrStorageExport(ctx context.Context, cli *urCli, network string, dir str
 			if 0 < job.KeptByteCount {
 				line += fmt.Sprintf(" (%s written now, %s already there)", urStorageSizeText(job.WrittenByteCount), urStorageSizeText(job.KeptByteCount))
 			}
-			cli.printf("%s\n", line)
+			cli.printf("%s\n%s\n", line, urStorageExportRestores)
 			return nil
 		case sidecar.DaemonStorageExportFailed:
 			if job.Refusal != nil {
