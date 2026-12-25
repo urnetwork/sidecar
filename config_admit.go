@@ -222,7 +222,8 @@ func configMemberAdmitTargets(state *ConfigState, statement *configStatement) Co
 }
 
 // A MemberAdmit: a role outside the AdminSet's four (billing_admin, auditor or member), signed by an Owner's or
-// Admin's device, or with authority when it moves a member out of the AdminSet.
+// Admin's device, with authority when it moves a member out of the AdminSet or changes the role of one who holds a right
+// that changes the network, and for a person's first admission as a member also by one with people (config_rights.go).
 func configCheckMemberAdmit(state *ConfigState, statement *configStatement) error {
 	admit := statement.body.(*protocol.MemberAdmit)
 	memberId, err := IdFromBytes(admit.GetMemberId())
@@ -234,16 +235,21 @@ func configCheckMemberAdmit(state *ConfigState, statement *configStatement) erro
 	default:
 		return fmt.Errorf("%w: a MemberAdmit of role %s, which only an AdminSet signs", ErrConfigRule, admit.GetRole())
 	}
-	if member := state.members[memberId]; member != nil && configRoleInAdminSet(member.GetRole()) {
-		if !state.authorityAt(statement.signers, ConfigTargets{MemberIds: []Id{memberId}}, statement.timeMs) {
-			return fmt.Errorf("%w: a MemberAdmit of an AdminSet member without authority", ErrConfigAuthority)
+	if state.memberManages(memberId) {
+		targets := ConfigTargets{MemberIds: []Id{memberId}}
+		if !state.authorityAt(statement.signers, targets, statement.timeMs) {
+			return fmt.Errorf("%w: a MemberAdmit of an AdminSet member, or of one who holds rights, without authority", ErrConfigAuthority)
+		}
+		if configGivesBilling(state.members[memberId].GetRole(), admit.GetRole()) && !state.ownerCounts(statement.signers, targets, statement.timeMs) &&
+			state.billingTakesOwner() {
+			return fmt.Errorf("%w: an Owner gives and takes Billing admin", ErrConfigAuthority)
 		}
 		return nil
 	}
-	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return configRoleAdmitsMembers(role) && signerMemberId != memberId
+	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(_ Id, signerMemberId Id, _ bridge.MemberRole) bool {
+		return state.roleGives(signerMemberId, memberId, admit.GetRole())
 	}); !ok {
-		return fmt.Errorf("%w: a MemberAdmit needs an Owner's or Admin's device", ErrConfigAuthority)
+		return fmt.Errorf("%w: a MemberAdmit needs an Owner's or Admin's device, an Owner's for Billing admin, or one with people for a new member", ErrConfigAuthority)
 	}
 	return nil
 }
@@ -272,7 +278,8 @@ func configMemberRevokeTargets(state *ConfigState, statement *configStatement) C
 	return ConfigTargets{MemberIds: []Id{memberId}}
 }
 
-// A MemberRevoke: a member of this state, by an Owner's or Admin's device, or with authority for an AdminSet member.
+// A MemberRevoke: a member of this state, by an Owner's or Admin's device, by one with people for a Member who holds no
+// right, or with authority for an AdminSet member and one who holds a right that changes the network.
 func configCheckMemberRevoke(state *ConfigState, statement *configStatement) error {
 	revoke := statement.body.(*bridge.MemberRevoke)
 	memberId, err := IdFromBytes(revoke.GetMemberId())
@@ -283,9 +290,9 @@ func configCheckMemberRevoke(state *ConfigState, statement *configStatement) err
 	if member == nil {
 		return fmt.Errorf("%w: no such member", ErrConfigRule)
 	}
-	if configRoleInAdminSet(member.GetRole()) {
+	if state.memberManages(memberId) {
 		if !state.authorityAt(statement.signers, ConfigTargets{MemberIds: []Id{memberId}}, statement.timeMs) {
-			return fmt.Errorf("%w: a MemberRevoke of an AdminSet member without authority", ErrConfigAuthority)
+			return fmt.Errorf("%w: a MemberRevoke of an AdminSet member, or of one who holds rights, without authority", ErrConfigAuthority)
 		}
 		return nil
 	}
@@ -293,8 +300,8 @@ func configCheckMemberRevoke(state *ConfigState, statement *configStatement) err
 	if configScimSignerSigns(state, statement.signers, statement.timeMs) {
 		return nil
 	}
-	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return configRoleAdmitsMembers(role) && signerMemberId != memberId
+	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(_ Id, signerMemberId Id, _ bridge.MemberRole) bool {
+		return state.roleRemoves(signerMemberId, memberId)
 	}); !ok {
 		return fmt.Errorf("%w: a MemberRevoke needs an Owner's or Admin's device, or outside the AdminSet the scim_signer's", ErrConfigAuthority)
 	}
@@ -330,6 +337,7 @@ func configApplyMemberRevoke(next *configStateBuilder, statement *configStatemen
 		return slices.Contains(configProposalSubjects(next.state, proposal), memberId)
 	})
 	next.deleteMember(memberId)
+	configRoleRightsRemoveMember(next, memberId)
 	// collected first: revoking a row replaces the map being ranged
 	revokedIds := []Id{}
 	for sidecarId, row := range next.state.sidecars {
@@ -448,10 +456,10 @@ func (self *ConfigState) admitSigners(signers []ConfigSigner, admission *configA
 	if member == nil {
 		return ConfigSigner{}, fmt.Errorf("%w: an admission naming one who is no member", ErrConfigRule)
 	}
-	if configRoleInAdminSet(member.GetRole()) {
+	if self.memberProtected(admission.memberId) {
 		targets := admission.targets()
 		if !self.authorityAt(signers, targets, timeMs) {
-			return ConfigSigner{}, fmt.Errorf("%w: an AdminSet member's device without authority", ErrConfigAuthority)
+			return ConfigSigner{}, fmt.Errorf("%w: the device of an AdminSet member, or of one who holds rights, without authority", ErrConfigAuthority)
 		}
 		signer, _ := self.anyMemberDevice(signers, timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
 			_, counted := self.countedMember(ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: signerId}, targets, timeMs)
@@ -459,8 +467,8 @@ func (self *ConfigState) admitSigners(signers []ConfigSigner, admission *configA
 		})
 		return signer, nil
 	}
-	if signer, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return notTarget(signerId) && configRoleAdmits(role)
+	if signer, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, memberId Id, _ bridge.MemberRole) bool {
+		return notTarget(signerId) && self.rightAdmitsDevice(memberId, admission.memberId)
 	}); ok {
 		return signer, nil
 	}
@@ -490,7 +498,7 @@ func (self *ConfigState) AdmissionSigning(signerId Id, sidecarId Id, memberId Id
 	if member == nil {
 		return signing
 	}
-	if configRoleInAdminSet(member.GetRole()) {
+	if self.memberProtected(memberId) {
 		signing.SignaturesNeeded, _ = self.Threshold()
 	}
 	acl, err := self.Acl()
@@ -508,23 +516,23 @@ func (self *ConfigState) AdmissionSigning(signerId Id, sidecarId Id, memberId Id
 	return signing
 }
 
-// What signerId's signature is worth on a MemberAdmit of memberId, as configCheckMemberAdmit counts it at this state: one
-// Owner's or Admin's device, not the member's own, or k where the member is in the AdminSet. As AdmissionSigning's, the
-// signer must be approval-capable.
-func (self *ConfigState) MemberAdmitSigning(signerId Id, memberId Id) SidecarAdmissionSigning {
+// What signerId's signature is worth on a MemberAdmit that gives memberId role, as configCheckMemberAdmit counts it at
+// this state: one device that may give it (roleGives), or k where the member is in the AdminSet or holds a right that
+// changes the network. As AdmissionSigning's, the signer must be approval-capable.
+func (self *ConfigState) MemberAdmitSigning(signerId Id, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning {
 	signing := SidecarAdmissionSigning{SignaturesNeeded: 1}
 	acl, err := self.Acl()
 	if err != nil || !acl.ApprovalCapable(signerId) {
 		return signing
 	}
 	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}}
-	if configRoleInAdminSet(self.members[memberId].GetRole()) {
+	if self.memberManages(memberId) {
 		signing.SignaturesNeeded, _ = self.Threshold()
 		signing.Counts = 0 < len(self.countedAt(signers, ConfigTargets{MemberIds: []Id{memberId}}, self.timeMs))
 		return signing
 	}
-	_, signing.Counts = self.anyMemberDevice(signers, self.timeMs, func(_ Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return configRoleAdmitsMembers(role) && signerMemberId != memberId
+	_, signing.Counts = self.anyMemberDevice(signers, self.timeMs, func(_ Id, signerMemberId Id, _ bridge.MemberRole) bool {
+		return self.roleGives(signerMemberId, memberId, role)
 	})
 	return signing
 }
@@ -964,17 +972,17 @@ func configCheckSidecarRevoke(state *ConfigState, statement *configStatement) er
 // of its tags.
 func (self *ConfigState) revokeSigners(signers []ConfigSigner, admission *configAdmission, timeMs int64) error {
 	member := self.members[admission.memberId]
-	if !admission.tagged && member != nil && configRoleInAdminSet(member.GetRole()) {
+	if !admission.tagged && self.memberManages(admission.memberId) {
 		if !self.authorityAt(signers, admission.targets(), timeMs) {
-			return fmt.Errorf("%w: revoking an AdminSet member's device without authority", ErrConfigAuthority)
+			return fmt.Errorf("%w: revoking the device of an AdminSet member, or of one who holds rights, without authority", ErrConfigAuthority)
 		}
 		return nil
 	}
 	notTarget := func(signerId Id) bool {
 		return signerId != admission.sidecarId
 	}
-	if _, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return notTarget(signerId) && configRoleAdmits(role)
+	if _, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, memberId Id, _ bridge.MemberRole) bool {
+		return notTarget(signerId) && self.Rights(memberId).Has(MemberRightDevices)
 	}); ok {
 		return nil
 	}

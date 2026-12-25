@@ -104,7 +104,8 @@ func (self *ConfigState) authorityAt(signers []ConfigSigner, targets ConfigTarge
 
 // The member one signer counts as, false when it counts for none: a standing member device that passes config_signer's
 // row half (configRowSigner: not read_only, no bit 3), or a recovery key under its member's binding in effect
-// (config_recovery.go), of an Owner or Admin, or of the target device's own AdminSet member; never the target device or
+// (config_recovery.go), of an Owner or Admin, or of the target device's own member where they are in the AdminSet or hold
+// a right by an own role (memberProtected); never the target device or
 // a target member. A Delegation never counts, and neither does an agents' enclave (DESIGN-COMPUTE §16.6).
 func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTargets, timeMs int64) (Id, bool) {
 	var memberId Id
@@ -133,10 +134,17 @@ func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTarget
 	switch {
 	case role == bridge.MemberRole_MEMBER_ROLE_OWNER || role == bridge.MemberRole_MEMBER_ROLE_ADMIN:
 		return memberId, true
-	case targets.HasSidecarMember && memberId == targets.SidecarMemberId && configRoleInAdminSet(role):
+	case targets.HasSidecarMember && memberId == targets.SidecarMemberId && self.memberProtected(memberId):
 		return memberId, true
 	}
 	return Id{}, false
+}
+
+// Whether a member who counts among signers for a statement acting on targets is an Owner.
+func (self *ConfigState) ownerCounts(signers []ConfigSigner, targets ConfigTargets, timeMs int64) bool {
+	return slices.ContainsFunc(self.countedAt(signers, targets, timeMs), func(memberId Id) bool {
+		return self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER
+	})
 }
 
 // A statement's targets, by its type's rule, or for an acl statement by ACL's rules.
@@ -327,6 +335,9 @@ func configCheckProposal(state *ConfigState, statement *configStatement) error {
 	}
 	targets, _ := configStatementTargets(state, proposed)
 	proposer := statement.signers[0]
+	if err := configCheckRoleRightsSigner(proposed, proposer); err != nil {
+		return err
+	}
 	statement.proposalKind = bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY
 	if proposer.Kind == ConfigSignerRecovery {
 		kind, err := state.recoveryProposalKind(proposer, proposed)
@@ -406,7 +417,7 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 	proposed.n, proposed.timeMs = statement.n, statement.timeMs
 	admissionSigner := func() bool {
 		_, ok := state.anyMemberDevice([]ConfigSigner{cosigner}, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-			return !(targets.HasSidecar && signerId == targets.SidecarId) && configRoleAdmits(role)
+			return !(targets.HasSidecar && signerId == targets.SidecarId) && state.Rights(memberId).Has(MemberRightDevices)
 		})
 		return ok
 	}
@@ -442,6 +453,9 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 		// a kind this verifier judges no cosign of: the reserved restored kinds, 3 and 4 (QD-1034), which no row a
 		// verifier opens holds
 		return fmt.Errorf("%w: a cosign of a proposal of kind %d", ErrConfigRule, proposal.row.GetKind())
+	}
+	if err := configCheckRoleRightsSigner(proposal.statement, cosigner); err != nil {
+		return err
 	}
 	member, counted := state.countedMember(cosigner, targets, statement.timeMs)
 	if !counted {

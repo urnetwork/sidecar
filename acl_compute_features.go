@@ -97,11 +97,12 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureEnclaves, name: "enclaves"},
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
 	{feature: AuthFeatureMailRules, name: "mail_rules"},
+	{feature: AuthFeatureTeamRoles, name: "team_roles"},
 }
 
 // Every bit the format names.
 const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
-	AuthFeatureImplicitTagOwners | AuthFeatureMailRules
+	AuthFeatureImplicitTagOwners | AuthFeatureMailRules | AuthFeatureTeamRoles
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"

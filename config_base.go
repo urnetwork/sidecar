@@ -547,11 +547,15 @@ func (self *ConfigLog) stateFromProjection(previous *ConfigState, kept *configKe
 	if aclListenersRepoStands(state.aclRows.GetRepos()) && !state.AuthFeatureOn(AuthFeatureListeners) {
 		return nil, fmt.Errorf("rows: %w: listeners repo", ErrAuthFeatureOff)
 	}
+	if len(state.roleRights) != 0 && !state.AuthFeatureOn(AuthFeatureTeamRoles) {
+		return nil, fmt.Errorf("rows: %w: role_rights", ErrAuthFeatureOff)
+	}
 	state.headSettings, state.headSettingsKnown, state.headVersioningRules = nil, false, nil
 	state.headSettingsRecordSha256, state.headVersioningRulesRecordSha256, state.bridgeBlockRecordSha256 = nil, nil, nil
 	next.membersOwned, next.sidecarsOwned, next.delegationsOwned, next.keysOwned, next.proposalsOwned = true, true, true, true, true
 	next.indexersOwned = true
 	next.tagClaimsOwned = true
+	next.roleRightsOwned = state.roleRights != nil
 	// The builder owns each new index and every row it contains. Empty
 	// indexes have no changed row to count toward the shrink check.
 	next.membersCopied.all = len(state.members) != 0
@@ -750,7 +754,7 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 		}
 		state.tagClaims[tagId] = row
 	}
-	return nil
+	return configLoadRoleRights(state, rows.GetRoleRights())
 }
 
 // tail_verdicts' bytes for the verdicts of the entries folded_through+1.. in order: entry folded_through+1+j at bits 2j
@@ -1089,8 +1093,9 @@ func configAclBodyVerdict(statement *configStatement) *AclStatementVerdict {
 // The kind an AuthorityProposal that took effect and stayed open takes on the rebuilt state (DESIGN-DETAILS 5.2.3: fixed
 // when it takes effect, from the signer's kind and the member's AdminSet standing): an agents' enclave's admission is
 // the enclave kind, from the statement alone (configEnclaveProposal, QD-1533); a device's other proposals are k of n; a
-// recovery key's is k of n for an AdminSet member, and otherwise recovery-scoped, since outside the AdminSet a key's
-// proposal took effect only with self_admit off. No kind reads self_admit once fixed, so a base whose own head changes
+// recovery key's is k of n for an AdminSet member and one who holds a right (config_rights.go, whose statement closes
+// the recoveries it would change), and otherwise recovery-scoped, since outside those a key's proposal took effect only
+// with self_admit off. No kind reads self_admit once fixed, so a base whose own head changes
 // the setting changes no kind in its tail (QD-1034 took out the restored kinds, which read it).
 func configReapplyProposalKind(view *ConfigState, proposer ConfigSigner, proposed *configStatement) bridge.ProposalKind {
 	if configEnclaveProposal(proposed) {
@@ -1102,8 +1107,7 @@ func configReapplyProposalKind(view *ConfigState, proposer ConfigSigner, propose
 	if kind, err := view.recoveryProposalKind(proposer, proposed); err == nil {
 		return kind
 	}
-	member := view.members[proposer.MemberId]
-	if member != nil && configRoleInAdminSet(member.GetRole()) {
+	if view.memberProtected(proposer.MemberId) {
 		return bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY
 	}
 	return bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED
