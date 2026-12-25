@@ -282,6 +282,7 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 		"settings.KeychainSettings.AutoLockTimeout",
 		"settings.LocalSettings.AppGroupLookInterval",
 		"settings.LocalSettings.IdleExitTimeout",
+		"settings.LocalSettings.UnfinishedEnclaveHold",
 		"settings.LocalSettings.FirstPort",
 		"settings.Search.CacheByteCount",
 		"settings.Search.AllCacheByteCount",
