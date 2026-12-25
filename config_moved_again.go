@@ -102,6 +102,10 @@ func (self *ConfigState) movedRepoIds() []Id {
 func (self *ConfigState) movedAdminEnd(repoId Id, sidecarId Id) uint64 {
 	device := self.SidecarRow(sidecarId)
 	end := max(device.GetRevokedAt(), device.GetParkedAt())
+	if self.movedRowAt(repoId, sidecarId) != 0 {
+		// a row filed again since: what removed the one before it ended nothing
+		return end
+	}
 	if acl, err := self.Acl(); err == nil {
 		for _, admin := range acl.Repo(repoId).GetAdmins() {
 			if bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) {
@@ -110,6 +114,37 @@ func (self *ConfigState) movedAdminEnd(repoId Id, sidecarId Id) uint64 {
 		}
 	}
 	return end
+}
+
+// The position of the row that names sidecarId an admin of the repo and that nothing removed, whether or not it counts
+// now, 0 for none.
+func (self *ConfigState) movedRowAt(repoId Id, sidecarId Id) uint64 {
+	acl, err := self.Acl()
+	if err != nil {
+		return 0
+	}
+	for _, admin := range acl.Repo(repoId).GetAdmins() {
+		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) {
+			return admin.GetAt()
+		}
+	}
+	return 0
+}
+
+// Whether the newest base passed the end of sidecarId, which administers the repo no more: such an end holds no other
+// base, since nothing is left to keep. The rows give no position to the end of one that is not removed and counts no
+// more, as the Team record's maker's once their role ended, but the state at that base says whether it counted there.
+// False where nothing tells, as for one that the policy or its member's role alone made an admin.
+func (self *ConfigState) movedEndPassed(repoId Id, sidecarId Id) bool {
+	base := self.Base().GetVersion()
+	if end := self.movedAdminEnd(repoId, sidecarId); end != 0 {
+		return end <= base
+	}
+	if rowAt := self.movedRowAt(repoId, sidecarId); rowAt == 0 || base <= rowAt {
+		return false
+	}
+	at, err := self.StateAt(self.pinAt(base))
+	return err == nil && !EvsRepoAdminStands(at, repoId, sidecarId)
 }
 
 // The newest position at which any device was revoked or parked.
