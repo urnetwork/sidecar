@@ -169,10 +169,10 @@ func (self *Harness) reviewedFirstPass(ctx context.Context, agentId, runId Id, r
 // estimate of its own score, cost or elapsed time.
 func (self *harnessAgent) recordDeliveryTime(reading HarnessDeadline) {
 	count := self.harness.settings.Deadline.HistoryCount
-	if reading.EstimateMinutes <= 0 || reading.Due.IsZero() || count < 1 || !reading.FirstReady.After(reading.Requested) {
+	if reading.EstimateMinutes <= 0 || reading.Due.IsZero() || count < 1 || !reading.FirstReady.After(reading.began()) {
 		return
 	}
-	percent := int(math.Ceil(reading.FirstReady.Sub(reading.Requested).Minutes() * 100 / float64(reading.EstimateMinutes)))
+	percent := int(math.Ceil(reading.FirstReady.Sub(reading.began()).Minutes() * 100 / float64(reading.EstimateMinutes)))
 	history := &self.harness.durations
 	history.lock.Lock()
 	defer history.lock.Unlock()
@@ -258,7 +258,7 @@ func (self *harnessAgent) deadlineFit(at time.Time) HarnessDeadlineFit {
 	if reading.Due.IsZero() || !reading.FirstReady.IsZero() || len(plan.Steps) == 0 {
 		return fit
 	}
-	review, reserve := self.harness.durations.allowances(self.harness.settings.Deadline, max(0, reading.Due.Sub(reading.Requested)))
+	review, reserve := self.harness.durations.allowances(self.harness.settings.Deadline, max(0, reading.Due.Sub(reading.began())))
 	fit.ReviewMinutes = harnessDueMinutes(review)
 	forecast := time.Duration(math.MaxInt64)
 	if corrected/time.Duration(100-reserve) < time.Duration(math.MaxInt64/100) {
@@ -352,11 +352,11 @@ func (self *harnessAgent) reviewFit(at time.Time) string {
 		return ""
 	}
 	state := &self.deadline
-	period := reading.Due.Sub(reading.Requested) / 100 * time.Duration(self.harness.settings.Deadline.ReviewPercent)
+	period := reading.Due.Sub(reading.began()) / 100 * time.Duration(self.harness.settings.Deadline.ReviewPercent)
 	if period <= 0 {
 		return ""
 	}
-	quarter := int(at.Sub(reading.Requested) / period)
+	quarter := int(at.Sub(reading.began()) / period)
 	state.lock.Lock()
 	review := state.reviewNeeded || quarter > state.quarter
 	state.reviewNeeded = false

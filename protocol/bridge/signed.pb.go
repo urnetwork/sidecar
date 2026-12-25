@@ -80,6 +80,7 @@ const (
 	SignedType_SIGNED_AUTHORITY_COSIGN   SignedType = 4627
 	SignedType_SIGNED_RECOVERY_VETO      SignedType = 4628
 	SignedType_SIGNED_PROJECTION_HEADER  SignedType = 4629
+	SignedType_SIGNED_ROLE_RIGHTS        SignedType = 4630
 	// 0x13xx §10 in §6.11's order: purposes gen-rotate, reader-key, and reader-wrap for both wraps (§10.5). Then
 	// the two §6.11's list omits: GroupForm, purpose group-form, and UrMlsCredential, purpose mls-credential, whose
 	// signed body is its bytes up to identity_signature, the one signature here no Signed carries (§10.4).
@@ -195,6 +196,7 @@ var (
 		4627: "SIGNED_AUTHORITY_COSIGN",
 		4628: "SIGNED_RECOVERY_VETO",
 		4629: "SIGNED_PROJECTION_HEADER",
+		4630: "SIGNED_ROLE_RIGHTS",
 		4865: "SIGNED_GEN_ROTATE",
 		4866: "SIGNED_READER_KEY",
 		4867: "SIGNED_READER_WRAP",
@@ -275,6 +277,7 @@ var (
 		"SIGNED_AUTHORITY_COSIGN":    4627,
 		"SIGNED_RECOVERY_VETO":       4628,
 		"SIGNED_PROJECTION_HEADER":   4629,
+		"SIGNED_ROLE_RIGHTS":         4630,
 		"SIGNED_GEN_ROTATE":          4865,
 		"SIGNED_READER_KEY":          4866,
 		"SIGNED_READER_WRAP":         4867,
@@ -597,7 +600,8 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x19SIGNED_AUTHORITY_PROPOSAL\x10\x92$\x12\x1c\n" +
 	"\x17SIGNED_AUTHORITY_COSIGN\x10\x93$\x12\x19\n" +
 	"\x14SIGNED_RECOVERY_VETO\x10\x94$\x12\x1d\n" +
-	"\x18SIGNED_PROJECTION_HEADER\x10\x95$\x12\x16\n" +
+	"\x18SIGNED_PROJECTION_HEADER\x10\x95$\x12\x17\n" +
+	"\x12SIGNED_ROLE_RIGHTS\x10\x96$\x12\x16\n" +
 	"\x11SIGNED_GEN_ROTATE\x10\x81&\x12\x16\n" +
 	"\x11SIGNED_READER_KEY\x10\x82&\x12\x17\n" +
 	"\x12SIGNED_READER_WRAP\x10\x83&\x12\x1b\n" +

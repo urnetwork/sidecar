@@ -65,6 +65,8 @@ type HarnessUiRequest struct {
 	waitDeadline time.Time
 	// The question waits for a person to open the run where nobody watches it, until waitDeadline (Pending has it).
 	unwatched bool
+	// The run's time limit stands still while the question does (HarnessWait.pausesRun).
+	pausesRun bool
 	// A continuation can only be confirmed by this device's native view.
 	// The digest is local. It is never serialized or supplied by a model.
 	continuationReview string
@@ -479,6 +481,7 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	if request.waitRow != "" {
 		wait.Row = request.waitRow
 	}
+	wait.pausesRun = request.pausesRun
 	if request.waitCall != "" {
 		wait.CallId = request.waitCall
 		wait.Holds = HarnessWaitHoldsCall

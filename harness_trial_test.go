@@ -262,3 +262,15 @@ func TestHarnessTrialSettings(t *testing.T) {
 		t.Fatalf("%+v", agent.controls)
 	}
 }
+
+// A person who leaves a phone's app ends the trial's call on the device's own model. The trial is stopped, which its
+// tuning makes again, and isn't the model's failure.
+func TestHarnessTrialStopsWhereTheAppIsLeft(t *testing.T) {
+	models := &testTrialModels{newHarnessScriptedRouter(t)}
+	left := &InferError{Code: InferErrorCanceled, Reason: InferCanceledReasonBackgrounded, Message: "the app left the foreground"}
+	models.script(&harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventError, Error: left}}})
+	result := runTestTrial(t, models, &testTrialAdmits{limit: -1}, nil)
+	if result.End != HarnessTrialStopped || result.Failure != nil || len(models.made()) != 1 {
+		t.Fatalf("%+v, %d calls", result, len(models.made()))
+	}
+}

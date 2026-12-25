@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +35,8 @@ func testProviderKeyQuoting(t testing.TB, quoted string) string {
 }
 
 // Every way a value of the keys' code is written as text: the verbs and flags of fmt, on the value itself and inside a
-// struct, a slice, an interface and a wrapped error.
+// struct, a slice, an interface and a wrapped error. %p is for those that are pointers: of any other value fmt prints what
+// it holds without asking the value how, and go vet refuses such a call.
 func testProviderKeyWritten(value any) string {
 	written := strings.Builder{}
 	holders := []any{value, []any{value}, map[string]any{"value": value}, struct{ Value any }{value}}
@@ -42,6 +45,9 @@ func testProviderKeyWritten(value any) string {
 	}
 	for _, holder := range holders {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%T", "%p", "%z"} {
+			if verb == "%p" && !slices.Contains([]reflect.Kind{reflect.Pointer, reflect.Slice, reflect.Map}, reflect.TypeOf(holder).Kind()) {
+				continue
+			}
 			fmt.Fprintf(&written, verb+"\n", holder)
 		}
 		fmt.Fprintln(&written, holder)

@@ -89,6 +89,7 @@ type mailComponentSmtp struct {
 	mailboxId Id
 	memberId  Id
 	sender    *SmtpSender
+	runner    *SmtpOutboxRunner
 	dkim      *SmtpDkimKeys
 	close     func()
 }
@@ -651,6 +652,23 @@ func (self *MailClient) replaceSmtp(run *mailComponentRun, next *mailComponentSm
 	if previous != nil {
 		previous.close()
 	}
+}
+
+// The runner of this device's own sending, nil where it sends nothing itself.
+func (self *MailClient) outboxRunner() *SmtpOutboxRunner {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, _ := self.componentRun.(*mailComponentRun)
+	if run == nil || run.smtp == nil {
+		return nil
+	}
+	return run.smtp.runner
+}
+
+// Whether this device itself still has mail to hand over (Sidecar.EndingStopsMail).
+func (self *MailClient) sendingHere() bool {
+	runner := self.outboxRunner()
+	return runner != nil && runner.Sending()
 }
 
 // Binds what the client's Sidecar holds as it stands. A pass that raced a fill's read bind keeps its normal wait.

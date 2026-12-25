@@ -917,6 +917,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"team.roles.change":                       methodConfirm,
 	"team.roles.change.begin":                 methodConfirm,
 	"team.roles.change.finish":                methodConfirm,
+	"team.roles.on":                           methodAsksAncestry | methodConfirm,
+	"team.roles.on.plan":                      methodContent | methodPersonOnly,
 	"team.roles.plan":                         methodContent | methodPersonOnly,
 	"telemetry.reload":                        methodPlain,
 	"threads.ack":                             methodContent | methodAsksAncestry,
