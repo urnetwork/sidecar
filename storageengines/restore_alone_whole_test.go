@@ -320,7 +320,8 @@ func damageTestExport(t *testing.T, parts string) string {
 func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)
 	defer cancel()
-	net := sidecartest.NewNet(ctx, nil)
+	// it outlives ctx, so that a wait that ran out can say where the device stands
+	net := sidecartest.NewNet(t.Context(), nil)
 	defer net.Close()
 	api, err := net.Api()
 	if err != nil {
@@ -338,6 +339,10 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	}))
 	stopTime := passTestTimeAt(ctx, net, restoreTestSecond)
 	defer func() { stopTime() }()
+	began := time.Now()
+	step := func(name string) {
+		t.Logf("%s after %s", name, time.Since(began).Round(time.Second))
+	}
 
 	lost := newTestIsland(t, ctx, net, networkId, "lost")
 	lost.until("nobody started the network", func() bool {
@@ -403,6 +408,7 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	if len(before) < 8+3+1 {
 		t.Fatalf("the device had only %d: %q", len(before), before)
 	}
+	step("the storage is full")
 
 	root := filepath.Join(t.TempDir(), "export")
 	folder, err := sidecar.NewStorageDirFolder(root)
@@ -414,6 +420,7 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	}
 	lost.instance.Close()
 	parts := packTestExport(t, root)
+	step("the export is made")
 
 	alone := newTestIsland(t, ctx, net, networkId, "alone")
 	alone.untilPhase(sidecar.StorageRestoreAloneReady)
@@ -472,11 +479,12 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 		}
 	}
 	cut()
-	// the app is closed there, and opens again
+	step("the restore is cut")
+	// the app is closed there, and opens again: its store stays closed until the restore goes on or is given up
 	if err := alone.instance.Restart(); err != nil {
 		t.Fatal(err)
 	}
-	alone.open()
+	alone.running = alone.instance.Sidecar(networkId)
 	run = alone.running.StorageRestoreAloneRun()
 	alone.untilPhase(sidecar.StorageRestoreAloneStopped)
 	if err := run.GiveUp(ctx, sidecar.SidecarActConfirmed); err != nil {
@@ -486,6 +494,8 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	if err := run.GiveUp(ctx, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageRecoveryAbsent) {
 		t.Fatalf("a give-up of nothing: %v", err)
 	}
+	alone.open()
+	step("it is given up after a restart")
 
 	if err := check(parts); err != nil {
 		t.Fatal(err)
@@ -495,6 +505,7 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	if err := restore(words); err != nil || run.State().Export != nil {
 		t.Fatalf("the restore that went on: %v, %+v", err, run.State())
 	}
+	step("it is restored")
 	waiting := alone.untilPhase(sidecar.StorageRestoreAloneLocked)
 	if waiting.AdmitsAt == nil {
 		t.Fatalf("while it waits: %+v", waiting)
@@ -513,6 +524,7 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 		t.Fatalf("the words after the wait: %+v %v", done, err)
 	}
 	alone.untilPhase(sidecar.StorageRestoreAloneNone)
+	step("the device is in")
 
 	restoredMail := alone.mail()
 	alone.until("the mail is listed", func() bool {
