@@ -53,6 +53,9 @@ type sidecarPendingBinding struct {
 	// api refused ByJwt itself: the client was removed, or its token expired while the candidate waited. Only a
 	// bearer that api takes again binds it, so the next enrollment may go past it, whichever action that is.
 	ClientRefused bool `json:",omitempty"`
+	// the token of the refused candidate whose place this one took. It is kept in the write that took the place, so a kill
+	// right after that write loses no client's removal (finishBinding)
+	PassedByJwt string `json:",omitempty"`
 }
 
 // The candidate secrets holds, nil for none. The caller clears its seed.
@@ -117,6 +120,9 @@ func (self *Sidecar) changeBinding(ctx context.Context, previous *sidecarIdentit
 			return abandonBeforeWrite(err)
 		}
 	}
+	if refused != nil {
+		pending.PassedByJwt = refused.ByJwt
+	}
 	encoded, err := json.Marshal(pending)
 	if err != nil {
 		return abandonBeforeWrite(err)
@@ -124,16 +130,6 @@ func (self *Sidecar) changeBinding(ctx context.Context, previous *sidecarIdentit
 	defer clear(encoded)
 	if err := secrets.Put(sidecarPendingBindingName, encoded); err != nil {
 		return 0, fmt.Errorf("%w: %w", ErrSidecarBindingPending, err)
-	}
-	if refused != nil {
-		// its client may live yet, where one host of api's refused the token alone, so the next generation's start asks
-		// for its removal as for a replaced client's; kept only now, as before this the candidate could still be bound
-		if _, clientId, ok := sidecarJwtClient(refused.ByJwt); ok {
-			remove := &sidecarPendingRemove{id: clientId.String(), replacedByJwt: refused.ByJwt}
-			if err := secrets.Put(remove.recordName(), remove.encode()); err != nil {
-				self.log.Infof("[identity]the removal of a refused candidate's client was not kept: %s", err)
-			}
-		}
 	}
 	if err := self.finishBinding(ctx, networkId, secrets, pending, previous, false); err != nil {
 		return 0, err
@@ -320,6 +316,14 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 	keys := &sidecarIdentityKeys{identitySeed: previous.keys.identitySeed, clientKeySeed: pending.ClientKeySeed}
 	if !bytes.Equal(binding.IdentityPublicKey, keys.identityPublicKey()) || !bytes.Equal(binding.ClientPublicKey, keys.clientPublicKey()) {
 		return ErrSidecarStoreFailed
+	}
+	if _, passedClientId, ok := sidecarJwtClient(pending.PassedByJwt); ok {
+		// the client of the candidate this one passed may live yet, where one host of api's refused the token alone, so the
+		// next generation's start asks for its removal as for a replaced client's. No bind of it follows any more
+		remove := &sidecarPendingRemove{id: passedClientId.String(), replacedByJwt: pending.PassedByJwt}
+		if err := secrets.Put(remove.recordName(), remove.encode()); err != nil {
+			self.log.Infof("[identity]the removal of a refused candidate's client was not kept: %s", err)
+		}
 	}
 	api := self.sidecarApi.withByJwt(pending.ByJwt)
 	generation := binding.Generation

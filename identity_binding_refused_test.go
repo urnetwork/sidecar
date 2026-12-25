@@ -301,3 +301,48 @@ func TestStartRunsTheOldClientWhereACandidatesClientIsGone(t *testing.T) {
 		}
 	}
 }
+
+// An enrollment that goes past a refused candidate still ends that one's client where it lives after all, though the
+// device was killed as soon as the new candidate was written: the new one names the client until it is bound.
+func TestAKillAfterACandidateWasPassedKeepsItsRemoval(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	world.loseBind(false)
+	if err := world.enroll(t.Context()); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	secrets := world.instance.secrets(first.NetworkId, sidecarCoreSecretsNamespace)
+	passed, err := loadSidecarPendingBinding(secrets)
+	if err != nil || passed == nil {
+		t.Fatalf("the candidate was not kept: %v", err)
+	}
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.goneBearers = map[string]bool{passed.ByJwt: true}
+	}()
+	if err := world.enroll(t.Context()); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("the enrollment that goes past it, unanswered too: %v", err)
+	}
+	// what a kill between the candidate's write and the removal's leaves
+	_, passedId, _ := sidecarJwtClient(passed.ByJwt)
+	if err := secrets.Delete(sidecarPendingReplacedPrefix + passedId.String()); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		// api takes the refused token again
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.bindRefusal, world.api.goneBearers = nil, nil
+	}()
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	<-world.sidecar.runningGeneration().replacedDone
+	if removed, want := world.api.removedSoFar(), []Id{first.ClientId, passedId}; !slices.Equal(removed, want) {
+		t.Errorf("removed %v, want %v", removed, want)
+	}
+}
