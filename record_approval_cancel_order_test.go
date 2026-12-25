@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios_extension && !sidecar_http
 
 // The cancel before the approval it takes away (record_approval_delivered.go's cancel row): an approval is good for a use
 // from the moment it is kept, so no waiter may hear of one that its approver, or the requester's own member, cancelled
