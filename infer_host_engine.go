@@ -353,12 +353,13 @@ func (self *inferHostEngine) Generate(ctx context.Context, call *InferCall, emit
 	if err != nil {
 		return err
 	}
-	if err := model.share.acquire(ctx); err != nil {
+	ctx, leave, err := model.share.enter(ctx, call.Request.yields)
+	if err != nil {
 		done()
 		return err
 	}
 	release := func() {
-		model.share.release()
+		leave()
 		done()
 	}
 	request := call.Request

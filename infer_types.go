@@ -189,6 +189,9 @@ type InferRequest struct {
 	cacheEfforts []inferCacheEffort
 	// The caller knows this call ends the conversation (classifier, reviewer or title).
 	cacheOneShot bool
+	// A question of a feature's own to this device's model, which runs only while no other call wants the engine and
+	// ends as soon as one does (infer_local_question.go).
+	yields bool
 	// A local observation only. The hedge gets fresh evidence and a new invocation.
 	teeRace       *inferTeeRace
 	teeHedge      *inferTeeHedge
