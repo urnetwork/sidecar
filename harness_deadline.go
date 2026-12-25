@@ -532,8 +532,10 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 	})
 	self.resetDelivery()
 	var pins *harnessRecordedPins
+	calls := map[string]*HarnessPiToolCall{}
 	for _, node := range nodes {
 		entry := node.Entry
+		self.replayRefusal(calls, entry.Message())
 		var kind string
 		if entry.Type() != HarnessPiEntryCustom || json.Unmarshal(entry.Field("customType"), &kind) != nil {
 			continue
@@ -564,6 +566,16 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			}
 			continue
 		}
+		if kind == harnessStepEntry {
+			// replayWork has read the step itself, and the child may be gone
+			var receipt harnessStepReceipt
+			if !node.Untrusted && json.Unmarshal(entry.Field("data"), &receipt) == nil {
+				for _, file := range receipt.Refused {
+					self.childRefusals.add(Id{}, file)
+				}
+			}
+			continue
+		}
 		if kind != harnessDeadlineEntry {
 			continue
 		}
@@ -571,6 +583,10 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		if node.Untrusted || node.untrustedAccounting || json.Unmarshal(entry.Field("data"), &reading) != nil || reading.Revision <= self.deadline.current.Revision ||
 			reading.Run != node.RunId || reading.Requested.IsZero() || reading.Due.IsZero() && reading.Source != HarnessDeadlineNone {
 			return fmt.Errorf("%w: invalid recorded deadline", ErrHarnessReopenUnread)
+		}
+		if !self.deadline.current.Requested.Equal(reading.Requested) {
+			// the clock of a new request, as startDeadline starts it
+			self.forgetRefusals()
 		}
 		if reading.Pins != nil || !self.deadline.current.Requested.Equal(reading.Requested) && !reading.PinsStand {
 			pins = reading.Pins

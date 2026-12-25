@@ -200,8 +200,12 @@ func (self *harnessAgent) tellParent(cut bool, spoke bool) error {
 	if err != nil {
 		return err
 	}
+	step := self.step.finish(AgentWorkDone)
+	if step != nil {
+		step.Refused = self.refusedMakes()
+	}
 	return parent.deliverWake(ctx, &harnessQueued{wake: wake, origin: HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted),
-		text: fmt.Sprintf("%s\n%s", heading, text), step: self.step.finish(AgentWorkDone), answers: answers})
+		text: fmt.Sprintf("%s\n%s", heading, text), step: step, answers: answers})
 }
 
 // The first line of a message that says a child ended and brings no answer.

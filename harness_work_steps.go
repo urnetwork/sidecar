@@ -24,6 +24,8 @@ type harnessStepReceipt struct {
 	Step   string         `json:"step"`
 	Launch string         `json:"launch"`
 	State  AgentWorkState `json:"state"`
+	// The step's files its child was refused and did not write after that, for a parent opened again after a restart.
+	Refused []string `json:"refused,omitempty"`
 }
 
 // Give the parent a detached terminal receipt for this execution.

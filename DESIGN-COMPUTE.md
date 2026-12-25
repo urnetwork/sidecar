@@ -13896,7 +13896,8 @@ checks    when the last pass-1 step ends, the run's outcome checks (§31.7) run 
           estimate in the time left, holds back later work by its name, and stays in the plan until the check
           passes; while such a refused file is missing no first pass is delivered as ready: the check at the end
           of the agent's turn fails and names the open step, and at the deadline 35.9's partial delivery names
-          it as missing
+          it as missing. A file refused to a child counts for the agent whose plan makes it, and after a restart
+          of the daemon the run's journal still tells what was refused to the agent and to its steps' children
 green     the first green run of those checks is the first pass's checkpoint: a commit on the run's branch,
           or, for outputs outside a repository, an EVS snapshot of what the plan's makes name, which the record
           names (§24.4); the first pass isn't edited after it but by a later item, since runs that kept editing
@@ -19069,7 +19070,7 @@ attempt     the agent hears first. The checks then go on in a new directory: the
 work        what a commit in the repository would take of the agent's checkout. A file it wasn't given is left out
             where the base commit's own `.gitignore` files ignore it, whatever the run made of them, and so are the
             reports and sessions of the run's checks. A checkout that still has too many files or bytes, or a file
-            no check can take, is a failed attempt (41.8), and the agent hears which file it is
+            no check can take, is a failed attempt (41.8), and the agent hears which file it is.
 model       the one the person's own picks give the template's task. None is chosen for them, so without a pick the
             preview asks for one first and nothing is filed; an update keeps the model its install was approved with
 tools       fetched by the runner through the enclave's own egress, over https at every step, with no cookie and

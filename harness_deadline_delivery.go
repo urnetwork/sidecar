@@ -177,7 +177,7 @@ func (self *harnessAgent) freezeChecks(ctx context.Context) error {
 func (self *harnessAgent) resetDelivery() {
 	d := &self.delivery
 	*d = harnessDelivery{passed: map[string]bool{}, outputs: map[string][sha256.Size]byte{}, notified: d.notified}
-	self.amplifier.unparsed = nil
+	self.forgetRefusals()
 }
 
 // The tests and the tree the run started with, and the commit its next one follows, without what a pass made of them.
@@ -195,7 +195,7 @@ func (self *harnessDelivery) pinned() harnessDelivery {
 func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 	d := &self.delivery
 	all, changed := true, false
-	failed := map[string]bool{}
+	failed, refused := map[string]bool{}, self.refusedFiles()
 	for _, step := range steps {
 		if step.Pass == AgentWorkLater {
 			continue
@@ -214,7 +214,7 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 				ok = false
 				// A strong harness refuses what doesn't parse (§31.9), so such a file may not be there at all. One that a
 				// command made since stands.
-				if errors.Is(err, fs.ErrNotExist) && self.amplifier.unparsed[held] {
+				if errors.Is(err, fs.ErrNotExist) && refused[held] {
 					failed[step.Id] = true
 				}
 				continue
