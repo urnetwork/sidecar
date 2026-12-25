@@ -357,6 +357,9 @@ func TestTwoDevicesThatFileAtOnceLeaveOneOfEach(t *testing.T) {
 			if body.(*protocol.RepoCreate).GetKind() == kind {
 				// the directory the second filed is its own to finish for a minute
 				first.requirePass(t, "the first, meanwhile", quotaTierTeam, time.Duration(count)*time.Minute, testTeamRepoKinds[count:], testTeamRepoKinds[count:])
+				if first.looked != 0 {
+					t.Errorf("the first asks evs after a repo the second filed a moment ago")
+				}
 			}
 			err := post(ctx, signedType, body)
 			if err != nil {
