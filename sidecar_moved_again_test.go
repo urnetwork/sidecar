@@ -237,6 +237,39 @@ func TestMovedEachEndsAfterAFailure(t *testing.T) {
 	}
 }
 
+// Right after a lost device's revocation only the repos it signed in are looked at, since its bridge block waits; any
+// device's end has the others looked at once more, which the keeper does.
+func TestALostDevicesOwnPassLeavesTheOtherReposToTheKeeper(t *testing.T) {
+	net := newTestConfigNet(t)
+	phone := net.admitAdmin("lost phone")
+	stores := &testMovedAgainStores{state: net.log.State, signerIds: map[Id]Id{}}
+	for i := range 3 {
+		stores.signerIds[net.movedRepo(net.owner, fmt.Sprintf("a repo of the laptop's, %d", i))] = net.owner.sidecarId
+	}
+	lostId := net.movedRepo(net.owner, "a repo the phone moved in")
+	net.repoAdmin(net.owner, lostId, phone.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	stores.signerIds[lostId] = phone.sidecarId
+	client := stores.client(net.owner.sidecarId)
+	pass := func(atOnce bool) ([]Id, []Id) {
+		t.Helper()
+		state := net.log.State()
+		if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, time.UnixMilli(state.TimeMs()), atOnce); err != nil {
+			t.Fatal(err)
+		}
+		return stores.take()
+	}
+	if lookedIds, _ := pass(false); len(lookedIds) != 4 {
+		t.Fatalf("a start looks at %d repos", len(lookedIds))
+	}
+	net.revokeLost(net.owner, phone.sidecarId)
+	if lookedIds, signedIds := pass(true); !slices.Equal(lookedIds, []Id{lostId}) || !slices.Equal(signedIds, []Id{lostId}) {
+		t.Errorf("at once: looked at %d repos, signed for %d", len(lookedIds), len(signedIds))
+	}
+	if lookedIds, signedIds := pass(false); len(lookedIds) != 4 || len(signedIds) != 0 {
+		t.Errorf("the keeper: looked at %d repos, signed for %d", len(lookedIds), len(signedIds))
+	}
+}
+
 // Once a base passed an end, the hold for it is over, and what a device that ends later moved in is held for anew: in a
 // repo this device signs in, and in one it does not read, where it never learns that anything was signed.
 func TestAHoldBeginsAnewForALaterEnd(t *testing.T) {

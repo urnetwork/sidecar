@@ -7,7 +7,8 @@
 //	         can't sign for holds the removal, unless the person read that and goes on (config_inbox_keys.go's rows)
 //	role     so it does before a change of roles, for the repos the member's devices administer by the old role alone
 //	lost     the revocation of a lost or stolen device is signed at once, and this device signs right after it landed,
-//	         before the base that its bridge block takes
+//	         before the base that its bridge block takes, which waits for the repos whose signer the log or this device's
+//	         last look tells is gone, and for MovedAgainSaveHold at most; the keeper looks at the others
 //	keep     every device looks once at each repo it may sign in, remembers who signed there, and looks again as a move of
 //	         the log ends one of them or any device. What is owed it signs (ConfigState.movedSigners): in turn by id,
 //	         MovedAgainTurnWait apart, and again after a failure until it stands
@@ -179,14 +180,15 @@ func (self *EvsClient) vouchMovedKeys(ctx context.Context, repoId Id) error {
 
 // One look at the repos of state this device may sign in, each once and again as whoever signed there may be gone, and a
 // signing where something is owed and it is this device's turn, or atOnce. Answers how long until its next turn, zero for
-// none, and the failures. A store that does not answer ends the pass; the next goes on after that repo.
+// none, and the failures. A store that does not answer ends the pass; the next goes on after that repo. atOnce, for which
+// somebody waits, leaves the repos out that nothing tells an admin of is gone, for a pass that nobody waits for.
 func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigState, ownId Id, now time.Time, atOnce bool) (time.Duration, error) {
 	var wait time.Duration
 	errs := []error{}
 	asks := []*evsMovedAsk{}
 	for _, repoId := range self.movedAgain.passOrder(state.movedRepoIds()) {
 		_, due := self.movedAgain.due(state, repoId)
-		if due && state.movedReads(repoId, ownId) && state.movedMaySign(repoId, ownId) {
+		if due && (!atOnce || self.movedAgain.adminGone(state, repoId, 0)) && state.movedReads(repoId, ownId) && state.movedMaySign(repoId, ownId) {
 			asks = append(asks, &evsMovedAsk{repoId: repoId})
 		}
 	}
@@ -305,7 +307,8 @@ func (self *Sidecar) saveHeldBase(ctx context.Context, client *ConfigClient) {
 }
 
 // Signs for what the devices a removal at entry ended moved in, right after it landed: the revocation of a lost or stolen
-// device waits for nothing. What fails here runMovedAgain goes on with.
+// device waits for nothing. Its bridge block and K_sock wait for this for MovedAgainSaveHold at most. What fails here
+// runMovedAgain goes on with.
 func (self *Sidecar) signMovedAgainAfter(ctx context.Context, client *ConfigClient, entry *bridge.AuthPin) {
 	evs, identity := self.EvsClient(), self.currentIdentity()
 	if evs == nil || identity == nil {
@@ -317,7 +320,9 @@ func (self *Sidecar) signMovedAgainAfter(ctx context.Context, client *ConfigClie
 		return client.WaitFor(waitCtx, entry.GetVersion())
 	}()
 	if err == nil {
-		_, err = evs.signMovedAgainPass(ctx, state, identity.SidecarId, self.clock.Now(), true)
+		signCtx, cancel := context.WithTimeout(ctx, evs.settings.MovedAgainSaveHold)
+		defer cancel()
+		_, err = evs.signMovedAgainPass(signCtx, state, identity.SidecarId, self.clock.Now(), true)
 	}
 	if err != nil {
 		self.log.Warningf("[evs]what the devices removed at %d moved in is still to be signed for: %v", entry.GetVersion(), err)
