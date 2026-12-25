@@ -34,8 +34,9 @@ type goAppNetwork interface {
 	approvals() (HarnessApprovals, error)
 	// writes an entry into the record
 	record(draft *RecordDraft) error
-	// keeps the grant that a publish runs under beside the file's permission for it, false where that was taken back
-	noteGrant(sha256 string, permissionKey string, grantId []byte) (stands bool, err error)
+	// keeps the grant that a publish runs under beside the file's permission for it, false where that was taken back, also
+	// where the person gave another for the same name since
+	noteGrant(sha256 string, permission *GoAppPermission, grantId []byte) (stands bool, err error)
 	// ends a grant of this device's
 	endGrant(ctx context.Context, grantId []byte) error
 	// a repo's files as this device reads and writes them, nil while there is no storage client
@@ -160,12 +161,12 @@ func (self *goAppSidecarNetwork) record(draft *RecordDraft) error {
 	return err
 }
 
-func (self *goAppSidecarNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) (bool, error) {
+func (self *goAppSidecarNetwork) noteGrant(sha256 string, permission *GoAppPermission, grantId []byte) (bool, error) {
 	stands := false
 	_, err := changeGoAppFile(self.sidecar.ctx, self.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
-		permission := grants.permission(permissionKey)
-		if stands = permission != nil; stands {
-			permission.GrantId = grantId
+		held := grants.permission(permission.Key)
+		if stands = held != nil && held.AtMillis == permission.AtMillis; stands {
+			held.GrantId = grantId
 		}
 		return stands, nil
 	})
