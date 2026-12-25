@@ -261,6 +261,11 @@ type evsSubscriber struct {
 	pinWaitPosition uint64
 	// holds released, for a test to wait on
 	pinReleaseCount *MonitorValue[int]
+	// the version each repo's erasure ref was pinned at, the repos whose pin rose since takeErased, and the wake of
+	// the pass that takes what they name out of the cache (evs_mirror_cache_erased.go)
+	erasedVersions map[Id]uint64
+	erasedRepoIds  map[Id]bool
+	erasedWake     chan struct{}
 }
 
 // A listener of one repo's changes, or every repo's.
@@ -284,6 +289,9 @@ func newEvsSubscriber(client *EvsClient) *evsSubscriber {
 		roundCount:      NewMonitorValue(0),
 		pinHolds:        map[evsRefKey]*evsPinHold{},
 		pinReleaseCount: NewMonitorValue(0),
+		erasedVersions:  map[Id]uint64{},
+		erasedRepoIds:   map[Id]bool{},
+		erasedWake:      make(chan struct{}, 1),
 	}
 }
 
@@ -817,6 +825,9 @@ func (self *evsSubscriber) notePinned(head *EvsVerifiedHead) {
 	if self == nil || head == nil {
 		return
 	}
+	if head.RefId == EvsErasureRefId(head.RepoId) {
+		self.noteErased(head.RepoId, head.Version)
+	}
 	owed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -858,6 +869,35 @@ func (self *evsSubscriber) notePinned(head *EvsVerifiedHead) {
 	if owed {
 		self.wakeRounds()
 	}
+}
+
+// A pin of repoId's erasure ref at version: one past the last wakes the pass over the cache.
+func (self *evsSubscriber) noteErased(repoId Id, version uint64) {
+	rose := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if version <= self.erasedVersions[repoId] {
+			return false
+		}
+		self.erasedVersions[repoId] = version
+		self.erasedRepoIds[repoId] = true
+		return true
+	}()
+	if rose {
+		select {
+		case self.erasedWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// The repos whose erasure ref's pin rose since the last call.
+func (self *evsSubscriber) takeErased() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	repoIds := slices.Collect(maps.Keys(self.erasedRepoIds))
+	clear(self.erasedRepoIds)
+	return repoIds
 }
 
 // Ends a subscription: its record goes now, and its leases, those no other subscription still leases, at the next

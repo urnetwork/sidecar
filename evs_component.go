@@ -250,6 +250,8 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.runPrefixRepair(env.Ctx)
 	// the write queue's delivery, where a store another device holds is reached (evs_queue_deliver.go)
 	go self.client.runQueue(env.Ctx)
+	// what the network's ERASEs name, out of this device's cache (evs_mirror_cache_erased.go)
+	go self.client.runCacheErasures(env.Ctx)
 	// the packing and pruning of the bundled git's stores (git_store_directory.go)
 	go self.client.runGitStores(env.Ctx)
 	// a cap the person chose while no component of this client was there to hear it, or that couldn't be read then

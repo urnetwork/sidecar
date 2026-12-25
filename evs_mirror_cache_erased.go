@@ -1,0 +1,364 @@
+//go:build !sidecar_http && !ios_extension
+
+// What the network's ERASEs name leaves this device's disk cache (§11.12's after row, §11.11's cache row). The cache
+// (evs_mirror_cache.go) keeps what this device read from a store another device holds, a slot copy with its keys among
+// it. The holder takes an erased key out of its own slot; each other device takes its copy out here:
+//
+//	when     as a generation attaches, which is each time the device connects, at the holder link's next change of
+//	         state and an endpoint swap, and every EvsSettings.SubscribeResyncInterval, for each repo the cache holds a
+//	         slot copy of; for one repo as soon as a pin of its erasure ref rises, whichever call of the client raised
+//	         it. A pass that failed runs again after SubscribeRetryMaxWait at the latest. A cache with no slot copy
+//	         asks nothing until a read puts its first
+//	asks     a repo: its erasure ref's head, read fresh. Where that is past what this device did, the ref's
+//	         statements, and each new ERASE's push record for the slots it names
+//	takes    for each slot an ERASE that counts in full names: the versions read with that slot's copy, the segments,
+//	         ranges and inline records no other cached version of the repo names, and the copy. All of it is a copy of
+//	         what the holder has, so what another entry kept in the same slot is fetched again when it is next read
+//	stays    a queued write's content (EvsCachePinQueued), which no holder has yet; what an ERASE names that nothing
+//	         shows was an admin's (evs_erase_judged.go), which is judged again at each full pass; and a segment this
+//	         device wrote and no cached version names, which nobody opens without its key
+//	order    objects, versions, slot copies, then the repo's record of how far it went (cache/erased), so a pass cut
+//	         short finds the copy again and does the rest
+//	reads    a read that began before this device heard of an ERASE keeps nothing (cacheRead), so none puts back what
+//	         a pass took. Away from the holder, what was read before an ERASE this device knows of is read again once
+//	         a pass applied it (evsCachedVersion.matchesErasurePin), and not before
+//
+// Not covered: a slot read again in the moment between an ERASE's commit and the holder's rewrite of that slot. Its
+// path was removed or written anew before the ERASE, so only a read of an old version by its number could.
+//
+// It shares evs_component.go's build constraints. One loop per generation; safe beside every other use of the cache.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Takes what ERASEs name out of the cache until ctx ends: see the file header's when row.
+func (self *EvsClient) runCacheErasures(ctx context.Context) {
+	cache := self.mirrorCache()
+	seen := map[Id]evsCacheErased{}
+	holds := false
+	// when every repo is due, zero for now: other repos' ERASEs never put it off
+	var dueAt time.Time
+	for ctx.Err() == nil {
+		// before the pass, so a change of state meanwhile is not missed
+		changed, swapped := self.holderChanged(), self.http.endpointSwapped()
+		raised, now := self.subscriber.takeErased(), self.clock.Now()
+		all := !now.Before(dueAt)
+		if all {
+			raised = nil
+		}
+		var err error
+		if all || 0 < len(raised) {
+			holds, err = self.passCacheErasures(ctx, seen, raised)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case err != nil:
+			if !errors.Is(err, ErrEvsHolderOffline) {
+				self.log.Warningf("[evs]erased copies stay in the cache for now: %v", err)
+			}
+			// what failed is due again with everything else
+			retryAt := now.Add(min(self.settings.SubscribeRetryMaxWait, self.settings.SubscribeResyncInterval))
+			if all || retryAt.Before(dueAt) {
+				dueAt = retryAt
+			}
+		case all:
+			dueAt = now.Add(self.settings.SubscribeResyncInterval)
+		}
+		// a cache with no slot copy waits for its first, with no timer
+		var again <-chan time.Time
+		added := cache.slotAdded
+		if holds {
+			again, added = self.clock.After(dueAt.Sub(now)), nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-self.subscriber.erasedWake:
+			// a change of state beside it is not passed over
+			select {
+			case <-changed:
+			case <-swapped:
+			default:
+				continue
+			}
+		case <-changed:
+		case <-swapped:
+		case <-added:
+		case <-again:
+		}
+		dueAt = time.Time{}
+	}
+}
+
+// One pass over the repos in only, every repo for nil, of those the cache holds a slot copy of. seen is each repo's
+// erasure ref as the last pass found it. Answers false where the cache holds no slot copy.
+func (self *EvsClient) passCacheErasures(ctx context.Context, seen map[Id]evsCacheErased, only []Id) (bool, error) {
+	if _, active := self.cacheReadStore(); !active {
+		return false, nil
+	}
+	if only != nil {
+		// a pass's own reads raise the pins too
+		only = slices.DeleteFunc(slices.Clone(only), func(repoId Id) bool {
+			pin, _, err := self.pins.Pin(repoId, EvsErasureRefId(repoId))
+			return err == nil && pin != nil && seen[repoId] == evsCacheErased{Version: pin.Version, Chain: pin.Chain}
+		})
+		if len(only) == 0 {
+			return true, nil
+		}
+	}
+	repoIds, err := self.mirrorCache().slotRepoIds(ctx)
+	if err != nil {
+		return true, err
+	}
+	errs := []error{}
+	for _, repoId := range repoIds {
+		if only != nil && !slices.Contains(only, repoId) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		head, err := self.Repo(repoId).dropErasedCopies(ctx)
+		if err == nil {
+			seen[repoId] = head
+			continue
+		}
+		errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
+		if errors.Is(err, ErrEvsHolderOffline) {
+			break
+		}
+	}
+	return 0 < len(repoIds), errors.Join(errs...)
+}
+
+// Applies the repo's ERASEs this device has not applied yet to its cache, and answers the erasure ref's head it read.
+// An ERASE whose record does not read holds back the record of how far it went, never the others.
+func (self *EvsRepo) dropErasedCopies(ctx context.Context) (evsCacheErased, error) {
+	cache := self.client.mirrorCache()
+	store, err := cache.repoStore(self.repoId)
+	if err != nil {
+		return evsCacheErased{}, err
+	}
+	refId := EvsErasureRefId(self.repoId)
+	head, err := self.readHeadAlone(ctx, refId, true)
+	if err != nil {
+		return evsCacheErased{}, err
+	}
+	found := evsCacheErased{Version: head.Version, Chain: head.Chain}
+	first := evsCacheErased{Chain: EvsChainStart(self.repoId, refId)}
+	done := first
+	stored, err := evsCacheReadJson[evsCacheErased](store, evsCacheErasedName)
+	if err != nil {
+		// what was applied is applied again, which takes nothing more
+		self.client.log.Warningf("[evs]the record of repo %s's erasures in the cache: %v", self.repoId, err)
+	} else if stored != nil {
+		done = *stored
+	}
+	if head.Version == 0 || found == done {
+		return found, nil
+	}
+	walked, unchecked, err := self.walkErasuresTo(ctx, head)
+	if err != nil {
+		return evsCacheErased{}, err
+	}
+	if 0 < done.Version && (uint64(len(walked)) < done.Version || walked[done.Version-1].Chain != done.Chain) {
+		// another history, a reseed's
+		done = first
+	}
+	slots := map[string]bool{}
+	reached, held := done, false
+	errs := []error{}
+	for _, statement := range walked[done.Version:] {
+		destroys := evsIsErase(statement) && statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_COMPLETION) == 0
+		switch {
+		case destroys && unchecked[statement.Version]:
+			held = true
+		case destroys:
+			checked, err := self.pushPayload(ctx, head, statement)
+			if err != nil {
+				held = true
+				errs = append(errs, fmt.Errorf("the ERASE at version %d: %w", statement.Version, err))
+				break
+			}
+			for _, key := range checked.Erased {
+				slots[evsCacheSlotName(key.SlotId.Bytes())] = true
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return evsCacheErased{}, err
+		}
+		if 0 < len(errs) && errors.Is(errs[len(errs)-1], ErrEvsHolderOffline) {
+			break
+		}
+		if !held {
+			reached = evsCacheErased{Version: statement.Version, Chain: statement.Chain}
+		}
+	}
+	if err := cache.dropSlots(ctx, self.repoId, slots); err != nil {
+		return evsCacheErased{}, errors.Join(append(errs, err)...)
+	}
+	if reached != done {
+		if err := evsCacheWriteJson(store, evsCacheErasedName, &reached); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return found, errors.Join(errs...)
+}
+
+// The repos the cache holds a slot copy of, none where it was never made.
+func (self *evsMirrorCache) slotRepoIds(ctx context.Context) ([]Id, error) {
+	seen := map[Id]bool{}
+	repoIds := []Id{}
+	err := self.eachEntry(ctx, func(entry *evsCacheEntry) bool {
+		return entry.kind == evsCacheSlot
+	}, func(entry *evsCacheEntry, page int) error {
+		if !seen[entry.repoId] {
+			seen[entry.repoId] = true
+			repoIds = append(repoIds, entry.repoId)
+		}
+		return nil
+	})
+	slices.SortFunc(repoIds, func(a Id, b Id) int { return a.Cmp(b) })
+	return repoIds, err
+}
+
+// Each entry of the index that want takes, with its page. The lock is held for a page's reading alone, so a read is not
+// held up for the length of the walk, and an entry visit is handed may be gone.
+func (self *evsMirrorCache) eachEntry(ctx context.Context, want func(entry *evsCacheEntry) bool, visit func(entry *evsCacheEntry, page int) error) error {
+	pageCount, err := func() (int, error) {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		made, err := self.loadIfMadeWithLock()
+		if err != nil || !made {
+			return 0, err
+		}
+		return len(self.pages), nil
+	}()
+	if err != nil {
+		return err
+	}
+	for page := range pageCount {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		wanted, err := func() ([]*evsCacheEntry, error) {
+			self.lock.Lock()
+			defer self.lock.Unlock()
+			if self.pages[page].fileCount == 0 {
+				return nil, nil
+			}
+			entries, err := self.readPage(page)
+			return slices.DeleteFunc(entries, func(entry *evsCacheEntry) bool { return !want(entry) }), err
+		}()
+		if err != nil {
+			return err
+		}
+		for _, entry := range wanted {
+			if err := visit(entry, page); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// The objects each cached version of the repo names, with the version's name and page. A version that does not read
+// serves nobody and goes.
+func (self *evsMirrorCache) eachVersionObjects(ctx context.Context, repoId Id, visit func(name string, page int, objects []string)) error {
+	return self.eachEntry(ctx, func(entry *evsCacheEntry) bool {
+		return entry.kind == evsCacheVersion && entry.repoId == repoId
+	}, func(entry *evsCacheEntry, page int) error {
+		self.lock.Lock()
+		defer self.lock.Unlock()
+		record, err := self.versionRecordWithLock(repoId, entry.name, page)
+		if err != nil {
+			return self.removeWithLock(repoId, entry.name, page)
+		}
+		if record != nil {
+			visit(entry.name, page, record.Objects)
+		}
+		return nil
+	})
+}
+
+// Takes the repo's copies of slots, by their names in the cache, and what was read with them: see the file header's
+// takes, stays and order rows.
+func (self *evsMirrorCache) dropSlots(ctx context.Context, repoId Id, slots map[string]bool) error {
+	if len(slots) == 0 {
+		return nil
+	}
+	versionPages := map[string]int{}
+	objects := map[string]bool{}
+	if err := self.eachVersionObjects(ctx, repoId, func(name string, page int, named []string) {
+		if !slices.ContainsFunc(named, func(object string) bool { return slots[object] }) {
+			return
+		}
+		versionPages[name] = page
+		for _, object := range named {
+			if !slots[object] {
+				objects[object] = true
+			}
+		}
+	}); err != nil {
+		return err
+	}
+	if 0 < len(objects) {
+		if err := self.eachVersionObjects(ctx, repoId, func(name string, page int, named []string) {
+			if _, goes := versionPages[name]; goes {
+				return
+			}
+			for _, object := range named {
+				delete(objects, object)
+			}
+		}); err != nil {
+			return err
+		}
+	}
+	for object := range objects {
+		if err := self.dropObject(ctx, repoId, object); err != nil {
+			return err
+		}
+	}
+	for name, page := range versionPages {
+		if err := func() error {
+			self.lock.Lock()
+			defer self.lock.Unlock()
+			return self.removeWithLock(repoId, name, page)
+		}(); err != nil {
+			return err
+		}
+	}
+	return self.eachEntry(ctx, func(entry *evsCacheEntry) bool {
+		return entry.kind == evsCacheSlot && entry.repoId == repoId && slots[entry.name]
+	}, func(entry *evsCacheEntry, page int) error {
+		return self.dropObject(ctx, repoId, entry.name)
+	})
+}
+
+// Takes one object's file and entry away, unless a queued write pins it.
+func (self *evsMirrorCache) dropObject(ctx context.Context, repoId Id, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	page := self.objectPage(repoId, name)
+	entries, err := self.readPage(page)
+	if err != nil {
+		return err
+	}
+	if index := evsCacheFind(entries, repoId, name); 0 <= index && entries[index].pins&EvsCachePinQueued != 0 {
+		return nil
+	}
+	return self.removeWithLock(repoId, name, page)
+}
