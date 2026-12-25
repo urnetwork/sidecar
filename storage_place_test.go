@@ -599,3 +599,89 @@ func TestTheRoomOfAnExportIsAskedInTheDevicesOwnPlace(t *testing.T) {
 		t.Errorf("the first place was made again: %v", err)
 	}
 }
+
+// A storage that was never moved, on a device that uses none of its own after its start over (owner decision 1245): the plan
+// keeps what is new on the service, or another device holds the network's storage. Whoever is let in next, it stays with its
+// keys: the new device takes a place of its own at once, the old storage is listed, and a free plan later begins beside it.
+// Where the new device goes on in it, or nobody can say yet, no place is chosen.
+func TestAnUnmovedStorageStaysApartFromADeviceThatUsesNone(t *testing.T) {
+	oldSidecarId, otherId := NewId(), NewId()
+	for name, c := range map[string]struct {
+		mode     StorageMode
+		holderId *Id
+		empty    bool
+		apart    bool
+		want     error
+	}{
+		"on a plan that stores on the service":        {mode: StorageModeHosted, apart: true},
+		"on that plan with nothing here":              {mode: StorageModeHosted, empty: true},
+		"beside the storage of another device":        {mode: StorageModeNetwork, holderId: &otherId, apart: true},
+		"while the lost device still is its holder":   {mode: StorageModeNetwork, holderId: &oldSidecarId, want: errOldStorageUnsettled},
+		"before the server said where the storage is": {want: errOldStorageUnsettled},
+	} {
+		world := newTestStorePlaceWorldAfter(t, func(document *sidecarStateDocument) {
+			document.RetainedNetworks = append(document.RetainedNetworks,
+				sidecarRetainedNetwork{NetworkId: testNetworkId, OldSidecarId: oldSidecarId, RetainedAtMillis: 9, ReplacementCommitted: true})
+		})
+		sidecar := world.component.sidecar
+		setMode := func(mode StorageMode, holderId *Id) {
+			t.Helper()
+			if err := sidecar.updateStorageStateRecord(func(state *StorageStateRecord) {
+				state.LastMode, state.LastHolderId = string(mode), holderId
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		setMode(c.mode, c.holderId)
+		file := filepath.Join(world.directory, storePlaceName(testNetworkId, Id{}), "seg", "object")
+		if !c.empty {
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte("the old device's"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if service := world.open(); service != nil {
+			t.Fatalf("%s: a store opened", name)
+		}
+		requireError(t, sidecar.keepOldStorageApart(testNetworkId), c.want)
+		wantPlace, wantKept := Id{}, 0
+		if c.apart {
+			wantPlace, wantKept = world.record.SidecarId, 1
+		}
+		kept := world.instance.KeptStorage()
+		if place := world.instance.Networks()[0].StorePlaceId; place != wantPlace || len(kept) != wantKept {
+			t.Fatalf("%s: the place %s, and kept %+v", name, place, kept)
+		}
+		if goes := world.instance.keepsForAdmission(testNetworkId); goes == c.apart {
+			t.Errorf("%s: what is kept goes with the admission: %t", name, goes)
+		}
+		if c.apart {
+			if kept[0].OldSidecarId != oldSidecarId || kept[0].Reason != SidecarKeptStorageStartOver {
+				t.Errorf("%s: kept %+v", name, kept)
+			}
+			world.component.Locked()
+			setMode(StorageModeIsland, &world.record.SidecarId)
+			world.requirePlace(t, world.open(), world.record.SidecarId)
+		}
+		if content, err := os.ReadFile(file); !c.empty && (err != nil || !bytes.Equal(content, []byte("the old device's"))) {
+			t.Fatalf("%s: the old storage holds %q, %v", name, content, err)
+		}
+	}
+
+	// it went on in the old storage before the plan, and still uses it
+	world := newTestStorePlaceWorld(t)
+	world.requirePlace(t, world.open(), Id{})
+	if err := world.component.sidecar.updateStorageStateRecord(func(state *StorageStateRecord) {
+		state.LastMode, state.LastHolderId = string(StorageModeHosted), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	world.component.limitsAnswered()
+	world.requirePlace(t, world.component.Service(), Id{})
+	requireError(t, world.component.sidecar.keepOldStorageApart(testNetworkId), nil)
+	if place := world.instance.Networks()[0].StorePlaceId; place != (Id{}) {
+		t.Fatalf("a device that uses the storage was given another place: %s", place)
+	}
+}

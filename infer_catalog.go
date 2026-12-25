@@ -231,8 +231,19 @@ type InferDeviceCapabilities struct {
 	Accelerators []InferAccelerator `json:"accelerators"`
 }
 
+// Whether the device was sold with at least byteCount of memory. A system keeps part of its memory for itself and for its
+// graphics and reports the rest: a laptop of 16 GiB says 15.4 or less and a phone of 6 GiB about 5.5. A floor names what a
+// device is sold with, so what it reports may lie below it by the settings' DeviceMemoryHeldFraction.
+func (self *InferDeviceCapabilities) holdsMemory(byteCount int64, settings *InferSettings) bool {
+	held := min(max(settings.DeviceMemoryHeldFraction, 0), 1)
+	return byteCount-int64(float64(byteCount)*held) <= self.MemoryByteCount
+}
+
 // A copy sharing nothing.
 func (self *InferDeviceCapabilities) clone() *InferDeviceCapabilities {
+	if self == nil {
+		return nil
+	}
 	clone := *self
 	clone.Accelerators = slices.Clone(self.Accelerators)
 	return &clone
@@ -243,11 +254,11 @@ func (self *InferDeviceCapabilities) clone() *InferDeviceCapabilities {
 type InferLocalModel struct {
 	// The manifest's files that serve this device's platform; a build per accelerator where there are several.
 	Files []*InferManifestModelFile `json:"files"`
-	// The least memory it runs in, in bytes.
+	// The least memory a device that runs it is sold with, in bytes.
 	MinMemoryByteCount int64 `json:"min_memory_byte_count"`
 	// What it runs on.
 	Accelerators []InferAccelerator `json:"accelerators"`
-	// Decode rates measured on reference devices.
+	// Decode rates measured on reference devices, on what this device has too.
 	DecodeRates []*InferDecodeRate `json:"decode_rates,omitempty"`
 }
 
@@ -633,16 +644,46 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	return ""
 }
 
+// Why a device lists no model of its own, for an app to say in the person's language; LocalUnavailable has the words for
+// a log. Empty where it lists one.
+type InferLocalNone string
+
+const (
+	// this build has no engine for a device of this kind, or no model for it
+	InferLocalNoneUnsupported InferLocalNone = "unsupported"
+	// the engine's program is not where the app or ur has it: what is installed is not whole
+	InferLocalNoneEngineMissing InferLocalNone = "engine_missing"
+	// the system cannot confine the engine, so none runs (R-INFER-2)
+	InferLocalNoneSystem InferLocalNone = "system"
+	// what the device can run did not read, now
+	InferLocalNoneUnread InferLocalNone = "unread"
+)
+
+// Which reason an engine's Capabilities refused for.
+func inferLocalNoneOf(err error) InferLocalNone {
+	switch {
+	case errors.Is(err, ErrInferEngineMissing):
+		return InferLocalNoneEngineMissing
+	case errors.Is(err, ErrInferEngineUnconfined):
+		return InferLocalNoneSystem
+	}
+	return InferLocalNoneUnread
+}
+
 // The catalog this device sees. Built by NewInferCatalog, NewInferLocalCatalog or Join, and never changed after.
 type InferCatalog struct {
 	entries []*InferCatalogEntry
 	// the device its local entries were judged for; nil for a catalog with no device
 	device *InferDeviceCapabilities
-	// why it lists no local entry, or empty
+	// why it lists no local entry, or empty, and which of InferLocalNone's reasons that is
 	localUnavailable string
+	localNone        InferLocalNone
 	// why it offers no remote entry, or empty
 	remoteUnavailable string
-	settings          *InferSettings
+	// whether that is because the remote catalog didn't read, and the rules its models were refused by (infer_no_model.go)
+	remoteUnread  bool
+	remoteRefused []string
+	settings      *InferSettings
 	// every canonical name, alias and search id, to the entry it names
 	nameEntries map[string]*InferCatalogEntry
 	// each model's entry, by <provider>-<model>
@@ -769,7 +810,15 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		localUnavailable = "this build pins no local engine for this device's platform"
 	}
 	if localUnavailable != "" {
-		return newInferCatalog(nil, device, localUnavailable, settings)
+		catalog, err := newInferCatalog(nil, device, localUnavailable, settings)
+		if err != nil {
+			return nil, err
+		}
+		catalog.localNone = InferLocalNoneUnsupported
+		if device == nil || device.Platform == "" {
+			catalog.localNone = InferLocalNoneUnread
+		}
+		return catalog, nil
 	}
 	// every device has a CPU, whatever else it lists
 	deviceAccelerators := slices.Clone(device.Accelerators)
@@ -796,13 +845,20 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		switch {
 		case device.MemoryByteCount <= 0:
 			unavailable = "this device's memory is unknown"
-		case device.MemoryByteCount < model.MinMemoryByteCount:
+		case !device.holdsMemory(model.MinMemoryByteCount, settings):
 			unavailable = fmt.Sprintf("it needs %.1f GiB of memory, and this device has %.1f GiB",
 				float64(model.MinMemoryByteCount)/inferGibByteCount, float64(device.MemoryByteCount)/inferGibByteCount)
 		case len(files) == 0:
 			unavailable = "no build of it serves this device's platform"
 		case !runnable:
 			unavailable = "no build of it runs on this device's accelerators"
+		}
+		// a rate measured on what this device lacks, a GPU's on a device that runs on its CPU alone, promises too much
+		decodeRates := []*InferDecodeRate{}
+		for _, rate := range model.DecodeRates {
+			if rate != nil && slices.Contains(deviceAccelerators, rate.Accelerator) {
+				decodeRates = append(decodeRates, rate)
+			}
 		}
 		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false, model.LegacyHarness)
 		// newInferCatalog copies each entry, so the catalog shares none of the manifest's slices
@@ -826,7 +882,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 				Files:              files,
 				MinMemoryByteCount: model.MinMemoryByteCount,
 				Accelerators:       model.Accelerators,
-				DecodeRates:        model.DecodeRates,
+				DecodeRates:        decodeRates,
 			},
 			Unavailable: unavailable,
 		})
@@ -841,7 +897,12 @@ func (self *InferCatalog) Join(entries []*InferCatalogEntry) (*InferCatalog, err
 	if err := inferRefuseLocalEntries(entries); err != nil {
 		return nil, err
 	}
-	return newInferCatalog(slices.Concat(self.entries, entries), self.device, self.localUnavailable, self.settings)
+	joined, err := newInferCatalog(slices.Concat(self.entries, entries), self.device, self.localUnavailable, self.settings)
+	if err != nil {
+		return nil, err
+	}
+	joined.localNone = self.localNone
+	return joined, nil
 }
 
 // Every entry, in order: copies.
@@ -865,6 +926,11 @@ func (self *InferCatalog) Device() *InferDeviceCapabilities {
 // lists some, available or not.
 func (self *InferCatalog) LocalUnavailable() string {
 	return self.localUnavailable
+}
+
+// Which reason LocalUnavailable is, empty where it says none.
+func (self *InferCatalog) LocalNone() InferLocalNone {
+	return self.localNone
 }
 
 // Why it offers no remote entry, where a filter or floor left none. Empty otherwise.
@@ -957,7 +1023,7 @@ func (self *InferCatalog) localDefault(includeUnavailable bool) (string, *InferC
 	}
 	for _, localDefault := range self.settings.LocalDefaults {
 		if localDefault == nil || !slices.Contains(localDefault.DeviceClasses, device.Class) ||
-			device.MemoryByteCount < localDefault.MinMemoryByteCount ||
+			!device.holdsMemory(localDefault.MinMemoryByteCount, self.settings) ||
 			(localDefault.UnifiedMemory && !device.UnifiedMemory) {
 			continue
 		}
@@ -1069,7 +1135,10 @@ func (self *InferCatalog) derive(replace func(entry *InferCatalogEntry) *InferCa
 		entries:           []*InferCatalogEntry{},
 		device:            self.device,
 		localUnavailable:  self.localUnavailable,
+		localNone:         self.localNone,
 		remoteUnavailable: self.remoteUnavailable,
+		remoteUnread:      self.remoteUnread,
+		remoteRefused:     self.remoteRefused,
 		settings:          self.settings,
 		nameEntries:       map[string]*InferCatalogEntry{},
 		modelEntries:      map[string]*InferCatalogEntry{},

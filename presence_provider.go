@@ -22,7 +22,7 @@
 //	remove    RemovePresenceKey: §16.6's remove row for a presence key, on a phone as on a computer. The daemon's
 //	          RevokePresenceKey is it, and takes the member's SSH keys besides
 //
-// A webauthn-es256 proof verifies only from an origin of §16.6's list, read from the client data's origin alone: a
+// A WebAuthn key's proof verifies only from an origin of §16.6's list, read from the client data's origin alone: a
 // browser ceremony runs in the protected top-level https://ur.io document, and one a frame of another origin ran is
 // refused whatever top origin it names. A failed or refused check signs nothing. A key the authenticator made for a
 // registration that then signed nothing is taken off it again. Nothing here holds a private key: the authenticator
@@ -48,15 +48,15 @@ import (
 type PresenceKeyHandle struct {
 	// The authenticator's name for it, at most 64 bytes: a credential id, or a hash of the key.
 	KeyId []byte
-	// webauthn-es256 or ecdsa-p256-sha256.
+	// webauthn-es256, webauthn-rs256 or ecdsa-p256-sha256.
 	Alg bridge.KeyAlg
-	// A SEC 1 uncompressed point, 65 bytes (QD-445).
+	// A SEC 1 uncompressed point, 65 bytes (QD-445), or for webauthn-rs256 the RSA modulus (bridge.CheckPresencePublicKey).
 	PublicKey []byte
 	// KeyRegister.attestation's bytes for a webauthn-es256 key: EncodePresenceAttestation's map of the create ceremony's
 	// attestation object and its client data, the clientDataJSON a platform API returned or the JSON a CTAP2 client
 	// hashed (QD-730). The object is the authenticator's own, statement included, where its format is one §16.6 names
 	// (QD-885): one that verifies and chains to no pinned root still registers, labelled asserted.
-	// Empty for an ecdsa-p256-sha256 key, which carries none, and for a client that kept none.
+	// Empty for an ecdsa-p256-sha256 or webauthn-rs256 key, which carries none, and for a client that kept none.
 	Attestation []byte
 }
 
@@ -67,13 +67,22 @@ type PresenceProvider interface {
 	// Whether it holds the key of keyId.
 	Holds(keyId []byte) bool
 	// One assertion of keyId over message, asking the person afresh, never a reused authentication: for
-	// webauthn-es256 the authenticator_data and client_data_json of a webauthn.get whose challenge is
-	// base64url(SHA-256(message)), and the DER signature over authenticator_data || SHA-256(client_data_json); for
+	// a WebAuthn key the authenticator_data and client_data_json of a webauthn.get whose challenge is
+	// base64url(SHA-256(message)), and the signature over authenticator_data || SHA-256(client_data_json); for
 	// ecdsa-p256-sha256 the DER signature over SHA-256(message). key_id and signature are set in the evidence. An
 	// error when the person refused, the bound passed or the key failed.
 	Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error)
 	// Takes the key off the authenticator where it can; a key it does not hold is no error.
 	Remove(keyId []byte) error
+}
+
+// A provider whose own prompt shows words, so that the person reads there what they sign: a Mac app's, over
+// LocalAuthentication. An app asks it once, where every other provider's prompt follows the computer's unlock
+// (approvals_unlock.go).
+type PresenceWordsProvider interface {
+	PresenceProvider
+	// Assert, its prompt showing words.
+	AssertWords(ctx context.Context, keyId []byte, message []byte, words string) (*bridge.WebAuthnEvidence, error)
 }
 
 var (
@@ -83,6 +92,23 @@ var (
 	ErrPresenceNoKey = errors.New("this host holds no live presence key of this sidecar's member")
 	// What a registration's authenticator answered is no §16.6 presence key.
 	ErrPresenceKeyInvalid = errors.New("the authenticator's key is no presence key")
+)
+
+// A provider's error that says why its key signed nothing, for a page to say it in its own words. Any other error is a
+// failure.
+type PresenceRefusal interface {
+	error
+	// One of PresenceRefused, PresenceLockedOut and PresenceUnsupported.
+	PresenceRefused() string
+}
+
+const (
+	// The person said no, or nobody answered in time.
+	PresenceRefused = "refused"
+	// The key takes no more tries.
+	PresenceLockedOut = "locked_out"
+	// No key here that checks who the person is.
+	PresenceUnsupported = "unsupported"
 )
 
 // This sidecar's member and standing to register or revoke a key: a consented, approval-capable device (§16.6's
@@ -121,6 +147,48 @@ func (self *Sidecar) heldPresenceKey(provider PresenceProvider) (*bridge.KeyRow,
 		}
 	}
 	return nil, ErrPresenceNoKey
+}
+
+// One assertion over message by the key of this sidecar's that provider holds, asked for until ctx ends. A provider that
+// shows words shows these, "" for none.
+func (self *Sidecar) assertHeldPresence(ctx context.Context, provider PresenceProvider, message []byte, words string) (*bridge.WebAuthnEvidence, error) {
+	if provider == nil {
+		return nil, ErrPresenceUnavailable
+	}
+	key, err := self.heldPresenceKey(provider)
+	if err != nil {
+		return nil, err
+	}
+	assert := provider.Assert
+	if shows, ok := provider.(PresenceWordsProvider); ok && words != "" {
+		assert = func(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+			return shows.AssertWords(ctx, keyId, message, words)
+		}
+	}
+	evidence, err := assert(ctx, bytes.Clone(key.GetKeyId()), bytes.Clone(message))
+	if err != nil {
+		return nil, err
+	}
+	if evidence == nil || len(evidence.GetSignature()) == 0 {
+		return nil, fmt.Errorf("%w: the authenticator answered no signature", ErrSidecarActPresence)
+	}
+	answered := proto.Clone(evidence).(*bridge.WebAuthnEvidence)
+	answered.KeyId = bytes.Clone(key.GetKeyId())
+	return answered, nil
+}
+
+// The same approver side, which approves by a key that provider holds too, where a desktop app asks (record_approval_key.go);
+// nil for a computer that has none. The receiver is not changed.
+func (self *ApprovalApprover) WithPresence(provider PresenceProvider) *ApprovalApprover {
+	clone := self.clone()
+	clone.keyHeld = nil
+	if provider != nil && self.sidecar != nil {
+		clone.keyHeld = func() bool {
+			_, err := self.sidecar.heldPresenceKey(provider)
+			return err == nil
+		}
+	}
+	return clone
 }
 
 // The key_id a presence check of this sidecar's asks provider for: its first live key provider holds. ErrPresenceNoKey
@@ -267,7 +335,8 @@ func (self *Sidecar) registerPresenceKey(
 			}
 		}
 	}()
-	if _, err := presenceSignedKeyAlg(handle.Alg); err != nil || len(handle.PublicKey) != 65 ||
+	keyAlg, err := presenceSignedKeyAlg(handle.Alg)
+	if err != nil || bridge.CheckPresencePublicKey(keyAlg, handle.PublicKey) != nil ||
 		len(handle.KeyId) == 0 || configKeyIdMaxByteCount < len(handle.KeyId) {
 		return nil, fmt.Errorf("%w: alg %s, key_id %d bytes, public key %d bytes", ErrPresenceKeyInvalid, handle.Alg, len(handle.KeyId), len(handle.PublicKey))
 	}

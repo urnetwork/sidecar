@@ -56,6 +56,12 @@ func init() {
 		}
 		return storage.storesElsewhere()
 	}
+	sidecarStoreIsAt = func(sidecar *Sidecar, networkId Id, placeId Id) (bool, error) {
+		if storage := sidecar.storageComponent(); storage != nil && storage.fs != nil {
+			return storage.storeIsAt(networkId, placeId)
+		}
+		return sidecar.instance.storeIsAt(networkId, placeId)
+	}
 	sidecarStorageAt = func(ctx context.Context, sidecar *Sidecar, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
 		storage := sidecar.storageComponent()
 		if storage == nil {
@@ -143,18 +149,24 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 
 // Reads the store at placeId's place, which is no device's in place here (KeptStorageContents).
 func (self *storageComponent) oldStorage(ctx context.Context, networkId Id, placeId Id) (*SidecarLogoutStorage, error) {
-	_, confined := self.fs.(storageIndexerVolume)
-	if _, listed := self.fs.(StorageFsStores); confined || self.fs != nil && !listed {
-		return nil, errStorageLogoutUnread
-	}
-	names, err := self.heldStoreNames(networkId)
+	there, err := self.storeIsAt(networkId, placeId)
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(names, storePlaceName(networkId, placeId)) {
+	if !there {
 		return &SidecarLogoutStorage{State: SidecarLogoutStorageNone}, nil
 	}
 	return self.readStoreAt(ctx, networkId, placeId)
+}
+
+// Whether the store at placeId's place is here, by its name.
+func (self *storageComponent) storeIsAt(networkId Id, placeId Id) (bool, error) {
+	_, confined := self.fs.(storageIndexerVolume)
+	if _, listed := self.fs.(StorageFsStores); confined || self.fs != nil && !listed {
+		return false, errStorageLogoutUnread
+	}
+	names, err := self.heldStoreNames(networkId)
+	return slices.Contains(names, storePlaceName(networkId, placeId)), err
 }
 
 // Both storages as one, which go together or not at all: shared as soon as one is.

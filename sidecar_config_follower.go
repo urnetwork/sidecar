@@ -1088,6 +1088,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	}
 	// its first read can have ended before it was the follower's
 	self.sidecar.tellWaiting()
+	go self.tellUpgradeHold(client)
 	return client, nil
 }
 

@@ -324,7 +324,7 @@ func TestUrGoRunEndsWhereItIsStartedAgain(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "go", "run", folder}); code != urExitFailed || strings.Contains(stdout.String(), "the other's") {
 		t.Errorf("exit %d, printed %q, %s", code, stdout, stderr)
 	}
-	if calls := apps.callsOf("goapps.stop"); len(calls) != 0 {
+	if calls := apps.callsOf("goapps."); !slices.Equal(calls, []string{"goapps.run seen"}) {
 		t.Errorf("calls %q", calls)
 	}
 }

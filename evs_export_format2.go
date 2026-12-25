@@ -132,6 +132,12 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 		}
 		history := lists.History()
 		if history.GetAction() == evsDropActionCancel {
+			if err := evsDropSignedBy(self.client.verifier, statement.Statement, self.repoId, true); errors.Is(err, ErrEvsStatementRefused) {
+				// one its signer might not sign cancels nothing
+				continue
+			} else if err != nil {
+				return nil, err
+			}
 			cancelled[fmt.Sprintf("%x/%d", history.GetCancelsDropId(), history.GetCancelsVersion())] = true
 			continue
 		}

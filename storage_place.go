@@ -14,7 +14,8 @@
 // A device that came back at a take-back goes on in its own storage, and the one its person set aside for it keeps its own.
 //
 // The choice is made as the store opens and written to the network's record before that, so a kill between the two asks
-// again and answers the same. A process that holds no store, as a login beside a daemon, chooses nothing.
+// again and answers the same. A device in place that uses no storage of its own opens none, and one that is here stays
+// apart from it (identity_start_over_apart.go).
 
 package sidecar
 
@@ -123,25 +124,5 @@ func storeTakesDevice(state *ConfigState, sidecarId Id, oldIds []Id) bool {
 	}
 	return slices.ContainsFunc(storageLogoutOthers(state, oldIds), func(other SidecarLogoutOther) bool {
 		return other.SidecarId != (Id{}) && other.MemberId != (Id{})
-	})
-}
-
-// Writes where sidecarId, the device in place in networkId, has its storage: ErrSidecarNoIdentity once it is another.
-func (self *SidecarInstance) setStorePlace(networkId Id, sidecarId Id, placeId Id) error {
-	self.operationLock.Lock()
-	defer self.operationLock.Unlock()
-	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
-		i := slices.IndexFunc(document.NetworkRecords, func(record SidecarNetworkRecord) bool {
-			return record.NetworkId == networkId && record.SidecarId == sidecarId
-		})
-		if i < 0 {
-			return ErrSidecarNoIdentity
-		}
-		document.NetworkRecords[i].StorePlaceId = placeId
-		if left := document.leftStoresIndex(networkId); 0 <= left && document.LeftStores[left].StorePlaceId == placeId {
-			// what a sign-out left is this device's again
-			document.dropLeftStores(networkId)
-		}
-		return nil
 	})
 }

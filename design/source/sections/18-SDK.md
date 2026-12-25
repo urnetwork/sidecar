@@ -69,7 +69,7 @@ Phones mirror `mailcfg`, `vault/` and `i/` in full and head-read `m/` (§11.13) 
 | Mail send | fg, outbox | fg, outbox | yes (§14) | outbox |
 | Socket dial | fg | fg | yes | C4 |
 | Listen: mail, sockets, TLS | fg | fg | yes | no |
-| Go apps: build and run (DESIGN-COMPUTE.md §58; not built yet) | fg | fg | yes | no; ur.io's pages build and run them, and never listen |
+| Go apps: build and run (DESIGN-COMPUTE.md §58; not built yet) | fg | fg | yes | no; ur.io's pages build and run them, and never listen; of a Go app's acts ur.io asks for a passkey for two, publishing its address and its daily budget (owner decision 1294) |
 | Approvals, admissions, alarms (18.5) | fg | fg | app or `ur approve` (for other sidecars); presence key | alarms only; on ur.io's pages from M13a, while a page is open, as an app (18.8; owner decision 794) |
 | Forwarding (§17): routes and forwards out / hosting | VPN, links after §22.9 / VPN, after C16 | VPN / VPN, after C16 | the app's VPN component, else `ur tun` / likewise, after C16 on an app's; `ur bridge` | no |
 
@@ -224,6 +224,8 @@ remote      tap to the first remote page, pre-warmed, on an indexer's warm cache
 When the corresponding screens are ready, `HarnessRuns()` supplies offers, start, list, steer, stop, answer and a listener for T4 and T19–T22. Multiple matches require a choice. Show where a prompt waits and preserve the full harness disclosure. A planned screen or controller cannot qualify an adapter.
 
 **Planned program controller (CA-120).** For DESIGN-UI T13–T18 the SDK’s `Programs()` controller is to provide `List`, `Show`, `Run`, `Stop`, `Favorite`, `AddListener` and review and confirmation pairs for export, import, trust, share and schedule. This is a planned surface. Keep it out of the implemented API inventory until the SDK declares it.
+
+**A device and a sidecar for each run of a Go app (DESIGN-COMPUTE.md §58.5; being built, 2026-12-25).** Beside the app's own sidecar, the sdk makes a device and a sidecar in memory for each run, and closes both when it ends. The messages of the device's and the sidecar's remotes move to a package that links no engine, since a Go app carries small remotes made from them.
 
 **Device list (QD-1767).** Account sign-out closes Sidecar and keeps the admission. Only this device’s confirmed Sign out uses `Logout`, after the warning and offer to move the last copy in §5.6.
 
@@ -723,7 +725,7 @@ func (self *SidecarMail) WithdrawApproval(approvalId string) bool // true only i
 func (self *SidecarMail) CheckSend(draft *SidecarDraft, callback SidecarSendCheckCallback) // for the composer, per recipient
 	// domain: mode (bdat|data|unknown), encoded bytes, the DATA cap, expected delay and ok|too_large|unknown (§14.5)
 func (self *SidecarMail) GetSendResult(sendId *Id, callback SidecarSendResultCallback) // per recipient domain:
-	// sent|queued|deferred|too_large|refused|tls_refused|failed, with bytes and cap, retry_after_ms or the MX's code
+	// sent|queued|queued_here|deferred|too_large|refused|tls_refused|failed|unconfirmed, with bytes and cap, retry_after_ms or the MX's code
 func (self *SidecarMail) SetReceiverEnabled(enabled bool, callback SidecarResultCallback) // remote mode: its daemon, an
 	// always-on receiver; in a personal network or a member scope, enabling files that device's IndexerSet for mail and
 	// disabling retires it (§15.6, §7.9); on a Community network with no store indexer it names that daemon the receiver
@@ -1096,9 +1098,12 @@ compose     too_large: "<domain> accepts messages only up to <cap> from your dev
             unknown, over the cap: "If <domain>'s mail server is an older kind, it accepts only up
             to <cap>, and this message is <size>."; data mode under the cap: "Sending to <domain>
             takes about <delay>."
-results     sent; queued: "Waiting for one of your computers to send it."; deferred: "Sending
-            again at <time>."; too_large: compose's copy; refused: "<domain> refused it (<code>).";
-            tls_refused: §14.4's TL4 refusal; failed: "Couldn't send to <domain>."
+results     sent; queued: "Waiting for one of your computers to send it."; queued_here, where this
+            app sends it itself: "Sending…"; deferred: "Sending again at <time>."; too_large: compose's copy; refused: "<domain> refused it (<code>).";
+            tls_refused: §14.4's TL4 refusal; failed: "Couldn't send to <domain>.";
+            unconfirmed: "It may have arrived.", with "Send again" behind "It could arrive twice."
+open        while queued_here (SidecarMailSent's keep_open): "Keep the app open until your mail is
+            sent." on a phone, "Keep this page open until your mail is sent." on ur.io
 never       an indexer, receiver or coverage setting: those are inbound (GetReceiverCoverage)
 ```
 
@@ -1661,7 +1666,7 @@ cost         one narrow-row write per ephemeral page per 5 min (about 33/s for 1
              never takes it in use; no poll writes network_client (§6.16)
 ```
 
-**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; not built yet, 2026-12-24).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
+**A Go app on ur.io (DESIGN-COMPUTE.md §58.4; being built, 2026-12-25).** It never runs in the key origin's Worker, which holds keys. It runs in a sandboxed frame of an opaque origin, which can reach neither the key origin's storage nor its cookies, and speaks to the page Worker over a `MessagePort`. The toolchain runs in a Worker of its own and is downloaded at first use. The key origin's own policy above stays as it is.
 
 ### 18.9 Headless and cloud agents
 
@@ -1864,7 +1869,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-8 (proposed).** Adopt 18.10's gates. *Why:* 18.3's iOS headroom and 18.10's wasm sizes.
 
-**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` as `device` evidence for another sidecar's request, after the person confirms at the host, and as `unlock` evidence for one request of the computer's own, after `ur daemon` itself had the person unlock that computer (§16.6; owner decision 1151). *Why:* I-4, I-8; owner decisions 112, 126, 127, 149, 1151.
+**D-SDK-9 (proposed).** Apps decide approvals, admissions, alarms and recovery vetoes through `SidecarApprovals`; control mode signs `approval` as `device` evidence for another sidecar's request, after the person confirms at the host, and as `unlock` evidence for one request of the computer's own, after `ur daemon`, or the app's own core where there is no `ur`, had the person unlock that computer (§16.6; owner decisions 1151, 1269). For the computer's own request that lasts and can be taken back, or for one act where the policy takes no unlock, it signs `presence` evidence with a key held there, after that unlock (owner decisions 1272, 1277, 1288). *Why:* I-4, I-8; owner decisions 112, 126, 127, 149, 1151, 1269, 1272, 1277, 1288.
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* owner decision 88; §2.8 ext-8.
 
@@ -2023,12 +2028,12 @@ The Android Developer override is debug-only. AN-2 supplies the SDK availability
 | Create or buy a Team | everywhere |
 | Use programs, templates and skills; choose a model, its providers, a mentor or a reviewer | iPhone, Mac, Windows, Linux and ur.io, which only lists programs |
 | Manage a Team, and use Bridge | iPhone, Mac, Windows, Linux and ur.io. On ur.io Bridge first shows devices, what they offer and the rules, and then adds a rule with the person's passkey (owner decision 1165). The Team's page is to have a switch “Members' own keys”, one extra name in the Team's list of allowed providers (DESIGN-COMPUTE.md §16.4), so that providers added later aren't switched off with it (owner decision 1210; not built yet) |
-| Tune a model's settings (DESIGN-COMPUTE.md §55) | computers, and a phone while its app is open; ur.io shows the settings in use, takes them back, and runs none itself (owner decisions 1207, 1226; in the core, in no released app). From ur.io and every app a tuning on another computer of the person is to be possible (DESIGN-COMPUTE.md §55.16; not built to the end yet) |
+| Tune a model's settings (DESIGN-COMPUTE.md §55) | computers, and a phone while its app is open; ur.io shows the settings in use, takes them back, and runs none itself (owner decisions 1207, 1226; in the core, in no released app). From ur.io and every app a tuning on another computer of the person is to be possible (owner decision 1291; DESIGN-COMPUTE.md §55.16; not built to the end yet) |
 | Rent a cloud computer from URnetwork | not on a free network: it keeps its own log, so our server can't check the approval. The page says so and offers the person's own Google Cloud or AWS (owner decision 1213; not built yet) |
 | Join a Team by its invite | `ur`; on iPhone, Mac, Windows and Linux the invite opens ur.io |
 | Turn mail off for the whole network | everywhere (§15.6; owner decision 1166) |
 | Receive mail | every app and `ur`: receiving starts only once the network's rules allow it, and nothing asks the person for that (§15.5; owner decision 1152); a browser can't receive at all, and a phone on the free plan has no storage to receive into |
-| Send mail to other people's addresses | everywhere, `ur` included, until the new proof is built (§14.5; owner decision 1214), which phones and browsers make themselves (owner decision 1197) and which this release waits for |
+| Send mail to other people's addresses | phones and ur.io, until their part of the prover is built in (§14, D-SMTP-18; owner decision 1214): the mail waits for a computer of the network's meanwhile |
 | Read, write, search and block mail; see a login's password | `ur` |
 | Change the settings for approvals, privacy, disclosures, memory and devices | ur.io, which can't save what every agent follows either (below) |
 

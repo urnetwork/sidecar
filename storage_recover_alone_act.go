@@ -121,15 +121,22 @@ func (self *Sidecar) StorageRestoreAlone(ctx context.Context, offer *StorageImpo
 // Goes on with a restored store's recovery by the words, entered again: see the file header's go on row. Files the
 // statement where the restore did not, answers where the wait stands before the admission, and after it ends with the
 // removal of everybody the export brought. Where the store waits for another device, this one takes its place first: other
-// words than the restore's are ErrSidecarRecoveryUnbound, and count as a try, and nothing changed then. check answers the network's presence requirement, nil for a person who has
-// none to show.
+// words than the restore's are ErrSidecarRecoveryUnbound, and count as a try, and nothing changed then. check answers the
+// network's presence requirement, nil for a person who has none to show.
 func (self *Sidecar) StorageRestoreAloneGoOn(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarRecovery, error) {
 	ctx, release := self.holdOpen(ctx)
 	defer release()
 	if code != nil {
 		defer code.Erase()
+		// a store that waits for another device answers this one's reads only after it
 		if err := self.takeOverStorageAlone(ctx, code, origin); err != nil {
 			return nil, err
+		}
+	}
+	if code != nil && origin == SidecarActConfirmed && self.currentIdentity() != nil {
+		// a device that has just started still reads its log, and the person may type faster
+		if err := self.awaitRecoveryAuthority(ctx, DefaultStorageRecoverAloneSettings()); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSidecarActNoAuthority, err)
 		}
 	}
 	recovery, err := self.RecoverWithCode(ctx, code, origin)

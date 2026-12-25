@@ -81,8 +81,8 @@ func TestAdminTeamShowsThePlan(t *testing.T) {
 		"a team without a plan": {
 			billing: `{"team":true,"subscriptions":[],"offer":` + testAdminTeamOffer + `,"pro":[{"market":"stripe","credit_usd":3.5}]}`,
 			says: []string{"This team has no plan. It has the limits of Community.",
-				"by the month, before tax: the first 3 seats together $30.00 a month, each further seat $10.50 a month", "transfer goes on at $2.00 a TiB",
-				"by the year, before tax: the first 3 seats together $300.00 a year, each further seat $105.00 a year", "With the monthly plan it goes on, at $2.00 a TiB",
+				"by the month: the first 3 seats together $30.00 a month, each further seat $10.50 a month", "transfer goes on at $2.00 a TiB",
+				"by the year: the first 3 seats together $300.00 a year, each further seat $105.00 a year", "With the monthly plan it goes on, at $2.00 a TiB",
 				"Its unused time, $3.50, comes off your next Team bill", "ur admin team buy"},
 		},
 		"no team, and nothing for sale": {
@@ -213,7 +213,7 @@ func TestAdminTeamSeatsAsksFirst(t *testing.T) {
 		"added": {
 			seats: "7", quote: added, answer: `{"seats":7,"next_seats":7,"admitted_count":2}`, lines: []string{"y"}, commands: 2,
 			body:  `{"from_seats":5,"from_next_seats":5,"seats":7,"amount_now":1234,"currency":"usd","proration_time":1800000000}`,
-			asks:  []string{"Seats now: 5", "Seats after this: 7", "Charged now, tax included: $12.34", "From 2027-03-04 on, they're billed with the plan.", "Pay $12.34 and change the seats to 7? [y/N] "},
+			asks:  []string{"Seats now: 5", "Seats after this: 7", "Charged now: $12.34", "From 2027-03-04 on, they're billed with the plan.", "Pay $12.34 and change the seats to 7? [y/N] "},
 			never: []string{"Removed seats", "Nothing is charged"},
 			says:  []string{"Seats now: 7", "2 who waited have a seat now"},
 		},

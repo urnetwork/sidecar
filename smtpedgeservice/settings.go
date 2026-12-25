@@ -88,9 +88,33 @@ type SmtpEdgeSettings struct {
 	// ciphertext, 2^14 + 2,048 (RFC 5246 §6.2.3), past any 1.3 record's 2^14 + 256 (RFC 8446 §5.2). Default
 	// 18,437: a protocol limit, never a deployment's.
 	RecordMaxByteCount int `yaml:"-"`
-	// The largest SmtpProof or SmtpHandshake request taken (DESIGN-DETAILS 3.7): a part is under 3 KiB.
-	// Default 16,384.
+	// The largest head of a part, which is all of it but its proof, and the largest SmtpOutcome taken
+	// (DESIGN-DETAILS 3.7). Default 65,536: a head holds the records it covers.
 	ProofMaxByteCount int `yaml:"-"`
+	// The largest proof one part may hold (owner decision 1214). A proof is about 2 octets a witness bit, so this
+	// bounds what one check costs too. Default 32 MiB, 2^24 witness bits, about 20 s of one core.
+	ProofPartMaxByteCount int `yaml:"proof_part_bytes"`
+	// The proof octets of one network's day, for each connection smtp_connections_per_day includes; they count
+	// before the check, whether or not the proof holds (§14.7). Default 32 MiB: a send in BDAT takes 3 to 5 MB, a
+	// 100 KB body in DATA about 25 MB.
+	ProofConnectionByteCount int `yaml:"proof_connection_bytes"`
+	// How long a part may take to arrive, and the octets a second its proof must keep besides. Default 30 s and
+	// 32 KiB, a slow phone's uplink.
+	ProofPartTimeout  time.Duration `yaml:"proof_part_timeout"`
+	ProofPartByteRate int           `yaml:"proof_part_byte_rate"`
+	// The most octets of proofs this edge holds at once, over every connection. Default 768 MiB.
+	ProofMemoryMaxByteCount int `yaml:"proof_memory_bytes"`
+	// The most parts checked at once, each on one core in a process of its own, and the most of them one network's.
+	// Default 4 and 2: a block sets the first to the cores it can spare.
+	ProofVerifyCount        int `yaml:"proof_verify_count"`
+	ProofVerifyNetworkCount int `yaml:"proof_verify_network_count"`
+	// The most parts waiting for memory, and for a check; past it the answer is TRY_LATER at once. Default 256.
+	ProofVerifyWaitMaxCount int `yaml:"proof_verify_wait_max"`
+	// How long a part waits for either before TRY_LATER. Default 90 s: both waits and a check fit in the 4 min a
+	// sender waits for its answer (SmtpSenderSettings.ProofAnswerTimeout).
+	ProofVerifyWaitTimeout time.Duration `yaml:"proof_verify_wait_timeout"`
+	// retry_after for a part the edge could not take or check now. Default 60 s.
+	ProofRetryTimeout time.Duration `yaml:"proof_retry_timeout"`
 	// The proof key sets the edge accepts (DESIGN-DETAILS 3.2.7): each the id a preamble names, the directory
 	// that holds its keyset.json and verifying keys, and an optional not_after. None by default, so the edge's
 	// verifier holds none and answers every preamble KEYS until the file lists one. The edge's config checks
@@ -296,7 +320,17 @@ func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
 		SendBatchInterval:          10 * time.Second,
 		DrainTimeout:               10 * time.Minute,
 		RecordMaxByteCount:         5 + 16*1024 + 2048,
-		ProofMaxByteCount:          16 * 1024,
+		ProofMaxByteCount:          64 * 1024,
+		ProofPartMaxByteCount:      32 * 1024 * 1024,
+		ProofConnectionByteCount:   32 * 1024 * 1024,
+		ProofPartTimeout:           30 * time.Second,
+		ProofPartByteRate:          32 * 1024,
+		ProofMemoryMaxByteCount:    768 * 1024 * 1024,
+		ProofVerifyCount:           4,
+		ProofVerifyNetworkCount:    2,
+		ProofVerifyWaitMaxCount:    256,
+		ProofVerifyWaitTimeout:     90 * time.Second,
+		ProofRetryTimeout:          60 * time.Second,
 		ProofKeySetMaxCount:        4,
 		ProofManifestMaxByteCount:  256 * 1024,
 		ConnectionHeldMaxByteCount: 256 * 1024,
@@ -484,6 +518,9 @@ func (self *SmtpEdgeSettings) Validate() error {
 	}
 	if len(self.XUrRefKeys) != 0 && !issueKeyHeld {
 		return fmt.Errorf("%w: x_ur_ref_issue_key_id names no key held", ErrSmtpEdgeSettingsRefused)
+	}
+	if self.ProofMemoryMaxByteCount < self.ProofPartMaxByteCount {
+		return fmt.Errorf("%w: proof_memory_bytes holds no part of proof_part_bytes", ErrSmtpEdgeSettingsRefused)
 	}
 	if self.QuotaMemberTimeout <= self.QuotaMemberRenewInterval {
 		return fmt.Errorf("%w: quota_member_renew_interval is not under quota_member_timeout", ErrSmtpEdgeSettingsRefused)
