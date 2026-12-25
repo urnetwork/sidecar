@@ -237,8 +237,8 @@ func TestGoAppsWait(t *testing.T) {
 	}
 }
 
-// The ur package that the library carries, from a built file: calls at once and in turn, one given up, and http.Serve on a
-// published name (WASM-10; §58.5). testdata/bridge says which.
+// The ur package that the library carries, from a built file: calls at once and in turn, one given up, a folder that is
+// followed, and http.Serve on a published name (WASM-10; §58.5). testdata/bridge says which.
 func TestGoAppsUseTheBridge(t *testing.T) {
 	main, err := os.ReadFile("testdata/bridge/main.go.txt")
 	if err != nil {
@@ -249,12 +249,14 @@ func TestGoAppsUseTheBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	stdout, stderr, code := runFile(t, result.File, t.TempDir())
-	want := `bridge desk true 1
+	want := `bridge desk true
 no file: true true
 written: 1 <nil>
 on an old version: true
 given up: true
 at once: 200 200 <nil>
+changed: notes/a.txt written 8
+taken back: true
 published: https://notes.home.example members
 HTTP/1.1 200 OK
 Content-Length: 13
@@ -268,7 +270,7 @@ stopped: true
 		t.Errorf("it ended with %d\n%s%swant\n%s", code, stdout, stderr, want)
 	}
 	// what it never calls, mail, isn't in the file
-	if areas, err := AppAreas(result.File); err != nil || !slices.Equal(areas, []string{"ur.app", "ur.evs", "ur.tls"}) {
+	if areas, err := AppAreas(result.File); err != nil || !slices.Equal(areas, []string{"ur.device", "ur.evs", "ur.tls"}) {
 		t.Errorf("areas %v, %v", areas, err)
 	}
 }

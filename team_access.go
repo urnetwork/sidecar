@@ -113,6 +113,10 @@ type TeamAccess struct {
 	Admins           int `json:"admins"`
 	// Where the switch for people's own Bot sessions stands (acl_attach_switch.go).
 	OwnSessions string `json:"own_sessions"`
+	// The document's tests, and its other blocks that no page draws, by key (acl_policy_edit_read.go).
+	Tests []*TeamAccessTest `json:"tests,omitempty"`
+	Kept  []string          `json:"kept,omitempty"`
+	Saved *TeamAccessSaved  `json:"saved,omitempty"`
 }
 
 // One role.
@@ -172,6 +176,11 @@ type TeamAccessRule struct {
 	Approver    []string `json:"approver,omitempty"`
 	Approvers   int      `json:"approvers,omitempty"`
 	MaxExpiryMs int64    `json:"max_expiry_ms,omitempty"`
+	// Its exact source, by which an edit names it, the comment beside it, and its keys that no page draws; empty where
+	// the network holds no document.
+	Text    string   `json:"text,omitempty"`
+	Comment string   `json:"comment,omitempty"`
+	Kept    []string `json:"kept,omitempty"`
 }
 
 // One admitted device that is not revoked and whose member, where it names one, is still a member.
@@ -512,7 +521,7 @@ func (self *TeamAccessView) Access() *TeamAccess {
 	plan := self.addressPlan()
 	access := &TeamAccess{
 		N: state.Pin().GetVersion(), TimeMs: state.TimeMs(), ConfigVersion: state.Base().GetConfigVersion(),
-		HasDocument: self.acl.HasDocument(), Roles: self.roles, Rules: self.rules, Devices: self.devices(plan), Proposals: self.proposals(),
+		HasDocument: self.acl.HasDocument(), Saved: teamAccessSaved(state), Roles: self.roles, Rules: self.rules, Devices: self.devices(plan), Proposals: self.proposals(),
 	}
 	access.SignaturesNeeded, access.Admins = state.Threshold()
 	document := self.compiler.policy
@@ -635,5 +644,13 @@ func (self *Sidecar) TeamAccess() (*TeamAccess, error) {
 	if err != nil {
 		return nil, err
 	}
-	return view.Access(), nil
+	access := view.Access()
+	document, err := view.source.Head.ReadFile(ConfigHeadPolicyPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := access.openSource(document); err != nil {
+		return nil, err
+	}
+	return access, nil
 }

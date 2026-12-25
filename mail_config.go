@@ -145,6 +145,9 @@ type MailConfigAuthority interface {
 	// Whether a version signerSidecarId signed may change a record whose mailbox is mailboxRepoId: a consented
 	// device (§8.5) of the member who owns that mailbox, or for a group one of the group repo's admins (reading 15).
 	MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool
+	// Whether signerSidecarId may end the network's admin@ that creatorSidecarId made, wherever it leads (§15.8): an
+	// Owner's consented device always, an Admin's where the maker is neither an Owner nor an Admin now.
+	MayEndAdminRecord(signerSidecarId Id, creatorSidecarId Id) bool
 }
 
 // MailConfigAuthority over the installed AclEngine.
@@ -199,6 +202,24 @@ func (self *MailConfigAclAuthority) MayChangeRecord(signerSidecarId Id, mailboxR
 		}
 	}
 	return false
+}
+
+// By the roles the installed state gives the two devices' members. The maker's outlives its device, as the record does
+// (HonorsRecord); one whose member left, or that is its tags' and no member's, is neither Owner nor Admin.
+func (self *MailConfigAclAuthority) MayEndAdminRecord(signerSidecarId Id, creatorSidecarId Id) bool {
+	if self == nil || self.Engine == nil {
+		return false
+	}
+	state := self.Engine.State()
+	if state == nil || !state.Consented(signerSidecarId) {
+		return false
+	}
+	holds := func(sidecarId Id, autogroup protocol.AclAutogroup) bool {
+		sidecar := state.sidecarState(sidecarId)
+		return sidecar != nil && !sidecar.tagged && !sidecar.memberGone && sidecar.autogroups&aclAutogroupBit(autogroup) != 0
+	}
+	return holds(signerSidecarId, protocol.AclAutogroup_ACL_AUTOGROUP_OWNER) ||
+		holds(signerSidecarId, protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) && !holds(creatorSidecarId, protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN)
 }
 
 // §5.4's gate as MailConfig uses it, which *Sidecar is: Authorize runs an outward action's effect once its use is
