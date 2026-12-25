@@ -320,7 +320,9 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	requireRow("the one device that may sign", net.owner.sidecarId, &member, "", false)
 	store.proofErr = ErrEvsMovedUnproven
 	requireRow("the one device that may sign, which never read it", net.owner.sidecarId, &member, InboxKeysWaiting, true)
-	store.proofErr = nil
+	store.proofErr, store.lookErr = nil, errTestMovedAgainAway
+	requireRow("a store that is away", net.owner.sidecarId, &member, InboxKeysWaiting, true)
+	store.lookErr = nil
 
 	// the removal's own signing, before it: the member's plan is held where the store takes none
 	store.signErr = errTestMovedAgainAway
