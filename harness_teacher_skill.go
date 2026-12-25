@@ -22,7 +22,7 @@ var harnessTeacherSkillName = &lazyRegexp{expression: `^[a-zA-Z0-9][a-zA-Z0-9_.-
 // Reserve all integration names, including every skill hidden by the current tier.
 func (self *HarnessTeacherContent) validateSkills() error {
 	seen := map[string]bool{}
-	for _, skill := range sidecarSkills {
+	for _, skill := range sidecarSkills() {
 		seen[skill.Name] = true
 	}
 	for _, skill := range self.Skills {

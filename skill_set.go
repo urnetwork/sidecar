@@ -92,50 +92,53 @@ type SidecarSkill struct {
 	feature    func(*SidecarSettings) bool
 }
 
-// Skills with embedded text, in the order of §20.9's table.
-var sidecarSkills = []SidecarSkill{
-	{Name: SkillName, WhenToRead: "for agent identity, summaries, and threads", source: skillTextSource},
-	{Name: SkillGitName, WhenToRead: "to back up code or fetch projects kept in sidecar", source: skillGitText},
-	{Name: SkillApprovalsName, WhenToRead: "when something needs or awaits the person's yes", source: skillApprovalsText},
-	{
-		Name:       SkillNetworkName,
-		WhenToRead: "to reach another machine's services, or learn why you can't",
-		source:     skillNetworkText,
-	},
-	{
-		Name:       SkillSharingName,
-		WhenToRead: "to give people files or access, or take it back",
-		source:     skillSharingText,
-	},
-	{
-		Name:       SkillPublishName,
-		WhenToRead: "to put a local page or app on the web",
-		source:     skillPublishText,
-	},
-	{Name: SkillMailName, WhenToRead: "to check the person's mail or send a message", source: skillMailText},
-	{Name: SkillSearchName, WhenToRead: "to find things beyond this folder, or on the web", source: skillSearchText},
-	{Name: SkillModelsName, WhenToRead: "to hand work to another AI model", source: skillModelsText,
-		feature: func(*SidecarSettings) bool { return skillRunToolsPresent(HarnessToolRegistered) }},
-	{Name: SkillCalendarName, WhenToRead: "for listing and changing calendar events", source: skillCalendarText},
-	{
-		Name:       SkillProgramsName,
-		WhenToRead: "for what agents did or do, and scheduled agent work",
-		source:     skillProgramsText,
-	},
-	{
-		Name:       SkillConnectionsName,
-		WhenToRead: "to use or link the person's other online accounts",
-		source:     skillConnectionsText,
-	},
-	{
-		Name:       SupportSkillName,
-		WhenToRead: "to tell URnetwork about a problem or read its answer",
-		source:     supportSkillText,
-		feature: func(settings *SidecarSettings) bool {
-			return settings != nil && settings.Support != nil && settings.Support.ServiceEnabled
+// Skills with embedded text, in the order of §20.9's table. A function, so that a program which reads no skill, as ur.io's
+// storage program, has neither their texts nor the Harness's tools, which one of them asks after.
+func sidecarSkills() []SidecarSkill {
+	return []SidecarSkill{
+		{Name: SkillName, WhenToRead: "for agent identity, summaries, and threads", source: skillTextSource},
+		{Name: SkillGitName, WhenToRead: "to back up code or fetch projects kept in sidecar", source: skillGitText},
+		{Name: SkillApprovalsName, WhenToRead: "when something needs or awaits the person's yes", source: skillApprovalsText},
+		{
+			Name:       SkillNetworkName,
+			WhenToRead: "to reach another machine's services, or learn why you can't",
+			source:     skillNetworkText,
 		},
-	},
-	{Name: SkillEnclavesName, WhenToRead: "to run something away from this computer", source: skillEnclavesText},
+		{
+			Name:       SkillSharingName,
+			WhenToRead: "to give people files or access, or take it back",
+			source:     skillSharingText,
+		},
+		{
+			Name:       SkillPublishName,
+			WhenToRead: "to put a local page or app on the web",
+			source:     skillPublishText,
+		},
+		{Name: SkillMailName, WhenToRead: "to check the person's mail or send a message", source: skillMailText},
+		{Name: SkillSearchName, WhenToRead: "to find things beyond this folder, or on the web", source: skillSearchText},
+		{Name: SkillModelsName, WhenToRead: "to hand work to another AI model", source: skillModelsText,
+			feature: func(*SidecarSettings) bool { return skillRunToolsPresent(HarnessToolRegistered) }},
+		{Name: SkillCalendarName, WhenToRead: "for listing and changing calendar events", source: skillCalendarText},
+		{
+			Name:       SkillProgramsName,
+			WhenToRead: "for what agents did or do, and scheduled agent work",
+			source:     skillProgramsText,
+		},
+		{
+			Name:       SkillConnectionsName,
+			WhenToRead: "to use or link the person's other online accounts",
+			source:     skillConnectionsText,
+		},
+		{
+			Name:       SupportSkillName,
+			WhenToRead: "to tell URnetwork about a problem or read its answer",
+			source:     supportSkillText,
+			feature: func(settings *SidecarSettings) bool {
+				return settings != nil && settings.Support != nil && settings.Support.ServiceEnabled
+			},
+		},
+		{Name: SkillEnclavesName, WhenToRead: "to run something away from this computer", source: skillEnclavesText},
+	}
 }
 
 // Selects release skills according to the device's network tiers and feature switches.
@@ -160,7 +163,7 @@ func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 		}
 	}
 	var skills []*SidecarSkill
-	for _, skill := range sidecarSkills {
+	for _, skill := range sidecarSkills() {
 		if !slices.Contains(installed, skill.Name) || skill.feature != nil && !skill.feature(settings) {
 			continue
 		}
@@ -175,7 +178,7 @@ func SkillSet(settings *SidecarSettings) []*SidecarSkill {
 // not hold selects nothing. Tiers and switches are not applied: the names say what was installed.
 func SkillsNamed(names []string) []*SidecarSkill {
 	var skills []*SidecarSkill
-	for _, skill := range sidecarSkills {
+	for _, skill := range sidecarSkills() {
 		if slices.Contains(names, skill.Name) {
 			skills = append(skills, &skill)
 		}
