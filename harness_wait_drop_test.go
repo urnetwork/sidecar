@@ -248,6 +248,10 @@ func TestHarnessDropElsewhereOfAnActionThatStillWaits(t *testing.T) {
 				if got := world.approval.status(world.approvalId); got != ApprovalStatusCancelled {
 					t.Fatalf("the request is %s", got)
 				}
+				resolved := world.events.until(t, HarnessEventApprovalResolved)
+				if approvalId := ""; !resolved[len(resolved)-1].Decode("approvalId", &approvalId) || approvalId != world.approvalId.String() {
+					t.Fatalf("the approval resolved is %s", approvalId)
+				}
 				// a Drop is no word to the agent: it doesn't go on, and asks no model
 				if world.agent.Running() || len(world.laptop.router.made()) != 2 {
 					t.Fatalf("the agent went on, with %d calls", len(world.laptop.router.made()))
