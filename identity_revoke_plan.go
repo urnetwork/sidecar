@@ -509,10 +509,8 @@ func (self *Sidecar) previewInboxKeys(ctx context.Context, plan *DeviceRevokePla
 			}
 		}
 	}
-	inboxes, err := self.inboxKeysAfter(ctx, state, leavingIds, nil, 0)
-	if err != nil {
-		return nil
-	}
+	// where the caller's time is over, as after a slow look at the cloud, the plan still names what may be lost
+	inboxes, _ := self.inboxKeysAfter(ctx, state, leavingIds, nil, 0)
 	items := []DeviceRevokeItem{}
 	for _, inbox := range inboxes {
 		if inbox.Moved {

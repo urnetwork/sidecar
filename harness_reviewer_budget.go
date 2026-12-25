@@ -134,13 +134,12 @@ type harnessReviewCharge struct {
 	cost     uint64
 }
 
-// What the run's reviews came to so far: its checks and their cost, over the first pass and each later item.
+// What the reviews under this hold came to so far: their checks and cost, over the first pass and each later item.
 func (self *harnessDeliveryReviewer) spent() (int, uint64) {
-	checks, cost := self.earlierChecks, self.earlierCost
-	if self.budget != nil {
-		checks, cost = checks+self.budget.checks, cost+min(self.budget.cost, math.MaxUint64-cost)
+	if self.budget == nil {
+		return 0, 0
 	}
-	return checks, cost
+	return self.budget.checks, self.budget.cost
 }
 
 // Whether one of the two checks the person approved for the run is left for a later item (§49.12). A delivery that is

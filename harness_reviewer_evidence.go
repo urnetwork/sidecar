@@ -271,9 +271,9 @@ func (self *harnessAgent) reviewDirectory() string {
 
 // Pins the checkout before the worker's first turn. A container with no repository has no diff, and a run whose
 // grant holds no commands changes no checkout. A later item starts in its own copy, which closes before the prompt
-// ends, so its reviewer keeps the pin and the request of the reviewer before it for the turns after that. Where none came
-// before it, as when the person turned the review on since, the tree that the first pass's gate pinned stands in.
-func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harnessDeliveryReviewer) {
+// ends, so the run's reviewer goes on over it with the pin, the last verdict and the checks it has. Where the run has none,
+// as when the person turned the review on since, the item's starts from the tree that the first pass's gate pinned.
+func (self *harnessAgent) pinReviewCheckout(ctx context.Context) {
 	reviewer := self.reviewer
 	if reviewer == nil || self.template != nil {
 		// a template's runner has both trees whole
@@ -282,10 +282,6 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harness
 	if self.delivery.laterActive != 0 {
 		// the prompt's delivery is behind it, so the item is reviewed as it is kept (reviewLater)
 		reviewer.judged, reviewer.request = true, self.delivery.asked
-		if before != nil {
-			reviewer.checkout = before.checkout
-			reviewer.earlierChecks, reviewer.earlierCost = before.spent()
-		}
 		if checkout := self.delivery.checkout; checkout != nil && reviewer.checkout == nil {
 			reviewer.checkout = &harnessReviewCheckout{directory: harnessAttemptSource, tree: checkout.original}
 		}

@@ -366,16 +366,15 @@ func TestHarnessDeadlineLaterRollback(t *testing.T) {
 	if err := agent.freezeChecks(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	prompt := &harnessDeliveryReviewer{agent: agent}
+	agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+	agent.reviewer.task.Task.Request = "Prepare the output"
 	agent.delivery.asked = "Prepare the output"
 	for i, defect := range []string{"syntax", "changed test", "past limit"} {
 		if err := agent.openLaterWorkspace(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		agent.delivery.laterActive = i + 1
-		agent.reviewer = &harnessDeliveryReviewer{agent: agent}
-		agent.reviewer.task.Task.Request = "Sort it"
-		agent.pinReviewCheckout(t.Context(), prompt)
+		agent.pinReviewCheckout(t.Context())
 		w := agent.checkingWorkspace()
 		if w == agent.workspace {
 			t.Fatal("later candidate shared the delivery")
@@ -456,7 +455,8 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 		}
 		agent.delivery.laterActive, agent.delivery.laterStep = 1, AgentWorkStep{Title: "Sort it", Makes: []string{each.file}}
 		asked := []string{}
-		budget := &harnessReviewBudget{}
+		// the first pass took one of the run's two checks, and an item before this one maybe the other
+		budget := &harnessReviewBudget{checks: 1 + each.spent, cost: 40}
 		agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: budget, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
 			asked = append(asked, request.Messages[1].Text())
 			receive(&InferEvent{Kind: InferEventText, Text: each.reply})
@@ -464,11 +464,9 @@ func TestHarnessDeadlineLaterItemIsReviewed(t *testing.T) {
 			receive(&InferEvent{Kind: InferEventEnd})
 			return nil
 		}}
-		agent.reviewer.task.Task.Request = "Sort it"
-		// the first pass took one of the run's two checks, and an item before this one maybe the other
-		before := &harnessDeliveryReviewer{agent: agent, budget: &harnessReviewBudget{checks: 1, cost: 40}, earlierChecks: each.spent}
+		agent.reviewer.task.Task.Request = "The item ended."
 		agent.delivery.asked = "Prepare the output"
-		agent.pinReviewCheckout(t.Context(), before)
+		agent.pinReviewCheckout(t.Context())
 		if each.ahead {
 			agent.reviewer.judged = false
 		}
