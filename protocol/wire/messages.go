@@ -140,7 +140,7 @@ type WatchEvent struct {
 	Path string `json:"path,omitempty"`
 	// what since takes to go on after this one
 	Version string `json:"version"`
-	// this process wrote it, which is its own sidecar: not another copy of the app. Of several changes of one path the
+	// this process wrote it, not another copy of the app. Of several changes of one path the
 	// newest is told, with its own mark. Never of WatchRescan
 	Own bool `json:"own,omitempty"`
 }
