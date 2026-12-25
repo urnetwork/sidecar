@@ -21188,8 +21188,9 @@ k approvers  a rule asking for k needs k decisions with one request_sha256 from 
              admin clause where that applies, never one of the k (owner decision 471); the budget is the
              smallest uses, the expiry the earliest not_after; an approval whose device or presence decision was
              signed by a device revoked, or no longer consented, before a use was filed counts for nothing: the
-             request waits again, and its approver's other devices list it again, under a k of 1 too; so does one
-             in a member's name that never verified. The approval given in its place stands in every use, whose
+             request waits again, and its approver's other devices list it again, under a k of 1 too, woken by its
+             `a/` notice (16.8), which the requester writes pending again; so does one in a member's name that
+             never verified. The approval given in its place stands in every use, whose
              Reserve names what it set aside (set_aside, the SHA-256 of each), so a restart's Lookup carries the
              decisions the use spent on. Once a use was filed the approval is not asked for again: with its device
              revoked and none in its place it spends no more, and the next action it covers is asked for afresh
