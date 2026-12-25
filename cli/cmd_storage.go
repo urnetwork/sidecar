@@ -353,6 +353,12 @@ func urStorageHeldElsewhere(state *sidecar.DaemonStorageState) bool {
 	return state.Mode == "network" && state.HolderId != nil && !state.HolderThis
 }
 
+// Whether that device was asked and does not answer. Of one nobody asked yet, as while the daemon starts, nobody can say
+// that it is offline.
+func urStorageHolderAway(state *sidecar.DaemonStorageState) bool {
+	return urStorageHeldElsewhere(state) && !state.HolderReachable && !state.HolderUnasked
+}
+
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
 // decision 816's answer 16), and Pro's and Team's one line (ST3).
 const (
@@ -431,10 +437,13 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		holder += " " + state.HolderId.String()
 	}
 	if urStorageHeldElsewhere(state) {
-		if state.HolderReachable {
+		switch {
+		case state.HolderReachable:
 			holder += ", online"
-		} else {
+		case urStorageHolderAway(state):
 			holder += ", offline"
+		default:
+			holder += ", not asked yet"
 		}
 	}
 	lines = append(lines, "holder:     "+holder)

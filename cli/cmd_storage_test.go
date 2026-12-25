@@ -203,6 +203,16 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 			t.Errorf("got %q, want the line %q", lines, want)
 		}
 	}
+	// offline is said only of a holder that was asked, so not while the daemon starts
+	for want, state := range map[string]*sidecar.DaemonStorageState{
+		", offline":       {Mode: "network", Holder: "nas", HolderId: &indexerId},
+		", online":        {Mode: "network", Holder: "nas", HolderId: &indexerId, HolderReachable: true},
+		", not asked yet": {Mode: "network", Holder: "nas", HolderId: &indexerId, HolderUnasked: true},
+	} {
+		if lines := urStorageStatusLines(state); !slices.Contains(lines, "holder:     nas "+indexerId.String()+want) {
+			t.Errorf("got %q, want the holder%s", lines, want)
+		}
+	}
 	// a device that waits for its approval has no holder that could be away
 	for mode, want := range map[string]string{"island": "holder:     a device not known yet", "network": "holder:     a device not known yet"} {
 		if lines := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: mode}); !slices.Contains(lines, want) {
