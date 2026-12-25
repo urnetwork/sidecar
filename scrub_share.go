@@ -1064,11 +1064,14 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	}
 	if result.finished {
 		self.rewrite.log, self.rewrite.revision = self.log, self.revision
-		self.rewrite.passed = passes
+		if !self.record.reader.erasedStanding(vault) {
+			// the erasure of a copy that still stands opens once it is erased, and is awaited then
+			self.rewrite.passed = passes
+		}
 	}
 	if !result.finished || erasing {
-		// what another device's replacement stands for, or left beside this one's, still opens until it is erased; and the
-		// search index lists what was erased until its files are written again
+		// what another device's replacement stands for, or left beside this one's, still opens until it is erased, as a late
+		// copy of an erased entry does; and the search index lists what was erased until its files are written again
 		return ErrRedactionHistoryLeft
 	}
 	return self.sweep(ctx, vault, redacted, uncovered, holders, made, result)

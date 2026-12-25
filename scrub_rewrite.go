@@ -266,7 +266,7 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 // Whether an erasure of a redaction in the vault has more to do, those of made aside where this device finished them: its
 // entries may still open, or the search index still list them. Another device's replacement owes one too, until its
 // writer made it, or this device did once the writer had its time. So does an erasure of another reason among those
-// awaited.
+// awaited, and an erased entry a copy of which still opens.
 func (self *scrubRewrite) erasing(made []Id) (bool, error) {
 	begun, waits, err := self.record.Eraser().redactionsBegun(self.vault)
 	if err != nil {
@@ -276,7 +276,7 @@ func (self *scrubRewrite) erasing(made []Id) (bool, error) {
 	return waits || 0 < len(begun) || 0 < len(self.unmade) || 0 < len(reader.redactionsOwed(self.vault)) ||
 		slices.ContainsFunc(reader.erasuresOpen(self.vault), func(open recordOpenErasure) bool {
 			return (open.redaction || self.awaited[open.erasureId]) && !slices.Contains(made, open.erasureId)
-		}), nil
+		}) || reader.erasedStanding(self.vault), nil
 }
 
 // Takes the erasures open now as awaited where uncovered, the confirmations by value that the next sweep is to name, holds

@@ -575,6 +575,28 @@ func (self *recordReadLog) erasuresOpenWithLock() []recordOpenErasure {
 	return list
 }
 
+// Whether an erased entry of logId still opens by a copy: one that landed late, until an admin of the log erases it under
+// the erasure that named the entry (RecordEraser.eraseLateCopies), or each of an entry that this device's own erasure could
+// not take yet. No scan reads such an entry, which is erased here.
+func (self *RecordReader) erasedStanding(logId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil || log.payloadReserved {
+		return false
+	}
+	return slices.ContainsFunc(log.ordered, func(entry *RecordReadEntry) bool {
+		return log.erasedEntryIds[entry.EntryId] && entry.Header != nil && entry.Kind().Class() != RecordClassLog && log.copyStandsWithLock(entry)
+	})
+}
+
+// Whether a copy of entry has a key no ERASE read took.
+func (self *recordReadLog) copyStandsWithLock(entry *RecordReadEntry) bool {
+	return slices.ContainsFunc(entry.Copies, func(entryCopy *RecordEntryCopy) bool {
+		return entryCopy.SlotId != (Id{}) && !self.erasedKeys[RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}]
+	})
+}
+
 // Every redaction's erasure this reader read an ERASE of in logId, by id: the bodies it names went as it was read.
 func (self *RecordReader) redactionsTaken(logId Id) []Id {
 	self.stateLock.Lock()

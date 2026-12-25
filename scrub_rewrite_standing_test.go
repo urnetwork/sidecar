@@ -7,6 +7,8 @@
 package sidecar_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -64,4 +66,64 @@ func TestRedactionWaitsForAnErasureThePersonMadeBefore(t *testing.T) {
 	}
 	world.requireGone("violet key", laptop, desktop)
 	testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice)
+}
+
+// A phone that was away holds a second copy of an entry a redaction erased, and sends it as it comes back, with all it has
+// to confirm. The redaction is not done before that copy is erased too, and the search index written again for it.
+func TestRedactionWaitsForALateCopyThatStillOpens(t *testing.T) {
+	world, index, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone, depositor := world.shareDevice(7, nil), world.device(false).open()
+	if err := phone.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	ref := testRecordAppend(t, depositor, testRecordNote(nil, "the violet key"))
+	if err := depositor.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// the phone took the entry in, and sleeps before it sent its copy
+	testEraseIngest(t, phone.record, world.vaultId, false)
+	testEraseIngest(t, laptop.record, world.vaultId, true)
+	laptop.redact("violet key")
+	attempt := func(count int) {
+		for range count {
+			laptop.attempt(1)
+			desktop.attempt(1)
+		}
+	}
+	attempt(6)
+	if progress := laptop.progress(); progress.Done || !slices.ContainsFunc(progress.WaitingFor, func(waits sidecar.RedactionHolder) bool { return waits.SidecarId == phone.sidecarId }) {
+		t.Fatalf("with the phone asleep the redaction reads %+v", progress)
+	}
+	if err := phone.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stored := testEraseStored(world, phone.sidecarId)[ref.EntryId]; stored == nil || !strings.Contains(string(stored.body), "violet key") {
+		t.Fatal("the phone's copy did not land")
+	}
+	phone.attempt(3)
+	attempt(3)
+	if laptop.done() || desktop.done() || phone.done() {
+		t.Fatal("the redaction is done while the phone's copy opens")
+	}
+	index.FailNext("cut", sidecar.ErrIndexErasureSetFull)
+	if lates, err := laptop.record.Eraser().EraseLateCopies(t.Context(), world.vaultId); err != nil || len(lates) != 1 || !lates[0].Index.Waiting {
+		t.Fatalf("the late copy's erasure: %+v, %v", lates, err)
+	}
+	attempt(3)
+	if laptop.done() || desktop.done() {
+		t.Fatal("the redaction is done while the search index lists the phone's copy")
+	}
+	if err := laptop.record.Eraser().Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		phone.attempt(1)
+		attempt(1)
+	}
+	if !laptop.done() || !desktop.done() || !phone.done() {
+		t.Fatalf("the redaction ends as %+v", laptop.progress())
+	}
+	world.requireGone("violet key", laptop, desktop, phone)
+	testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice, phone.testRecordDevice)
 }
