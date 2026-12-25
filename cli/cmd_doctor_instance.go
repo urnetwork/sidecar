@@ -163,7 +163,7 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 			return []urDoctorFinding{urDoctorFailure("Another process holds the gateway port. Check ur gateway status before restarting.")}
 		}
 	}
-	plan, err := unitPlanFor(self.env, cli.instance, self.executable, port)
+	plan, err := unitPlanFor(self.env.standing(cli.instance, self.executable), cli.instance, self.executable, port)
 	if err != nil {
 		return []urDoctorFinding{urDoctorFailure("Check the service location with ur install-daemon.")}
 	}

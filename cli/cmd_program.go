@@ -287,6 +287,10 @@ func urProgramOutcomeText(outcome string) string {
 		return "last run stopped, nobody answered in time"
 	case sidecar.ProgramScheduleStopped:
 		return "last run stopped before its end"
+	case sidecar.ProgramScheduleStoppedPlanLimit:
+		return "last run stopped, your plan reached its limit"
+	case sidecar.ProgramScheduleStoppedPlanEnded:
+		return "last run stopped, your plan's login or model was unavailable"
 	}
 	return ""
 }

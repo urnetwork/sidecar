@@ -13,9 +13,10 @@
 //	in line   a person's call waits for the delivery no longer than ApprovalDeliverTimeout: the answer is in the log
 //	          already, and the rounds below file what gkm or api did not take
 //	again     approvalDeliveryWatch: a requester that has no ReaderKey yet, gkm or api away, a day's statements used up,
-//	          this device suspended or a stop before the filing leaves the answer owed. This device files it again after
-//	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires. A
-//	          note beside each answer keeps it from being filed twice: written before its post, marked once it landed
+//	          this device suspended, its log held or its store locked, or a stop before the filing leaves the answer
+//	          owed. This device files it again after ApprovalActivateRetryWait, doubled each time up to
+//	          ApprovalActivateRetryLimit, until the request expires. A note beside each answer keeps it from being filed
+//	          twice: written before its post, marked once it landed
 //
 // It authorizes nothing: what the requester does with one is record_approval_delivered.go's. A person's answer stands
 // whether or not it is delivered, so a failure here is logged and never theirs. The seal takes a public key, and nothing
@@ -460,6 +461,8 @@ func (self *approvalDeliveryWatch) start() {
 func (self *approvalDeliveryWatch) round(ctx context.Context) (bool, error) {
 	approver, err := self.approver()
 	if err != nil {
+		// no record to read, as while the store is locked, says nothing of what is owed
+		self.again(!errors.Is(err, ErrSidecarNoIdentity))
 		return false, nil
 	}
 	authority, identity, _, err := approver.standing()
@@ -467,16 +470,20 @@ func (self *approvalDeliveryWatch) round(ctx context.Context) (bool, error) {
 		// a start that has not verified the authorization log yet
 		return true, nil
 	}
+	if authority == nil {
+		// a held log names no identity either (standing)
+		identity = self.sidecar.currentIdentity()
+	}
 	log, ok := approver.log.(approverOwnAnswers)
 	if identity == nil || !ok {
 		return false, nil
 	}
 	answers, answersErr := log.answersOf(identity.SidecarId)
 	if err != nil || answersErr != nil {
-		// a suspension or a consent that is missing now may end, and a log that does not read now may later, while the
-		// requester still waits
+		// a suspension or a consent that is missing now may end, as a hold does with an update or the network's next
+		// base, and a log that does not read now may later, while the requester still waits
 		self.again(answersErr != nil || slices.ContainsFunc(answers, func(answer *approvalOwnAnswer) bool {
-			return approver.owesDelivery(authority, identity, answer)
+			return authority == nil || approver.owesDelivery(authority, identity, answer)
 		}))
 		return false, nil
 	}

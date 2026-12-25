@@ -457,6 +457,33 @@ func TestSupportScanAsksAgainWhereSupportAnswersNoMoreQuestions(t *testing.T) {
 	}
 }
 
+// A message given up, which its person sends again, is asked about as one that was tried: their Resend counts the tries
+// from none, and where no vault took its entry nothing else says that it may have reached support.
+func TestSupportScanAsksAboutAMessageSentAgain(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	world := newTestSupportWorld(t)
+	world.host.noRecords = true
+	world.service.loseAnswerNext = 1
+	sent, err := world.send(testSupportPersonArgs("the sync stops at " + hidden))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	world.service.failNext = 1 << 20
+	world.passTheWindow()
+	if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message == nil || message.State != "not_sent" {
+		t.Fatalf("after its window the message is %+v", message)
+	}
+	world.hide(hidden)
+	if _, err := world.client.Resend(t.Context(), sent.ClientRef); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message != nil || len(world.service.snapshot()) != 1 {
+		t.Fatalf("a message support holds is %+v after %d posts", message, len(world.service.snapshot()))
+	}
+}
+
 // A person's enumerated report holds nobody's words, so it goes from a device whose list does not read, which may be what it
 // reports.
 func TestSupportReportGoesWithNoListToAsk(t *testing.T) {

@@ -1311,7 +1311,8 @@ func (self *StorageMigrationEngine) answerClaimed(ctx context.Context, migration
 	return self.runClaimed(ctx, migration)
 }
 
-// Asks a running migration to stop at its next barrier; a migration with no run in this process stops at once.
+// Asks a running migration to stop at its next barrier; a migration with no run in this process stops at once. A run that
+// took a paused one and has yet to record that it runs is asked too.
 func (self *StorageMigrationEngine) Pause(migrationId Id, origin SidecarActOrigin) (*SidecarMigration, error) {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
@@ -1320,19 +1321,24 @@ func (self *StorageMigrationEngine) Pause(migrationId Id, origin SidecarActOrigi
 	if err != nil {
 		return nil, err
 	}
-	if migration.State != SidecarMigrationRunning {
+	paused := migration.State == SidecarMigrationPaused
+	if migration.State != SidecarMigrationRunning && !paused {
 		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
 	}
 	self.stateLock.Lock()
 	running := self.running[migrationId]
-	if running {
+	switch {
+	case running:
 		self.pausing[migrationId] = true
-	} else {
+	case !paused:
 		self.running[migrationId] = true
 	}
 	self.stateLock.Unlock()
 	if running {
 		return migration, nil
+	}
+	if paused {
+		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
 	}
 	defer self.releaseRun(migrationId)
 	migration, err = self.Get(migrationId)
@@ -1451,8 +1457,9 @@ func (self *StorageMigrationEngine) runClaimed(ctx context.Context, migration *S
 		return self.wholeUnopened(migration, err)
 	}
 	if err != nil {
-		if ctx.Err() == nil && storageMigrateWholeRetryable(err) {
-			// a store whose holder is away as the run opens it stops the run as one that leaves in its middle does
+		if ctx.Err() == nil && (storageMigrateWholeRetryable(err) || self.pauseAsked(migration.MigrationId)) {
+			// a store whose holder is away as the run opens it stops the run as one that leaves in its middle does, and so
+			// does a pause asked before the run came to a barrier
 			migration.State, migration.Error = SidecarMigrationPaused, err.Error()
 			return migration.clone(), errors.Join(err, self.save(migration))
 		}
