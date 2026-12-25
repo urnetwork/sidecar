@@ -310,7 +310,10 @@ func testComputeRegistration(recorder *testComputeRecorder, name string, err err
 
 // A Sidecar with nothing started, for the components alone.
 func testComputeSidecar() *Sidecar {
-	return newSidecarBase(&testSidecarHost{}, DefaultSidecarSettings())
+	settings := DefaultSidecarSettings()
+	// a daemon that hosts it judges its callers by them, so whoever runs the tests is no part of it
+	settings.Ingest.Processes = testSettingsProcesses
+	return newSidecarBase(&testSidecarHost{}, settings)
 }
 
 // On a fake registration set: each constructs in order, one whose constructor fails or builds nothing leaves its
