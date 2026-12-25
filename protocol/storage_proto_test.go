@@ -66,7 +66,7 @@ var testStorageEvsFields = map[protoreflect.Name][]string{
 	"EvsMigrateRequest": {
 		"1 statement bytes", "2 payload bytes", "3 parts repeated bytes", "4 slot_id bytes", "5 slot bytes",
 		"6 part_number uint32", "7 part_places repeated EvsPlace", "8 moved bytes",
-		"9 drops repeated EvsReseedDrop",
+		"9 drops repeated EvsReseedDrop", "10 imported EvsImported",
 	},
 	"EvsObjectsReply":      {"1 objects repeated EvsListedObject", "2 after string"},
 	"EvsListedObject":      {"1 key string", "2 byte_count uint64", "3 sha256 bytes", "4 entry_state string"},
@@ -159,10 +159,11 @@ func TestStorageEvsRouteBodiesDescriptor(t *testing.T) {
 		testStorageCheckMessage(t, message, want)
 	}
 	// The take route's body is the re-seed body's first seven fields, then the merge's EvsMoved, then the re-seed
-	// body's drops, which came later and so stand one number on (11.13.1).
+	// body's drops, which came later and so stand one number on, then an import's EvsReseed over the whole repo, which
+	// a re-seed has no use for (11.13.1's boundary and older rows).
 	reseed := testMessage(t, "EvsReseedRequest").Fields()
 	migrate := testMessage(t, "EvsMigrateRequest").Fields()
-	if migrate.Len() != reseed.Len()+1 {
+	if migrate.Len() != reseed.Len()+2 {
 		t.Fatalf("EvsMigrateRequest has %d fields, EvsReseedRequest %d", migrate.Len(), reseed.Len())
 	}
 	const shared = 7
