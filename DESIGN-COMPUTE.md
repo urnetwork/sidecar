@@ -3838,6 +3838,7 @@ All three APIs map to one internal request, `InferRequest` (§6.4): messages wit
 | reasoning delta | `response.reasoning_summary_text.delta` in a `reasoning` item | `delta.reasoning_content` | `content_block_delta` `thinking_delta` |
 | tool call | `response.output_item.added`, `function_call_arguments.delta`, `output_item.done` with `call_id` | `delta.tool_calls` | `content_block_start` `tool_use`, `input_json_delta` |
 | usage, end | `response.completed` with `usage` | final chunk with `usage`, `[DONE]` | `message_delta` with `usage` and `stop_reason`, `message_stop` |
+| cut at the output limit | `response.completed` whose response has `status` `incomplete` and `incomplete_details.reason` `max_output_tokens`, since Codex runs a call again on `response.incomplete` | `finish_reason` `length` | `stop_reason` `max_tokens` |
 | error | `response.failed` with `error.code` | an error body, or an `error` chunk mid-stream | an `error` event |
 | keepalive | `: ping` comment every 15 s | `: ping` comment every 15 s | `ping` event every 15 s |
 
