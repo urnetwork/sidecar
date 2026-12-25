@@ -11,7 +11,7 @@
 //	          switch to it, which opens the same directory as the current store and so comes after this one closed. An
 //	          app's jobs run while it is open: one of them ends the recovery's window
 //	resume    the store opens with the restore's record: its log's floor at the export's tip and its reseed gate on,
-//	          until the words are filed (finishRestored)
+//	          until the words are filed, or open the store of a log that admits this device already (finishRestored)
 
 package sidecar
 
@@ -293,7 +293,8 @@ func (self *storageComponent) restoredService() (*StorageService, *StorageRecove
 }
 
 // Ends the restore's wait for other devices' later entries (StorageRecovery.Finish), at the person's words: their
-// statement is the log's next entry, which no older copy's continuation agrees with. Nothing to end is done.
+// statement is the log's next entry, or this device's own where the log admits it already, which no older copy's
+// continuation agrees with. Nothing to end is done.
 func (self *storageComponent) finishRestored(ctx context.Context) error {
 	service, recovery := self.restoredService()
 	switch {

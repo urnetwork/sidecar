@@ -57,6 +57,12 @@ func storageRestoreTestObject(t *testing.T, service *StorageService, key string)
 // labels name the owner's other devices the lost log admits.
 func newStorageRestoreTestLoss(t *testing.T, labels ...string) *storageRestoreTestLoss {
 	t.Helper()
+	return newStorageRestoreTestLossWith(t, func(net *testConfigNet) {}, labels...)
+}
+
+// The same, with what file posts to the lost log after its admissions.
+func newStorageRestoreTestLossWith(t *testing.T, file func(net *testConfigNet), labels ...string) *storageRestoreTestLoss {
+	t.Helper()
 	net := newStorageJoinTestNet(t, "restored network", "lost phone")
 	words := recoverTestWords(t, 0x40)
 	keys := recoverTestKeys(t, words)
@@ -68,6 +74,7 @@ func newStorageRestoreTestLoss(t *testing.T, labels ...string) *storageRestoreTe
 	for _, label := range labels {
 		net.admitDevice(net.owner, net.device(label, net.ownerMemberId), 0)
 	}
+	file(net)
 
 	lost := newStorageJoinTestDevice(t, net.networkId, net.owner)
 	lost.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}
