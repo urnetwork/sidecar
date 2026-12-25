@@ -181,6 +181,42 @@ func TestWatchReadsEachCardOnce(t *testing.T) {
 	}
 }
 
+// A delivery that one agent's run refuses.
+type testAgentsRefusingDelivery struct {
+	*testAgentsDelivery
+	refuses AgentName
+}
+
+func (self *testAgentsRefusingDelivery) Deliver(ctx context.Context, delivery *AgentDelivery) error {
+	if delivery.Agent == self.refuses {
+		return errors.New("the run took nothing")
+	}
+	return self.testAgentsDelivery.Deliver(ctx, delivery)
+}
+
+// A thread to every agent reaches each of them, whichever run fails to take it, and the one that failed is offered it
+// again.
+func TestWatchDeliversAThreadPastARunThatRefusesIt(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	if _, err := env.phone.Broadcast(world.ctx, &AgentSendArgs{Person: true, Subject: "status", Body: "report"}); err != nil {
+		t.Fatal(err)
+	}
+	delivery := &testAgentsRefusingDelivery{testAgentsDelivery: newTestAgentsDelivery("orchestrator", "fix"), refuses: "orchestrator"}
+	watch := newTestAgentsManualWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"orchestrator", "fix"}, Delivery: delivery})
+	if err := watch.pass(); err == nil {
+		t.Fatal("a pass whose delivery failed ended well")
+	}
+	if delivered := delivery.drain(); len(delivered) != 1 || delivered[0].Agent != "fix" {
+		t.Fatalf("beside a run that refuses, the pass delivered %+v", delivered)
+	}
+	delivery.refuses = ""
+	testAgentsPass(t, watch)
+	if delivered := delivery.drain(); len(delivered) != 1 || delivered[0].Agent != "orchestrator" {
+		t.Fatalf("once it refuses no more, the pass delivered %+v", delivered)
+	}
+}
+
 func TestClosedRunTakesOnceOnReopen(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)
 	world := env.world
