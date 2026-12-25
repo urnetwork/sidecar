@@ -352,7 +352,7 @@ func TestStandingApprovalsDeviceAccess(t *testing.T) {
 	approvals := &StandingApprovals{
 		settings: DefaultStandingApprovalsSettings(), clock: &recordTestClock{at: at},
 		facts:    func(ctx context.Context) ([]*standingApprovalFact, error) { return nil, nil },
-		standing: func() error { return nil }, names: func() map[Id]string { return nil },
+		standing: func() (Id, error) { return NewId(), nil }, names: func() map[Id]string { return nil },
 	}
 	approvals.sources = []*standingApprovalSource{approvals.grants(net.owner.sidecarId, func() (*AclEngine, error) { return engine, nil },
 		func(ctx context.Context, revoked []byte, check SidecarPresenceCheck) error {
@@ -431,7 +431,7 @@ func TestStandingApprovalsListenAsksAgain(t *testing.T) {
 			return []*standingApprovalFact{{kind: kind, request: request, key: standingFactKey(kind, request), decision: decision,
 				decidedOn: world.laptop.sidecarId, decidedMs: world.clock.Now().UnixMilli()}}, nil
 		},
-		standing: func() error { return nil }, names: func() map[Id]string { return nil },
+		standing: func() (Id, error) { return NewId(), nil }, names: func() map[Id]string { return nil },
 		cancel: func(ctx context.Context, approvalId Id) error {
 			cancelled = append(cancelled, approvalId)
 			return nil
