@@ -92,9 +92,10 @@ type ComputeStripeRenew interface {
 	ChargeOffSession(ctx context.Context, charge *ComputeOffSessionCharge) (*ComputeOffSessionAnswer, error)
 	// Makes a tier's Checkout session in subscription mode on the customer of its network and member, or moves the
 	// subscription the request replaces to its tier, prorated by what the running period was paid at; one Stripe moved
-	// already, whose answer was lost, is changed without a second move. A request that replaces none first takes up the
-	// tier Stripe holds for the network though nothing here records it yet, and answers the session still open for it
-	// again. The caller makes one change of a network at a time (ComputeTierLock).
+	// already, whose answer was lost, is changed without a second move. A tier asked for renews, so one set to end is no
+	// longer, whether it moves or stays. A request that replaces none first takes up the tier Stripe holds for the
+	// network though nothing here records it yet, and answers the session still open for it again. The caller makes one
+	// change of a network at a time (ComputeTierLock).
 	TierCheckout(ctx context.Context, request *ComputeStripeTierRequest) (*ComputeStripeTierAnswer, error)
 	// Cancels a subscription, so no invoice follows; one already cancelled is no error.
 	CancelSubscription(ctx context.Context, subscriptionId string) error
@@ -479,9 +480,10 @@ func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *
 // Opens request's tier (see ComputeTierCheckout), in this order: no Stripe on the host, or no payer key, refused
 // before anything is read; sales closed; the network's other changes of tier waited out, so each reads what the one
 // before it left; the network's tier as it stands: one renewing in a store is changed there (store_tier), the same tier
-// on Stripe is on already (monthly_on); the network's limits and the cap for what the tier can charge today; then
-// another tier on Stripe moves to this one in place, prorated, or stays where its card is declined (card_declined), or
-// where another member pays for it (monthly_on); else a session.
+// renewing on Stripe is on already (monthly_on); the network's limits and the cap for what the tier can charge today;
+// then another tier on Stripe moves to this one in place, prorated, or stays where its card is declined
+// (card_declined), or where another member pays for it (monthly_on); else a session. One set to end renews again as the
+// tier asked for, itself or another (§48.6).
 func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCheckoutRequest) (*ComputeCheckoutAnswer, error) {
 	product, ok := computeTierProduct(settings, request.Tier)
 	if !ok {
@@ -538,7 +540,7 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 		if row.Market.Store() {
 			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalStoreTier}, nil
 		}
-		if row.MonthlyCredits != nil && *row.MonthlyCredits == product.ComputeCredits {
+		if row.MonthlyCredits != nil && *row.MonthlyCredits == product.ComputeCredits && !computeMonthlyEnds(row, period) {
 			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalMonthlyOn}, nil
 		}
 		if row.StripeSubscriptionId != nil {
@@ -578,9 +580,20 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 			if err != nil || locked == nil || locked.StripeSubscriptionId == nil || *locked.StripeSubscriptionId != replaces {
 				return err
 			}
+			now := clock.Now()
 			credits := product.ComputeCredits
 			locked.MonthlyCredits = &credits
-			return model.ComputeAutoRenewPutInTx(env, changeCtx, tx, locked, clock.Now())
+			if err := model.ComputeAutoRenewPutInTx(env, changeCtx, tx, locked, now); err != nil {
+				return err
+			}
+			held, err := model.ComputeTierGetInTx(env, changeCtx, tx, request.NetworkId, true)
+			if err != nil || !computeMonthlyEnds(locked, held) {
+				return err
+			}
+			// it was set to end, and renews again now, which the plan shown says before Stripe's own event does
+			return computeTierChangeInTx(env, changeCtx, tx, settings, &ComputeTierChange{
+				NetworkId: request.NetworkId, Market: model.ComputeMarketStripe, MarketRef: replaces, State: model.ComputeTierStateActive,
+			}, now)
 		}, operator.DbIsolationReadCommitted)
 		if err != nil {
 			return nil, err

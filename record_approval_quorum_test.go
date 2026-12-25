@@ -29,6 +29,7 @@ func (self *testQuorumLog) Pending(ctx context.Context) ([]*RecordPendingApprova
 	return self.waitingWhere(false), nil
 }
 
+// The requests that hold an approval.
 func (self *testQuorumLog) approved() ([]*RecordPendingApproval, error) {
 	return self.waitingWhere(true), nil
 }
@@ -49,6 +50,7 @@ func (self *testQuorumLog) waitingWhere(approved bool) []*RecordPendingApproval 
 	return waiting
 }
 
+// The approvals held of approvalId.
 func (self *testQuorumLog) approvals(logId Id, approvalId Id) [][]byte {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -66,6 +68,7 @@ func (self *testQuorumLog) approvalsWithLock(approvalId Id) [][]byte {
 	return approvals
 }
 
+// Never: the requester reads nothing here.
 func (self *testQuorumLog) reads(logId Id, sidecarId Id) bool {
 	return false
 }
@@ -76,6 +79,7 @@ type testQuorumStates struct {
 	grantIds [][]byte
 }
 
+// Whether the log holds the grant.
 func (self *testQuorumStates) holdsGrant(grantId []byte) bool {
 	return slices.ContainsFunc(self.grantIds, func(held []byte) bool { return slices.Equal(held, grantId) })
 }
@@ -90,6 +94,7 @@ type testQuorumWorld struct {
 	api    *testDeltaApi
 }
 
+// An approver and a second one of another member, over a fake api.
 func newTestQuorumWorld(t *testing.T) *testQuorumWorld {
 	t.Helper()
 	world := &testQuorumWorld{testApproverWorld: newTestApproverWorld(t), spend: newTestSpendWorld(t), api: &testDeltaApi{}}
@@ -422,6 +427,7 @@ type testQuorumAnswers struct {
 	approvalIdLater map[Id][][]byte
 }
 
+// The first of the decisions.
 func (self *testQuorumAnswers) Decision(ctx context.Context, approvalId Id) (*StoredApprovalDecision, error) {
 	decisions, err := self.Decisions(ctx, approvalId)
 	if err != nil {
@@ -430,6 +436,7 @@ func (self *testQuorumAnswers) Decision(ctx context.Context, approvalId Id) (*St
 	return decisions[0], nil
 }
 
+// Every decision, in the order it was filed.
 func (self *testQuorumAnswers) Decisions(ctx context.Context, approvalId Id) ([]*StoredApprovalDecision, error) {
 	decisions := []*StoredApprovalDecision{}
 	for _, storedSigned := range self.approvalIdLater[approvalId] {

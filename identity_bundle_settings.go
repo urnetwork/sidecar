@@ -1,12 +1,16 @@
-// The tunables of a device's admission by a pre-approved auth key's bundle (identity_bundle.go), on every leg, as
-// SidecarSettings is.
+// The tunables of a device's enrollment by an auth key (identity_enroll_again.go) and of its admission by a pre-approved
+// key's bundle (identity_bundle.go), on every leg, as SidecarSettings is.
 
 package sidecar
 
 import "time"
 
-// How a device admits itself by a pre-approved auth key's bundle.
+// How a device enrolls by an auth key, and admits itself by a pre-approved one's bundle.
 type SidecarBundleSettings struct {
+	// How long a first enrollment goes on asking its mint and its bind again, both together, while api does not answer:
+	// 10 s, four tries at the waits below. The key's use is spent at the mint, so an enrollment that gave up at the
+	// first dropped connection left the device out for good. Must be positive.
+	AskTimeout time.Duration
 	// The most pages of the log read before the admission is signed: 64, a follow's (ConfigClientSettings.
 	// MaxPagesPerFollow). A longer log refuses the enrollment. Must be positive.
 	LogPageCount int
@@ -16,7 +20,7 @@ type SidecarBundleSettings struct {
 	// How long an enrollment waits for the log's answer to its admission before it leaves the rest to the running
 	// device, which posts the same bytes until the log answers: 5 s. Must be positive.
 	PostTimeout time.Duration
-	// The wait between two tries of either: 1 s, doubling up to RetryMaxInterval, 1 min. Both must be positive.
+	// The wait between two tries of any of these: 1 s, doubling up to RetryMaxInterval, 1 min. Both must be positive.
 	RetryInterval    time.Duration
 	RetryMaxInterval time.Duration
 	// How long an enrollment that failed tries to remove the client it minted, which it does although its caller is
@@ -31,6 +35,7 @@ type SidecarBundleSettings struct {
 // The values in the settings' comments.
 func DefaultSidecarBundleSettings() *SidecarBundleSettings {
 	return &SidecarBundleSettings{
+		AskTimeout:       10 * time.Second,
 		LogPageCount:     64,
 		LogTimeout:       20 * time.Second,
 		PostTimeout:      5 * time.Second,

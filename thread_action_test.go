@@ -256,6 +256,7 @@ type threadPartRunner struct {
 	unknown string
 }
 
+// Fails for a repo that refuses, and otherwise inspects as recorded.
 func (self *threadPartRunner) Inspect(ctx context.Context, v *ThreadVersion, practice string) (*ThreadFinishStep, error) {
 	if err := self.refuses[v.Thread.Where.Repository]; err != nil {
 		return nil, err

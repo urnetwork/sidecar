@@ -517,6 +517,8 @@ message EvsRefusalReply {
   EvsDepositHead deposit_head = 9;
   // 11.12's 409 MOVED naming the destination's mode (storage-plan-wire-numbers, QD-1580)
   EvsStoreMode moved_to = 10;
+  // 11.12's 409 REPO_KEYING of a whole move's arrival (e2e-open-1)
+  bool arriving = 11;
 }
 message EvsQuotaRefusal {
   string limit_key = 1; int64 limit = 2; int64 used = 3; uint32 retry_after_ms = 4; bool upgrade = 5;

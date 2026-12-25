@@ -7,6 +7,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,10 +62,10 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	left.receiver.mount.Dir = checkout
 
 	export, index := left.export(t)
-	lines, bundle, refs := []string{}, "", []string{}
+	lines, bundle, refs := []string{}, "", [][2]string{}
 	for _, line := range index {
 		if line.File != "" {
-			bundle, refs = filepath.Join(export.Dir, filepath.FromSlash(line.File)), append(refs, line.Ref)
+			bundle, refs = filepath.Join(export.Dir, filepath.FromSlash(line.File)), append(refs, [2]string{line.Name, line.Ref})
 		}
 		lines = append(lines, strings.TrimSpace(line.Name+" "+line.Path+" "+strings.ReplaceAll(line.Error, checkout, "<checkout>")))
 	}
@@ -87,13 +88,21 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	}
 	evsTestGit(t, cloned, "cat-file", "-e", tips[0].String()+":held.bin")
 	evsTestGit(t, cloned, "cat-file", "-e", left.tip.String()+":edit.txt")
-	// the index says where in the bundle each push lies, which a plain clone shows of the branches alone
+	// the index says where in the bundle each push lies, which a plain clone shows of the branches alone, and a fetch by that
+	// ref brings it
+	fetched := t.TempDir()
+	evsTestGit(t, fetched, "init", "-q")
 	at := []string{}
 	for _, ref := range refs {
-		at = append(at, strings.TrimSpace(evsTestGit(t, cloned, "rev-parse", "--verify", ref)))
+		evsTestGit(t, fetched, "fetch", "-q", bundle, ref[1])
+		oid := strings.TrimSpace(evsTestGit(t, cloned, "rev-parse", "--verify", ref[1]))
+		if got := strings.TrimSpace(evsTestGit(t, fetched, "rev-parse", "FETCH_HEAD")); got != oid {
+			t.Errorf("a fetch of %s by %s brings %s, want %s", ref[0], ref[1], got, oid)
+		}
+		at = append(at, ref[0]+" "+oid)
 	}
 	slices.Sort(at)
-	pushed := []string{left.tip.String(), tips[0].String(), tips[1].String()}
+	pushed := []string{"main " + left.tip.String(), "topic " + tips[0].String(), "topic " + tips[1].String()}
 	if slices.Sort(pushed); !slices.Equal(at, pushed) {
 		t.Errorf("by the index the bundle's refs %v hold %v, want %v", refs, at, pushed)
 	}
@@ -162,4 +171,86 @@ func TestStorageLeftWritesOutAPushWhoseRefsAPowerFailureTookBack(t *testing.T) {
 	if refs, err := left.receiver.mount.Git(t.Context(), "for-each-ref", evsLocalDaemonRefPrefix+"/queue/"); err != nil || len(refs) != 0 {
 		t.Errorf("the bundle left %q in the mount, %v", refs, err)
 	}
+}
+
+// Of a branch with many pushes that broke at one of them, those before it come out and those from it on do not, and the
+// history is judged for few of them, for each judgment takes as long as the repository is large. A power failure took back the
+// pin of the one that answers for the others: it comes out by a ref made for the bundle, and so do they.
+func TestStorageLeftJudgesFewOfABranchsPushes(t *testing.T) {
+	own, _ := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "push 0"}, own)
+	dir, tips := left.receiver.clone(), []EvsGitOid{left.tip}
+	for i := 1; i < 9; i += 1 {
+		tips = append(tips, left.receiver.commit(dir, map[string]string{"edit.txt": fmt.Sprint("push ", i)}))
+		if output, ok := left.receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+	}
+	const broken = 5
+	mount := left.receiver.mount
+	blob := strings.TrimSpace(evsTestGit(t, mount.BareDir, "rev-parse", tips[broken].String()+":edit.txt"))
+	if err := os.Remove(filepath.Join(mount.BareDir, "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	records, _, err := left.queue.leftBehind([32]byte{3}, false)
+	if err != nil || len(records) != len(tips) {
+		t.Fatalf("%d pushes stay, %v", len(records), err)
+	}
+	const middle = 4
+	of := func(push int) *evsQueueRecord {
+		return records[slices.IndexFunc(records, func(record *evsQueueRecord) bool { return record.Git.New == tips[push].String() })]
+	}
+	pin := evsGitQueuePin(of(middle).QueueId)
+	if err := os.WriteFile(filepath.Join(mount.BareDir, filepath.FromSlash(pin)), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	judged := filepath.Join(t.TempDir(), "judged")
+	mount.git = evsTestGitNoting(t, "fsck", judged)
+	path := filepath.Join(t.TempDir(), "kept.bundle")
+	bundle, err := left.receiver.mounts.bundleGit(t.Context(), path, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloned := filepath.Join(t.TempDir(), "cloned")
+	evsTestGit(t, filepath.Dir(cloned), "clone", "-q", "--mirror", path, cloned)
+	for i, record := range records {
+		at := slices.IndexFunc(tips, func(tip EvsGitOid) bool { return tip.String() == record.Git.New })
+		if at < 0 || (bundle.Unread[i] == nil) != (at < broken) {
+			t.Errorf("push %d comes out with %v", at, bundle.Unread[i])
+			continue
+		}
+		if at < broken {
+			if bundle.Refs[i] != pin+evsLocalBundledRefSuffix {
+				t.Errorf("push %d comes out by %s", at, bundle.Refs[i])
+			}
+			evsTestGit(t, cloned, "merge-base", "--is-ancestor", record.Git.New, bundle.Refs[i])
+		}
+	}
+	if refs, err := mount.Git(t.Context(), "for-each-ref", "--format=%(refname)", pin+evsLocalBundledRefSuffix); err != nil || len(refs) != 0 {
+		t.Errorf("the bundle left %q in the mount, %v", refs, err)
+	}
+	noted, err := os.ReadFile(judged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// all that goes in at once, the branch, then the middle of what is not answered yet: push 4, push 6 and push 5
+	if count := strings.Count(string(noted), "\n"); count != 5 {
+		t.Errorf("git was asked %d times whether a history is whole", count)
+	}
+}
+
+// The system git, which adds a line to the file at path for each command with argument.
+func evsTestGitNoting(t *testing.T, argument string, path string) *EvsGitRunner {
+	t.Helper()
+	wrapper := filepath.Join(t.TempDir(), "git")
+	text := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = " + argument + " ]; then\n\t\techo noted >> '" + path + "'\n\tfi\ndone\nexec '" +
+		evsTestGitRunner(t).Path() + "' \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewEvsGitRunner(t.Context(), wrapper, t.TempDir(), DefaultEvsSettings(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner
 }
