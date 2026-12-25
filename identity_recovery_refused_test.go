@@ -106,7 +106,8 @@ func newTestVetoDevice(t *testing.T, world *testConfigVetoWorld, applied time.Du
 	world.projection.endBefore(o)
 	device.client = world.clientWith(nil, func(args *ConfigClientArgs) {
 		args.RecoveryAlarm = device.sidecar.raiseRecoveryAlarm
-		args.RefusalEnded = device.sidecar.closeRecoveryAlarm
+		args.RefusalEnded = device.sidecar.closeRecoveryAlarms
+		args.OwnVetoes = &sidecarVetoRecord{sidecar: device.sidecar, genesisChain: args.GenesisChain}
 	})
 	testConfigRollbackFollow(t, device.client, nil)
 	t.Cleanup(device.sidecar.InstallAuthority(&ConfigAuthority{client: device.client}))

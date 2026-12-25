@@ -221,6 +221,10 @@ type SidecarSettings struct {
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
+	// How long one removal of a client a re-enrollment replaced waits for api's answer, and all of them together at a
+	// sign-out (§5.6; identity_remove_api.go): 10 s, a third of the 30 s a daemon's call has, so the sign-out has the
+	// rest. The removal is kept and goes again after it. Non-positive is the default.
+	ReplacedRemoveTimeout time.Duration
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
 	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
@@ -1581,6 +1585,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		StatementClockMargin:          time.Minute,
 		ActFollowTimeout:              10 * time.Second,
 		PendingRemoveRetryInterval:    30 * time.Second,
+		ReplacedRemoveTimeout:         10 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {

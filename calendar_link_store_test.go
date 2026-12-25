@@ -278,6 +278,44 @@ func TestCalendarLinksForMemberUsesAdmission(t *testing.T) {
 	}
 }
 
+// Another of the member's devices makes or deletes a secret repo at this moment, or stopped halfway: it can hold no link,
+// so the person's links are listed and a new one is saved beside it. A repo that may hold one still ends the list.
+func TestCalendarLinksBesideAHalfMadeRepo(t *testing.T) {
+	unformed, unkeyed, _, deleted := testPlanRepoErrors()
+	for _, row := range []struct {
+		err   error
+		lists bool
+	}{{err: unformed, lists: true}, {err: deleted, lists: true}, {err: unkeyed}} {
+		world, member := newTestDeviceSealWorld(t), NewId()
+		device := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+		if _, err := device.store.Save(t.Context(), testCalendarLinkCaldavArgs("personal", "a synthetic app password")); err != nil {
+			t.Fatal(err)
+		}
+		device.store.repos = &testCalendarLinkBrokenRepo{calendarLinkRepos: device.repos, repoId: world.newRepo(member), err: row.err}
+		links, err := device.store.List(t.Context())
+		if (err == nil) != row.lists || row.lists && len(links) != 1 || !row.lists && !errors.Is(err, row.err) {
+			t.Errorf("beside a repo that answers %v: %d links, %v", row.err, len(links), err)
+		}
+		if _, err := device.store.Save(t.Context(), testCalendarLinkCaldavArgs("work", "another synthetic app password")); (err == nil) != row.lists {
+			t.Errorf("a link saved beside a repo that answers %v: %v", row.err, err)
+		}
+	}
+}
+
+// Repos of which one answers err to each read.
+type testCalendarLinkBrokenRepo struct {
+	calendarLinkRepos
+	repoId Id
+	err    error
+}
+
+func (self *testCalendarLinkBrokenRepo) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
+	if repoId == self.repoId {
+		return nil, self.err
+	}
+	return self.calendarLinkRepos.readFile(ctx, repoId, path, maxByteCount)
+}
+
 // A native core and its calendar store with a locally committed identity and no running network calls. The test
 // advances the binding and starts its successor independently, as pairing and the run loop do.
 func newTestCalendarLinkReadCore(t *testing.T, device *testCalendarLinkDevice) (*Sidecar, func(generation int64, start bool)) {

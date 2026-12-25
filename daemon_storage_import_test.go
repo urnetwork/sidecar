@@ -176,18 +176,6 @@ func TestAnImportsCopyHoldsNothingUp(t *testing.T) {
 	phone.expectRestored("the next import", StorageRestoredWords)
 }
 
-// A disk that tells of each store it opens.
-type testStorageOpenRoot struct {
-	StorageFs
-	opening func()
-}
-
-// See StorageFs.
-func (self *testStorageOpenRoot) OpenStorageRoot(directory string) (StorageRoot, error) {
-	self.opening()
-	return self.StorageFs.OpenStorageRoot(directory)
-}
-
 // The import counts as under way before it opens the store it copies into, so a look at which store opens that comes just
 // then waits for no copy either.
 func TestAnImportIsUnderWayBeforeItOpensItsStore(t *testing.T) {

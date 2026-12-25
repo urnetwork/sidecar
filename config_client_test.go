@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1022,6 +1023,61 @@ func TestConfigClientRecoversALostHintHourly(t *testing.T) {
 	}
 	world.clock.Advance(time.Hour)
 	testConfigStatesEqual(t, world.caughtUp(client), net.log.State())
+}
+
+// A browser whose socket to the platform is refused hears no hint, and its person waits at it for what another device
+// writes: the client follows every UnhintedFollowInterval until hints reach it again, and hourly from there.
+func TestConfigClientFollowsSoonWhereNoHintReachesIt(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	settings := DefaultConfigClientSettings()
+	hinted := atomic.Bool{}
+	client := world.clientWith(settings, func(args *ConfigClientArgs) {
+		args.Hinted = hinted.Load
+	})
+	world.caughtUp(client)
+	idle := func() {
+		t.Helper()
+		for {
+			select {
+			case timeout := <-world.clock.armed:
+				if timeout == settings.UnhintedFollowInterval {
+					return
+				}
+			case <-time.After(testScaled(30 * time.Second)):
+				t.Fatal("the follower armed no short wait")
+			}
+		}
+	}
+	idle()
+	net.admitMember(net.owner, testConfigId("unheard"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	world.clock.Advance(settings.UnhintedFollowInterval)
+	testConfigStatesEqual(t, world.caughtUp(client), net.log.State())
+	idle()
+
+	hinted.Store(true)
+	net.admitMember(net.owner, testConfigId("hinted"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	world.clock.Advance(settings.UnhintedFollowInterval)
+	idle()
+	if client.Pin().GetVersion() == net.n {
+		t.Fatal("a client its hints reach followed with no hint and no pass")
+	}
+	world.clock.Advance(time.Hour)
+	testConfigStatesEqual(t, world.caughtUp(client), net.log.State())
+}
+
+// A browser's replica alone follows soon while it is not online: a native device's hears of a lost hint at its hourly
+// pass and spares its battery.
+func TestMemberReplicaOfABrowserFollowsUnhinted(t *testing.T) {
+	running := &Sidecar{settings: DefaultSidecarSettings()}
+	for _, browser := range []bool{true, false} {
+		replica := &MemberReplica{running: running, trustFirstUse: true, browserSignIn: browser}
+		if got := replica.followerSettings().FollowUnhinted; got != browser {
+			t.Errorf("browser %t: follows unhinted %t", browser, got)
+		}
+	}
 }
 
 // DESIGN-DETAILS 5.7: a new device starting where api retains from, at a base with a tail, takes its verdicts and

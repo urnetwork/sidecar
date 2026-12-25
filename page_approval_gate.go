@@ -18,12 +18,13 @@ func (self *MemberReplica) InstallPageApprovalGate(ctx context.Context) (func(),
 		return nil, err
 	}
 	follower := self.follower
-	engine, _ := follower.StandingPolicy()
+	engine, client := follower.StandingPolicy()
 	if engine == nil {
 		return nil, ErrApprovalNoState
 	}
 	sources := &ApprovalGateSources{
-		Grants: engine,
+		Grants:      engine,
+		Activations: NewAclGrantActivations(engine, client),
 		States: func() (ApprovalStates, error) {
 			if err := self.pageMemberStanding(); err != nil {
 				return nil, err

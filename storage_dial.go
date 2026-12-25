@@ -14,11 +14,15 @@
 //	StorageHolderLink    the device's link to its holder: a dial that finds no listener, or no ACCEPT within the
 //	                  dial's accept timeout, makes the link offline, and every dial then answers
 //	                  ErrStorageHolderOffline at once while it redials in the background at HolderRetryInterval,
-//	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground or the person's
-//	                  retry, redials at once. While somebody waits for an answer (Await), a call of theirs having found
-//	                  the holder away within HolderWaitWindow, it redials as a device tries a store it was just told of:
-//	                  Device.ListenRetryInterval, 1 s, doubling to HolderRetryInterval, and then goes on with the long
-//	                  schedule where that stood. Any answer from the holder makes it online again
+//	                  doubling to HolderRetryMaxInterval on the link's clock; Retry, at a foreground, the person's
+//	                  retry or this device's return to the network, redials at once. While somebody waits for an answer
+//	                  (Await), a call of theirs having found the holder away within HolderWaitWindow, it redials as a
+//	                  device tries a store it was just told of: Device.ListenRetryInterval, 1 s, doubling to
+//	                  HolderRetryInterval, and then goes on with the long schedule where that stood. The holder's own
+//	                  word on its verified session, a Hello, a call or an answer, has it redial at once and begin both
+//	                  schedules anew (heard); the next such redials keep the short schedule's waits between them, so a
+//	                  holder that comes and goes, or one that speaks and serves no store, is dialed no more often than
+//	                  that. Any answer from the holder makes it online again
 //	KeepHints         the link's one hints stream (§9.9's count): StoreOpen kind 2 streams through the link's dial,
 //	                  read into a holder lane of the device's push feed and reopened on loss, waiting out the
 //	                  link's offline state (storage_hints.go); Retry passes on to it, and Close ends it
@@ -178,6 +182,8 @@ type StorageHolderLink struct {
 	offline   bool
 	// how often the holder answered, a dial or a request: a dial that fails knows by it whether it did since the dial began
 	answers uint64
+	// how often the holder spoke while the link was online, which a dial that fails reads as it reads answers
+	words uint64
 	// the wait before the next background redial while offline
 	interval time.Duration
 	// when somebody last waited for the holder (Await) and the wait of the short schedule's last step, 0 while it is
@@ -189,6 +195,14 @@ type StorageHolderLink struct {
 	// when the armed redial goes, and whether one is under way, whose end arms the next
 	redialAt  time.Time
 	redialing bool
+	// the dials under way, whoever asked for them
+	dialingCount int
+	// when the holder's word last brought a redial at once, and the least wait from then to the next such redial
+	heardAt       time.Time
+	heardInterval time.Duration
+	// when that word last began the schedules anew, and the answers by then
+	heardAnewAt      time.Time
+	heardAnewAnswers uint64
 	// closed and replaced at each change of offline
 	changed chan struct{}
 	// the one hints stream's dialer (KeepHints), nil for none
@@ -257,10 +271,13 @@ func (self *StorageHolderLink) Dial(ctx context.Context, kind protocol.StoreOpen
 
 // A dial whatever the link's state, which moves it as the answer says. A device whose network comes back has dials under
 // way that began while it was gone, and they fail after the holder answered something newer. Such a failure says nothing of
-// the holder now, so it leaves the link as it is, and the dial is made once more for its caller.
+// the holder now, so it leaves the link as it is, and the dial is made once more for its caller. So it is with a dial an
+// online link began before its holder came back and spoke: the first such failure is the outage's.
 func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+	self.addDialing(1)
+	defer self.addDialing(-1)
 	for again := false; ; again = true {
-		answers := self.answerCount()
+		answers, words := self.answerCount()
 		conn, err := self.dial(ctx, kind)
 		switch {
 		case err == nil:
@@ -269,17 +286,24 @@ func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.Store
 		case !storageHolderAway(err):
 			return nil, err
 		}
-		if stands := self.noteAway(answers); stands || again || ctx.Err() != nil {
+		if stands := self.noteAway(answers, words, again); stands || again || ctx.Err() != nil {
 			return nil, fmt.Errorf("%w: %w", ErrStorageHolderOffline, err)
 		}
 	}
 }
 
-// How often the holder answered a dial or a request.
-func (self *StorageHolderLink) answerCount() uint64 {
+// Counts a dial that begins, 1, or ends, -1.
+func (self *StorageHolderLink) addDialing(change int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.answers
+	self.dialingCount += change
+}
+
+// How often the holder answered a dial or a request, and how often it spoke while the link was online.
+func (self *StorageHolderLink) answerCount() (answers uint64, words uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.answers, self.words
 }
 
 // The holder answered a dial or a request: the link is online.
@@ -290,12 +314,12 @@ func (self *StorageHolderLink) noteAnswer() {
 	self.setOfflineWithLock(false)
 }
 
-// A dial that began after answers answers found the holder away: the link is offline, unless the holder answered since.
-// Whether it had not.
-func (self *StorageHolderLink) noteAway(answers uint64) bool {
+// A dial that began after answers answers and words words found the holder away: the link is offline, unless the holder
+// answered since, or spoke since on a link that was online and this was not the dial made once more. Whether it is.
+func (self *StorageHolderLink) noteAway(answers uint64, words uint64, again bool) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.answers != answers {
+	if self.answers != answers || !again && !self.offline && self.words != words {
 		return false
 	}
 	self.setOfflineWithLock(true)
@@ -346,13 +370,62 @@ func (self *StorageHolderLink) Await() {
 	}
 }
 
-// The short schedule's wait after awaitInterval. Called with stateLock held.
-func (self *StorageHolderLink) nextAwaitIntervalWithLock() time.Duration {
+// The holder spoke on its verified session: answer for an answer to something this device sent, else a word of its own.
+// Whether to redial at once, which the caller does. An offline link that hears its holder has no reason to sit out waits
+// that grew while the holder said nothing, so the first word begins the short schedule and the long one anew as well. The
+// words that follow within twice HolderRetryInterval bring a redial only once the short schedule's wait since the last has
+// passed, 1 s doubling to HolderRetryInterval, and one that comes sooner brings the armed redial forward to that time. The
+// schedules begin anew once for each time the holder was reached, and else once a HolderRetryMaxInterval, for a holder that
+// goes on speaking and serves no store. An answer while this link dials is that dial's own Hello, whose end says more.
+func (self *StorageHolderLink) heard(answer bool) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.ctx.Err() != nil || answer && 0 < self.dialingCount {
+		return false
+	}
+	if !self.offline {
+		self.words += 1
+		return false
+	}
+	now := self.clock.Now()
+	first := self.heardAt.IsZero() || 2*self.settings.HolderRetryInterval <= now.Sub(self.heardAt)
+	if first {
+		self.heardInterval = 0
+	}
+	if due := self.heardAt.Add(self.heardInterval); !first && now.Before(due) {
+		if !self.redialing && due.Before(self.redialAt) {
+			self.armRedialAfterWithLock(due.Sub(now))
+		}
+		return false
+	}
+	self.heardAt = now
+	self.heardInterval = self.shortIntervalWithLock(self.heardInterval)
+	if first && (self.heardAnewAt.IsZero() || self.heardAnewAnswers != self.answers ||
+		self.settings.HolderRetryMaxInterval <= now.Sub(self.heardAnewAt)) {
+		self.heardAnewAt = now
+		self.heardAnewAnswers = self.answers
+		self.interval = self.settings.HolderRetryInterval
+		self.awaitedAt = now
+		self.awaitInterval = 0
+		if !self.redialing {
+			self.armRedialWithLock()
+		}
+	}
+	return true
+}
+
+// The short schedule's wait after last, 0 for its first. Called with stateLock held.
+func (self *StorageHolderLink) shortIntervalWithLock(last time.Duration) time.Duration {
 	device := self.settings.Device
 	if device == nil {
 		device = DefaultSidecarStorageSettings().Device
 	}
-	return storageListenRetry(self.awaitInterval, self.settings, device)
+	return storageListenRetry(last, self.settings, device)
+}
+
+// The short schedule's wait after awaitInterval. Called with stateLock held.
+func (self *StorageHolderLink) nextAwaitIntervalWithLock() time.Duration {
+	return self.shortIntervalWithLock(self.awaitInterval)
 }
 
 // Arms the next background redial: on the short schedule while somebody waits, else at the interval, which it then

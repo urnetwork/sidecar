@@ -111,6 +111,11 @@ type SubprotocolEnv struct {
 	// stand, or any peer while this side holds no state, holds a restricted session rather than being refused.
 	// Nil or false keeps Pro and Team as they were.
 	RestrictedSessions func() bool
+	// Told that peer spoke on its verified session, answer for an answer to something this side sent and else a word of the
+	// peer's own: its Hello once it verified, and each whole call or answer its gate lets through, but no stream's frames.
+	// A restricted session's peer is not told of. It runs where the frame is handled, so it must not block. Nil tells
+	// nothing.
+	PeerHeard func(peer *SubprotocolPeerIdentity, answer bool)
 	// The dispatcher's side of §6.10.1 (stream_edge.go): a sidecar, the zero value, or an edge's engine,
 	// which runs no Hello and no HeadCheck and needs no Store, Binding or NetworkId.
 	Role SubprotocolRole
@@ -192,7 +197,9 @@ type Subprotocol struct {
 	admissions SubprotocolAdmissions
 	// D-PROTO-25's predicate and the restricted peers' first-use pins (rpc_restricted.go)
 	restrictedSessions func() bool
-	restrictedPins     *firstUseIdentityPins
+	// the host's ear for its peers' words (SubprotocolEnv.PeerHeard), nil for none
+	peerHeard      func(peer *SubprotocolPeerIdentity, answer bool)
+	restrictedPins *firstUseIdentityPins
 	// core's live raise of the secure floor, 0 for none (QD-032)
 	raisedSecureFloor atomic.Uint32
 	// mutating handlers' answers (rpc_idempotency.go)
@@ -481,6 +488,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		pins:                  seams.pins,
 		admissions:            env.Admissions,
 		restrictedSessions:    env.RestrictedSessions,
+		peerHeard:             env.PeerHeard,
 		idempotency:           newIdempotencyCache(env.Settings, env.Budget, clock),
 		role:                  env.Role,
 		streams: subprotocolStreams{
@@ -797,6 +805,9 @@ func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 			self.noteAnswerRefused(item.sourceId, whole.RequestId)
 		}
 		return
+	}
+	if item.sourceId != connect.ControlId && !helloExchange(whole.Type, whole.Flags) {
+		self.noteHeard(item.sourceId, whole.Flags&EnvelopeFlagResponse != 0)
 	}
 	testHookBarrier("rpc.dispatch.before", barrierKey)
 	self.dispatch(message)

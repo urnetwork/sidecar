@@ -225,6 +225,8 @@ type ApprovalApprover struct {
 	importNames ApprovalImportNames
 	// what the config calls the member's other devices, where this build reads its names
 	deviceNames ApprovalDeviceNames
+	// where the key an answer is sealed to is read; nil for gkm (record_approval_deliver.go)
+	deliveryKeys approvalDeliveryKeys
 }
 
 // The reason this device's check journaled for an approval's ask: §27.6's number, false where it journaled none, so the
@@ -694,9 +696,11 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 			return ErrSidecarApprovalUnknown
 		}
 	}
-	if _, err := self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil); err != nil {
+	ref, err := self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil)
+	if err != nil {
 		return err
 	}
+	self.deliverFiled(ctx, authority, ref, request, storedSigned)
 	if verdict != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 		return nil
 	}
@@ -769,7 +773,8 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
-	if _, _, _, err := self.standing(); err != nil {
+	authority, _, _, err := self.standing()
+	if err != nil {
 		return err
 	}
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ApprovalCancel{ApprovalId: approvalId.Bytes()})
@@ -789,9 +794,10 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 		return err
 	}
 	for _, logId := range logIds {
-		_, err := self.log.FileCancel(ctx, logId, storedSigned)
+		ref, err := self.log.FileCancel(ctx, logId, storedSigned)
 		switch {
 		case err == nil:
+			self.deliverCancel(ctx, authority, ref, approvalId, storedSigned)
 			return nil
 		case errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
 			continue

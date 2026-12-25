@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +44,30 @@ func newTestScriptedSource(t testing.TB, settings *searchsigner.SearchSignerSett
 		t.Fatal(err)
 	}
 	return source
+}
+
+// A redirect is the source's answer and followed nowhere: net/http would name the source's URL, whose path holds the
+// provider's key, to its target as the Referer.
+func TestSearchBaseSourceFollowsNoRedirect(t *testing.T) {
+	var followed atomic.Int64
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		followed.Add(1)
+	}))
+	defer target.Close()
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		moved := httptest.NewTLSServer(http.RedirectHandler(target.URL, status))
+		defer moved.Close()
+		source, err := searchsigner.NewSearchBaseRpcSource("moved", moved.URL+"/v2/secret-key-in-path", moved.Client(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := source.Transaction(t.Context(), [32]byte{1}); !errors.Is(err, searchsigner.ErrSearchBaseRpc) || !strings.HasSuffix(err.Error(), fmt.Sprintf("answered %d", status)) {
+			t.Errorf("a call redirected with %d came to %v", status, err)
+		}
+	}
+	if count := followed.Load(); count != 0 {
+		t.Errorf("the redirect's target got %d requests", count)
+	}
 }
 
 const (

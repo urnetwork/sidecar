@@ -414,7 +414,7 @@ type evsTestLostSite struct {
 	stateLock sync.Mutex
 	head      *protocol.EvsHeadSummary
 	after     []*protocol.EvsReadFrame
-	// each read's pin_version since the loss
+	// each read's pin_version since the loss, the one ask for an import that explains the head left out
 	pinVersions []uint64
 }
 
@@ -437,7 +437,9 @@ func (self *evsTestLostSite) ServeHTTP(writer http.ResponseWriter, request *http
 		return
 	}
 	self.stateLock.Lock()
-	self.pinVersions = append(self.pinVersions, read.GetPinVersion())
+	if !read.GetImported() {
+		self.pinVersions = append(self.pinVersions, read.GetPinVersion())
+	}
 	self.stateLock.Unlock()
 	frames := []*protocol.EvsReadFrame{{Head: head}}
 	if head.GetVersion() < read.GetPinVersion() {

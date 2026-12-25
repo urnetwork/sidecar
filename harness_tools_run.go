@@ -415,6 +415,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		return self.failTruncated(ctx, toolCalls, message.earlyReads, settleMeter)
 	}
 	for _, read := range message.earlyReads {
+		read.settle(false)
 		read.routeJob(nil, harnessEarlyAccepted)
 	}
 	turn, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)

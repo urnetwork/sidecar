@@ -448,6 +448,11 @@ type EvsSettings struct {
 	// What evs may serve of a repo's import, its refs with it (evs_imported.go), in bytes: 1 MiB, some 18,000 refs, which
 	// is also the most a driver signs for.
 	ImportedMaxByteCount int64
+	// How long one ask for a repo's import may take, its retries with it, before the head it was to explain is judged with
+	// no import (evs_imported.go's unanswered row): 30 s, or half of what its caller has left where that is less.
+	ImportAskTimeout time.Duration
+	// How long after an ask that had no answer a read asks again: 10 s.
+	ImportAskAgainInterval time.Duration
 	// How long after a try that did not send every ERASE an import predates a read of the repo tries again
 	// (evs_erase_kept.go): 1 min.
 	ImportedAgainInterval time.Duration
@@ -736,6 +741,8 @@ func DefaultEvsSettings() *EvsSettings {
 		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
 		ImportedMaxByteCount:           1024 * 1024,
+		ImportAskTimeout:               30 * time.Second,
+		ImportAskAgainInterval:         10 * time.Second,
 		ImportedAgainInterval:          time.Minute,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,

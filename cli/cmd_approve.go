@@ -312,7 +312,11 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			}
 			cli.printf("%s  %s%s  %s\n", item.ApprovalId, item.Kind, urApprovalSubject(item), strings.Join(item.Decisions, "|"))
 			if item.Refused {
-				cli.printf("  this device refuses that recovery, which a veto was signed against, and follows the network no further until the recovered device is revoked\n")
+				until := "the recovered device is revoked"
+				if item.SidecarId == nil {
+					until = "what it changed is undone"
+				}
+				cli.printf("  this device refuses that recovery, which a veto was signed against, and follows the network no further until %s\n", until)
 			}
 		}
 		urPrintRequests(cli, requests)

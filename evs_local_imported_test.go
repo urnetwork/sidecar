@@ -70,8 +70,8 @@ func TestEvsLocalSyncGoesOnPastAnImport(t *testing.T) {
 		t.Errorf("what the import says is kept: %+v %v", imports, err)
 	}
 	bundle := filepath.Join(t.TempDir(), "kept.bundle")
-	if written, err := device.mounts.bundleGit(t.Context(), bundle, records); err != nil || !written {
-		t.Fatalf("no bundle: %v %v", written, err)
+	if written, err := device.mounts.bundleGit(t.Context(), bundle, records); err != nil || written == nil || written.Unread[0] != nil {
+		t.Fatalf("no bundle: %+v %v", written, err)
 	}
 	if heads := evsTestGit(t, device.mount.BareDir, "bundle", "list-heads", bundle); !strings.Contains(heads, c2.String()) {
 		t.Errorf("the bundle holds %q", heads)

@@ -20,8 +20,8 @@
 //	         changed range must hold every device that stands in the old one, since a device's address stays
 //	rights   the record says which built-in role's management rights the role's people are given; each person holds them
 //	         once that built-in role is theirs by its own signed change (ChangeMemberRole), never by the group, so an
-//	         identity provider that adds a person to the group gives them no management right (§7.6). TeamRoles says who
-//	         of its people holds another built-in role still
+//	         identity provider that adds a person to the group gives them no management right (§7.6). TeamRoles says whose
+//	         built-in role has not those rights yet
 //
 // A role adds nothing at the server, which sees one more config head. Nothing here creates, derives or unwraps a key: the
 // identity key signs through the writer's Sign.
@@ -392,7 +392,9 @@ func (self *TeamRoleChange) edit(source []byte, role *TeamRole) ([]byte, error) 
 	return SetAclTeamRole(source, role, people, reach)
 }
 
-// The roles' part of a save: the settings the head holds, and with the change made.
+// The roles' part of a save: the settings the head holds, and with the change made. Readers left out each row that broke
+// a rule against the rows before it, and one the change would bring to life goes with it: nobody asked for that role,
+// and the document may hold nothing of it.
 func teamRoleSettings(head *ConfigHead, change *TeamRoleChange, role *TeamRole) (*protocol.ServiceSettings, bool, error) {
 	current, _, err := head.ServiceSettings()
 	if err != nil {
@@ -402,16 +404,27 @@ func teamRoleSettings(head *ConfigHead, change *TeamRoleChange, role *TeamRole) 
 	if current != nil {
 		settings = proto.Clone(current).(*protocol.ServiceSettings)
 	}
-	index := slices.IndexFunc(settings.GetTeamRoles(), func(row *protocol.TeamRole) bool { return row.GetName() == change.Name })
+	roles, stands := teamRoleRowsOf(settings)
+	index := slices.IndexFunc(roles, func(other *TeamRole) bool { return other.RoleId == role.RoleId })
+	row := role.wire()
 	switch {
 	case change.Remove:
-		settings.TeamRoles = slices.Delete(settings.TeamRoles, index, index+1)
+		settings.TeamRoles = slices.DeleteFunc(settings.TeamRoles, func(other *protocol.TeamRole) bool { return other == stands[index] })
 	case index < 0:
-		settings.TeamRoles = append(settings.TeamRoles, role.wire())
-	case proto.Equal(settings.TeamRoles[index], role.wire()):
+		settings.TeamRoles = append(settings.TeamRoles, row)
+	case proto.Equal(stands[index], row):
 		return settings, false, nil
 	default:
-		settings.TeamRoles[index] = role.wire()
+		settings.TeamRoles[slices.Index(settings.TeamRoles, stands[index])] = row
+	}
+	stands = append(stands, row)
+	for {
+		_, rows := teamRoleRowsOf(settings)
+		index = slices.IndexFunc(rows, func(other *protocol.TeamRole) bool { return !slices.Contains(stands, other) })
+		if index < 0 {
+			break
+		}
+		settings.TeamRoles = slices.DeleteFunc(settings.TeamRoles, func(other *protocol.TeamRole) bool { return other == rows[index] })
 	}
 	return settings, true, CheckServiceSettings(settings)
 }
@@ -433,13 +446,6 @@ func (self *Sidecar) teamRolePlanAtRef(ctx context.Context, change *TeamRoleChan
 	}
 	writer, state, tip, err := self.aclSaveContext(ctx, allowPreviewOnly)
 	if err != nil {
-		return nil, nil, err
-	}
-	identity := self.Identity()
-	if identity == nil {
-		return nil, nil, ErrSidecarNoIdentity
-	}
-	if err := configServiceSettingsSigner(state, identity.SidecarId); err != nil {
 		return nil, nil, err
 	}
 	head := tip.Head
@@ -464,9 +470,13 @@ func (self *Sidecar) teamRolePlanAtRef(ctx context.Context, change *TeamRoleChan
 	return writer, plan, nil
 }
 
-// Plans change over the head tip names, whose policy document it holds, at state, with the addresses view knows;
-// planSave plans the edited document's save over that head.
+// Plans change over the head tip names, whose policy document it holds, at state, with the addresses view knows, for
+// view's device, which is refused unless it may sign the record; planSave plans the edited document's save over that
+// head.
 func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip, view *bridgeFileView, planSave func(source []byte) (*AclSavePlan, error)) (*TeamRolePlan, error) {
+	if err := configServiceSettingsSigner(state, view.self); err != nil {
+		return nil, err
+	}
 	head := tip.Head
 	source, err := head.ReadFile(ConfigHeadPolicyPath)
 	if err != nil {

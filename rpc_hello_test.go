@@ -291,6 +291,8 @@ type testRpcSide struct {
 	cancel          context.CancelFunc
 
 	stateLock sync.Mutex
+	// what this side's host was told of its peers' words (SubprotocolEnv.PeerHeard), in order
+	heardWords []testRpcHeardWord
 	// envelopes this side sent, in order, and their count, which a test waits on
 	sentEnvelopes []*protocol.Envelope
 	sentCount     *MonitorValue[int]
@@ -513,6 +515,11 @@ func (self *testRpcPair) addClient(clientId connect.Id, identity *testRpcIdentit
 			side.events <- event
 		},
 		Admissions: self.admissionsFor(identity.sidecarId, clock),
+		PeerHeard: func(peer *SubprotocolPeerIdentity, answer bool) {
+			side.stateLock.Lock()
+			defer side.stateLock.Unlock()
+			side.heardWords = append(side.heardWords, testRpcHeardWord{sidecarId: peer.SidecarId, answer: answer})
+		},
 	}, &subprotocolSeams{
 		clientPublicKeyOf: testRpcClientPublicKeyOf,
 		sessionOf:         testRpcSessionOf,
@@ -914,6 +921,70 @@ func testFirstSentMessage(sent []*protocol.Envelope, messageType protocol.Messag
 }
 
 // One side runs Hello with another; both gates open and each side holds the other's identity.
+// One word of a peer's, as SubprotocolEnv.PeerHeard tells it.
+type testRpcHeardWord struct {
+	sidecarId Id
+	answer    bool
+}
+
+// What this side's host was told since the last look.
+func (self *testRpcSide) heard() []testRpcHeardWord {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	words := self.heardWords
+	self.heardWords = nil
+	return words
+}
+
+// The host hears of a peer's Hello once it verified, of its answers and of its calls, each by the sidecar the Hello showed,
+// and of nothing a peer says whose Hello was refused or stands restricted.
+func TestHelloTellsTheHostOfItsPeersWords(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(newTestRpcIdentity(), nil)
+	b := pair.add(newTestRpcIdentity(), nil)
+	expect := func(what string, side *testRpcSide, words ...testRpcHeardWord) {
+		t.Helper()
+		if heard := side.heard(); !slices.Equal(heard, words) {
+			t.Fatalf("%s: %+v, not %+v", what, heard, words)
+		}
+	}
+	if err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err != nil {
+		t.Fatal(err)
+	}
+	expect("the Hello, where it came", b, testRpcHeardWord{sidecarId: a.sidecarId})
+	expect("its answer", a, testRpcHeardWord{sidecarId: b.sidecarId, answer: true})
+	remove, err := b.subprotocol.Handle(testCallType, func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	if _, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	expect("a call, where it came", b, testRpcHeardWord{sidecarId: a.sidecarId})
+	expect("the call's answer", a, testRpcHeardWord{sidecarId: b.sidecarId, answer: true})
+
+	// a stranger's Hello, which names another network
+	stranger := newTestRpcPair(t)
+	other := stranger.add(newTestRpcIdentity(), nil)
+	other.pair = pair
+	pair.stateLock.Lock()
+	pair.sides[other.clientId] = other
+	pair.stateLock.Unlock()
+	if err := other.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err == nil {
+		t.Fatal("a Hello of another network verified")
+	}
+	expect("a stranger's Hello", b)
+
+	_, _, joiner, admitted := newTestRestrictedPair(t, true)
+	if err := joiner.subprotocol.EnsureHello(t.Context(), Id(admitted.clientId)); err != nil {
+		t.Fatal(err)
+	}
+	expect("a restricted session's Hello", admitted)
+}
+
 func TestHelloOpensBothGates(t *testing.T) {
 	pair := newTestRpcPair(t)
 	a := pair.add(nil, nil)

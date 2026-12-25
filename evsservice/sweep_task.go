@@ -6,8 +6,8 @@
 //	       names; a network's hold and the turn-on queue a scan of each metadata cluster
 //	scan   one page of a cluster's repo/ objects: each repo of the hold's network, or each at format 2 for the
 //	       turn-on, gets its run, and the next page its own scan
-//	repo   one repo's pass on its cluster: HoldEndPass or TurnOnPass; what it left for readers in flight gets another
-//	       over the same window, once their allowance is over
+//	repo   one repo's pass on its cluster: HoldEndPass or TurnOnPass; what it left for readers in flight gets another,
+//	       from the first version left to the same end, once their allowance is over
 //
 // Every run is once-keyed by what it covers, so a start asked twice, or a scan rerun after a crash, queues each repo's
 // pass once while it is pending. A pass that cannot finish (ErrSweepRetry, a store that did not answer) returns its
@@ -75,7 +75,8 @@ type evsSweepArgs struct {
 	networkId sidecar.Id
 	// start of a repo-scoped hold: its repos; repo: the one repo
 	repoIds []sidecar.Id
-	// hold_end: the hold's placement and end, in ms
+	// The window, in ms. hold_end: the hold's placement and end. turn_on: both 0, for all until now, but in the pass
+	// after one that left versions for readers, which rereads from the first of them to the first pass's time.
 	placeMs int64
 	endMs   int64
 	// scan: the last repo/ key a page ended at
@@ -279,12 +280,20 @@ func RunSweepTask(ctx context.Context, host *sidecar.ServiceHost, deps *SweepDep
 		if parsed.endMs == 0 {
 			parsed.endMs = sweep.clock.Now().UnixMilli()
 		}
-		result.Swept, err = sweep.turnOnPass(ctx, parsed.clusterId, repoId, time.Time{}, time.UnixMilli(parsed.endMs))
+		result.Swept, err = sweep.turnOnPass(ctx, parsed.clusterId, repoId, time.UnixMilli(parsed.placeMs), time.UnixMilli(parsed.endMs))
 	}
 	if err != nil || result.Swept.ReadableUntil.IsZero() {
 		return result, err
 	}
-	// The same window again, so the passes end: what is replaced from now on is its own commit's purge's.
+	// What was left, to the same end, so the passes end however often a path is replaced: what is replaced from now on
+	// is its own commit's purge's. A queue that is lost loses nothing: a held store's next open starts the turn-on again,
+	// and evacuation sweeps each record as its minute leaves the batches.
+	from := result.Swept.ReadableFrom
+	if parsed.kind == evsSweepKindHoldEnd {
+		// the pass opens this long before the placement its args name
+		from = from.Add(sweep.settings.HoldEndLead)
+	}
+	parsed.placeMs = from.UnixMilli()
 	request := parsed.request()
 	request.RunAt = result.Swept.ReadableUntil
 	if err := host.Tasks.Schedule(ctx, request); err != nil {

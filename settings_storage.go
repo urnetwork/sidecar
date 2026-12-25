@@ -24,8 +24,8 @@ type SidecarStorageSettings struct {
 	// 64 MiB on daemon hosts, 4 MiB on app hosts and every js leg: a held store's in-process state (leases, the push
 	// sequence, hints, the head cache), inside MemoryBudgetByteCount; pushes stream through §11.15's Blobs.
 	MemoryByteCount int64
-	// 30 s, doubling to HolderRetryMaxInterval: redialing an unreachable holder, and at once at a foreground or the
-	// person's retry (§9.9).
+	// 30 s, doubling to HolderRetryMaxInterval: redialing an unreachable holder, and at once at a foreground, the person's
+	// retry, this device's return to the network or the holder's own word (§9.9).
 	HolderRetryInterval time.Duration
 	// 10 min: where HolderRetryInterval's doubling stops.
 	HolderRetryMaxInterval time.Duration
@@ -183,6 +183,8 @@ type SidecarStorageMigrateSettings struct {
 	ProposalCountTimeout time.Duration
 	// 64 KiB: the largest request the migration driver's route on a held store takes (storage_migrate_remote.go).
 	DriverRequestMaxByteCount int64
+	// How many acts of drivers the mover remembers, so that one which comes again is done once: the last 256.
+	DriverActCount int
 	// 16 MiB: the largest answer a driver reads from that route, every migration's record with its repos and clashes.
 	DriverAnswerMaxByteCount int64
 	// 8 MiB: the largest record of one migration, its repos and clashes, about 20,000 repos, inside a driver's answer
@@ -280,6 +282,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			EstimateByteRate:          4 * 1024 * 1024,
 			ProposalCountTimeout:      1 * time.Minute,
 			DriverRequestMaxByteCount: 64 * 1024,
+			DriverActCount:            256,
 			DriverAnswerMaxByteCount:  16 * 1024 * 1024,
 			RecordMaxByteCount:        8 * 1024 * 1024,
 			KeysRetryInterval:         2 * time.Second,

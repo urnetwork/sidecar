@@ -724,7 +724,7 @@ func agentToolRefs(refs []*AgentToolRef) ([]*AgentMessageRef, error) {
 
 // The repo thread lives in, among the member's: the caller's inbox ("" for the person, who has none to look in first),
 // the agents repo, the network's Team inbox, and each card's agent repo, at most ThreadRepoSearchCount;
-// ErrAgentThreadAbsent where none holds it.
+// ErrAgentThreadAbsent where none holds it, and a card's own error where that card was not given.
 func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentName, thread AgentThreadId) (Id, *AgentThreadRead, error) {
 	place, err := client.placeWithRepo()
 	if err != nil {
@@ -743,7 +743,7 @@ func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentNam
 	}
 	add(place.agentsRepoId)
 	add(place.teamInboxId)
-	views, err := client.Cards(ctx, true)
+	views, left, err := client.cardsLeaving(ctx, true)
 	if err != nil {
 		return Id{}, nil, err
 	}
@@ -761,6 +761,10 @@ func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentNam
 		if 0 < len(read.Messages) {
 			return repoId, read, nil
 		}
+	}
+	if err := left.unread(); err != nil {
+		// it may stand in the repo that card names
+		return Id{}, nil, err
 	}
 	return Id{}, nil, fmt.Errorf("%w: %s", ErrAgentThreadAbsent, thread)
 }
@@ -944,7 +948,8 @@ func (self *AgentsTools) sendReachOf(ctx context.Context, client *AgentsClient, 
 	return self.sendReach(ctx, place, view.Card), nil
 }
 
-// Whether a tainted run's message to every agent is outward: any of the member's agents a target reaching out.
+// Whether a tainted run's message to every agent is outward: any of the member's agents a target reaching out, or one
+// whose card was withheld or not given, since nothing says where that one is.
 func (self *AgentsTools) broadcastOutward(ctx context.Context, client *AgentsClient, tainted bool) (bool, error) {
 	if !tainted {
 		return false, nil
@@ -953,9 +958,13 @@ func (self *AgentsTools) broadcastOutward(ctx context.Context, client *AgentsCli
 	if err != nil {
 		return false, err
 	}
-	views, err := client.Cards(ctx, false)
+	views, left, err := client.cardsLeaving(ctx, false)
 	if err != nil {
 		return false, err
+	}
+	if 0 < len(left) {
+		// the agent of a card this device could not read gets the message too, and may be one that reaches out
+		return true, nil
 	}
 	for _, view := range views {
 		if HarnessSendIsOutward(tainted, self.sendReach(ctx, place, view.Card).target) {
@@ -1337,6 +1346,9 @@ type AgentInboxMessage struct {
 	Trust string `json:"trust"`
 	// Whether from held: its member, sidecar, agent and repo as the config and the cards give them.
 	FromVerified bool `json:"from_verified"`
+	// from does not hold because its store has not given the sender's card or key for a while: a later read may show it
+	// verified.
+	SenderUnread bool `json:"sender_unread,omitempty"`
 	// "*" for every agent, else the agent's name.
 	To      string               `json:"to"`
 	Subject string               `json:"subject,omitempty"`
@@ -1367,8 +1379,8 @@ func agentInboxMessageOf(read *AgentMessageRead) *AgentInboxMessage {
 	trust := read.Trust
 	out := &AgentInboxMessage{
 		Thread: message.Thread.String(), Repo: agentCardIdText(read.RepoId), Id: message.Id.String(), Seq: message.Seq,
-		Kind: string(message.Kind), Trust: string(trust.Class), FromVerified: trust.FromVerified, To: agentMessageToAll,
-		Subject: message.Subject, Body: message.Body, Created: agentCardTimeText(message.Created), Support: message.Support,
+		Kind: string(message.Kind), Trust: string(trust.Class), FromVerified: trust.FromVerified, SenderUnread: trust.SenderUnread,
+		To: agentMessageToAll, Subject: message.Subject, Body: message.Body, Created: agentCardTimeText(message.Created), Support: message.Support,
 		Taints: trust.Taints(),
 	}
 	switch {
@@ -1416,7 +1428,7 @@ func agentsMemberReposRead(ctx context.Context, client *AgentsClient, place *age
 	if place.teamInboxId != (Id{}) {
 		repoIds = append(repoIds, place.teamInboxId)
 	}
-	views, err := client.cardsRead(ctx, place, true, readCard)
+	views, _, err := client.cardsRead(ctx, place, true, readCard)
 	if err != nil {
 		return nil, err
 	}
