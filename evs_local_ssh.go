@@ -253,6 +253,10 @@ func (self *EvsGitSshFront) commandOf(command string) (string, *EvsLocalRepo, bo
 // Runs service on the mount's bare repository with channel as its stdio, a receive-pack behind a receive session,
 // answering its exit code.
 func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel, service string, mount *EvsLocalRepo, agent string) int {
+	if err := mount.sync.ready(ctx); err != nil {
+		fmt.Fprintln(channel.Stderr(), "ur: the repo cannot be read from evs now")
+		return 1
+	}
 	git := mount.git
 	verb := strings.TrimPrefix(service, "git-")
 	env := []string{}

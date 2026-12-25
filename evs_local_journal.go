@@ -70,6 +70,9 @@ type EvsJournalRef struct {
 	Conflict *evsGitConflictIntent `json:"conflict,omitempty"`
 	// A linked conflict target remains fenced until the source handoff is complete.
 	TransferFrom *Id `json:"transfer_from,omitempty"`
+	// The mount's bare repository was made again under the updates: their commits, pins and local ref went with the old
+	// one, and each waits for mend's look (evs_local_mend.go).
+	Remade bool `json:"remade,omitempty"`
 	// Oldest first. More than one shared update can wait behind a local acceptance on Community.
 	Updates []*EvsJournalUpdate `json:"updates,omitempty"`
 	// Every push id sent for them and not yet resolved, oldest first.

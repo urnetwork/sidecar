@@ -193,7 +193,7 @@ func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGit
 			if err != nil {
 				return err
 			}
-			if !evsOidEqual(local, settled.conflictCommit) {
+			if !evsOidEqual(local, settled.conflictCommit) && (transfer == nil || !transfer.Remade) {
 				return fmt.Errorf("%w: the conflict ref changed before its journal was kept", ErrEvsJournalInvalid)
 			}
 			if transfer != nil {
@@ -216,6 +216,7 @@ func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGit
 			}
 		}
 		journal.Source = source
+		journal.Remade = journal.Remade || transfer != nil && transfer.Remade
 		journal.RefName = settled.conflictRef
 		update := journal.add(nil, settled.conflictCommit, EvsJournalLocal, EvsJournalKindConflict, self.clock.Now())
 		update.Tainted = settled.conflictTainted || transfer != nil && transfer.tainted()
@@ -290,6 +291,11 @@ func (self *EvsGitSyncEngine) recoverConflictHandoff(ctx context.Context, from I
 			return err
 		}
 		intent := journal.Conflict
+		if journal.Remade {
+			// the refs went with the old bare repository: the work moves in the journals alone, and mend looks at it there
+			settled = &evsGitSettled{conflictRef: intent.RefName, conflictCommit: &intent.Commit, conflictFrom: &from}
+			return nil
+		}
 		local, err := self.mount.localRef(ctx, EvsGitRefOfName(intent.RefName))
 		if err != nil {
 			return err

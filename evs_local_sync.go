@@ -78,6 +78,9 @@ var errEvsGitWaitSource = errors.New("evs: a source the ref waits on")
 // no alarm and no stuck_at (DESIGN-DETAILS 8.2.7's waiting u).
 var errEvsGitWaitRules = errors.New("evs: a prefix rule set the ref waits on")
 
+// The bare repository went away while a replay ran, whose next one makes it again (standWithSlot).
+var errEvsGitStoreGone = errors.New("evs: the mount's git repository is gone")
+
 // A test's hook that answers a tag's proof test by the device's own tip index in place of the version the push
 // names, which mounts that follow different refs disagree on (DESIGN-DETAILS 16.6's base independence); nil outside
 // tests.
@@ -106,6 +109,8 @@ type EvsGitSyncEngine struct {
 	queueWake func(refId Id)
 	// when git gc last ran
 	lastGc time.Time
+	// the bare repository was made again and its history is not all back yet (ready)
+	unfilled bool
 }
 
 // The engine of mount, on client's evs.
@@ -339,6 +344,9 @@ func (self *EvsGitSyncEngine) Replay(ctx context.Context, refId Id) error {
 		return err
 	}
 	defer release()
+	if err := self.standWithSlot(ctx); err != nil {
+		return err
+	}
 	for staleCount := 0; ; staleCount += 1 {
 		_, err = self.replayWithSlot(ctx, refId, 0, map[Id]bool{})
 		if !errors.Is(err, ErrEvsReadStale) || self.settings.ReadStaleRetryCount <= staleCount {
@@ -838,6 +846,12 @@ func evsGitMetadataCandidates(metadata *protocol.EvsSealedMetadata) []EvsGitOid 
 func (self *evsGitReplayRun) refuse(statement *EvsVerifiedStatement, payload *EvsCheckedPayload, reason error) error {
 	engine := self.engine
 	ref := self.ref
+	if stands, err := engine.mount.holdsMount(); err != nil {
+		return err
+	} else if !stands {
+		// the bare repository went away under the replay: what it lacks says nothing of the signer
+		return errEvsGitStoreGone
+	}
 	signerId := evsSignerOf(statement.Statement.Bytes)
 	alarm := SidecarEvsAlarmVersionRule
 	var prefixRefusal *EvsGitPrefixRefusal

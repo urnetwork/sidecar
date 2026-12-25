@@ -7135,6 +7135,10 @@ evs's ref was re-seeded below the version     not a version applied in order: on
                                               still holds is kept, and can be pushed again
 an owned ref diverged (restored state)        a conflict branch, published; evs_conflict; the local ref follows evs
 the queue's push is refused for good          a hold with the code; `ur status`; the commits stay on the local ref
+the bare repository was deleted, or `ur git`  the next replay, push or git session makes it again and replays every ref
+  made one with no hooks in its place         from its first version; no alarm. A waiting push whose commits evs doesn't
+                                              hold is over: `ur status` says so, or its queued change ends refused,
+                                              and what waited behind it goes on. No ref is deleted by it
 a source ref cannot be replayed               the dependent ref waits (`waiting_source` in `ur status`), no alarm on it
 an import step is oversized                   the import makes a helper ref for the largest merged side and repeats
                                               until the step fits (8.2.6); nothing of the step is sent before it does

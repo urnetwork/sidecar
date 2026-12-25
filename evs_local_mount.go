@@ -96,6 +96,8 @@ type EvsLocalRepo struct {
 	// builds by hand
 	sync     *EvsGitSyncEngine
 	receiver *EvsGitReceiver
+	// makes the bare repository and its hooks where they are gone (EvsMounts.makeBare)
+	remake func(ctx context.Context) error
 	// the per-mount secret git's http front takes as Basic's password (plan-EVS1-git-http-credential), nil for none
 	httpSecret []byte
 }
@@ -245,14 +247,11 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		stands, err := mount.holdsMount()
-		if err == nil && !stands {
-			if err = mount.sync.forgetApplied(ctx); err == nil {
-				err = self.makeBare(ctx, mount)
-			}
+		if err = mount.sync.stand(ctx); err == nil {
+			err = mount.sync.noteUnfilled()
 		}
 		if err != nil {
-			// the other mounts still open; this one is tried again at the next start
+			// the other mounts still open; this one is tried again at its next replay
 			self.client.log.Warningf("[evs]the git repository of repo %s could not be made again: %v", repoId, err)
 		}
 		if self.managed.Load() {
@@ -328,6 +327,7 @@ func (self *EvsMounts) localRepo(repoId Id, record *evsMountRecord) (*EvsLocalRe
 		git:        self.git,
 		httpSecret: record.HttpSecret,
 	}
+	mount.remake = func(ctx context.Context) error { return self.makeBare(ctx, mount) }
 	mount.sync = newEvsGitSyncEngine(self.client, mount)
 	mount.receiver = newEvsGitReceiver(self, mount)
 	return mount, nil
@@ -350,6 +350,62 @@ func (self *EvsLocalRepo) holdsMount() (bool, error) {
 		return false, err
 	}
 	return bytes.Contains(bytes.ToLower(config), []byte("hookspath")), nil
+}
+
+// Whether git finds the mount's hooks, without which it refuses every push.
+func (self *EvsLocalRepo) holdsHooks() bool {
+	for _, hook := range []string{EvsGitHookPreReceive, EvsGitHookProcReceive} {
+		if _, err := os.Stat(filepath.Join(self.HooksDir, hook)); os.IsNotExist(err) {
+			return false
+		}
+	}
+	return true
+}
+
+// Makes the mount's bare repository again where it no longer stands: a person can delete it while the daemon runs, and
+// `ur git` can have made one with no hooks in its place. What was applied to the old one is forgotten first, so the
+// replays fill the new one. Every caller holds the mount's replay turn, so nothing replays into a half-made repository.
+func (self *EvsGitSyncEngine) standWithSlot(ctx context.Context) error {
+	stands, err := self.mount.holdsMount()
+	switch {
+	case err != nil:
+		return err
+	case !stands:
+		if err := self.forgetAppliedWithSlot(ctx); err != nil {
+			return err
+		}
+	case self.mount.holdsHooks():
+		return nil
+	}
+	return self.mount.remake(ctx)
+}
+
+// See standWithSlot. The look alone takes no turn, which a long replay can hold.
+func (self *EvsGitSyncEngine) stand(ctx context.Context) error {
+	if stands, err := self.mount.holdsMount(); err != nil || stands && self.mount.holdsHooks() {
+		return err
+	}
+	release, err := self.takeReplaySlot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return self.standWithSlot(ctx)
+}
+
+// Has the bare repository stand before git serves a session of it, and holds its history again where it was made again:
+// an empty one would have a client's fetch prune what it holds.
+func (self *EvsGitSyncEngine) ready(ctx context.Context) error {
+	if err := self.stand(ctx); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	unfilled := self.unfilled
+	self.stateLock.Unlock()
+	if !unfilled {
+		return nil
+	}
+	return self.ReplayFollowed(ctx)
 }
 
 // Makes mount's bare repository SHA-1 where there is none, and configures it and its hooks.
@@ -437,15 +493,17 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if held, ok := self.Get(repoId); ok {
 		standing = held
 	}
-	// a repository made in the place of one that is gone is empty: the records of what was applied to that one go first
-	if stands, err := standing.holdsMount(); err != nil {
+	stands, err := standing.holdsMount()
+	if err != nil {
 		return nil, err
-	} else if !stands {
-		if err := standing.sync.forgetApplied(ctx); err != nil {
-			return nil, err
-		}
 	}
-	if err := self.makeBare(ctx, mount); err != nil {
+	if stands {
+		// it takes today's settings and hooks
+		err = self.makeBare(ctx, mount)
+	} else {
+		err = standing.sync.stand(ctx)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if args.Dir != "" {

@@ -496,13 +496,9 @@ func (self *evsMirrorCache) trimStatesWithLock(repoId Id, trims []*evsLocalTrim)
 
 // Has every ref replayed from its first version: the records of what replay applied speak of a bare repository that is
 // not there any more. Each git-mode ref's record starts again, so the mount goes on following it, and its tips, held
-// paths, born journal and list go. Journals and imports stay, since they hold what was never published.
-func (self *EvsGitSyncEngine) forgetApplied(ctx context.Context) error {
-	release, err := self.takeReplaySlot(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
+// paths, born journal and list go. Imports stay, and so do journals, since they hold what was never published: each is
+// marked for the look that mend takes at it (evs_local_mend.go).
+func (self *EvsGitSyncEngine) forgetAppliedWithSlot(ctx context.Context) error {
 	refs, err := self.state.gitRefs()
 	if err != nil {
 		return err
@@ -533,11 +529,30 @@ func (self *EvsGitSyncEngine) forgetApplied(ctx context.Context) error {
 			}
 		}
 	}
+	if err := self.markJournals(ctx); err != nil {
+		return err
+	}
 	self.unregisterIndexes()
 	for _, ref := range refs {
 		if ref.Mode == protocol.EvsRefMode_EVS_REF_GIT {
 			self.Wake(ref.RefId)
 		}
 	}
+	return self.noteUnfilled()
+}
+
+// Notes for ready whether a ref the mount follows still waits for its first replay into a bare repository made again,
+// by the records, so a restart in between knows it too.
+func (self *EvsGitSyncEngine) noteUnfilled() error {
+	refs, err := self.state.gitRefs()
+	if err != nil {
+		return err
+	}
+	unfilled := slices.ContainsFunc(refs, func(ref *EvsGitRef) bool {
+		return ref.Mode == protocol.EvsRefMode_EVS_REF_GIT && ref.Version == 0
+	})
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.unfilled = unfilled
 	return nil
 }
