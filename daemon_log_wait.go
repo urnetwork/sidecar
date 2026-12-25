@@ -23,7 +23,7 @@ const DaemonLogWaitMethod = "network.log_wait"
 type DaemonLogWait struct {
 	// The most the call waits, from its start.
 	TimeoutMs int64 `json:"timeout_ms"`
-	// What stops the reads so far, a person's words, empty while the first is still under way.
+	// What keeps this device from the log so far, a person's words, empty while its first read is still under way.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -86,10 +86,7 @@ func (self *Sidecar) AwaitLogStanding(ctx context.Context, settings *DaemonLogWa
 		}
 		if call.Notify != nil && settings.NoticeDelay < timeout {
 			defer time.AfterFunc(settings.NoticeDelay, func() {
-				wait := &DaemonLogWait{TimeoutMs: timeout.Milliseconds()}
-				if status := follower.Status(); !status.FailingSince.IsZero() {
-					wait.Reason = status.Reason
-				}
+				wait := &DaemonLogWait{TimeoutMs: timeout.Milliseconds(), Reason: follower.unreadCause()}
 				// refused once the call has answered, and then there is nothing to say
 				_ = call.Notify(DaemonLogWaitMethod, wait)
 			}).Stop()

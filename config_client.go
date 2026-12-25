@@ -1370,6 +1370,13 @@ func (self *ConfigClient) followJoining(ctx context.Context) error {
 	return confirmErr
 }
 
+// Whether the keychain held no generation of the config repo as a joining device's last follow began.
+func (self *ConfigClient) lacksConfigKey() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.configKeyLacked
+}
+
 // Whether a full pass stopped for want of a config key: the keychain holds a generation of the config repo, but a head
 // is sealed under one made since, which the key client takes only at a state, and it has none before this log stands.
 // The rows-only pass gives it the unconfirmed one, for the config repo's keys alone, as for a device that holds none.
