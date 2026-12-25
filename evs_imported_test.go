@@ -45,7 +45,7 @@ type evsImportedTestSite struct {
 	holdsNoKeys bool
 }
 
-// The erasure ref, which the world does not serve: every ERASE taken here, past the version the reader is pinned at.
+// The erasure ref, where the world serves none (evsTestWorld.erasureRef): every ERASE taken here, past the version the reader is pinned at.
 func (self *evsImportedTestSite) serveErasures(writer http.ResponseWriter, read *protocol.EvsReadRequest) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -196,7 +196,7 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 	if err := proto.Unmarshal(body, read); err != nil {
 		self.world.t.Error(err)
 	}
-	if erasureRefId := EvsErasureRefId(self.world.repoId); bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+	if erasureRefId := EvsErasureRefId(self.world.repoId); bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) && self.world.otherOfId(erasureRefId) == nil {
 		self.serveErasures(writer, read)
 		return
 	}

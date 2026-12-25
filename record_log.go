@@ -1293,7 +1293,9 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 	lines := []byte{}
 	if governs(filedGoverning) && 0 < len(filedGoverning.witnesses) {
 		testHookBarrier("record.log.witness.before", hookKey)
-		lines, result.CosignedNames = self.witnessNote(ctx, view, state, filedGoverning, body.GetBatch())
+		if lines, result.CosignedNames, err = self.witnessNote(ctx, view, state, filedGoverning, body.GetBatch()); err != nil {
+			return nil, err
+		}
 		testHookBarrier("record.log.witness.after", hookKey)
 	}
 
