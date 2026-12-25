@@ -10422,8 +10422,10 @@ step  check                                                                     
       later (§7.9), allows the dial; on Community, of its store's config at its
       tip, and on evs/store the holder's admission check (9.9)
 7     ACCEPT, keeping the ticket as reach evidence (§16); the stream ends at
-      grant_expire_time_millis or revocation, its wait read again after a sleep or a
-      clock step (§17.8; owner decision 798)
+      grant_expire_time_millis or revocation, or sooner as the grant this device's own
+      config allowed it by ends, or its dialer's admission, unless another grant allows
+      it (I-5); each wait read again after a sleep or a clock step (§17.8; owner
+      decision 798)
 ```
 
 **Ticket keys ([owner decision 821](#od-821); D-SOCK-23).** The response to a listen's first registration carries `ticket_key`, 32 random bytes that the service draws for that `listen_id`, keeps in its lease and gives the listener again at each heartbeat, over TLS that has no X25519 fallback (§6.9); a lease that Redis lost takes a fresh one, and a listener takes a ticket under the newest it holds or, for 60 s, the one before. A ticket's MAC under it admits, so whoever finds the service's Ed25519 key forges no ticket; the signature stays in the ticket as reach evidence (step 7), which a record's reader weighs as the service's word and no more. A MAC keeps a ticket inside its 512 B, where a double signature would add 3.4 KB to every stream's open.

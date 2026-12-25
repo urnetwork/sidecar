@@ -74,7 +74,8 @@
 // ticket's grant_expire_time_millis, and PolicyChanged re-derives each stream's grant (D-SOCK-14), resetting with
 // RST_REVOKED those it no longer allows, as the registrar's revoked answer resets every stream of the entry. The
 // ticket's end is the service's word, so the grant is derived again too when the one this device's own config allowed
-// the stream by ends (I-5): with no other to allow it, the stream ends there, whatever end its ticket names.
+// the stream by ends, or the admission of the sidecar it was given to (I-5): with nothing else to allow it, the stream ends
+// there, whatever end its ticket names.
 //
 // Each end is a wall-clock time, the ticket's this device's reading of the service's milliseconds at admission
 // (socketGrantEndTime), and the wait for it a runtime timer, which stops while the system sleeps, so a stream the
