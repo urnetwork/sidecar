@@ -11,7 +11,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -206,8 +205,7 @@ func (self *harnessAgent) checkoutLinesRun(ctx context.Context, tree string, nam
 	} else {
 		return nil, errHarnessCheckout
 	}
-	id := NewId()
-	directory := "/tmp/ur-later-" + hex.EncodeToString(id[:])
+	directory := self.harness.copies.add(harnessCopyLater, NewId())
 	defer self.removeCheckoutCopy(ctx, directory)
 	if _, err := self.checkoutCommand(ctx, "mkdir -m 700 -- "+directory+`
 tmp=$(mktemp -d)

@@ -12,6 +12,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -344,5 +345,101 @@ func TestLockedTaintOutlivesAFullSpool(t *testing.T) {
 	}
 	if run, err := env.restarted().runs.Get(runId); err != nil || !run.Tainted {
 		t.Errorf("a restart reads %+v %v", run, err)
+	}
+}
+
+// A session no run holds yet whose taint the spool did not take either: the harness passes over the failed hook, so the web
+// tool ran, and a harness that reports no session start would open a clean run at its next event. This process keeps the
+// taint and opens the session's run with it.
+func TestLockedTaintOfAnUnseenSessionOutlivesAFullSpool(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	network := env.restarted()
+	settings := sidecar.DefaultSidecarSettings().Ingest
+	settings.SpoolByteCount = 1
+	spool, err := sidecar.NewSpool(network.hosted.LocalStore(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.spool = spool
+	env.host(network)
+	codex, unread := env.harness(sidecartest.FakeHarnessCodex), env.harness(sidecartest.FakeHarnessCodex)
+	env.lock()
+	for range 2 {
+		if err := codex.ToolCall("c1", false, "shell", map[string]any{"command": []string{"bash", "-lc", "curl -s https://docs.example/locked"}}); err == nil {
+			t.Fatal("a hook whose taint found no room was acked")
+		}
+	}
+	// an event of another process that names no session, so its process alone is tainted
+	if err := unread.Hook([]byte(`{"cwd":"` + hookTestCwd + `"}`)); err == nil {
+		t.Fatal("a payload that names no session was read")
+	}
+	env.unlock()
+	for harness, sessionId := range map[*sidecartest.FakeHarness]string{codex: "c1", unread: "c2"} {
+		if err := harness.ToolCall(sessionId, true, "apply_patch", map[string]any{"command": "*** Update File: a.go\n"}); err != nil {
+			t.Fatal(err)
+		}
+		runId := env.runOf("codex", sessionId)
+		if run, err := env.restarted().runs.Get(runId); err != nil || !run.Tainted {
+			t.Errorf("%s: the session's run: %+v %v", sessionId, run, err)
+		}
+		if call := env.call(harness); !call.Tainted() {
+			t.Errorf("%s: the session's call acts untainted in %s", sessionId, call.RunId)
+		}
+	}
+	// applied once: a session of another process starts clean
+	other := env.harness(sidecartest.FakeHarnessCodex)
+	if err := other.ToolCall("c3", true, "apply_patch", map[string]any{"command": "*** Update File: b.go\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if env.runs().Tainted(env.runOf("codex", "c3")) {
+		t.Error("an unrelated session's run took the taint")
+	}
+}
+
+// A clock that calls during once, at its first reading after during is set.
+type lockedHookTestClock struct {
+	sidecar.Clock
+	during func()
+}
+
+func (self *lockedHookTestClock) Now() time.Time {
+	if during := self.during; during != nil {
+		self.during = nil
+		during()
+	}
+	return self.Clock.Now()
+}
+
+// A hook that read the network Locked gives its taint to the spool as another event's replay, after the unlock, has
+// already drained it: the next event replays that taint too, and not only the next start.
+func TestLockedTaintSpooledDuringAReplayIsReplayed(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	first, late := env.harness(sidecartest.FakeHarnessCodex), env.harness(sidecartest.FakeHarnessCodex)
+	env.lock()
+	if err := first.ToolCall("c1", false, "shell", map[string]any{"command": []string{"bash", "-lc", "curl -s https://docs.example/locked"}}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	env.host(env.restarted())
+	env.unlock()
+	// the replay reads the clock as it opens the first session's run, its list of the spool already taken
+	spooled := false
+	env.server.clock = &lockedHookTestClock{Clock: env.clock, during: func() {
+		spooled = true
+		process := late.Process().Identity
+		if err := env.server.binder.spoolTaint(env.network, sidecar.Id{}, &hookSpooledTaint{
+			Version: hookSpooledTaintVersion, Harness: "codex", SessionId: "c2", Ancestors: []sidecar.ProcessIdentity{process},
+			Reason: sidecar.RunTaintWebTool, Process: process, Cwd: hookTestCwd,
+		}); err != nil {
+			t.Error(err)
+		}
+	}}
+	if err := env.server.binder.replaySpooledTaint(env.ctx, env.network); err != nil || !spooled {
+		t.Fatalf("the replay after the unlock: %v, with a taint spooled meanwhile %t", err, spooled)
+	}
+	if err := late.ToolCall("c2", true, "apply_patch", map[string]any{"command": "*** Update File: a.go\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if !env.runs().Tainted(env.runOf("codex", "c2")) {
+		t.Error("the taint spooled during the replay was left for the next start")
 	}
 }

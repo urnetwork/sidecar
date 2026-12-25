@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -418,7 +419,8 @@ func CanonicalDnsRecordName(owner string) string {
 }
 
 // Whether two spellings of one value of recordType say the same. The block keeps a value in a form of its own: an address
-// is compared as one, a TXT by the bytes of its strings, and the rest field by field, host names by their canonical form.
+// is compared as one, a TXT by the bytes of its strings, and the rest field by field: the numbers of an MX or SRV by
+// their value, which 010 and 10 share, and the host name, the last field, by its canonical form.
 func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 	switch recordType {
 	case "A", "AAAA":
@@ -428,10 +430,39 @@ func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 	case "TXT":
 		return dnsTextValue(first) == dnsTextValue(second)
 	}
-	firstFields, secondFields := strings.Fields(first), strings.Fields(second)
-	return slices.EqualFunc(firstFields, secondFields, func(firstField string, secondField string) bool {
-		return CanonicalDnsRecordName(firstField) == CanonicalDnsRecordName(secondField)
-	})
+	fields := func(value string) []string {
+		fields := strings.Fields(value)
+		for index, field := range fields {
+			if number, err := strconv.ParseUint(field, 10, 16); err == nil && index < len(fields)-1 {
+				fields[index] = strconv.FormatUint(number, 10)
+			} else {
+				fields[index] = CanonicalDnsRecordName(field)
+			}
+		}
+		return fields
+	}
+	return slices.Equal(fields(first), fields(second))
+}
+
+// A value the zone would hold less of than it says.
+var ErrDnsRecordValueCut = errors.New("a value holds ; ( or ) outside quotes, where a zone reads them as its own syntax: put the text between quotes")
+
+// ErrDnsRecordValueCut for a value whose presentation form (RFC 1035 §5.1) is not all data: outside quotes and with no
+// escape a ; begins a comment, which drops the rest of the value, and ( and ) go unread. A DKIM key or a DMARC policy
+// copied with no quotes is such a value: a zone would hold v=DKIM1 alone, and a person would have approved the whole.
+func CheckDnsRecordValue(value string) error {
+	quoted := false
+	for index := 0; index < len(value); index += 1 {
+		switch character := value[index]; {
+		case character == '\\':
+			index += 1
+		case character == '"':
+			quoted = !quoted
+		case !quoted && (character == ';' || character == '(' || character == ')'):
+			return ErrDnsRecordValueCut
+		}
+	}
+	return nil
 }
 
 // The bytes of a TXT value in presentation form (RFC 1035 §5.1): its strings, quoted or not, joined, as every reader of

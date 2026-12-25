@@ -35,8 +35,7 @@ var ErrInferModelCallInvalid = errors.New("model call not recordable")
 type InferModelCallArgs struct {
 	// The call as the router resolved it: its canonical name, its entry's provider and kind.
 	Call *InferCall
-	// The provider's request id as it reports it, or the router's own for a local call. Empty names the request id the
-	// call's usage carries, the one its broker charge names.
+	// The provider's request id as it reports it, or the router's own for a local call.
 	RequestId string
 	// The call's usage, with a remote call's charge; nil for none.
 	Usage *InferUsage
@@ -121,13 +120,8 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 	}
 	if route != RecordModelCallRouteLocal && route != RecordModelCallRoutePlan {
 		body.CatalogVersion = args.CatalogVersion
-		if usage := args.Usage; usage != nil {
-			if body.CatalogVersion == 0 {
-				body.CatalogVersion = usage.catalogVersion
-			}
-			if body.RequestId == "" && usage.requestId != (Id{}) {
-				body.RequestId = usage.requestId.String()
-			}
+		if body.CatalogVersion == 0 && args.Usage != nil {
+			body.CatalogVersion = args.Usage.catalogVersion
 		}
 		body.Tier = inferTierInteractive
 	}

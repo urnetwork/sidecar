@@ -619,6 +619,70 @@ func TestStorageFollowTakesNoLostAnswerForARefusal(t *testing.T) {
 	}
 }
 
+// The deletion of a repo that has not moved goes to its holder too, after the log took it and marks the repo deleted (§11.12).
+// While the holder does not answer, ends before it does or refuses this device, the hosted store's word that the repo is not
+// there would have the person told that it is gone, and its keys dropped, with its content still at the holder. One that the
+// holder does not hold either is nowhere.
+func TestStorageFollowDeletesARepoWhereItIs(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// what the holder does from now on, path being the repo's
+		holder func(world *storageFollowTestWorld, path string)
+		// its answer to the deletion, 0 where there is none and the deletion is not done
+		status int
+		// the deletion waits for the repo's move
+		moving bool
+	}{
+		{name: "away", holder: func(world *storageFollowTestWorld, path string) { world.listen() }},
+		{name: "ending before it answers", holder: func(world *storageFollowTestWorld, path string) {
+			world.left.stateLock.Lock()
+			defer world.left.stateLock.Unlock()
+			world.left.breaks = true
+		}},
+		{name: "refusing this device", moving: true, holder: func(world *storageFollowTestWorld, path string) { world.left.refuseAll() }},
+		// the hosted store's word that it is not there is then an earlier one, which a process of that store still keeps
+		{name: "that moved the repo", moving: true, holder: func(world *storageFollowTestWorld, path string) {
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+		}},
+		{name: "without the repo", status: http.StatusNotFound, holder: func(world *storageFollowTestWorld, path string) {}},
+		{name: "serving the repo", status: http.StatusOK, holder: func(world *storageFollowTestWorld, path string) {
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+		}},
+	} {
+		// a device that went over with the holder's store, and one that joined in the middle of the move
+		for _, joined := range []bool{false, true} {
+			world := newStorageFollowTestWorld(t)
+			network := newTestConfigNet(t)
+			repoId := world.named(t, network)
+			network.mustPost(network.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+				Header: network.header(), RepoId: repoId.Bytes(), DeletionId: NewId().Bytes(), Now: true,
+			})
+			world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+			if joined {
+				world.record(t, func(record *StorageStateRecord) {
+					record.StoreFollowed, record.StoreFollowedHeardMs, record.StoreFollowOver = nil, 0, nil
+				})
+				world.device.storageFollow().beginAgain()
+			}
+			path := "/evs/v1/repos/" + evsUrlId(repoId)
+			world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+			c.holder(world, path)
+			status, _, err := world.call(t, http.MethodDelete, path+"?now=1", "")
+			var offline *EvsHolderOfflineError
+			if (err != nil) != (c.status == 0) || status != c.status || (errors.As(err, &offline) && offline.Moving) != c.moving {
+				t.Errorf("a holder %s, joined %t: the deletion answered %d, %v", c.name, joined, status, err)
+			}
+			if c.status != 0 {
+				continue
+			}
+			// a read of the deleted repo asks for nothing that has to be somewhere
+			if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || status != http.StatusNotFound {
+				t.Errorf("a holder %s, joined %t: a read of the deleted repo answered %d, %v", c.name, joined, status, err)
+			}
+		}
+	}
+}
+
 // A hosted store that answers 503 is asked once ahead of each try of a call: the call's own tries wait it out, and an ask
 // with tries of its own took the time of the one it was made for.
 func TestStorageFollowAsksAStoreThatIsBusyOnce(t *testing.T) {
@@ -1303,7 +1367,7 @@ func TestStorageFollowIsNotBegunOnceItsMoveIsOver(t *testing.T) {
 	device := world.device
 	repoId := world.named(t, newTestConfigNet(t))
 	path := "/evs/v1/repos/" + evsUrlId(repoId)
-	store, over, named := device.storeLeftByLog(repoId)
+	store, over, named := device.storeLeftByLog(repoId, false)
 	if !named || over || *store.HolderId != world.holder.holderId {
 		t.Fatalf("the store the log names: %+v, over %t, named %t", store, over, named)
 	}

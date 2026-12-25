@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -191,6 +192,68 @@ func TestMemberSearchTeamRecordShowsOnlyRegisteredRunCards(t *testing.T) {
 	if memberSearchIndexRow(repo, row) {
 		t.Fatal("a raw team entry was searchable")
 	}
+}
+
+// §18.4's caps row on a member's device: its own follow gives the policy the bytes of all, so a phone on Wi-Fi while
+// charging fetches a repo's all only where it fits the cap beside the network's others.
+func TestMemberSearchFetchesAllOnlyWithinTheNetworksCap(t *testing.T) {
+	world := newTestSyncWorld(t, false)
+	allCap := int64(1)
+	policy, err := NewSearchPolicy(&SearchPolicyArgs{
+		Settings: testPhoneSearchSettings(), Clock: world.cache.clock, AllCacheByteCount: func() int64 { return allCap },
+		Conditions: func() SearchConditions {
+			return SearchConditions{Reported: true, Unmetered: true, Charging: true, Foreground: true}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := &memberSearchSource{evs: &EvsClient{}, syncer: world.sync, policy: policy, record: &SidecarRecord{receipts: newRecordReceipts(&recordWriter{})}}
+	scope := &SearchScopeRepo{RepoId: world.repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL, Readable: true}
+	if err := member.follow(scope, &SearchScopeRef{RefId: world.refId, Name: string(EvsMainRefName), Default: true}); err != nil {
+		t.Fatal(err)
+	}
+	// the rounds read the test's ref by the member's own rule
+	keepAll := world.sync.refs[[2]Id{world.repoId, world.refId}].args.keepAll
+	if err := world.sync.Follow(&searchSyncRefArgs{
+		repoId: world.repoId, refId: world.refId, repoKind: scope.Kind, source: world.source, keepAll: keepAll,
+		mayErase: func(Id, int64) bool { return true },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	world.push(t, evsTestId("writer"), "doc", 2)
+	testWriteAll(t, world, 3)
+	listing, err := world.head.ref.store(evsTestId("reader")).List(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allByteCount := int64(0)
+	for _, file := range listing.files {
+		if parsed, ok := indexParsePath(file.path, false); ok && parsed.kind == indexPathAllShard {
+			allByteCount += int64(file.byteCount)
+		}
+	}
+	fetchedShards := func() int {
+		count := 0
+		for _, fetched := range world.source.fetched() {
+			if strings.Contains(fetched, "/a/") && !strings.Contains(fetched, "/a/m@") {
+				count += 1
+			}
+		}
+		return count
+	}
+	round := func(name string, byteCount int64, shards int) {
+		t.Helper()
+		allCap = byteCount
+		world.round(t)
+		if fetched := fetchedShards(); fetched != shards {
+			t.Fatalf("%s: the phone fetched %d shards of all, not %d", name, fetched, shards)
+		}
+	}
+	round("past the cap alone", allByteCount-1, 0)
+	other := world.cache.putPartition(t, evsTestId("other repo"), evsTestId("other ref"), SearchCachePartition{All: true}, ".ur-index/i1/a/0")
+	round("past the cap beside another repo's all", allByteCount+other-1, 0)
+	round("within the cap", allByteCount+other, 3)
 }
 
 // The same stock follow used by the daemon binds the receipt gate to the physical companion only for a non-writer.

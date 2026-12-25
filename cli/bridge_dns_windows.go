@@ -4,7 +4,7 @@
 // <block>.0.53, where device.Bridge's resolver answers them, by one rule of the Name Resolution Policy Table, which
 // sends a suffix's names to the servers it names and no other name there, so no other name goes to the bridge. The rule
 // is the instance's, a key under the DNS client's own DnsPolicyConfig whose name is derived from the tun's, so a rule a
-// crashed daemon left is the next one's to replace; the client is asked to read its parameters again and its cache is
+// crashed daemon left is the next one's to remove as it starts; the client is asked to read its parameters again and its cache is
 // flushed. Writing there takes an administrator, which ur tun's daemon is on Windows. Where group policy holds rules of
 // its own, which override the local ones, or the rule does not write, the step a person takes is printed instead.
 //

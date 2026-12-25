@@ -490,3 +490,58 @@ func TestAGenerationSaysWhenNoPushReachesItsPerson(t *testing.T) {
 		await(false, "they look away")
 	}
 }
+
+// What moved while the device was away is in the page the feed asks for as it starts, which may be applied, and kept as
+// applied, before a component of the generation subscribes. One that subscribes late is told of each of its topics that
+// page moved, once and at the version held now, and of none that stands where it was; a later page tells it of what that
+// page moves alone.
+func TestPushFeedTellsALateComponentWhatMovedBeforeIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		moved, still, first := PushTopicEvs(NewId()), PushTopicEvs(NewId()), PushTopicEvs(NewId())
+		store := newTestPushStore()
+		if err := storePushVersions(store, map[string]uint64{moved: 5, still: 4, PushTopicCompute: 9}); err != nil {
+			t.Fatal(err)
+		}
+		world := &unhintedTestWorld{started: time.Now(), versions: map[string]uint64{moved: 7, still: 4, first: 1, PushTopicCompute: 9, PushTopicSupport: 3}}
+		feed, err := newPushFeed(t.Context(), DefaultPushClientSettings(), store, nil, NewNoopLogger(), nil, world.answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer feed.close()
+		synctest.Wait()
+		if kept, err := loadPushVersions(store); err != nil || kept[moved] != 7 {
+			t.Fatalf("the page's versions were not applied before anyone subscribed: %v, %v", kept, err)
+		}
+		notices := []PushNotice{}
+		for _, topic := range []string{PushTopicEvsPrefix, PushTopicCompute, PushTopicSupport} {
+			remove, err := feed.subscribeCaughtUp(topic, func(notice PushNotice) { notices = append(notices, notice) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer remove()
+		}
+		told := func() map[string]uint64 {
+			versions := map[string]uint64{}
+			for _, notice := range notices {
+				if _, twice := versions[notice.Topic]; twice || !notice.Resync {
+					t.Errorf("notice %+v", notice)
+				}
+				versions[notice.Topic] = notice.Version
+			}
+			notices = nil
+			return versions
+		}
+		if got, want := told(), map[string]uint64{moved: 7, first: 1, PushTopicSupport: 3}; !maps.Equal(got, want) {
+			t.Errorf("told %v of the page before it, want %v", got, want)
+		}
+		world.versions[still], world.versions[PushTopicCompute] = 6, 10
+		feed.resync()
+		synctest.Wait()
+		if got, want := told(), map[string]uint64{still: 6, PushTopicCompute: 10}; !maps.Equal(got, want) {
+			t.Errorf("told %v of the next page, want %v", got, want)
+		}
+		if _, err := feed.subscribeCaughtUp("evs:not-an-id", func(notice PushNotice) {}); !errors.Is(err, ErrSidecarPushTopic) {
+			t.Errorf("a topic no registry names: %v", err)
+		}
+	})
+}
