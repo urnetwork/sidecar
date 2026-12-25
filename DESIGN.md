@@ -9948,7 +9948,10 @@ GrantRevoke{grant_id}                                              an approver, 
 Suspend{subject, suspend_id}                                       an admin, or the subject's owner or sponsor;
                                                                    for an AdminSet member's device, its owner
                                                                    or k of n (§7.9); never changes AdminSet or
-                                                                   its n; of another sidecar, countersigned as
+                                                                   its n; from team_roles on never of a person who
+                                                                   manages the network while the others are short
+                                                                   of the k that end it;
+                                                                   of another sidecar, countersigned as
                                                                    §7.9's presence row asks (owner decision
                                                                    187)
 Unsuspend{subject, suspend_id}                                     the class that suspended it or a higher one

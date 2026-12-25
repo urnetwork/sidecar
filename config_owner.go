@@ -181,6 +181,9 @@ func configCheckOwnerSigned(state *ConfigState, statement *configStatement) erro
 	if state.suspendsPersonShort(statement) {
 		return fmt.Errorf("%w: a suspension of somebody who manages the network or of their waiting device, or its end, takes k signatures", ErrConfigAuthority)
 	}
+	if state.suspendsForGood(statement) {
+		return errConfigSuspendsForGood
+	}
 	if memberIds := state.deviceless(statement.body, statement.timeMs); len(memberIds) != 0 {
 		return fmt.Errorf("%w: %s gives %d people more who have no device of their own", ErrConfigRule, statement.signedType, len(memberIds))
 	}
@@ -206,6 +209,35 @@ func (self *ConfigState) suspendsPersonShort(statement *configStatement) bool {
 	}
 	targets, _ := configStatementTargets(self, statement)
 	return !self.authorityAt(statement.signers, targets, statement.timeMs)
+}
+
+// A suspension of a person after which nobody could end it.
+var errConfigSuspendsForGood = fmt.Errorf("%w: nobody would be left whose signatures end this suspension", ErrConfigRule)
+
+// Whether the statement suspends somebody who manages the network, as a person, while everybody else together is short of
+// the k signatures that end it. The person's devices and code sign nothing meanwhile, so the network would stay shut for
+// good: an only Owner's by one signature of theirs, a stolen device's too, since one is enough where up to two manage it.
+func (self *ConfigState) suspendsForGood(statement *configStatement) bool {
+	suspend, ok := statement.body.(*bridge.Suspend)
+	if !ok {
+		return false
+	}
+	subjectId := configIdOrZero(suspend.GetSubject())
+	if !self.memberManages(subjectId) {
+		return false
+	}
+	others := []ConfigSigner{}
+	for sidecarId, row := range self.sidecars {
+		if memberId, _ := configRowMember(row); memberId != subjectId {
+			others = append(others, ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: sidecarId})
+		}
+	}
+	for memberId, member := range self.members {
+		if memberId != subjectId {
+			others = append(others, ConfigSigner{Kind: ConfigSignerRecovery, MemberId: memberId, RecoveryKeySha256: member.GetRecoveryKeySha256()})
+		}
+	}
+	return !self.authorityAt(others, ConfigTargets{}, statement.timeMs)
 }
 
 // Whether an open proposal would let the device in for somebody who manages the network. A device the network holds already
@@ -373,6 +405,9 @@ func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBy
 	}
 	if effective == statement && self.suspendsPersonShort(statement) {
 		return fmt.Errorf("%w: %s of somebody who manages the network takes k signatures", ErrConfigAuthority, statement.signedType)
+	}
+	if targets, _ := configStatementTargets(self, effective); self.suspendsForGood(effective) && self.authorityAt(effective.signers, targets, effective.timeMs) {
+		return errConfigSuspendsForGood
 	}
 	if !self.lacksOwner(effective) && !self.stopsNextRecovery(effective) && (signer.Kind == ConfigSignerRecovery || !self.admitsRecovering(effective)) {
 		return nil

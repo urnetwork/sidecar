@@ -721,6 +721,37 @@ func TestOneDeviceSuspendsNobodyWhoManagesTheNetwork(t *testing.T) {
 	}
 }
 
+// Nobody is suspended as a person where too few others are left to end it: not an only Owner by their own device, alone or
+// beside an Admin who is suspended already. With an Admin left who can end it, they are.
+func TestNoSuspensionShutsTheNetworkForGood(t *testing.T) {
+	net := newTestConfigNet(t)
+	world := &testOwnerRecovery{testConfigTeam: &testConfigTeam{testConfigNet: net}}
+	alone := world.suspension(net.ownerMemberId, "alone")
+	// readers without the feature take it, so whoever keeps the log refuses it
+	if err := net.log.State().CheckOwnerSigned(net.sign(net.owner, bridge.SignedType_SIGNED_SUSPEND, alone), net.timeMs+1000); !errors.Is(err, errConfigSuspendsForGood) {
+		t.Errorf("an only Owner before team_roles: %v", err)
+	}
+	net.turnTeamRolesOn()
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SUSPEND, world.suspension(net.ownerMemberId, "alone"), errConfigSuspendsForGood)
+	if proposed, _ := world.propose(net.owner, bridge.SignedType_SIGNED_SUSPEND, world.suspension(net.ownerMemberId, "proposed")); proposed.Completed() {
+		t.Error("an only Owner is suspended by a proposal")
+	}
+
+	net = newTestConfigNet(t)
+	admin := net.admitAdmin("admin")
+	net.turnTeamRolesOn()
+	world = &testOwnerRecovery{testConfigTeam: &testConfigTeam{testConfigNet: net}}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, world.suspension(admin.memberId, "the Admin"))
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_SUSPEND, world.suspension(net.ownerMemberId, "the Owner"), errConfigSuspendsForGood)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_UNSUSPEND, world.suspensionsEnd(admin.memberId, "the Admin"))
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, world.suspension(net.ownerMemberId, "the Owner"))
+	net.mustPost(admin, bridge.SignedType_SIGNED_UNSUSPEND, world.suspensionsEnd(net.ownerMemberId, "the Owner"))
+	if net.log.State().Suspended(net.owner.sidecarId) {
+		t.Error("the Admin doesn't end the Owner's suspension")
+	}
+	world.everyReaderAgrees()
+}
+
 // While an Owner is suspended as a person their code signs nothing: it begins nothing, a recovery of theirs neither, and
 // one that waits doesn't go in.
 func TestASuspendedPersonsCodeSignsNothing(t *testing.T) {
