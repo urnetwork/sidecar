@@ -838,6 +838,40 @@ func TestTlsCustomPassLeavesTheLocalCopyThatHoldsTheNextKey(t *testing.T) {
 	}
 }
 
+// A key change that moves the account to another repo has the next key in that repo's file and in this desktop's copy
+// alone. A read that takes the current key from the row's own repo leaves the copy, which is all there is once the other
+// repo is put back to a day before the change: the change made at the CA still goes on to its end, and nothing is lost.
+func TestTlsCustomKeyChangeIntoAnotherRepoKeepsTheLocalCopy(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomKeyChangeWorld(t)
+	row, nextRepoId := world.api.row, NewId()
+	next := slices.Clone(row.NextKeyThumbprint)
+	whole := world.keys.files[world.repoId]
+	current := world.file(t)
+	current.Next = nil
+	world.put(t, current)
+	row.NextKeyRepoId = nextRepoId
+	world.keys.files[nextRepoId], world.keys.locals[tlsCustomAccountTestDomain] = whole, whole
+	if statuses, err := world.orderer.AccountStatus(ctx, "", tlsCustomOwnRepos{}); err != nil || len(statuses) != 1 || statuses[0].KeySeq != 1 {
+		t.Fatalf("the status %+v, %v", statuses, err)
+	}
+	if !bytes.Equal(world.keys.locals[tlsCustomAccountTestDomain], whole) {
+		t.Error("a read of the current key wrote over the copy that holds the next one")
+	}
+	delete(world.keys.files, nextRepoId)
+	world.ca.accounts[row.AccountUri] = next
+	if err := world.orderer.RollAccount(ctx, row, &tlsCustomTestRepos{}); err != nil || 0 < len(world.alarms) || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollEnd}) {
+		t.Fatalf("with the copy alone: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+	file, err := ParseTlsCustomKeyFile(world.keys.files[nextRepoId], tlsCustomAccountTestDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key, _ := file.KeyFor(row); key == nil || !bytes.Equal(row.KeyThumbprint, next) || file.KeySeq != 2 || file.Next != nil {
+		t.Errorf("the other repo's file at key sequence %d does not hold the account's key alone", file.KeySeq)
+	}
+}
+
 // Key repos of this user's own, with no change due.
 type tlsCustomOwnRepos struct{}
 
