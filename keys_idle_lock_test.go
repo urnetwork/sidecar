@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -243,15 +244,17 @@ func TestARunGoesOnThroughTheIdleTime(t *testing.T) {
 	awaitIdleLock(t, sidecar, clock)
 }
 
-// A folder that takes its time to list what it holds, which is nothing.
+// A folder that takes its time to list what it holds, which is nothing. A restore lists it twice: for the parts of an
+// export, and for the export.
 type testSlowFolder struct {
 	StorageFolder
+	first  sync.Once
 	listed chan struct{}
 	answer chan struct{}
 }
 
 func (self *testSlowFolder) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
-	close(self.listed)
+	self.first.Do(func() { close(self.listed) })
 	<-self.answer
 	return nil
 }
