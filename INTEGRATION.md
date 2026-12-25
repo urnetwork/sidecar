@@ -2677,6 +2677,9 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-192 | The products page's last answers | [SITE-9](#site-9), [SITE-10](#site-10) |
 | UI-193 | An Owner's recovery code is enough by itself | [START-5](#start-5) |
 | UI-194 | A fresh sign-in on ur.io before what matters | [SITE-11](#site-11) |
+| UI-195 | The privacy page's words on a network's signed record | [SITE-8](#site-8) |
+| UI-196 | The privacy page's words on deleted Burner addresses | [SITE-8](#site-8) |
+| UI-197 | Compute pays for storage beyond what the plan includes | [TIER-18](#tier-18) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -7780,7 +7783,7 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 
 *P1 · this release · stack (Node, headless) · from UI-138; DESIGN-UI.md, ur.io*
 
-**It holds when** — In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source. The terms and the vulnerability policy are unchanged.
+**It holds when** — In each of the six languages, /privacy has the heading "Post-AI Privacy" or its translation, once, with "Privacy Policy" in its badge and browser title, and "Products Privacy Policy" heading the document. The policy's text is byte-identical to its source, and a section that isn't true yet isn't on the page. The terms and the vulnerability policy are unchanged.
 
 <a id="site-9"></a>
 
@@ -20607,6 +20610,8 @@ same prices and names.
 - The comparison's "Mail and indexing enclave" row reads "Self-service cloud, or on credits" for Community and Pro,
   their storage "Local islands", and under the table the note says every plan can buy credits for enclaves and models,
   and local models and self-hosting work on every plan.
+- Once people can use the storage their plan includes, "What is compute?" begins "Compute pays for remote models,
+  enclaves, web search, and storage beyond what your plan includes."
 - The stack shows L11 to L1, the phone's three layers on top, the SDK at L2 and IP routing last, opening into the
   person's own network of five devices; selecting a layer widens its gaps and compresses the rest, the layers above it
   rising and moving back so none covers it; at the bottom the beam's rings rise around the network and the phone,
@@ -23023,7 +23028,7 @@ model that caches by itself.
 
 ##### JJ-4. An executed drop leaves the git store alone
 
-*P0 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
+*P0 · third pass, on M13a · package tests · from CO-181, D-JJ-1; DESIGN.md owner decision 1373*
 
 **It holds when** — A drop is executed on a device whose store and worktrees hold live history with the same bytes. Every object is still there and every worktree still reads it: a drop is made on a file-mode ref, and the store holds none (DESIGN-COMPUTE §52.2).
 

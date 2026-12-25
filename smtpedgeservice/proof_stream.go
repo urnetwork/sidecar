@@ -350,8 +350,8 @@ func (self *smtpEdgeConnection) checkPart(intake *smtpPartIntake) {
 	case errors.Is(err, sidecar.ErrSmtpRecordCut):
 		self.refusePart(intake, protocol.SmtpProofCode_SMTP_PROOF_INVALID, 0, smtpPartResultRefused, err)
 		return
-	case err != nil && self.ctx.Err() != nil:
-		// the check ended with the connection or the engine, and found nothing
+	case errors.Is(err, errSmtpConnectionEnded), err != nil && self.ctx.Err() != nil:
+		// the check ended with the connection or the engine, or never began, and found nothing
 		self.forgetPart(intake)
 		self.end(smtpConnectionResultEnded)
 		return

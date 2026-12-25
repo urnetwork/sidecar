@@ -329,7 +329,7 @@ func (self *MailClient) Burn(ctx context.Context, addressOrLabel string) error {
 	return err
 }
 
-// Marks burned each vault entry of an address at label. A device that may not read the vault leaves them.
+// Marks burned each vault entry of an address at label, in Trash too. A device that may not read the vault leaves them.
 func (self *MailClient) burnVaultEntries(ctx context.Context, label string) error {
 	entries, err := self.VaultEntries(ctx)
 	if errors.Is(err, ErrMailVaultNotConsented) || errors.Is(err, ErrMailNoMailbox) {
@@ -342,19 +342,27 @@ func (self *MailClient) burnVaultEntries(ctx context.Context, label string) erro
 	if binding, _, err := self.bound(); err == nil && binding.Network != nil {
 		row = binding.Network()
 	}
-	for _, entry := range entries {
+	burns := func(entry *protocol.VaultEntry) bool {
 		recipient, err := ParseMailRecipient(row.Root, entry.GetAddress())
-		if err != nil || recipient.Kind != MailAddressKindBurner || recipient.BurnerLabel != label ||
-			entry.GetState() == protocol.VaultEntryState_VAULT_ENTRY_BURNED {
+		return err == nil && recipient.Kind == MailAddressKindBurner && recipient.BurnerLabel == label &&
+			entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_BURNED
+	}
+	for _, entry := range entries {
+		if !burns(entry) {
 			continue
 		}
 		burned := proto.Clone(entry).(*protocol.VaultEntry)
 		burned.State = protocol.VaultEntryState_VAULT_ENTRY_BURNED
-		if _, err := self.PutVaultEntry(ctx, burned); err != nil {
+		// one that went to Trash meanwhile is marked there
+		if _, err := self.PutVaultEntry(ctx, burned); err != nil && !errors.Is(err, errMailVaultEntryTrashed) {
 			return err
 		}
 	}
-	return nil
+	vault, err := self.Vault()
+	if err != nil {
+		return err
+	}
+	return vault.burnTrashed(ctx, burns)
 }
 
 // Pauses a burner, or resumes it with paused false (the file header's burn row): receivers answer a paused label as

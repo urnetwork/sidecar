@@ -332,7 +332,7 @@ type ConfigLog struct {
 	// the states StateAt serves, shared with every state this log makes (config_state_at.go)
 	history *configStateHistory
 	// the valid vetoes this device holds off the log, by proposal, with each one's at.version (HoldVeto)
-	heldVetoes map[[sha256.Size]byte]uint64
+	heldVetoes map[[sha256.Size]byte]configHeldVeto
 	// the authorization features this release implements (AuthFeaturesImplemented), which a base's bits are held to:
 	// a bit outside them holds the log at that base (§16.6's hold). An internal test may set a log's own
 	authFeatures AuthFeature
@@ -1008,7 +1008,7 @@ func (self *ConfigLog) applyTick(state *ConfigState, kept *configKeptEntry) (*Co
 		kept.verdict.Refusal = err
 		return next.finish(), nil
 	}
-	if err := self.heldVetoFork(kept, tick); err != nil {
+	if err := self.heldVetoFork(kept, activations); err != nil {
 		return nil, err
 	}
 	if err := configApplyTick(next, tick, activations); err != nil {
