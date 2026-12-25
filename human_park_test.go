@@ -236,3 +236,58 @@ func testHumanInputEnd(t *testing.T, world *harnessTestWorld, agent HarnessAgent
 		t.Fatal("the stand-in's end came after its call resumed")
 	}
 }
+
+// Only a no given in time counts toward "declined twice" (HUMAN-1). A host says the same where the request's time ran out
+// while it checked the person's presence, which it can see before the call's own end is known.
+func TestHumanInputParkedLateNoIsNoDecline(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		clock := newIdentityTestClock()
+		settings := DefaultHumanInputSettings()
+		settings.DeviceId = NewId()
+		settings.Clock = clock
+		settings.Host = &testHumanLateHost{ask: func() {
+			if late {
+				clock.advance(time.Minute)
+			}
+		}}
+		input, err := NewHumanInput(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runId, field := NewId(), HumanInputField{Kind: "token", Label: "Fresh"}
+		input.stateLock.Lock()
+		run, err := input.runWithLock(runId)
+		input.stateLock.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := &harnessHumanPrompt{input: input, run: run, ready: make(chan struct{}), request: HumanInputRequest{
+			RequestId: NewId(), DeviceId: settings.DeviceId, RunId: runId, Fields: []HumanInputField{field},
+			NotAfterMs: clock.Now().Add(time.Minute).UnixMilli(),
+		}}
+		pending.ask(t.Context())
+		<-pending.ready
+		why, count := harnessHumanWhyDeclined, 1
+		if late {
+			why, count = harnessHumanWhyEnded, 0
+		}
+		input.stateLock.Lock()
+		declined := run.declines[field]
+		input.stateLock.Unlock()
+		if pending.unanswered != why || declined != count {
+			t.Errorf("a no after the deadline %t: %q, and %d declines counted", late, pending.unanswered, declined)
+		}
+		input.EndRun(runId)
+	}
+}
+
+// Says no once ask returned.
+type testHumanLateHost struct {
+	testHumanHost
+	ask func()
+}
+
+func (self *testHumanLateHost) Prompt(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
+	self.ask()
+	return nil, ErrHumanInputDeclined
+}

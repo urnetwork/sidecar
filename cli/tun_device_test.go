@@ -207,12 +207,19 @@ func newTestTunSystem() *testTunSystem {
 
 func (self *testTunSystem) Open(name string, mtu int) (urTunInterface, error) {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.opened = append(self.opened, name)
-	self.stateLock.Unlock()
 	if self.openErr != nil {
 		return nil, self.openErr
 	}
 	return self.iface, nil
+}
+
+// What the platform answers the opens from now on: iface, or err for a device it refuses.
+func (self *testTunSystem) answer(iface *testTunInterface, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.iface, self.openErr = iface, err
 }
 
 func (self *testTunSystem) RoutedElsewhere(name string, prefix netip.Prefix) (string, error) {
@@ -1404,6 +1411,41 @@ func TestTunIpDeviceAsksBeforeItAssigns(t *testing.T) {
 	}
 	if printed := stdout.String(); !strings.Contains(printed, "device     laptop") || !strings.Contains(printed, "assigned   100.70.32.7") {
 		t.Fatalf("it printed:\n%s", printed)
+	}
+}
+
+// ur tun ip with a --device that names none, as an unset shell variable leaves it, is refused and asks the daemon for
+// nothing: it claimed the address for this host.
+func TestTunIpDeviceThatNamesNoneClaimsNothing(t *testing.T) {
+	claims := &testUrSocketDaemon{}
+	assigns := &testUrBridgeDaemon{}
+	cli, _, stderr := startTestUrSocketCli(t,
+		claims.method(urMethodTunIp, func(params json.RawMessage) (any, error) {
+			return &urTunIpReply{Block: "100.70.0.0/16", Claimed: "100.70.32.7"}, nil
+		}),
+		assigns.method(urMethodTunIpAssign, true, func(callCount int) (any, error) {
+			return &urTunIpAssignReply{SidecarId: sidecar.NewId(), Address: "100.70.32.7"}, nil
+		}))
+	cli.openTty = func() (urTty, error) { t.Fatal("asked"); return nil, nil }
+	for _, arguments := range [][]string{
+		{"ur", "tun", "ip", "100.70.32.7", "--device="},
+		{"ur", "tun", "ip", "auto", "--device= "},
+		{"ur", "tun", "ip", "--device="},
+	} {
+		if code := cli.main(context.Background(), arguments); code == urExitOk {
+			t.Errorf("%v was taken", arguments)
+		}
+	}
+	claimed := func() int {
+		claims.stateLock.Lock()
+		defer claims.stateLock.Unlock()
+		return len(claims.params)
+	}()
+	if calls, _ := assigns.calls(); claimed != 0 || len(calls) != 0 {
+		t.Fatalf("%d claims and %d assignments for a device with no name", claimed, len(calls))
+	}
+	if said := stderr.String(); strings.Count(said, "names no device") != 3 {
+		t.Fatalf("it said:\n%s", said)
 	}
 }
 

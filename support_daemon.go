@@ -88,6 +88,8 @@ type DaemonSupportParams struct {
 	Auto  string `json:"auto,omitempty"`
 	Agent string `json:"agent,omitempty"`
 	Days  int    `json:"days,omitempty"`
+	// auto_set: the network's indexer enclave instead, an Owner's or Admin's
+	Indexer bool `json:"indexer,omitempty"`
 	// a person's message the scan warned on, which the person confirmed
 	SecretConfirmed bool   `json:"secret_confirmed,omitempty"`
 	Agents          string `json:"agents,omitempty"`
@@ -682,7 +684,7 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				args := &SupportAutoSetArgs{Agent: params.Agent, Days: params.Days}
+				args := &SupportAutoSetArgs{Agent: params.Agent, Days: params.Days, Indexer: params.Indexer}
 				switch params.Auto {
 				case "on":
 					args.On = true

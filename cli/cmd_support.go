@@ -55,8 +55,8 @@ func init() {
 			"  ur support settings [--network=<net>]\n" +
 			"  ur support set [--agents=<switch>] [--agent-logs=<switch>] [--network=<net>]\n" +
 			"  ur support auto [--json] [--network=<net>]\n" +
-			"  ur support auto on [--agent=<name>] [--days=<n>] [--network=<net>]\n" +
-			"  ur support auto off [--agent=<name>] [--network=<net>]\n" +
+			"  ur support auto on [--agent=<name> | --indexer] [--days=<n>] [--network=<net>]\n" +
+			"  ur support auto off [--agent=<name> | --indexer] [--network=<net>]\n" +
 			"  ur support auto preview [<code>] [--network=<net>]",
 		summary: "URnetwork's support conversation, and the support log's bundle",
 		run:     runUrSupport,
@@ -72,9 +72,10 @@ type (
 )
 
 // Opens the daemon's ring under <state>/support-log, sets it as every hosted Sidecar's (settings is the one each
-// starts with), records the daemon's start and registers support.logs and support.export. An ephemeral daemon keeps no
-// ring and writes nothing. The answer records the daemon's stop, with why and how long it ran, and closes the ring: the
-// daemon's last act.
+// starts with), records the daemon's start and registers support.logs and support.export. A ring its disk has no room to
+// open holds its events in memory and is opened every SupportSettings.OpenRetryInterval until it is. An ephemeral daemon
+// keeps no ring and writes nothing. The answer records the daemon's stop, with why and how long it ran, and closes the
+// ring: the daemon's last act.
 func startUrSupportLog(daemon *sidecar.Daemon, stateDirectory string, settings *sidecar.SidecarSettings, ephemeral bool,
 	autoSpawned bool, log sidecar.Logger) (func(reason sidecar.SupportLogStopReason), error) {
 	if ephemeral {
@@ -86,6 +87,7 @@ func startUrSupportLog(daemon *sidecar.Daemon, stateDirectory string, settings *
 		Settings:  settings.Support,
 		Clock:     clock,
 		Log:       log,
+		Deferred:  true,
 	})
 	if err != nil {
 		// the daemon runs without one: the support log is never a reason to stop work (§28.14)
@@ -94,14 +96,33 @@ func startUrSupportLog(daemon *sidecar.Daemon, stateDirectory string, settings *
 	}
 	settings.SupportLog = supportLog
 	started := clock.Now()
+	ended := make(chan struct{})
+	if err := supportLog.Start(); err != nil {
+		log.Warningf("[ur]the support log is not on disk yet, trying again every %s: %s", settings.Support.OpenRetryInterval, err)
+		go func() {
+			for {
+				select {
+				case <-ended:
+					return
+				case <-clock.After(settings.Support.OpenRetryInterval):
+				}
+				if supportLog.Start() == nil {
+					log.Infof("[ur]the support log is on disk")
+					return
+				}
+			}
+		}()
+	}
 	supportLog.Event(sidecar.SupportLogCodeDaemonStarted, sidecar.SupportLogFieldRelease(sidecar.Version), sidecar.SupportLogFieldAutoSpawned(autoSpawned))
 	for _, method := range urSupportMethods(daemon, supportLog, settings.Support, clock) {
 		if err := daemon.RegisterMethod(method); err != nil {
+			close(ended)
 			supportLog.Close()
 			return nil, err
 		}
 	}
 	return func(reason sidecar.SupportLogStopReason) {
+		close(ended)
 		supportLog.Event(sidecar.SupportLogCodeDaemonStopped, sidecar.SupportLogFieldStopReason(reason), sidecar.SupportLogFieldUptime(clock.Now().Sub(started)))
 		supportLog.Close()
 	}, nil

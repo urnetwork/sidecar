@@ -272,6 +272,8 @@ type discoveryTestWorld struct {
 	viewer   *BridgeDiscoveryComponent
 	hostId   Id
 	viewerId Id
+	// A's client in B's routes, under stateLock
+	hostClientId Id
 	// what B's resolver holds, at each OnView
 	view *MonitorValue[string]
 
@@ -321,6 +323,9 @@ type discoveryTestWorldOptions struct {
 	shares   []string
 	// hears each view B hands out, beside the world's own record of it; nil for none
 	onView func(view []*BridgeDiscoveryViewInstance)
+	// what B's own links hold, and what hears that its names moved; nil for no gatherer at B and for none
+	viewerGatherer *discoveryTestGatherer
+	onLocalNames   func()
 }
 
 // A world as newDiscoveryTestWorld's, with options.
@@ -332,6 +337,7 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 		net:          newDiscoveryTestNet(),
 		hostId:       Id{0xA1},
 		viewerId:     Id{0xB1},
+		hostClientId: Id{0xA2},
 		view:         NewMonitorValue("[]"),
 		reachesHost:  true,
 		routesSubnet: true,
@@ -389,7 +395,7 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 		if world.reachesHost {
 			routes.Hosts = []BridgeDiscoveryHost{{
 				SidecarId: world.hostId,
-				ClientId:  Id{0xA2},
+				ClientId:  world.hostClientId,
 				Prefixes:  []netip.Prefix{netip.PrefixFrom(hostAddress, 32), hostSubnet},
 				Name:      "host-a",
 			}}
@@ -399,6 +405,10 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 	// the viewer calls again at once after each answer here, so a test's clock moves only for what it times
 	viewerSettings := DefaultBridgeDiscoverySettings()
 	viewerSettings.WatchMinInterval = 0
+	var viewerGatherer BridgeDiscoveryGatherer
+	if options.viewerGatherer != nil {
+		viewerGatherer = options.viewerGatherer
+	}
 	world.viewer, err = NewBridgeDiscoveryComponent(&BridgeDiscoveryArgs{
 		SidecarId: world.viewerId,
 		Routes:    viewerRoutes,
@@ -418,8 +428,10 @@ func newDiscoveryTestWorldOf(t *testing.T, options *discoveryTestWorldOptions) *
 				options.onView(view)
 			}
 		},
-		Clock: world.clock,
-		Log:   options.log,
+		OnLocalNames: options.onLocalNames,
+		Gatherer:     viewerGatherer,
+		Clock:        world.clock,
+		Log:          options.log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -480,6 +492,35 @@ func TestBridgeDiscoveryViewerKeepsOnlyWhatItsHostServes(t *testing.T) {
 	if devices := world.viewer.Devices(); len(devices.Remote) != 1 || devices.Remote[0].DroppedCount != 1 {
 		t.Fatalf("the viewer's listing: %+v", devices.Remote)
 	}
+}
+
+// A enrolls again, or is paired, and runs under a new client of the same sidecar (§5.8): B asks it there, so what A shares
+// stays listed at B and keeps changing with A's LAN.
+func TestBridgeDiscoveryWatchFollowsAHostToItsNewClient(t *testing.T) {
+	world := newDiscoveryTestWorld(t)
+	world.attach()
+	both := "[Host Files@100.80.1.2:445 Synthetic Printer@192.168.50.20:631]"
+	world.awaitView(both)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := world.host.attach(ctx, world.net.dispatcher(world.hostId, Id{0xA3})); err != nil {
+		t.Fatal(err)
+	}
+	world.net.setDown(Id{0xA2}, true)
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.hostClientId = Id{0xA3}
+	}()
+	world.viewer.ViewingChanged()
+	own := discoveryTestGathered("Host Files", "_smb._tcp", 445, "Host-A", "192.168.50.2")
+	own.Own = true
+	printer := discoveryTestGathered("Synthetic Printer", "_ipp._tcp", 631, "printer", "192.168.50.20")
+	// a call the last client still held may answer the first change; the second reaches the new client's watch alone
+	world.gatherer.set(own)
+	world.awaitView("[Host Files@100.80.1.2:445]")
+	world.gatherer.set(own, printer)
+	world.awaitView(both)
 }
 
 // A's hook decides who sees what: a viewer it lets reach nothing gets nothing; then a compile whose rows no longer
@@ -587,6 +628,36 @@ func TestBridgeDiscoveryWatchRefusesWhatItCannotRead(t *testing.T) {
 	if _, err := world.host.handleWatch(context.Background(), &SubprotocolRequest{Peer: &SubprotocolPeerIdentity{SidecarId: world.viewerId}, Body: []byte{0xFF}}); err == nil {
 		t.Errorf("a malformed watch was answered")
 	}
+}
+
+// An instance on the viewer's own LAN under a remote one's name and type gives the remote one its host's suffix as soon
+// as the gatherer finds it, and the name back as soon as it goes, with nothing moved at the host meanwhile
+// (Q-BRIDGE-11): what the advertising proxy registers is judged at each change of the local names, not only of the view.
+func TestBridgeDiscoveryLocalNameMovesARemoteOneAtOnce(t *testing.T) {
+	lan := newDiscoveryTestGatherer()
+	registered := NewMonitorValue("")
+	var world *discoveryTestWorld
+	world = newDiscoveryTestWorldOf(t, &discoveryTestWorldOptions{
+		viewerGatherer: lan,
+		onLocalNames: func() {
+			names := []string{}
+			for _, registration := range BridgeDiscoveryRegistrations(world.viewer.View(), world.viewer.Gathered(), 63) {
+				names = append(names, registration.Name)
+			}
+			registered.Set("[" + joinStrings(names, ", ") + "]")
+		},
+	})
+	world.attach()
+	world.awaitView("[Host Files@100.80.1.2:445 Synthetic Printer@192.168.50.20:631]")
+	discoveryTestAwait(t, lan.running, func(running int) bool { return running == 1 })
+	awaitRegistered := func(want string) {
+		t.Helper()
+		discoveryTestAwait(t, registered, func(names string) bool { return names == want })
+	}
+	lan.set(discoveryTestGathered("Synthetic Printer", "_ipp._tcp", 631, "office-printer", "192.168.60.9"))
+	awaitRegistered("[Synthetic Printer (host-a), Host Files]")
+	lan.set()
+	awaitRegistered("[Synthetic Printer, Host Files]")
 }
 
 // A sealed store in memory.

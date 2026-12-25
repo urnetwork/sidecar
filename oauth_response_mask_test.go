@@ -43,3 +43,29 @@ func TestServiceMaskPercentEncodedCredential(t *testing.T) {
 		t.Errorf("decoded %q", decoded)
 	}
 }
+
+// A credential that holds a % before two hexadecimal digits, as a client's secret may, is found though decoding a string
+// altogether decodes the credential with it. One that only looks like it stands.
+func TestServiceMaskCredentialWithAPercent(t *testing.T) {
+	const credential = "synthetic-secret%41with-a-percent%2Fof+its-own"
+	settings := DefaultOauthSettings()
+	mask := newServiceMask(nil, NewSecretMatcher([][]byte{[]byte(credential)}, nil), nil, settings)
+	text := credential
+	for depth := 1; depth <= settings.ResponsePercentMaxDepth; depth += 1 {
+		text = url.QueryEscape(text)
+		if masked := mask.text("https://x.example/?t=" + text + "&sure=100%"); masked != ServiceCredentialRemoved {
+			t.Errorf("encoded %d times: %q", depth, masked)
+		}
+	}
+	if masked := mask.text("t=" + credential); masked != "t="+ServiceCredentialRemoved {
+		t.Errorf("the raw form: %q", masked)
+	}
+	for _, text := range []string{"synthetic-secret%2541with", "%2525252525252525", "100%25 of a%2541b"} {
+		if masked := mask.text(text); masked != text {
+			t.Errorf("%q reads %q", text, masked)
+		}
+	}
+	if decoded := string(servicePercentDecodedOnce([]byte("%2541%2 %41%%34%31%"))); decoded != "%41%2 A%41%" {
+		t.Errorf("decoded once %q", decoded)
+	}
+}

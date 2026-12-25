@@ -19,8 +19,9 @@
 // the frozen implicit one among them, compiles another row at a release.
 //
 // What rows carry: model_glob, compute_resource and listener (an atom, as atom holds one) targets, each its own kind,
-// and the actions by number. What stays on the device, as ports and prefixes do: an ssh grant's users and check period
-// (AclLocalSsh), a compute:enclave rule's shapes and a listener grant's ports (AclLocalRule).
+// the actions by number, and a compute:enclave rule's shapes, which the broker holds a create to (§16.6). What stays on
+// the device, as ports and prefixes do: an ssh grant's users and check period (AclLocalSsh) and a listener grant's ports
+// (AclLocalRule). The shapes are in the local policy too, where the device that launches checks them as well.
 //
 // Every reader refuses them before their feature's base alike: listener: under listeners, the rest under
 // compute_policy (§16.6's table), a head naming one while its feature is off compiling in no reader; a reader built

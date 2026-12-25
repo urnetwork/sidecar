@@ -142,8 +142,8 @@ type SidecarProtocolSettings struct {
 	SyncRefetchInterval time.Duration
 	// How long after one resync a client asks for the next while no push reaches it and a person waits at it:
 	// 15 s in a browser, whose socket to the platform may be refused, by an environment that does not name the
-	// page's origin yet or by a network between, while its requests pass. Zero, every other leg's, leaves it to
-	// SyncRefetchInterval, which spares a phone's battery (§6.8).
+	// page's origin yet or by a network between, while its requests pass. Zero leaves it to SyncRefetchInterval, as on
+	// every other leg, which spares a phone's battery (§6.8).
 	UnhintedRefetchInterval time.Duration `settings:"zero"`
 	// §6.5's StreamOpen budget, protocol values both ends hold alike (QD-702), beginning with a target's most
 	// bytes: 128, a <net>:<name> socket or a service target.

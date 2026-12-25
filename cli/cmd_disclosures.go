@@ -499,6 +499,6 @@ func printUrStatusDisclosures(ctx context.Context, cli *urCli) {
 		return
 	}
 	for _, line := range reply.Lines {
-		fmt.Fprintf(cli.stdout, "%s\n", line)
+		cli.printf("%s\n", line)
 	}
 }

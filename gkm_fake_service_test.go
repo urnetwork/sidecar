@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -394,6 +395,16 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		groupId := sidecar.Id(form.GetGroupId())
+		rotate := &protocol.GenRotate{}
+		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), rotate); err != nil {
+			return gkmFakeRefusal(http.StatusBadRequest, nil)
+		}
+		// gen/1's time is held to gkm's clock, but for one that stands with these bytes
+		generations := store.groupGenerations[groupId]
+		if stands := 0 < len(generations) && proto.Equal(generations[0], request.GetGenRotate()); !stands &&
+			sidecar.GkmClockSkew < store.clock.Now().Sub(time.UnixMilli(rotate.GetTimeMs())).Abs() {
+			return gkmFakeRefusal(http.StatusForbidden, nil)
+		}
 		// the owner marker first: a group belongs to one repo
 		if ownerRepoId, taken := store.groupOwnerRepoIds[groupId]; taken && ownerRepoId != repoId {
 			return gkmFakeRefusal(http.StatusConflict, nil)
@@ -403,10 +414,6 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			store.repoForms[repoId] = []*bridge.Signed{request.GetForm()}
 		} else if !proto.Equal(forms[0], request.GetForm()) {
 			return gkmFakeRefusal(http.StatusConflict, forms[0])
-		}
-		rotate := &protocol.GenRotate{}
-		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), rotate); err != nil {
-			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		epochZero := &protocol.GkmEpochObject{
 			Header:              &protocol.GkmCommitHeader{Generation: 1, Auth: rotate.GetAuth()},
@@ -422,7 +429,7 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 		} else if !bytes.Equal(epochs[0].GetGenWrap(), epochZero.GetGenWrap()) || !bytes.Equal(epochs[0].GetSealedGroupInfo(), epochZero.GetSealedGroupInfo()) {
 			return gkmFakeRefusal(http.StatusConflict, epochs[0])
 		}
-		if generations := store.groupGenerations[groupId]; len(generations) == 0 {
+		if len(generations) == 0 {
 			store.groupGenerations[groupId] = []*bridge.Signed{request.GetGenRotate()}
 		} else if !proto.Equal(generations[0], request.GetGenRotate()) {
 			return gkmFakeRefusal(http.StatusConflict, generations[0])
@@ -542,6 +549,7 @@ func (self *gkmFakeApi) pinned(route string, read func() error) error {
 	return read()
 }
 
+// A page of the ladder where the repo moved, at the pin.
 func (self *gkmFakeApi) PinnedGenerations(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	var reply *protocol.GkmGenerationsReply
 	err := self.pinned("PinnedGenerations", func() (err error) {
@@ -551,6 +559,7 @@ func (self *gkmFakeApi) PinnedGenerations(ctx context.Context, repoId sidecar.Id
 	return reply, err
 }
 
+// The epochs at the pin.
 func (self *gkmFakeApi) PinnedEpochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
 	var reply *protocol.GkmEpochsReply
 	err := self.pinned("PinnedEpochs", func() (err error) {
@@ -560,6 +569,7 @@ func (self *gkmFakeApi) PinnedEpochs(ctx context.Context, repoId sidecar.Id, gro
 	return reply, err
 }
 
+// The drop keys at the pin.
 func (self *gkmFakeApi) PinnedDropKeys(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	var reply *protocol.GkmGenerationsReply
 	err := self.pinned("PinnedDropKeys", func() (err error) {
@@ -887,6 +897,7 @@ func (self *gkmFakeApi) DropKeys(ctx context.Context, repoId sidecar.Id, since u
 	return self.dropKeys("DropKeys", repoId, since, false)
 }
 
+// The keys of since and every later generation dropped.
 func (self *gkmFakeApi) DropKeysFrom(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	return self.dropKeys("DropKeysFrom", repoId, since, true)
 }

@@ -18,6 +18,7 @@ type testPlanAskedSource struct {
 	asked chan uint64
 }
 
+// Notes the version asked for, and answers from the source behind it.
 func (self *testPlanAskedSource) Policy(ctx context.Context, version uint64) ([]byte, []byte, error) {
 	self.asked <- version
 	return self.testAttestMemorySource.Policy(ctx, version)

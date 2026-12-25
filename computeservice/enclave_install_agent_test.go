@@ -236,6 +236,15 @@ func TestEnclaveInstallationHoldsASuccessorToItsNetwork(t *testing.T) {
 	launches.network.SaveAclPolicy([]byte(`{"grants": []}`), nil)
 	fixture.authState.admit(launches.read())
 	launches.require("a policy that lets nobody create one", true, false)
+	// a rule's shapes hold here too, by the signed rows alone (DESIGN-COMPUTE §16.6)
+	for _, c := range []struct {
+		shape    string
+		admitted bool
+	}{{shape: "cpu-1"}, {shape: "cpu-2", admitted: true}} {
+		launches.network.SaveAclPolicy([]byte(`{"grants": [{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"], "shapes": ["`+c.shape+`"]}]}`), nil)
+		fixture.authState.admit(launches.read())
+		launches.require("a policy that lets a member create "+c.shape, true, c.admitted)
+	}
 	fixture.authState.admit(launches.running)
 	launches.require("the first policy again", true, true)
 

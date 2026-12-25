@@ -17,6 +17,7 @@ type threadArrivalTestStore struct {
 	arrivals chan func()
 }
 
+// Hands arrived to the test.
 func (self *threadArrivalTestStore) threadArrivals(arrived func()) (func(), error) {
 	self.arrivals <- arrived
 	return func() {}, nil

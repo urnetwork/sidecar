@@ -90,33 +90,10 @@ type testSessionMemberSearch struct {
 func newTestSessionMemberSearch(t *testing.T) *testSessionMemberSearch {
 	t.Helper()
 	net := newTestConfigNet(t)
-	otherMemberId, otherDevice := net.consentedMember("other session member")
-	writer := net.device("held session writer", net.ownerMemberId)
-	net.admitDevice(net.owner, writer, 0)
-	ownVaultId, otherVaultId := testConfigId("own session vault"), testConfigId("other session vault")
-	for _, vault := range []struct {
-		id     Id
-		device testConfigDevice
-	}{{id: ownVaultId, device: net.owner}, {id: otherVaultId, device: otherDevice}} {
-		net.mustPost(vault.device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
-			Header: net.header(), RepoId: vault.id.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
-		})
-	}
+	held := newTestSessionMemberVaults(t, net)
+	record := held.record
 	instance, secrets := newIdentityTestSecrets(t, net.networkId)
 	harness := &Harness{}
-	runId, otherRunId := testConfigId("own session run"), testConfigId("other session run")
-	now := time.UnixMilli(net.log.State().TimeMs())
-	record := &SidecarRecord{
-		writer: &recordWriter{
-			sidecarId: net.owner.sidecarId, identityPublicKey: net.owner.publicKey(),
-			settings: defaultSidecarRecordSettings(), clock: &testRecordStillClock{now: now},
-			authFunc: func() RecordAuthView { return newConfigRecordAuth(net.log.State(), now) },
-		},
-		reader: &RecordReader{logs: map[Id]*recordReadLog{
-			ownVaultId:   testSessionMemberSearchLog(t, ownVaultId, writer.sidecarId, runId, now),
-			otherVaultId: testSessionMemberSearchLog(t, otherVaultId, otherDevice.sidecarId, otherRunId, now),
-		}},
-	}
 	core := &Sidecar{
 		ctx: t.Context(), instance: instance, networkId: &net.networkId, coreSecrets: secrets, settings: &SidecarSettings{},
 		records: sidecarRecords{networkId: &net.networkId, record: record},
@@ -126,8 +103,8 @@ func newTestSessionMemberSearch(t *testing.T) *testSessionMemberSearch {
 		component:    &sidecarHarness{harness: harness},
 	}}})
 	world := &testSessionMemberSearch{
-		t: t, core: core, net: net, harness: harness, vaultId: ownVaultId, writer: writer,
-		runId: runId, otherMemberId: otherMemberId,
+		t: t, core: core, net: net, harness: harness, vaultId: held.vaultId, writer: held.writer,
+		runId: held.runId, otherMemberId: held.otherMemberId,
 	}
 	world.bind(1, true)
 	replicaCtx, cancelReplica := context.WithCancel(t.Context())
@@ -144,6 +121,47 @@ func newTestSessionMemberSearch(t *testing.T) *testSessionMemberSearch {
 	core.memberReplica = &MemberReplica{running: core, ctx: replicaCtx, cancel: cancelReplica, identity: *core.identity, follower: follower}
 	core.configFollower.Store(follower)
 	return world
+}
+
+// The record of the network's owner's device, which holds one run in the owner's vault, written on another of their
+// devices, and one in another member's.
+type testSessionMemberVaults struct {
+	record        *SidecarRecord
+	vaultId       Id
+	writer        testConfigDevice
+	runId         Id
+	otherMemberId Id
+}
+
+// The record with both runs in it, read by the owner's device.
+func newTestSessionMemberVaults(t *testing.T, net *testConfigNet) *testSessionMemberVaults {
+	t.Helper()
+	otherMemberId, otherDevice := net.consentedMember("other session member")
+	writer := net.device("held session writer", net.ownerMemberId)
+	net.admitDevice(net.owner, writer, 0)
+	ownVaultId, otherVaultId := testConfigId("own session vault"), testConfigId("other session vault")
+	for _, vault := range []struct {
+		id     Id
+		device testConfigDevice
+	}{{id: ownVaultId, device: net.owner}, {id: otherVaultId, device: otherDevice}} {
+		net.mustPost(vault.device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: vault.id.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+		})
+	}
+	runId, otherRunId := testConfigId("own session run"), testConfigId("other session run")
+	now := time.UnixMilli(net.log.State().TimeMs())
+	record := &SidecarRecord{
+		writer: &recordWriter{
+			sidecarId: net.owner.sidecarId, identityPublicKey: net.owner.publicKey(),
+			settings: defaultSidecarRecordSettings(), clock: &testRecordStillClock{now: now},
+			authFunc: func() RecordAuthView { return newConfigRecordAuth(net.log.State(), now) },
+		},
+		reader: &RecordReader{logs: map[Id]*recordReadLog{
+			ownVaultId:   testSessionMemberSearchLog(t, ownVaultId, writer.sidecarId, runId, now),
+			otherVaultId: testSessionMemberSearchLog(t, otherVaultId, otherDevice.sidecarId, otherRunId, now),
+		}},
+	}
+	return &testSessionMemberVaults{record: record, vaultId: ownVaultId, writer: writer, runId: runId, otherMemberId: otherMemberId}
 }
 
 // One held message, inserted at the verified-reader boundary.

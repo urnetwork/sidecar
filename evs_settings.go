@@ -133,11 +133,18 @@ type EvsSettings struct {
 	// How long an import waits to know whether the network stores git-lfs objects, which a device does not while it comes
 	// back online: 1 min.
 	ImportGateWaitTimeout time.Duration
+	// How long a write of a sealed secret waits to know whether its network takes versionless files, which a device does
+	// not for a moment after each change to the network, the creation of the secret's own repo included: 10 s, as
+	// OauthSettings.ConnectionGateWaitMax. It goes versioned after that. Zero asks once.
+	SealGateWaitTimeout time.Duration
 	// The most of a segment a read fetches whole: 256 KiB (§11.9's rounds row); a larger one is read by
 	// 64 KiB-aligned ranges.
 	SegmentWholeByteCount int64
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
+	// How much longer than GitCommandTimeout a lock of a ref stands before it is one that a stopped git left and is
+	// removed: 1 min (DESIGN-DETAILS 8.5's stuck lock row).
+	GitLockMargin time.Duration
 	// The longest a local fetch, or the writing of a bundle, may go without a word of its progress: 1 h. A mount's fetch
 	// starts at GitCommandTimeout, which doubles each time one ends at it.
 	GitFetchSilentMaxTimeout time.Duration
@@ -636,10 +643,12 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportStepPostTime:       20 * time.Minute,
 		ImportStepUploadTime:     18 * time.Hour,
 		ImportGateWaitTimeout:    1 * time.Minute,
+		SealGateWaitTimeout:      10 * time.Second,
 		ImportHelperCount:        64,
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
+		GitLockMargin:            1 * time.Minute,
 		GitFetchSilentMaxTimeout: time.Hour,
 		GitMovingMaxTimeout:      7 * 24 * time.Hour,
 		GitLeftPassTimeout:       10 * time.Second,

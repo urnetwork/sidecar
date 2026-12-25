@@ -5,8 +5,12 @@ package sidecar
 // never labels; a hard-denied subject taking nothing. Pure, on every leg.
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -54,7 +58,9 @@ func testAclComputeChecks(t *testing.T, label string, state *AclState, checks []
 func TestAclComputeEvalMatrix(t *testing.T) {
 	enclaveSearch := AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_SEARCH}
 	buy := AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_BUY}
-	enclave := AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE}
+	enclave := AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE, Shape: "cpu-2"}
+	otherShape := AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE, Shape: "cpu-8"}
+	noShape := AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE}
 	model := func(name string) AclComputeTarget { return AclComputeTarget{Model: name} }
 
 	personal := newAclCompileWorld("compute personal")
@@ -100,9 +106,12 @@ func TestAclComputeEvalMatrix(t *testing.T) {
 		{name: "a member infers on a local model's name", subject: otherLaptop, target: model("local-gemma-4-e4b-off"), action: protocol.AclAction_ACL_ACTION_INFER, allowed: true},
 		{name: "a member infers on an engy model the globs do not match", subject: otherLaptop, target: model("engy-glm-5.2-high"), action: protocol.AclAction_ACL_ACTION_INFER},
 		{name: "the builder creates an enclave", subject: builderLaptop, target: enclave, action: protocol.AclAction_ACL_ACTION_CREATE, allowed: true},
+		{name: "the builder creates no enclave of a shape its rule leaves out", subject: builderLaptop, target: otherShape, action: protocol.AclAction_ACL_ACTION_CREATE},
+		{name: "the builder's create names a shape", subject: builderLaptop, target: noShape, action: protocol.AclAction_ACL_ACTION_CREATE},
 		{name: "another member creates no enclave", subject: otherLaptop, target: enclave, action: protocol.AclAction_ACL_ACTION_CREATE},
 		{name: "the builder administers no enclave", subject: builderLaptop, target: enclave, action: protocol.AclAction_ACL_ACTION_ADMIN},
 		{name: "the owner administers enclaves", subject: ownerLaptop, target: enclave, action: protocol.AclAction_ACL_ACTION_ADMIN, allowed: true},
+		{name: "the owner administers one of any shape", subject: ownerLaptop, target: otherShape, action: protocol.AclAction_ACL_ACTION_ADMIN, allowed: true},
 		{name: "the billing admin buys", subject: billingLaptop, target: buy, action: protocol.AclAction_ACL_ACTION_BUY, allowed: true},
 		{name: "a member buys by no rule", subject: otherLaptop, target: buy, action: protocol.AclAction_ACL_ACTION_BUY},
 		{name: "a member searches", subject: otherLaptop, target: enclaveSearch, action: protocol.AclAction_ACL_ACTION_QUERY, allowed: true},
@@ -153,6 +162,80 @@ func TestAclComputeModelGlobNotALabel(t *testing.T) {
 	for name, want := range map[string]bool{"saygm-llama-4-tee-high": true, "chutes-qwen3.8-27b-high": false} {
 		if decision := state.ComputeAllows(AclSidecarSubject(laptop), AclComputeTarget{Model: name}, protocol.AclAction_ACL_ACTION_INFER, aclTestNow); decision.Allowed != want {
 			t.Errorf("the glob granting %s: %v", name, decision.Allowed)
+		}
+	}
+}
+
+// A rule's shapes hold its creates in the signed rows, which the broker reads alone (§16.6): of two rules of one
+// person each gives its own shapes, whichever comes first, and a rule that also administers does that for every shape.
+// Rows no compile writes are refused whole: shapes on another rule, a name that is no shape's, and too many.
+func TestAclComputeEnclaveShapesInTheRows(t *testing.T) {
+	world := newAclCompileWorld("compute shapes")
+	builder := world.member("builder@example.com", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	laptop := world.device("laptop", builder)
+	world.setPolicy(t, `{"grants": [
+    {"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"], "shapes": ["cpu-4", "cpu-2"]},
+    {"src": ["user:builder@example.com"], "dst": ["compute:enclave"], "allow": ["create", "admin"], "shapes": ["cpu-1"]},
+    {"src": ["autogroup:member"], "dst": ["compute:search"], "allow": ["query"]},
+  ]}`)
+	input := world.input()
+	input.AuthFeatures = AuthFeatureComputePolicy
+	rows, err := CompileAcl(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := NewAclState(rows, world.view())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for shape, want := range map[string][]string{"cpu-1": {"cpu-1"}, "cpu-2": {"cpu-2", "cpu-4"}, "cpu-4": {"cpu-2", "cpu-4"}, "cpu-8": nil, "": nil} {
+		target := AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE, Shape: shape}
+		decision := state.ComputeAllows(AclSidecarSubject(laptop), target, protocol.AclAction_ACL_ACTION_CREATE, aclTestNow)
+		if decision.Allowed != (want != nil) || !slices.Equal(decision.Rule.GetEnclaveShapes(), want) {
+			t.Errorf("create %q: allowed %v by a rule of %v", shape, decision.Allowed, decision.Rule.GetEnclaveShapes())
+		}
+		if !state.ComputeAllows(AclSidecarSubject(laptop), target, protocol.AclAction_ACL_ACTION_ADMIN, aclTestNow).Allowed {
+			t.Errorf("no admin of an enclave of shape %q", shape)
+		}
+	}
+
+	settings := DefaultAclComputeBlockSettings()
+	isSearch := func(rule *protocol.AclRule) bool {
+		return slices.Contains(rule.GetActions(), uint32(protocol.AclAction_ACL_ACTION_QUERY))
+	}
+	for label, change := range map[string]func(rule *protocol.AclRule){
+		"shapes on a rule of compute:search": func(rule *protocol.AclRule) {
+			if isSearch(rule) {
+				rule.EnclaveShapes = []string{"cpu-2"}
+			}
+		},
+		"a name that is no shape's": func(rule *protocol.AclRule) {
+			if !isSearch(rule) {
+				rule.EnclaveShapes = []string{"CPU 2"}
+			}
+		},
+		"an empty name": func(rule *protocol.AclRule) {
+			if !isSearch(rule) {
+				rule.EnclaveShapes = []string{""}
+			}
+		},
+		"a name too long": func(rule *protocol.AclRule) {
+			if !isSearch(rule) {
+				rule.EnclaveShapes = []string{strings.Repeat("a", settings.ShapeMaxByteCount+1)}
+			}
+		},
+		"too many": func(rule *protocol.AclRule) {
+			if !isSearch(rule) {
+				rule.EnclaveShapes = slices.Repeat([]string{"cpu-2"}, settings.ShapeMaxCount+1)
+			}
+		},
+	} {
+		changed := proto.Clone(rows).(*protocol.AclRows)
+		for _, rule := range changed.GetRules() {
+			change(rule)
+		}
+		if _, err := NewAclState(changed, world.view()); !errors.Is(err, ErrAclRowsInvalid) {
+			t.Errorf("%s: %v", label, err)
 		}
 	}
 }

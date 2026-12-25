@@ -168,6 +168,7 @@ type testProgramImportCutSession struct {
 	resolved bool
 }
 
+// A documentation address once resolved is set, else the refusal.
 func (self *testProgramImportCutSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	if self.resolved {
 		return []netip.Addr{netip.MustParseAddr("192.0.2.7")}, nil
@@ -175,6 +176,7 @@ func (self *testProgramImportCutSession) Resolve(ctx context.Context, host strin
 	return nil, self.refusal
 }
 
+// The refusal.
 func (self *testProgramImportCutSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	return nil, self.refusal
 }

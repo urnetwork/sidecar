@@ -101,6 +101,33 @@ func testMailRemoteAppsBurner(t *testing.T, receiver *mailBurnerTestWorld, label
 	return nil
 }
 
+// Forwarding is set on the device the mail is on: a paired one, which reads the mailbox's burners through it, mails no
+// code, since none could be confirmed there, and is told where the mail is.
+func TestMailRemoteForwardingIsTheReceivers(t *testing.T) {
+	ctx := t.Context()
+	pair, receiver := newMailRemoteAppsTestPair(t, true)
+	device := pair.paired.client
+	created, err := receiver.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "shop.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if burners, err := device.Burners(ctx); err != nil || len(burners) != 1 {
+		t.Fatalf("%d burners at the paired device: %v", len(burners), err)
+	}
+	actions, _ := pair.paired.gate.counts()
+	_, setErr := device.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: []string{created.Label}})
+	_, confirmErr := device.ConfirmForward(ctx, "123456")
+	_, readErr := device.Forward(ctx)
+	for name, err := range map[string]error{"set": setErr, "confirm": confirmErr, "read": readErr} {
+		if on, ok := MailOnReceiverOf(err); !ok || on.Receiver == nil || on.Receiver.SidecarId != receiver.device {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if count, _ := pair.paired.gate.counts(); count != actions {
+		t.Errorf("a code nobody could confirm asked the gate %d times", count-actions)
+	}
+}
+
 // Acts a standing grant lets through on the paired device, which spend no use of its gate's and so come with no key:
 // the receiver makes the burner and the address, and removes the address again.
 func TestMailRemoteAppsActsUnderAStandingGrant(t *testing.T) {

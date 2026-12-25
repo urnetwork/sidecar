@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !js && !sidecar_http && !ios_extension
 
 // Denials and cancels in a record log that close nothing, on sidecartest's streams: what approval_status, the request's
 // notice and the device that would file one make of them. External, as record_approval_log_test.go, on its world.
@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -205,4 +206,180 @@ func TestApprovalNoticeStandsUnderACancelInAnothersName(t *testing.T) {
 	stands("once its notice is gone", true)
 	files(phoneRecord, phone.cancel(request))
 	stands("after the phone's own cancel", false)
+}
+
+// A request that a member's sidecar filed in the team record under the id of another's keeps nobody from cancelling the
+// other's: the admin it asks files theirs, and it waits no more.
+func TestRecordTeamCancelFindsItsRequestBehindAnothers(t *testing.T) {
+	world := newTestTeamWorld(t)
+	device, other, admin, colleague := world.memberDevice(true), world.memberDevice(true), world.adminDevice(), world.adminDevice()
+	adminRecord := admin.open()
+	adminMemberId, colleagueMemberId := world.fixture.Members[admin.sidecarId], world.fixture.Members[colleague.sidecarId]
+	action := testRecordDnsSet(t, "198.51.100.7").Bytes
+	request := testRecordParsedRequest(t, world.approvalRequest(device, action, "set it", [][]byte{adminMemberId.Bytes()}))
+	same := &protocol.ApprovalRequest{}
+	if err := proto.Unmarshal(request.Bytes, same); err != nil {
+		t.Fatal(err)
+	}
+	same.RequesterSidecarId, same.Approvers = other.sidecarId.Bytes(), [][]byte{colleagueMemberId.Bytes()}
+	stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(same)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, filed := range []struct {
+		device  *testRecordDevice
+		request *sidecar.StoredApprovalRequest
+	}{{device: other, request: testRecordParsedRequest(t, stored)}, {device: device, request: request}} {
+		record := filed.device.open()
+		if _, err := record.Approvals().FileRequest(filed.request); err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// each is ingested by itself, so that the other's stands first
+		for range 2 {
+			if err := adminRecord.Ingester().Ingest(t.Context(), world.teamRecordId); err != nil {
+				t.Fatal(err)
+			}
+			if err := adminRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	waits := func() (own bool, others bool) {
+		t.Helper()
+		pending, err := adminRecord.Approvals().Pending(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, waiting := range pending {
+			if bytes.Equal(waiting.Request.Bytes, request.Bytes) {
+				own = true
+			} else {
+				others = true
+			}
+		}
+		return own, others
+	}
+	if own, others := waits(); !own || !others {
+		t.Fatalf("before the cancel the admin lists their own %t, the other %t", own, others)
+	}
+	if _, err := adminRecord.Approvals().FileCancel(t.Context(), world.teamRecordId, admin.cancel(request)); err != nil {
+		t.Fatalf("the admin it asks: %v", err)
+	}
+	if err := adminRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if own, others := waits(); own || !others {
+		t.Errorf("after the cancel the admin lists their own %t, the other %t", own, others)
+	}
+}
+
+// Another request of device's, under the id of request.
+func testRecordSameId(world *testRecordWorld, device *testRecordDevice, request *sidecar.StoredApprovalRequest, approvers [][]byte) *sidecar.StoredApprovalRequest {
+	world.t.Helper()
+	action := testRecordDnsSet(world.t, "198.51.100.8").Bytes
+	same := &protocol.ApprovalRequest{}
+	if err := proto.Unmarshal(world.approvalRequest(device, action, "set the other", approvers), same); err != nil {
+		world.t.Fatal(err)
+	}
+	actionId := sidecar.ApprovalActionId(request.ApprovalId(), action)
+	same.ApprovalId, same.ActionId = request.ApprovalId().Bytes(), actionId[:]
+	stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(same)
+	if err != nil {
+		world.t.Fatal(err)
+	}
+	return testRecordParsedRequest(world.t, stored)
+}
+
+// A request that stands behind another's under the same id is decided as itself: its decision is filed under its own
+// action, and its requester reads it, though the other's request is the first of that id both devices read.
+func TestRecordDecisionFindsItsRequestBehindAnothers(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, other, phone := world.device(true), world.device(true), world.device(true)
+	requesterRecord, otherRecord, phoneRecord := requester.open(), other.open(), phone.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+	for _, filed := range []struct {
+		record  *sidecar.SidecarRecord
+		request *sidecar.StoredApprovalRequest
+	}{{record: otherRecord, request: testRecordSameId(world, other, request, nil)}, {record: requesterRecord, request: request}} {
+		if _, err := filed.record.Approvals().FileRequest(filed.request); err != nil {
+			t.Fatal(err)
+		}
+		if err := filed.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// both read each as it lands, so that the other's stands first
+		for _, record := range []*sidecar.SidecarRecord{requesterRecord, phoneRecord} {
+			if err := record.Reader().Sync(t.Context(), world.vaultId); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	decision := phone.decide(request)
+	ref, err := phoneRecord.Approvals().FileDecision(t.Context(), world.vaultId, decision, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := phoneRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := phoneRecord.Reader().Sync(t.Context(), world.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := phoneRecord.Reader().Entry(world.vaultId, ref.EntryId)
+	if !ok || !bytes.Equal(entry.Header.Header.GetActionId(), request.Request.GetActionId()) {
+		t.Errorf("the decision is not filed under its request's action: %+v", entry)
+	}
+	decided, err := requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId())
+	if err != nil || !bytes.Equal(decided.Bytes, decision) {
+		t.Errorf("the requester reads %+v, %v", decided, err)
+	}
+}
+
+// An answer on a request of the member's own goes by their vault, where its requester waits for it, also where the team
+// record's first request under that id is another's, which only the team record holds.
+func TestRecordAnswerGoesByTheVaultBehindAnothersRequest(t *testing.T) {
+	for _, cancels := range []bool{false, true} {
+		world := newTestTeamWorld(t)
+		admin, approver := world.adminDevice(), world.roleAdminDevice()
+		requester, other := world.memberDevice(true), world.memberDevice(true)
+		adminRecord, approverRecord, requesterRecord, otherRecord := admin.open(), approver.open(), requester.open(), other.open()
+		request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+		others := testRecordSameId(world.testRecordWorld, other, request, [][]byte{world.fixture.Members[admin.sidecarId].Bytes()})
+		for _, filed := range []struct {
+			record  *sidecar.SidecarRecord
+			request *sidecar.StoredApprovalRequest
+		}{{record: otherRecord, request: others}, {record: requesterRecord, request: request}} {
+			if _, err := filed.record.Approvals().FileRequest(filed.request); err != nil {
+				t.Fatal(err)
+			}
+			if err := filed.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			// each is ingested by itself, so that the other's stands first
+			world.ingest(adminRecord)
+		}
+		var err error
+		if cancels {
+			_, err = approverRecord.Approvals().FileCancel(t.Context(), world.teamRecordId, approver.cancel(request))
+		} else {
+			_, err = approverRecord.Approvals().FileDecision(t.Context(), world.teamRecordId, approver.decide(request), nil)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := approverRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if cancels {
+			_, err = requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId())
+		} else {
+			_, err = requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId())
+		}
+		if err != nil {
+			t.Errorf("cancels %t: the requester reads no answer in its vault: %v", cancels, err)
+		}
+	}
 }

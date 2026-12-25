@@ -2,6 +2,8 @@
 
 package sidecar
 
+// How a redaction shows an erasure that a late copy opened again, and who goes on with the index's part of one.
+
 import (
 	"slices"
 	"testing"
@@ -21,11 +23,11 @@ func TestRecordErasuresOpenAfterALateCopy(t *testing.T) {
 		erasure *RecordStreamErasure
 		open    int
 	}{
-		{&RecordStreamErasure{ErasureId: redactionId, Keys: []*RecordSlotKey{first}}, 1},
-		{&RecordStreamErasure{ErasureId: redactionId, Keys: []*RecordSlotKey{first}, Complete: true, Completion: true}, 0},
-		{&RecordStreamErasure{ErasureId: redactionId, Keys: []*RecordSlotKey{late}}, 1},
-		{&RecordStreamErasure{ErasureId: personId, Keys: []*RecordSlotKey{late, own}}, 2},
-		{&RecordStreamErasure{ErasureId: personId, Keys: []*RecordSlotKey{own}, Complete: true, Completion: true}, 0},
+		{erasure: &RecordStreamErasure{ErasureId: redactionId, Keys: []*RecordSlotKey{first}}, open: 1},
+		{erasure: &RecordStreamErasure{ErasureId: redactionId, Keys: []*RecordSlotKey{first}, Complete: true, Completion: true}, open: 0},
+		{erasure: &RecordStreamErasure{ErasureId: redactionId, Keys: []*RecordSlotKey{late}}, open: 1},
+		{erasure: &RecordStreamErasure{ErasureId: personId, Keys: []*RecordSlotKey{late, own}}, open: 2},
+		{erasure: &RecordStreamErasure{ErasureId: personId, Keys: []*RecordSlotKey{own}, Complete: true, Completion: true}, open: 0},
 	} {
 		body := &protocol.ErasureBody{ErasureId: step.erasure.ErasureId.Bytes(), Reason: uint32(RecordErasureReasonPerson), EntryIds: [][]byte{NewId().Bytes()}}
 		if step.erasure.ErasureId == redactionId {
@@ -52,9 +54,9 @@ func TestRedactionWaitsForWhoGoesOnWithAnErasure(t *testing.T) {
 		eraserId Id
 		waits    []Id
 	}{
-		{laptop, []Id{laptop}},
-		{gone, []Id{laptop, desktop}},
-		{phone, []Id{laptop, desktop}},
+		{eraserId: laptop, waits: []Id{laptop}},
+		{eraserId: gone, waits: []Id{laptop, desktop}},
+		{eraserId: phone, waits: []Id{laptop, desktop}},
 	} {
 		for _, deviceId := range []Id{laptop, phone} {
 			progress := &RedactionProgress{}

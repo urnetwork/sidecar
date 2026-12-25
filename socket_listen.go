@@ -72,9 +72,12 @@
 // What a listener does with its streams. An admitted stream counts in flight until its conn is closed or aborted, a
 // reset ends it, or the listener resets it; the count goes to the registrar's load reports. A stream ends at its
 // ticket's grant_expire_time_millis, and PolicyChanged re-derives each stream's grant (D-SOCK-14), resetting with
-// RST_REVOKED those it no longer allows, as the registrar's revoked answer resets every stream of the entry.
+// RST_REVOKED those it no longer allows, as the registrar's revoked answer resets every stream of the entry. The
+// ticket's end is the service's word, so the grant is derived again too when the one this device's own config allowed
+// the stream by ends, or the admission of the sidecar it was given to (I-5): with nothing else to allow it, the stream ends
+// there, whatever end its ticket names.
 //
-// The grant's end is a wall-clock time, this device's reading of the service's milliseconds at admission
+// Each end is a wall-clock time, the ticket's this device's reading of the service's milliseconds at admission
 // (socketGrantEndTime), and the wait for it a runtime timer, which stops while the system sleeps, so a stream the
 // device slept past, or a step of its clock passed, would stay open for the timer's remaining awake time (§17.8's after
 // sleep or a clock step, owner decision 789's seam; QD-1422). SocketComponent.CheckClock arms each stream's wait again
@@ -213,8 +216,24 @@ type socketListenerStream struct {
 	generation *socketGeneration
 	// when its ticket's grant ends on this device's clock, fixed at admission; zero for a ticket that names no end
 	grantEndTime time.Time
-	// stops the wait for grantEndTime. Set and removed under the listener's stateLock.
+
+	// the listener's stateLock guards what follows
+
+	// when to judge it again by this device's own config: as the grant that allowed it at the last look ends, zero for
+	// one with no end; and the count of looks begun, the newest of which alone says when
+	judgeTime  time.Time
+	judgeCount uint64
+	// stops the wait for the sooner of the two; and the count of waits set, the newest of which alone acts
 	stopExpiry func() bool
+	waitCount  uint64
+}
+
+// The sooner of the stream's two times, zero for neither, under the listener's stateLock.
+func (self *socketListenerStream) waitTimeWithLock() time.Time {
+	if self.judgeTime.IsZero() || (!self.grantEndTime.IsZero() && self.grantEndTime.Before(self.judgeTime)) {
+		return self.grantEndTime
+	}
+	return self.judgeTime
 }
 
 var _ socketStream = (*socketListenerStream)(nil)
@@ -481,16 +500,21 @@ func (self *SocketListener) acceptStream(ctx context.Context, generation *socket
 		return &StreamRejectError{Code: code}
 	}
 	// A policy update can finish its live-stream scan between the ticket check and tracking this stream. Check again,
-	// as that scan does, once the stream is visible to every later one.
-	_, current, _ := self.component.current()
-	if !self.admission.allows(current, request, generation.identity.SidecarId, self.streamNameTokens(verdict.ticket)) {
+	// as that scan does and by what it goes by, once the stream is visible to every later one: a save under way takes
+	// away what new opens are admitted by until its detail is read, and refuses this dialer nothing.
+	judgment := self.beginJudgment(tracked)
+	if !self.judge(tracked, self.component.openStreamPolicy(), judgment) {
 		tracked.end()
+		if self.namespace == SocketNamespaceStore {
+			if err := self.admission.storeCallerError(request); err == nil || errors.Is(err, ErrStoragePeerUnknown) {
+				// a store whose state is not loaded, or was not a moment ago, refused nobody: as at step 6
+				return &StreamRejectError{Code: protocol.StreamRejectCode_SR_RETRY}
+			}
+		}
 		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_DENIED}
 	}
 	self.reportInflight()
-	if !tracked.grantEndTime.IsZero() {
-		self.armGrantEnd(tracked)
-	}
+	self.armGrantEnd(tracked)
 
 	localAddr := &SocketAddr{NetworkId: connect.Id(self.networkId), ClientId: connect.Id(generation.identity.ClientId)}
 	remoteAddr := &SocketAddr{ClientId: connect.Id(request.sourceId)}
@@ -563,33 +587,68 @@ func (self *SocketListener) untrack(stream *socketListenerStream) {
 	}
 }
 
-// Arms stream's reset with RST_REVOKED at its grant's end, counted from the clock's now, in place of the wait armed
-// before, so a wait the device slept through is not left to run late (the file's comment); an end already passed
-// resets it at once. A stream no longer counted, or whose wait has fired and is resetting it, is not armed again. The
-// clock arms with no lock held, since it may call the reset at once.
+// The number of a look at stream by the config, drawn before the config is read, so that of two looks at once the one
+// that read the newer config says when the next is (judge).
+func (self *SocketListener) beginJudgment(stream *socketListenerStream) uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stream.judgeCount += 1
+	return stream.judgeCount
+}
+
+// Whether policy allows stream now (D-SOCK-14), keeping when it is judged again: as the grant that allows it ends. A
+// grant whose end has passed and which the config still takes, as it does for the clock skew it allows, is looked at
+// again each RetryInterval until it takes it no more. The caller resets a stream it refuses and arms one it allows.
+func (self *SocketListener) judge(stream *socketListenerStream, policy SocketPolicy, judgment uint64) bool {
+	allowed, judgeTime := self.admission.allowsUntil(policy, stream.request, stream.generation.identity.SidecarId, self.streamNameTokens(stream.ticket))
+	if !allowed {
+		return false
+	}
+	if now := self.clock.Now(); !judgeTime.IsZero() && !now.Before(judgeTime) {
+		judgeTime = now.Add(self.settings.RetryInterval)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if stream.judgeCount == judgment {
+		stream.judgeTime = judgeTime
+	}
+	return true
+}
+
+// Arms stream's wait for the sooner of its ends, counted from the clock's now, in place of the wait armed before, so a
+// wait the device slept through is not left to run late (the file's comment); an end already passed acts at once. A
+// stream no longer counted, or with no end, waits for nothing. The clock arms with no lock held, since it may call
+// the end at once.
 func (self *SocketListener) armGrantEnd(stream *socketListenerStream) {
-	previous, tracked := func() (func() bool, bool) {
+	var previous func() bool
+	var waitTime time.Time
+	var wait uint64
+	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if !self.streams[stream] {
-			return nil, false
+			return
 		}
-		previous := stream.stopExpiry
-		stream.stopExpiry = nil
-		return previous, true
+		previous, stream.stopExpiry = stream.stopExpiry, nil
+		waitTime = stream.waitTimeWithLock()
+		stream.waitCount += 1
+		wait = stream.waitCount
 	}()
-	if !tracked || (previous != nil && !previous()) {
+	if previous != nil {
+		previous()
+	}
+	if waitTime.IsZero() {
 		return
 	}
-	// for the grant's end itself (QD-1425), with no lock held, since an end already passed resets here
-	stop := ClockAfterFuncAt(self.clock, stream.grantEndTime, func() {
-		stream.Reset(protocol.StreamResetCode_RST_REVOKED)
+	// for the end itself (QD-1425), with no lock held, since an end already passed acts here
+	stop := ClockAfterFuncAt(self.clock, waitTime, func() {
+		self.grantEnded(stream, wait)
 	})
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		// another check armed one meanwhile, or the stream ended
-		if !self.streams[stream] || stream.stopExpiry != nil {
+		// another wait took its place meanwhile, or the stream ended
+		if !self.streams[stream] || stream.waitCount != wait {
 			return false
 		}
 		stream.stopExpiry = stop
@@ -600,15 +659,45 @@ func (self *SocketListener) armGrantEnd(stream *socketListenerStream) {
 	}
 }
 
-// Reads the clock again for each counted stream's grant end (the file's comment): armGrantEnd on every stream whose
-// ticket names one. Never waits on a stream: a reset the clock calls at once runs where the clock runs it.
+// The end stream's wait stood for has come: its ticket's resets it with RST_REVOKED, and the end of the grant this
+// device's config allowed it by has it judged again, by a save's rows while the save's detail is read, as every open
+// stream is (openStreamPolicy). With neither, whatever installs the next config judges every stream. Nothing for a wait
+// that another has taken the place of.
+func (self *SocketListener) grantEnded(stream *socketListenerStream, wait uint64) {
+	current, ticketEnded := func() (bool, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		current := self.streams[stream] && stream.waitCount == wait
+		return current, !stream.grantEndTime.IsZero() && stream.waitTimeWithLock().Equal(stream.grantEndTime)
+	}()
+	if !current {
+		return
+	}
+	if ticketEnded {
+		stream.Reset(protocol.StreamResetCode_RST_REVOKED)
+		return
+	}
+	judgment := self.beginJudgment(stream)
+	policy := self.component.openStreamPolicy()
+	if policy == nil {
+		return
+	}
+	if !self.judge(stream, policy, judgment) {
+		stream.Reset(protocol.StreamResetCode_RST_REVOKED)
+		return
+	}
+	self.armGrantEnd(stream)
+}
+
+// Reads the clock again for each counted stream's ends (the file's comment): armGrantEnd on every stream that waits for
+// one. Never waits on a stream: a reset the clock calls at once runs where the clock runs it.
 func (self *SocketListener) checkClock() {
 	streams := func() []*socketListenerStream {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		streams := []*socketListenerStream{}
 		for stream := range self.streams {
-			if !stream.grantEndTime.IsZero() {
+			if !stream.waitTimeWithLock().IsZero() {
 				streams = append(streams, stream)
 			}
 		}
@@ -744,9 +833,11 @@ func (self *SocketListener) recheck(policy SocketPolicy) {
 		return streams
 	}()
 	for _, stream := range streams {
-		if !self.admission.allows(policy, stream.request, stream.generation.identity.SidecarId, self.streamNameTokens(stream.ticket)) {
+		if !self.judge(stream, policy, self.beginJudgment(stream)) {
 			stream.Reset(protocol.StreamResetCode_RST_REVOKED)
+			continue
 		}
+		self.armGrantEnd(stream)
 	}
 }
 
