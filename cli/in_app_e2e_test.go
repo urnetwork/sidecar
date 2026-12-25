@@ -255,9 +255,15 @@ func TestInAppDaemonOfAnotherRelease(t *testing.T) {
 
 	newer := computer.app(path, testAppNewVersion)
 	newer.want("start", testAppAnswer{Result: "started"})
-	// while it runs, an older ur is told so in place of any answer
+	// while it runs, an older ur is told so in place of any answer: ur status has it as its daemon's line, and what
+	// needs the daemon fails with it
+	words := urAppOtherReleaseText(testAppNewVersion, testAppOldVersion)
 	output, err := computer.command(ctx, ur, testAppOldVersion, "status").CombinedOutput()
-	if err == nil || !strings.Contains(string(output), urAppOtherReleaseText(testAppNewVersion, testAppOldVersion)) {
+	if err != nil || !strings.Contains(string(output), "daemon:     "+words+"\n") {
+		t.Errorf("an older ur's status beside the app: %v, %s", err, output)
+	}
+	output, err = computer.command(ctx, ur, testAppOldVersion, "keys", "ls").CombinedOutput()
+	if err == nil || !strings.Contains(string(output), words) {
 		t.Errorf("an older ur beside the app: %v, %s", err, output)
 	}
 	newer.want("quit", testAppAnswer{Result: "ended"})
