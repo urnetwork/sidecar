@@ -28,14 +28,20 @@ type storageMigrateDriverTestTransport struct {
 	act []byte
 }
 
-// The last act's bytes come to the mover a second time, as after a stream that died with its answer (askStoreAgain).
-func (self *storageMigrateDriverTestTransport) again(t *testing.T, act []byte) {
+// An act's bytes come to the mover a second time, as after a stream that died with its answer (askStoreAgain). The
+// mover's answer.
+func (self *storageMigrateDriverTestTransport) again(t *testing.T, act []byte) *StorageMigrateDriverAnswer {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, StorageServiceUrl+StorageStoreMigrateRoute, bytes.NewReader(act))
 	response, err := self.RoundTrip(request)
 	if err != nil || response.StatusCode != http.StatusOK {
 		t.Fatalf("an act that came again: %v, %v", response, err)
 	}
+	answer := &StorageMigrateDriverAnswer{}
+	if err := json.NewDecoder(response.Body).Decode(answer); err != nil {
+		t.Fatal(err)
+	}
+	return answer
 }
 
 func (self *storageMigrateDriverTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -259,6 +265,81 @@ func TestStorageMigrateDriverDrivesTheMoversEngine(t *testing.T) {
 	transport.peer = &StoragePeer{SidecarId: NewId(), IdentityPublicKey: []byte{1}, Class: StoragePeerAdmitted}
 	if _, err := driver.Migrations(ctx); !errors.Is(err, ErrStorageRefused) {
 		t.Fatalf("a peer that is no driver: %v", err)
+	}
+}
+
+// An act the mover took, whose answer was lost and which comes again, is answered as the move stands then: never refused
+// for what it did itself, a clash it resolved that is gone, or a pause made before the holder restarted, whose new route
+// remembers no act.
+func TestStorageMigrateDriverAnswersAnActThatDidItsPart(t *testing.T) {
+	ctx := t.Context()
+	engine := newStorageMigrateDriverTestEngine(t)
+	driverId := NewId()
+	route := newStorageMigrateDriverTestRoute(engine, driverId, nil)
+	defer route.close()
+	transport := &storageMigrateDriverTestTransport{
+		route: route,
+		peer:  &StoragePeer{SidecarId: driverId, IdentityPublicKey: []byte{1}, Class: StoragePeerAdmitted},
+	}
+	driver, err := NewStorageMigrateDriver(StorageEndpoint{Url: StorageServiceUrl, Transport: transport}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holderId, destinationId, repoId, clashId := NewId(), NewId(), NewId(), NewId()
+	merge, err := engine.Propose(ctx, &StorageMigrationProposal{
+		MigrationId:  NewId(),
+		Reason:       SidecarMigrationDesignated,
+		Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &holderId},
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &destinationId}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: repoId, Admin: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.Start(ctx, merge.MigrationId, destinationId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	route.jobs.Wait()
+	clashes := func(clashes ...*SidecarMigrationClash) {
+		t.Helper()
+		migration, err := engine.Get(merge.MigrationId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		migration.Clashes = clashes
+		if err := engine.save(migration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clashes(&SidecarMigrationClash{ClashId: &clashId, RepoId: repoId, Reason: "name", Choices: []SidecarMigrationResolution{SidecarMigrationSkip}})
+	if _, err := driver.ResolveClash(ctx, merge.MigrationId, clashId, SidecarMigrationSkip, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	route.jobs.Wait()
+	resolved := transport.act
+	// the run went past it
+	clashes()
+	if answer := transport.again(t, resolved); answer.Refusal != "" || answer.Migration == nil {
+		t.Errorf("the answer to a clash that is resolved, come again: %+v", answer)
+	}
+
+	if paused, err := driver.Pause(ctx, merge.MigrationId, SidecarActConfirmed); err != nil || paused.State != SidecarMigrationPaused {
+		t.Fatalf("a pause: %+v, %v", paused, err)
+	}
+	pause := transport.act
+	restarted := newStorageMigrateDriverTestRoute(engine, driverId, nil)
+	defer restarted.close()
+	transport.route = restarted
+	if answer := transport.again(t, pause); answer.Refusal != "" || answer.Migration == nil || answer.Migration.State != SidecarMigrationPaused {
+		t.Errorf("the pause a holder took before it restarted, come again: %+v", answer)
+	}
+	if _, err := driver.Resume(ctx, merge.MigrationId, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	restarted.jobs.Wait()
+	transport.again(t, pause)
+	if held, err := engine.Get(merge.MigrationId); err != nil || held.State != SidecarMigrationRunning {
+		t.Errorf("a pause that came again paused the move that was resumed since: %+v, %v", held, err)
 	}
 }
 
