@@ -1208,6 +1208,13 @@ func TestLogoutKeepsEverythingWhenRemovalFails(t *testing.T) {
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	identity := world.sidecar.currentIdentity()
 	world.installAuthority(t, nil)
+	// an enrolled device's thread monitor makes the redaction list as it starts, which may be only now, and no logout writes
+	// it: made here, it is there before the files are read
+	if list := world.sidecar.activeRedactions(); list != nil {
+		if _, err := list.List(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	before := backendSnapshot(t, world.backend)
 	world.api.removeRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
 	if err := world.sidecar.Logout(context.Background()); err == nil {
