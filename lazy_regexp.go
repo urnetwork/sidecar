@@ -31,6 +31,10 @@ func (self *lazyRegexp) MatchString(s string) bool {
 	return self.get().MatchString(s)
 }
 
+func (self *lazyRegexp) FindIndex(b []byte) []int {
+	return self.get().FindIndex(b)
+}
+
 func (self *lazyRegexp) FindAll(b []byte, n int) [][]byte {
 	return self.get().FindAll(b, n)
 }
