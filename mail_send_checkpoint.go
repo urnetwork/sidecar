@@ -47,6 +47,9 @@ type mailSendCheckpoint struct {
 	Complete   bool               `json:"complete,omitempty"`
 	Queued     bool               `json:"queued,omitempty"`
 	EffectRef  Id                 `json:"effect_ref,omitempty"`
+	// Whether the send ends with a recipient it neither reached nor queued for, noted before anything goes and as each
+	// step fails: a replay names no recipient, and must not pass for a send that reached them all.
+	Missed bool `json:"missed,omitempty"`
 	// Only the paired device that filed the send may report its outcomes and delivery failures.
 	Remote *mailRemoteSendOrigin `json:"remote,omitempty"`
 }

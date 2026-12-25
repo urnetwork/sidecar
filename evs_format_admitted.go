@@ -24,6 +24,14 @@ func (self *EvsClient) Format2Gate() (admitted bool, known bool) {
 	return source()
 }
 
+// Whether this client can come to write format 2: it has a gate to ask, and its own build writes that format.
+func (self *EvsClient) asksFormat2Gate() bool {
+	self.stateLock.Lock()
+	source := self.format2Source
+	self.stateLock.Unlock()
+	return source != nil && (self.settings == nil || 2 <= self.settings.MaxFormat)
+}
+
 // Whether this client can write format 2 on its network. Format-1 and unknown-gate writers stay at format 1.
 func (self *EvsClient) Format2Admitted() bool {
 	if self.settings != nil && self.settings.MaxFormat < 2 {

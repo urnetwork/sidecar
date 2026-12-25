@@ -1,6 +1,7 @@
-// FakeStripe's customer balance transactions (DESIGN-COMPUTE §9.12, §48.9): what the product gives a customer back
-// without a card's refund, a pay-as-you-go block's unspent part before any invoice bills it. The customer's next metered
-// invoice takes it off what it charges, and shows the whole usage on its line, as Stripe's does.
+// FakeStripe's customer balance transactions (DESIGN-COMPUTE §9.12, §48.6, §48.9): what the product gives a customer back
+// without a card's refund, a pay-as-you-go block's unspent part before any invoice bills it, or the credit an invoice took
+// for a Pro that is given back. The customer's next metered invoice takes it off what it charges, and shows the whole usage
+// on its line, as Stripe's does. The list holds what the product made alone, none of what an invoice took.
 
 package computetest
 

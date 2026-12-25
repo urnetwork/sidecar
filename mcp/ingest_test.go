@@ -513,8 +513,18 @@ func TestIdleCoverageThenContinues(t *testing.T) {
 	if firstMillis == 0 {
 		t.Fatal("the run file does not note the coverage")
 	}
+	live := func() bool {
+		_, ok := env.ingest.threadSource(env.networkId, runId)
+		return ok
+	}
+	if live() || env.ingest.Capture(env.networkId, runId).EndedMillis == 0 {
+		t.Error("an idle run has not ended")
+	}
 	env.clock.Advance(time.Minute)
 	harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "again"}))
+	if !live() || env.ingest.Capture(env.networkId, runId).EndedMillis != 0 {
+		t.Error("a run that went on after an idle end still reads ended")
+	}
 	harness.SessionEnd("s1", "exit")
 	coverages = env.writer.of(sidecar.RecordKindCoverage)
 	if len(coverages) != 2 {
@@ -636,6 +646,9 @@ func TestCoverageIsTriedAgainUntilItSeals(t *testing.T) {
 	}
 	if env.runFile(runId).CoverageMillis != 0 {
 		t.Error("the run file notes a coverage no record holds")
+	}
+	if ended := env.ingest.Capture(env.networkId, runId).EndedMillis; ended != 0 {
+		t.Errorf("a run whose coverage no record holds ended at %d", ended)
 	}
 	writerErr = nil
 	env.clock.Advance(sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout + time.Second)

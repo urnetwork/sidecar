@@ -553,6 +553,36 @@ func TestHumanInputSavedElsewhereBesideOthers(t *testing.T) {
 	}
 }
 
+// A vault whose saved values do not read, which counts who asks.
+type testHumanUnreadVault struct {
+	testHumanNamesVault
+	askedCount int
+}
+
+func (self *testHumanUnreadVault) Binding(ctx context.Context, name string) (*HumanSecret, error) {
+	self.askedCount++
+	return nil, errHumanInputUnread
+}
+
+// The saved values may take seconds to not read. A call that asks for three
+// new values asks for their names once, not once each, before its dialog.
+func TestHumanInputAsksAnUnreadVaultOnce(t *testing.T) {
+	vault := &testHumanUnreadVault{}
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = &testHumanHost{}
+	settings.Vault = vault
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &HumanInputRequest{Fields: []HumanInputField{{Kind: "text", Label: "one"}, {Kind: "text", Label: "two"}, {Kind: "text", Label: "three"}}}
+	input.noteSavedNames(t.Context(), request)
+	if vault.askedCount != 1 || len(request.SavedNames) != 0 {
+		t.Errorf("asked %d times, with %q taken for saved", vault.askedCount, request.SavedNames)
+	}
+}
+
 // A call waits for its answer while another saves the name it asks for. The
 // person was offered Save and chose the run, so the answer still fills the
 // call. A stand-in whose binding changed meanwhile asks another question, and

@@ -381,3 +381,60 @@ func TestConfigFollowerWaitsForItsOwnStoreToOpen(t *testing.T) {
 		}
 	})
 }
+
+// A device whose store is its own starts on a full disk, with the store's Genesis not noted yet: the note is written
+// before the log is read. The follower waits for room and starts by itself, rather than refuse the log for its life.
+func TestConfigFollowerWaitsForRoomToNoteItsOwnStoresGenesis(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		disk := &testRoomDisk{SidecarStoreBackend: NewSidecarMemoryBackend()}
+		instance := newInstanceOn(t, disk, newFakeKeyStore())
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		enrollTestNetwork(t, instance, testNetworkId)
+		thisId := NewId()
+		device := newTestStorageSidecar(t, instance, thisId)
+		device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if err := device.TrustFirstUse(bytes.Repeat([]byte{7}, sha256.Size)); err != nil {
+			t.Fatal(err)
+		}
+		component := newTestStorageComponent(t, device, false)
+		device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{component}}
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: device.log})
+		if component.Service() == nil {
+			t.Fatal("the store did not open")
+		}
+		if _, inUse := device.StorageStoreRefs(); inUse.GenesisSha256 != nil {
+			t.Fatalf("the store's Genesis is noted before the follower starts: %+v", inUse)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		follower := &SidecarConfigFollower{ctx: ctx, sidecar: device, settings: DefaultSidecarConfigFollowerSettings(), clock: RealClock{},
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{}, state: NewMonitorValue(SidecarConfigFollowerWaiting)}
+		type start struct {
+			client *ConfigClient
+			err    error
+		}
+		started := make(chan start, 1)
+		disk.full.Store(true)
+		go func() {
+			client, _, err := follower.startClientWithRetry(testNetworkId)
+			started <- start{client: client, err: err}
+		}()
+		synctest.Wait()
+		if status := follower.Status(); status.State != SidecarConfigFollowerCatchingUp || status.Reason != sidecarConfigDiskFullReason {
+			t.Fatalf("on a full disk the follower is %+v", status)
+		}
+		disk.full.Store(false)
+		// the bubble's clock goes on to the follower's next try
+		begun := <-started
+		if begun.err != nil {
+			t.Fatalf("the client did not start once there was room: %v", begun.err)
+		}
+		begun.client.Close()
+		if _, inUse := device.StorageStoreRefs(); !bytes.Equal(inUse.GenesisSha256, bytes.Repeat([]byte{7}, sha256.Size)) {
+			t.Fatalf("the store's Genesis is not noted: %+v", inUse)
+		}
+	})
+}

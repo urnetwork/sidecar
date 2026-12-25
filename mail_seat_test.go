@@ -23,6 +23,7 @@ type mailSeatTestKeys struct {
 	taken     map[Id]chan struct{}
 }
 
+// The channel that repoId's key closes as it lands. Called with the lock.
 func (self *mailSeatTestKeys) takenWithLock(repoId Id) chan struct{} {
 	if self.taken[repoId] == nil {
 		self.taken[repoId] = make(chan struct{})
@@ -30,6 +31,7 @@ func (self *mailSeatTestKeys) takenWithLock(repoId Id) chan struct{} {
 	return self.taken[repoId]
 }
 
+// Whether the key landed, and its landing.
 func (self *mailSeatTestKeys) RepoKeyHeld(repoId Id) (bool, <-chan struct{}) {
 	_, err := self.CurrentRepoKey(context.Background(), repoId)
 	self.stateLock.Lock()
@@ -37,6 +39,7 @@ func (self *mailSeatTestKeys) RepoKeyHeld(repoId Id) (bool, <-chan struct{}) {
 	return err == nil, self.takenWithLock(repoId)
 }
 
+// Lands repoId's key and wakes who waits for it.
 func (self *mailSeatTestKeys) take(repoId Id) {
 	self.world.setKeyed(self.sidecarId, repoId, true)
 	self.stateLock.Lock()
@@ -56,6 +59,7 @@ type mailSeatTestWorld struct {
 	burner    *MailBurnerCreated
 }
 
+// That device, enrolled after a burner, a group and an address were made.
 func newMailSeatTestWorld(t *testing.T) *mailSeatTestWorld {
 	t.Helper()
 	world := newMailBurnerTestWorld(t)
@@ -116,6 +120,7 @@ func (self *mailSeatTestWorld) enroll(client *MailClient) *MailClient {
 	return client
 }
 
+// Has each read of mailcfg fail with err, nil for none.
 func (self *mailSeatTestWorld) failReads(err error) {
 	self.configRepo.stateLock.Lock()
 	defer self.configRepo.stateLock.Unlock()

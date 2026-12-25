@@ -128,8 +128,10 @@ func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferErr
 	choice := PlanLimitWait
 	if !limit.Wait {
 		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Plan limit", Message: failure.Message, Options: options})
-		if ctx.Err() != nil {
-			return false, self.aborted()
+		if ctx.Err() != nil || errors.Is(err, errHarnessWaitRunLimit) {
+			if end := self.cutEnd(ctx); end != nil {
+				return false, end
+			}
 		}
 		if err != nil || response.Cancelled || response.Value == nil {
 			return false, stop
@@ -148,8 +150,10 @@ func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferErr
 		switch err := self.harness.Wait(ctx, reset, nil, func() error { return nil }); {
 		case err == nil:
 			return true, nil
-		case ctx.Err() != nil:
-			return false, self.aborted()
+		case ctx.Err() != nil || errors.Is(err, errHarnessWaitRunLimit):
+			if end := self.cutEnd(ctx); end != nil {
+				return false, end
+			}
 		}
 	case PlanLimitLocal:
 		err := self.pickLocal(ctx)

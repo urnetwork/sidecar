@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/tls"
 	"testing"
 )
 
@@ -104,7 +105,14 @@ func TestMailReceiverStatusWhileItsFirstListenWaits(t *testing.T) {
 	if !waiting.Running || waiting.Listening || waiting.Problem != "its first listen is not answered yet" {
 		t.Errorf("while the first listen waited, the status was %+v", waiting)
 	}
-	if after := status(); !after.Running || after.Problem == waiting.Problem {
+	if after := status(); !after.Running || after.Problem == waiting.Problem || after.OlderTlsSessionCount != 0 {
 		t.Errorf("after the first listen, the status is %+v", after)
+	}
+	// a sender's session without the post-quantum key exchange is counted there, one with it is not
+	run.receiver.noteSenderHandshake(tls.ConnectionState{CurveID: tls.X25519})
+	run.receiver.noteSenderHandshake(tls.ConnectionState{CurveID: tls.X25519MLKEM768})
+	world.client.passReceive(run, binding)
+	if after := status(); after.OlderTlsSessionCount != 1 {
+		t.Errorf("after one session of each kind, the status is %+v", after)
 	}
 }

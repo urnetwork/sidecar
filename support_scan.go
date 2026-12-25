@@ -108,21 +108,57 @@ func (self *supportScanner) scan(text string, names []string, fileTypes []uint32
 	return nil, nil
 }
 
-// Every place of a message that the person's list and patterns find, as one hash, which stays the same while they find the
-// same: it tells what the person was told of from what they hide later, and says nothing of either. It takes what scan
-// takes.
-func (self *supportScanner) places(text string, names []string, fileTypes []uint32, read func(index int) ([]byte, func(), error)) ([]byte, error) {
-	sum := sha256.New()
+// What the person's list and patterns find in one part of a message: its text, a file's name or a text file. A queued
+// message never changes, so a place names the same bytes whenever it is scanned, and the outbox keeps no value beside it.
+type supportHiddenSpans struct {
+	// each one's start and end, in the part's order
+	Spans [][2]int `json:"spans,omitempty"`
+	// in place of more than SupportSettings.HiddenSpanMaxCount spans, their hash
+	Sum []byte `json:"sum,omitempty"`
+}
+
+// Whether every byte that found has hidden is hidden here too: a value the person keeps since, a part of one or two that
+// are found as one now is nothing new to them. Of a part with too many places to keep only the same ones are.
+func (self *supportHiddenSpans) covers(found *supportHiddenSpans) bool {
+	if len(self.Sum) != 0 || len(found.Sum) != 0 {
+		return bytes.Equal(self.Sum, found.Sum)
+	}
+	for _, span := range found.Spans {
+		start := span[0]
+		for _, told := range self.Spans {
+			if told[0] <= start && start < told[1] {
+				start = told[1]
+			}
+		}
+		if start < span[1] {
+			return false
+		}
+	}
+	return true
+}
+
+// Every place of a message that the person's list and patterns find, part by part: the text, each file's name and each text
+// file, which tell what the person was told of from what they hide later. It takes what scan takes.
+func (self *supportScanner) places(text string, names []string, fileTypes []uint32, read func(index int) ([]byte, func(), error)) ([]supportHiddenSpans, error) {
+	parts := make([]supportHiddenSpans, 0, 1+len(names)+len(fileTypes))
 	note := func(data []byte) error {
 		matches, err := self.shared(data)
 		if err != nil {
 			return err
 		}
-		// how many each part has, so that a place in one part is never another's
-		fmt.Fprintf(sum, "%d\n", len(matches))
+		part := supportHiddenSpans{}
 		for _, match := range matches {
-			fmt.Fprintf(sum, "%d %d\n", match.Start, match.End)
+			part.Spans = append(part.Spans, [2]int{match.Start, match.End})
 		}
+		slices.SortFunc(part.Spans, func(a [2]int, b [2]int) int { return slices.Compare(a[:], b[:]) })
+		if self.settings.HiddenSpanMaxCount < len(part.Spans) {
+			sum := sha256.New()
+			for _, span := range part.Spans {
+				fmt.Fprintf(sum, "%d %d\n", span[0], span[1])
+			}
+			part = supportHiddenSpans{Sum: sum.Sum(nil)}
+		}
+		parts = append(parts, part)
 		return nil
 	}
 	if err := note([]byte(text)); err != nil {
@@ -147,7 +183,7 @@ func (self *supportScanner) places(text string, names []string, fileTypes []uint
 			return nil, err
 		}
 	}
-	return sum.Sum(nil), nil
+	return parts, nil
 }
 
 // What each message is scanned with; secrets are those the host adds, nil for none. A message no scan can read is never
@@ -177,11 +213,14 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 	if err := json.Unmarshal(item.Body, body); err != nil {
 		return err
 	}
-	if now := self.clock.Now(); self.settings.RetryFirstInterval <= now.Sub(time.UnixMilli(item.CreatedMillis)) &&
-		self.settings.RetryFirstInterval <= now.Sub(self.decisionsTaken) {
-		// it waited, as while this device was offline, and the person may have hidden something on another meanwhile
-		self.decisionsTaken = now
-		self.host.supportTakeDecisions(self.ctx)
+	if now := self.clock.Now(); !self.decisionsAsked && self.settings.RetryFirstInterval <= now.Sub(time.UnixMilli(item.CreatedMillis)) &&
+		!clockBeforeEnd(now, self.decisionsTaken.Add(self.settings.RetryFirstInterval)) {
+		// it waited, as while this device was offline, and the person may have hidden something on another meanwhile. Where
+		// their decisions do not come, the messages of this pass wait for them once, and the next pass asks again
+		self.decisionsAsked = true
+		if self.host.supportTakeDecisions(self.ctx) {
+			self.decisionsTaken = now
+		}
 	}
 	scanner, err := self.scanner(self.currentSources().Secrets)
 	if err != nil {
@@ -210,11 +249,18 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSupportUnchecked, err)
 	}
-	if item.SecretConfirmed && bytes.Equal(places, item.SecretPlaces) {
-		return nil
+	if item.SecretConfirmed && len(item.Hidden) == len(places) {
+		first := 0
+		if arrived {
+			// the text files' parts come after the text's and the names'
+			first = 1 + len(names)
+		}
+		if slices.EqualFunc(item.Hidden[first:], places[first:], func(told supportHiddenSpans, now supportHiddenSpans) bool { return told.covers(&now) }) {
+			return nil
+		}
 	}
 	// what the person is told of now, which their Resend decides about
-	item.SecretConfirmed, item.SecretPlaces = false, places
+	item.SecretConfirmed, item.Hidden = false, places
 	// refused here and not by the service: its class says that no other try mends it
 	return errors.Join(&supportServiceError{result: SupportLogPostResultClientError}, found)
 }

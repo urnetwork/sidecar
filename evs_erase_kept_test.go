@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"crypto/sha256"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -253,6 +254,51 @@ func TestEvsImportAfterAnotherSendsTheErasuresItPredates(t *testing.T) {
 	if erases := check.site.erases(); len(erases) != 1 || len(erases[0]) != 1 || *erases[0][0] != *erased {
 		t.Fatalf("the erasures the newer export's store took: %+v", erases)
 	}
+}
+
+// Each store brought back numbers its ERASEs past its own export's, so once one was settled a held ERASE's version tells
+// nothing past where that export ended: one of the store before it, and one of the store it left in use, both go to the
+// store a second import leaves, although that export's erasure ref ends past both of their versions.
+func TestEvsImportsSendTheErasuresAnotherStoreNumbered(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	client := check.device(t, newEvsTestStore(t)).client
+	pins, repoId := client.pins, evsTestId("a repo brought in twice")
+	held := func(version uint64, name string) []*EvsErasure {
+		return []*EvsErasure{{Version: version, ErasureId: evsTestId(name), Keys: []*EvsErasedKey{{SlotId: evsTestId(name)}}, Complete: true}}
+	}
+	settle := func(migration string, erasureVersion uint64, want ...uint64) {
+		t.Helper()
+		if err := dueEvsErasures(client, repoId, erasureVersion); err != nil {
+			t.Fatal(err)
+		}
+		if err := pins.keepImport(repoId, &EvsImportTaken{
+			MigrationId: evsTestId(migration), SourceGenesisSha256: evsTestBytes(migration, sha256.Size), At: check.at, Settled: true, ErasureVersion: erasureVersion,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		names, due, err := pins.dueErasures(repoId)
+		versions := []uint64{}
+		for _, erasure := range due {
+			versions = append(versions, erasure.Version)
+		}
+		if err != nil || !slices.Equal(versions, want) {
+			t.Fatalf("due after the %s: %v, not %v: %v", migration, versions, want, err)
+		}
+		if err := pins.holdSentErasures(repoId, nil, names); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for version, name := range []string{"in every export", "in every export too", "in the first store alone"} {
+		if err := pins.holdErasures(repoId, held(uint64(version)+1, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle("first import", 2, 3)
+	if err := pins.holdErasures(repoId, held(3, "in the second store alone")); err != nil {
+		t.Fatal(err)
+	}
+	settle("second import", 4, 3, 3)
+	settle("third import", 1, 2, 3, 3)
 }
 
 // ERASEs go from held to due and back as an import is settled and they are sent, while another read asks which keys were

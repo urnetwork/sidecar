@@ -27,8 +27,9 @@ type ProgramTemplateEvalSettings struct {
 	// The longest one agent works, and its turns.
 	RunTimeout      time.Duration
 	RunTurnMaxCount int
-	// How often one agent is started where the store that keeps its run is behind. Each start waits as long as a claim on
-	// the run may take, and nothing of a model or a room is used before it.
+	// How often one agent is started where the store that keeps its run is behind, or where the batch's other agents wrote
+	// over what its start was reading. Each start waits as long as a claim on the run may take, and nothing of a model or a
+	// room is used before it.
 	RunStartMaxCount int
 	// What one run is expected to read and write, for its price before it starts. A run is stopped at that price and the
 	// worst case of one more call.

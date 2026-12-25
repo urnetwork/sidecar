@@ -67,6 +67,7 @@ type templateAnswerTestWork struct {
 	grants [][]templateSuppression
 }
 
+// The issues its linter finds in tree, or a suite that passes.
 func (self *templateAnswerTestWork) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	if check.Whole {
 		return []byte(`<testsuite><testcase name="parse"/></testsuite>`), 0, nil
@@ -91,6 +92,7 @@ func (self *templateAnswerTestWork) CheckTree(ctx context.Context, tree map[stri
 	return raw, 0, err
 }
 
+// The test's fix over the base, refused where no agent was to start.
 func (self *templateAnswerTestWork) Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error) {
 	self.requests = append(self.requests, request)
 	if self.fix == nil {
@@ -99,6 +101,7 @@ func (self *templateAnswerTestWork) Fix(ctx context.Context, request ProgramTemp
 	return self.fix(self.base), nil
 }
 
+// Records the finished tree and what was granted for it.
 func (self *templateAnswerTestWork) answer(tree map[string]string, grants []templateSuppression) error {
 	self.trees, self.grants = append(self.trees, tree), append(self.grants, grants)
 	return nil

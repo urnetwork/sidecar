@@ -217,7 +217,8 @@ func (self *DirectoryLifecycle) RunStarted(ctx context.Context, networkId sideca
 		next.RepoId = open.repoId
 		if !open.unnamed {
 			next.Project = open.projectLabel
-			if next.Project == "" {
+			if next.Project == "" && open.repoId == nil {
+				// a clone's own label is its folder's or its remote's, which an announced repo's run does not take for its name
 				next.Project = start.Project
 			}
 			next.Branch = start.Branch

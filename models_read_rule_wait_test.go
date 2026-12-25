@@ -21,10 +21,12 @@ type testReadRuleClock struct {
 	waited func()
 }
 
+// The time the waits left it at.
 func (self *testReadRuleClock) Now() time.Time {
 	return self.now
 }
 
+// Moves the time by timeout, runs what the test set, and is over.
 func (self *testReadRuleClock) After(timeout time.Duration) <-chan time.Time {
 	self.now = self.now.Add(timeout)
 	if self.waited != nil {

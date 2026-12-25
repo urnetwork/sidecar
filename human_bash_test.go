@@ -100,14 +100,17 @@ type testHumanEnclaveEnd struct {
 	timedOut  bool
 }
 
+// The session itself, or the refusal the test set.
 func (self *testHumanEnclaveEnd) Begin(ctx context.Context, request HumanInputRequest, enclave string) (HumanEnclaveSession, error) {
 	return self, self.beginErr
 }
 
+// The output and the error the test set, at a timeout's exit code.
 func (self *testHumanEnclaveEnd) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
 	return []byte(self.stdout), []byte(self.stderr), 124, self.runErr
 }
 
+// Whether the output was cut, and whether the time ran out.
 func (self *testHumanEnclaveEnd) Outcome() (bool, bool) { return self.truncated, self.timedOut }
 
 // A reason of ur's own reaches the caller, and any other cause reads as the

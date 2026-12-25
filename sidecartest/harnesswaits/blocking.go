@@ -136,6 +136,8 @@ var Exceptions = map[string]string{
 	"harness_driven.go:await:<-ctx.Done()":                "Stop or the run's limit ends the turn at the harness.",
 	"harness_driven.go:await:<-turn.failed":               "A record that failed ends the turn at the harness.",
 	"harness_driven.go:await:<-late":                      "Past StopTimeout a harness that was asked to stop is killed.",
+	"harness_driven.go:answer:<-self.answers":             "An answer that was written frees its own place, and never waits for it.",
+	"harness_driven.go:answer:<-self.over.Done()":         "A harness that reads no answer is killed after StopTimeout, and then read to its end. No agent waits here.",
 	"harness_driven_claude.go:open:<-answered":            "The harness's own handshake as it starts, within StartTimeout. No run is open yet.",
 	"harness_driven_claude.go:open:<-self.driven.done":    "The harness's end ends that handshake.",
 	"harness_driven_claude.go:open:<-ctx.Done()":          "StartTimeout or the caller ends that handshake.",
