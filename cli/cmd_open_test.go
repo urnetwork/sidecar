@@ -83,6 +83,34 @@ func TestUrOpenThroughALinkedFolder(t *testing.T) {
 	}
 }
 
+// The link may be the folder itself: `ur open .` standing in it, or the link by its name. The folder gives its files then.
+func TestUrOpenALinkToAFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, link := filepath.Join(root, "project"), filepath.Join(root, "link")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, link); err != nil {
+		t.Skip("this system makes no links")
+	}
+	folder := filepath.ToSlash(project)
+	editor := &urFileEditor{call: func(_ context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		if method != "files.card" || args.Path != folder {
+			return nil, errors.New("not allowed")
+		}
+		return &sidecar.FileEditorAnswer{Card: &sidecar.FileCardResult{Cards: []*sidecar.FileCard{{Path: folder + "/notes.md"}}}}, nil
+	}}
+	for _, c := range []struct{ cwd, words string }{{cwd: link, words: "."}, {cwd: root, words: "link"}, {cwd: root, words: "./link/"}} {
+		card, err := editor.selectFile(t.Context(), c.cwd, c.words)
+		if err != nil || card.Path != folder+"/notes.md" {
+			t.Errorf("%s in %s opened %v, %v", c.words, c.cwd, card, err)
+		}
+	}
+}
+
 // A number is a rune offset, even before and after a wide glyph.
 func TestUrOpenText(t *testing.T) {
 	view := &urFileView{text: []rune("猫一\nabc\n猫二\n"), cursor: 1}

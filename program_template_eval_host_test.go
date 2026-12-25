@@ -19,26 +19,32 @@ type templateEvalProofGuest struct {
 
 var _ templateEvalRooms = (*templateEvalProofGuest)(nil)
 
+// A tree of one file.
 func (self *templateEvalProofGuest) EvalTree(ctx context.Context, commit string) (map[string]string, error) {
 	return map[string]string{"api/a.go": "one"}, ctx.Err()
 }
 
+// An empty report, passed.
 func (self *templateEvalProofGuest) EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	return []byte("{}"), 0, ctx.Err()
 }
 
+// A room of the guest's own.
 func (self *templateEvalProofGuest) EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error) {
 	return &programTemplateRoom{guest: guest}, ctx.Err()
 }
 
+// Nothing is kept of the write.
 func (self *templateEvalProofGuest) EvalWrite(ctx context.Context, room *programTemplateRoom, file, text string, stands bool) error {
 	return ctx.Err()
 }
 
+// One file changed.
 func (self *templateEvalProofGuest) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
 	return map[string]string{"api/a.go": "two"}, ctx.Err()
 }
 
+// A fixed name for the commit.
 func (self *templateEvalProofGuest) EvalKeep(ctx context.Context, files map[string]string, message string) (string, error) {
 	return "commit", ctx.Err()
 }
@@ -49,6 +55,7 @@ type templateEvalProofClock struct {
 	now time.Time
 }
 
+// The time it was moved to.
 func (self *templateEvalProofClock) Now() time.Time { return self.now }
 
 // A room's agents go on under the last proof of the approval until its age is up. A withdrawn approval keeps no report

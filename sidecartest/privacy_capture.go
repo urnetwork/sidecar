@@ -55,6 +55,9 @@ type PrivacyCaptureSettings struct {
 	// How many items a scan reads at once, each on a processor of its own: at most 8, for the views of each are held while
 	// it is read.
 	ScanItemConcurrency int
+	// How many streams of unknown length it reads at once beside those, a store's object or key each: 32. Most are short,
+	// and spend their time on the way from their store rather than on a processor. The bytes below bound their views.
+	ScanStreamConcurrency int
 	// How many bytes the items a scan reads at once may have together: 128 MiB. A larger item is read alone.
 	ScanItemsByteCount int64
 	// How much of a stream of unknown length is read before it counts as the most a scan keeps of one for its views: 1
@@ -67,15 +70,16 @@ type PrivacyCaptureSettings struct {
 // A new instance on every call.
 func DefaultPrivacyCaptureSettings() *PrivacyCaptureSettings {
 	return &PrivacyCaptureSettings{
-		CanaryByteCount:      32,
-		SecretMinByteCount:   16,
-		FrameHeldByteCount:   256 * 1024 * 1024,
-		PeerTextMaxByteCount: 4096,
-		ChunkByteCount:       1024,
-		ScanItemConcurrency:  min(runtime.GOMAXPROCS(0), 8),
-		ScanItemsByteCount:   128 * 1024 * 1024,
-		ScanProbeByteCount:   1024 * 1024,
-		ScanTreeListingCount: 16,
+		CanaryByteCount:       32,
+		SecretMinByteCount:    16,
+		FrameHeldByteCount:    256 * 1024 * 1024,
+		PeerTextMaxByteCount:  4096,
+		ChunkByteCount:        1024,
+		ScanItemConcurrency:   min(runtime.GOMAXPROCS(0), 8),
+		ScanStreamConcurrency: 32,
+		ScanItemsByteCount:    128 * 1024 * 1024,
+		ScanProbeByteCount:    1024 * 1024,
+		ScanTreeListingCount:  16,
 	}
 }
 
@@ -641,26 +645,39 @@ func privacyRelistedItems(items []*PrivacyItem, relist bool) (relistedItems []*P
 func (self *PrivacyCapture) scanWith(matcher *privacyMatcher, givenItems []*PrivacyItem) [][]*PrivacyFinding {
 	items, itemAts := privacyDistinctItems(givenItems)
 	itemFindings := make([][]*PrivacyFinding, len(items))
-	var taken atomic.Int64
-	var scans sync.WaitGroup
 	budget := newPrivacyScanBudget(self.settings.ScanItemsByteCount)
-	for range min(max(1, self.settings.ScanItemConcurrency), len(items)) {
-		scans.Go(func() {
-			for at := int(taken.Add(1)) - 1; at < len(items); at = int(taken.Add(1)) - 1 {
-				if items[at].Class != PrivacyClassMx4Input {
-					func() {
-						release := budget.take(matcher.itemByteCount(items[at], self.settings.ScanProbeByteCount))
-						defer func() { release() }()
-						itemFindings[at] = matcher.scanItem(items[at], self.settings.ScanProbeByteCount, func() {
-							// given back first, so that no two wait for what the other has
-							release()
-							release = budget.take(int64(matcher.decode.MaxViewByteCount))
-						})
-					}()
-				}
-			}
+	scan := func(at int) {
+		release := budget.take(matcher.itemByteCount(items[at], self.settings.ScanProbeByteCount))
+		defer func() { release() }()
+		itemFindings[at] = matcher.scanItem(items[at], self.settings.ScanProbeByteCount, func() {
+			// given back first, so that no two wait for what the other has
+			release()
+			release = budget.take(int64(matcher.decode.MaxViewByteCount))
 		})
 	}
+	var sizedAts, streamAts []int
+	for at, item := range items {
+		switch {
+		case item.Class == PrivacyClassMx4Input:
+		case item.Open != nil && item.openByteCount <= 0:
+			streamAts = append(streamAts, at)
+		default:
+			sizedAts = append(sizedAts, at)
+		}
+	}
+	var scans sync.WaitGroup
+	scanAll := func(ats []int, concurrency int) {
+		var taken atomic.Int64
+		for range min(max(1, concurrency), len(ats)) {
+			scans.Go(func() {
+				for next := int(taken.Add(1)) - 1; next < len(ats); next = int(taken.Add(1)) - 1 {
+					scan(ats[next])
+				}
+			})
+		}
+	}
+	scanAll(sizedAts, self.settings.ScanItemConcurrency)
+	scanAll(streamAts, self.settings.ScanStreamConcurrency)
 	scans.Wait()
 	givenFindings := make([][]*PrivacyFinding, len(givenItems))
 	for i := range givenItems {

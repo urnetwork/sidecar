@@ -26,7 +26,8 @@
 //	          labeled with its name, a person's member one the config consents the signer, an untagged device, for, else
 //	          alarmed bad_entry; (iv) its to names this repo's agent, its member, its name by the repo's label and this
 //	          repo, else alarmed path_rule. A refused deposit is consumed unrecorded, never written. One the pass could
-//	          not judge, since the label key was not read, stands for the next
+//	          not judge, since the label key was not read, stands for the next, as does one whose write evs refused over a
+//	          directory beside its path alone
 //	read      a message version an ingest wrote (its push tainted and bound to no agent, signed by a sidecar of the
 //	          repo's member that is not from's sidecar, in an agent repo of the member) is judged by its ingester's word
 //	          for its depositor (AgentMessageTrust.Deposited): untrusted, always, since every message across members
@@ -230,7 +231,7 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		add(read.Card)
 	}
 	if args.Me && untagged {
-		views, left, err := self.cardsRead(ctx, place, false, readCard)
+		views, left, err := self.everyCardRead(ctx, place, false, readCard)
 		found := false
 		for _, view := range views {
 			if view.Card.Person() {
@@ -437,6 +438,9 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 			return true, nil
 		case readErr != nil && !errors.Is(readErr, errAgentMessageWithheld) && !errors.Is(readErr, ErrEvsPathAbsent):
 			return false, readErr
+		case errors.Is(readErr, ErrEvsPathAbsent) && agentsWriteConflictBeside(err, path):
+			// no message holds the id: this one stands for the next pass
+			return false, err
 		}
 		// another message holds its id: given up, nothing written over it
 		return refuse(SidecarRecordAlarmIdReuse)

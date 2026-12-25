@@ -53,6 +53,7 @@ var claudeHookEvents = []harnessHookEvent{
 	{name: "PreToolUse", matcher: "*"},
 	{name: "PermissionRequest", matcher: "*", permission: true},
 	{name: "PostToolUse", matcher: "*"},
+	{name: claudeToolFailureEvent, matcher: "*"},
 	{name: "Notification"},
 	{name: "Stop"},
 	{name: claudeStopFailureEvent},

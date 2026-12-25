@@ -296,7 +296,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		if request.UrUnwaited {
 			ctx = WithoutHolderWait(ctx)
 		}
-		return method.Handler(ctx, call)
+		return method.Handler(withDaemonCall(ctx, call), call)
 	})
 	if timedOut {
 		return answer(DaemonRpcTimeout, "the call timed out")

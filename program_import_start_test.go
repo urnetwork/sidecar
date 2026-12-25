@@ -22,11 +22,13 @@ type testImportStartHost struct {
 	started  func()
 }
 
+// The decision, declined where the test says so.
 func (self *testImportStartHost) Decide(ctx context.Context, canonical []byte) (*bridge.Signed, error) {
 	decision, err := self.testEnclaveLaunch.Decide(ctx, canonical)
 	return decision, errors.Join(err, self.declined)
 }
 
+// Starts the enclave, and then does what the test has follow it.
 func (self *testImportStartHost) Run(ctx context.Context, review EnclaveLaunchReview, canonical []byte, effectKey []byte) ([]byte, error) {
 	ref, err := self.testEnclaveLaunch.Run(ctx, review, canonical, effectKey)
 	if err == nil {

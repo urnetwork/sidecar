@@ -437,6 +437,10 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		if 0 < state.Queued {
 			lines = append(lines, "queued:     "+urStorageWaitingText(state.Queued))
 		}
+		if text := urStorageNotOpenText(state); text != "" {
+			// a store of before the plan serves until it has moved (D-EVS-80)
+			lines = append(lines, "store:      the one on this device, in use until it has moved, is not open: "+text)
+		}
 		return append(append(append(lines, changes...), urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	}
 	holder := urStorageHolderText(state)
@@ -462,6 +466,10 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	}
 	if 0 < state.DiskBytes {
 		store += fmt.Sprintf("; disk %s, %s free", urStorageSizeText(state.DiskBytes), urStorageSizeText(state.FreeBytes))
+	}
+	if text := urStorageNotOpenText(state); text != "" {
+		// the sizes are the open store's to tell
+		store = "store:      not open: " + text
 	}
 	lines = append(lines, store)
 	if state.Format2 {

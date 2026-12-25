@@ -147,6 +147,9 @@ type OauthSettings struct {
 	ModelBodyMaxCharacterCount int
 	// A result's JSON nested at most 256 deep, a reading; past it the body is unsupported_content.
 	ResponseMaxDepth int
+	// How many times over a credential that holds a % of its own is looked for percent-encoded in a result: 4, a
+	// reading, a URL in a URL in a URL being three. One without is found however often it was encoded.
+	ResponsePercentMaxDepth int
 	// A header of a result the model reads (§25.9's etag, last-modified, retry-after and link): at most 8 KiB, a
 	// reading; a longer one is left out. And a write's ETag, id and etag (§25.9): at most 1 KiB each, a reading, past
 	// which one is left out, so a write's result holds tokens and never text.
@@ -198,6 +201,12 @@ type ServiceEgressSettings struct {
 	// An exit that does not answer within 20 s is replaced by the next, chosen by the same rule. Must be positive:
 	// NewServiceEgress refuses settings without a bound.
 	ExitAnswerTimeout time.Duration
+	// A call lasts no longer than an exit's 20 s, so what calls waited on an exit in vain counts until it answers
+	// (oauth_egress_silence.go). However long that is, the next call waits at least 10 s on it, a reading: enough for a
+	// window and a lookup, and half of the call's own 20 s, which leaves the rest for the exit after it. Must be positive.
+	ExitAnswerAgainTimeout time.Duration
+	// How long after a lookup that heard nothing from the exit it is asked again: 1 s, a reading. Must be positive.
+	ExitAskAgainInterval time.Duration
 	// The changes counted, those of the last 30 days; and past how many of them the Connected services screen offers
 	// direct: two, since each change is a new address at the next refresh, which a provider may score as a stolen
 	// token (§25.3).
@@ -301,6 +310,7 @@ func DefaultOauthSettings() *OauthSettings {
 		ModelBodyMaxCharacterCount:     32000,
 
 		ResponseMaxDepth:                256,
+		ResponsePercentMaxDepth:         4,
 		ResponseHeaderValueMaxByteCount: 8 * 1024,
 		WriteValueMaxByteCount:          1024,
 		EffectEntryKeepTimeout:          30 * 24 * time.Hour,
@@ -331,6 +341,8 @@ func DefaultOauthSettings() *OauthSettings {
 func DefaultServiceEgressSettings() *ServiceEgressSettings {
 	return &ServiceEgressSettings{
 		ExitAnswerTimeout:          20 * time.Second,
+		ExitAnswerAgainTimeout:     10 * time.Second,
+		ExitAskAgainInterval:       time.Second,
 		ExitChangeWindow:           30 * 24 * time.Hour,
 		ExitChangeOfferDirectAfter: 2,
 		ExitChangeKeptMaxCount:     32,

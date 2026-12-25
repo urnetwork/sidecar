@@ -27,8 +27,6 @@ type urFileCheckpoints struct {
 	done    chan error
 	// The daemon's editor of the file, another one after the daemon restarted.
 	session atomic.Pointer[string]
-	// The daemon did not take the newest text it was given.
-	unkept atomic.Bool
 }
 
 // Hands the newest text over. It takes the place of one that still waits.
@@ -55,9 +53,8 @@ func (self *urFileEditor) checkpoints(ctx context.Context) *urFileCheckpoints {
 			if !dirty {
 				return nil
 			}
-			_, err := self.call(context.WithoutCancel(ctx), "files.draft", &sidecar.FileEditorCall{SessionId: *queue.session.Load(), Text: text})
+			err := self.draft(context.WithoutCancel(ctx), *queue.session.Load(), text)
 			dirty = err != nil
-			queue.unkept.Store(dirty)
 			return err
 		}
 		for {
@@ -143,7 +140,7 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, in
 		}
 		if reader.Buffered() == 0 {
 			if time.Until(next) <= 0 {
-				if checkpoints.unkept.Load() && self.reattach(ctx) {
+				if self.unkept.Load() && self.reattach(ctx) {
 					checkpoints.keep(self.opened.SessionId, string(view.text))
 				}
 				self.refresh(ctx, view)
@@ -334,7 +331,14 @@ func (self *urFileEditor) export(ctx context.Context) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	answer, err := self.call(ctx, "files.export", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Choice: "export"})
+	prepare := func() (*sidecar.FileEditorAnswer, error) {
+		return self.call(ctx, "files.export", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Choice: "export"})
+	}
+	answer, err := prepare()
+	if err != nil && self.reattach(ctx) {
+		// the daemon restarted while the person named the copy
+		answer, err = prepare()
+	}
 	if err != nil {
 		return "", err
 	}
@@ -412,12 +416,21 @@ func urFileCreateExport(name string, content []byte) error {
 func (self *urFileEditor) refresh(ctx context.Context, view *urFileView) {
 	current := self.opened
 	answer, err := self.call(ctx, "files.status", &sidecar.FileEditorCall{SessionId: current.SessionId})
-	if err != nil || answer == nil || answer.Editor == nil || answer.Editor.SessionId != current.SessionId {
+	if err == nil {
+		if answer == nil || answer.Editor == nil || answer.Editor.SessionId != current.SessionId {
+			return
+		}
+		status := answer.Editor
+		view.waiter = status.Waiter
+		if status.State != "changed" || status.Path != current.Path {
+			return
+		}
+	} else if strings.Contains(err.Error(), sidecar.ErrFileEditorBusy.Error()) || string(view.text) != current.Text {
+		// the daemon is at work on this editor, or the text is a merge that waits for the person, which the file has not
 		return
 	}
-	status := answer.Editor
-	view.waiter = status.Waiter
-	if view.edited || current.State != "opened" || status.State != "changed" || status.Path != current.Path {
+	// The file changed, or the daemon restarted and knows no editor of before, which would follow nothing any more.
+	if view.edited || current.State != "opened" || time.Now().Before(self.reopenTime) {
 		return
 	}
 	reopened, err := self.call(ctx, "files.open", &sidecar.FileEditorCall{FileOpenArgs: self.selection})
@@ -441,6 +454,9 @@ func (self *urFileEditor) refresh(ctx context.Context, view *urFileView) {
 			view.locate(false)
 			view.cursor = cursor
 		}
+	} else {
+		// each opening is told in the file's record, so one that brings nothing is not repeated with every look
+		self.reopenTime = time.Now().Add(sidecar.DefaultFileEditorSettings().RetryInterval)
 	}
 	self.call(context.WithoutCancel(ctx), "files.leave", &sidecar.FileEditorCall{SessionId: leave})
 }

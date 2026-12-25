@@ -121,21 +121,27 @@ func TestDaemonHandsOverOnceQuiet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if daemon.IdledOut() {
+		t.Error("a daemon that its unit's took over from says that nothing used it")
+	}
 	requireDaemonLockFree(t, started.stateDir)
 }
 
-// Moves clock on by five seconds at a time until signalled does, answering what it gave.
+// Moves clock on by five seconds at a time until signalled does, answering what it gave: no wait on clock is for longer,
+// so each is reached, and whatever arms the next has the clock moved on again.
 func advanceUntilSignalled[T any](t *testing.T, clock *tokenTestClock, signalled <-chan T, absent string) (value T) {
 	t.Helper()
 	deadline := time.After(time.Minute)
 	for {
+		// taken before the clock moves, so a wait armed as it does is not left behind
+		_, armed := clock.armed.Get()
+		clock.Advance(5 * time.Second)
 		select {
 		case value = <-signalled:
 			return value
+		case <-armed:
 		case <-deadline:
 			t.Fatal(absent)
-		case <-time.After(10 * time.Millisecond):
-			clock.Advance(5 * time.Second)
 		}
 	}
 }
@@ -213,5 +219,41 @@ func TestDaemonErrIsWhatEndedRun(t *testing.T) {
 		if at := <-told; (err != nil) != failed || !errors.Is(at, err) {
 			t.Errorf("failed %v: Run answers %v, and what it closes is told %v", failed, err, at)
 		}
+	}
+}
+
+// A daemon that opened the lock's file just before a purge deleted it holds nothing once it locks it: with it, it would
+// serve beside the next daemon, which makes and locks a new file. It takes the new one instead, or finds it held.
+func TestDaemonLocksNoFileAPurgeDeleted(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "state")
+	purge, err := acquireDaemonLock(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, daemonLockFileName)
+	opened, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if current, err := lockDaemonFile(opened, path); current || !errors.Is(err, ErrDaemonRunning) {
+		t.Fatalf("the lock a purge holds: %v, %v", current, err)
+	}
+	if err := RemoveDaemonState(directory, purge); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := lockDaemonFile(opened, path); current || err != nil {
+		t.Fatalf("a deleted lock file is the instance's: %v, %v", current, err)
+	}
+	next, err := acquireDaemonLock(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if current, err := lockDaemonFile(opened, path); current || err != nil {
+		t.Fatalf("a deleted lock file is the next daemon's: %v, %v", current, err)
+	}
+	if _, err := acquireDaemonLock(directory); !errors.Is(err, ErrDaemonRunning) {
+		t.Fatalf("a second daemon beside the next one: %v", err)
 	}
 }

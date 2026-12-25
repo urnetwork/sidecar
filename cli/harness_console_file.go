@@ -93,6 +93,10 @@ func (self *urFileEditor) status(view *urFileView) string {
 	if self.opened.State == "draft" || self.opened.State == "waiting" || string(view.text) != self.opened.Text {
 		name += " · unsaved"
 	}
+	if self.unkept.Load() {
+		// nothing but this editor holds the text
+		name += ", no draft"
+	}
 	return name
 }
 

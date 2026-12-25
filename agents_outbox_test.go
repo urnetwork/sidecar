@@ -101,6 +101,8 @@ func (self *testAgentThreadEnv) awaitWrite(t *testing.T, written <-chan struct{}
 	}
 }
 
+// A message whose send evs did not answer waits in the outbox, through a restart too, and is written once evs
+// answers.
 func TestOutboxLandsWhatASendLeft(t *testing.T) {
 	env := newTestAgentOutboxEnv(t)
 	world := env.world
@@ -131,6 +133,36 @@ func TestOutboxLandsWhatASendLeft(t *testing.T) {
 		t.Fatalf("the inbox holds %q", standing)
 	}
 	if waiting, err := restarted.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d messages still wait: %v", len(waiting), err)
+	}
+}
+
+// A message refused over a directory has not landed. It is written again, and where evs goes on refusing, the device
+// keeps it and tells its sender that it waits, never that it was sent.
+func TestMessageRefusedOverADirectoryIsWrittenAgain(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	world.refuseOverDirectory(1)
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := env.fileCount(sent.RepoId, sent.Message.Thread); count != 1 {
+		t.Fatalf("the sender was told of a message sent, and %d stand", count)
+	}
+	world.refuseOverDirectory(world.settings.MessageWriteAttemptCount)
+	if _, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "two"}); !errors.Is(err, ErrAgentMessageWaits) {
+		t.Fatalf("a message refused at each try: %v", err)
+	}
+	if landed, err := env.laptop.FlushOutbox(world.ctx); err != nil || len(landed) != 1 {
+		t.Fatalf("the flush landed %d messages: %v", len(landed), err)
+	}
+	standing := env.fixInbox(t)
+	slices.Sort(standing)
+	if !slices.Equal(standing, []string{"one", "two"}) {
+		t.Fatalf("the inbox holds %q", standing)
+	}
+	if waiting, err := env.laptop.outboxList(); err != nil || len(waiting) != 0 {
 		t.Fatalf("%d messages still wait: %v", len(waiting), err)
 	}
 }
@@ -281,6 +313,7 @@ type testAgentsKeepingStore struct {
 	keeps *atomic.Bool
 }
 
+// Refused while the store keeps what it holds.
 func (self *testAgentsKeepingStore) Remove(name string) error {
 	if self.keeps.Load() {
 		return errors.New("the store takes no change")
@@ -288,6 +321,7 @@ func (self *testAgentsKeepingStore) Remove(name string) error {
 	return self.SidecarStore.Remove(name)
 }
 
+// The directory below, which keeps what it holds as this one does.
 func (self *testAgentsKeepingStore) Directory(name string, class string) (SidecarStore, error) {
 	store, err := self.SidecarStore.Directory(name, class)
 	if err != nil {

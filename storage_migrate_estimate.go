@@ -34,6 +34,29 @@ func (self *storageMigratePace) byteRate(setRate int64, setTime time.Duration) f
 	return (float64(self.byteCount) + float64(setRate)*setSeconds) / seconds
 }
 
+// Whether the repo's next step is the first that reads its bytes: a whole move reads most of them before its cut, and any
+// other once the repo has its place.
+func (self *storageMigrationRun) copiesNext(repo *SidecarMigrationRepo) bool {
+	if self.whole != nil {
+		return repo.Step == SidecarMigrationStepNone || repo.Step == SidecarMigrationStepInventoried
+	}
+	return repo.Step == SidecarMigrationStepPlaced
+}
+
+// When the repo's copy began, for the rate it shows, the zero time for one that shows none: a copy that goes on from an
+// interrupted run's, or that is made again, finds bytes there already and would read as a far faster one. So the record
+// says that it began before it does.
+func (self *storageMigrationRun) beginCopy(repo *SidecarMigrationRepo) (time.Time, error) {
+	if repo.CopyBegan {
+		return time.Time{}, nil
+	}
+	repo.CopyBegan = true
+	if err := self.save(); err != nil {
+		return time.Time{}, err
+	}
+	return self.engine.args.Clock(), nil
+}
+
 // Whether the repo's bytes are still to be copied to the destination.
 func storageMigrateToCopy(repo *SidecarMigrationRepo) bool {
 	switch repo.Step {

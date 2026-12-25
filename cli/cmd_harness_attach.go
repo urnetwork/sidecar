@@ -239,6 +239,15 @@ func (self *urHarnessAttach) run(ctx context.Context, tty urTty) error {
 // What the terminal says of a line its host could not take.
 const urHarnessNotSent = "Reconnecting. The line was not sent."
 
+// What the terminal says of an answer whose dialog its host no longer takes.
+const urHarnessDialogClosed = "That dialog is closed. If the agent still waits, attach to it again."
+
+// Whether err is the daemon's word that the act was refused.
+func urHarnessRefuses(err error) bool {
+	var rpcErr *sidecar.DaemonRpcError
+	return errors.Is(err, sidecar.ErrHarnessRpcRefused) || errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrHarnessRpcRefused.Error()
+}
+
 // Whether err is the daemon's word that the host is dialed again and nothing was sent.
 func urHarnessReconnects(err error) bool {
 	var rpcErr *sidecar.DaemonRpcError
@@ -265,11 +274,20 @@ func (self *urHarnessAttach) line(ctx context.Context, text string) error {
 			view.notice("No local retry dialog is open.")
 			return nil
 		}
+		dialog := view.renderer.Dialog()
 		answer := view.renderer.Answer(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/answer ")), nil)
 		if answer == nil || answer.Response == nil || answer.Response.Acknowledged {
 			return nil
 		}
 		_, err := self.request(ctx, "respond_ui", answer.Response)
+		if urHarnessReconnects(err) {
+			// the agent still waits for this answer, so the question stands again
+			view.renderer.Reopen(ctx, self.name, dialog)
+		} else if urHarnessRefuses(err) {
+			// answered from another device, or its agent went on; a view that may no longer read ends at its next poll
+			view.notice(urHarnessDialogClosed)
+			return nil
+		}
 		return err
 	case trimmed == "/abort":
 		mode = sidecar.HarnessPromptModeAbort
@@ -328,7 +346,11 @@ func (self *urHarnessAttach) show(ctx context.Context, reply *sidecar.HarnessRem
 			event.Seq < self.last || event.Seq == self.last && event.Type != sidecar.HarnessEventRedaction {
 			return sidecar.ErrHarnessRpcRefused
 		}
-		self.last = event.Seq
+		if event.Type != sidecar.HarnessEventRedaction {
+			// past a gap a redaction still comes under the seq that was shown before it, which the events that follow it may
+			// not reach
+			self.last = event.Seq
+		}
 		if self.view.json {
 			if _, err := self.view.cli.stdout.Write(append(sidecar.HarnessJsonTerminalSafe(raw), '\n')); err != nil {
 				return err

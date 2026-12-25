@@ -49,9 +49,6 @@ type QuotaLimits struct {
 	GraceEndTime *time.Time `json:"grace_end_time,omitempty"`
 	// The network's hosted stored-byte count, the wizard's hosted room (QD-1581).
 	StoredByteCount int64 `json:"stored_byte_count,omitempty"`
-	// When api read that count, a snapshot's age before the answer at most (DESIGN-COMPUTE 24.10, QD-1240). Nil where api
-	// keeps no count, and from an api of before.
-	StoredByteTime *time.Time `json:"stored_byte_time,omitempty"`
 }
 
 // A local store's refusals' limit_key, as api_quota.go declares them on every other leg: the holder's cap and its

@@ -947,6 +947,8 @@ func (self *aclCompiler) compileGrant(ruleId Id, grant *AclGrant) (*protocol.Acl
 		// a publish's sign-in fields, which §13.9's api-7 shows as it shows the audience (owner decisions 811, 812)
 		OpenRoutes:  grant.OpenRoutes,
 		VisitorPays: grant.VisitorPays,
+		// a compute:enclave rule's shapes, which the broker holds a create to as the device does (DESIGN-COMPUTE §16.6)
+		EnclaveShapes: aclSortedStrings(grant.Shapes),
 	}
 	if !grant.Expires.IsZero() {
 		rule.Expires = grant.Expires.UnixMilli()

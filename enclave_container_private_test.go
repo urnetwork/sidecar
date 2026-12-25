@@ -18,6 +18,7 @@ type enclaveContainerPrivateTestSystem struct {
 	private []*EnclaveContainerPrivateCommand
 }
 
+// Records the command and answers a process that never ends by itself.
 func (self *enclaveContainerPrivateTestSystem) RunPrivate(ctx context.Context, plan *EnclaveContainerPlan, command *EnclaveContainerPrivateCommand) (EnclaveContainerProcess, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

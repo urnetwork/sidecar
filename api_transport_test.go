@@ -108,10 +108,12 @@ type silentBody struct {
 	closed chan struct{}
 }
 
+// A body that gives first, and runs silent as it goes quiet.
 func newSilentBody(first string, silent func()) *silentBody {
 	return &silentBody{first: []byte(first), silent: silent, closed: make(chan struct{})}
 }
 
+// Gives first, then nothing until the body is closed.
 func (self *silentBody) Read(p []byte) (int, error) {
 	if 0 < len(self.first) {
 		count := copy(p, self.first)
@@ -123,6 +125,7 @@ func (self *silentBody) Read(p []byte) (int, error) {
 	return 0, io.EOF
 }
 
+// Lets a waiting read go.
 func (self *silentBody) Close() error {
 	self.once.Do(func() { close(self.closed) })
 	return nil

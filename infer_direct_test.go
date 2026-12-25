@@ -277,6 +277,8 @@ type testDirectHalf struct {
 	receiptKey ed25519.PublicKey
 	// a path other than the policy's, for the refusal
 	path string
+	// each answer's end names a token limit, as a provider's finish_reason length does
+	cut bool
 
 	stateLock sync.Mutex
 	args      []*sidecar.InferProviderRequestArgs
@@ -350,7 +352,7 @@ func (self *testDirectHalf) ReadStream(ctx context.Context, answer *sidecar.Infe
 		}
 		return nil, &sidecar.InferError{Code: code, Message: "the provider answered " + strconv.Itoa(answer.StatusCode)}
 	}
-	end := &sidecar.InferProviderStreamEnd{}
+	end := &sidecar.InferProviderStreamEnd{CutByLength: self.cut}
 	scanner := bufio.NewScanner(answer.Body)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -778,6 +780,24 @@ func TestDirectSendsHashedBytesOnce(t *testing.T) {
 	body, err = sidecar.InferModelCall(&sidecar.InferModelCallArgs{Call: world.call("hello"), Usage: usage.Usage})
 	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 || body.GetRequestId() != requestId.String() {
 		t.Errorf("model_call of the usage event %v %v, want the request %s", body, err, requestId)
+	}
+}
+
+// An answer the provider ended at a token limit shows that in its usage, though the receipt's counts, which name no such
+// end, take the stream's place there; one the model ended shows none.
+func TestDirectUsageShowsALengthStop(t *testing.T) {
+	for _, cut := range []bool{true, false} {
+		world := newTestDirectPathWorld(t, nil)
+		world.half.cut = cut
+		world.provider.Script(testDirectTurn())
+		events, err := world.infer(world.call("hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		usage := events[len(events)-1]
+		if usage.Kind != sidecar.InferEventUsage || usage.Usage.OutputTokens != 2 || usage.Usage.CutByLength(0) != cut {
+			t.Fatalf("cut %v: the last event %+v", cut, usage)
+		}
 	}
 }
 

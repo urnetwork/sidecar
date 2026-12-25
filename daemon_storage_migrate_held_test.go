@@ -158,6 +158,7 @@ func TestDaemonStorageMigrateDrivesTheHoldersMigrations(t *testing.T) {
 // A holder that never answers, as one that has just gone away and whose stream still stands.
 type silentStorageHolder struct{}
 
+// Never answers: a holder that is silent until the request ends.
 func (silentStorageHolder) RoundTrip(request *http.Request) (*http.Response, error) {
 	<-request.Context().Done()
 	return nil, request.Context().Err()

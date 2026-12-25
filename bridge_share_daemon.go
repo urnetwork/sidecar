@@ -147,6 +147,9 @@ type DaemonBridgeEndShareParams struct {
 type DaemonBridgeEndShareReply struct {
 	GrantId            string `json:"grant_id,omitempty"`
 	ReleasedAliasCount int    `json:"released_alias_count,omitempty"`
+	// Whether URnetwork could not be told that the share has ended and still holds its row: the same call again tells
+	// it.
+	RowHeld bool `json:"row_held,omitempty"`
 }
 
 // One target of a share as its approving admin is shown it, with the alias the accepting network gave it.
@@ -393,7 +396,12 @@ func (self *DaemonBridges) EndShare(ctx context.Context, networkId Id, running *
 	if err != nil {
 		return nil, err
 	}
-	return &DaemonBridgeEndShareReply{GrantId: hex.EncodeToString(ended.GrantId), ReleasedAliasCount: ended.ReleasedAliasCount}, nil
+	if ended.RowErr != nil {
+		self.log.Warningf("[bridge]share %s has ended, and its row at api was not dropped: %v", params.ShareId, ended.RowErr)
+	}
+	return &DaemonBridgeEndShareReply{
+		GrantId: hex.EncodeToString(ended.GrantId), ReleasedAliasCount: ended.ReleasedAliasCount, RowHeld: ended.RowErr != nil,
+	}, nil
 }
 
 // The share as PreviewShare opens it for the network's share acts, held to the share asked for.
