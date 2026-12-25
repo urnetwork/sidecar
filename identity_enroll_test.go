@@ -130,8 +130,10 @@ type testEnrollApi struct {
 	// a signed removal is applied and its answer lost
 	signedRemovalLost bool
 	// GET /auth/refresh answers with the token it came with, as for a client that stands
-	refreshes   bool
-	goneBearers map[string]bool
+	refreshes bool
+	// GET /auth/refresh answers 200 with this error
+	refreshError map[string]string
+	goneBearers  map[string]bool
 	// the bearers of GET /sidecar/limits, which every generation's storage component asks on its own (QD-1887): no
 	// act's request, so kept apart from paths, and answered 404
 	limitsBearers []string
@@ -269,6 +271,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		chain[0] = byte(len(self.deltaPosts))
 		return testApiAnswer(http.StatusOK, map[string]any{"n": 100 + len(self.deltaPosts), "chain": chain})
 	case "/auth/refresh":
+		if self.refreshError != nil {
+			return testApiAnswer(http.StatusOK, map[string]any{"error": self.refreshError})
+		}
 		if self.refreshes {
 			return testApiAnswer(http.StatusOK, map[string]string{"by_jwt": bearer})
 		}

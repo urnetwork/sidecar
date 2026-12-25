@@ -269,6 +269,15 @@ func sidecarBearerRefused(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized
 }
 
+// Whether err, of a token's refresh, says that api ended the token's client: a 401, or an answer that holds an error, which
+// api gives for a client it holds no more. Its restore_required ends none: a restored api asks for the token again
+// (D-CORE-8).
+func sidecarRefreshEndsClient(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && apiErr.Code != SidecarApiCodeRestoreRequired &&
+		(apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusOK)
+}
+
 // Posts one pending remove to api, dropping it once api answers; a stale revocation's is re-checked first, and dropped
 // unposted where its Worker holds a leaf again. An error means api did not answer or the re-check did not run, and it
 // stays.
@@ -344,8 +353,8 @@ func (self *Sidecar) removeReplacedClient(ctx context.Context, byJwt string) err
 // Whether api ended this device's own client, whose removal it answered with a 401 for byJwt while the log holds the
 // device removed. On hosted it did, by that entry. Off hosted only a signed removal ends it, which may have reached api
 // or not, and a live client's token meets a 401 too, at a host of api's whose clock runs behind its issue or that does
-// not hold its key yet. So there it is what ends a generation, api's 401 for the token's refresh (D-CORE-8): taken for
-// ended, a live client would lose both its token and the signed removal to the wipe.
+// not hold its key yet. So there it is what ends a generation, api's refusal of the token's refresh (D-CORE-8,
+// sidecarRefreshEndsClient): taken for ended, a live client would lose both its token and the signed removal to the wipe.
 func (self *Sidecar) ownClientEnded(ctx context.Context, keys *sidecarIdentityKeys, byJwt string) bool {
 	if mode, _, _ := self.knownStorageModeAndHolder(); mode == StorageModeHosted {
 		return true
@@ -356,7 +365,7 @@ func (self *Sidecar) ownClientEnded(ctx context.Context, keys *sidecarIdentityKe
 		return false
 	}
 	api.setDpopSigner(signer)
-	if _, err = api.Refresh(ctx); sidecarBearerRefused(err) {
+	if _, err = api.Refresh(ctx); sidecarRefreshEndsClient(err) {
 		return true
 	}
 	self.log.Infof("[identity]api refused this device's token for the removal of its client and not for its refresh, so nothing is wiped: %v", err)
