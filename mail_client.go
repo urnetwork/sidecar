@@ -898,6 +898,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 	return nil
 }
 
+// Saves the record that mail is on.
 func (self *MailClient) writeEnabled(record *mailEnabledRecord) error {
 	data, err := json.Marshal(record)
 	if err != nil {
@@ -934,6 +935,14 @@ func (self *MailClient) networkStatus(ctx context.Context, api MailApi) (*MailNe
 	return network, nil
 }
 
+// Whether the network's status, as this device last read it, says that mail is off, which it says too of a network that
+// never turned mail on.
+func (self *MailClient) readsNetworkOff() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.networkOff
+}
+
 // Takes the network's status as read, waking the component when it turns mail on or off.
 func (self *MailClient) setNetworkEnabledWithLock(enabled bool) {
 	if self.enabledNetwork != enabled || self.networkOff == enabled {
@@ -947,7 +956,8 @@ func (self *MailClient) setNetworkEnabledWithLock(enabled bool) {
 // next call: a creation is taken up again under its id, never filed twice (MailRepos). Over another device's mailcfg
 // this device has no key of, mail that is off stays off (ErrMailConfigUnseated); where that device broke off before it had
 // one, the error is ErrMailBegunElsewhere too, and EnableOver is the way on. On Community a store with no
-// mail repos makes none while mail reads enabled (ErrMailOnReceiver).
+// mail repos makes none while mail reads enabled (ErrMailOnReceiver). Mail that an Owner or Admin turned off for the whole
+// network is ErrMailTurnedOff (owner decision 1257), with nothing made where the status says so.
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
 	return self.enable(ctx, false, nil)
 }
@@ -961,6 +971,14 @@ func (self *MailClient) enable(ctx context.Context, chosen bool, over *Id) (*Mai
 	}
 	if binding.Api == nil {
 		return nil, fmt.Errorf("%w: no api to enable through", ErrMailUnbound)
+	}
+	if self.readsNetworkOff() {
+		// asked again, since it may be on again by now; the enable below has the last word
+		if status, err := self.networkStatus(ctx, binding.Api); err != nil {
+			return nil, err
+		} else if !status.TurnedOffTime.IsZero() {
+			return nil, ErrMailTurnedOff
+		}
 	}
 	repos, state, err := self.mailRepos()
 	if err != nil {

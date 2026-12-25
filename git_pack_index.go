@@ -113,6 +113,7 @@ func gitIndexPack(ctx context.Context, file gitPackFile, limits gitPackIndexLimi
 	return rows, sum, nil
 }
 
+// An ErrGitPackCorrupt error that names the pack and what is wrong.
 func (self *gitPackIndexer) corrupt(what string) error {
 	return fmt.Errorf("%w: %s: %s", ErrGitPackCorrupt, self.pack.name, what)
 }

@@ -116,7 +116,7 @@ func (self *urWebauthnProvider) Register(ctx context.Context) (*sidecar.Presence
 	clientData := urPresenceClientData(urPresenceCreateType, challenge)
 	authenticatorData, err := self.calls.makeCredential(ctx, clientData, userId, []int64{urFidoCoseEs256, urWebauthnCoseRs256})
 	if err != nil {
-		return nil, urWebauthnRefusalOf(err, urPresenceUnsupportedId)
+		return nil, urWebauthnRefusalOf(err, sidecar.ErrPresenceUnavailable)
 	}
 	credential, err := urPresenceAttestedCredential(authenticatorData, self.settings)
 	if err != nil {
@@ -157,7 +157,7 @@ func (self *urWebauthnProvider) Assert(ctx context.Context, keyId []byte, messag
 	clientData := urPresenceClientData(urPresenceGetType, message)
 	authenticatorData, signature, err := self.calls.getAssertion(ctx, clientData, credentialId)
 	if err != nil {
-		return nil, urWebauthnRefusalOf(err, urPresenceLostId)
+		return nil, urWebauthnRefusalOf(err, sidecar.ErrPresenceNoKey)
 	}
 	if err := urFidoCheckFlags(authenticatorData); err != nil {
 		return nil, err
@@ -187,9 +187,9 @@ func (self *urWebauthnProvider) deleteCredential(credentialId []byte) {
 	}
 }
 
-// err with the reason an app can name, or err as it is. missingId is the reason where the system finds no key, or no
+// err with the reason an app can name, or err as it is. missing is what err is too where the system finds no key, or no
 // authenticator, for what it was asked.
-func urWebauthnRefusalOf(err error, missingId string) error {
+func urWebauthnRefusalOf(err error, missing error) error {
 	refused := func(id string) error {
 		return &urPresenceRefusal{id: id, err: err}
 	}
@@ -204,7 +204,7 @@ func urWebauthnRefusalOf(err error, missingId string) error {
 	case urWebauthnCancelled, urWebauthnCancelledByPerson, urWebauthnTimeout:
 		return refused(urPresenceRefusedId)
 	case urWebauthnKeyNotFound, urWebauthnDeviceNotFound:
-		return refused(missingId)
+		return fmt.Errorf("%w: %w", missing, err)
 	case urWebauthnNotSupported, urWebauthnKeyNotSupported:
 		return refused(urPresenceUnsupportedId)
 	}

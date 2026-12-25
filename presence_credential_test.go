@@ -92,7 +92,18 @@ func TestPresenceCredentialForLocalDevice(t *testing.T) {
 	if bytes.Equal(ids[0], row.KeyId) {
 		t.Fatal("native caller could modify the key row")
 	}
+	// Windows Hello's key on a computer that makes no ES256 one
+	rsaKey := newTestPresenceKey(t, "local rsa key", bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256)
+	rsaRow := proto.Clone(row).(*bridge.KeyRow)
+	rsaRow.KeyId, rsaRow.Alg, rsaRow.PublicKey = rsaKey.keyId, rsaKey.alg, rsaKey.publicKey
+	world.authority.stateLock.Lock()
+	world.authority.liveKeys = []*bridge.KeyRow{rsaRow}
+	world.authority.stateLock.Unlock()
+	if ids := list(); len(ids) != 1 || !bytes.Equal(ids[0], rsaKey.keyId) {
+		t.Fatal("lost this device's live webauthn-rs256 key")
+	}
 	for _, change := range []func(*bridge.KeyRow){
+		func(key *bridge.KeyRow) { key.Alg = bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256 },
 		func(key *bridge.KeyRow) { key.At = 0 },
 		func(key *bridge.KeyRow) { key.RevokedAt = 2 },
 		func(key *bridge.KeyRow) { key.NotAfter = owner.clock.Now().UnixMilli() },

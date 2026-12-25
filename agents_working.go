@@ -140,6 +140,7 @@ func (self *Sidecar) followHarnessWork(changed func()) (func(), error) {
 	}), nil
 }
 
+// Starts following what agents are at work on; the watch runs until it is closed or the context ends.
 func newAgentsWorkingWatch(args *agentsWorkingArgs) *agentsWorkingWatch {
 	if args.program == nil {
 		args.program = DefaultProgramSettings()
@@ -160,6 +161,7 @@ func (self *agentsWorkingWatch) Close() {
 	<-self.done
 }
 
+// Reads again on every wake and hands on what is at work whenever that changes, until the context ends.
 func (self *agentsWorkingWatch) run() {
 	defer close(self.done)
 	defer func() {
@@ -307,6 +309,7 @@ func (self *agentsWorkingWatch) readAgents() {
 	self.failureCount = 0
 }
 
+// Reads the agents repo's cards, and the Team inbox's when there is one, following the repos the first time.
 func (self *agentsWorkingWatch) readCards() error {
 	client, err := self.args.client()
 	if err != nil {

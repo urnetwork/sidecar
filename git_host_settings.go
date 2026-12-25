@@ -75,6 +75,7 @@ type GitHostSettings struct {
 	PushLineByteCount int
 }
 
+// The bounds used when none are set.
 func DefaultGitHostSettings() *GitHostSettings {
 	settings := &GitHostSettings{
 		AddressByteCount:         1024,
