@@ -859,6 +859,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.restore.check":                   methodConfirm,
 	"storage.restore.continue":                methodConfirm,
 	"storage.restore.give_up":                 methodConfirm,
+	"storage.restore.let_go":                  methodConfirm,
 	"storage.restore.start":                   methodConfirm,
 	"storage.restore.start_new":               methodConfirm,
 	"storage.restore.status":                  methodPlain,
