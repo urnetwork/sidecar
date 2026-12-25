@@ -490,11 +490,12 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	if err := run.GiveUp(ctx, sidecar.SidecarActConfirmed); err != nil {
 		t.Fatalf("the give-up: %v", err)
 	}
+	// ready once the page's clients read that the network has no log
+	alone.open()
 	alone.untilPhase(sidecar.StorageRestoreAloneReady)
 	if err := run.GiveUp(ctx, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageRecoveryAbsent) {
 		t.Fatalf("a give-up of nothing: %v", err)
 	}
-	alone.open()
 	step("it is given up after a restart")
 
 	if err := check(parts); err != nil {
