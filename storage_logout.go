@@ -77,6 +77,13 @@ func init() {
 		}
 		return storage.logoutStorage(ctx, networkId)
 	}
+	sidecarLogoutStorageStill = func(sidecar *Sidecar) (release func(), ended bool) {
+		storage := sidecar.storageComponent()
+		if storage == nil || storage.restoreRun == nil {
+			return func() {}, false
+		}
+		return storage.restoreRun.still()
+	}
 }
 
 // The store at the directory's name can't be read for a sign-out now.
@@ -325,6 +332,10 @@ func (self *storageComponent) readStoreOf(ctx context.Context, networkId Id, ser
 	}
 	held := storageLogoutOf(state, acl, append(ownIds, identity.SidecarId))
 	held.StoreByteCount = status.StoreBytes
+	if service.alone.isOn() {
+		// it serves nobody whom the export brought, and the person said at the restore that none of them is left
+		held.State, held.Others = SidecarLogoutStorageOwn, nil
+	}
 	self.nameLogoutOthers(held.Others)
 	return held, nil
 }

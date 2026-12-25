@@ -150,6 +150,9 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 type SidecarConfigFollowerArgs struct {
 	// A standalone top-level CLI device may propose Genesis on an empty log. The API checks its owner's membership.
 	BootstrapFirstOwner bool
+	// With BootstrapFirstOwner in a daemon that is an app's own: a device that the app paired starts its log only as its
+	// person asked on the app's set-up page, where they can restore an export in its place.
+	PairedWaits bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.
 	Heads ConfigHeadReader
@@ -880,9 +883,11 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 
 // Whether this device starts the log of a store in mode that answers none. An app's device does only as its person
 // asked (StartNetwork); `ur`'s does on its own client, and on a paired one where it holds its own Community store, whose
-// log takes its Genesis from any client (D-TEAM-34), unless it waits for its person's export (NetworkStartHeld).
+// log takes its Genesis from any client (D-TEAM-34), unless it is the app's own daemon that runs it (PairedWaits) or it
+// waits for its person's export (NetworkStartHeld).
 func (self *SidecarConfigFollower) bootstraps(mode StorageMode) bool {
-	if self.args.BootstrapFirstOwner && (mode == StorageModeIsland || !self.sidecar.Paired()) && !self.sidecar.NetworkStartHeld() {
+	pairedStarts := mode == StorageModeIsland && !self.args.PairedWaits
+	if self.args.BootstrapFirstOwner && (pairedStarts || !self.sidecar.Paired()) && !self.sidecar.NetworkStartHeld() {
 		return true
 	}
 	return self.sidecar.startsNetwork(mode)
