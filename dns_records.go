@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -441,6 +442,27 @@ func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 		return fields
 	}
 	return slices.Equal(fields(first), fields(second))
+}
+
+// A value the zone would hold less of than it says.
+var ErrDnsRecordValueCut = errors.New("a value holds ; ( or ) outside quotes, where a zone reads them as its own syntax: put the text between quotes")
+
+// ErrDnsRecordValueCut for a value whose presentation form (RFC 1035 §5.1) is not all data: outside quotes and with no
+// escape a ; begins a comment, which drops the rest of the value, and ( and ) go unread. A DKIM key or a DMARC policy
+// copied with no quotes is such a value: a zone would hold v=DKIM1 alone, and a person would have approved the whole.
+func CheckDnsRecordValue(value string) error {
+	quoted := false
+	for index := 0; index < len(value); index += 1 {
+		switch character := value[index]; {
+		case character == '\\':
+			index += 1
+		case character == '"':
+			quoted = !quoted
+		case !quoted && (character == ';' || character == '(' || character == ')'):
+			return ErrDnsRecordValueCut
+		}
+	}
+	return nil
 }
 
 // The bytes of a TXT value in presentation form (RFC 1035 §5.1): its strings, quoted or not, joined, as every reader of

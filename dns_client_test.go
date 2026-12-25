@@ -446,6 +446,19 @@ func TestDnsRecordEffectStaysEndedThoughTheZoneFallsSilent(t *testing.T) {
 	}
 }
 
+// A value a zone reads only a part of, as a DKIM key with no quotes, is told apart from one it reads whole.
+func TestCheckDnsRecordValue(t *testing.T) {
+	for value, cut := range map[string]bool{
+		"192.0.2.44": false, "10 mail.example.": false, "v=spf1 -all": false, `"v=DKIM1; k=rsa; p=AAAA"`: false, `"one (two)" "three;"`: false,
+		`semi\;colon`: false, `"a quote \"; inside"`: false, `ends\`: false,
+		"v=DKIM1; k=rsa; p=AAAA": true, `"v=DMARC1" ; p=reject`: true, "(192.0.2.44)": true, "one )": true, `"closed\\";`: true,
+	} {
+		if err := CheckDnsRecordValue(value); errors.Is(err, ErrDnsRecordValueCut) != cut || (err != nil) != cut {
+			t.Errorf("%s: %v", value, err)
+		}
+	}
+}
+
 // A refusal surfaces as the block said it: a compare-and-swap conflict by its code, a limit's QuotaRefusal whole; a
 // decision's refusal says the request wrote nothing; and no error names the token.
 func TestDnsClientSurfacesRefusals(t *testing.T) {
