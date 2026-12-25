@@ -301,7 +301,11 @@ func testStatementVectorOf(t *testing.T, statement *partStatement) *testStatemen
 		if role == recordRoleHeaderBlock || role == recordRoleBody {
 			continue
 		}
-		template, err := clientRecordTemplate(statement.session, role, statement.clientRecords[i])
+		contentBytes := len(circuit.clientCiphertexts[i])
+		if statement.session.version == tlsVersion13 {
+			contentBytes -= tlsInnerTypeBytes
+		}
+		template, err := commandTemplate(role, statement.session.preamble, contentBytes)
 		if err != nil {
 			t.Fatal(err)
 		}
