@@ -98,6 +98,7 @@ type storageProgramLogLine struct {
 	Text  string `json:"text"`
 }
 
+// Adds the calls that the storage's program makes to its host.
 func (self *StorageProgramPage) addHostCalls() {
 	ask := func(answer func(ctx context.Context, store *storageProgramHeldStore, args *storageProgramAsk) (any, error)) storageProgramCall {
 		return storageProgramCallOf(func(ctx context.Context, args *storageProgramAsk, tell *storageProgramTell) (any, error) {
@@ -195,6 +196,7 @@ type storageProgramHostNow struct {
 	LimitsKnown bool         `json:"limits_known"`
 }
 
+// What the program is told of its host as it stands now.
 func newStorageProgramHostNow(storeId Id, host StorageHeldHost) *storageProgramHostNow {
 	now := &storageProgramHostNow{StoreId: storeId, HolderId: host.HolderId()}
 	now.Limits, now.LimitsKnown = host.StorageLimits()
@@ -323,6 +325,7 @@ type storageProgramOffer struct {
 
 var _ StorageAloneOffer = (*storageProgramOffer)(nil)
 
+// The offer as the storage's program made it, an error for any other.
 func storageProgramOfferOf(offer StorageAloneOffer) (*storageProgramOffer, error) {
 	checked, ok := offer.(*storageProgramOffer)
 	if !ok || checked == nil {
@@ -469,6 +472,7 @@ type storageProgramStoreCall struct {
 	Chain       []byte                   `json:"chain,omitempty"`
 }
 
+// Makes one call about this store.
 func (self *storageProgramHeldStore) call(ctx context.Context, name string, args *storageProgramStoreCall, result any) error {
 	args.Id = self.id
 	return self.page.side.call(ctx, name, args, result, nil)
@@ -638,6 +642,7 @@ type storageProgramLog struct {
 	Rows          []*storageProgramLogRow `json:"rows,omitempty"`
 }
 
+// One row of a log, with its hash.
 type storageProgramLogRow struct {
 	Sha256 []byte `json:"sha256"`
 	Body   []byte `json:"body"`
@@ -673,6 +678,7 @@ func (self *storageProgramHeldStore) LogState(ctx context.Context) (*ConfigState
 	return state, nil
 }
 
+// The network's config that the log leads to, checked anew.
 func (self *storageProgramLog) state(networkId Id) (*ConfigState, error) {
 	settings := DefaultConfigLogSettings()
 	settings.SigningKeys = newConfigSigningKeyStoreOn(nil, nil, nil)
@@ -844,6 +850,7 @@ func (self *storageProgramHeldStore) HintPaired(ctx context.Context, sidecarIds 
 	return self.call(ctx, "hint_paired", &storageProgramStoreCall{Ids: slices.Clone(sidecarIds), Topic: topic, Version: version}, nil)
 }
 
+// Whether the device still has to be told of the version, as the store's host sees it.
 func (self *storageProgramHeldStore) hintNeeded(sidecarId Id, version uint64) bool {
 	self.stateLock.Lock()
 	needed := self.needed

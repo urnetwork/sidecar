@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -57,7 +56,6 @@ func newTestAclDevicesWorld(t *testing.T) *testAclDevicesWorld {
 	network.AdmitSidecar(network.Owner(), self.phone.Identity(), ada, 0)
 	network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_ADMIN_SET, network.AdminSet([]sidecar.Id{network.Owner().MemberId}, []sidecar.Id{ada}, 0)))
 	network.Fold(true)
-	network.SetServiceSettings(&protocol.ServiceSettings{AuthFeatures: uint32(sidecar.AuthFeatureTeamRoles)})
 	network.SaveAclPolicy([]byte(testAclDevicesPolicy), sidecartest.AclSaveMembers{})
 	self.both()
 	return self

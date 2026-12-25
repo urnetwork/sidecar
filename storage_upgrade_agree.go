@@ -56,6 +56,7 @@ type SidecarMigrationLetIn struct {
 	Proposed bool `json:"proposed,omitempty"`
 }
 
+// A copy that shares nothing with this one, nil for nil.
 func (self *SidecarMigrationToHosted) clone() *SidecarMigrationToHosted {
 	if self == nil {
 		return nil

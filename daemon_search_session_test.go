@@ -19,6 +19,8 @@ import (
 // answer, each holding numbers and fixed words only; one sent once the call answered is dropped, and the next call's
 // answer is the next line.
 func TestDaemonSearchProgressStreamsBeforeTheAnswer(t *testing.T) {
+	// synthetic.keep has no row
+	withoutTestDaemonRules(t)
 	documents := []*indexPendingDocument{}
 	for index := range 8 {
 		documents = append(documents, testEngineDocument(t, "doc", index, 1, fmt.Sprintf("notes/%d.md", index), "rate limiter notes"))

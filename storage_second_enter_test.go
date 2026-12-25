@@ -98,7 +98,7 @@ func TestStorageMergeRemovedDeviceStaysRemoved(t *testing.T) {
 	}
 	remove := func(net *testConfigNet, label string) Id {
 		t.Helper()
-		device := net.device(label, net.ownerMemberId)
+		device := net.device(label+" device", testConfigId(label+" member"))
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 		return device.sidecarId
 	}
@@ -147,7 +147,7 @@ func TestStorageMergeGrantsLetNobodyIn(t *testing.T) {
 	}
 	grant(own, bothId, 0)
 	grant(own, hereId, 0)
-	grant(own, laterId, own.timeMs+1000)
+	grant(own, laterId, own.timeMs+2000)
 	grant(hosted, thereId, 0)
 
 	now := time.UnixMilli(max(own.timeMs, hosted.timeMs) + 2000)

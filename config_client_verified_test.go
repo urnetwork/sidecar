@@ -85,6 +85,7 @@ func (self *testConfigClientWorld) clientReading(heads ConfigHeadReader) *Config
 		Gkm:          self.gkm,
 		Clock:        self.clock,
 		Settings:     settings,
+		beforeWork:   self.beforeWork,
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -133,10 +134,11 @@ func TestConfigClientVerifiedStateDropsAWithheldStart(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	world.publish()
 	heads := newTestVerifiedStateHeads(nil)
+	// the client's own follower would show its start in VerifiedState below
+	world.beforeWork = testConfigNoFollower
 	client := world.clientReading(heads)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	// a follow of its own, after the client's first one, which holds the follow's lock while it runs
 	if err := client.CatchUp(ctx); !errors.Is(err, ErrConfigHeadUnavailable) {
 		t.Fatalf("a follow over a withheld base 1: %v", err)
 	}
@@ -159,6 +161,7 @@ func TestConfigClientVerifiedStateDropsAWithheldStart(t *testing.T) {
 func TestConfigClientWithNoHeadReaderWithholdsBaseOne(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	world.publish()
+	world.beforeWork = testConfigNoFollower
 	client := world.clientReading(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

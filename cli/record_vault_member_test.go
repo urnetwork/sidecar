@@ -257,6 +257,12 @@ func (self *testMemberVaultWorld) awaitVault(devices ...*sidecar.Sidecar) sideca
 	var vaultId sidecar.Id
 	self.await("one vault its member's devices administer", func() (bool, string) {
 		for _, running := range devices {
+			if self.instances == nil {
+				// no hint tells another world's devices that the log grew, so each looks here
+				if err := running.ConfigFollower().Client().CatchUp(self.ctx); err != nil {
+					return false, err.Error()
+				}
+			}
 			vaults := self.vaults(running)
 			if len(vaults) != 1 {
 				return false, fmt.Sprintf("%v", vaults)

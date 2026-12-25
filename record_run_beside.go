@@ -36,10 +36,12 @@ type NetworkKeysLostError struct {
 	Err       error
 }
 
+// See error.
 func (self *NetworkKeysLostError) Error() string {
 	return fmt.Sprintf("this computer's keys for the network %s are lost, so an agent's reading can't be noted there: %s", self.NetworkId, self.Err)
 }
 
+// The refusal beneath, where one is.
 func (self *NetworkKeysLostError) Unwrap() error {
 	return self.Err
 }
@@ -86,6 +88,7 @@ func (self *Sidecar) RunsBeside(ctx context.Context, processes []ProcessIdentity
 	return self.besideRunsOf(ctx, known, func() bool { return true })
 }
 
+// The runs that the processes belong to in the person's other networks on this computer.
 func (self *Sidecar) besideRunsOf(ctx context.Context, processes []runProcess, isAgent func() bool) ([]*CallerRun, error) {
 	bound := []*CallerRun{}
 	for _, other := range self.besideSidecars() {

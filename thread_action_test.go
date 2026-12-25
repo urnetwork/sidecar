@@ -504,3 +504,21 @@ func TestThreadReviewDropsAWaitingAction(t *testing.T) {
 		t.Fatalf("a dropped action was restored: %v", err)
 	}
 }
+
+// A yes to a Finish can be spent while the Sidecar's Harness runs: its kind has a lookup then, which claims nothing of a
+// use whose outcome was lost.
+func TestAFinishHasItsLookupWhileItsHarnessRuns(t *testing.T) {
+	core := testComputeSidecar()
+	threads := newHarnessThreads(&Harness{clock: RealClock{}}, newHarnessSidecarThreads(core, nil))
+	lookup := core.effectLookup(SidecarActionThreadsFinish)
+	if lookup == nil {
+		t.Fatal("an approved Finish is refused before it runs")
+	}
+	if outcome, err := lookup(t.Context(), nil, nil); err != nil || outcome.State != ApprovalOutcomeUncertain {
+		t.Errorf("a lost outcome: %+v, %v", outcome, err)
+	}
+	threads.close()
+	if core.effectLookup(SidecarActionThreadsFinish) != nil {
+		t.Error("the lookup outlived its Harness")
+	}
+}

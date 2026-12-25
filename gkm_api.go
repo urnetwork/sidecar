@@ -363,6 +363,7 @@ func (self *GkmApi) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	return nil
 }
 
+// A store's endpoint as the key service's client calls it.
 func gkmApiEndpointOf(endpoint StorageEndpoint) *gkmApiEndpoint {
 	return &gkmApiEndpoint{
 		baseUrl: endpoint.Url, transport: endpoint.Transport,
@@ -1146,6 +1147,24 @@ func (self *GkmApi) Forms(ctx context.Context, repoId Id) (*protocol.GkmFormsRep
 	return reply, nil
 }
 
+// GET /gkm/repos/<id>/holder: whether a device other than this one and without has the repo's keys. gkm answers an
+// Owner's own device alone.
+func (self *GkmApi) Holder(ctx context.Context, repoId Id, without Id) (*protocol.GkmHolderReply, error) {
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
+	if err != nil {
+		return nil, err
+	}
+	reply := &protocol.GkmHolderReply{}
+	call := &gkmCall{
+		route: "GET /gkm/repos/{repo_id}/holder", method: http.MethodGet,
+		path: "/gkm/repos/" + gkmUrlId(repoId) + "/holder?without=" + gkmUrlId(without), scopes: scopes, retry: true,
+	}
+	if err := self.callMessage(ctx, call, reply); err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
 // Reads only the last form on the ordinary forms route. Historical objects may exceed
 // the current signed-statement limit. An empty list means the repo has no group.
 func (self *GkmApi) LatestGroupForm(ctx context.Context, repoId Id) (*bridge.Signed, error) {
@@ -1588,6 +1607,7 @@ func (self *GkmApi) DropKeyPage(ctx context.Context, repoId Id, since uint64, un
 	return self.dropKeys(ctx, repoId, "?since="+strconv.FormatUint(since, 10)+"&until="+strconv.FormatUint(until, 10))
 }
 
+// The generations of the repo's drop key that query asks for.
 func (self *GkmApi) dropKeys(ctx context.Context, repoId Id, query string) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleDeposit)
 	if err != nil {

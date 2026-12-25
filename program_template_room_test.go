@@ -55,6 +55,18 @@ func TestProgramTemplateTools(t *testing.T) {
 	}
 }
 
+// What a tool says of one tree reads the same from any guest: the check before a change is compared with the one after it.
+func TestProgramTemplateGuestReportNamesNoGuest(t *testing.T) {
+	var reports []string
+	for _, name := range []string{"01", "02"} {
+		guest := &templateGuest{dir: templateGuestRoot + name}
+		reports = append(reports, string(guest.named([]byte("Diff in "+guest.work()+"/src/main.rs:2:\n{\"cwd\":\""+guest.work()+"\",\"tmp\":\""+guest.dir+"/tmp/x\"}"))))
+	}
+	if want := "Diff in src/main.rs:2:\n{\"cwd\":\"/guest/work\",\"tmp\":\"/guest/tmp/x\"}"; reports[0] != want || reports[1] != want {
+		t.Errorf("reports %q, want %q", reports, want)
+	}
+}
+
 // A checkout read back holds plain files and the links it was given, and nothing else.
 func TestProgramTemplateGuestTar(t *testing.T) {
 	read := func(headers ...*tar.Header) (map[string]string, error) {
@@ -100,8 +112,9 @@ type templateTestInstall struct {
 	target   ProgramTemplateCheckout
 	prepared map[string]string
 	delivery *ProgramTemplateDelivery
-	waits    chan struct{}
-	closed   bool
+	// the slow tool began, and ended
+	began, waits chan struct{}
+	closed       bool
 }
 
 type templateTestToolFile struct{ *bytes.Reader }
@@ -136,6 +149,7 @@ func (self *templateTestInstall) Prepare(ctx context.Context, files map[string]s
 
 func (self *templateTestInstall) Check(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	if check.Tool == "slow" {
+		close(self.began)
 		<-ctx.Done()
 		close(self.waits)
 		return nil, 0, ctx.Err()
@@ -217,10 +231,13 @@ func TestProgramTemplateRemoteInstall(t *testing.T) {
 	<-ended
 
 	// a device that goes away ends the check it waited for
-	install = &templateTestInstall{target: target, waits: make(chan struct{})}
+	install = &templateTestInstall{target: target, began: make(chan struct{}), waits: make(chan struct{})}
 	remote, ended = open(install)
 	short, stop := context.WithCancel(ctx)
-	time.AfterFunc(10*time.Millisecond, stop)
+	go func(began chan struct{}) {
+		<-began
+		stop()
+	}(install.began)
 	if _, _, err := remote.Check(short, ProgramTemplateCheck{Tool: "slow"}, pin, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal("an ended check", err)
 	}

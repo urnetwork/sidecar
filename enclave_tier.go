@@ -101,6 +101,7 @@ type enclaveTiers struct {
 	gate   *ComputeModelGate
 }
 
+// What decides an enclave's privacy tier now: the signed policy, and the tiers that are on where that reads.
 func (self *Sidecar) enclaveTiers(ctx context.Context) *enclaveTiers {
 	tiers := &enclaveTiers{policy: self.inferCurrentPolicy()}
 	if gate, err := self.modelTierGate(ctx); err == nil {

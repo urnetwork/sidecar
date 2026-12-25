@@ -50,6 +50,7 @@ type DaemonTeamRoleParams struct {
 	Digest string `json:"digest,omitempty"`
 }
 
+// The address that was shown for the person, by their member id, nil where the caller didn't say.
 func (self *DaemonTeamRoleParams) addresses() map[Id]string {
 	if self.Address == nil {
 		return nil
@@ -57,11 +58,12 @@ func (self *DaemonTeamRoleParams) addresses() map[Id]string {
 	return map[Id]string{self.MemberId: *self.Address}
 }
 
+// What `ur admin changes` sends once the person has said yes to a change that was shown.
 type DaemonTeamChangeSignParams struct {
 	Network    string `json:"network,omitempty"`
 	ProposalId string `json:"proposal_id"`
 	// By member id, the address that was shown for each person whom the change gives more, as DaemonTeamRoleParams.Address.
-	Addresses map[Id]string `json:"addresses,omitempty"`
+	Addresses DaemonTeamAddresses `json:"addresses,omitempty"`
 	// The digest of what the person read.
 	Digest string `json:"digest"`
 }
@@ -78,6 +80,7 @@ type DaemonTeamRoleReply struct {
 	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
 }
 
+// The answer to a change of a role, a presence that was refused among them.
 func newDaemonTeamRoleReply(result *SidecarRoleResult, err error) (*DaemonTeamRoleReply, error) {
 	if refusal := daemonPresenceRefusal(err); refusal != nil {
 		return &DaemonTeamRoleReply{Refusal: refusal}, nil

@@ -53,7 +53,8 @@ func (self *testUrEraseTarget) unsavedWork(ctx context.Context, networkId sideca
 func TestEraseSaysWhatIsntSavedFirst(t *testing.T) {
 	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}}
 	daemon := startTestControlDaemon(t, target, nil)
-	if err := daemon.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
+	networkId := sidecar.NewId()
+	if err := daemon.daemon.AddSidecar(networkId, newTestUrHosted(t)(networkId)); err != nil {
 		t.Fatal(err)
 	}
 	const unsaved, unread = "work that isn't saved anywhere else. It goes too.", "couldn't be checked for unsaved work. If"
@@ -97,7 +98,7 @@ func TestEraseNeedsAPersonAndADeletedAccount(t *testing.T) {
 	target := &testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{}}
 	daemon := startTestControlDaemon(t, target, nil)
 	networkId := sidecar.NewId()
-	if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+	if err := daemon.daemon.AddSidecar(networkId, newTestUrHosted(t)(networkId)); err != nil {
 		t.Fatal(err)
 	}
 	cli, _, stderr := newTestUrCli(daemon.socketPath)

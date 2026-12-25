@@ -425,21 +425,20 @@ func TestADepositorWaitsWhereACarriedLaddersFirstCauseIsUntold(t *testing.T) {
 		{name: "a drop and a REMOVE", shrunk: true, cause: sidecar.GkmCauseRemove},
 		{name: "a scheduled rotation", cause: sidecar.GkmCauseSchedule, want: sidecar.ErrGkmWait},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world, _, carried := newGkmCarriedDropWorld(t, 1)
-			depositor := world.newDepositor("depositor")
-			if c.shrunk {
-				world.revoke(world.x)
-				world.stateFor()
-			}
-			world.serve(carried[0], world.dropGeneration(world.a, carried[0], c.cause))
-			if _, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, c.want) {
-				t.Errorf("the first rotation: %v", err)
-			}
-			if len(depositor.alarms) != 0 {
-				t.Errorf("it alarmed: %+v", depositor.alarms[0])
-			}
-		})
+		t.Log(c.name)
+		world, _, carried := newGkmCarriedDropWorld(t, 1)
+		depositor := world.newDepositor("depositor")
+		if c.shrunk {
+			world.revoke(world.x)
+			world.stateFor()
+		}
+		world.serve(carried[0], world.dropGeneration(world.a, carried[0], c.cause))
+		if _, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, c.want) {
+			t.Errorf("the first rotation: %v", err)
+		}
+		if len(depositor.alarms) != 0 {
+			t.Errorf("it alarmed: %+v", depositor.alarms[0])
+		}
 	}
 }
 
@@ -500,20 +499,19 @@ func TestADepositorRefusesALadderTheRouteChanged(t *testing.T) {
 			if carriedPart {
 				at = 1
 			}
-			t.Run(fmt.Sprintf("%s, carried %t", name, carriedPart), func(t *testing.T) {
-				world, source, ladder := newGkmCarriedDropWorld(t, 3)
-				depositor := world.newDepositor("depositor")
-				for range 3 {
-					ladder = append(ladder, world.dropGeneration(world.a, ladder[len(ladder)-1], sidecar.GkmCauseRequest))
-				}
-				world.serve(change(world, source, ladder, at)...)
-				if _, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmReplyInvalid) && !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
-					t.Errorf("a changed ladder: %v", err)
-				}
-				if _, _, pinned, _ := depositor.client.TestPins(world.repoId); pinned != 0 {
-					t.Errorf("it moved the pin to %d", pinned)
-				}
-			})
+			t.Log(fmt.Sprintf("%s, carried %t", name, carriedPart))
+			world, source, ladder := newGkmCarriedDropWorld(t, 3)
+			depositor := world.newDepositor("depositor")
+			for range 3 {
+				ladder = append(ladder, world.dropGeneration(world.a, ladder[len(ladder)-1], sidecar.GkmCauseRequest))
+			}
+			world.serve(change(world, source, ladder, at)...)
+			if _, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmReplyInvalid) && !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Errorf("a changed ladder: %v", err)
+			}
+			if _, _, pinned, _ := depositor.client.TestPins(world.repoId); pinned != 0 {
+				t.Errorf("it moved the pin to %d", pinned)
+			}
 		}
 	}
 }

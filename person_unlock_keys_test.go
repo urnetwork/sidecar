@@ -124,6 +124,25 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	if want := `go on without the device "nas? now" and remove it from your network. What only that device has is lost`; without.Words() != want || !without.whole() {
 		t.Errorf("%q, whole %t", without.Words(), without.whole())
 	}
+	leave := &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveLeave, Device: "nas\" now"}
+	if leave.whole() {
+		t.Error("a prompt that counts no folder is one to answer")
+	}
+	for _, c := range []struct {
+		names  []string
+		closed int
+		want   string
+	}{
+		{names: []string{""}, want: "put 1 folder in the trash"},
+		{names: []string{"mail", "1a2b3c4d"}, want: "put 2 folders in the trash (mail, 1a2b3c4d)"},
+		{names: []string{"mail", "a\nb", "", "c", "d"}, closed: 1, want: "put 5 folders in the trash (mail, a b, c and 2 more) and leave 1 folder closed that isn't yours"},
+		{closed: 2, want: "leave 2 folders closed that aren't yours"},
+	} {
+		leave.setFolders(c.names, c.closed)
+		if want := `go on without the device "nas? now", remove it from your network and ` + c.want + ". What only that device has is lost"; leave.Words() != want || !leave.whole() {
+			t.Errorf("%q, whole %t", leave.Words(), leave.whole())
+		}
+	}
 	if (&PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Network: "acme"}).whole() {
 		t.Error("a prompt that names no device is one to answer")
 	}

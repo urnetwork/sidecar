@@ -35,6 +35,7 @@ type templateTool struct {
 	Report string `json:"report,omitempty"`
 }
 
+// The tool and its version, as one name.
 func (self *templateTool) key() string { return self.Tool + "@" + self.Version }
 
 // The file's name in the image: "Cosmic Ray" 8.9.0 is cosmic-ray@8.9.0.tar.
@@ -132,6 +133,7 @@ type templateToolSource interface {
 // Opens a tool's tar as the image holds it.
 type templateToolOpener func(tool *templateTool) (templateToolSource, error)
 
+// The tool's file from the folder of the release's tools.
 func openTemplateToolFile(tool *templateTool) (templateToolSource, error) {
 	root, err := os.OpenRoot(templateToolDirectory)
 	if err != nil {
@@ -157,11 +159,13 @@ type templateToolReader struct {
 	whole bool
 }
 
+// Reads up to limit bytes of source, which have to hash to pin.
 func newTemplateToolReader(source io.ReadCloser, pin ProgramSha256, limit int64) *templateToolReader {
 	hash := sha256.New()
 	return &templateToolReader{source: source, hash: hash, content: io.TeeReader(source, hash), pin: pin, left: limit}
 }
 
+// See io.Reader. An error for more than the limit, and at the end where the hash isn't the pinned one.
 func (self *templateToolReader) Read(data []byte) (int, error) {
 	n, err := self.content.Read(data)
 	self.left -= int64(n)
@@ -177,4 +181,5 @@ func (self *templateToolReader) Read(data []byte) (int, error) {
 	return n, err
 }
 
+// See io.Closer.
 func (self *templateToolReader) Close() error { return self.source.Close() }

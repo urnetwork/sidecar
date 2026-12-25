@@ -44,6 +44,7 @@ type DeviceClockSkewSource interface {
 	DeviceClockSkew() DeviceClockSkew
 }
 
+// Holds the source of the clock's skew, so that it can be swapped at once.
 type deviceClockSkewSourceHolder struct {
 	source DeviceClockSkewSource
 }

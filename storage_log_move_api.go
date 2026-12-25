@@ -98,6 +98,7 @@ type ConfigLogMoveError struct {
 	Missing []Id
 }
 
+// The refusal beneath, where one is.
 func (self *ConfigLogMoveError) Unwrap() error {
 	return self.SidecarApiError
 }
@@ -108,6 +109,7 @@ func isConfigLogMoveCode(err error, code string) bool {
 	return errors.As(err, &refusal) && refusal.Status == http.StatusConflict && refusal.Code == code
 }
 
+// One step of a log's move to the hosted service, as it is sent.
 type configLogMoveWire struct {
 	Step         string   `json:"step,omitempty"`
 	MoveId       *Id      `json:"move_id,omitempty"`
@@ -119,10 +121,12 @@ type configLogMoveWire struct {
 	ConfigPushes [][]byte `json:"config_pushes,omitempty"`
 }
 
+// Takes the log that the upload holds.
 func (self *configLogMoveWire) carry(upload *ConfigReseedUpload) {
 	self.Genesis, self.Entries, self.Rows, self.ConfigPushes = upload.SignedGenesis, upload.Entries, upload.Rows, upload.ConfigPushes
 }
 
+// The hosted service's answer to a step.
 type configLogMoveReply struct {
 	N     uint64 `json:"n"`
 	Chain []byte `json:"chain"`
@@ -139,6 +143,7 @@ type configLogMoveReply struct {
 	GenesisSha256 []byte                 `json:"genesis_sha256"`
 }
 
+// An answer that doesn't say what it has to.
 func configLogMoveReplyError() error {
 	return fmt.Errorf("sidecar api %s: %w", configAdoptRoute, ErrSidecarApiReply)
 }
@@ -151,6 +156,7 @@ func (self *configLogMoveReply) pin() (*bridge.AuthPin, error) {
 	return &bridge.AuthPin{Version: self.N, Chain: self.Chain}, nil
 }
 
+// Sends one step and reads its answer, or the refusal.
 func (self *SidecarApi) sendConfigLogMove(ctx context.Context, wire *configLogMoveWire) (*configLogMoveReply, error) {
 	refusal := &ConfigLogMoveError{}
 	reply := &configLogMoveReply{}

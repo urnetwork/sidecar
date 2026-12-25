@@ -32,6 +32,8 @@ type testUpgradeStore struct {
 	objects   []*protocol.EvsListedObject
 	// answers nothing that says anything
 	down bool
+	// answers moves alone, and no read
+	unread bool
 	// the moves it was asked for, and how many writes of other devices it took
 	moves  []protocol.EvsRepoState
 	writes int
@@ -69,7 +71,7 @@ func (self *testUpgradeStore) ServeHTTP(writer http.ResponseWriter, request *htt
 		status, _ := EvsRefusalStatus(code)
 		reply(status, &protocol.EvsRefusalReply{Code: code})
 	}
-	if self.down {
+	if self.down || self.unread && request.Method == http.MethodGet {
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -160,42 +162,59 @@ func TestStorageUpgradeOpensAClosedRepoBeforeItWaits(t *testing.T) {
 			{name: "a hold of ten minutes", cause: busy, held: storageUpgradeHeldMax, opens: true},
 			{name: "unpaid without an answer", cause: ErrStorageMoveUnpaid, down: true},
 		} {
-			t.Run(string(step)+" "+c.name, func(t *testing.T) {
-				run, repo, home, hosted := newTestUpgradeRun(t)
-				run.closeForTest(t, repo, home, step)
-				if c.held != 0 {
-					repo.Closed.HeldMillis = run.nowMillis() - c.held.Milliseconds()
+			t.Log(string(step) + " " + c.name)
+			run, repo, home, hosted := newTestUpgradeRun(t)
+			run.closeForTest(t, repo, home, step)
+			if c.held != 0 {
+				repo.Closed.HeldMillis = run.nowMillis() - c.held.Milliseconds()
+			}
+			hosted.set(func() { hosted.down = c.down })
+			if home.write() {
+				t.Fatal("a closed repo took a write")
+			}
+			stays, err := run.try(t.Context(), repo, func(context.Context, *SidecarMigrationRepo) error { return c.cause })
+			if err == nil || stays != nil {
+				t.Fatalf("the call ends with %v, and the repo stays for %v", err, stays)
+			}
+			recorded, getErr := run.engine.Get(run.migration.MigrationId)
+			if getErr != nil {
+				t.Fatal(getErr)
+			}
+			if home.write() != c.opens || (recorded.closedRepo() == nil) != c.opens {
+				t.Fatalf("open %t, wanted %t; the record: %+v", !c.opens, c.opens, recorded.closedRepo())
+			}
+			if c.opens {
+				if hosted.state != protocol.EvsRepoState_EVS_REPO_MOVED || repo.Step != SidecarMigrationStepNone || repo.ArrivalId == nil {
+					t.Fatalf("the hidden copy is %s, the repo at %q", hosted.state, repo.Step)
 				}
-				hosted.set(func() { hosted.down = c.down })
-				if home.write() {
-					t.Fatal("a closed repo took a write")
-				}
-				stays, err := run.try(t.Context(), repo, func(context.Context, *SidecarMigrationRepo) error { return c.cause })
-				if err == nil || stays != nil {
-					t.Fatalf("the call ends with %v, and the repo stays for %v", err, stays)
-				}
-				recorded, getErr := run.engine.Get(run.migration.MigrationId)
-				if getErr != nil {
-					t.Fatal(getErr)
-				}
-				if home.write() != c.opens || (recorded.closedRepo() == nil) != c.opens {
-					t.Fatalf("open %t, wanted %t; the record: %+v", !c.opens, c.opens, recorded.closedRepo())
-				}
-				if c.opens {
-					if hosted.state != protocol.EvsRepoState_EVS_REPO_MOVED || repo.Step != SidecarMigrationStepNone || repo.ArrivalId == nil {
-						t.Fatalf("the hidden copy is %s, the repo at %q", hosted.state, repo.Step)
-					}
-				}
-				if !c.down {
-					return
-				}
-				// they answer again: the record says that it opens here, whatever the first cause is by now
-				hosted.set(func() { hosted.down = false })
-				if err := run.step(t.Context(), repo); err != nil || !home.write() || repo.Closed != nil {
-					t.Fatalf("the next call: %v, the repo %+v", err, repo)
-				}
-			})
+			}
+			if !c.down {
+				continue
+			}
+			// they answer again: the record says that it opens here, whatever the first cause is by now
+			hosted.set(func() { hosted.down = false })
+			if err := run.step(t.Context(), repo); err != nil || !home.write() || repo.Closed != nil {
+				t.Fatalf("the next call: %v, the repo %+v", err, repo)
+			}
 		}
+	}
+}
+
+// The repo opened with the hosted store and the answer was lost, then a later try is refused. The hosted store takes nothing
+// back, and where it doesn't say why, the one here stays closed: opened again, two stores would take writes. Once it says
+// that the repo is open there, the move goes on.
+func TestStorageUpgradeOpensNothingHereThatMayBeOpenThere(t *testing.T) {
+	run, repo, home, hosted := newTestUpgradeRun(t)
+	run.closeForTest(t, repo, home, SidecarMigrationStepVerified)
+	hosted.set(func() { hosted.state, hosted.unread = protocol.EvsRepoState_EVS_REPO_ACTIVE, true })
+	unpaid := &EvsError{Status: http.StatusPaymentRequired, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT}
+	stays, err := run.try(t.Context(), repo, func(context.Context, *SidecarMigrationRepo) error { return unpaid })
+	if err == nil || stays != nil || home.write() || repo.Step != SidecarMigrationStepVerified {
+		t.Fatalf("without an answer: %v, %v, the repo here is %s, the record %+v", stays, err, home.state, repo)
+	}
+	hosted.set(func() { hosted.unread = false })
+	if err := run.step(t.Context(), repo); err != nil || home.write() || repo.Step != SidecarMigrationStepActivated || repo.Closed != nil {
+		t.Fatalf("with an answer: %v, the repo here is %s, the record %+v", err, home.state, repo)
 	}
 }
 

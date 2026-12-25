@@ -137,8 +137,8 @@ func TestInferModelsSearchCatalogAndDaemon(t *testing.T) {
 	}
 	policy := install(5, line)
 	wire := read()
-	want := `[{"name":"search/parallel/fast","provider":"parallel","label":"none","usd_per_search":0.012,"disclosure":"` + parallelDisclosure + `"},` +
-		`{"name":"search/sample/fast","provider":"sample","label":"none","usd_per_search":9223372036.854775807,"disclosure":"` + sampleDisclosure + `"}]`
+	want := `[{"name":"search/parallel/fast","provider":"parallel","label":"none","tier":"not_private","usd_per_search":0.012,"disclosure":"` + parallelDisclosure + `"},` +
+		`{"name":"search/sample/fast","provider":"sample","label":"none","tier":"not_private","usd_per_search":9223372036.854775807,"disclosure":"` + sampleDisclosure + `"}]`
 	if string(wire["search"]) != want {
 		t.Errorf("search rows %s, want %s", wire["search"], want)
 	}

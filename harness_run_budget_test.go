@@ -311,7 +311,9 @@ func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 		Code: InferErrorTeeUnverified, Model: harnessTestModel, Message: "the answer does not open", taken: true}}}})
 	// it may have been paid, so the run asks before it goes on (decision 1246), and the person ends it
 	harnessPromptIdle(t, agent, "no answer that opens")
-	testLostCallAnswer(t, world, testLostCallAsked(t, log), "stop")
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: testLostCallAsked(t, log).Id, Cancelled: true}); err != nil {
+		t.Fatal(err)
+	}
 	stopped, _ := testLostCallEnd(t, log)
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)

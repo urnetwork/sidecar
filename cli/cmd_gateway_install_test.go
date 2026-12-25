@@ -489,7 +489,9 @@ func (self *testUrGatewaySource) InferModelsSettings(ctx context.Context) (*side
 }
 
 func (self *testUrGatewaySource) InferModels(ctx context.Context, filter *sidecar.InferModelsFilter, pull *sidecar.InferPull) (*sidecar.InferModelsListing, error) {
-	return self.daemon.listing, nil
+	// a listing of its own each time, as the daemon's: what reads it takes entries out
+	listing := *self.daemon.listing
+	return &listing, nil
 }
 
 func (self *testUrGatewaySource) ProviderKeyViews(ctx context.Context) ([]*sidecar.ProviderKeyView, error) {

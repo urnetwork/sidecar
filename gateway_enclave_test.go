@@ -116,7 +116,7 @@ func newTestContainerGatewayWorld(t *testing.T) *testContainerGatewayWorld {
 			Allow:   []string{"engy-*"},
 		}},
 		listing: &InferModelsListing{Entries: []*InferModelsEntry{{Name: model, Names: []string{model},
-			Signed: true, Tools: true, ContextWindow: 18000, MaxOutput: 9000,
+			Signed: true, Tier: ModelTierNotPrivate, Tools: true, ContextWindow: 18000, MaxOutput: 9000,
 			DisclosureId: "inference:engy", DisclosureLine: "private description"}}},
 	}
 	harness := ProcessIdentity{Pid: 402, StartMillis: 15}

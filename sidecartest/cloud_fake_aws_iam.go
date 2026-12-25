@@ -1,3 +1,5 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
 // The AWS fake's IAM (§22.4, FS-144; STORAGE-814 T67): every signature checked by the fake's own Signature Version 4,
 // written apart from the adapter's, and every act granted as the template's role grants it.
 //

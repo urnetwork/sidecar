@@ -186,7 +186,7 @@ func TestMailPausedLabelIsNotRefusedInDns(t *testing.T) {
 	if err := world.client.PauseBurner(ctx, paused.Address, true); err != nil {
 		t.Fatal(err)
 	}
-	rotated := testMailBounceBurner(t, world, "news.example.net")
+	rotated := testMailBounceBurner(t, world, "news.example")
 	testMailRotate(t, world, rotated.Address, false)
 	if _, err := world.client.PublishBurnedLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -261,7 +261,7 @@ func TestMailBurnedLabelsLostByTheServerComeBack(t *testing.T) {
 	api := newTestMailBurnedApi(t, world)
 	ctx := context.Background()
 	shown := testMailBounceBurner(t, world, "shop.example.org")
-	lost := testMailBounceBurner(t, world, "news.example.net")
+	lost := testMailBounceBurner(t, world, "news.example")
 	for _, created := range []*MailBurnerCreated{shown, lost} {
 		if err := world.client.Burn(ctx, created.Address); err != nil {
 			t.Fatal(err)
@@ -363,8 +363,8 @@ func TestMailLabelNobodyBurnedTakesMailAgain(t *testing.T) {
 	api := newTestMailBurnedApi(t, world)
 	ctx := context.Background()
 	live := testMailBounceBurner(t, world, "shop.example.org")
-	paused := testMailBounceBurner(t, world, "news.example.net")
-	burned := testMailBounceBurner(t, world, "old.example.com")
+	paused := testMailBounceBurner(t, world, "news.example")
+	burned := testMailBounceBurner(t, world, "old.example")
 	if err := world.client.PauseBurner(ctx, paused.Address, true); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +453,7 @@ func TestMailTakeBackWaitsAloneAndEnds(t *testing.T) {
 	api := newTestMailBurnedApi(t, world)
 	ctx := context.Background()
 	live := testMailBounceBurner(t, world, "shop.example.org")
-	burned := testMailBounceBurner(t, world, "old.example.com")
+	burned := testMailBounceBurner(t, world, "old.example")
 	testMailBounceShown(t, world, live.Label)
 	api.set(&SidecarApiError{Route: sidecarMailBurnedRoute, Status: http.StatusForbidden, Code: "mail_burned_refused"}, -1)
 	if _, err := world.client.TakeBackUnburnedLabels(ctx); err == nil {

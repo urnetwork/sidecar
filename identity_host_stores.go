@@ -210,6 +210,7 @@ func readHostStoreFile(path string) ([]byte, bool) {
 	return readHostStoreFileUpTo(path, hostStoreMaxByteCount)
 }
 
+// A plain file's content, false for a link, a directory, a file that is too big and one that doesn't read.
 func readHostStoreFileUpTo(path string, maxByteCount int64) ([]byte, bool) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || maxByteCount < info.Size() {

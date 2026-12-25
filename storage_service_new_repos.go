@@ -31,6 +31,7 @@ const (
 	storageNewRepoTimeout = 30 * time.Second
 )
 
+// Counts the requests that may bring a new repo, so that a move can wait until none is under way.
 type storageNewRepos struct {
 	stateLock sync.Mutex
 	closed    bool
@@ -50,6 +51,7 @@ func (self *storageNewRepos) admit() bool {
 	return true
 }
 
+// One of those requests has ended.
 func (self *storageNewRepos) leave() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

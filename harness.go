@@ -341,8 +341,9 @@ func newHarnessSubscriber(settings *HarnessSettings, listener func(event *Harnes
 	return subscriber
 }
 
-// Delivers queued events in order. Graceful close retains queued final work;
-// unsubscribe or overflow stops without draining.
+// Delivers queued events in order. Graceful close retains queued final work
+// and the word that the session is on another device; unsubscribe or overflow
+// stops without draining.
 func (self *harnessSubscriber) run() {
 	for {
 		select {
@@ -369,8 +370,9 @@ func (self *harnessSubscriber) run() {
 	}
 }
 
-// Keeps the remaining work updates at a graceful close. The producer and
-// other subscribers never wait for a blocked callback.
+// Keeps the remaining work updates at a graceful close, and the agent's last
+// event where another device has its session: nothing else tells a listener.
+// The producer and other subscribers never wait for a blocked callback.
 func (self *harnessSubscriber) drainWork() {
 	for {
 		select {
@@ -382,7 +384,7 @@ func (self *harnessSubscriber) drainWork() {
 		if event == nil {
 			return
 		}
-		if event.Type == HarnessEventWorkUpdate {
+		if event.Type == HarnessEventWorkUpdate || event.Type == HarnessEventSessionLeft {
 			self.listener(event)
 		}
 	}

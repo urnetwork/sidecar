@@ -127,12 +127,13 @@ func TestComputePolicyRefusesAnotherLabel(t *testing.T) {
 // ML-DSA-87 signature, which covers another label.
 func TestComputePolicyBuilderKeysSignNoRelease(t *testing.T) {
 	keys := newTestAttestKeys(t)
-	fileName := "ur-test-linux-amd64.tar.gz"
+	fileName := "ur-2026.12.1-1-linux-amd64.tar.gz"
+	sums := []byte(strings.Repeat("0", 64) + "  " + fileName + "\n")
 	check := func(pinned releasesig.Keys, signing *ComputePolicySigningKeys) error {
 		_, err := releasesig.Check(releasesig.Policy{State: releasesig.State2}, pinned, releasesig.Release{
 			Version:    "2026.12.1-1",
-			Sha256Sums: testAttestSha256sums,
-			Sigs:       releasesig.RenderSigs(testAttestLines(t, signing, testAttestSha256sums)),
+			Sha256Sums: sums,
+			Sigs:       releasesig.RenderSigs(testAttestLines(t, signing, sums)),
 		}, fileName)
 		return err
 	}

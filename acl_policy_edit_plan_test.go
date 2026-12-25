@@ -103,8 +103,14 @@ func TestAclPolicyEditsShowWhoApprovesTheirOwn(t *testing.T) {
 	world.standing(world.running, world.network)
 	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
 	defer cancel()
+	saved := ""
 	save := func(approver string) string {
 		request := `{ "id": "ask", "src": ["group:ops"], "dst": ["tag:db"], "allow": ["dial"]` + approver + ` }`
+		if saved == request {
+			// the case before left it so: the same document again is no change
+			return request
+		}
+		saved = request
 		world.network.SaveAclPolicy([]byte(`{
   "groups": { "group:ops": ["dana@team.example"], "group:leads": ["sam@team.example"] },
   "tagOwners": { "tag:db": ["autogroup:admin"] },

@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -40,10 +39,9 @@ type testUrcliDeviceServer struct {
 }
 
 func newTestUrcliDeviceServer(t *testing.T, pollAnswers ...string) *testUrcliDeviceServer {
-	base := &testUrcliServer{t: t, proofJtis: map[string]bool{}, authKey: newTestUrcliAuthKey(t)}
+	base := newTestUrcliServer(t)
 	fake := &testUrcliDeviceServer{testUrcliServer: base, pollAnswers: pollAnswers}
-	base.server = httptest.NewTLSServer(http.HandlerFunc(fake.serveDevice))
-	t.Cleanup(base.server.Close)
+	base.server.Config.Handler = http.HandlerFunc(fake.serveDevice)
 	return fake
 }
 

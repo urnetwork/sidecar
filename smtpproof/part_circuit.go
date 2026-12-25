@@ -213,6 +213,10 @@ func (self *f2PartCircuit) prepare() error {
 				self.templates[i][j] = f2.TemplateOctet{Local: position.kind == templateLocal, Literal: position.literal}
 			}
 		case recordRoleHeaderBlock:
+			// SPEC.md section 6, step 10: the gate refuses it first, and in 1.2 nothing else here would
+			if contentBytes < 1 {
+				return errors.New("a header record holds no content octet")
+			}
 			// Z6: in BDAT mode the header block alone stays within the declared count
 			if statement.mode == partModeBdat && session.preamble.messageByteCount < uint64(contentBytes) {
 				return errors.New("a header record alone passes the declared octet count")
@@ -221,6 +225,9 @@ func (self *f2PartCircuit) prepare() error {
 				return errors.New("a header record's part names its carries")
 			}
 		case recordRoleBody:
+			if contentBytes < 1 {
+				return errors.New("a body record holds no content octet")
+			}
 			if len(statement.carryIn) != hashCommitmentBytes || len(statement.carryOut) != hashCommitmentBytes {
 				return errors.New("a body record's part names its carries")
 			}

@@ -219,7 +219,7 @@ func newTestConfigProjection(net *testConfigNet) *testConfigProjection {
 func (self *testConfigProjection) publish(net *testConfigNet) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.entries = append([][]byte(nil), net.entries...)
+	self.signedGenesis, self.entries = net.signedGenesis, append([][]byte(nil), net.entries...)
 	self.rows = map[[sha256.Size]byte][]byte{}
 	for rowsSha256, rows := range net.source.rows {
 		self.rows[rowsSha256] = rows
@@ -417,6 +417,14 @@ type testConfigClientWorld struct {
 	stateLock sync.Mutex
 	events    []SidecarEvent
 	forks     []HeadFork
+	// what a client's own follower waits for, nothing where nil (testConfigNoFollower)
+	beforeWork sidecarWorkWait
+}
+
+// Holds a client's own follower until the client is closed, so that a test's CatchUp is its only follow.
+func testConfigNoFollower(ctx context.Context) (func(), error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 func newTestConfigClientWorld(t *testing.T) *testConfigClientWorld {

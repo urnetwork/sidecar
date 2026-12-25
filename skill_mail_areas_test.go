@@ -146,11 +146,11 @@ func TestMailSkillTextMatchesItsGolden(t *testing.T) {
 // The body of an embedded skill's SKILL.md with its whitespace runs made single spaces and its letters lower case.
 func testSkillMailAreaBody(t *testing.T, name string) string {
 	t.Helper()
-	index := slices.IndexFunc(sidecarSkills, func(skill SidecarSkill) bool { return skill.Name == name })
+	index := slices.IndexFunc(sidecarSkills(), func(skill SidecarSkill) bool { return skill.Name == name })
 	if index < 0 {
 		t.Fatalf("%s is not embedded", name)
 	}
-	_, body, found := strings.Cut(strings.TrimPrefix(sidecarSkills[index].source, "---\n"), "\n---\n")
+	_, body, found := strings.Cut(strings.TrimPrefix(sidecarSkills()[index].source, "---\n"), "\n---\n")
 	if !found {
 		t.Fatalf("%s: the front matter does not close", name)
 	}

@@ -145,7 +145,7 @@ func drawUrRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonR
 	}
 	switch {
 	case len(reply.ProposalId) != 0:
-		fmt.Fprintf(tty, "The binding waits for another admin's cosign: ur approve %x on their device.%s it completes.\n", reply.ProposalId, keep)
+		fmt.Fprintf(tty, "The binding waits for another admin's signature: ur admin changes sign %x on their device.%s it completes.\n", reply.ProposalId, keep)
 	case reply.Pending:
 		fmt.Fprintf(tty, "The binding is signed and its post is still going.%s ur status shows it landed.\n", keep)
 	default:
@@ -215,7 +215,7 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.D
 	}
 	switch {
 	case len(reply.ProposalId) != 0:
-		cli.printf("recovery code binding waits for a cosign: ur approve %x\n", reply.ProposalId)
+		cli.printf("recovery code binding waits for another admin's signature: ur admin changes sign %x\n", reply.ProposalId)
 	case reply.Pending || reply.RewrapPending:
 		cli.printf("recovery code bound, pending\n")
 	default:

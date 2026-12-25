@@ -493,6 +493,7 @@ func TestGitTreeReadersCount(t *testing.T) {
 		"git_objects.go ReadTree":                     "one tree, a reader",
 		"git_show.go showPath":                        "those along one path",
 		"git_store.go gitPackNames":                   "each tree of a pack, one at a time",
+		"jj_tree.go readTree":                         "one tree, a reader",
 		"thread_drop_snapshot.go threadDropChildren":  "one object",
 	}
 	readers := []string{"ReadTree", "EvsGitTreeRead", "evsGitSortedEntries", "evsGitPrefixEntries"}

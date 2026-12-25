@@ -189,7 +189,8 @@ func TestRecordEntriesApartHaveNoOtherReader(t *testing.T) {
 	}
 	found := map[string]bool{}
 	for fileName, file := range packages["sidecar"].Files {
-		if strings.HasSuffix(fileName, "_test.go") {
+		// jj's commands read a git repository and no record: their `apart` is a set of commits
+		if strings.HasSuffix(fileName, "_test.go") || strings.HasPrefix(fileName, "jj_") {
 			continue
 		}
 		for _, declaration := range file.Decls {

@@ -381,6 +381,7 @@ record_log.go
 record_log_note.go
 record_log_tree.go
 record_log_witness.go
+record_merge_vouched.go
 record_open_stream.go
 record_pages.go
 record_pin_session.go
@@ -501,6 +502,7 @@ storage_state.go
 storage_status.go
 store_answers.go
 store_no_answer_page.go
+store_repo_route.go
 stream_buffer.go
 stream_conn.go
 stream_credit.go

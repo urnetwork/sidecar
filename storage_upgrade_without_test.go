@@ -48,8 +48,8 @@ func TestStorageWithoutDeletesOnlyWhatIsThePersons(t *testing.T) {
 // A device that can't read the network's log now goes on without nobody, and records nothing.
 func TestStorageWithoutWaitsForTheLog(t *testing.T) {
 	moves, _, _ := newTestStorageMoves(t, t.Context())
-	mover := &storageTeamMover{sidecar: moves.sidecar}
-	if err := mover.GoOnWithout(t.Context(), NewId(), nil); !errors.Is(err, ErrStorageMoveAway) {
+	without := &storageMoveWithout{sidecar: moves.sidecar}
+	if err := without.goOnWithout(t.Context(), NewId(), nil); !errors.Is(err, ErrStorageMoveAway) {
 		t.Fatal(err)
 	}
 	store, _, err := moves.sidecar.storageStateStore()
@@ -58,6 +58,18 @@ func TestStorageWithoutWaitsForTheLog(t *testing.T) {
 	}
 	if record, err := evsCacheReadJson[storageWithoutRecord](store, storageWithoutFileName); err != nil || record != nil {
 		t.Fatalf("recorded %+v, %v", record, err)
+	}
+}
+
+// An opener that has no repo's key for err, in front of a gkm that doesn't say who has them and servers that don't say when
+// they heard from anybody.
+func newTestGivenOpener(ownId Id, now time.Time, err error) *storageGivenOpener {
+	return &storageGivenOpener{
+		ownId: ownId, now: now,
+		key:     func(ctx context.Context, repoId Id) (*EvsRepoKey, error) { return nil, err },
+		held:    func(ctx context.Context, repoId Id, goneId Id) (bool, error) { return false, ErrGkmUnavailable },
+		heard:   func(ctx context.Context) *StorageServedMoves { return &StorageServedMoves{} },
+		askedAt: (&storageWithoutRecord{}).askedAt,
 	}
 }
 
@@ -88,18 +100,14 @@ func TestStorageWithoutADeviceThatGaveItsStoreOver(t *testing.T) {
 		{name: "its keys came"},
 		{name: "nobody handed its keys on", err: errors.Join(ErrGkmUnavailable, ErrGkmKeyMissing), want: []Id{brought}},
 	} {
-		opener := &storageGivenOpener{ownId: phoneId, now: now, key: func(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
-			return nil, c.err
-		}}
+		opener := newTestGivenOpener(phoneId, now, c.err)
 		keyless, err := opener.keyless(t.Context(), state, world.laptop.sidecarId, nil)
 		if err != nil || !slices.Equal(keyless, c.want) {
 			t.Errorf("%s: %v, %v", c.name, keyless, err)
 		}
 	}
 	away := errors.New("no answer")
-	opener := &storageGivenOpener{ownId: phoneId, now: now, key: func(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
-		return nil, away
-	}}
+	opener := newTestGivenOpener(phoneId, now, away)
 	if _, err := opener.keyless(t.Context(), state, world.laptop.sidecarId, nil); !errors.Is(err, away) {
 		t.Errorf("without an answer: %v", err)
 	}
@@ -174,6 +182,12 @@ func TestStorageWithoutOpensEachWholeCopy(t *testing.T) {
 			}
 			return &EvsRepoKey{}, nil
 		},
+		held: func(ctx context.Context, repoId Id, goneId Id) (bool, error) {
+			if repoId != keyless || goneId != laptopId {
+				t.Errorf("gkm was asked who has the keys of %s without %s", repoId, goneId)
+			}
+			return false, nil
+		},
 	}
 	missing := []Id{whole, broken, keyless, mailbox, own}
 	state, left, err := opener.openAll(t.Context(), hosted.log.State(), entry, missing)
@@ -216,6 +230,173 @@ func TestStorageWithoutGoesOnByASecondYesThatNamesTheRest(t *testing.T) {
 	if !slices.Equal(record.RepoIds, []Id{broken, keyless}) {
 		t.Fatalf("given up: %v", record.RepoIds)
 	}
+}
+
+// A repo without a key here is given up only where it's known that the lost device alone has it: gkm says so, or no other device
+// may read it, or each that may was heard for some minutes since and handed nothing on. Until then those are named, and a yes
+// gives nothing up.
+func TestStorageWithoutKeepsWhatAnotherDeviceMayRead(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	hosted, phoneId, laptopId := world.hosted, world.hosted.owner.sidecarId, world.laptop.sidecarId
+	desktop := hosted.device("desktop", hosted.ownerMemberId)
+	hosted.admitDevice(hosted.owner, desktop, 0)
+	vault := testConfigId("the vault")
+	hosted.mustPost(world.laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: hosted.header(), RepoId: vault.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	hosted.mustPost(world.laptop, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		Header: hosted.header(), RepoId: vault.Bytes(), SidecarId: desktop.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
+	opener := newTestGivenOpener(phoneId, time.UnixMilli(hosted.log.State().timeMs), ErrGkmKeyMissing)
+	check := func(at string, wantKeyless bool, wantFirst bool) {
+		t.Helper()
+		keyless, err := opener.keyless(t.Context(), hosted.log.State(), laptopId, nil)
+		var holders *StorageMoveHoldersError
+		if wantFirst {
+			if !errors.As(err, &holders) || !slices.Equal(holders.RepoIds, []Id{vault}) || len(holders.Devices) != 1 || holders.Devices[0].SidecarId != desktop.sidecarId || len(keyless) != 0 {
+				t.Fatalf("%s: %v, %v", at, keyless, err)
+			}
+			if refusal := StorageActRefusal(err); refusal == nil || refusal.Code != StorageRefusalRefused || !strings.Contains(refusal.Message, "turn them on first") {
+				t.Fatalf("%s: the person is told %+v", at, refusal)
+			}
+			return
+		}
+		if err != nil || slices.Contains(keyless, vault) != wantKeyless {
+			t.Fatalf("%s: %v, %v", at, keyless, err)
+		}
+	}
+	unsaid := opener.held
+	for _, held := range []bool{true, false} {
+		opener.held = func(ctx context.Context, repoId Id, goneId Id) (bool, error) { return held, nil }
+		check("gkm says it", !held, false)
+	}
+	opener.held = unsaid
+	check("nobody says anything", false, true)
+
+	askedAtMs := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC).UnixMilli()
+	heard := func(now time.Duration, desktopAt time.Duration) {
+		opener.heard = func(ctx context.Context) *StorageServedMoves {
+			return &StorageServedMoves{NowMs: askedAtMs + now.Milliseconds(), Heard: []*StorageServedDevice{{SidecarId: desktop.sidecarId, HeardAtMs: askedAtMs + desktopAt.Milliseconds()}}}
+		}
+	}
+	heard(0, 0)
+	check("it's on at the first yes", false, true)
+	heard(time.Hour, storageWithoutHeardInterval-time.Second)
+	check("it was on for a moment", false, true)
+	heard(time.Hour, storageWithoutHeardInterval)
+	check("it was on for long enough", true, false)
+
+	opener.askedAt = (&storageWithoutRecord{}).askedAt
+	check("another yes begins anew", false, true)
+	hosted.mustPost(hosted.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: hosted.header(), Subject: desktop.sidecarId.Bytes(), SuspendId: aclTestSuspendId("the desktop"),
+	})
+	check("it was suspended and may come back", false, true)
+	hosted.mustPost(hosted.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+		Header: hosted.header(), SidecarId: desktop.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
+	})
+	check("it was removed", true, false)
+}
+
+// A device that was removed leaves the later ones waiting for its turn only where something of its store is known here: what it
+// gave over, or a repo that nobody else brings.
+func TestStorageRemovedDevicesTurnEndsWhereItBroughtNothing(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	hosted, laptopId := world.hosted, world.laptop.sidecarId
+	desktop := hosted.device("desktop", hosted.ownerMemberId)
+	hosted.admitDevice(hosted.owner, desktop, 0)
+	hosted.mustPost(hosted.owner, bridge.SignedType_SIGNED_INDEXER_SET, hosted.hostedIndexerSet(desktop, false))
+	arriving, desktops, phones := testConfigId("on its way"), testConfigId("the desktop's"), testConfigId("the phone's")
+	for repoId, signer := range map[Id]testConfigDevice{arriving: world.laptop, desktops: desktop, phones: hosted.owner} {
+		hosted.mustPost(signer, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: hosted.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+		})
+	}
+	world.file(world.laptop, world.laptop)
+	revoke := func(device testConfigDevice) {
+		hosted.mustPost(hosted.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+			Header: hosted.header(), SidecarId: device.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, SinceN: hosted.n,
+		})
+	}
+	if storageRemovedBroughtNothing(hosted.log.State(), desktop.sidecarId, nil) {
+		t.Error("a device that stands lost its turn")
+	}
+	revoke(desktop)
+	for _, c := range []struct {
+		name    string
+		missing []Id
+		want    bool
+	}{
+		{name: "all is there", want: true},
+		{name: "another device's is on its way", missing: []Id{arriving}, want: true},
+		{name: "a repo of its own", missing: []Id{arriving, desktops}},
+		{name: "a repo that nobody brings", missing: []Id{phones}},
+	} {
+		if storageRemovedBroughtNothing(hosted.log.State(), desktop.sidecarId, c.missing) != c.want {
+			t.Errorf("%s: wanted %t", c.name, c.want)
+		}
+	}
+	revoke(world.laptop)
+	if storageRemovedBroughtNothing(hosted.log.State(), laptopId, nil) {
+		t.Error("what a device gave over was given up with nobody asked")
+	}
+	if endRemovedStorageTurn == nil {
+		t.Error("no removal ends a turn")
+	}
+}
+
+// The prompt of a yes that gives repos up counts what the call may give up and nothing else: each repo once, none that's
+// deleted or that the log doesn't have. Another person's own stays closed.
+func TestStorageLeaveCountsWhatTheYesGivesUp(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	hosted := world.hosted
+	general, mail, deleted := testConfigId("a general one"), testConfigId("the mailbox"), testConfigId("deleted")
+	for repoId, kind := range map[Id]protocol.RepoKind{general: protocol.RepoKind_REPO_KIND_GENERAL, mail: protocol.RepoKind_REPO_KIND_MAILBOX, deleted: protocol.RepoKind_REPO_KIND_GENERAL} {
+		hosted.mustPost(world.laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: hosted.header(), RepoId: repoId.Bytes(), Kind: kind})
+	}
+	hosted.mustPost(world.laptop, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: hosted.header(), RepoId: deleted.Bytes(), DeletionId: testConfigId("a deletion").Bytes(),
+	})
+	acl, err := hosted.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := []Id{general, mail, general, deleted, testConfigId("unknown")}
+	if leave := newStorageLeave(acl, hosted.ownerMemberId, asked); !slices.Equal(leave.repoIds, []Id{general, mail}) || !slices.Equal(leave.trashNames, []string{general.String()[:8], "mail"}) {
+		t.Errorf("the owner's: %+v", leave)
+	}
+	if leave := newStorageLeave(acl, testConfigId("another Owner"), asked); !slices.Equal(leave.repoIds, []Id{general, mail}) || !slices.Equal(leave.trashNames, []string{general.String()[:8]}) {
+		t.Errorf("another Owner's: %+v", leave)
+	}
+	if leave := newStorageLeave(nil, Id{}, asked); len(leave.repoIds) != 4 || len(leave.trashNames) != 4 {
+		t.Errorf("without a log: %+v", leave)
+	}
+}
+
+// Until a yes names what a device that gave its store over leaves behind, each call asks again whether it's lost: the person
+// is told to turn it on instead. A yes that was carried on from isn't asked about again, nor one from before the entry's end.
+func TestStorageWithoutAsksAgainWhetherTheDeviceIsLost(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	hosted, laptopId, moveId := world.hosted, world.laptop.sidecarId, NewId()
+	var none *storageWithoutRecord
+	first := &storageWithoutRecord{MigrationId: moveId, SidecarId: laptopId}
+	named := &storageWithoutRecord{MigrationId: moveId, SidecarId: laptopId, Named: true}
+	waits := &storageWithoutRecord{MigrationId: moveId, SidecarId: laptopId, Waits: true}
+	check := func(at string, wantFirst bool) {
+		t.Helper()
+		state := hosted.log.State()
+		if none.goesOn(state, moveId) || named.goesOn(state, NewId()) || waits.goesOn(state, moveId) {
+			t.Errorf("%s: goes on without a record of the move", at)
+		}
+		if first.goesOn(state, moveId) != wantFirst || !named.goesOn(state, moveId) {
+			t.Errorf("%s: the first yes goes on %t, the second %t", at, !wantFirst, named.goesOn(state, moveId))
+		}
+	}
+	check("before the entry", true)
+	world.file(world.laptop, world.laptop)
+	check("after the entry", false)
+	world.retire()
+	check("after its end", true)
 }
 
 // The device that the storage still comes from isn't removed in the ordinary way. As lost or stolen it is, before its merge

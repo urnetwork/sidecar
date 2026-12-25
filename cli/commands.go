@@ -254,6 +254,8 @@ type urCli struct {
 	markFileFromInternet func(path string) error
 	// The full-screen entry requires the terminal and session owners to register together.
 	harnessConsole *urHarnessConsole
+	// Its view ran, and said what stays above its pills.
+	harnessConsoleRan bool
 	// the instance's socket or pipe
 	socketPath func(instance string) (string, error)
 	// dials the daemon and sends the hello
@@ -489,6 +491,9 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 
 // Reports a command's error after its view has returned and released its terminal.
 func (self *urCli) commandExit(name string, err error) int {
+	if silent, ok := err.(*urExitError); ok && silent.err == nil {
+		return silent.code
+	}
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
 		reason := sidecar.RedactAuthKey(err.Error())

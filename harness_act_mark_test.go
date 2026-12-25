@@ -184,6 +184,18 @@ func (self *testActWorld) idleAfter(agent HarnessAgent) {
 	self.idle()
 }
 
+// Waits until none of agent's calls waits and each act has its result in the record, and agent rests. idleAfter would wait for the clock too,
+// where the agent still follows a device that was away.
+func (self *testActWorld) awaitResults(agent HarnessAgent) {
+	self.t.Helper()
+	held := agent.(*harnessAgent)
+	evsTestAwait(self.t, "each act has its result in the record", func() bool {
+		return len(held.harness.ParkedCalls(held.run.Id())) == 0 && len(held.run.openActs.atClose()) == 0
+	})
+	self.idleOf(agent)
+	self.idle()
+}
+
 // The person asks for the mail to recipient, and the agent's model calls the tool once. A later answer of the model is only text.
 func (self *testActWorld) ask(recipient string) {
 	self.t.Helper()
@@ -587,7 +599,7 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			world.ask("dan@example.test")
 			world.awaitSent(world.keeper, 3, asked)
 			// Dan's mail has its result by now, and Carol's may still be on the way into the record
-			world.idleAfter(world.keeper)
+			world.awaitResults(world.keeper)
 			world.clock.Advance(1)
 			world.restart()
 			world.ask("eve@example.test")

@@ -262,12 +262,12 @@ func NewEvsEngine(ctx context.Context, host *sidecar.ServiceHost, settings *EvsS
 	if self.holds == nil {
 		self.holds = NewHoldCache(host.Blobs, clock, nil)
 	}
-	self.heads = NewHeadStore(clock, host.ClockCheck, host.Redis, settings, log)
+	self.heads = NewHeadStore(clock, host.RequestClock(), host.Redis, settings, log)
 	self.records = NewRecordCache(settings)
-	self.batches = NewBatchWriter(cancelCtx, clock, host.ClockCheck, blobs, self.records, settings, log)
+	self.batches = NewBatchWriter(cancelCtx, clock, host.RequestClock(), blobs, self.records, settings, log)
 	self.overlays = NewOverlayChains(self.heads, settings)
 	self.locator = NewRecordLocator(blobs, nil)
-	self.folder = NewFolder(cancelCtx, clock, host.ClockCheck, blobs, host.Budget, self.heads, self.records, self.locator, self.repos, priceTable, settings, log)
+	self.folder = NewFolder(cancelCtx, clock, host.RequestClock(), blobs, host.Budget, self.heads, self.records, self.locator, self.repos, priceTable, settings, log)
 	self.generations = NewGenerationRecords(settings, clock)
 	self.segments = NewSegmentLocator(blobs)
 	if self.drops, err = NewDropTable(host, blobs, settings.Drop, log); err != nil {
@@ -627,7 +627,8 @@ func (self *EvsEngine) authenticate(request *EvsRequest) bool {
 
 // Whether this process's clock is sure: known and within §11.8's 50 ms. A host with no check is unsure.
 func (self *EvsEngine) clockSure() bool {
-	return self.host.ClockCheck != nil && self.host.ClockCheck.Sure()
+	clockCheck := self.host.RequestClock()
+	return clockCheck != nil && clockCheck.Sure()
 }
 
 // An id in a path or query: 32 lowercase hex characters, the form object keys and query values take

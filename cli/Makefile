@@ -26,7 +26,7 @@ ENGINE_TARGETS ?= darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 # beside it on a release branch (§4.9).
 GO_APPS ?=
 GO_APPS_ROOT ?= $(patsubst %/cmd/gotoolchain/main.go,%,$(firstword $(wildcard ../v*/cmd/gotoolchain/main.go ../cmd/gotoolchain/main.go)))
-.PHONY: build engine go-apps
+.PHONY: build engine enclave go-apps
 
 build:
 	@test -n "$(GO_APPS)" || { echo "make build: name the OUT of make go-apps in GO_APPS, or GO_APPS=none" >&2; exit 2; }
@@ -49,6 +49,12 @@ engine:
 		env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch GOEXPERIMENT=greenteagc \
 			$(GO) build -trimpath -tags ur_engine -ldflags "-w -s" -o "$(OUT)/$$os/$$arch/ur-engine$$suffix" ./ur-engine ; \
 	done
+
+# The enclave image's ur (enclave/image/README.md), with the tag that puts the daemon's guest in it, at
+# <directory>/linux/amd64/ur-enclave. It builds no Go apps. build/enclave/inputs.sh runs it.
+enclave:
+	env GOFLAGS=-mod=readonly GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOEXPERIMENT=greenteagc \
+		$(GO) build -trimpath -tags ur_enclave -ldflags "-w -s" -o "$(OUT)/linux/amd64/ur-enclave" ./ur
 
 go-apps:
 	cd "$(GO_APPS_ROOT)" && env GOFLAGS=-mod=readonly GOWORK=off $(GO) run ./cmd/gotoolchain build \

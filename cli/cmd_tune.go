@@ -96,7 +96,7 @@ func runUrTune(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case form("stop"):
 		return runUrTuneAct(ctx, cli, tuning.MethodStop, params, asJson)
 	case form("go"):
-		confirmed, err := confirmOnTty(cli, "Go on with this tuning?")
+		confirmed, err := confirmUrTune(cli, "Go on with this tuning?", "Nothing started.")
 		if err != nil || !confirmed {
 			return err
 		}
@@ -104,7 +104,7 @@ func runUrTune(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case form("use"):
 		return runUrTuneUse(ctx, cli, params)
 	case form("back"):
-		confirmed, err := confirmOnTty(cli, sidecar.HarnessSanitize(fmt.Sprintf("Use the release's settings for %s again?", params.Model)))
+		confirmed, err := confirmUrTune(cli, sidecar.HarnessSanitize(fmt.Sprintf("Use the release's settings for %s again?", params.Model)), "Nothing changed.")
 		if err != nil || !confirmed {
 			return err
 		}
@@ -117,13 +117,26 @@ func runUrTune(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		params.Text = urOptionString(options, "--text")
 		return runUrTuneSend(ctx, cli, params, urOptionString(options, "--out"), asJson)
 	case form("forget"):
-		confirmed, err := confirmOnTty(cli, "Remove this tuning and its runs from this computer? Settings in use stay in use.")
+		confirmed, err := confirmUrTune(cli, "Remove this tuning and its runs from this computer? Settings in use stay in use.", "Nothing removed.")
 		if err != nil || !confirmed {
 			return err
 		}
-		return cli.callDaemon(ctx, tuning.MethodForget, params, true, nil)
+		if err := cli.callDaemon(ctx, tuning.MethodForget, params, true, nil); err != nil {
+			return err
+		}
+		cli.printf("Removed.\n")
+		return nil
 	}
 	return runUrTuneStart(ctx, cli, params, form("--estimate"), asJson)
+}
+
+// Asks on the terminal, and prints declined after a no.
+func confirmUrTune(cli *urCli, question string, declined string) (bool, error) {
+	confirmed, err := confirmOnTty(cli, question)
+	if err == nil && !confirmed {
+		cli.printf("%s\n", declined)
+	}
+	return confirmed, err
 }
 
 // The limit from the two options, nil for none given.
@@ -231,7 +244,7 @@ func runUrTuneStart(ctx context.Context, cli *urCli, params *tuning.Params, only
 	}
 	fmt.Fprintf(tty, "%s\n", sidecar.HarnessSanitize(urTuneEstimateText(view)))
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Start, and spend at most %s?", params.Limit))
+	confirmed, err := confirmUrTune(cli, fmt.Sprintf("Start, and spend at most %s?", params.Limit), "Nothing started.")
 	if err != nil || !confirmed {
 		return err
 	}
@@ -380,8 +393,8 @@ func runUrTuneUse(ctx context.Context, cli *urCli, params *tuning.Params) error 
 		return errors.New("this tuning found no settings to use")
 	}
 	view := status.Tunings[0]
-	confirmed, err := confirmOnTty(cli, sidecar.HarnessSanitize(fmt.Sprintf("%s\nUse these settings for %s on your devices: %s?",
-		status.Summaries[view.Id.String()], view.Subject.Model, view.Result.Tuned.Arm)))
+	confirmed, err := confirmUrTune(cli, sidecar.HarnessSanitize(fmt.Sprintf("%s\nUse these settings for %s on your devices: %s?",
+		status.Summaries[view.Id.String()], view.Subject.Model, view.Result.Tuned.Arm)), "Nothing changed.")
 	if err != nil || !confirmed {
 		return err
 	}

@@ -73,6 +73,7 @@ func (self *storageUpgradeRun) recordClosed(repo *SidecarMigrationRepo, closed b
 	return self.save()
 }
 
+// The device's time, in milliseconds.
 func (self *storageUpgradeRun) nowMillis() int64 {
 	return self.mover.sidecar.clock.Now().UnixMilli()
 }

@@ -366,10 +366,10 @@ func TestAuthFeatureRequiredNamesAdmins(t *testing.T) {
 		t.Fatalf("a Member's Sidecar: %v", err)
 	}
 	statuses, err := memberSidecar.AuthFeatureStatuses()
-	if err != nil || len(statuses) != 6 {
+	if err != nil || len(statuses) != 7 {
 		t.Fatalf("the statuses: %v", err)
 	}
-	for i, name := range []string{"agent_repos", "compute_policy", "listeners", "enclaves", "implicit_tag_owners", "mail_rules"} {
+	for i, name := range []string{"agent_repos", "compute_policy", "listeners", "enclaves", "implicit_tag_owners", "mail_rules", "team_roles"} {
 		if statuses[i].Name != name || statuses[i].On || statuses[i].MayTurnOn {
 			t.Errorf("status %d: %+v", i, statuses[i])
 		}

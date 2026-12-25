@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -298,7 +299,8 @@ func TestMeasuredPositiveDataLimitIsAppliedBeforeMail(t *testing.T) {
 	mx := testMxDefaults()
 	mx.keywords = []string{"PIPELINING"}
 	leg := testTlsLegs()[0]
-	job := testJob("a small body\r\n", "bob")
+	// longer than what a second proves, 819 octets, and far under an hour's
+	job := testJob(strings.Repeat("a small body\r\n", 100), "bob")
 	for _, window := range []time.Duration{time.Second, time.Hour} {
 		prover.settings.DataConnectionTime = window
 		measure, err := prover.Measure(context.Background())

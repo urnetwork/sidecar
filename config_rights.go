@@ -63,6 +63,7 @@ const (
 	ConfigRoleRightsMemberMaxCount = 1024
 )
 
+// Registers the feature of team roles and the statements' rules that come with it.
 func init() {
 	registerAuthFeature(AuthFeatureTeamRoles, nil)
 	registerConfigStatementRule(configStatementRule{

@@ -35,32 +35,31 @@ func TestBilledOutsideOnlyOnAYoungYesForThisNetwork(t *testing.T) {
 		{name: "outside, too old", body: `{"tier":"pro","billed_outside_eea_uk":true}`, age: maxAge},
 		{name: "another network's answer", body: `{"tier":"pro","billed_outside_eea_uk":true}`, network: &other},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			instance, _, _ := enrolledInstance(t)
-			device := newTestStorageSidecar(t, instance, NewId())
-			clock := newHarnessTestClock()
-			device.clock = clock
-			if c.body != "" {
-				limits := &QuotaLimits{}
-				if err := json.Unmarshal([]byte(c.body), limits); err != nil {
-					t.Fatal(err)
-				}
-				network := c.network
-				if network == nil {
-					network = device.enrolledNetworkId()
-				}
-				device.setNetworkStorageLimits(network, limits)
+		t.Log(c.name)
+		instance, _, _ := enrolledInstance(t)
+		device := newTestStorageSidecar(t, instance, NewId())
+		clock := newHarnessTestClock()
+		device.clock = clock
+		if c.body != "" {
+			limits := &QuotaLimits{}
+			if err := json.Unmarshal([]byte(c.body), limits); err != nil {
+				t.Fatal(err)
 			}
-			clock.Advance(c.age)
-			models := device.computeNetworkModels(NewComputePolicyView(nil, true))
-			if models.outsideEuAndUk != c.want {
-				t.Fatalf("outside is %t, want %t", models.outsideEuAndUk, c.want)
+			network := c.network
+			if network == nil {
+				network = device.enrolledNetworkId()
 			}
-			reason := inferTeePlacementOf(models, nil).refusal(nil)
-			if c.want != (reason == "") || !c.want && !strings.Contains(reason, "anonymous_eu") {
-				t.Fatalf("the gate says %q", reason)
-			}
-		})
+			device.setNetworkStorageLimits(network, limits)
+		}
+		clock.Advance(c.age)
+		models := device.computeNetworkModels(NewComputePolicyView(nil, true))
+		if models.outsideEuAndUk != c.want {
+			t.Fatalf("outside is %t, want %t", models.outsideEuAndUk, c.want)
+		}
+		reason := inferTeePlacementOf(models, nil).refusal(nil)
+		if c.want != (reason == "") || !c.want && !strings.Contains(reason, "anonymous_eu") {
+			t.Fatalf("the gate says %q", reason)
+		}
 	}
 }
 

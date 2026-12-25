@@ -506,7 +506,7 @@ func (self *CloudWorld) followEnclaveVm(guest *cloudWorldEnclaveGuest) error {
 	if err != nil {
 		return err
 	}
-	restore := guest.vm.Sidecar().InstallAuthority(fs98Authority{ConfigAuthority: follower.Authority()})
+	restore := guest.vm.Sidecar().InstallAuthority(follower.Authority())
 	guest.stateLock.Lock()
 	defer guest.stateLock.Unlock()
 	guest.follower = follower

@@ -76,6 +76,7 @@ func (self *storageComponent) mergeNumber(ctx context.Context, service StorageHe
 	return look, number, err
 }
 
+// Trusts the hosted service's log where the person entered its number, while no change-over runs.
 func (self *storageComponent) confirmMergeNumber(ctx context.Context, service StorageHeld, network bool, number string) error {
 	if !self.merge.judgeLock.TryLock() {
 		// the change-over runs, and it began with a trusted log

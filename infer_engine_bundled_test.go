@@ -41,13 +41,14 @@ func TestBundledEngineAnswersAndGoesOn(t *testing.T) {
 	runId := NewId()
 	request := testInferRequest("local-gemma-4-e2b-off", "")
 	request.RunId = &runId
-	want := []InferEventKind{InferEventStart, InferEventText, InferEventText, InferEventUsage, InferEventEnd}
+	want := []InferEventKind{InferEventStart, InferEventText, InferEventUsage, InferEventEnd}
 	events, err := router.Infer(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	all := testInferDrain(t, events)
-	if kinds := testInferKinds(all); !slices.Equal(kinds, want) || testInferText(all) != "echo: hello" {
+	// its two texts arrive as one where the reader was behind
+	if kinds := testInferKinds(all); !slices.Equal(slices.Compact(slices.Clone(kinds)), want) || testInferText(all) != "echo: hello" {
 		t.Fatalf("events %v, text %q", kinds, testInferText(all))
 	}
 	next := *request

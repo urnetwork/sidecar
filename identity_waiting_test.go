@@ -14,7 +14,7 @@ import (
 func TestADeviceWaitsOnlyWhereTheWholeLogDoesNotNameIt(t *testing.T) {
 	net := newTestConfigNet(t)
 	added := net.device("a new phone", net.ownerMemberId)
-	api := &SidecarApi{}
+	api := &SidecarApi{now: time.Now}
 	api.SetByJwt(testMemberClientJwt(net.networkId, net.ownerMemberId, nil))
 	client := &ConfigClient{}
 	device := &Sidecar{
@@ -171,7 +171,7 @@ func TestAReadOfTheLogWithoutAFollowerFails(t *testing.T) {
 func TestADeviceThatWasNeverLetInStandsUnread(t *testing.T) {
 	net := newTestConfigNet(t)
 	added := net.device("a new phone", net.ownerMemberId)
-	api := &SidecarApi{}
+	api := &SidecarApi{now: time.Now}
 	api.SetByJwt(testMemberClientJwt(net.networkId, net.ownerMemberId, nil))
 	client := &ConfigClient{}
 	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), cheapKeychainSettings(), newTestClock())

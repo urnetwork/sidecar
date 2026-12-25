@@ -1294,7 +1294,7 @@ compute-8:
   owner: DESIGN-COMPUTE §14.6 (§6.7)
 compute-9:
   service: compute (the collateral cache)
-  store: Redis {cmpc_<sha256>} (collateral items by hash) and {cmpv} (the signed compute policy a process holds, and the highest version seen)
+  store: Redis {cmpc_<sha256>} (collateral items by hash), {cmpv} (the signed compute policy a process holds) and {cmpv}:v (the highest version seen)
   sees: "collateral items by hash (public vendor data), and the public signed compute policy; no requester"
   why: devices verify evidence against vendors' collateral without each asking the vendor (DESIGN-COMPUTE §5.7)
   ttl: each item's expiry

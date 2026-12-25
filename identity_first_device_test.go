@@ -8,6 +8,7 @@ package sidecar_test
 import (
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,18 +33,23 @@ type testFirstDeviceWorld struct {
 	admission *sidecartest.AdmissionNet
 	owner     *sidecartest.AdmissionDevice
 	host      *sidecartest.Fs98Host
+	// ends it before the test does, for one that has a network for each case
+	close func()
 }
 
 func newTestFirstDeviceWorld(t *testing.T) *testFirstDeviceWorld {
 	t.Helper()
 	net := sidecartest.NewNet(t.Context(), nil)
-	t.Cleanup(net.Close)
 	world := sidecartest.NewFs98World(t, net, nil)
-	t.Cleanup(world.Close)
+	end := sync.OnceFunc(func() {
+		world.Close()
+		net.Close()
+	})
+	t.Cleanup(end)
 	admission := world.Admission()
 	owner := admission.Owner()
 	return &testFirstDeviceWorld{
-		t: t, world: world, admission: admission, owner: owner,
+		t: t, world: world, admission: admission, owner: owner, close: end,
 		host: world.AddHost("owner laptop", owner.MemberId, owner, 0),
 	}
 }
@@ -190,6 +196,7 @@ func TestTheFirstPlaceIsTheConsentRulesOwn(t *testing.T) {
 		if consented := admission.Consented(laptop, memberId); consented == c.takes {
 			t.Errorf("the invited laptop after it: consented %t", consented)
 		}
+		world.close()
 	}
 }
 

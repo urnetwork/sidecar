@@ -226,6 +226,10 @@ func TestAJoinedStoresReposAreFollowed(t *testing.T) {
 			t.Fatal(err)
 		}
 		world.retainNoEarlierPin()
+		// no leaf of the group's tree yet, so it takes the next one late too
+		if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(joined.gkmWorldDevice)); err != nil {
+			t.Errorf("the next key's late delivery: %v", err)
+		}
 		if err := joined.client.SyncRepo(world.ctx, world.repoId); err != nil {
 			t.Errorf("the refresh: %v", err)
 		}

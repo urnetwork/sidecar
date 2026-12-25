@@ -14,8 +14,10 @@ import (
 // A Sidecar whose follower follows client, and what UpdateRequired answered at each upgrade_required it told.
 func testUpgradeHoldSidecar(client *ConfigClient) (*Sidecar, chan bool) {
 	device := &Sidecar{
+		log:            NewNoopLogger(),
 		lifecycle:      sidecarLifecycle{state: SidecarStateOnline, generation: 1},
 		eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
+		log:            NewNoopLogger(),
 	}
 	// a new device's follower doesn't stand yet
 	follower := &SidecarConfigFollower{sidecar: device, client: client, state: NewMonitorValue(SidecarConfigFollowerCatchingUp)}

@@ -1,0 +1,764 @@
+{
+ "tls12-aes-bdat": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key12-aes/1",
+   "witness_bits": 549644,
+   "constraints": 546406,
+   "statement_byte_count": 599,
+   "sha256": "db53f5ab4cbcc017331112355f4bb19e12132e1bb1448e820171f66eed2100c0",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "af5d62a2770f8a9536ef2219c8d7dd27f38bdc545892b930fbd55185d3e7982a",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 1,
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 66718,
+   "constraints": 55655,
+   "statement_byte_count": 868,
+   "sha256": "e5589ffb3cd1ccbe6258df3cf7e464aa7ea76b9af54783944606dbd6d4a9b1f8",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "af5d62a2770f8a9536ef2219c8d7dd27f38bdc545892b930fbd55185d3e7982a",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 1,
+   "circuit": "smtpproof/msg12-aes/1",
+   "witness_bits": 218978,
+   "constraints": 220256,
+   "statement_byte_count": 1322,
+   "sha256": "585f1a54ed8bcc678bdb98146861b3c721687c395b61b6e1ffc2c16797951b19",
+   "reply_count": 3,
+   "header_record_count": 1,
+   "key_commitment": "af5d62a2770f8a9536ef2219c8d7dd27f38bdc545892b930fbd55185d3e7982a",
+   "carry_out": "c10614e66d7015e3c39081c7952a2895fd4618db33d516bfd5782d74c7db6c87",
+   "templates": [
+    "BDAT 497 LAST\r\n",
+    "QUIT\r\n"
+   ]
+  }
+ ],
+ "tls12-aes-data": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key12-aes/1",
+   "witness_bits": 550050,
+   "constraints": 546812,
+   "statement_byte_count": 596,
+   "sha256": "9649bd542a8b8b925e9a07943a6b48590dbb4220e61a1fb74a63c535b69f5d53",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 2,
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 64684,
+   "constraints": 52798,
+   "statement_byte_count": 910,
+   "sha256": "f27d420ee1415ba77374974ef38e9295a7fb1c5c6a22312a0a397a02c9f96624",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n",
+    "DATA\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 2,
+   "circuit": "smtpproof/msg12-aes/1",
+   "witness_bits": 221759,
+   "constraints": 222365,
+   "statement_byte_count": 1296,
+   "sha256": "555939949b66a4ca203f6020fc01d3d2c2f8c58adff374a6d213701a65f0acf8",
+   "reply_count": 4,
+   "header_record_count": 1,
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_out": "907108502577073afc30d34f2ac9de9be4755ec6122710d4642b110051aab550"
+  },
+  {
+   "index": 4,
+   "mode": 2,
+   "circuit": "smtpproof/body12-aes/1",
+   "witness_bits": 89211,
+   "constraints": 87713,
+   "statement_byte_count": 645,
+   "sha256": "814d6f599c201509794c211f095a8cf671804aa6fefc686fa8407dad7d63b2d9",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_in": "d75df55c84e8bbd1a2bc61ed50279d4ff3af9586b9bfb6a503ac10442d5aec72",
+   "carry_out": "779cbb73eb49b7751d0c405560d0d562e1257320619e06b1ca192acba023dd34"
+  },
+  {
+   "index": 5,
+   "mode": 2,
+   "circuit": "smtpproof/body12-aes/1",
+   "witness_bits": 89211,
+   "constraints": 87713,
+   "statement_byte_count": 645,
+   "sha256": "f94efa9fc38f3bb8ce6db2e64ef61b7f77a54db9582b75030608d32901ce63d8",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_in": "779cbb73eb49b7751d0c405560d0d562e1257320619e06b1ca192acba023dd34",
+   "carry_out": "bd677a0b5965906129620eccf975a936ceffc3e22e55d976614d15197049d2dd"
+  },
+  {
+   "index": 6,
+   "mode": 2,
+   "circuit": "smtpproof/body12-aes/1",
+   "witness_bits": 89211,
+   "constraints": 87713,
+   "statement_byte_count": 645,
+   "sha256": "cc01c29cd5aa88eb1bf8c7012abcf01a0f6874dbe32a308848bddd0ea53dae67",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_in": "bd677a0b5965906129620eccf975a936ceffc3e22e55d976614d15197049d2dd",
+   "carry_out": "866bd21fa2923cac742c0d7b2ad745caa954f5c68123d5a290e4a68e3437bad0"
+  },
+  {
+   "index": 7,
+   "mode": 2,
+   "circuit": "smtpproof/body12-aes/1",
+   "witness_bits": 91267,
+   "constraints": 88080,
+   "statement_byte_count": 721,
+   "sha256": "db35316a89ec9511a68c9926b84e047c7c1fe2ca31d02975f57310ae5a669ac6",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_in": "866bd21fa2923cac742c0d7b2ad745caa954f5c68123d5a290e4a68e3437bad0",
+   "carry_out": "3f8c1f98888ed82cd32474893fc4a78c94eb9600f76809485b1170bf7cfa3c9a",
+   "templates": [
+    ".\r\n",
+    "QUIT\r\n"
+   ]
+  }
+ ],
+ "tls12-aes-groups-bdat": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key12-aes/1",
+   "witness_bits": 550074,
+   "constraints": 546836,
+   "statement_byte_count": 596,
+   "sha256": "7e09622b1b9afc349071ace3a49069bc432618769fd95e91e65d39c2ed314081",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 1,
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 59966,
+   "constraints": 53323,
+   "statement_byte_count": 719,
+   "sha256": "42ae70f57ec26ddf367eed5f1d1d18b0a4c0c8f05aa58b8f13747a31042e0131",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 1,
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 49964,
+   "constraints": 45952,
+   "statement_byte_count": 655,
+   "sha256": "d829f0d5e916fc43633ddd1b320b81c0fe4fea4217e7f52016b91cbef3d5d554",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
+   "templates": [
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 4,
+   "mode": 1,
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 50016,
+   "constraints": 46006,
+   "statement_byte_count": 657,
+   "sha256": "c2506fa83e2cf1cba002e52071ebd55b6216ad7cca2030d2a06901273fb75467",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
+   "templates": [
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 5,
+   "mode": 1,
+   "circuit": "smtpproof/msg12-aes/1",
+   "witness_bits": 398775,
+   "constraints": 410593,
+   "statement_byte_count": 1733,
+   "sha256": "5815a420b965e41f37e39165c2097d29c05ff9ef5e269d92a57f272d6cffc02d",
+   "reply_count": 1,
+   "header_record_count": 2,
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
+   "carry_out": "d21e72130dbe24b04d1e17608b3c1d09ee4c1b6e05b0cf8e8991df068c9c3eff",
+   "templates": [
+    "BDAT 1694 LAST\r\n"
+   ]
+  },
+  {
+   "index": 6,
+   "mode": 1,
+   "circuit": "smtpproof/hdr12-aes/1",
+   "witness_bits": 296042,
+   "constraints": 267468,
+   "statement_byte_count": 1338,
+   "sha256": "755e99fb91cc570e42f1fb6059a0190f3bc3f8383e199ddbf5adb831307ce02e",
+   "reply_count": 0,
+   "header_record_count": 2,
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
+   "carry_in": "d21e72130dbe24b04d1e17608b3c1d09ee4c1b6e05b0cf8e8991df068c9c3eff",
+   "carry_out": "af8111a182abab87080d6c9e487acbefa64f11b949bce780ecfc267adbf9a126",
+   "templates": [
+    "QUIT\r\n"
+   ]
+  }
+ ],
+ "tls13-aes-bdat": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key13-aes/1",
+   "witness_bits": 624378,
+   "constraints": 622604,
+   "statement_byte_count": 488,
+   "sha256": "1ac94037f391470cdf39253cee993e24dcc4987fb6584f9d814c5207f1298baa",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "c4b33a26bdfe9b8b22ee44efd701c436336cee80990425a21fbc6ffed58aeb73",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 1,
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 67726,
+   "constraints": 56560,
+   "statement_byte_count": 736,
+   "sha256": "155799a641b22b9e959e586d8afa3bc79fd19d272f22f753c6ff56f794ddd04b",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "c4b33a26bdfe9b8b22ee44efd701c436336cee80990425a21fbc6ffed58aeb73",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 1,
+   "circuit": "smtpproof/msg13-aes/1",
+   "witness_bits": 219748,
+   "constraints": 220925,
+   "statement_byte_count": 1176,
+   "sha256": "2de774b0127fe6c39394404dd96866d81a743e47a83c9723a0a313255e775fd0",
+   "reply_count": 3,
+   "header_record_count": 1,
+   "key_commitment": "c4b33a26bdfe9b8b22ee44efd701c436336cee80990425a21fbc6ffed58aeb73",
+   "carry_out": "9e590f0fd2e40d46146789747f218d75dd3b4168d7e8f9377d5e787bf7a4106c",
+   "templates": [
+    "BDAT 497 LAST\r\n",
+    "QUIT\r\n"
+   ]
+  }
+ ],
+ "tls13-aes-data": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key13-aes/1",
+   "witness_bits": 624368,
+   "constraints": 622594,
+   "statement_byte_count": 488,
+   "sha256": "fbb6c72cf9a405ea39341ee7b20c244363e41c5df51bb1dc775fffdc4ae4f086",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 2,
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 65691,
+   "constraints": 53710,
+   "statement_byte_count": 774,
+   "sha256": "624e635bef74cf531d155bc3335cef7a70d27788bb1947178c0f519432563ca9",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n",
+    "DATA\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 2,
+   "circuit": "smtpproof/msg13-aes/1",
+   "witness_bits": 222772,
+   "constraints": 223262,
+   "statement_byte_count": 1160,
+   "sha256": "80ac785f5bd4d65133c2a967a381e92edcfee2a418928cee9e1d8a55ad0d0b9a",
+   "reply_count": 4,
+   "header_record_count": 1,
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_out": "636dd6ccbb28322426d4cbd4f8196a9c6880f0be24ca8ec089fa96139f7f46c1"
+  },
+  {
+   "index": 4,
+   "mode": 2,
+   "circuit": "smtpproof/body13-aes/1",
+   "witness_bits": 89655,
+   "constraints": 88037,
+   "statement_byte_count": 537,
+   "sha256": "92e1aa11444ac4972ba4aef1bf47dcffaac8a33711cff8fc1652af188010a6cc",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_in": "d75df55c84e8bbd1a2bc61ed50279d4ff3af9586b9bfb6a503ac10442d5aec72",
+   "carry_out": "f8e351ac147da527aa647e0a891fe7af83bf5de19fdc38ff0ec9e7b629499414"
+  },
+  {
+   "index": 5,
+   "mode": 2,
+   "circuit": "smtpproof/body13-aes/1",
+   "witness_bits": 89655,
+   "constraints": 88037,
+   "statement_byte_count": 537,
+   "sha256": "9144a712cad090f87d07baf3d494e8f40ada9236c2a77654d39d5a7a0b52671c",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_in": "f8e351ac147da527aa647e0a891fe7af83bf5de19fdc38ff0ec9e7b629499414",
+   "carry_out": "861d9d5f5badb33cd0bcee60be869b6a1670e5833f44c57db05c87ce63422847"
+  },
+  {
+   "index": 6,
+   "mode": 2,
+   "circuit": "smtpproof/body13-aes/1",
+   "witness_bits": 89655,
+   "constraints": 88037,
+   "statement_byte_count": 537,
+   "sha256": "86567e2a20b576d89f1e3cf1135bf625a96565ac1e5e9159cbdf0c2c9f14b0f3",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_in": "861d9d5f5badb33cd0bcee60be869b6a1670e5833f44c57db05c87ce63422847",
+   "carry_out": "45083fd2450293cd2c1327f9c8f7b356b6bf35f0a6b6dfb0c8bfcca936fcf627"
+  },
+  {
+   "index": 7,
+   "mode": 2,
+   "circuit": "smtpproof/body13-aes/1",
+   "witness_bits": 91711,
+   "constraints": 88420,
+   "statement_byte_count": 599,
+   "sha256": "f66b32b868bcae14bb662d452b6baeb6cf51bafe27bc23cfd5ac48fbf5024340",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_in": "45083fd2450293cd2c1327f9c8f7b356b6bf35f0a6b6dfb0c8bfcca936fcf627",
+   "carry_out": "eef37e47edd0cfbaff972bd66c7126ec7d3ce45024d3639009d8c4dcfe611021",
+   "templates": [
+    ".\r\n",
+    "QUIT\r\n"
+   ]
+  }
+ ],
+ "tls13-aes-groups-bdat": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key13-aes/1",
+   "witness_bits": 624359,
+   "constraints": 622585,
+   "statement_byte_count": 488,
+   "sha256": "0aa1c4b7840fd951cd1153eee61ba46f8ea0d33a91e14ad1aee906776d8703d4",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 1,
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 60974,
+   "constraints": 54212,
+   "statement_byte_count": 604,
+   "sha256": "fe550591f483a8256af3258f4adc648e1bf29571e59c9e35d4ed4d5e1db24957",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 1,
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 50499,
+   "constraints": 46368,
+   "statement_byte_count": 540,
+   "sha256": "faa415cb4a885956627bc7cd0cf42775c6996bace56f74852430a52c5651bf95",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
+   "templates": [
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 4,
+   "mode": 1,
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 50551,
+   "constraints": 46422,
+   "statement_byte_count": 542,
+   "sha256": "129c2b38b3439b890ed0c866dc26f12b852e79e4c9c68948765f5eb472d75f2a",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
+   "templates": [
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 5,
+   "mode": 1,
+   "circuit": "smtpproof/msg13-aes/1",
+   "witness_bits": 401430,
+   "constraints": 411547,
+   "statement_byte_count": 1611,
+   "sha256": "c260aa5f9ab3d5e638c935a650d4c13cae25dc061dfbfbc5e10fc9d0606f4ef0",
+   "reply_count": 1,
+   "header_record_count": 2,
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
+   "carry_out": "5cb1b26ee4e389d9d9d269391a22d2c0715e60ab3efd25f27e6ff1db1a60e163",
+   "templates": [
+    "BDAT 1694 LAST\r\n"
+   ]
+  },
+  {
+   "index": 6,
+   "mode": 1,
+   "circuit": "smtpproof/hdr13-aes/1",
+   "witness_bits": 296486,
+   "constraints": 267800,
+   "statement_byte_count": 1223,
+   "sha256": "7846f16391fe384421ce827184c8fe3a70b9210efec9501918bd2d9f34bbdc51",
+   "reply_count": 0,
+   "header_record_count": 2,
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
+   "carry_in": "5cb1b26ee4e389d9d9d269391a22d2c0715e60ab3efd25f27e6ff1db1a60e163",
+   "carry_out": "62a651541728e30339253bdc3025ba24a3fb172f27d5034ea1e082c917422761",
+   "templates": [
+    "QUIT\r\n"
+   ]
+  }
+ ],
+ "tls13-chacha-bdat": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key13-chacha/1",
+   "witness_bits": 649085,
+   "constraints": 649309,
+   "statement_byte_count": 488,
+   "sha256": "de0835198027d17122344b3e5d3a2ba3d196fc0b3cc69a88c0da305ee3ce423b",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "dcef565504d8f942c3e1870265ac972e66d89e07b7ab262f3f1769e0dbee4975",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 1,
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 119994,
+   "constraints": 120668,
+   "statement_byte_count": 736,
+   "sha256": "b9263195c7b824cb47e9d0227790777a946c18a953333cadf2875b634a8612e0",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "dcef565504d8f942c3e1870265ac972e66d89e07b7ab262f3f1769e0dbee4975",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 1,
+   "circuit": "smtpproof/msg13-chacha/1",
+   "witness_bits": 331018,
+   "constraints": 360163,
+   "statement_byte_count": 1176,
+   "sha256": "c599a0b9543830ad0b5ef4944f457b03be50feddd6b3b77c425391447bb2b7e9",
+   "reply_count": 3,
+   "header_record_count": 1,
+   "key_commitment": "dcef565504d8f942c3e1870265ac972e66d89e07b7ab262f3f1769e0dbee4975",
+   "carry_out": "f679612e72dfebee44a5c16e3026dcb2e4a4bcc885f1bf4325c757bb24574ae1",
+   "templates": [
+    "BDAT 497 LAST\r\n",
+    "QUIT\r\n"
+   ]
+  }
+ ],
+ "tls13-chacha-data": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key13-chacha/1",
+   "witness_bits": 649152,
+   "constraints": 649376,
+   "statement_byte_count": 488,
+   "sha256": "0ede68b93e42b0cdf92649ab36dce3587f6aa06d9c657a8be81a6a5e4d679b75",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 2,
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 126953,
+   "constraints": 127682,
+   "statement_byte_count": 774,
+   "sha256": "2835376a6f741c7f0710174d2b59467e663acc78dde68ba04cd3d712fdc2b63a",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n",
+    "DATA\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 2,
+   "circuit": "smtpproof/msg13-chacha/1",
+   "witness_bits": 322920,
+   "constraints": 352104,
+   "statement_byte_count": 1160,
+   "sha256": "1efad51f554d394575cd04c3ef1e8f3e64c70ac8f37ea7396409ef0fa2a387c0",
+   "reply_count": 4,
+   "header_record_count": 1,
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_out": "7b81b5f1cdff0d366699b148e049367f60984c0db6b8d94397a90c3ff04f8edc"
+  },
+  {
+   "index": 4,
+   "mode": 2,
+   "circuit": "smtpproof/body13-chacha/1",
+   "witness_bits": 115711,
+   "constraints": 115037,
+   "statement_byte_count": 537,
+   "sha256": "c1b3facb2d3514ae4d3e54daf46fcc4adfe33d1bbe688906473a76181787e19c",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_in": "d75df55c84e8bbd1a2bc61ed50279d4ff3af9586b9bfb6a503ac10442d5aec72",
+   "carry_out": "f0a9ef58e9029e44729a78289cf7123deab5772ab44613c82f1b85f367760959"
+  },
+  {
+   "index": 5,
+   "mode": 2,
+   "circuit": "smtpproof/body13-chacha/1",
+   "witness_bits": 115711,
+   "constraints": 115037,
+   "statement_byte_count": 537,
+   "sha256": "7681a0e4de9e6fe66c7c37bf47efd72da5d8c2131162190f3a6f417261c505d4",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_in": "f0a9ef58e9029e44729a78289cf7123deab5772ab44613c82f1b85f367760959",
+   "carry_out": "2c80b4fdef5b88595dde397b27ecfc0ac24e8d27c1723aa3e0e72b8ed8df482c"
+  },
+  {
+   "index": 6,
+   "mode": 2,
+   "circuit": "smtpproof/body13-chacha/1",
+   "witness_bits": 115711,
+   "constraints": 115037,
+   "statement_byte_count": 537,
+   "sha256": "f23391fb95f5b773ff1149bee7873f68582a8df732b066bb1fab6379aae81508",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_in": "2c80b4fdef5b88595dde397b27ecfc0ac24e8d27c1723aa3e0e72b8ed8df482c",
+   "carry_out": "6567ddfae0c59a5ac79d529041bbbc549d6241ec028e6b35261a87427e92f379"
+  },
+  {
+   "index": 7,
+   "mode": 2,
+   "circuit": "smtpproof/body13-chacha/1",
+   "witness_bits": 135755,
+   "constraints": 135148,
+   "statement_byte_count": 599,
+   "sha256": "a610217c483f8dbb29e3151f0b31ea789cef55413b869344d5405e413c77e79f",
+   "reply_count": 0,
+   "header_record_count": 1,
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_in": "6567ddfae0c59a5ac79d529041bbbc549d6241ec028e6b35261a87427e92f379",
+   "carry_out": "b5e201612a294f2c38bb615705e503c766ba2521f9230129507879f4ba7fb210",
+   "templates": [
+    ".\r\n",
+    "QUIT\r\n"
+   ]
+  }
+ ],
+ "tls13-chacha-groups-bdat": [
+  {
+   "index": 1,
+   "mode": 0,
+   "circuit": "smtpproof/key13-chacha/1",
+   "witness_bits": 649125,
+   "constraints": 649349,
+   "statement_byte_count": 488,
+   "sha256": "d6e9ecaf482c31d4037448d0c3529858f767210c9c8898e505fa31956e29f406",
+   "reply_count": 0,
+   "header_record_count": 0,
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
+   "templates": [
+    "EHLO o1.out.relay.example\r\n"
+   ]
+  },
+  {
+   "index": 2,
+   "mode": 1,
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 99478,
+   "constraints": 99648,
+   "statement_byte_count": 604,
+   "sha256": "5e95b5973c8b3db8661e0a50cea88162d434b77e58f53fedde9e8f221403a9bb",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
+   "templates": [
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n"
+   ]
+  },
+  {
+   "index": 3,
+   "mode": 1,
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 83226,
+   "constraints": 82835,
+   "statement_byte_count": 540,
+   "sha256": "f6fc269e795211fa4988a52fbe916ba6f3054a75d25242236edcc744bf5c6b76",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
+   "templates": [
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 4,
+   "mode": 1,
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 83278,
+   "constraints": 82889,
+   "statement_byte_count": 542,
+   "sha256": "eceb901572d601ad2bd3782626a04f0e16a397f950e85940a3f04c90d824191e",
+   "reply_count": 1,
+   "header_record_count": 0,
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
+   "templates": [
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
+   ]
+  },
+  {
+   "index": 5,
+   "mode": 1,
+   "circuit": "smtpproof/msg13-chacha/1",
+   "witness_bits": 536656,
+   "constraints": 601651,
+   "statement_byte_count": 1611,
+   "sha256": "8b3b3b7687433b85a3aaa2f0872032046c7e21741db58fe1dc7c54b3cc7ff4d3",
+   "reply_count": 1,
+   "header_record_count": 2,
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
+   "carry_out": "d6ccbcdfbc0532d4198ba73b594bbbb69f919a3b12d527b6189948c5380b336e",
+   "templates": [
+    "BDAT 1694 LAST\r\n"
+   ]
+  },
+  {
+   "index": 6,
+   "mode": 1,
+   "circuit": "smtpproof/hdr13-chacha/1",
+   "witness_bits": 388244,
+   "constraints": 394090,
+   "statement_byte_count": 1223,
+   "sha256": "e08763c881daf5020c1199a8257dbc0363c26fa3cd5c40ed6dbac607192a44ce",
+   "reply_count": 0,
+   "header_record_count": 2,
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
+   "carry_in": "d6ccbcdfbc0532d4198ba73b594bbbb69f919a3b12d527b6189948c5380b336e",
+   "carry_out": "3c63dbed763f7b3c422f8a2271e0437950adaf452298882404181039b5f9f7e2",
+   "templates": [
+    "QUIT\r\n"
+   ]
+  }
+ ]
+}

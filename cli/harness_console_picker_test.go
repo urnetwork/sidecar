@@ -138,23 +138,22 @@ func TestUrHarnessSaysWhyThereIsNoModel(t *testing.T) {
 		{name: "a named model", params: &sidecar.HarnessAgentParams{Model: "local-fixture-off"}, err: missing, listing: none},
 		{name: "another refusal", params: &sidecar.HarnessAgentParams{}, err: other, listing: none},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {c.listing}}}
-			cli, _, _ := testUrModelsCli(t, stand)
-			err := cli.orNoModel(t.Context(), c.params, c.err)
-			if calls, _, _ := stand.recorded(); len(calls) != c.calls {
-				t.Errorf("calls %v", calls)
+		t.Log(c.name)
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {c.listing}}}
+		cli, _, _ := testUrModelsCli(t, stand)
+		err := cli.orNoModel(t.Context(), c.params, c.err)
+		if calls, _, _ := stand.recorded(); len(calls) != c.calls {
+			t.Errorf("calls %v", calls)
+		}
+		if !c.says {
+			if err != c.err {
+				t.Errorf("the refusal became %v", err)
 			}
-			if !c.says {
-				if err != c.err {
-					t.Errorf("the refusal became %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork has no models") || !strings.Contains(err.Error(), "ur plan connect") {
-				t.Errorf("no model says %v", err)
-			}
-		})
+			return
+		}
+		if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork has no models") || !strings.Contains(err.Error(), "ur plan connect") {
+			t.Errorf("no model says %v", err)
+		}
 	}
 }
 

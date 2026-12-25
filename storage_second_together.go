@@ -140,6 +140,20 @@ func (self *storageSecondRun) pairs() []*SidecarMigrationPair {
 	return pairs
 }
 
+// What makes this device an admin of the network's vault, nothing where it is one. Another device of the person's made
+// that vault, and only an admin of it closes a merge stream there; a consented device of its owner may add itself (§8.8).
+func storageSecondVaultAdmin(there *protocol.AclRepo, ownId Id) []storageSecondStatement {
+	if storageRepoAdminIs(there, ownId) {
+		return nil
+	}
+	return []storageSecondStatement{{
+		signedType: bridge.SignedType_SIGNED_REPO_ADMIN,
+		body: &protocol.RepoAdmin{
+			RepoId: there.GetRepoId(), SidecarId: ownId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+		},
+	}}
+}
+
 // Merges a pair and compares, until nothing is missing. What can't be carried is counted, and stays here.
 func (self *storageSecondRun) bringPair(ctx context.Context, pair *SidecarMigrationPair) error {
 	if pair.Compared {
@@ -159,6 +173,11 @@ func (self *storageSecondRun) bringPair(ctx context.Context, pair *SidecarMigrat
 	}
 	merge := StorageMerges().Lookup(pair.Kind)
 	if pair.Kind == protocol.RepoKind_REPO_KIND_VAULT {
+		if admins := storageSecondVaultAdmin(hostedAcl.Repo(pair.WithRepoId), self.identity.SidecarId); len(admins) != 0 {
+			if err := self.mover.fileAt(ctx, self.hosted, admins...); err != nil {
+				return err
+			}
+		}
 		seam, err := self.vaultSeam()
 		if err != nil {
 			return err

@@ -350,10 +350,15 @@ func testConfigHeadSha256(configVersion uint64) []byte {
 // The entry of a base over rows at the tip's next position, without moving the tip, its rows published. The rows
 // carry the settings the head's ServiceSettings compile to, as a writer's do (DESIGN-DETAILS 5.2.3), and the header
 // the repos its own change shrinks at the entry's time, as the reader under test computes them standing at the tip
-// (QD-746); a header that reader cannot build a state from carries none.
+// (QD-746); a header that reader cannot build a state from carries none. The acl's lists are in a compile's order, by id,
+// which a reader that opens no head holds the repos to.
 func (self *testConfigNet) makeBase(signer testConfigDevice, rows *bridge.ProjectionRows, foldedThrough uint64, configVersion uint64, threshold uint32) []byte {
 	rows = proto.Clone(rows).(*bridge.ProjectionRows)
 	rows.Settings = ConfigProjectionSettings(self.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))])
+	if acl, err := configRowsAcl(rows); err == nil {
+		aclSortRows(acl)
+		rows.Acl = testConfigMarshal(self.t, acl)
+	}
 	rowsBytes := testConfigMarshal(self.t, rows)
 	rowsSha256 := sha256.Sum256(rowsBytes)
 	self.source.rows[rowsSha256] = rowsBytes

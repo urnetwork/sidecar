@@ -85,6 +85,10 @@ func TestEverySmtpSenderNumberMustBePositive(t *testing.T) {
 		for _, value := range []int64{0, -1} {
 			settings := validSidecarSettings()
 			field := reflect.ValueOf(settings.Connect.SmtpSender).Elem().Field(i)
+			if !field.CanInt() {
+				// a switch, which holds no number
+				continue
+			}
 			field.SetInt(value)
 			if err := settings.validate(); !errors.Is(err, errInvalidSettings) {
 				t.Errorf("%s at %d: %v", fields.Field(i).Name, value, err)

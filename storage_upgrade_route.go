@@ -39,6 +39,7 @@ type storageHostedView struct {
 	hosted bool
 }
 
+// What the list of repos at the hosted service is made of.
 type storageHostedReposArgs struct {
 	// Where the list is kept.
 	Store func() (SidecarStore, error)
@@ -93,6 +94,7 @@ type storageHostedReposFile struct {
 	RepoIds []byte `json:"repo_ids,omitempty"`
 }
 
+// A list that reads its file when it is first asked.
 func newStorageHostedRepos(args *storageHostedReposArgs) *storageHostedRepos {
 	return &storageHostedRepos{args: args, asking: make(chan struct{}, 1), repoIds: map[Id]bool{}}
 }
@@ -118,6 +120,7 @@ func (self *storageHostedRepos) loadWithLock() {
 	}
 }
 
+// The list from its file, empty where there is none yet.
 func readStorageHostedRepos(store SidecarStore) (*storageHostedReposFile, error) {
 	reader, err := store.Open(storageHostedReposFileName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -139,6 +142,7 @@ func readStorageHostedRepos(store SidecarStore) (*storageHostedReposFile, error)
 	return file, nil
 }
 
+// Writes the list down, or removes its file where nothing is in it.
 func (self *storageHostedRepos) keepWithLock() {
 	err := func() error {
 		store, err := self.args.Store()
@@ -206,6 +210,7 @@ func (self *storageHostedRepos) any() bool {
 	return len(self.repoIds) != 0
 }
 
+// Adds the repos, and tells those who follow the list where one is new.
 func (self *storageHostedRepos) add(repoIds ...Id) {
 	changed := func() bool {
 		self.stateLock.Lock()
@@ -250,6 +255,7 @@ func (self *storageHostedRepos) hasLog() bool {
 	return self.logThere
 }
 
+// Keeps whether the hosted service has the network's log.
 func (self *storageHostedRepos) setLog(there bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -286,6 +292,7 @@ func (self *storageHostedRepos) wake() {
 	self.wakeFor(false)
 }
 
+// Asks anew what is at the hosted service, while a move is under way and unless that was asked just now.
 func (self *storageHostedRepos) wakeFor(silent bool) {
 	view := self.args.View()
 	if view == nil || !self.moving(view) {
@@ -318,6 +325,7 @@ func (self *storageHostedRepos) wakeFor(silent bool) {
 	}()
 }
 
+// Whether the last question is long enough ago.
 func (self *storageHostedRepos) restedWithLock() bool {
 	return self.askedAt.IsZero() || storageHostedReposAskInterval <= self.args.Clock.Now().Sub(self.askedAt)
 }
@@ -476,30 +484,35 @@ func (self *storageHostedLogClient) heard(err error) {
 	}
 }
 
+// See ConfigLogClient.
 func (self *storageHostedLogClient) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	projection, err := self.log.ReadConfigProjection(ctx, after)
 	self.heard(err)
 	return projection, err
 }
 
+// See ConfigLogClient.
 func (self *storageHostedLogClient) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
 	pin, err := self.log.PublishConfigBase(ctx, base)
 	self.heard(err)
 	return pin, err
 }
 
+// See ConfigLogClient.
 func (self *storageHostedLogClient) PostConfigReseed(ctx context.Context, upload *ConfigReseedUpload) (*ConfigReseedAnswer, error) {
 	answer, err := self.log.PostConfigReseed(ctx, upload)
 	self.heard(err)
 	return answer, err
 }
 
+// See ConfigLogClient.
 func (self *storageHostedLogClient) PostConfigDelta(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
 	pin, err := self.log.PostConfigDelta(ctx, signed)
 	self.heard(err)
 	return pin, err
 }
 
+// See ConfigLogClient.
 func (self *storageHostedLogClient) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
 	pin, err := self.log.PostConfigProjection(ctx, base)
 	self.heard(err)
@@ -520,6 +533,7 @@ func (self *Sidecar) hostedRepos() *storageHostedRepos {
 	return tracker.hostedRepos
 }
 
+// The list as a Sidecar keeps it.
 func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 	device := tracker.sidecar
 	sidecar := device.Value()
@@ -618,7 +632,10 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 		if err := home.Err(); err != nil || storageRefHosted(inUse) {
 			return err
 		}
-		return evsAt(sidecar, home.Evs()).callMessage(ctx, &evsCall{
+		endpoint := home.Evs()
+		// home's own word, and not where that sends the call
+		endpoint.repoRoute = nil
+		return evsAt(sidecar, endpoint).callMessage(ctx, &evsCall{
 			route: "GET /evs/v1/repos/{repo_id}", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId),
 			repoId: repoId, role: evsScopeRead,
 		}, nil)

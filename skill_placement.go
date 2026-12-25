@@ -157,6 +157,7 @@ func (self *skillPlace) put(placement *templateEvalPlacement) error {
 	return nil
 }
 
+// Writes one file under root, with the folders above it.
 func writePlaced(root *os.Root, name string, content string) error {
 	if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
 		return err
