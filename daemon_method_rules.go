@@ -499,6 +499,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	// the harness's own token for its model calls, which its credential command asks for from under it: an agent's shell
 	// gets one bound to its own run, and no other (GatewayServer.mintToken)
 	"gateway.token":                           methodSecret | methodAsksAncestry,
+	"git.front":                               methodPersonOnly,
 	"git.run":                                 methodContent | methodAsksAncestry | methodTaints,
 	"git.status":                              methodPlain,
 	"git_hosts.host.check":                    methodPersonOnly | methodAsksAncestry,

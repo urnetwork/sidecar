@@ -107,6 +107,7 @@ func newHarnessWeakToolSet(settings *HarnessSettings, registry *HarnessToolRegis
 	}
 	set := &harnessToolSet{noJobs: !settings.jobsEnabled()}
 	for _, name := range names {
+		name = registry.frontEnd(name, profile, ceiling)
 		if set.noJobs && harnessJobControl(name) {
 			continue
 		}

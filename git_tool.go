@@ -111,6 +111,8 @@ type GitTool struct {
 	clientOf func() *Id
 	// Where unsupported commands are counted, nil for nowhere.
 	counts *GitUnsupportedCounts
+	// The tool is ur jj, on the same worktrees and under the same rules (jj_run.go).
+	jj bool
 }
 
 // The tool over the Harness's network, with settings (DefaultGitSettings where nil).
@@ -142,7 +144,7 @@ func NewGitTool(harness *Harness, settings *GitSettings) *GitTool {
 
 // See HarnessTool.
 func (self *GitTool) Name() string {
-	return HarnessToolGit
+	return gitFrontName(self.jj)
 }
 
 // The outside hosts of a call, and the person whose agents these are, each nil for none.
@@ -158,6 +160,9 @@ func (self *GitTool) outside() (gitHostSource, func(ctx context.Context) (*GitPe
 
 // See HarnessTool.
 func (self *GitTool) Description() string {
+	if self.jj {
+		return harnessJjDescription
+	}
 	if hosts, _ := self.outside(); hosts != nil {
 		return harnessGitDescription + gitHostToolDescription
 	}
@@ -166,6 +171,9 @@ func (self *GitTool) Description() string {
 
 // See HarnessTool.
 func (self *GitTool) Schema() []byte {
+	if self.jj {
+		return []byte(harnessJjSchema)
+	}
 	return []byte(harnessGitSchema)
 }
 
@@ -185,7 +193,7 @@ func (self *GitTool) RunTier(call *HarnessCall, args []byte) string {
 	if err != nil {
 		return HarnessToolTierWrite
 	}
-	parsed, err := gitParseArgs(argv)
+	parsed, err := gitParseFront(self.jj, argv)
 	if err != nil || !parsed.Reads {
 		return HarnessToolTierWrite
 	}
@@ -408,10 +416,10 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	parsed, err := gitParseArgs(argv)
+	parsed, err := gitParseFront(self.jj, argv)
 	unsupported := (*GitUnsupportedError)(nil)
 	if errors.As(err, &unsupported) {
-		if unsupported.Flag == "" && unsupported.Command != "" && self.counts != nil {
+		if unsupported.Flag == "" && unsupported.Command != "" && self.counts != nil && !self.jj {
 			// counted by name alone; a count that fails to keep fails nothing of the answer
 			self.counts.Count(unsupported.Command)
 		}
@@ -483,7 +491,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		outside = &gitHostCall{HarnessRun: run, source: hosts, directory: opened.mainDirectory, mark: func() error { return gitMarkUntrusted(fileSystem) }, away: publishes}
 		connectHost, pushHost = outside.connect, outside.push
 	}
-	if personOf != nil && gitCommandCommits(parsed.Command) {
+	if personOf != nil && (parsed.jj || gitCommandCommits(parsed.Command)) {
 		if committer == nil {
 			committer = &GitCommitter{}
 		}
@@ -502,11 +510,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	result := GitRun(ctx, &GitRunArgs{
 		observedBranch: call.run.noteProgramGit,
-		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect, Worktrees: worktrees,
+		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
 		connectHost: connectHost, pushHost: pushHost,
 		Committer: committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
-	if self.harness != nil && result.ExitCode == 0 && (parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
+	if self.harness != nil && result.ExitCode == 0 && (parsed.jj && !parsed.Reads || parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
 		if active, ok := self.harness.Agent(agentId); ok {
 			if agent, ok := active.(*harnessAgent); ok && agent.run == run {
 				details, _ := result.Details.(*GitMergeDetails)

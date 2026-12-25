@@ -52,6 +52,8 @@ const (
 var (
 	// Another command holds the state's lock.
 	errJjLocked = errors.New("another ur jj is running in this repository; if none is, remove .git/ur/jj/lock")
+	// A linked worktree by the main one's name, whose change the two would share.
+	errJjDefaultTaken = errors.New("ur jj calls the main folder's workspace default: give this worktree another folder name")
 	// An operation that does not read.
 	errJjOperationInvalid = errors.New("ur jj's own state in .git/ur/jj does not read")
 	// An operation that is unknown, or named by too few digits.

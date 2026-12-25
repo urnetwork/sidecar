@@ -1,4 +1,13 @@
-// ur jj (DESIGN-THIRD-PASS.md 52.3, D-JJ-3): stock jj on an evs repo.
+// ur jj (DESIGN-THIRD-PASS.md 52.3, 52.4, D-JJ-3): the bundled jj on an evs repo, and stock jj set up for one.
+//
+//	ur jj [--network=<net>] <jj argument>...
+//	                      the bundled jj in a git repository, its arguments passed on as given to the daemon's git.run, as
+//	                      ur git's are (cmd_git.go). It needs no jj installed and keeps nothing in a .jj folder
+//	ur jj agents [--on | --off]
+//	                      whether the agents on this device work with jj in git's place, which the person alone changes. It
+//	                      holds from the daemon's next start
+//
+// The rest is for the person's own jj:
 //
 //	ur jj setup [<dir>]   tells the jj repository <dir> is in, else the working directory, who this sidecar commits as:
 //	                      user.name, user.email and where `jj git push -c` makes its bookmarks (the root's
@@ -26,12 +35,30 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// The forms of ur jj that are ur's own, by docopt; every other is the bundled jj's.
+var urJjOwnCommand = &urCommand{
+	name: "jj",
+	usage: "  ur jj setup [<dir>] [--network=<net>] [--agent=<label>] [--json]\n" +
+		"  ur jj agents [--on | --off] [--network=<net>]",
+	run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
+		if urOptionBool(options, "agents") {
+			return runUrJjAgents(ctx, cli, options)
+		}
+		return runUrJj(ctx, cli, options)
+	},
+}
+
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "jj",
-		usage:   "  ur jj setup [<dir>] [--network=<net>] [--agent=<label>] [--json]",
-		summary: "set up a jj repository to push to a ur:// repo as this sidecar",
-		run:     runUrJj,
+		usage:   "  ur jj [--network=<net>] <jj-argument>...\n" + urJjOwnCommand.usage,
+		summary: "the bundled jj on EVS, and your own jj set up to push to a ur:// repo as this sidecar",
+		raw: func(ctx context.Context, cli *urCli, args []string) int {
+			if 0 < len(args) && (args[0] == "setup" || args[0] == "agents") {
+				return cli.runCommand(ctx, urJjOwnCommand, append([]string{"jj"}, args...))
+			}
+			return runUrGitFront(ctx, cli, "ur jj", args, true)
+		},
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urJjMethods)
 }
@@ -104,6 +131,30 @@ func urJjIdentityOf(hosted *sidecar.Sidecar, params *urJjIdentityParams) (*urJjI
 type urJjSetupReport struct {
 	*sidecar.EvsJjSetupResult
 	urJjIdentityReply
+}
+
+// ur jj agents: see the file header.
+func runUrJjAgents(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network, _ := options.String("--network")
+	params := &sidecar.DaemonGitFrontParams{Network: network}
+	on, off := urOptionBool(options, "--on"), urOptionBool(options, "--off")
+	if on || off {
+		params.Jj = &on
+	}
+	reply := &sidecar.DaemonGitFrontResult{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGitFront, params, false, reply); err != nil {
+		return err
+	}
+	name := "git"
+	if reply.Jj {
+		name = "jj"
+	}
+	if on || off {
+		cli.printf("agents on this device work with %s once the daemon has started again\n", name)
+		return nil
+	}
+	cli.printf("agents on this device work with %s\n", name)
+	return nil
 }
 
 // The person's jj, from the PATH.

@@ -237,6 +237,20 @@ type GitParsedArgs struct {
 	Args []string
 	// Whether the command writes nothing.
 	Reads bool
+	// The argv is ur jj's, which GitRun reads itself.
+	jj bool
+}
+
+// Reads argv as the front end a call takes: git's, or ur jj's (jj_args.go).
+func gitParseFront(jj bool, argv []string) (*GitParsedArgs, error) {
+	if !jj {
+		return gitParseArgs(argv)
+	}
+	parsed, err := jjParseArgs(argv)
+	if err != nil {
+		return nil, err
+	}
+	return &GitParsedArgs{Dir: parsed.Dir, Command: parsed.Command, Args: argv, Reads: parsed.Reads, jj: true}, nil
 }
 
 // Reads argv after `git`: see the file header. A refusal is a *GitUnsupportedError.
