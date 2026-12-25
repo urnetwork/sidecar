@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -238,4 +239,38 @@ func TestRecordEraseAllTakesNoMoreThanTheIndexHasRoomFor(t *testing.T) {
 		}
 	}
 	index.Sweep()
+}
+
+// The index side was away as the person erased a note, and another of their devices redacted a value in it before the next
+// try. The erasure takes the note's replacement too, which holds the rest of its words.
+func TestRecordEraseStoppedBeforeItBeganTakesWhatARedactionPutInItsPlace(t *testing.T) {
+	world, index, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	note := laptop.write(testRecordNote(nil, "the amber key of the boathouse"))[0]
+	away, open := true, index.Open(laptop.sidecarId)
+	laptop.record.SetEraseIndex(func(ctx context.Context, logId sidecar.Id) (sidecar.RecordEraseIndex, error) {
+		if away {
+			return nil, errTestEraseIndexKilled
+		}
+		return open(ctx, logId)
+	})
+	if _, err := laptop.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{note.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); !errors.Is(err, sidecar.ErrRecordEraseIndexUnavailable) {
+		t.Fatalf("an erasure with its index side away: %v", err)
+	}
+	desktop.redact("amber key")
+	desktop.attempt(4)
+	if text := testShareNote(t, desktop.shown(note.EntryId)); !strings.Contains(text, "boathouse") || strings.Contains(text, "amber key") {
+		t.Fatalf("the redacted note reads %q", text)
+	}
+	away = false
+	world.clock.Advance(sidecar.DefaultRecordEraserSettings().RetryInterval + time.Second)
+	if err := laptop.record.Eraser().ResumeDueForTest(t.Context()); err != nil {
+		t.Fatalf("at its next try: %v", err)
+	}
+	world.requireGone("boathouse", laptop, desktop)
+	if entry := desktop.shown(note.EntryId); !entry.State.KeyGone() || len(entry.Body) != 0 {
+		t.Fatalf("the note the person erased reads %s", entry.State)
+	}
 }

@@ -674,12 +674,11 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 		return nil, err
 	}
 	entryIds := slices.Clone(args.EntryIds)
-	if args.Reason != RecordErasureReasonRedaction {
-		// an entry a redaction rewrote goes with every replacement of it
-		entryIds = append(entryIds, reader.replacementsOf(args.LogId, entryIds)...)
-	}
 	slices.SortFunc(entryIds, Id.Cmp)
 	entryIds = slices.Compact(entryIds)
+	if args.Reason != RecordErasureReasonRedaction {
+		entryIds = reader.withReplacements(args.LogId, entryIds)
+	}
 	for _, entryId := range entryIds {
 		if entry, ok := reader.Entry(args.LogId, entryId); ok && entry.Header.Kind().Class() == RecordClassLog {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordEraseLogClass, entryId)
@@ -1631,6 +1630,13 @@ func (self *RecordEraser) runSteps(ctx context.Context, journal *recordEraseJour
 			return nil, err
 		}
 		journal.read = true
+		// a redaction may have rewritten an entry of it while it waited, as no erasure had taken the entry
+		if entryIds := reader.withReplacements(logId, journal.EntryIds); len(entryIds) != len(journal.EntryIds) {
+			journal.EntryIds, journal.TurnsNamed = entryIds, false
+			if !unjudged {
+				mark()
+			}
+		}
 	}
 	if unjudged {
 		if err := self.judge(ctx, journal, index); err != nil {
