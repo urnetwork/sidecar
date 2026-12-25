@@ -3825,7 +3825,10 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
                     to 10 min, until it stands. A signer who goes in turn is signed for the same way
           keys      the moved GroupForm's signer goes the same way: in the same turns a device that may form the group
-                    turns the repo's key once on the ladder the form carried (§10.5's merge row)
+                    turns the repo's key once on the ladder the form carried (§10.5's merge row). It asks who vouches
+                    for them apart from the history, again once whoever does may form the group no more, and turns the
+                    key whatever became of the history: also where it can prove none, or the store takes no signature
+                    for it. Keys that wait hold no base and shorten none's hold
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again
