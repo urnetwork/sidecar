@@ -199,6 +199,8 @@ type SearchSyncWanted struct {
 	CommitVersion uint64
 	// Its push's signed time_ms, at which the erasure set's signer is judged (§11.14's cut row).
 	SignedTimeMs int64
+	// Whether that push was a CUT, whose signer evs's reader has judged at the push's own auth pin.
+	Cut bool
 }
 
 // A bucket a replayed push rolled up.
@@ -343,6 +345,7 @@ type searchWantedWire struct {
 	Signer        string `json:"signer"`
 	CommitVersion uint64 `json:"commit_version,omitempty"`
 	SignedTimeMs  int64  `json:"signed_time_ms,omitempty"`
+	Cut           bool   `json:"cut,omitempty"`
 }
 
 // A manifest or plan that does not decode: derived state, dropped and derived again.
@@ -444,7 +447,7 @@ func searchWantedWireOf(wanted *SearchSyncWanted) searchWantedWire {
 	return searchWantedWire{
 		Path: wanted.Path, Version: wanted.Version, Sha256: hex.EncodeToString(wanted.ContentSha256[:]), Bytes: wanted.ByteCount,
 		All: wanted.Partition.All, StartDay: wanted.Partition.StartDay, Signer: hex.EncodeToString(wanted.Signer[:]),
-		CommitVersion: wanted.CommitVersion, SignedTimeMs: wanted.SignedTimeMs,
+		CommitVersion: wanted.CommitVersion, SignedTimeMs: wanted.SignedTimeMs, Cut: wanted.Cut,
 	}
 }
 
@@ -464,7 +467,7 @@ func (self searchWantedWire) wanted() (*SearchSyncWanted, error) {
 	return &SearchSyncWanted{
 		Path: self.Path, Version: self.Version, ContentSha256: sum, ByteCount: self.Bytes,
 		Partition: SearchCachePartition{All: self.All, StartDay: self.StartDay}, Signer: signer,
-		CommitVersion: self.CommitVersion, SignedTimeMs: self.SignedTimeMs,
+		CommitVersion: self.CommitVersion, SignedTimeMs: self.SignedTimeMs, Cut: self.Cut,
 	}, nil
 }
 

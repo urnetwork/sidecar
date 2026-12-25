@@ -60,6 +60,9 @@ type indexFileVersion struct {
 	// The push's signer and signed time_ms.
 	signerSidecarId Id
 	signedTimeMs    int64
+	// Whether that push was a CUT. evs's reader takes one only from a signer who administered the repo at the push's own
+	// auth pin (evs_verify_format2.go), whoever does now. A listing alone gives it.
+	cut bool
 }
 
 // Every index file at one ref version, and the head as of that version.
