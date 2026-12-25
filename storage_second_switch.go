@@ -394,6 +394,9 @@ func (self *storageSecondRun) takeUp(ctx context.Context) error {
 		if err := self.save(); err != nil {
 			return err
 		}
+		// told only now: a change-over that isn't through may be taken back
+		self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCut)
+		self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookActivated)
 	}
 	if failed != nil {
 		return failed

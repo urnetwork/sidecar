@@ -672,6 +672,7 @@ func (self *storageSecondRun) copyRepo(ctx context.Context, repo *SidecarMigrati
 		var err error
 		switch repo.Step {
 		case SidecarMigrationStepNone, SidecarMigrationStepInventoried:
+			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
 			next, err = SidecarMigrationStepPlaced, self.move.place(ctx, repo)
 		case SidecarMigrationStepPlaced:
 			next, err = SidecarMigrationStepCopied, self.move.copyRounds(ctx, repo)
