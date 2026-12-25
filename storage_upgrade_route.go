@@ -44,6 +44,8 @@ type storageHostedReposArgs struct {
 	Store func() (SidecarStore, error)
 	// nil while the device has verified no log.
 	View func() *storageHostedView
+	// Whether the store in use goes into the hosted one as a second device's does (storage_merge_home.go), nil for never.
+	Merging func() bool
 	// Which of repoIds the hosted store holds.
 	Ask func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error)
 	// Reads the log on from where it is now.
@@ -175,8 +177,18 @@ func (self *storageHostedRepos) keepWithLock() {
 	}
 }
 
+// Whether the store in use has the mark of a merge: the hosted store keeps another log than this one, and takes all of it
+// at once. A repo that opened there is under that log's word and keys, so no call goes there before this device follows it
+// (storageSecondRun.follow), and this store's log is never read there.
+func (self *storageHostedRepos) merging() bool {
+	return self.args.Merging != nil && self.args.Merging()
+}
+
 // Whether the repo is with the hosted store, as far as this device knows.
 func (self *storageHostedRepos) has(repoId Id) bool {
+	if self.merging() {
+		return false
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.loadWithLock()
@@ -185,6 +197,9 @@ func (self *storageHostedRepos) has(repoId Id) bool {
 
 // Whether any repo is.
 func (self *storageHostedRepos) any() bool {
+	if self.merging() {
+		return false
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.loadWithLock()
@@ -226,6 +241,9 @@ func (self *storageHostedRepos) remove(repoId Id) {
 
 // Whether the log is with the hosted store, as far as this device knows.
 func (self *storageHostedRepos) hasLog() bool {
+	if self.merging() {
+		return false
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.loadWithLock()
@@ -253,6 +271,9 @@ func (self *storageHostedRepos) clear() {
 
 // Whether a move is known of, from the log or from what a store said. Without one the hosted store is never asked.
 func (self *storageHostedRepos) moving(view *storageHostedView) bool {
+	if self.merging() {
+		return false
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.loadWithLock()
@@ -341,6 +362,10 @@ func (self *storageHostedRepos) askHeld(ctx context.Context, view *storageHosted
 	if err != nil {
 		return err
 	}
+	if self.merging() {
+		// begun meanwhile
+		return nil
+	}
 	repoIds := make([]Id, 0, len(there))
 	for repoId := range there {
 		repoIds = append(repoIds, repoId)
@@ -382,6 +407,9 @@ func (self *storageHostedRepos) overWithLock(view *storageHostedView) bool {
 // See storageRepoRoute. The store at home says of a repo of its own that it moved. Where it is silent the hosted store is
 // asked, and gkm at home, which gives no reason, has evs there asked.
 func (self *storageHostedRepos) left(ctx context.Context, repoId Id, err error) bool {
+	if self.merging() {
+		return false
+	}
 	if claim, ok := StorageMoveClaimOf(err); ok {
 		if claim.Mode != StorageModeHosted {
 			return false
@@ -418,6 +446,8 @@ func (self *storageHostedRepos) hostedGkm() (StorageEndpoint, error) {
 func (self *storageHostedRepos) heard(err error) bool {
 	claim, moved := StorageMoveClaimOf(err)
 	switch {
+	case moved && self.merging():
+		return false
 	case !moved:
 		if storeSilent(err) {
 			self.wakeFor(true)
@@ -525,8 +555,20 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 			return store, err
 		},
 		View: storageHostedViewOf(device),
-		Evs:  endpoint((*StorageStoreHandle).Evs),
-		Gkm:  endpoint((*StorageStoreHandle).Gkm),
+		Merging: func() bool {
+			sidecar := device.Value()
+			if sidecar == nil {
+				return false
+			}
+			record, err := sidecar.storageStateRecord()
+			if err != nil || record.StoreMerge == nil {
+				return false
+			}
+			state, err := sidecar.verifiedConfigState()
+			return err == nil && record.StoreMerge.of(state.genesisChain)
+		},
+		Evs: endpoint((*StorageStoreHandle).Evs),
+		Gkm: endpoint((*StorageStoreHandle).Gkm),
 		CatchUp: func(ctx context.Context) error {
 			sidecar, err := held()
 			if err != nil {

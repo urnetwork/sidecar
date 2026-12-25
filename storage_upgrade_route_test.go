@@ -153,3 +153,32 @@ func TestStorageHostedReposTellWhatCame(t *testing.T) {
 		t.Fatalf("told %d times", told)
 	}
 }
+
+// A second device's store goes over at once and under another log: nothing of it is looked up per repo, not by a list that
+// was kept, nor by an answer that was on its way as the merge began, and its log stays its own.
+func TestStorageHostedReposRestWhileAStoreIsMerged(t *testing.T) {
+	repoId, configRepoId := NewId(), NewId()
+	view := &storageHostedView{configRepoId: configRepoId, repoIds: []Id{configRepoId, repoId}, hosted: true}
+	stand := &testHostedStand{view: view, there: map[Id]bool{repoId: true, configRepoId: true}}
+	repos := newTestHostedRepos(t, newEvsTestStore(t), newEvsTestClock(), stand)
+	merging := false
+	repos.args.Merging = func() bool { return merging }
+	ask := repos.args.Ask
+	repos.args.Ask = func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
+		merging = true
+		return ask(ctx, configRepoId, repoIds)
+	}
+	repos.wakeForTest()
+	merged := &StorageLogMovedError{}
+	if len(stand.asked) != 1 || repos.heard(merged) || repos.left(t.Context(), repoId, merged) || repos.has(repoId) || repos.hasLog() {
+		t.Fatalf("asked %d times, %t, log %t", len(stand.asked), repos.has(repoId), repos.hasLog())
+	}
+	merging = false
+	if repos.any() || repos.hasLog() || stand.settled != 0 {
+		t.Fatalf("the merge left %v, log %t, settled %d", repos.repoIds, repos.hasLog(), stand.settled)
+	}
+	// taken back, or done: the lookup goes on
+	if !repos.heard(merged) || !repos.hasLog() {
+		t.Fatal("without a merge the log's word doesn't count")
+	}
+}
