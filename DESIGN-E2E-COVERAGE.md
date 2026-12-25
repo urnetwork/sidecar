@@ -1,12 +1,14 @@
 # Design use-case integration coverage
 
-## Where coverage stands (2026-12-24)
+## Where coverage stands (2026-12-25)
 
-[INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) now plans 623 cases, and each has its test. [Its section 11](INTEGRATION.md#11-the-schedule-area-by-area) lists, for each case, the variants the runner schedules, the further tests and what is not scheduled with its reason. Those tables are generated from the schedule and are the current state. They say what runs, not what passed: the pass counts come from the qualifying campaign that `tests/RUN-ALL.md` runs (INTEGRATION.md 10.7).
+[INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) now plans 623 cases, and each has its test. [Its section 11](INTEGRATION.md#11-the-schedule-area-by-area) lists, for each case, the variants the runner schedules, the further tests and what is not scheduled with its reason. Those tables are generated from the schedule and are the current state. On 2026-12-25 the schedule has 685 of the 713 planned variants and 619 further tests, and leaves out 58 tests or single variants, each with its reason. They say what runs, not what passed: the pass counts come from the qualifying campaign that `tests/RUN-ALL.md` runs (INTEGRATION.md 10.7), and a full pass was still running when this was written.
 
 Every test that INTEGRATION.md 10.5 maps to a named flow (F1 to F14), a Community storage row (L1 to L16) or a cloud wizard row (CW1 to CW6) is scheduled on every variant it plans, but one. [ENC-4](INTEGRATION.md#enc-4), for F12 and L12, waits for a second enclave provider, a persistent volume and a balance countdown, which no release has; its further tests hold what is built. [STORE-4](INTEGRATION.md#store-4)'s `store` variant, for F2, runs as `TestE2eUserStore4Erasure`.
 
 What no scheduled test gives, for any row, is the evidence of physical phones, Macs and Windows computers, of live accounts at other companies, and of T6's production-like mail and device wake. No live runner exists (INTEGRATION.md 10.8, item 8).
+
+The suite runs in Linux containers on the Mac that builds it, and some tests cannot run there: all 52 live legs, UPD-6 on a Mac and a Windows computer with a signed test release, INST-19 (no PowerShell in the image), OVR-7's step 3 (no promtool) and ENC-6's store on an encrypted disk of its own (no block device). The other tests left out wait for a feature that is not built, a release or an owner's decision, as section 11 says of each.
 
 The next section and the ledger from [Defect-finding test plan](#defect-finding-test-plan) on record runs from 2026-12-03 to 2026-12-05 on the revisions they name. They are kept as evidence. Their counts of cases, variants and passes, and what they call open, not scheduled or missing, are of those days. So are the tests they name: the later planned cases took in several of them, such as `TestE2eUserStart1HostedEnrollment`, which no longer stand under those names. The tables of flows and use cases between them are current where they carry a later date.
 
@@ -492,24 +494,24 @@ The original source inventory used Sidecar `ba4cdb97` and Server fixture `bc7013
 
 ### The cases that run each flow
 
-What the schedule holds on 2026-12-24, from `server/sidecare2e/scheduled-tests.txt` and INTEGRATION.md 10.5's map. A number counts a case's own test and its further ones. It says that a test is scheduled and nothing of whether it passed: a campaign's summary says that, and `server/sidecare2e/schedule_tables.py HOME` prints one area's tests by name. The reason of each test not scheduled is in the schedule.
+What the schedule holds on 2026-12-25, from `server/sidecare2e/scheduled-tests.txt` and INTEGRATION.md 10.5's map. A number counts a case's own test and its further ones. It says that a test is scheduled and nothing of whether it passed: a campaign's summary says that, and `server/sidecare2e/schedule_tables.py HOME` prints one area's tests by name. The reason of each test not scheduled is in the schedule.
 
 | Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
 | --- | --- | --- |
-| F1 | [START-1](INTEGRATION.md#start-1) 3 (hosted, island), [START-2](INTEGRATION.md#start-2) 4 (hosted, store), [START-3](INTEGRATION.md#start-3) 5 (hosted, store), [START-5](INTEGRATION.md#start-5) 6 (hosted, island), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [HOME-1](INTEGRATION.md#home-1) 5 (island), [TEAM-1](INTEGRATION.md#team-1) 6 (hosted), [TEAM-3](INTEGRATION.md#team-3) 4 (hosted), [SITE-5](INTEGRATION.md#site-5) 1 (node), [LIFE-6](INTEGRATION.md#life-6) 3 (two-versions), [DAY-2](INTEGRATION.md#day-2) 1 (default) | `TestE2eUserLife6HostedEvsProcessRollback` |
+| F1 | [START-1](INTEGRATION.md#start-1) 3 (hosted, island), [START-2](INTEGRATION.md#start-2) 4 (hosted, store), [START-3](INTEGRATION.md#start-3) 5 (hosted, store), [START-5](INTEGRATION.md#start-5) 7 (hosted, island), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [HOME-1](INTEGRATION.md#home-1) 5 (island), [TEAM-1](INTEGRATION.md#team-1) 6 (hosted), [TEAM-3](INTEGRATION.md#team-3) 4 (hosted), [SITE-5](INTEGRATION.md#site-5) 1 (node), [LIFE-6](INTEGRATION.md#life-6) 3 (two-versions), [DAY-2](INTEGRATION.md#day-2) 1 (default) | `TestE2eUserLife6HostedEvsProcessRollback` |
 | F2 | [STORE-1](INTEGRATION.md#store-1) 4 (hosted, island, store), [STORE-2](INTEGRATION.md#store-2) 2 (hosted, store), [STORE-3](INTEGRATION.md#store-3) 6 (hosted, island, store), [STORE-4](INTEGRATION.md#store-4) 3 (hosted, store), [STORE-5](INTEGRATION.md#store-5) 1 (hosted, store), [WEB-3](INTEGRATION.md#web-3) 4 (hosted), [REC-4](INTEGRATION.md#rec-4) 3 (hosted, store), [LIFE-5](INTEGRATION.md#life-5) 4 (hosted), [LIFE-6](INTEGRATION.md#life-6) 3 (two-versions), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-1](INTEGRATION.md#day-1) 1 (default), [DAY-4](INTEGRATION.md#day-4) 2 (default) | `TestE2eUserStore4` on store, `TestE2eUserLife6HostedEvsProcessRollback` |
 | F3 | [START-2](INTEGRATION.md#start-2) 4 (hosted, store), [START-3](INTEGRATION.md#start-3) 5 (hosted, store), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [TEAM-1](INTEGRATION.md#team-1) 6 (hosted), [TEAM-5](INTEGRATION.md#team-5) 3 (hosted), [LIFE-5](INTEGRATION.md#life-5) 4 (hosted), [DAY-2](INTEGRATION.md#day-2) 1 (default) | — |
 | F4 | [TEAM-7](INTEGRATION.md#team-7) 2 (hosted), [WEB-1](INTEGRATION.md#web-1) 6 (hosted, store), [WEB-2](INTEGRATION.md#web-2) 5 (hosted, store), [WEB-3](INTEGRATION.md#web-3) 4 (hosted), [LIFE-1](INTEGRATION.md#life-1) 4 (hosted), [DAY-1](INTEGRATION.md#day-1) 1 (default) | — |
 | F5 | [MAIL-4](INTEGRATION.md#mail-4) 5 (hosted), [MAIL-7](INTEGRATION.md#mail-7) 4 (hosted, store), [LIFE-2](INTEGRATION.md#life-2) 3 (hosted), [DAY-1](INTEGRATION.md#day-1) 1 (default), [MAILDNS-5](INTEGRATION.md#maildns-5) 1 (hosted), [MAILDNS-10](INTEGRATION.md#maildns-10) 2 (hosted), [MAILDNS-11](INTEGRATION.md#maildns-11) 1 (hosted, store) | — |
 | F6 | [HOME-9](INTEGRATION.md#home-9) 6 (island, store), [TEAM-7](INTEGRATION.md#team-7) 2 (hosted), [MAIL-1](INTEGRATION.md#mail-1) 3 (hosted, store), [MAIL-7](INTEGRATION.md#mail-7) 4 (hosted, store), [MAIL-8](INTEGRATION.md#mail-8) 1 (hosted), [LIFE-2](INTEGRATION.md#life-2) 3 (hosted), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-4](INTEGRATION.md#day-4) 2 (default), [MAILDNS-2](INTEGRATION.md#maildns-2) 1 (hosted, store), [MAILDNS-11](INTEGRATION.md#maildns-11) 1 (hosted, store) | — |
-| F7 | [HOME-2](INTEGRATION.md#home-2) 7 (hosted, island), [TEAM-4](INTEGRATION.md#team-4) 2 (hosted), [NET-1](INTEGRATION.md#net-1) 4 (hosted, island, store), [NET-2](INTEGRATION.md#net-2) 2 (hosted), [NET-3](INTEGRATION.md#net-3) 2 (hosted, store), [NET-4](INTEGRATION.md#net-4) 2 (hosted), [NET-5](INTEGRATION.md#net-5) 1 (fixture), [NET-7](INTEGRATION.md#net-7) 4 (hosted) | — |
+| F7 | [HOME-2](INTEGRATION.md#home-2) 7 (hosted, island), [TEAM-4](INTEGRATION.md#team-4) 2 (hosted), [NET-1](INTEGRATION.md#net-1) 6 (hosted, island, store), [NET-2](INTEGRATION.md#net-2) 2 (hosted), [NET-3](INTEGRATION.md#net-3) 2 (hosted, store), [NET-4](INTEGRATION.md#net-4) 2 (hosted), [NET-5](INTEGRATION.md#net-5) 1 (fixture), [NET-7](INTEGRATION.md#net-7) 4 (hosted) | — |
 | F8 | [START-7](INTEGRATION.md#start-7) 2 (hosted), [REC-1](INTEGRATION.md#rec-1) 4 (hosted, island, store), [REC-2](INTEGRATION.md#rec-2) 3 (hosted, island, store), [REC-3](INTEGRATION.md#rec-3) 2 (hosted), [REC-6](INTEGRATION.md#rec-6) 5 (recorded), [REC-7](INTEGRATION.md#rec-7) 1 (hosted), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-1](INTEGRATION.md#day-1) 1 (default), [INST-8](INTEGRATION.md#inst-8) 1 (default), [INST-13](INTEGRATION.md#inst-13) 1 (default), [INST-22](INTEGRATION.md#inst-22) 2 (default) | — |
-| F9 | [START-4](INTEGRATION.md#start-4) 9 (hosted, store), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [TEAM-2](INTEGRATION.md#team-2) 2 (hosted), [TEAM-5](INTEGRATION.md#team-5) 3 (hosted), [TEAM-9](INTEGRATION.md#team-9) 5 (hosted), [LIFE-4](INTEGRATION.md#life-4) 5 (hosted, store), [DAY-2](INTEGRATION.md#day-2) 1 (default) | `TestE2eUserLife4ConnectionsEnd` |
+| F9 | [START-4](INTEGRATION.md#start-4) 9 (hosted, store), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [TEAM-2](INTEGRATION.md#team-2) 2 (hosted), [TEAM-5](INTEGRATION.md#team-5) 3 (hosted), [TEAM-9](INTEGRATION.md#team-9) 5 (hosted), [LIFE-4](INTEGRATION.md#life-4) 6 (hosted, store), [DAY-2](INTEGRATION.md#day-2) 1 (default) | — |
 | F10 | [MAIL-2](INTEGRATION.md#mail-2) 5 (hosted, store), [MAIL-3](INTEGRATION.md#mail-3) 2 (hosted, store), [SITE-4](INTEGRATION.md#site-4) 1 (fixture), [SITE-6](INTEGRATION.md#site-6) 2 (node), [MAILDNS-3](INTEGRATION.md#maildns-3) 1 (hosted, store) | `TestE2eUserSite4Fill` |
 | F11 | [FIND-1](INTEGRATION.md#find-1) 5 (hosted, store), [FIND-4](INTEGRATION.md#find-4) 3 (hosted, store) | — |
 | F12 | [FIND-2](INTEGRATION.md#find-2) 3 (hosted, store), [ENC-4](INTEGRATION.md#enc-4) 2 (default) | `TestE2eUserEnc4` |
 | F13 | [TEAM-6](INTEGRATION.md#team-6) 3 (hosted), [DAY-2](INTEGRATION.md#day-2) 1 (default) | — |
-| F14 | [HOME-3](INTEGRATION.md#home-3) 6 (store), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [PAR-11](INTEGRATION.md#par-11) 2 (hosted, store) | — |
+| F14 | [HOME-3](INTEGRATION.md#home-3) 7 (store), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [PAR-11](INTEGRATION.md#par-11) 2 (hosted, store) | — |
 
 ## Assertions that need composed tests
 
@@ -588,13 +590,13 @@ Owner decision 816 (2026-12-01) keeps every EVS repo and object of a Community n
 
 ### The cases that run each use case of Community's storage
 
-As of 2026-12-24, counted as [the flows' cases](#the-cases-that-run-each-flow) are. Physical phones and desktops, removable media, the OS backups and T6 stay open, as the table above has them.
+As of 2026-12-25, counted as [the flows' cases](#the-cases-that-run-each-flow) are. Physical phones and desktops, removable media, the OS backups and T6 stay open, as the table above has them.
 
 | Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
 | --- | --- | --- |
 | L1 | [HOME-1](INTEGRATION.md#home-1) 5 (island), [LIFE-3](INTEGRATION.md#life-3) 2 (hosted, store) | — |
-| L2 | [HOME-3](INTEGRATION.md#home-3) 6 (store), [DAY-3](INTEGRATION.md#day-3) 2 (default) | — |
-| L3 | [HOME-3](INTEGRATION.md#home-3) 6 (store), [DAY-4](INTEGRATION.md#day-4) 2 (default) | — |
+| L2 | [HOME-3](INTEGRATION.md#home-3) 7 (store), [DAY-3](INTEGRATION.md#day-3) 2 (default) | — |
+| L3 | [HOME-3](INTEGRATION.md#home-3) 7 (store), [DAY-4](INTEGRATION.md#day-4) 2 (default) | — |
 | L4 | [HOME-5](INTEGRATION.md#home-5) 3 (hosted, island, store) | — |
 | L5 | [HOME-4](INTEGRATION.md#home-4) 10 (hosted, store) | — |
 | L6 | [HOME-7](INTEGRATION.md#home-7) 7 (store-to-hosted) | — |
@@ -606,7 +608,7 @@ As of 2026-12-24, counted as [the flows' cases](#the-cases-that-run-each-flow) a
 | L12 | [ENC-4](INTEGRATION.md#enc-4) 2 (default), [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc4`, `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
 | L13 | [HOME-11](INTEGRATION.md#home-11) 1 (island) | — |
 | L14 | [HOME-2](INTEGRATION.md#home-2) 7 (hosted, island) | — |
-| L15 | [HOME-3](INTEGRATION.md#home-3) 6 (store) | — |
+| L15 | [HOME-3](INTEGRATION.md#home-3) 7 (store) | — |
 | L16 | [HOME-9](INTEGRATION.md#home-9) 6 (island, store) | — |
 
 ## Cloud setup wizard (owner decision 817)
@@ -622,7 +624,7 @@ Owner decision 817 (2026-12-01) adds a wizard to the apps that signs in to the p
 | CW5 Delete a store holder | FS-145, FS-132, FS-138 | The delete is refused until the store moves, or runs only after an export offer and an explicit "delete the store too". |
 | CW6 A cloud account stops the VM | FS-143 | A test account whose quota or billing stops the VM, while the devices work from their caches and queues and the storage screen says why. |
 
-The cases that run each use case, as of 2026-12-24, on the stack's stand-ins for both clouds. The test accounts of the table above stay open.
+The cases that run each use case, as of 2026-12-25, on the stack's stand-ins for both clouds. The test accounts of the table above stay open.
 
 | Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
 | --- | --- | --- |
