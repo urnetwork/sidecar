@@ -2674,7 +2674,7 @@ A dispute is a claim only the device can check, so disputes alone never change t
 
 **Recording exits (QD-1775).** Keep the plan route and §30.8’s selected exit on the usage entry as RECORD §12 specifies, pending C-26.
 
-Each call, from the Harness or the gateway, is a `model_call` entry in its run (RECORD.md section 12's `ModelCallBody`) with the charge as `reported_micro_usd`, and for a TEE call the `AttestationResult` (§5.8) in a new field; a direct call records `route: "direct"`, the label `none` and the provider's usage, with no attestation. RECORD.md's reserved evidence level 4, `attested`, goes on a new `platform` field, naming the policy profile the TEE booted, only when §5 passed for that call; the model's name stays at level 2, `reported`, since no provider's evidence covers the serving code or the weights (§4.5) and D-RECORD-11 forbids presenting weaker evidence as attested. The receipt reads "attested platform (AP: Chutes trusted), model as the provider names it".
+Each call, from the Harness or the gateway, is a `model_call` entry in its run (RECORD.md section 12's `ModelCallBody`) with the charge as `reported_micro_usd`, and for a TEE call the `AttestationResult` (§5.8) in a new field; a direct call records `route: "direct"`, the label `none` and the provider's usage, with no attestation. The entry of a TEE or direct call names the call's own request id, the `subject_ref` of its charge (§9.4), so a person can get from a charge to the run it paid for and back; the gateway's names its front's response id instead, which joins it to the harness's own hooks. RECORD.md's reserved evidence level 4, `attested`, goes on a new `platform` field, naming the policy profile the TEE booted, only when §5 passed for that call; the model's name stays at level 2, `reported`, since no provider's evidence covers the serving code or the weights (§4.5) and D-RECORD-11 forbids presenting weaker evidence as attested. The receipt reads "attested platform (AP: Chutes trusted), model as the provider names it".
 
 ```proto
 message ModelCallBody {                     // RECORD.md section 12, extended
@@ -12875,7 +12875,9 @@ fields    ask: the person's request in their words, at most 300 characters; goal
 when      a strong harness: on each new prompt, never a steer or follow-up, the agent's first plan comes before its
           first W tool, which until then answers "write what you understood first: work_plan's goal, done,
           first_pass and deadline", deadline unless the run has none (§35.6);
-          it may read first, with R tools; a weak harness: the fields are offered and never required, unless the
+          it may read first, with R tools; agent_summary, the agent's own account of its work, which the Harness
+          asks for whatever the prompt is (§20.6), and the filing the end check asks for (§36.7) wait for no
+          plan; a weak harness: the fields are offered and never required, unless the
           bench finds the model gains from them (Q-INTENT-2)
 prompt    the strong harness's prompt asks for it in one paragraph: say what the person wants, beyond the words, and what
           they would expect done with it; prefer the person's words, their instructions and the record to
@@ -13213,7 +13215,10 @@ ahead     any call may start as one with background: true, an argument every too
           becomes a job only once it has started, so its approval and keys hold as for any call
 tools     job_read(id, from?, lines?): its output so far, or its result once it ended
           job_wait(ids, any|all, timeout): returns when one or all have ended, or at the timeout with those
-          ended so far, for an agent with nothing else to do
+          ended so far, for an agent with nothing else to do; the ended jobs' own messages come with its answer,
+          never as one more turn after it
+once      a job's message whose whole result a job tool's answer in the same run already gave names the job, its
+          call, how it ended and the tool that gave it, and not the result again
           job_stop(id): ends it as its tool's own stop does, keeping its output so far
 limits    the hosts' capacity admits each job (§35.15), and a backstop stops runaway launches: 8 jobs at once
           per agent, or the logical cores of the hosts the agent may place work on if that is more (Q-PAR-6);
@@ -17368,7 +17373,8 @@ export    a copy saved to another place or app: Save to Files and Open in… on 
           picker on Android, a save panel on desktops, Downloads on ur.io
 console   Export writes a copy to a path the person types, the current folder and the file's name offered,
           never over an existing file without asking; Share isn't offered at a terminal, which has no share
-          sheet (Q-OPEN-9)
+          sheet (Q-OPEN-9); on the card of an image or an archive, which no editor shows (39.14), Enter exports
+          it, and `ur open` of one asks at once where the copy goes
 line      under both, "Exported files are no longer protected by sidecar.": the plaintext leaves sidecar's
           encrypted storage, so no redaction, erasure or access rule reaches the copy
 who       the person's own acts, in the app's UI or the console, never an agent's; each is recorded, an
@@ -22985,6 +22991,7 @@ The safety classifier's decision (K-60) is no such pause. It takes seconds and t
 2. one after the latest compaction summary;
 3. one at the tail, moving with each call;
 4. a fourth, where a turn added more blocks than the lookback reaches, at the previous request's tail, so this call still finds it.
+5. where the four leave one, one at the end of a program run's system text, at the head's lifetime: that text is all of its head that an agent it launches shares (D-CACHE-5, D-CACHE-12), and a marked cache keeps entries only at markers.
 
 Lifetimes fall from earlier markers to later ones, as Messages requires. A marker that an API refuses where it would go goes at the first place after it.
 
