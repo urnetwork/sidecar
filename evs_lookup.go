@@ -186,18 +186,25 @@ func ParseEvsEffectRef(effectRef []byte) (Id, uint64, error) {
 
 // Finds the path's first version after args.BaseVersion and whether it is the effect args names: see the file header.
 // Where the ref's pin fell before the content of the version found was read, that version may be of a history lost, and
-// the path is looked up again from its head, at most EvsSettings.ReadStaleRetryCount times (errEvsRoundStale).
+// the path is looked up again from its head, at most EvsSettings.ReadStaleRetryCount times (errEvsRoundStale). A path
+// that then stands at base_version by another push than the first walk found was never at the action's base: other.
 func (self *EvsRepo) Lookup(ctx context.Context, args *EvsLookupArgs) (*EvsLookupResult, error) {
+	base := &evsLookupBase{}
 	for staleCount := 0; ; staleCount += 1 {
-		result, err := self.lookupOnce(ctx, args)
+		result, err := self.lookupOnce(ctx, args, base)
 		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
 			return result, err
 		}
 	}
 }
 
+// The push that made the path's version at base_version, as a Lookup's first walk that met it found it; nil until then.
+type evsLookupBase struct {
+	pushId *Id
+}
+
 // Lookup's one walk, its head read past evs's head cache.
-func (self *EvsRepo) lookupOnce(ctx context.Context, args *EvsLookupArgs) (*EvsLookupResult, error) {
+func (self *EvsRepo) lookupOnce(ctx context.Context, args *EvsLookupArgs, base *evsLookupBase) (*EvsLookupResult, error) {
 	if args != nil {
 		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
 			return nil, err
@@ -235,6 +242,7 @@ func (self *EvsRepo) lookupOnce(ctx context.Context, args *EvsLookupArgs) (*EvsL
 	newest := uint64(0)
 	reached := false
 	unread := false
+	otherBase := false
 	for {
 		history, err := self.History(ctx, &EvsReadArgs{
 			RefName: refName, Path: args.Path, Version: version, Fresh: version == 0, NewestLife: args.BaseVersion == 0,
@@ -260,6 +268,12 @@ func (self *EvsRepo) lookupOnce(ctx context.Context, args *EvsLookupArgs) (*EvsL
 		}
 		for _, read := range history.Versions {
 			if args.BaseVersion != 0 && read.Version <= args.BaseVersion {
+				if read.Version == args.BaseVersion {
+					if base.pushId == nil {
+						base.pushId = &read.PushId
+					}
+					otherBase = *base.pushId != read.PushId
+				}
 				reached = true
 				break
 			}
@@ -294,6 +308,10 @@ func (self *EvsRepo) lookupOnce(ctx context.Context, args *EvsLookupArgs) (*EvsL
 		return nil, fmt.Errorf("%w: the path's removal is no longer shown", ErrEvsLookupUnknown)
 	case unread:
 		return nil, fmt.Errorf("%w: evs could not read below version %d", ErrEvsLookupUnknown, last.Version)
+	case otherBase:
+		// the history the action's base was of went as the path was looked up, and another push made that version since
+		result.State, result.Version = EvsLookupOther, first
+		return result, nil
 	case first == nil && newest == args.BaseVersion:
 		result.State = EvsLookupNone
 		return result, nil
