@@ -171,7 +171,7 @@ func (self *testDeliverLog) reads(logId Id, sidecarId Id) bool {
 }
 
 // The pending request by its log and its id.
-func (self *testDeliverLog) storedRequest(logId Id, approvalId Id) *StoredApprovalRequest {
+func (self *testDeliverLog) storedRequest(logId Id, approvalId Id, storedSigned []byte) *StoredApprovalRequest {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, waiting := range self.pending {
@@ -195,7 +195,7 @@ func (self *testDeliverLog) answersOf(signerId Id) ([]*approvalOwnAnswer, error)
 			kind = RecordKindApprovalCancel
 		}
 		if approvalId, ok := recordAnswerApprovalIdOf(kind, storedSigned); ok && approvalSignedBy(storedSigned, signerId) {
-			answers = append(answers, &approvalOwnAnswer{request: self.storedRequest(logId, approvalId), storedSigned: storedSigned, logIds: []Id{logId}})
+			answers = append(answers, &approvalOwnAnswer{request: self.storedRequest(logId, approvalId, storedSigned), storedSigned: storedSigned, logIds: []Id{logId}})
 		}
 	}
 	return answers, nil
