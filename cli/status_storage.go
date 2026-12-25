@@ -29,9 +29,8 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 	line := "storage:    " + state.Mode
 	if state.Mode != "hosted" {
 		line += " on " + urStorageHolderText(state)
-		if urStorageHolderKnown(state) && !state.HolderThis && !state.HolderReachable && !state.HolderUnasked {
-			// so git and the tools answer from what this device holds, which may be old (§11.11's offline row); nothing is
-			// said of a holder nobody asked yet, as while the daemon starts
+		if !state.HolderThis && !state.HolderReachable {
+			// so git and the tools answer from what this device holds, which may be old (§11.11's offline row)
 			line += ", offline"
 		}
 		if state.Full {

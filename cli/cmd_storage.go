@@ -329,11 +329,6 @@ func urStorageSizeText(byteCount int64) string {
 	return fmt.Sprintf("%d B", byteCount)
 }
 
-// Whether the state names the store's holder: of a device not known yet nobody can say that it is offline.
-func urStorageHolderKnown(state *sidecar.DaemonStorageState) bool {
-	return state.HolderThis || state.HolderId != nil || state.Holder != ""
-}
-
 // The holder as a sentence names it.
 func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 	name := state.Holder
@@ -422,12 +417,12 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state.HolderId != nil {
 		holder += " " + state.HolderId.String()
 	}
-	switch {
-	case state.HolderThis:
-	case state.HolderReachable:
-		holder += ", online"
-	case urStorageHolderKnown(state):
-		holder += ", offline"
+	if !state.HolderThis {
+		if state.HolderReachable {
+			holder += ", online"
+		} else {
+			holder += ", offline"
+		}
 	}
 	lines = append(lines, "holder:     "+holder)
 	store := fmt.Sprintf("store:      %s", urStorageSizeText(state.StoreBytes))
