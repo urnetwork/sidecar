@@ -109,7 +109,7 @@ func TestForwardingConfigHeadsReadEachHeadAtTheAnchor(t *testing.T) {
 	// a share past the read's 1 MiB in memory, which spills to the store
 	large := bytes.Repeat([]byte("a large share; "), 100000)
 	world.saveWith(world.writer, map[string][]byte{
-		sidecar.ConfigHeadPolicyPath: []byte(`{"acls": [{"action": "accept"}]}`),
+		sidecar.ConfigHeadPolicyPath: []byte(`{"grants": [{"src": ["autogroup:member"], "dst": ["*"], "allow": ["dial"]}]}`),
 		sidecar.ConfigHeadNamesPath:  []byte("names at 2"),
 		configHeadSharePath(0xb3):    large,
 	})

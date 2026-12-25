@@ -2684,6 +2684,8 @@ func (self *AdmissionNet) BaseKeepingTheFold(signer *AdmissionDevice, edit func(
 		RowsByteCount:    previous.GetRowsByteCount(),
 		Threshold:        previous.GetThreshold(),
 		TailVerdicts:     self.TailVerdicts(previous.GetFoldedThrough()),
+		// what the rows, which stay the newest base's, say of the network's features
+		AuthFeatures: previous.GetAuthFeatures(),
 	}
 	if edit != nil {
 		edit(header)
