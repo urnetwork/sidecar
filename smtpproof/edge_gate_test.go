@@ -161,7 +161,7 @@ func (self *testOrderRun) run(choices []byte) {
 			// a late record from the MX, as a ticket would be, which no part yet covers
 			if self.injectedCount() < 3 && 0 < self.fedServer() {
 				self.injectedAt = append(self.injectedAt, true)
-				self.check(nil, self.gate.ServerRecord(tlsFrameRecord(tlsRecordApplicationData, tlsVersion12, make([]byte, 40))))
+				self.check(nil, self.gate.ServerRecord(testLateServerRecord(byte(len(self.injectedAt)), 40)))
 			}
 		case 4:
 			// a part that opens no client record, over every late record relayed past the covered count,
