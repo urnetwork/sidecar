@@ -99,6 +99,10 @@ type SidecarAuthorityEntry struct {
 	// Whether the statement applied. A verifier that refuses an entry api sequenced forks there (§6.4), and the
 	// entry carries no verdict.
 	Applied bool
+	// Set for an entry past a hold (config_held.go): the authority took the people and devices in Effects from what it
+	// answers and nothing else, its Pin stays where the hold is, and it judges the entry itself once this version is
+	// updated. So whoever counts entries by position, or answers one with an entry of its own, waits for that.
+	PastHold bool
 	// What took effect at the entry, in order: what §5.6's alarms read, so a proposal's completion and a window's
 	// activation alarm where they take effect, not where they were proposed.
 	Effects []*SidecarAuthorityEffect

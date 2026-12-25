@@ -43,6 +43,8 @@ type testUrMailTerminalClient struct {
 	finishErr error
 	// where this device's mail is, its own store while nil
 	place *sidecar.MailPlace
+	// the person's rule (cmd_mail_rule_test.go), nil for a mailbox that keeps none
+	rules *testUrMailRules
 }
 
 func (self *testUrMailTerminalClient) Place(ctx context.Context) (*sidecar.MailPlace, error) {

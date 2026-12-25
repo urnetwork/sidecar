@@ -4,9 +4,13 @@
 // of edits makes (acl_policy_effect.go), over the save's own plan. And a rule's fields as its text writes them, by which a
 // command changes some of them and leaves the rest.
 //
+// And the document itself, for a person who edits it as a file.
+//
 // Reading only, and safe for concurrent use.
 
 package sidecar
+
+import "context"
 
 // Fills plan's Effects, EffectCount and Warnings: who gains and who loses what against the rules in force. The digest
 // doesn't hold them, since it holds the document and the head they follow from.
@@ -31,4 +35,18 @@ func (self *TeamAccessRule) TextFields() (*AclPolicyRuleFields, error) {
 		return nil, ErrAclPolicyEditNoDocument
 	}
 	return aclPolicyFieldsOfText([]byte(self.Text), self.Kind)
+}
+
+// The policy document that the next save starts from, byte for byte, for a device that may save one;
+// ErrAclPolicyEditNoDocument where the network has none.
+func (self *Sidecar) AclPolicySource(ctx context.Context) ([]byte, error) {
+	_, _, tip, err := self.aclSaveContext(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	source, err := tip.Head.ReadFile(ConfigHeadPolicyPath)
+	if err == nil && source == nil {
+		err = ErrAclPolicyEditNoDocument
+	}
+	return source, err
 }

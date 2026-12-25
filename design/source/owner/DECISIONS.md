@@ -447,7 +447,7 @@ Left to peer review (engineering detail): Q-CORE-4, Q-KEYS-11, Q-BRIDGE-2, Q-SDK
 
 127. **Q-TEAM-11 (b) — a recovery key counts as one signature toward k for authority statements.**
     - This covers AdminSet changes and other authority-key changes.
-    - Any recovery-signed authority statement waits a 72 h window, during which any admin device may veto.
+    - Any recovery-signed authority statement waits a 72 h window, during which any admin device may veto. Since 2026-12-25 1343 decides who may stop an Owner’s.
     - A personal network (k = 1) recovers alone. A team with k > 1 still needs the other signers (owner decision 110 holds).
 128. **Q-KEYS-14 (a) — in the config repo's MLS group, the leaf that signed an admission or revocation may commit the MLS change it requires, even if that leaf is not a config writer.**
     - Devices admitted through a recovery key self-join by external commit.
@@ -7883,8 +7883,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: To a server that can't take mail in pieces (DATA mode), a phone or a browser sends a body of at most about 100 KB. Above that it says: “This mail is too large to send from this phone to <domain>, whose server can't take mail in pieces. Send it from a computer, or make it smaller.”
     - The parameters are k = 8 and tau = 16. The pseudorandom generator is AES-CTR in native code. In a browser it is AES through WebCrypto if a measurement there shows that this isn't slower than ChaCha12, and ChaCha12 otherwise.
     - The review runs alongside. Its first question is the bound on the hash at our lengths.
-    - Open: a computer's own limit in DATA mode, which is set once the new proof is measured there.
-    - Not built yet (2026-12-24).
+    - As built (2026-12-25) a computer has the same limit, about 100 KB with headers and attachments. So the app doesn't say to send it from a computer: it shows the mail's size and the limit. Not all of its tests have run yet.
 
 1216. **How far ahead are the compute policy's daily tickets signed, and by whom?**
     - Statement: asked who signs the daily note that says the list of AI and cloud providers is still current, and told that signing every 90 days, as said before, isn't enough, the owner chose “I sign every month” (2026-12-24).
@@ -8077,7 +8076,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: It asks for an update, keeps the last policy that it could read, and still applies removals.
     - So the Team’s switch for approvals by a computer’s unlock (1209) needs no authorization feature: no released version reads the policy.
     - The app says that it needs an update, as for a feature it lacks (1264).
-    - Written, not joined yet (2026-12-25).
+    - Only the removal of devices and people is applied. A revoked grant, a suspension or a lowered role waits for the update (DESIGN-COMPUTE.md §16.6).
+    - Written, not joined yet, and its tests not run (2026-12-25).
 
 1248. **Does a repair to the core need a push of its own before the release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -8132,7 +8132,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1257. **Who turns mail on again after it was turned off for the whole network?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: Only an Owner or an Admin, by the same act that turned it off (1166). The first time stays as it is.
-    - Written, not joined yet, its tests not run (2026-12-25).
+    - In the core and the server, their tests not run yet (2026-12-25).
 
 1258. **How do the Windows and Linux apps run the Go compiler?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
@@ -8144,7 +8144,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
     - Answer: That of a device which the old log too allowed to form that repository’s group, or of the device itself where it runs the move.
     - Nothing calls the merge until this is read and tested.
-    - Not built yet (2026-12-24).
+    - The first release has the merge (1339). Being built (2026-12-25).
 
 1260. **Does a desktop app ask before Quit while an agent works?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and they can change it.
@@ -8209,7 +8209,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1271. **Where can a person bring an export back with the 12 words?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
     - Answer: In every app and with `ur`, not on ur.io alone. It extends 1158.
-    - It is a condition of the first release. The page for every app is written and not joined yet, and none of its tests has run (2026-12-25). §11.13 has how it goes.
+    - It is a condition of the first release. The core and the sdk have it, the pages are written, and none of its tests has run (2026-12-25). §11.13 has how it goes.
 
 1272. **May a desktop app approve this computer’s own lasting requests?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
@@ -8247,7 +8247,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: In one list, in every app under Settings, Approvals, and in `ur`. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. No app has such a list today.
     - “Always finish work in this repository” ends by itself, as its text promises. The core has to hold it to that.
     - Until the list is there, a key held on this computer (1272) approves only what already has a place to take it back: shared links, schedules and repositories.
-    - It is a condition of the first release. Not built yet (2026-12-24).
+    - It is a condition of the first release. The core and `ur` have it, and their tests haven’t run yet (2026-12-25).
 
 1278. **Where do the models that run on a device come from?**
     - Statement: the owner’s own, 2026-12-24. Asked whether an app may take a model’s file from Hugging Face while our storage lacks it: “the models will be served from our api, and will be versioned in config/all”. Then: “Go ahead and download the models into config now”.
@@ -8471,7 +8471,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1321. **Where is a mail to an outside address proved?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
-    - Answer: In every app that sends it, on phones and desktops, and in ur.io’s page program. The release waits for that, as 1197 asks. Being built (2026-12-25).
+    - Answer: In every app that sends it, on phones and desktops, and in ur.io’s page program. The release waits for that, as 1197 asks. Written and joined; its tests in the apps have not run yet (2026-12-25).
 
 1322. **Who can buy a Team in the first release?**
     - Statement: asked whether somebody whose storage is on their own devices is refused a Team for now, since moving it to our servers wasn’t built, the owner chose “Build the move now” (2026-12-25).
@@ -8492,3 +8492,88 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1325. **Whose is the sample network on the new products page?**
     - Statement: asked whose network `bitprecipice` is, the owner chose “It’s mine, keep it (Recommended)” (2026-12-25).
     - Answer: The owner’s, so the name stays. Before the page goes online we check that the name is registered.
+
+1326. **May the Android and iPhone apps carry Google’s engine for models on the device?**
+    - Statement: asked how the apps’ Licenses page should treat two notices with GPL text in the engine’s archive for all platforms, the owner answered “is litert-lm is apache 2 we can bundle it, what is the issue?” (2026-12-25).
+    - Answer: Yes, the engine (LiteRT-LM, Apache-2.0) is bundled.
+    - The lead’s part, which the owner can change: the Licenses page leaves the two notices out, as Google’s own notices for the Android package and the iPhone framework do.
+
+1327. **May finished code join the release’s work before its second reading?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes, as soon as it compiles, since joining isn’t releasing. The reading stays a condition of the release.
+
+1328. **What does the mail edge do with a TLS 1.2 record whose number it has seen before?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: It refuses the record. The proof’s circuits don’t change.
+
+1329. **How does a network’s storage move to our servers?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Settings and log move before the payment, which costs nothing, and files after it. Any Owner’s device that holds the whole log may start it. Each repo is freed at its source once it is active with us.
+    - A network that moved and pays nothing may store 256 MiB with us.
+    - It gives 1322 its form.
+
+1330. **Where is an auth key’s name kept?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Sealed, on our server, beside the key. Only the network’s own devices can read it.
+    - It changes the place that QD-1763 named, the network’s encrypted config, and keeps its purpose: we can’t read the name.
+
+1331. **What does the Linux app do differently in the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: It has no page for using a passkey. It doesn’t promise that secrets stay out of pictures of the screen. Erasing on a signed-out computer follows the phones’ rule. Asking again about a deletion that wasn’t confirmed may end with the sign-out.
+
+1332. **How does a person see what a rule in Burner would do and did?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: “See lists” shows the lists that the rule would leave, before it is turned on. “Unsubscribed from …” opens the history. It is the same in every app.
+
+1333. **Which parts of the log and the store come after the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: A chain of the policy’s signed records; devices without a full copy that follow what a store dropped; and a faster reading of long logs. The second has to be there before any store drops anything.
+    - An agent’s request for input on ur.io doesn’t hold the release either, since no session waits there without an answer.
+
+1334. **Does a browser extension that is turned off hold up `ur`?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Not in the first release: it counts as clean. A check of it comes later. It adds to 283.
+
+1335. **Does paying ask for the account’s sign-in first?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: No, in no desktop app. It narrows 1304.
+
+1336. **When does the desktop app try out the engine for local models?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: When a page is about to offer a model, on Windows as on Linux, and not at each start of the app.
+
+1337. **What do the release branches of `warp`, `sn` and `proxy` start from?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: They hold what is on each repository’s public `sidecar` branch too. It carries on 1311.
+
+1338. **May a device that Admins let in for an Owner sign as that Owner?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Not until one of the Owner’s own devices, or their recovery key, has confirmed it. It follows from 1315.
+
+1339. **Must an upgrade to a Team bring in the storages of all of a person’s devices?**
+    - Statement: asked whether the first release should wait until both can come in, where a phone and a laptop on the free plan each kept a storage of their own, the owner answered “Wait for both” (2026-12-25).
+    - Answer: Yes. The first release brings in the storages of all of the person’s own devices, not of one alone, and it waits for that. The merge of two logs and two storages (1259, 1263) is wired, tested and read apart first.
+    - It adds to 1322 and 1329. Being built (2026-12-25).
+
+1340. **How does ur.io’s page program stay under its size?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: It is cut in two. The storage engine is a program of its own, which only a browser with its own storage loads. The prover for mail to outside addresses is one too, loaded at the first such mail. The limit stays (1309).
+
+1341. **Does a plan include storage with us?**
+    - Statement: asked whether a paid Team should get some storage without buying credit, the owner answered “I think pro should get some baseline storage also, so the team gets the pro limit per seat. 10g for pro sounds ok” (2026-12-25).
+    - Answer: Yes. Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat. Above that it is paid from credit, as before.
+    - It changes CO-129’s “No included GB” (Q-TIER-21) for Pro and Team. Being built (2026-12-25).
+
+1342. **What happens when somebody has paid for a Team and the move of their storage fails?**
+    - Statement: asked whether to promise the whole amount back where the move to our servers fails, or isn’t finished 14 days after the payment, the owner answered “No promise, support decides” (2026-12-25).
+    - Answer: No refund is promised in any text. The page names Support, and each case is decided there. Nothing is built for it.
+
+1343. **Who may stop an Owner’s recovery by the recovery code?**
+    - Statement: asked who may stop an Owner of a Team from getting back in with their recovery code, within its 72 hours, the owner answered “Only Owners or own device (Recommended)” (2026-12-25).
+    - Answer: Another Owner, or a device of the person whose code it is. Admins are told about it and can’t stop it. For everybody else 127 and 149 stand.
+    - Its price, accepted with it: where the only Owner has lost every device, nobody can stop a thief who has the code.
+    - Not in the code yet (2026-12-25).
+
+1344. **What does a page say when the program behind the app is too old for an act?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: That it needs a newer version, in every app. It doesn’t say “Coming soon”.

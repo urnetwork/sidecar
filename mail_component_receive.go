@@ -220,8 +220,9 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			Names: func(ctx context.Context) ([]string, error) {
 				return mailReceiverZoneNames(ctx, dns)
 			},
-			Store: args.Store,
-			Asks:  args.Asks,
+			Store:   args.Store,
+			Asks:    args.Asks,
+			Changed: args.receiverChanged,
 			Watch: func(host string, spkiSha256 []byte) {
 				select {
 				case args.recordsWake <- struct{}{}:

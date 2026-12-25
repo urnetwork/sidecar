@@ -58,6 +58,8 @@ type SidecarHostCredentialStore struct {
 	Version string
 	// The first version of the extension that holds no such credential, "" while none is out.
 	CleanVersion string
+	// The extension is turned off at a version that holds none: the browser updated it, and the update never ran.
+	Off bool
 }
 
 // The store in a person's words: what holds the sign-in, and what to do about it.
@@ -73,6 +75,10 @@ func (self SidecarHostCredentialStore) Advice() string {
 	}
 	if self.Version != "" {
 		version = " (version " + self.Version + ")"
+	}
+	if self.Off {
+		return "The URnetwork extension in " + browser + version + " is turned off, so it hasn't erased your account's " +
+			"sign-in, which other programs can read. Turn the extension on, or remove it."
 	}
 	if self.CleanVersion != "" {
 		update += " to version " + self.CleanVersion + " or later"

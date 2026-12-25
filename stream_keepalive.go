@@ -171,7 +171,7 @@ func (self *Subprotocol) streamPeerStands(identity *SubprotocolPeerIdentity) boo
 	if authority == nil || !self.admissions.Admitted() {
 		return false
 	}
-	if authority.Pin().GetVersion() == identity.AdmissionVersion {
+	if authority.Pin().GetVersion() == identity.AdmissionVersion && authorityRemovedThrough(authority) == 0 {
 		// an agent's admission ends at its not_after whatever the state does (§7.9)
 		notAfter := identity.Admission.Row.GetNotAfter()
 		return notAfter == 0 || self.clock.Now().UnixMilli() < notAfter

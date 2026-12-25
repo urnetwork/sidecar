@@ -265,12 +265,13 @@ func runUrComputePaygo(ctx context.Context, cli *urCli, options docopt.Opts) err
 
 // A crypto invoice shows only how and when to pay. The wallet remains
 // under the person's control.
-func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd int64, asset string) error {
+func urComputeBuyInvoice(ctx context.Context, cli *urCli, sale *urComputeSale) error {
+	usd, asset := sale.args.Credits, sale.asset
 	quantity, err := sidecar.ComputeInvoiceQuantity(sidecar.DefaultComputeClientSettings(), usd, asset)
 	if err != nil {
 		return err
 	}
-	args := &sidecar.DaemonComputeInvoiceParams{Network: network, Usd: usd, Asset: asset}
+	args := &sidecar.DaemonComputeInvoiceParams{Network: sale.network, Usd: usd, Asset: asset}
 	var body json.RawMessage
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodComputeInvoice, args, false, &body); err != nil {
 		return err
@@ -283,6 +284,16 @@ func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd in
 		}
 		return err
 	}
+	// kept before it shows, as a card's page is
+	kept := sale.opened(cli, &urComputePage{Invoice: row, Expires: row.ExpiresAt})
+	showUrComputeInvoice(cli, usd, row)
+	if kept != nil {
+		cli.printf("ur couldn't keep a note of this address. Before you buy again, make sure you haven't paid to it: %s\n", kept)
+	}
+	return nil
+}
+
+func showUrComputeInvoice(cli *urCli, usd int64, row *sidecar.ComputeInvoice) {
 	cli.printf("%d compute credits\n", usd)
 	cli.printf("Send %s %s on %s to %s\n", row.Amount, row.Asset, row.Network, row.Address)
 	if row.Memo != "" {
@@ -295,7 +306,6 @@ func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd in
 	if row.Uri != "" {
 		cli.printf("%s\n", row.Uri)
 	}
-	return nil
 }
 
 // A two-decimal estimate in dollars, keeping the full price for the admission test.

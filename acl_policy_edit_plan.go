@@ -260,7 +260,7 @@ func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEd
 		if edited, err = ApplyAclPolicyEdits(source, editing.Edits); err != nil {
 			return nil, nil, nil, err
 		}
-		plan.Conflicts, plan.Refusals = edited.Conflicts, edited.Refusals
+		plan.Conflicts, plan.Refusals = edited.Conflicts, append(edited.Refusals, aclPolicyEditRoleRights(state, editing.Edits)...)
 		if edited.Document == nil {
 			return nil, nil, plan, nil
 		}
