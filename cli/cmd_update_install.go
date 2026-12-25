@@ -139,7 +139,7 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 	}
 
 	link := filepath.Join(self.settings.ScriptBinDirectory, "ur")
-	if info, err := os.Lstat(link); err == nil && info.Mode()&os.ModeSymlink != 0 {
+	if linked, err := os.Lstat(link); err == nil && linked.Mode()&os.ModeSymlink != 0 {
 		if target, err := filepath.EvalSymlinks(link); err == nil && target == resolved {
 			if current, ok := self.scriptRelease(resolved); ok {
 				owner, err := self.packageOwner(ctx, link)
