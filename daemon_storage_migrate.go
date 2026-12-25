@@ -221,6 +221,8 @@ type DaemonStorageMigration struct {
 	// session that it waits for (session), which storage.pause_session ends, and how many there are.
 	WaitsForName  string `json:"waits_for_name,omitempty"`
 	WaitsForCount int    `json:"waits_for_count,omitempty"`
+	// The plan that the network has now, pro or team, "" for none that keeps files with our servers.
+	Plan string `json:"plan,omitempty"`
 	// Its stage as it stands (StorageMoveStage), and what stays on the device because it couldn't be read or compared.
 	Stage         string `json:"stage,omitempty"`
 	KeptByteCount int64  `json:"kept_byte_count,omitempty"`
@@ -565,6 +567,9 @@ func DaemonStorageMigrateMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
+				if reply, held, err := jobs.migrateMove(ctx, call, params); held || err != nil {
+					return reply, err
+				}
 				return jobs.migrate(ctx, call.Sidecar, call.NetworkId, params, daemonStorageOrigin(call))
 			},
 		},
@@ -900,9 +905,6 @@ func (self *daemonStorageJobs) migrate(ctx context.Context, running *Sidecar, ne
 	}
 	if migrationId == nil || params.Choice != "" {
 		return nil, errDaemonStorageParams
-	}
-	if moves := running.StorageMoves(); moves.Holds(*migrationId) {
-		return self.migrateMove(ctx, running, moves, *migrationId, params.Destination, origin)
 	}
 	migration, err := engine.Get(*migrationId)
 	if errors.Is(err, ErrStorageMigrationUnknown) {

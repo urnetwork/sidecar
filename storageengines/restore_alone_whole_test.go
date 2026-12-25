@@ -9,10 +9,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -156,11 +158,9 @@ func (self *testIsland) mail() *sidecar.MailClient {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	// it runs as one of the device's components, which the app adds, and so does what reads the network's name
-	for _, component := range []sidecar.SidecarComponent{mail, self.running.NewNetworkLabelRefreshComponent(nil)} {
-		if _, err := self.running.AddComponent(component); err != nil {
-			self.t.Fatalf("the mail's start: %v", err)
-		}
+	// it runs as one of the device's components, which the app adds
+	if _, err := self.running.AddComponent(mail); err != nil {
+		self.t.Fatalf("the mail's start: %v", err)
 	}
 	for {
 		if _, err = mail.Enable(self.ctx); err == nil {
@@ -182,6 +182,7 @@ func (self *testIsland) receiveMail(mail *sidecar.MailClient) {
 	var err error
 	self.until("the network has its name", func() bool {
 		address, err = mail.CreateAlias(self.ctx, &sidecar.MailAliasCreateArgs{LocalPart: "ann"})
+		self.lastErr = err
 		return !errors.Is(err, sidecar.ErrMailConfigNoZone)
 	})
 	if err != nil {
@@ -212,6 +213,7 @@ func (self *testIsland) receiveMail(mail *sidecar.MailClient) {
 	var page *sidecar.MailInboxPage
 	self.until("the three messages are in", func() bool {
 		page, err = mail.ListSelected(self.ctx, nil, &sidecar.MailListArgs{Folder: sidecar.MailFolderAll, Limit: 100})
+		self.lastErr = err
 		return err == nil && len(page.Messages) == 3
 	})
 	for _, message := range page.Messages {
@@ -326,6 +328,14 @@ func TestAnExportBringsBackEveryFileAndMessage(t *testing.T) {
 	}
 	networkId := sidecar.NewId()
 	api.SetPersonalOwner(networkId, sidecar.NewId())
+	// the network's name, under which its mail addresses are
+	api.ServeService("dns", http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != sidecar.DnsZonePath {
+			http.NotFound(writer, request)
+			return
+		}
+		json.NewEncoder(writer).Encode(&sidecar.DnsZone{NetworkId: networkId, Label: "abcdefghij", Root: "users.example"})
+	}))
 	stopTime := passTestTimeAt(ctx, net, restoreTestSecond)
 	defer func() { stopTime() }()
 

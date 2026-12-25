@@ -116,22 +116,37 @@ func TestDaemonPairMethodRefusesUnmarkedTokenBeforeAnyHost(t *testing.T) {
 	}
 }
 
-// A host whose sidecar is another member's.
-type testPairOtherMemberTarget struct{}
-
-func (self *testPairOtherMemberTarget) PairChild(ctx context.Context, childJwt string) (*DaemonPairReply, error) {
-	return nil, fmt.Errorf("the pairing: %w", ErrSidecarOtherMember)
+// A host that can't pair.
+type testPairRefusedTarget struct {
+	err error
 }
 
-// A pairing refused as another member's answers so by id, not by an error's words.
-func TestDaemonPairMethodNamesAnotherMembersSidecar(t *testing.T) {
-	result, err := testDaemonPair(t, DaemonPairMethod(&testPairOtherMemberTarget{}), testPairChildToken(NewId(), NewId(), true))
-	if err != nil {
-		t.Fatal(err)
+func (self *testPairRefusedTarget) PairChild(ctx context.Context, childJwt string) (*DaemonPairReply, error) {
+	return nil, fmt.Errorf("the pairing: %w", self.err)
+}
+
+// A pairing refused as another member's, or because the Team isn't paid for yet, answers so by id, not by an error's
+// words. Another refusal of the server's stays an error.
+func TestDaemonPairMethodNamesTheRefusal(t *testing.T) {
+	bindRefusal := func(code string) error {
+		return &SidecarEnrollLeftError{NetworkId: NewId(), ClientId: NewId(), Cause: &SidecarApiError{Route: "POST /sidecar/bind", Status: 409, Code: code}}
 	}
-	encoded, err := json.Marshal(result)
-	if err != nil || string(encoded) != `{"refused":"other_member"}` {
-		t.Fatalf("%s, %v", encoded, err)
+	for want, cause := range map[string]error{
+		`{"refused":"other_member"}`: ErrSidecarOtherMember,
+		`{"refused":"team_unpaid"}`:  bindRefusal(SidecarApiCodeTeamUnpaid),
+		"":                           bindRefusal(SidecarApiCodeClientBound),
+	} {
+		result, err := testDaemonPair(t, DaemonPairMethod(&testPairRefusedTarget{err: cause}), testPairChildToken(NewId(), NewId(), true))
+		if want == "" {
+			if err == nil {
+				t.Fatalf("a refusal the app has no words for is no error: %+v", result)
+			}
+			continue
+		}
+		encoded, encodeErr := json.Marshal(result)
+		if err != nil || encodeErr != nil || string(encoded) != want {
+			t.Fatalf("%s, %v, %v, not %s", encoded, err, encodeErr, want)
+		}
 	}
 }
 
