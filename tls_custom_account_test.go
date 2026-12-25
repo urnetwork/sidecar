@@ -499,6 +499,63 @@ func TestTlsCustomAccountCreateGoesOnFromTheLocalCopy(t *testing.T) {
 	}
 }
 
+// The local copy may be all that is left of the domain's account, and a new key is written over it. A creation makes none
+// while the keychain is locked, nor where a later build wrote the copy, and goes on from the copy once it reads.
+func TestTlsCustomAccountCreateLeavesALocalCopyItCannotRead(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	first, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(world.keys.files, world.repoId)
+	world.api.row, world.repoId = nil, NewId()
+	copied := slices.Clone(world.keys.locals[tlsCustomAccountTestDomain])
+	untouched := func(when string) {
+		t.Helper()
+		if 0 < len(world.keys.files) || len(world.ca.accounts) != 1 || world.api.row != nil {
+			t.Errorf("%s: %d files, %d accounts at the CA, the row %+v", when, len(world.keys.files), len(world.ca.accounts), world.api.row)
+		}
+	}
+	world.keys.localUnread = ErrSidecarStoreLocked
+	if _, err := world.create(); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Errorf("with the keychain locked: %v", err)
+	}
+	untouched("with the keychain locked")
+	world.keys.localUnread = nil
+	later := []byte(`{"format":2,"domain":"customer.example"}`)
+	world.keys.locals[tlsCustomAccountTestDomain] = later
+	if _, err := world.create(); err == nil || !bytes.Equal(world.keys.locals[tlsCustomAccountTestDomain], later) {
+		t.Errorf("over a later build's copy: %v, or it changed", err)
+	}
+	untouched("over a later build's copy")
+	world.keys.locals[tlsCustomAccountTestDomain] = copied
+	if again, err := world.create(); err != nil || again.AccountUri != first.AccountUri {
+		t.Errorf("once it reads: %+v, %v", again, err)
+	}
+}
+
+// The keychain's local copy: none is no error, and a keychain that does not open is one, not none.
+func TestTlsCustomLocalKeyFileTellsNoneFromUnread(t *testing.T) {
+	_, _, _, secrets := newTlsTestSecrets(t)
+	store := &sidecarTlsCustomKeyStore{secrets: secrets}
+	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); err != nil || data != nil {
+		t.Errorf("none: %q, %v", data, err)
+	}
+	if err := store.SetLocalKeyFile(tlsCustomAccountTestDomain, []byte("synthetic copy")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); err != nil || string(data) != "synthetic copy" {
+		t.Errorf("one: %q, %v", data, err)
+	}
+	store.secrets = &testSecretMatchFailingSecrets{SidecarSecrets: secrets, failName: tlsCustomLocalKeyName(tlsCustomAccountTestDomain), err: ErrSidecarStoreLocked}
+	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); !errors.Is(err, ErrSidecarStoreLocked) || data != nil {
+		t.Errorf("locked: %q, %v", data, err)
+	}
+	if data := store.LocalKeyFile(tlsCustomAccountTestDomain); data != nil {
+		t.Errorf("locked, as a pass reads it: %q", data)
+	}
+}
+
 // An account that goes on from the local copy is known to the holders of the repo it stood in before, a removed owner's
 // say, and the new row's repo has none of them to shrink: its key change is owed from the start, and the first pass of a
 // desktop that may make it does.
@@ -641,6 +698,13 @@ func TestTlsCustomKeyChangeIsNotLostWhileTheNextKeyIsUnread(t *testing.T) {
 		t.Fatalf("with the repo away: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
 	}
 	world.keys.unread = nil
+	// the repo's file is an older one too, and the keychain, which may hold the key, is locked
+	whole := world.keys.files[world.repoId]
+	world.keys.files[world.repoId], world.keys.localUnread = data, ErrSidecarStoreLocked
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); !errors.Is(err, ErrSidecarStoreLocked) || 0 < len(world.alarms) {
+		t.Fatalf("with the keychain locked: %v, alarms %q", err, world.alarms)
+	}
+	world.keys.files[world.repoId], world.keys.localUnread = whole, nil
 	world.keys.locals = map[string][]byte{}
 	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err != nil || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollEnd}) {
 		t.Fatalf("with the repo back: %v, account operations %q", err, world.api.ops)

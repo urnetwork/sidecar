@@ -256,6 +256,14 @@ func ParseTlsCustomKeyFile(data []byte, domain string) (*TlsCustomKeyFile, error
 	return file, nil
 }
 
+// Whether data is a key file of a later format than this build reads.
+func tlsCustomKeyFileOfLaterBuild(data []byte) bool {
+	file := &struct {
+		Format int `json:"format"`
+	}{}
+	return json.Unmarshal(data, file) == nil && tlsCustomKeyFileFormat < file.Format
+}
+
 // The file's bytes.
 func (self *TlsCustomKeyFile) Marshal() ([]byte, error) {
 	return json.Marshal(self)
@@ -371,6 +379,12 @@ type TlsCustomKeyStore interface {
 	// The local copy beside the device key, nil for none, and its replacement.
 	LocalKeyFile(domain string) []byte
 	SetLocalKeyFile(domain string, data []byte) error
+}
+
+// A TlsCustomKeyStore that tells a local copy it could not read from none.
+type tlsCustomLocalKeyReader interface {
+	// The local copy, nil only for none. The keychain's error while it is locked or does not open.
+	ReadLocalKeyFile(domain string) ([]byte, error)
 }
 
 // A key file this desktop cannot read.
@@ -525,6 +539,15 @@ func (self *TlsCustomDomainOrderer) wait(ctx context.Context, timeout time.Durat
 	}
 	// select takes either of two ready cases at random: a timer that fired as ctx ended reads as the end
 	return ctx.Err()
+}
+
+// This desktop's own copy of domain's key file, nil for none. Where the key store tells the two apart, one that could not
+// be read is the error, for a caller who would write over it or give up its keys.
+func (self *TlsCustomDomainOrderer) localKeyFile(domain string) ([]byte, error) {
+	if store, ok := self.deps.Keys.(tlsCustomLocalKeyReader); ok {
+		return store.ReadLocalKeyFile(domain)
+	}
+	return self.deps.Keys.LocalKeyFile(domain), nil
 }
 
 // The account's key from the key file this desktop reads, from the account's repo or its local copy, checked
@@ -1631,8 +1654,8 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 // copy of one (17.2.3), which a new file would overwrite as well and which may be all that is left of the account's
 // keys, once its repo went with its owner say: it is put in repoId first, where the row will name it (moveKeyFile). nil
 // for no file, and for one whose account takes neither of its keys, a creation's that lost to another admin say. A CA
-// that does not say, a repo that does not read and a file this build does not, a later one's say, are the error: the
-// file may hold the only keys of a live account.
+// that does not say, a repo or a keychain that does not read and a file this build does not, a later one's say, are the
+// error: the file may hold the only keys of a live account.
 func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
 	// a run's that ended before its account was named, and its key
 	var unnamed *TlsCustomKeyFile
@@ -1657,9 +1680,15 @@ func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain st
 	case !errors.Is(err, ErrTlsCustomKeyFileAbsent):
 		return nil, nil, fmt.Errorf("whether your secret repo holds a key file of the domain's already isn't known: %w", err)
 	}
-	local := self.deps.Keys.LocalKeyFile(domain)
+	local, err := self.localKeyFile(domain)
+	if err != nil {
+		return nil, nil, fmt.Errorf("whether this computer holds a key file of the domain's isn't known: %w", err)
+	}
 	if local == nil || bytes.Equal(local, data) {
 		return unnamed, unnamedKey, nil
+	}
+	if tlsCustomKeyFileOfLaterBuild(local) {
+		return nil, nil, errors.New("a later version of ur wrote this computer's key file for the domain, which may hold a live account's keys: update ur")
 	}
 	file, err := ParseTlsCustomKeyFile(local, domain)
 	if err != nil || file.AccountUri == "" {
@@ -1994,7 +2023,7 @@ func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsC
 }
 
 // The next key the row records, from each place its key file may stand: the repos the row names and this desktop's own
-// copy. nil when all were read and none holds it. A repo that did not read is the error, since the key may be there, and so
+// copy. nil when all were read and none holds it. One that did not read is the error, since the key may be there, and so
 // is one whose file this build does not read, a later one's say, as for a creation (resumeKeyFile).
 func (self *TlsCustomDomainOrderer) recordedNextKey(ctx context.Context, account *TlsCustomAccount) (*ecdsa.PrivateKey, error) {
 	var unread error
@@ -2011,7 +2040,11 @@ func (self *TlsCustomDomainOrderer) recordedNextKey(ctx context.Context, account
 		}
 	}
 	repoCount := len(candidates)
-	for index, data := range append(candidates, self.deps.Keys.LocalKeyFile(account.Domain)) {
+	local, err := self.localKeyFile(account.Domain)
+	if err != nil {
+		unread = err
+	}
+	for index, data := range append(candidates, local) {
 		file, err := ParseTlsCustomKeyFile(data, account.Domain)
 		if err != nil {
 			if index < repoCount {
@@ -2261,11 +2294,20 @@ func (self *sidecarTlsCustomKeyStore) WriteKeyFile(ctx context.Context, repoId I
 
 // The local copy, nil for none or while the keychain is locked.
 func (self *sidecarTlsCustomKeyStore) LocalKeyFile(domain string) []byte {
-	data, err := self.secrets.Get(tlsCustomLocalKeyName(domain))
-	if err != nil || len(data) == 0 {
+	data, err := self.ReadLocalKeyFile(domain)
+	if err != nil {
 		return nil
 	}
 	return data
+}
+
+// See tlsCustomLocalKeyReader.
+func (self *sidecarTlsCustomKeyStore) ReadLocalKeyFile(domain string) ([]byte, error) {
+	data, err := self.secrets.Get(tlsCustomLocalKeyName(domain))
+	if errors.Is(err, ErrSidecarStoreAbsent) || (err == nil && len(data) == 0) {
+		return nil, nil
+	}
+	return data, err
 }
 
 // See TlsCustomKeyStore.
