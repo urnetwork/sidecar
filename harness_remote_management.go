@@ -540,10 +540,7 @@ func (self *harnessManagementHost) subscribeWithLock() error {
 	relay := func(event *HarnessEvent) { self.relay(link, event) }
 	start, err := link.watchFrom(self.life, options, relay)
 	if options.resume != "" && errors.Is(err, ErrHarnessRpcRefused) && !link.down() {
-		// a host of an earlier build refuses the whole command for a field it does not know, at every dial, and with it
-		// each act of the person's that dials. It reads on from every cursor it can
-		options.resume = ""
-		start, err = link.watchFrom(self.life, options, relay)
+		start, err = self.watchOlderWithLock(link, options, relay)
 	}
 	if err != nil {
 		return err
@@ -566,6 +563,48 @@ func (self *harnessManagementHost) subscribeWithLock() error {
 		}
 	}
 	return nil
+}
+
+// Takes options' watch up again on a host of an earlier build, which refuses the whole command for a field it does not
+// know, at every dial, and with it each act of the person's that dials. It refuses as well an agent that ended and a
+// cursor whose next events it no longer keeps. So it is asked for the agents that stand there, each from its cursor, and
+// where it can't read on from all of these, for what comes next. What that leaves out is answered as lost.
+func (self *harnessManagementHost) watchOlderWithLock(link *HarnessRemoteSession, options *HarnessWatchOptions, relay func(*HarnessEvent)) (*harnessWatchStart, error) {
+	rows, err := link.ManagedAgents(self.life)
+	if err != nil {
+		return nil, err
+	}
+	stands := func(id string) bool {
+		return slices.ContainsFunc(rows, func(row HarnessManageAgent) bool { return row.Id.String() == id })
+	}
+	asked := &HarnessWatchOptions{From: map[string]uint64{}, Level: options.Level}
+	for _, id := range options.Agents {
+		if stands(id) {
+			asked.Agents = append(asked.Agents, id)
+		}
+	}
+	lost := []string{}
+	for id, seq := range options.From {
+		if stands(id) {
+			asked.From[id] = seq
+		} else {
+			lost = append(lost, id)
+		}
+	}
+	if len(options.Agents) != 0 && len(asked.Agents) == 0 {
+		// nothing is left to watch, and a watch that names no agent is of them all
+		return &harnessWatchStart{Lost: lost}, nil
+	}
+	start, err := link.watchFrom(self.life, asked, relay)
+	if len(asked.From) != 0 && errors.Is(err, ErrHarnessRpcRefused) && !link.down() {
+		lost = slices.AppendSeq(lost, maps.Keys(asked.From))
+		asked.From = map[string]uint64{}
+		start, err = link.watchFrom(self.life, asked, relay)
+	}
+	if start != nil {
+		start.Lost = lost
+	}
+	return start, err
 }
 
 // Moves the view's cursors to where the host says the events begin. A view the link leaves before its first event

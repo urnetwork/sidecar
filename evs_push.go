@@ -508,7 +508,7 @@ func (self *EvsRepo) postPushBody(
 	selected, bound := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint)
 	queued := false
 	if bound {
-		_, queued = self.client.cacheHolderOf(selected.endpoint)
+		queued = self.client.queuesAt(selected.endpoint)
 	}
 	unsettled := false
 	// a holder at its cap or its disk's reserve is no wait: the caller hears it at once, as an upload's does
