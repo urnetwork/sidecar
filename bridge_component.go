@@ -40,8 +40,10 @@
 // The bindings a compile waits for are fetched on a goroutine of their own (GET /sidecar/identity), verified under the
 // identity key the config admits (VerifyBridgeBinding), kept in the cache and the component's store, and only change
 // the compile's inputs. So are the binding of a client the device role refused and the current one of the target of a
-// link that was refused or got no session (bridge_refused_client.go). Community paired reach answers are fetched
-// separately and refreshed on storage changes.
+// link that was refused or got no session (bridge_refused_client.go). A read of any of them that api does not answer, a
+// peer's first binding among them, is tried again after CompileRetryInterval, doubling to CompileRetryMaxInterval, with
+// no compile and no refusal; api's answer that it has none is asked for again by the next compile or refresh alone.
+// Community paired reach answers are fetched separately and refreshed on storage changes.
 // Logs and alarms name opaque ids, never a prefix, an address or a name (I-13).
 //
 // Safe for concurrent use.
@@ -1361,21 +1363,26 @@ func (self *BridgeComponent) loadBindings(env *SidecarEnv) {
 // current one past its refresh, one loaded from the store included, verified and kept, a share link host's under the
 // network and key its alias pinned; that of each client or link target the device role refused
 // (bridge_refused_client.go); and the rows of the shares a compile waits for, and each ShareTableRefreshInterval those it
-// compiled. A change wants a compile, from the pass's reading of the clock, taken before its first fetch
-// (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a wake or a timer taken as it
-// closed included, so no binding expires and no cache is saved past the end, and a closed component asks the clock for
-// nothing.
+// compiled. After a pass with a read api did not answer, the next comes at the retry (bindingsTimeout), and does not ask
+// again for a binding api answered it has none of. A change wants a compile, from the pass's reading of the clock, taken
+// before its first fetch (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a wake or
+// a timer taken as it closed included, so no binding expires and no cache is saved past the end, and a closed component
+// asks the clock for nothing.
 func (self *BridgeComponent) fetchBindings() {
 	// a share link host's network and pinned key, by its sidecar_id, kept for its refreshes
 	shareHosts := map[Id]BridgeCompileWait{}
 	sharesRefreshedAt := time.Time{}
+	// when a pass last asked for every binding wanted, and those api has answered since that it has none of
+	askedAllAt, none := time.Time{}, []Id{}
 	defer close(self.bindingsDone)
 	// select takes any of its ready cases at random: a wake or a timer taken as the component closed reads as the end
 	for self.ctx.Err() == nil {
+		retry := false
 		select {
 		case <-self.ctx.Done():
 		case <-self.bindingsWake:
 		case <-self.clock.After(self.bindingsTimeout()):
+			retry = 0 < self.refusedClients.retry
 		}
 		if self.ctx.Err() != nil {
 			return
@@ -1414,12 +1421,23 @@ func (self *BridgeComponent) fetchBindings() {
 				}
 			}
 		}
+		if retry && now.Sub(askedAllAt) < self.settings.BindingRefreshInterval {
+			wanted = slices.DeleteFunc(wanted, func(sidecarId Id) bool { return slices.Contains(none, sidecarId) })
+		} else {
+			askedAllAt, none = now, none[:0]
+		}
 		slices.SortFunc(wanted, Id.Cmp)
-		// whether api answered for a sidecar, whose time the store keeps, and whether a compile's input changed
-		read, changed := false, false
+		// whether api answered for a sidecar, whose time the store keeps, whether a compile's input changed, and whether
+		// api left a read unanswered
+		read, changed, unanswered := false, false, false
 		for _, sidecarId := range wanted {
 			binding, err := self.fetchBinding(api, state, shareHosts, sidecarId)
 			if err != nil {
+				if forwarderBindingRefused(err) {
+					none = append(none, sidecarId)
+				} else {
+					unanswered = true
+				}
 				if self.log.V(1).Enabled() {
 					self.log.Infof("[bridge]%s no binding for %s: %v", self.args.NetworkId, sidecarId, err)
 				}
@@ -1429,7 +1447,7 @@ func (self *BridgeComponent) fetchBindings() {
 			changed = self.bindings.Record(binding, now) || changed
 		}
 		if api != nil {
-			refusedRead, refusedChanged := self.fetchRefusedClients(api, state, shareHosts, now)
+			refusedRead, refusedChanged := self.fetchRefusedClients(api, state, shareHosts, unanswered, now)
 			read, changed = refusedRead || read, refusedChanged || changed
 		}
 		changed = self.bindings.Expire(now) || changed
