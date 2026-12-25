@@ -3,7 +3,7 @@
 package sidecar
 
 // What a driven harness asks without reading an answer, and how many of its prompts the person has at once
-// (harness_driven_turn.go).
+// (harness_driven_turn.go, harness_driven_codex.go).
 
 import (
 	"bufio"
@@ -46,8 +46,8 @@ func newHarnessDrivenAskTest(t *testing.T, name string, settings *HarnessDrivenS
 	return driven, link, turn, bufio.NewReader(reader)
 }
 
-// Prompts nobody is asked about are answers that wait for the harness too: past AnswerMaxCount it is read no further, and
-// once it is killed for that it is read to its end.
+// Turns of Codex's own that are to be stopped, and prompts nobody is asked about, are answers that wait for the harness
+// too: past AnswerMaxCount it is read no further, and once it is killed for that it is read to its end.
 func TestHarnessDrivenHoldsUpUnreadRefusals(t *testing.T) {
 	long := strings.Repeat("a", harnessQuestionPreviewByteCount+1)
 	for _, c := range []struct {
@@ -57,6 +57,8 @@ func TestHarnessDrivenHoldsUpUnreadRefusals(t *testing.T) {
 		line    string
 		want    string
 	}{
+		{name: "a turn of its own", harness: HarnessDrivenCodex,
+			line: `{"method":"turn/started","params":{"turn":{"id":"own-%d"}}}`, want: `"turn/interrupt"`},
 		{name: "a command too long to show", harness: HarnessDrivenClaude, turns: true,
 			line: `{"type":"control_request","request_id":"long-%d","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"` + long + `"}}}`,
 			want: "Nobody was asked"},
