@@ -92,14 +92,18 @@ func (self *evsWalkTrail) head(head *EvsVerifiedHead) *EvsVerifiedHead {
 }
 
 // The pin rule (I-16) at the pin a read asked at: a head below it, or at its version with another chain, is a fork,
-// alarmed with head_alarm and both RefHeads, unless a verified reseed lowered the pin to exactly that head first. A
-// pin another call of the client raised since the read asked is never what the head is held to; the raise judges it
-// against that (EvsPinStore.raiseRead). Where the repo came back from an older export, its import is settled first and
-// the read is stale (evs_imported.go).
+// alarmed with head_alarm and both RefHeads, unless a verified reseed or an import lowered the pin since the ask, which
+// leaves the read stale. A pin another call of the client raised since the read asked is never what the head is held to;
+// the raise judges it against that (EvsPinStore.raiseRead). Where the repo came back from an older export, its import is
+// settled first and the read is stale (evs_imported.go).
 func (self *EvsVerifier) checkAsked(ctx context.Context, repoId Id, refId Id, ask *evsPinAsk, version uint64, chain [sha256.Size]byte) error {
 	pin := ask.pin
 	if pin == nil || (pin.Version < version) || (pin.Version == version && pin.Chain == chain) {
 		return nil
+	}
+	if self.client.pins.fellSince(repoId, refId, ask) {
+		// another read settled the import, or took the reseed, before this one's answer was judged
+		return ErrEvsReadStale
 	}
 	if fell, err := self.client.takeImportForked(ctx, repoId, refId); err != nil {
 		return err

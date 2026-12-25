@@ -916,3 +916,32 @@ func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
 		t.Errorf("a device that was away since the export: %q %v, %d alarms", got, err, evsImportedTestAlarms(device))
 	}
 }
+
+// A read whose answer is judged only once another read settled the import is read again: its head lies below the pin it
+// asked at, which fell meanwhile, and is no fork. It alarmed.
+func TestEvsImportSettledWhileAReadWasUnderWayRaisesNoAlarm(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	ask, err := device.client.pins.ask(world.repoId, world.refId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.bringBack(t, check.admin)
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	verifier := device.client.verifier
+	version, chain := world.head()
+	if err := verifier.checkAsked(t.Context(), world.repoId, world.refId, ask, version, chain); !errors.Is(err, ErrEvsReadStale) {
+		t.Errorf("a listed head judged at the pin before the import: %v", err)
+	}
+	if _, err := verifier.VerifyHead(t.Context(), &EvsHeadRead{
+		RepoId: world.repoId, RefId: world.refId, Head: world.headSummaryNow(), FromVersion: ask.pin.Version, FromChain: ask.pin.Chain, ask: ask,
+	}); !errors.Is(err, ErrEvsReadStale) {
+		t.Errorf("a head read at the pin before the import: %v", err)
+	}
+	if alarms := evsImportedTestAlarms(device); alarms != 0 {
+		t.Errorf("%d alarms", alarms)
+	}
+}
