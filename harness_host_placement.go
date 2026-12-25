@@ -90,6 +90,9 @@ type harnessHostRequest struct {
 	asked   time.Time
 	until   time.Time
 	ordinal uint64
+	// The full host whose data it waits for under K-98, and what that host lacked. Zero before such a wait.
+	holder Id
+	lacked string
 }
 
 // A reservation stays live through a writer's cleanup, or the final
@@ -388,11 +391,21 @@ var errHarnessNoHost = errors.New("no authorized host is reachable")
 // once, and only if an eligible alternative actually exists.
 func (self *HarnessHostPool) chooseWithLock(request *harnessHostRequest, now time.Time) (*harnessHostFit, bool, error) {
 	work := request.work
-	var best, busy *harnessHostFit
+	var best, busy, silent *harnessHostFit
 	var reason string
 	for _, target := range work.targets {
 		host := self.hosts[target.id]
-		if host == nil || !host.reachable || now.Sub(host.sample.At) > self.settings.MaximumAge || work.shell && !host.source.Enclave {
+		if host == nil || now.Sub(host.sample.At) > self.settings.MaximumAge || work.shell && !host.source.Enclave {
+			continue
+		}
+		if !host.reachable {
+			if target.id == request.holder {
+				fit := self.fitWithLock(host, work, target, now)
+				fit.resource = request.lacked
+				if !fit.impossible {
+					silent = &fit
+				}
+			}
 			continue
 		}
 		fit := self.fitWithLock(host, work, target, now)
@@ -409,6 +422,11 @@ func (self *HarnessHostPool) chooseWithLock(request *harnessHostRequest, now tim
 		}
 	}
 	if best != nil {
+		// A lost report says nothing of the room there. The work already waits for this host, so it goes on until the
+		// wait's own deadline, and is given to it only once it reports.
+		if silent != nil && (busy == nil || silent.transfer < busy.transfer) {
+			busy = silent
+		}
 		if busy != nil && !work.short && busy.transfer < best.transfer && now.Before(request.until) && !busy.lowered && busy.resource != "foreground" {
 			return busy, true, nil
 		}
@@ -665,6 +683,9 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 		return harnessHostAnswer{lease: lease}, nil
 	}
 	answer := harnessHostAnswer{on: fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource), locality: locality, behind: behind, changed: pool.changed}
+	if locality {
+		request.holder, request.lacked = host.source.SidecarId, fit.resource
+	}
 	var yield []context.CancelFunc
 	if !locality && work.readAhead == 0 && !work.optional {
 		yield = pool.yieldWithLock(request, fit, now)
