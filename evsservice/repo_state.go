@@ -217,12 +217,9 @@ func decideMove(migrationId sidecar.Id, to protocol.EvsRepoState, movedTo protoc
 				next.MovedTo = movedTo
 				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING && sameMigration:
-				if len(object.GetMigrationWitnessUpdate()) != 0 {
-					return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "an unsettled witness update")
-				}
 				next.State = protocol.EvsRepoState_EVS_REPO_MOVED
 				next.MovedTo = movedTo
-				next.MigrationGroupForms, next.MigrationWitnessRevision = nil, 0
+				next.MigrationGroupForms, next.MigrationWitnessRevision, next.MigrationWitnessUpdate = nil, 0, nil
 				return next, nil
 			case state == protocol.EvsRepoState_EVS_REPO_MOVED && sameMigration:
 				return nil, nil
