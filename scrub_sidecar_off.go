@@ -7,3 +7,8 @@ package sidecar
 
 // Leaves the spool's redactor without a list.
 func (self *Sidecar) attachRedactionsWithLock() {}
+
+// The person's list, which these legs do not hold.
+func (self *Sidecar) activeRedactions() *RedactionList {
+	return nil
+}

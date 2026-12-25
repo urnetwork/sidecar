@@ -110,6 +110,10 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 		}
 		redacted := self.redact(ctx, run, redactor, stubbed)
 		self.noteVendorCopiesWithLock(run, redactor, stubbed)
+		if truncated {
+			// the line was cut before the redactor read it, maybe inside a value
+			redacted = redactor.WithoutCutEnd(redacted)
+		}
 		redacted, cut := ingestCut(redacted, cap)
 		if cut && !truncated {
 			truncated = true

@@ -222,13 +222,13 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 func (self *harnessAgent) commandKeys(ctx context.Context, tool HarnessTool, spec *HarnessToolSpec, args []byte) []HarnessToolKey {
 	if tool.Name() == harnessToolUr {
 		if command, err := self.urInvocation(ctx, spec, args); err == nil && command.tool.Name() != harnessToolUr && !harnessToolTurnWide(command.tool) {
-			keys := harnessCallKeys(command.tool, command.args)
+			keys := self.callKeys(command.tool, command.args)
 			if !slices.ContainsFunc(keys, func(key HarnessToolKey) bool { return key.Writes && !key.ownCalls }) {
 				return keys
 			}
 		}
 	}
-	return harnessCallKeys(tool, args)
+	return self.callKeys(tool, args)
 }
 
 // Limit models show to a single allowed name without looking up hidden models in another catalog.

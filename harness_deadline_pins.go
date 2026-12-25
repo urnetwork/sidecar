@@ -3,20 +3,29 @@
 // What a run is held to is what stood as its prompt began: the tests by digest, and in an enclave the tree of the whole
 // checkout (§35.7). The daemon can restart while the run is open, and the agent may have changed a test by then, so
 // nothing read after the restart can stand for the original. The pins are kept in the run's own journal, sealed with the
-// rest of it, on the clock the prompt started, and a reopened run reads them back from there.
+// rest of it, on the clock the prompt started, and a reopened run reads them back from there. The journal keeps an item
+// past SessionItemByteCount only by setting its largest strings apart, so the tests are one string of it, however many
+// they are: as a string each, a few hundred tests would have the journal refuse the clock, and the prompt with it.
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 )
 
 // One prompt's pins, as the journal holds them. The names and digests are bounded by
 // HarnessDeadlineSettings.PinnedTestByteCount.
 type harnessRecordedPins struct {
-	Tests map[string][]byte `json:"tests,omitempty"`
-	// The pinned tests took more room than the journal gives them, so none is here.
+	// The tests' digests by name (harnessRecordedTests). Raw, since a string the journal kept by its hash alone is another
+	// value here, which loses the run its pins and nothing more.
+	Tests json.RawMessage `json:"tests,omitempty"`
+	// The pinned tests took more room than the journal gives them, or it could not take them then, so none is here.
 	Over bool `json:"over,omitempty"`
 	// The run works on the enclave's repository, whose own test command is Test, empty for none.
 	Repository bool   `json:"repository,omitempty"`
@@ -26,16 +35,66 @@ type harnessRecordedPins struct {
 	Parent   string `json:"parent,omitempty"`
 }
 
+// The pinned tests as harnessRecordedPins.Tests holds them. The journal's secret rules read every string, and mark a digest
+// that stands beside a name such as auth_test.go, so names and digests are a string each.
+type harnessRecordedTests struct {
+	// Sorted, a line each.
+	Names string `json:"names"`
+	// Each name's digest, in order.
+	Digests []byte `json:"digests"`
+	// The digest of Names, which the journal's rules may still have marked in part.
+	Sum []byte `json:"sum"`
+}
+
+// The journal's form of the protected tests, or an error where it holds a name no line can carry or passes byteCount.
+func harnessPinsEncode(protected map[string][sha256.Size]byte, byteCount int) (json.RawMessage, error) {
+	names := slices.Sorted(maps.Keys(protected))
+	tests := &harnessRecordedTests{Names: strings.Join(names, "\n")}
+	for _, name := range names {
+		if name == "" || strings.Contains(name, "\n") {
+			return nil, fmt.Errorf("a test named %q", name)
+		}
+		digest := protected[name]
+		tests.Digests = append(tests.Digests, digest[:]...)
+	}
+	sum := sha256.Sum256([]byte(tests.Names))
+	tests.Sum = sum[:]
+	data, err := json.Marshal(tests)
+	if err != nil {
+		return nil, err
+	}
+	if byteCount < len(data) {
+		return nil, fmt.Errorf("%d bytes of tests, past %d", len(data), byteCount)
+	}
+	return data, nil
+}
+
+// harnessPinsEncode's tests, an error where encoded is anything else.
+func harnessPinsDecode(encoded json.RawMessage) (map[string][sha256.Size]byte, error) {
+	tests := &harnessRecordedTests{}
+	if err := json.Unmarshal(encoded, tests); err != nil {
+		return nil, err
+	}
+	names := []string{}
+	if tests.Names != "" {
+		names = strings.Split(tests.Names, "\n")
+	}
+	if sum := sha256.Sum256([]byte(tests.Names)); !bytes.Equal(tests.Sum, sum[:]) || len(tests.Digests) != len(names)*sha256.Size {
+		return nil, fmt.Errorf("%d tests with %d bytes of digests, or a name that isn't as it was", len(names), len(tests.Digests))
+	}
+	protected := map[string][sha256.Size]byte{}
+	for i, name := range names {
+		protected[name] = [sha256.Size]byte(tests.Digests[i*sha256.Size:])
+	}
+	return protected, nil
+}
+
 // Puts what the prompt pinned on its clock, before the agent's first call and before the clock is journaled.
 func (self *harnessAgent) keepPins() {
 	d := &self.delivery
-	pins := &harnessRecordedPins{Tests: map[string][]byte{}, Repository: self.enclaveDir == harnessAttemptSource, Test: self.repositoryTest}
-	for name, digest := range d.protected {
-		pins.Tests[name] = digest[:]
-	}
-	if data, err := json.Marshal(pins.Tests); err != nil || self.harness.settings.Deadline.PinnedTestByteCount < len(data) {
-		pins.Tests, pins.Over = nil, true
-	}
+	pins := &harnessRecordedPins{Repository: self.enclaveDir == harnessAttemptSource, Test: self.repositoryTest}
+	tests, err := harnessPinsEncode(d.protected, self.harness.settings.Deadline.PinnedTestByteCount)
+	pins.Tests, pins.Over = tests, err != nil
 	if c := d.checkout; c != nil {
 		pins.Original, pins.Parent = c.original, c.parent
 	}
@@ -59,14 +118,12 @@ func (self *harnessAgent) restorePins(pins *harnessRecordedPins) {
 		d.unread = true
 		return
 	}
-	d.protected = map[string][sha256.Size]byte{}
-	for name, digest := range pins.Tests {
-		if len(digest) != sha256.Size {
-			d.protected, d.unread = nil, true
-			return
-		}
-		d.protected[name] = [sha256.Size]byte(digest)
+	protected, err := harnessPinsDecode(pins.Tests)
+	if err != nil {
+		d.unread = true
+		return
 	}
+	d.protected = protected
 	if !pins.Repository || self.profile != HarnessProfileEnclave {
 		return
 	}

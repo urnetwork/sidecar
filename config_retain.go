@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"slices"
+	"time"
 )
 
 // What a ConfigLog keeps, which a ConfigStateStore saves and RestoreConfigLog starts from, as a new device or a
@@ -68,6 +69,40 @@ func (self *ConfigLog) SaveTo(store ConfigStateStore) error {
 	return store.SaveConfigRetained(self.networkId, self.Retained())
 }
 
+// SidecarAuthority.ProposedSince over what this log keeps (ConfigAuthority.ProposedSince).
+func (self *ConfigLog) proposedSince(lostAtMs int64) (uint64, time.Time, bool) {
+	entries := self.keptEntries()
+	i := slices.IndexFunc(entries, func(kept *configKeptEntry) bool { return lostAtMs <= kept.entry.GetTimeMs() })
+	if i < 0 {
+		return 0, time.Time{}, false
+	}
+	if i == 0 {
+		// nothing kept is older than the loss, so the entry it names may be one this log dropped
+		if n := self.state.Load().positionAfterOlder(lostAtMs); n < entries[0].n {
+			return n, time.Time{}, true
+		}
+	}
+	return entries[i].n, time.UnixMilli(entries[i].entry.GetTimeMs()), true
+}
+
+// The position after the newest entry this state knows to be older than timeMs, 1 for none: of the bases whose pins it
+// holds and the entries that admitted its sidecars, whose times it keeps whatever entries its log does.
+func (self *ConfigState) positionAfterOlder(timeMs int64) uint64 {
+	position := uint64(1)
+	for _, basePin := range self.basePins {
+		if basePin.timeMs < timeMs {
+			position = max(position, basePin.n+1)
+		}
+	}
+	for _, sidecarId := range self.SidecarIds() {
+		row := self.SidecarRow(sidecarId)
+		if admittedTimeMs := row.GetAdmittedTimeMs(); 0 < admittedTimeMs && admittedTimeMs < timeMs {
+			position = max(position, row.GetAdmittedAt()+1)
+		}
+	}
+	return position
+}
+
 // Moves the retention point to a new base's: drops the entries and chain digests before it, keeps the new base's
 // (n, A_n) beside those still within BasePinRetention, and the rows of the new and previous bases only. state is the
 // new base's, not yet published, so its chains may still change. An owned
@@ -76,8 +111,7 @@ func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
 	point := state.RetentionPoint()
 	if self.keptFrom < point {
 		dropCount := min(int(point-self.keptFrom), len(self.kept))
-		self.kept = append([]*configKeptEntry(nil), self.kept[dropCount:]...)
-		self.keptFrom = point
+		self.setKept(append([]*configKeptEntry(nil), self.kept[dropCount:]...), point)
 	}
 	if state.chainsFrom < point && point <= state.n {
 		state.chains = slices.Clone(state.chains[point-state.chainsFrom:])

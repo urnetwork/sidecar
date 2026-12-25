@@ -200,8 +200,8 @@ type harnessGrade struct {
 	missed error
 }
 
-// The run's check: what its own checks found, and the grade given on them.
-func (self *harnessAgent) withGrade(checks harnessOutcome, grade *harnessGrade) harnessOutcome {
+// The run's check: what its own checks found, and the grade given on them, which makes up for no lost original.
+func (self *harnessAgent) withGrade(ctx context.Context, checks harnessOutcome, grade *harnessGrade) harnessOutcome {
 	if grade.missed != nil {
 		return self.withoutReview(checks, grade.missed)
 	}
@@ -210,13 +210,13 @@ func (self *harnessAgent) withGrade(checks harnessOutcome, grade *harnessGrade) 
 		// the grade follows the run's own checks, whose results it was given
 		verdict.detail = harnessEvidence(self.harness.settings, checks.detail+", "+verdict.detail)
 	}
-	return verdict
+	return self.withoutPins(ctx, verdict)
 }
 
 // The grade of report and evidence on the checks the run has so far.
 func (self *harnessAgent) judge(ctx context.Context, report, evidence string) harnessOutcome {
 	checks := self.amplifier.checks
-	return self.withGrade(checks, self.grade(ctx, report, evidence, checks))
+	return self.withGrade(ctx, checks, self.grade(ctx, report, evidence, checks))
 }
 
 // One isolated call, charged to the current run. A paired mentor's review

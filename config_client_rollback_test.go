@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,12 +73,19 @@ func testConfigRollbackFollow(t *testing.T, client *ConfigClient, want error) {
 	}
 }
 
+var errTestConfigHolderAway = errors.New("the test's holder is away")
+
 // Pages as a device's store serves them, which the native follower marks.
 type testConfigHolderProjection struct {
 	reader ConfigProjectionReader
+	// the store does not answer
+	away atomic.Bool
 }
 
 func (self *testConfigHolderProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	if self.away.Load() {
+		return nil, errTestConfigHolderAway
+	}
 	projection, err := self.reader.ReadConfigProjection(ctx, after)
 	if projection != nil {
 		projection.byHolder = true
@@ -332,6 +340,73 @@ func TestConfigClientAsksAHolderAgainBeforeAHintAlarms(t *testing.T) {
 	testConfigRollbackFollow(t, direct, nil)
 	if raised := world.headAlarms(SidecarHeadAlarmWithheld); raised != 2 || direct.WithheldSince().IsZero() {
 		t.Fatalf("api that ends below a hint: %d withheld alarms, withheld since %v", raised, direct.WithheldSince())
+	}
+}
+
+// The minute a device's store has for a hint runs from the first read that ended below one. Neither a log that grows without
+// reaching the newest hint, nor a newer hint, nor a read that fails begins it anew, so nothing is kept back for longer.
+func TestConfigClientsMinuteForAHolderIsNotBegunAnew(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	holder := &testConfigHolderProjection{}
+	client := world.clientWith(nil, func(args *ConfigClientArgs) {
+		holder.reader = args.Projection
+		args.Projection = holder
+	})
+	world.caughtUp(client)
+	hint := func(n uint64) {
+		t.Helper()
+		ended, end := context.WithCancel(context.Background())
+		end()
+		if _, err := client.WaitFor(ended, n); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a hint of %d: %v", n, err)
+		}
+	}
+	minute, first := client.settings.RollbackConfirmInterval, world.net.n
+	hint(first + 2)
+	testConfigRollbackFollow(t, client, nil)
+	for i, label := range []string{"d", "e", "f"} {
+		world.clock.Advance(minute / 4)
+		// one entry comes, and the hints are two ahead of it again
+		world.net.admitMember(world.net.owner, testConfigId(label), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		world.publish()
+		hint(first + uint64(i) + 3)
+		holder.away.Store(true)
+		testConfigRollbackFollow(t, client, errTestConfigHolderAway)
+		holder.away.Store(false)
+		testConfigRollbackFollow(t, client, nil)
+		if raised := world.headAlarms(SidecarHeadAlarmWithheld); raised != 0 {
+			t.Fatalf("%d quarters of the minute on: %d withheld alarms", i+1, raised)
+		}
+	}
+	world.clock.Advance(minute / 4)
+	testConfigRollbackFollow(t, client, nil)
+	if raised := world.headAlarms(SidecarHeadAlarmWithheld); raised != 1 || client.WithheldSince().IsZero() {
+		t.Fatalf("a minute on: %d withheld alarms, withheld since %v", raised, client.WithheldSince())
+	}
+}
+
+// The follower's own follow of a store that hangs may hold the log long past the call of one who asks for its end, as a
+// person's removal of a member does: the answer comes as their call ends.
+func TestConfigClientNewestStateEndsWithItsCall(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	client := world.clientWith(nil, func(*ConfigClientArgs) {})
+	world.caughtUp(client)
+	client.followLock.Lock()
+	defer client.followLock.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	answered := make(chan error, 1)
+	go func() {
+		_, err := client.newestState(ctx)
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("a call that ended: %v", err)
+		}
+	case <-time.After(testScaled(10 * time.Second)):
+		t.Error("the call ended, and its wait for the log goes on")
 	}
 }
 

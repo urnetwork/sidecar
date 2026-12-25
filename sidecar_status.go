@@ -147,6 +147,14 @@ func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
 	return nil
 }
 
+// Tells the installed §6.4 state that this device's log goes on past a recovery it refused. One installed later finds it
+// at its first round.
+func (self *Sidecar) endHeadRefusal() {
+	if stops, ok := self.headCheckStops().(interface{ RefusalEnded() }); ok {
+		stops.RefusalEnded()
+	}
+}
+
 // Hands a fork found outside HeadCheck to the installed §6.4 state, which stops sealing in what it is in. Nothing takes
 // it where none is installed, as on a host that runs no HeadCheck: the fork's own alarm was raised either way.
 func (self *Sidecar) reportHeadFork(fork HeadFork) {

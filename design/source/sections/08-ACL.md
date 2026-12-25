@@ -608,18 +608,23 @@ RepoPrefixRules{repo_id, rules (sealed)}; Later (owner decisions   a repo admin 
   345, 586), see below; SignedType 0x1111, after the row order's   general repo that is not deleted
   0x1101 to 0x110F (§6.11)
 ApprovalDelivery{header, requester_sidecar_id, sealed}; SignedType the approver's device that signed the decision
-  0x1110 (owner decision 447): the Signed ApprovalDecision or      or cancel it carries, after it signs
-  ApprovalCancel, HPKE-XWing to the requester's ReaderKey; api
-  sees its signer, requester and size, and it authorizes nothing
-  (§16.8)
+  0x1110 (owner decision 447): the Signed ApprovalDecision or      or cancel it carries, after it signs; every
+  ApprovalCancel, padded to 1,024 B blocks, HPKE-XWing to the      verifier holds the signer to approval_capable
+  requester's ReaderKey; at most 64 KiB; api sees its signer,      (§16.6) and the requester to another sidecar
+  requester and padded size; it folds no row and authorizes        admitted and not revoked; that the signer
+  nothing (§16.8)                                                  approves the request is the requester's check
 directory (one per team network, §16.11; owner decision 171): its admins are its creator and every config
   writer, each counted while consented (8.5) and not read_only, alone holding its admin scope (§7.8); api's
   verifier and readers refuse its RepoAdmin adds, RepoGrant, RepoRevoke and RepoVersioning and a second
   directory RepoCreate in a network, and api one outside the team tier (§20.5)
 team_record (one live per team network; owner decision 303): filed, and a RepoDelete of it standing, as
   §7.5 says; api's verifier and readers refuse a second live one in a network, and api one outside the team
-  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only: a config
-  writer is none by being one, unlike in the directory
+  tier; its admins are its creator and the sidecars a RepoAdmin names, each while not read_only, and each
+  Owner's or Admin's sidecar that writes config heads, while consented (8.5) and not read_only, so a Team
+  whose creator's device is gone still administers its record; a Network or IT admin's sidecar is none by
+  being a config writer, unlike in the directory, since 8.5 lets neither role read the record. While a
+  sidecar that a row lets write the record stands, one that is an admin by role alone files its own entries
+  as deposits; once none stands, each keeps the record: its own stream, ingest and expiry (§16.8)
 authority statement (purpose authority; §7.9's proposal and cosigns):
 AuditOptIn{reader atoms, not_after} | AuditOptOut                  k of n (§7.9)
 

@@ -22,13 +22,16 @@
 //	        leaves its removal unanswered (finishBinding), its record, kind 2, holds that client's own token, the only
 //	        credential that removes it. Its post goes with that token on every tier, and any refusal but a 408 or a 429
 //	        ends it, the reaper having a client whose token api takes no more. It holds no queued write, and none waits
-//	        for its post; its records have a prefix of their own, which a build that knows no kind 2 never reads and so
-//	        never stops at; and this device signs out only once api has answered it, since the wipe takes the token
+//	        for its post, which ends after ReplacedRemoveTimeout where api never answers, so it stops neither the retry
+//	        loop nor a re-enrollment; its records have a prefix of their own, which a build that knows no kind 2 never
+//	        reads and so never stops at; and this device's sign-out posts it once more and goes on whatever comes of it,
+//	        though the wipe takes the token (identity_logout.go says what then ends the client)
 //	own     this device's own sign-out (ur logout) is the one removal that waits for its statement: without its client
 //	        the device could not reach a store another device holds, and the sign-out would never be in the log
 //	retry   a record api has not answered goes again every PendingRemoveRetryInterval while the Sidecar runs, one loop
 //	        at a time, and at each repost of the pending statements, ahead of them: the daemon's at each generation's
-//	        start, which is how a removal outlives a kill, and PostPendingStatements (postPendingStatements)
+//	        start, which is how a removal outlives a kill, and PostPendingStatements (postPendingStatements); a
+//	        replaced client's goes at the start too, beside them
 //
 // Pro and Team (StorageMode hosted) keep no record: their revocation lands at api's own log, as today. Nothing here
 // creates or unwraps a key.
@@ -39,6 +42,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -75,6 +79,8 @@ type sidecarPendingRemove struct {
 	replacedByJwt string
 	// set for §7.10's stale revocation, which each post re-checks
 	stale *sidecarStaleRevocation
+	// the name the record was read by, empty for one not kept yet
+	name string
 }
 
 // Whether a statement of signedType with body removes a client at api on Community: a SidecarRevoke but `unpaired`, a
@@ -109,8 +115,12 @@ func (self *Sidecar) removesAtApi() bool {
 	return mode != StorageModeHosted && mode != ""
 }
 
-// The record's name in the core namespace.
+// The record's name in the core namespace: the one it was read by, since a build of 2026-12-24 kept a replaced client's
+// under the statements' prefix, where a removal by today's name would leave it, and every queued write behind it.
 func (self *sidecarPendingRemove) recordName() string {
+	if self.name != "" {
+		return self.name
+	}
 	if self.replacedByJwt != "" {
 		return sidecarPendingReplacedPrefix + self.id
 	}
@@ -203,6 +213,8 @@ func (self *Sidecar) pendingReplacedRemoves() ([]*sidecarPendingRemove, error) {
 	return self.readPendingRemoves(sidecarPendingReplacedPrefix)
 }
 
+// The pending removes kept under prefix, in id order: one that went while they were read is left out, and one that does
+// not read fails them all, since the device it names would stay admitted unseen.
 func (self *Sidecar) readPendingRemoves(prefix string) ([]*sidecarPendingRemove, error) {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {
@@ -225,6 +237,7 @@ func (self *Sidecar) readPendingRemoves(prefix string) ([]*sidecarPendingRemove,
 		if err != nil {
 			return nil, err
 		}
+		remove.name = name
 		removes = append(removes, remove)
 	}
 	return removes, nil
@@ -243,6 +256,12 @@ func sidecarRemoveAnswered(err error) bool {
 		return false
 	}
 	return apiErr.Status < http.StatusInternalServerError
+}
+
+// Whether err is api's refusal of the token a call went with.
+func sidecarBearerRefused(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized
 }
 
 // Posts one pending remove to api, dropping it once api answers; a stale revocation's is re-checked first, and dropped
@@ -296,23 +315,47 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 	return secrets.Delete(remove.recordName())
 }
 
-// Removes the client a newer binding replaced, with its own token. An error means api did not answer: a refusal ends
-// it, a 401 as well, since no refresh of that token follows.
+// Removes the client a newer binding replaced, with its own token. An error means api did not answer, within
+// ReplacedRemoveTimeout, as no transport of api's bounds an answer that never comes: a refusal ends it, a 401 as well,
+// since no refresh of that token follows.
 func (self *Sidecar) removeReplacedClient(ctx context.Context, byJwt string) error {
 	_, clientId, ok := sidecarJwtClient(byJwt)
 	if !ok {
 		return nil
 	}
-	err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, clientId)
+	removeCtx, cancel := context.WithTimeout(ctx, self.settings.replacedRemoveTimeout())
+	defer cancel()
+	err := self.sidecarApi.withByJwt(byJwt).RemoveClient(removeCtx, clientId)
 	if err == nil {
 		return nil
 	}
-	apiErr := &SidecarApiError{}
-	if !sidecarRemoveAnswered(err) && !(errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized) {
+	if !sidecarRemoveAnswered(err) && !sidecarBearerRefused(err) {
 		return err
 	}
 	self.log.Infof("[identity]api refused the removal of the previous client, and the reaper will remove it: %s", err)
 	return nil
+}
+
+// Whether api ended this device's own client, whose removal it answered with a 401 for byJwt while the log holds the
+// device removed. On hosted it did, by that entry. Off hosted only a signed removal ends it, which may have reached api
+// or not, and a live client's token meets a 401 too, at a host of api's whose clock runs behind its issue or that does
+// not hold its key yet. So there it is what ends a generation, api's 401 for the token's refresh (D-CORE-8): taken for
+// ended, a live client would lose both its token and the signed removal to the wipe.
+func (self *Sidecar) ownClientEnded(ctx context.Context, keys *sidecarIdentityKeys, byJwt string) bool {
+	if mode, _, _ := self.knownStorageModeAndHolder(); mode == StorageModeHosted {
+		return true
+	}
+	api := self.sidecarApi.withByJwt(byJwt)
+	signer, err := newDpopSigner(keys.clientKeySeed, self.clock.Now, api.currentApiClockOffset, rand.Reader)
+	if err != nil {
+		return false
+	}
+	api.setDpopSigner(signer)
+	if _, err = api.Refresh(ctx); sidecarBearerRefused(err) {
+		return true
+	}
+	self.log.Infof("[identity]api refused this device's token for the removal of its client and not for its refresh, so nothing is wiped: %v", err)
+	return false
 }
 
 // Whether signedBytes is a SidecarRevoke of this device itself.
@@ -361,17 +404,38 @@ func (self *Sidecar) postRemoves(ctx context.Context, removes []*sidecarPendingR
 	return left, firstErr
 }
 
-// Posts every pending remove once, a replaced client's last. Answers how many stay, and the first error that left one.
+// Posts every replaced client's removal once more before a logout's wipe takes their tokens, whatever comes of it, and
+// all of them in one removal's time, so however many api leaves hanging, the logout has the rest of its caller's.
+func (self *Sidecar) postReplacedRemovesBeforeWipe(ctx context.Context) {
+	replacedCtx, cancel := context.WithTimeout(ctx, self.settings.replacedRemoveTimeout())
+	defer cancel()
+	if _, err := self.postKeptRemoves(replacedCtx, self.pendingReplacedRemoves); err != nil {
+		self.log.Infof("[identity]a replaced client's removal did not reach api before the wipe: %s", err)
+	}
+}
+
+// Posts every pending remove read reads once. Answers how many stay, and the first error that left one.
+func (self *Sidecar) postKeptRemoves(ctx context.Context, read func() ([]*sidecarPendingRemove, error)) (int, error) {
+	removes, err := read()
+	if err != nil {
+		return 0, err
+	}
+	return self.postRemoves(ctx, removes)
+}
+
+// Posts every pending remove once, a replaced client's last. Answers how many stay, and the first error that left one:
+// records of one sort that do not read hold up none of the other's.
 func (self *Sidecar) postPendingRemoves(ctx context.Context) (int, error) {
-	removes, err := self.pendingRemoves()
-	if err != nil {
-		return 0, err
+	left := 0
+	var firstErr error
+	for _, read := range []func() ([]*sidecarPendingRemove, error){self.pendingRemoves, self.pendingReplacedRemoves} {
+		count, err := self.postKeptRemoves(ctx, read)
+		left += count
+		if firstErr == nil {
+			firstErr = err
+		}
 	}
-	replaced, err := self.pendingReplacedRemoves()
-	if err != nil {
-		return 0, err
-	}
-	return self.postRemoves(ctx, append(removes, replaced...))
+	return left, firstErr
 }
 
 // Posts removes at once, the retry loop taking any api leaves unanswered.
@@ -401,6 +465,14 @@ func (self *SidecarSettings) pendingRemoveRetryInterval() time.Duration {
 		return 30 * time.Second
 	}
 	return self.PendingRemoveRetryInterval
+}
+
+// The time one removal of a replaced client has.
+func (self *SidecarSettings) replacedRemoveTimeout() time.Duration {
+	if self.ReplacedRemoveTimeout <= 0 {
+		return 10 * time.Second
+	}
+	return self.ReplacedRemoveTimeout
 }
 
 // Posts the pending removes again every retry interval until none stays, or the Sidecar's context ends: one loop at a

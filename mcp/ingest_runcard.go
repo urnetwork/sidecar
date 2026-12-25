@@ -156,6 +156,10 @@ func (self *Ingest) noteCardSourceWithLock(run *ingestRun, kind sidecar.RecordKi
 		self.dueCardWithLock(run, RunCardDueMoved, now)
 		return
 	}
+	if self.closed.Load() {
+		// no run waits past the ingest's close (Close)
+		return
+	}
 	// for the due time itself (QD-1425), and never on this goroutine, which holds the run's lock the tick takes
 	run.cardStop = sidecar.ClockAfterFuncAtAsync(self.clock, dueAt, func() {
 		self.cardTick(run)

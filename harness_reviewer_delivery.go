@@ -498,23 +498,29 @@ func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string
 	return self.retry(ctx, review, messages)
 }
 
-// What a later item came to whose change of the first pass's own work the
-// reviewer didn't pass, or couldn't read.
-const harnessLaterReviewFailed = "Didn't pass review."
+// What a later item came to that changed the first pass's own work and has no
+// pass of the reviewer's.
+const (
+	harnessLaterReviewFailed = "Didn't pass review."
+	harnessLaterReviewSpent  = "No check was left to review it."
+	harnessLaterReviewNone   = "The reviewer gave no verdict on it."
+)
 
 // Whether what the run delivers still passes its review with a later item in
 // it, for an item that changed the first pass's own work and before that item is
-// kept (§49.6). It takes a check of the hold in force (§49.12). Where none is
-// left, or the reviewer has no answer, the delivery it passed stands and the
-// item stays on its own branch. A prompt whose delivery is still to come is
-// reviewed there, with the item in it.
-func (self *harnessAgent) reviewLater(ctx context.Context, checks harnessOutcome) bool {
+// kept (§49.6). The answer is empty where it does, and else what the item came
+// to. It takes a check of the hold in force (§49.12). Where none is left, or the
+// reviewer has no answer, the delivery it passed stands and the item stays on
+// its own branch. The first delivery of a run on a device, where it is still to
+// come, is reviewed whole with the item in it. An enclave's is not, since what it
+// keeps of an item is on a branch and never in the checkout that is reviewed.
+func (self *harnessAgent) reviewLater(ctx context.Context, checks harnessOutcome) string {
 	reviewer := self.reviewer
-	if reviewer == nil || !reviewer.judged {
-		return true
+	if reviewer == nil || !reviewer.judged && !reviewer.follows && self.delivery.checkout == nil {
+		return ""
 	}
 	if !reviewer.room() {
-		return false
+		return harnessLaterReviewSpent
 	}
 	guard := &self.amplifier
 	files, before := guard.files, guard.checks
@@ -533,14 +539,14 @@ func (self *harnessAgent) reviewLater(ctx context.Context, checks harnessOutcome
 	review, err := reviewer.later(ctx)
 	if err != nil {
 		self.harness.log.Infof("[harness]a later item was not reviewed: %v", err)
-		return false
+		return harnessLaterReviewNone
 	}
 	if !review.Verdict.Pass {
 		// the delivery stays what the verdict before this one judged
 		reviewer.last, reviewer.fingerprint, reviewer.files, reviewer.tree = last, fingerprint, reviewed, tree
-		return false
+		return harnessLaterReviewFailed
 	}
-	return true
+	return ""
 }
 
 // The verdict on the delivery with the later item in hand, against what the
@@ -556,9 +562,11 @@ func (self *harnessDeliveryReviewer) later(ctx context.Context) (*HarnessReview,
 	}
 	item := harnessReviewEvidence{Source: "a later item agreed for this run, which changed files of the first pass", Output: self.agent.delivery.laterStep.Title}
 	input.Evidence.Checks = append([]harnessReviewEvidence{item}, input.Evidence.Checks...)
-	previous := self.last
+	previous, blocked := self.last, self.blocked
 	review, err := self.check(ctx, input, self.agent.amplifier.attempts)
 	if err != nil {
+		// the item is put aside, and what the run delivers next is still reviewed
+		self.blocked = blocked
 		return nil, err
 	}
 	if review != previous {
@@ -570,12 +578,19 @@ func (self *harnessDeliveryReviewer) later(ctx context.Context) (*HarnessReview,
 	return review, nil
 }
 
+// Whether a failed delivery gets its one repair: an attempt is left, and a check to judge it by. A later item may have
+// taken the check that a retry needs (§49.6), and work nobody can judge any more is not asked for.
+func (self *harnessDeliveryReviewer) mayRetry() bool {
+	checked := self.budget != nil && 2 <= self.budget.checks
+	return !self.retried && !checked && self.agent.amplifier.attempts < self.agent.harness.settings.CheckAttemptCount
+}
+
 // At most one repair after a valid delivery failure. Declining, dismissing
 // or exhausting the attempt limit cannot consume another attempt.
 func (self *harnessDeliveryReviewer) retry(ctx context.Context, review *HarnessReview, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	agent := self.agent
 	guard := &agent.amplifier
-	if self.retried || guard.attempts >= agent.harness.settings.CheckAttemptCount {
+	if !self.mayRetry() {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
 	}
 	self.retried = true

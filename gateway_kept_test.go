@@ -77,6 +77,32 @@ func TestGatewayFrontsEndTakesItsKeptWaits(t *testing.T) {
 	}
 }
 
+// A kept answer whose life ends while a start reads the files is dropped as any other: it neither stays in the table nor
+// answers a retry.
+func TestKeptAnswerEndingAsItIsReadIsDropped(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	world.router.script(&testGatewayTurn{text: []string{"a whole answer"}, usage: &InferUsage{InputTokens: 9, OutputTokens: 4}})
+	key := map[string]string{"Idempotency-Key": "synthetic-operation-late"}
+	world.serveAs(context.Background(), world.caller, gatewayResponsesFront{}, testGatewayCodexBody(true), key)
+	world.awaitIdle()
+	world.restart(false)
+	world.fronts.clock = &testGatewayEndedClock{Clock: world.clock}
+	world.fronts.tableOf(context.Background(), world.caller)
+	if count := world.fronts.keptCount(); count != 0 {
+		t.Errorf("%d kept answers outlive their life", count)
+	}
+}
+
+// A clock on which the time of each AfterFunc has come as it is set.
+type testGatewayEndedClock struct {
+	Clock
+}
+
+func (self *testGatewayEndedClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	function()
+	return func() bool { return false }
+}
+
 // A clock that tells when the AfterFunc of life set on it is stopped.
 type testGatewayStopClock struct {
 	Clock

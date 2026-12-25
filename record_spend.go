@@ -498,6 +498,12 @@ func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision
 	if refusal := spendVerifyDecision(decision, state); refusal != nil {
 		return refusal
 	}
+	return checkApprovalCancelBy(cancel, decision.Decision.GetApprovalId(), recordIdOf(decision.Decision.GetApproverMemberId()), state)
+}
+
+// That cancel cancels approvalId and an approval-capable device of approver at P signs it with its identity key. nil, or
+// a *SpendRefusal.
+func checkApprovalCancelBy(cancel *bridge.Signed, approvalId []byte, approver Id, state SpendState) error {
 	if cancel.GetType() != uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL) {
 		return spendRefuse(SpendRefusalCancel, fmt.Errorf("a Signed of type %#x", cancel.GetType()))
 	}
@@ -505,10 +511,9 @@ func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision
 	if err := proto.Unmarshal(cancel.GetBody(), body); err != nil || len(body.ProtoReflect().GetUnknown()) != 0 {
 		return spendRefuse(SpendRefusalCancel, errors.New("a cancel that does not parse"))
 	}
-	if !bytes.Equal(body.GetApprovalId(), decision.Decision.GetApprovalId()) {
+	if !bytes.Equal(body.GetApprovalId(), approvalId) {
 		return spendRefuse(SpendRefusalCancel, errors.New("a cancel of another approval"))
 	}
-	approver := recordIdOf(decision.Decision.GetApproverMemberId())
 	signerId, err := IdFromBytes(cancel.GetSignerId())
 	if err != nil || len(cancel.GetKeyId()) != 0 {
 		// a presence key's signature alone, among others, cancels nothing (D-MCP-43)

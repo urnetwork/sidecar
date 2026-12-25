@@ -1178,8 +1178,9 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		}
 		return self.finishRead(ctx, refId, keys, round, nil)
 	}
-	// the caller's fresh goes to the first request this call sends
-	roundFresh := fresh
+	// The caller's fresh goes with every request this call sends. evs's cache takes a head only as its version rises, so for
+	// minutes it may answer with the newest version as it stood before its last names moved to their new tokens, and a
+	// round asked of the cache would take back the state that the fresh one before it read.
 	for roundCount := 0; ; roundCount += 1 {
 		if self.client.settings.ReadEpochRoundCount <= roundCount {
 			return nil, errEvsReadRounds
@@ -1192,10 +1193,9 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		}
 		state := self.client.refEpochState(self.repoId, refId)
 		if state == nil {
-			if _, err := self.readHeadSummary(ctx, refId, roundFresh); err != nil {
+			if _, err := self.readHeadSummary(ctx, refId, fresh); err != nil {
 				return nil, err
 			}
-			roundFresh = false
 			continue
 		}
 		asked, needFresh, err := self.choose(ctx, refId, keys, state, paths)
@@ -1203,21 +1203,19 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 			return nil, err
 		}
 		if needFresh {
-			if _, err := self.readHeadSummary(ctx, refId, roundFresh); err != nil {
+			if _, err := self.readHeadSummary(ctx, refId, fresh); err != nil {
 				return nil, err
 			}
-			roundFresh = false
 			continue
 		}
 		if moved := self.client.refEpochState(self.repoId, refId); moved != state && !evsSamePathEpoch(moved.epoch, state.epoch) {
 			// a lookup's read pinned a head of another epoch state: choose again on it
 			continue
 		}
-		round, err := self.readRound(ctx, refId, keys, asked, roundFresh, budget)
+		round, err := self.readRound(ctx, refId, keys, asked, fresh, budget)
 		if err != nil {
 			return nil, err
 		}
-		roundFresh = false
 		if self.client.pins.reseedCount(self.repoId, refId) != reseedCount {
 			// the pin fell to a re-seeded head while the round ran: again from the records as the reseed left them
 			round.objects.close()

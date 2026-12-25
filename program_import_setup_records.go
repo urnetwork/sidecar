@@ -294,6 +294,10 @@ func importSetupFailure(reference *ProgramImportReference, step string, err erro
 		return code, "One of its settings links to a folder that a start empties or a turn changes, so nothing could check it later."
 	case errors.Is(err, ErrProgramImportNoDriver):
 		return code, "This enclave's release cannot run an import's harness."
+	case errors.Is(err, ErrProgramImportBudgetHeld):
+		return code, "A call that is still under way holds what is left of the import's monthly budget."
+	case errors.Is(err, ErrProgramImportBudgetOther):
+		return code, "Another budget that the import's calls count against has no room left."
 	case errors.Is(err, ErrProgramImportBudget):
 		return code, "The import has reached its monthly budget."
 	case harnessWaitUnanswered(err):

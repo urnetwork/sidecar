@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -464,5 +465,32 @@ func TestListenersRepoViewGateLeavesKnownGeneralRepoUnchanged(t *testing.T) {
 	}
 	if got, _, err := writer.read(t, path); err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("ordinary repo read: %q, %v", got, err)
+	}
+}
+
+// A key client that says which repo it holds a key of.
+type listenersHeldKeyTestGkm struct {
+	GkmClient
+	heldRepoId Id
+}
+
+func (self *listenersHeldKeyTestGkm) RepoKeyHeld(repoId Id) (bool, <-chan struct{}) {
+	return repoId == self.heldRepoId, nil
+}
+
+// A read that lacks a key says that this device was given none yet only where it holds none of the repo: one that lacks
+// a newer key than its own, or that failed on anything else, says what it failed on.
+func TestListenersReadSaysWhetherAnyKeyOfTheRepoIsHeld(t *testing.T) {
+	repoId, otherRepoId := NewId(), NewId()
+	lacking, gone := fmt.Errorf("gen/3: %w", ErrGkmKeyMissing), errors.New("the store is gone")
+	for _, test := range []struct {
+		held  Id
+		err   error
+		noKey bool
+	}{{held: otherRepoId, err: lacking, noKey: true}, {held: repoId, err: lacking}, {held: otherRepoId, err: gone}} {
+		err := listenersRepoKeyError(&listenersHeldKeyTestGkm{heldRepoId: test.held}, repoId, test.err)
+		if !errors.Is(err, test.err) || errors.Is(err, ErrListenersRepoNoKey) != test.noKey {
+			t.Errorf("the repo's key held %t, %v: %v", test.held == repoId, test.err, err)
+		}
 	}
 }

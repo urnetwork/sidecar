@@ -25,8 +25,7 @@
 //	            one write and to its caller, never to a log, an alarm, an error or a file outside the vault
 //
 // The network's indexer enclave reads no vault: its settings ride its provisioning bundle, and a change is a new
-// incarnation (§11.10's role row), the plan's reading of §11.4's sealed delivery, whose ApprovalDelivery model is not
-// built. A tagged sidecar, an enclave until CACL-M14-01 reads bit-3 rows as its sponsor's devices among them, reads no
+// incarnation (§11.10's role row), the plan's reading of §11.4's sealed delivery. A tagged sidecar, an enclave until CACL-M14-01 reads bit-3 rows as its sponsor's devices among them, reads no
 // file here, and writes none.
 //
 // The store reads the vault at each call and keeps nothing between calls but which pushes it alarmed on. Nothing here
@@ -330,6 +329,8 @@ type EnclaveSettingsRead struct {
 	vaultId Id
 	// The ref head at which History read the path. A name lookup must use one head throughout.
 	head uint64
+	// The config position the version's push was signed at, what its writer had read.
+	authPosition uint64
 }
 
 // The sponsor's enclave settings in this network. See the file header.
@@ -439,7 +440,7 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 			}
 			continue
 		}
-		read.Version, read.WriterSidecarId = version.Version, version.SignerSidecarId
+		read.Version, read.WriterSidecarId, read.authPosition = version.Version, version.SignerSidecarId, version.AuthPosition
 		if version.Removed {
 			return read, nil
 		}

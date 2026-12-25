@@ -236,7 +236,7 @@ func (self *searchConfirmer) verifyRegex(ctx context.Context, document *IndexDoc
 				limit := self.settings.SnippetMaxByteCount
 				start := searchRuneStart(data, max(0, hit.Match.Start-limit/2))
 				end := searchRuneStart(data, min(len(data), start+limit))
-				answer.snippet = indexRowText(string(data[start:end]))
+				answer.snippet = self.snippetText(data, start, end)
 			}
 			return true
 		})

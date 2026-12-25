@@ -47,8 +47,8 @@ type EvsSettings struct {
 	// The longest one call to evs takes, its body streamed: 55 s, the lb's 60 s idle bound less a margin, since a
 	// read reply streams up to 32 MiB of ranges (§11.9) and the push sender's own deadline is its caller's.
 	RequestTimeout time.Duration
-	// How many times a read retries a 429 or a 503 that refuses nothing, each after its retry_after_ms: 3. A push's
-	// retries are the push sender's (§11.8's retry id row), never this.
+	// How many times a read retries a 429 or a 503 that refuses nothing, evs's or the token exchange's, each after its
+	// retry_after_ms: 3. A push's retries are the push sender's (§11.8's retry id row), never this.
 	ReadRetryCount int
 	// The longest retry_after_ms a read waits out before giving up with the refusal: 30 s.
 	ReadRetryMaxWait time.Duration
@@ -138,6 +138,17 @@ type EvsSettings struct {
 	SegmentWholeByteCount int64
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
+	// The longest a local fetch, or the writing of a bundle, may go without a word of its progress: 1 h. A mount's fetch
+	// starts at GitCommandTimeout, which doubles each time one ends at it.
+	GitFetchSilentMaxTimeout time.Duration
+	// The longest one that says that it moves may run: 7 days, more than any repository takes, so a disk or a program that
+	// gives a byte now and then holds none open for good.
+	GitMovingMaxTimeout time.Duration
+	// How long one pass of the store join waits for the branches of a store left to be fetched: 10 s. They go on coming
+	// beside it, and a later pass takes them.
+	GitLeftPassTimeout time.Duration
+	// What is kept of the end of a git command's error output: 64 KiB, its progress being as long as its work.
+	GitErrorByteCount int
 	// How long a per-ref daemon lock waits before it gives up: 3 min, the hook's own bound (§11.11's journal row).
 	RefLockTimeout time.Duration
 
@@ -434,6 +445,12 @@ type EvsSettings struct {
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
 	PinChainCount int
+	// What evs may serve of a repo's import, its refs with it (evs_imported.go), in bytes: 1 MiB, some 18,000 refs, which
+	// is also the most a driver signs for.
+	ImportedMaxByteCount int64
+	// How long after a try that did not send every ERASE an import predates a read of the repo tries again
+	// (evs_erase_kept.go): 1 min.
+	ImportedAgainInterval time.Duration
 	// How long a reader waits for its authorization log to reach a statement's pin above the newest state it holds,
 	// before it withholds the statement as ErrConfigPinAhead (QD-1202, as §10.9's judged row has it for gkm: one above
 	// my tip waits until I reach it, one I cannot reach being withheld): one follow's bound,
@@ -605,6 +622,10 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
+		GitFetchSilentMaxTimeout: time.Hour,
+		GitMovingMaxTimeout:      7 * 24 * time.Hour,
+		GitLeftPassTimeout:       10 * time.Second,
+		GitErrorByteCount:        64 * 1024,
 		RefLockTimeout:           3 * time.Minute,
 		GitNamesWaitTimeout:      20 * time.Second,
 		GitNamesPollInterval:     100 * time.Millisecond,
@@ -711,6 +732,8 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadStaleRetryCount:            4,
 		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
+		ImportedMaxByteCount:           1024 * 1024,
+		ImportedAgainInterval:          time.Minute,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,
 		LfsObjectMaxByteCount:          2 * 1024 * 1024 * 1024,

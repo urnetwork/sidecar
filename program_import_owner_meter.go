@@ -392,12 +392,18 @@ func (self *programImportOwner) ImportCharges(ctx context.Context, enclaveId Id,
 		return nil, err
 	}
 	budgets := ComputeBudgetsFor(call, self.member.settings.Budget, now)
-	charges.HeldNanoUsd, charges.limited, err = ledger.importHolds(now, charges.BillingAgentId, budgets, before.observation.holds)
+	other := false
+	charges.HeldNanoUsd, other, err = ledger.importHolds(now, charges.BillingAgentId, budgets, before.observation.holds)
 	if err != nil {
 		return nil, err
 	}
-	// what a silent import's own calls hold is not known, so nothing more is paid from its budget
-	charges.limited = charges.limited || before.observation.silent
+	if other {
+		charges.limited = ErrProgramImportBudgetOther
+	}
+	if before.observation.silent {
+		// what a silent import's own calls hold is not known, so nothing more is paid from its budget
+		charges.limited = ErrProgramImportUnavailable
+	}
 	after, err := self.importFacts(ctx, receipt, charges.Period)
 	if err != nil {
 		return nil, importMoved("its enclave, as its charges were read", err)

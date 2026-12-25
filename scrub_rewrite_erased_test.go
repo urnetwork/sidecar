@@ -69,6 +69,8 @@ func TestRedactionIsNotDoneBeforeItsStoppedErasureIsMade(t *testing.T) {
 				header, err := sidecar.ParseStoredRecordHeader(body)
 				return err == nil && sidecar.RecordKind(header.Header.GetKind()) == sidecar.RecordKindRedacted
 			}
+			// later than the laptop's decision, which it would tie with
+			world.clock.Advance(time.Second)
 			phone.redact("amber lock")
 			phone.attempt(1)
 			if err := laptop.attempt(1); err != nil {

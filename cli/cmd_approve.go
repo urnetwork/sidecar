@@ -305,7 +305,19 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("nothing waits for this device's decision\n")
 		}
 		for _, item := range reply.Items {
+			if item.Kind == sidecar.SidecarApprovalProposal {
+				// it asks nothing: the act this device's person signed waits for others, or ended
+				cli.printf("%s  %s\n", item.ApprovalId, sidecar.HarnessSanitizeLine(item.Text))
+				continue
+			}
 			cli.printf("%s  %s%s  %s\n", item.ApprovalId, item.Kind, urApprovalSubject(item), strings.Join(item.Decisions, "|"))
+			if item.Refused {
+				until := "the recovered device is revoked"
+				if item.SidecarId == nil {
+					until = "what it changed is undone"
+				}
+				cli.printf("  this device refuses that recovery, which a veto was signed against, and follows the network no further until %s\n", until)
+			}
 		}
 		urPrintRequests(cli, requests)
 		for _, proposal := range proposals {
@@ -329,6 +341,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrApproveRequest(ctx, cli, approvalId, options)
 	}
 	item := reply.Items[index]
+	if item.Kind == sidecar.SidecarApprovalProposal {
+		return runUrApproveOwnProposal(ctx, cli, item)
+	}
 	decision := sidecar.SidecarDecisionApprove
 	if deny, _ := options.Bool("--deny"); deny {
 		decision = sidecar.SidecarDecisionDeny
@@ -400,7 +415,12 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if err := cli.callDaemon(ctx, urMethodApprovalsCleanupRevoke, &urApprovalRevokePlanParams{ApprovalId: approvalId}, true, reply); err != nil {
 			return err
 		}
-		cli.printf("%s: revoked %d page Workers\n", item.ApprovalId, len(reply.Revoked))
+		if revoked := len(reply.Revoked) - len(reply.Proposals); 0 < revoked || len(reply.Proposals) == 0 {
+			cli.printf("%s: revoked %d page Workers\n", item.ApprovalId, revoked)
+		}
+		if 0 < len(reply.Proposals) {
+			cli.printf("%s: %d page Workers wait for another Owner or Admin, and stay admitted until then\n", item.ApprovalId, len(reply.Proposals))
+		}
 		for _, proposalId := range reply.Proposals {
 			cli.printf("authority_pending: revoked once another admin's device runs\n  ur approve %s\n", proposalId)
 		}
@@ -412,8 +432,61 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, urMethodApprovalsDecide, &urDecideParams{ApprovalId: approvalId, Decision: decision}, true, nil); err != nil {
 		return err
 	}
+	if revokePlan != nil && 1 < revokePlan.Signatures {
+		// signed here, and no revocation until the others sign
+		waits := urOwnProposal(ctx, cli, func(listed *urApprovalItem) bool {
+			return listed.Outcome == sidecar.SidecarProposalWaiting && listed.SidecarId != nil && *listed.SidecarId == revokePlan.SidecarId
+		})
+		cli.printf("%s: signed, and device %s is suspended until another Owner or Admin signs too\n", item.ApprovalId, revokePlan.SidecarId)
+		urPrintOwnProposal(cli, waits)
+		return nil
+	}
 	cli.printf("%s: %s\n", item.ApprovalId, decision)
 	return nil
+}
+
+// The first listed act of this device's person that waits for others and match takes, nil for none and where the daemon
+// lists none.
+func urOwnProposal(ctx context.Context, cli *urCli, match func(item *urApprovalItem) bool) *urApprovalItem {
+	reply := &urApprovalsReply{}
+	if cli.callDaemon(ctx, urMethodApprovalsList, nil, false, reply) != nil {
+		return nil
+	}
+	index := slices.IndexFunc(reply.Items, func(item *urApprovalItem) bool {
+		return item.Kind == sidecar.SidecarApprovalProposal && match(item)
+	})
+	if index < 0 {
+		return nil
+	}
+	return reply.Items[index]
+}
+
+// Says for whom the act proposalId names waits and until when, after the command that signed it said that it waits.
+func urPrintProposalWaits(ctx context.Context, cli *urCli, proposalId string) {
+	urPrintOwnProposal(cli, urOwnProposal(ctx, cli, func(item *urApprovalItem) bool { return item.ProposalId == proposalId }))
+}
+
+func urPrintOwnProposal(cli *urCli, item *urApprovalItem) {
+	if item != nil {
+		cli.printf("%s\n`ur approve` shows how it stands.\n", sidecar.HarnessSanitizeLine(item.Text))
+	}
+}
+
+// ur approve <id> of an act this device's person signed: how it stands, and, once it ended, the notice taken away.
+func runUrApproveOwnProposal(ctx context.Context, cli *urCli, item *urApprovalItem) error {
+	cli.printf("%s\n", sidecar.HarnessSanitizeLine(item.Text))
+	if len(item.Decisions) == 0 {
+		return nil
+	}
+	confirmed, err := confirmOnTty(cli, "Take this notice away?")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	return cli.callDaemon(ctx, urMethodApprovalsDecide, &urDecideParams{ApprovalId: item.ApprovalId, Decision: item.Decisions[0]}, true, nil)
 }
 
 // ur approve <proposal_id>: an open revocation proposal's plan on the terminal, the person's yes, then this device's
@@ -486,6 +559,9 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		return errors.New("the proposal closed or expired before this device signed")
 	case reply.Pending:
 		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
+	case len(proposal.Signers)+1 < proposal.Signatures:
+		cli.printf("proposal %s: signed at entry %d; it still waits for another Owner or Admin\n", proposalIdText, reply.Position)
+		urPrintProposalWaits(ctx, cli, proposalIdText)
 	default:
 		cli.printf("proposal %s: approved at entry %d\n", proposalIdText, reply.Position)
 	}

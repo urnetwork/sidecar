@@ -106,6 +106,22 @@ func awaitUrStanding(ctx context.Context, running *sidecar.Sidecar, timeout time
 	}
 }
 
+// The only hosted network's record, for a command that names a log or reads one: once the network's log stands, waited for
+// as a mount call does, since the command may itself have started the daemon (§5.9) and a record before that has no log to
+// name and no entry to read. One that will not stand is the record's to say (ErrRecordLogUnread).
+func (self *urDaemonNetwork) standingRecord(ctx context.Context) (*sidecar.Sidecar, *sidecar.SidecarRecord, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, nil, err
+	}
+	awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout)
+	record, err := running.Record()
+	if err != nil {
+		return nil, nil, err
+	}
+	return running, record, nil
+}
+
 // A target whose confirmed commands file statements: the poster of the person's yes, for the only hosted network.
 type urStatementTarget interface {
 	confirmedStatements() (sidecar.EvsFileStatementFunction, error)

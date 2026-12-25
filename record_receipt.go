@@ -119,7 +119,8 @@ type RecordReceiptRequest struct {
 type recordReceiptObject struct {
 	purpose RecordReadPurpose
 	id      string
-	store   recordReceiptStore
+	// The store's Genesis, zero for hosted. Its receipts move with it, so another holder needs none again.
+	store [sha256.Size]byte
 }
 
 // The holder and verified Genesis whose store a remote Community receipt covers.
@@ -258,7 +259,7 @@ func (self *recordReceiptDocument) objects() []recordReceiptObject {
 	objects := make([]recordReceiptObject, 0, len(self.ObjectIds))
 	store := self.storeScope()
 	for _, objectId := range self.ObjectIds {
-		objects = append(objects, recordReceiptObject{purpose: RecordReadPurpose(self.Purpose), id: string(objectId), store: store})
+		objects = append(objects, recordReceiptObject{purpose: RecordReadPurpose(self.Purpose), id: string(objectId), store: store.GenesisSha256})
 	}
 	return objects
 }
@@ -400,7 +401,7 @@ func (self *RecordReceipts) Deposit(ctx context.Context, request *RecordReceiptR
 		}
 	}
 	for i := range objects {
-		objects[i].store = source
+		objects[i].store = source.GenesisSha256
 	}
 	receiptLog := self.receiptLog(request.RepoId)
 	receiptLog.depositLock.Lock()
@@ -737,7 +738,7 @@ func (self *RecordReceipts) seal(receiptLog *recordReceiptLog, request *RecordRe
 // refusal that spends the push id draws new ids for the next send; anything else leaves it to go again as it is. Each
 // failure to land refuses the read.
 func (self *RecordReceipts) send(ctx context.Context, streams RecordStreams, source recordReceiptStore, receiptLog *recordReceiptLog, pending *recordReceiptPending) error {
-	if pending.document.storeScope() != source {
+	if pending.document.storeScope().GenesisSha256 != source.GenesisSha256 {
 		return fmt.Errorf("%w: receipt %d belongs to a different store", ErrRecordReceiptRefused, pending.document.Seq)
 	}
 	deposit, release, err := pending.deposit(self.writer.store, self.writer.sidecarId)

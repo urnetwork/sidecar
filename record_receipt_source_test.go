@@ -99,6 +99,29 @@ func TestRecordReceiptStoreCoverageSurvivesRestart(t *testing.T) {
 	}
 }
 
+// A store that moved whole to another device holds the receipts made at its first holder, so a read there needs none
+// again, on a device that restarted too. Another store needs its own.
+func TestRecordReceiptMovesWithItsStore(t *testing.T) {
+	logId, sidecarId := NewId(), NewId()
+	store := newTestConfigClientStore()
+	streams := &scopedReceiptTestStreams{store: recordReceiptStore{HolderId: NewId(), GenesisSha256: [32]byte{1}}}
+	request := &RecordReceiptRequest{RepoId: logId, Purpose: RecordReadPurposeRead, ObjectIds: [][]byte{NewId().Bytes()}, NoSession: true}
+	receipts := newScopedReceiptTestRecord(t, sidecarId, store, streams)
+	if err := receipts.Deposit(t.Context(), request); err != nil || len(streams.pushes) != 1 {
+		t.Fatalf("the first receipt: %d sends, %v", len(streams.pushes), err)
+	}
+	streams.store.HolderId = NewId()
+	for _, reader := range []*RecordReceipts{receipts, newScopedReceiptTestRecord(t, sidecarId, store, streams)} {
+		if err := reader.Deposit(t.Context(), request); err != nil || len(streams.pushes) != 1 {
+			t.Fatalf("the same read at the next holder: %d sends, %v", len(streams.pushes), err)
+		}
+	}
+	streams.store.GenesisSha256[0] = 2
+	if err := receipts.Deposit(t.Context(), request); err != nil || len(streams.pushes) != 2 {
+		t.Fatalf("the same read in another store: %d sends, %v", len(streams.pushes), err)
+	}
+}
+
 // Preparing an origin without a journal spends no sequence. After journaling it retains its origin and ids.
 func TestRecordReceiptPreparedStoreRecoversBeforeSend(t *testing.T) {
 	for _, journaled := range []bool{false, true} {

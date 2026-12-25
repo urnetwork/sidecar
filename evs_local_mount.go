@@ -33,6 +33,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,6 +42,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // The per-mount secret's length, a format value of plan-EVS1-git-http-credential.
@@ -101,6 +103,12 @@ type EvsLocalRepo struct {
 	receiver *EvsGitReceiver
 	// the per-mount secret git's http front takes as Basic's password (plan-EVS1-git-http-credential), nil for none
 	httpSecret []byte
+	// how long, in nanoseconds, the next fetch into the mount may go without a word, once one ended at that
+	fetchSilence atomic.Int64
+
+	leftLock sync.Mutex
+	// the branches of a store left that are being fetched into this mount, nil for none (evs_local_leave.go)
+	left *evsLeftFetch
 }
 
 // The mount's locks: P_r, L_r and M (DESIGN-DETAILS 8.2.9).
@@ -123,14 +131,32 @@ func (self *EvsLocalRepo) Git(ctx context.Context, args ...string) ([]byte, erro
 	return self.git.Run(ctx, self.BareDir, args...)
 }
 
-// Fetches refspec of the repository at dir as one pack, whatever its size. git leaves the pack of a fetch that failed
-// half written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once.
+// Fetches refspec of the repository at dir as one pack, whatever its size. The bound follows the work: only a fetch
+// that says nothing new for GitCommandTimeout ends, and the next may be silent for twice as long, so a large repository
+// comes over too. GitMovingMaxTimeout ends one that never would.
 func (self *EvsLocalRepo) fetchPack(ctx context.Context, dir string, refspec string) error {
+	silence := max(time.Duration(self.fetchSilence.Load()), self.git.settings.GitCommandTimeout)
+	err := self.writePack(func() error {
+		_, err := self.git.RunWith(ctx, &EvsGitRunArgs{Dir: self.BareDir, SilentTimeout: silence,
+			Args: []string{"-c", "fetch.unpackLimit=1", "fetch", "--no-tags", "--progress", dir, refspec}})
+		return err
+	})
+	if exit := (*EvsGitExitError)(nil); errors.As(err, &exit) && exit.TimedOut {
+		self.fetchSilence.Store(int64(min(2*silence, max(self.git.settings.GitFetchSilentMaxTimeout, silence))))
+	} else if err == nil {
+		self.fetchSilence.Store(0)
+	}
+	return err
+}
+
+// Runs write, one git command that writes a pack in the bare repository. git leaves the pack of one that failed half
+// written until a gc weeks later, so on a full disk each try would take what room was made for it: it goes at once, and
+// that of one a stop cut off at the next start.
+func (self *EvsLocalRepo) writePack(write func() error) error {
 	err := func() error {
 		self.locks.packLock.RLock()
 		defer self.locks.packLock.RUnlock()
-		_, err := self.Git(ctx, "-c", "fetch.unpackLimit=1", "fetch", "--no-tags", "--quiet", dir, refspec)
-		return err
+		return write()
 	}()
 	if err != nil {
 		self.removePartialPacks()
@@ -145,12 +171,17 @@ func (self *EvsLocalRepo) removePartialPacks() {
 		return
 	}
 	defer self.locks.packLock.Unlock()
-	names, err := filepath.Glob(filepath.Join(self.BareDir, "objects", "pack", "tmp_*"))
+	// tmp_ as each command names what it writes, .tmp- as git gc names a pack until it takes its place. Listed, not
+	// matched: a pattern would take the brackets of a folder's name for its own
+	dir := filepath.Join(self.BareDir, "objects", "pack")
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
-	for _, name := range names {
-		os.Remove(name)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "tmp_") || strings.HasPrefix(entry.Name(), ".tmp-") {
+			os.Remove(filepath.Join(dir, entry.Name()))
+		}
 	}
 }
 
@@ -296,6 +327,17 @@ func (self *EvsMounts) StartWorkers() {
 		self.startWorkerWithLock(mount)
 	}
 	self.managed.Store(true)
+}
+
+// Runs work beside the caller until it ends or the client closes. False where the client closed already.
+func (self *EvsMounts) goWorker(work func(ctx context.Context)) bool {
+	self.mountLock.Lock()
+	defer self.mountLock.Unlock()
+	if self.workerCtx.Err() != nil {
+		return false
+	}
+	self.workers.Go(func() { work(self.workerCtx) })
+	return true
 }
 
 // Recovers before serving the mount, so restart's stale-lock cleanup cannot race a live git process.

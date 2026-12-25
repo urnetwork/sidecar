@@ -8,12 +8,16 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// What each of the acts below begins on.
+const testHarnessConfigStart = `{"version":1}`
 
 // The writes of a person's own settings, each with what the file then holds.
 var testHarnessConfigActs = []struct {
@@ -56,7 +60,7 @@ func testHarnessConfigText(t *testing.T, world *testSafetyApprovalWorld) (string
 // while a phone's owner saves: the push signed under the old config never leaves, and the write lands under the new one.
 func TestHarnessConfigActConfigMovesOn(t *testing.T) {
 	for _, act := range testHarnessConfigActs {
-		world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+		world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
 		client := world.core.MemberReplica().evs
 		sign, moved := client.args.Sign, 0
 		client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
@@ -83,7 +87,7 @@ func TestHarnessConfigActConfigMovesOn(t *testing.T) {
 // the file: the person's save holds, written once, and is never told that another device changed the text.
 func TestHarnessConfigActLandedUnanswered(t *testing.T) {
 	for _, act := range testHarnessConfigActs {
-		world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+		world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
 		server.dropAnswers = 1
 		moved := 0
 		server.onPush = func(statement *EvsStatement) {
@@ -107,7 +111,7 @@ func TestHarnessConfigActLandedUnanswered(t *testing.T) {
 // A config that never rests ends the write at its bound, with nothing sent and what it waited for in a person's words.
 func TestHarnessConfigActBound(t *testing.T) {
 	for _, act := range testHarnessConfigActs {
-		world, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+		world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
 		settings := *world.core.settings.ModelsKey
 		settings.ConfigWriteMovedTimeout, settings.ConfigWriteMovedInterval = 20*time.Millisecond, time.Millisecond
 		world.core.settings.ModelsKey = &settings
@@ -127,5 +131,115 @@ func TestHarnessConfigActBound(t *testing.T) {
 		if moved < 2 || len(server.postedStatements) != 0 {
 			t.Errorf("%s: %d tries, %d pushes", act.name, moved, len(server.postedStatements))
 		}
+	}
+}
+
+// The statement that moves the config on takes the person's right with it: their device is removed while they save. The
+// write that starts over is judged by the config that stands, so it ends there and sends nothing.
+func TestHarnessConfigActRightEnds(t *testing.T) {
+	for _, act := range testHarnessConfigActs {
+		world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
+		net := world.config
+		laptop := net.device("the same member's laptop", net.owner.memberId)
+		net.admitDevice(net.owner, laptop, 0)
+		client := world.core.MemberReplica().evs
+		sign, signs := client.args.Sign, 0
+		client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			signed, err := sign(purpose, kind, body, agentId)
+			signs += 1
+			if signs == 1 {
+				net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+			}
+			return signed, err
+		}
+		before, _ := world.vault.head()
+		err := act.write(world)
+		if !errors.Is(err, ErrHarnessConfigRefused) || errors.Is(err, ErrHarnessConfigMoving) {
+			t.Errorf("%s by a device removed meanwhile: %v", act.name, err)
+		}
+		if version, _ := world.vault.head(); version != before || signs != 1 || len(server.postedStatements) != 0 {
+			t.Errorf("%s by a device removed meanwhile: signed %d times, %d pushes, version %d after %d", act.name, signs, len(server.postedStatements), version, before)
+		}
+	}
+}
+
+// The push lands, its answer is lost and the config moves on, and before the write starts over the person's other device
+// takes the change back. The file reads as it did when they saved, yet the newer edit is the other device's: it stands.
+func TestHarnessConfigActTakenBackMeanwhile(t *testing.T) {
+	for _, act := range testHarnessConfigActs {
+		world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
+		server.dropAnswers = 1
+		landed := false
+		client := world.core.MemberReplica().evs
+		client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			server.ServeHTTP(writer, request)
+			if !landed && len(server.postedStatements) == 1 {
+				landed = true
+				if text, _ := testHarnessConfigText(t, world); !strings.Contains(text, act.holds) {
+					t.Errorf("%s did not land: %s", act.name, text)
+				}
+				world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(testHarnessConfigStart)})
+				world.config.admitMemberDevice("a device admitted once " + act.name + " were taken back")
+			}
+		})})
+		_, base := testHarnessConfigText(t, world)
+		err := act.write(world)
+		if !errors.Is(err, ErrHarnessInstructionsChanged) && !errors.Is(err, ErrSafetyApprovalSettingsChanged) {
+			t.Errorf("%s taken back meanwhile: %v", act.name, err)
+		}
+		if text, version := testHarnessConfigText(t, world); !landed || version != base+2 || len(server.postedStatements) != 1 || text != testHarnessConfigStart {
+			t.Errorf("%s: landed %t, version %d after %d by %d pushes: %s", act.name, landed, version, base, len(server.postedStatements), text)
+		}
+	}
+}
+
+// The config moves on before the push leaves, and two other settings of the file are written before the write starts
+// over. Nothing of the attempt could land, so nothing newer is taken back: the person's save goes through beside both.
+func TestHarnessConfigActUnsentBesideOthers(t *testing.T) {
+	for _, act := range testHarnessConfigActs {
+		world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
+		client := world.core.MemberReplica().evs
+		sign, moved := client.args.Sign, 0
+		client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			signed, err := sign(purpose, kind, body, agentId)
+			if moved == 0 && err == nil {
+				moved += 1
+				for _, model := range []string{"local:one", "local:two"} {
+					world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"models":{"allow":["` + model + `"]}}`)})
+				}
+				world.config.admitMemberDevice("a device admitted while " + act.name + " were saved")
+			}
+			return signed, err
+		}
+		_, base := testHarnessConfigText(t, world)
+		if err := act.write(world); err != nil {
+			t.Errorf("%s beside two other settings: %v", act.name, err)
+			continue
+		}
+		text, version := testHarnessConfigText(t, world)
+		if moved != 1 || version != base+3 || len(server.postedStatements) != 1 || !strings.Contains(text, act.holds) || !strings.Contains(text, "local:two") {
+			t.Errorf("%s: moved %d times, version %d after %d by %d pushes: %s", act.name, moved, version, base, len(server.postedStatements), text)
+		}
+	}
+}
+
+// The app is another network's by the time the write starts over. The person made the change in the network it began in,
+// so nothing is written in the other: the approvals mode names no vault that would tell.
+func TestHarnessConfigActOtherNetwork(t *testing.T) {
+	world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
+	takes := 0
+	takeScope := func() (safetyApprovalScope, error) {
+		takes += 1
+		scope, err := world.core.safetyApprovalScope()
+		if err != nil || takes == 1 {
+			return safetyApprovalScope{}, errors.Join(err, ErrHarnessConfigUnavailable)
+		}
+		scope.identity = scope.identity.clone()
+		scope.identity.NetworkId = testConfigId("another network")
+		return scope, nil
+	}
+	err := world.core.setSafetyApprovalSettingsFrom(t.Context(), testMemberConfigConfirmed, `{"mode":"ask"}`, takeScope, nil, world.core.checkSafetyApprovalScope)
+	if !errors.Is(err, ErrHarnessConfigRefused) || takes != 2 || len(server.postedStatements) != 0 {
+		t.Errorf("a write that found the device in another network: %v after %d looks, %d pushes", err, takes, len(server.postedStatements))
 	}
 }

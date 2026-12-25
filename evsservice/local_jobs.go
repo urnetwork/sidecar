@@ -26,6 +26,9 @@ type LocalEvsJobSettings struct {
 	DropScanInterval       time.Duration
 	DropHintCount          int
 	DropHintRetry          time.Duration
+	// The wait before a sweep's pass looks at the clock check again while it is unsure: 10 s. A store that has just
+	// opened is sure a second later; after a step the check holds for an hour or more (storage_clock.go).
+	SweepClockWait time.Duration
 	// The number of durable heads one startup copy recovery job checks.
 	EpochRecoveryPageCount int
 }
@@ -39,6 +42,7 @@ func DefaultLocalEvsJobSettings() *LocalEvsJobSettings {
 		DropScanInterval:       24 * time.Hour,
 		DropHintCount:          10000,
 		DropHintRetry:          10 * time.Second,
+		SweepClockWait:         10 * time.Second,
 		EpochRecoveryPageCount: 128,
 	}
 }
@@ -51,7 +55,7 @@ type localEvsJob struct {
 
 // Starts the same job chains a hosted taskworker runs, within this store's task queue.
 func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsJobSettings, deps LocalEvsDeps, authState *AclEvsAuthState) error {
-	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.ReconcileRetryInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.EpochRecoveryPageCount <= 0 {
+	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.ReconcileRetryInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.SweepClockWait <= 0 || settings.EpochRecoveryPageCount <= 0 {
 		return errors.New("local evs needs positive maintenance intervals, a drop hint queue, and an epoch recovery page size")
 	}
 	clock := host.ClockOrReal()
@@ -149,7 +153,18 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 			localEvsJob{name: EvsDropTaskName, first: localEvsJobStart(EvsDropTaskName, now), run: drop},
 			localEvsJob{name: EvsSweepTaskName, first: turnOn, run: func(ctx context.Context, args []byte) error {
 				_, err := RunSweepTask(ctx, host, sweep, args)
-				return err
+				if !errors.Is(err, errSweepClockUnsure) {
+					return err
+				}
+				// The clock check is unsure until it has measured, so this comes at every open of a store that purges.
+				// The pass waits as planned: no run failed.
+				parsed, err := parseEvsSweepArgs(args)
+				if err != nil {
+					return err
+				}
+				request := parsed.request()
+				request.RunAt = clock.Now().Add(settings.SweepClockWait)
+				return host.Tasks.Schedule(ctx, request)
 			}},
 		)
 	}

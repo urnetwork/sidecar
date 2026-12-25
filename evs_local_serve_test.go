@@ -344,18 +344,22 @@ func TestEvsLocalServeWithTheHolderAway(t *testing.T) {
 func TestEvsLocalServeNamesAFullDisk(t *testing.T) {
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "git")
-	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.47.1'; exit 0; fi\n" +
-		"echo 'fatal: write error: No space left on device' >&2\nexit 128\n"
-	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner, err := NewEvsGitRunner(context.Background(), fake, dir, DefaultEvsSettings(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, gitErr := runner.Run(context.Background(), "", "index-pack", "--stdin")
-	if code, ok := EvsGitExitCode(gitErr); !ok || code != 128 || !errors.Is(gitErr, ErrEvsGitFailed) {
-		t.Errorf("git's failure on a full disk is %v", gitErr)
+	var gitErr error
+	// a quota as Linux and as macOS says it
+	for _, words := range []string{"Disk quota exceeded", "Disc quota exceeded", "No space left on device"} {
+		script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.47.1'; exit 0; fi\n" +
+			"echo 'fatal: write error: " + words + "' >&2\nexit 128\n"
+		if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runner, err := NewEvsGitRunner(context.Background(), fake, dir, DefaultEvsSettings(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, gitErr = runner.Run(context.Background(), "", "index-pack", "--stdin")
+		if code, ok := EvsGitExitCode(gitErr); !ok || code != 128 || !errors.Is(gitErr, ErrEvsGitFailed) || !storeDiskFull(gitErr) {
+			t.Errorf("git's failure with %q is %v", words, gitErr)
+		}
 	}
 	diskErr := &os.PathError{Op: "write", Path: "/home/dana/pins", Err: syscall.ENOSPC}
 	storeErr := storeFault(diskErr)

@@ -55,6 +55,9 @@ type SidecarRecoveryWindow struct {
 	// Whether a recovery-key signature opened it (§5.6's signers row): every window's, since nothing else opens one
 	// (QD-1034).
 	RecoverySigned bool
+	// activated: the log reversed it since. This device refused the activation, holding a veto, and applies it only now,
+	// with the reversal (§7.9's precedence row).
+	Reversed bool
 }
 
 // The states SidecarRecoveryWindow.State takes.
@@ -141,7 +144,8 @@ type SidecarAuthority interface {
 	// What a compromise revocation of targetId from sinceN parks and voids, and what stands: ConfigState's cascade
 	// closure and CascadePlan, as DeviceRevokePlan's items.
 	Cascade(targetId Id, sinceN uint64) ([]DeviceRevokeItem, error)
-	// The first entry timed at or after lostAt, and its time, from the retained entries; false when none is.
+	// The first entry timed at or after lostAt, and its time, from the retained entries; false when none is. Where they
+	// don't reach back to lostAt, a position no later than that entry's, with no time.
 	ProposedSince(lostAt time.Time) (n uint64, at time.Time, ok bool)
 	// Calls callback with each entry applied from now on; the answer removes it.
 	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()

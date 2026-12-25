@@ -38,8 +38,9 @@ type ProgramImportCharges struct {
 	Raises         []*protocol.BudgetFields
 	Community      bool
 	MayRaise       bool
-	// A tighter ordinary policy can still exclude a new paid action.
-	limited bool
+	// Why nothing new is paid whatever the import's own budget has left, such as a tighter ordinary policy. Nil for no such
+	// reason.
+	limited error
 }
 
 // The T57 view is informational. A new limit still requires the ordinary
@@ -52,6 +53,26 @@ type ProgramImportBudget struct {
 }
 
 var ErrProgramImportBudget = errors.New("this import has reached its monthly budget")
+
+// Why nothing new is paid while an import's own month is not spent. Each is an ErrProgramImportBudget too, the one refusal
+// that a device or an enclave of an older release knows.
+var (
+	// What calls under way hold leaves the budget no room until they settle.
+	ErrProgramImportBudgetHeld error = &programImportBudgetRefusal{words: "a call that is still under way holds what is left of this import's monthly budget"}
+	// Another budget that counts the import's calls, such as its agent's day or the device's ceiling, has no room.
+	ErrProgramImportBudgetOther error = &programImportBudgetRefusal{words: "another budget that this import's calls count against has no room left"}
+)
+
+// A refusal for want of room in a budget, for another reason than the import's own month being spent.
+type programImportBudgetRefusal struct {
+	words string
+}
+
+// Names the budget that had no room, in the words the person reads.
+func (self *programImportBudgetRefusal) Error() string { return self.words }
+
+// Has every such refusal read as ErrProgramImportBudget, whichever budget it names.
+func (self *programImportBudgetRefusal) Unwrap() error { return ErrProgramImportBudget }
 
 // A stopped import may show an approved increase. Never infer a raise
 // from the broker's balance, or count an existing hold as settled spend.
@@ -79,10 +100,16 @@ func (self *ProgramImportCharges) budget(now time.Time, enclave Id, snapshot Pro
 	return result, nil
 }
 
-// The remaining room must cover existing holds before another call.
-func (self *ProgramImportCharges) admits(budget *ProgramImportBudget) bool {
-	return !self.limited && budget.SpentNanoUsd < budget.LimitNanoUsd &&
-		self.HeldNanoUsd < budget.LimitNanoUsd-budget.SpentNanoUsd
+// The remaining room must cover existing holds before another call. Nil where it does, else why nothing new is paid: the
+// month's charges, then what calls under way hold of it, then what else limits the import.
+func (self *ProgramImportCharges) admits(budget *ProgramImportBudget) error {
+	switch {
+	case budget.reached():
+		return ErrProgramImportBudget
+	case budget.LimitNanoUsd-budget.SpentNanoUsd <= self.HeldNanoUsd:
+		return ErrProgramImportBudgetHeld
+	}
+	return self.limited
 }
 
 // Refuses a message to an import whose month does not pay for a turn, as importBudget read it with err. Only charges that
@@ -94,10 +121,8 @@ func (self *ProgramImportCharges) admitMessage(budget *ProgramImportBudget, err 
 		return err
 	case budget.reached():
 		return errors.Join(ErrProgramImportBudget, stop())
-	case !self.admits(budget):
-		return ErrProgramImportBudget
 	}
-	return nil
+	return self.admits(budget)
 }
 
 // Whether the month's charges came to the limit. What a call under way holds is not charged yet, so it stops nothing.
@@ -130,8 +155,8 @@ func (self *ProgramImportSession) checkBudget(ctx context.Context) error {
 		return ErrProgramImportChanged
 	}
 	self.subject = subject
-	if !charges.admits(balance) {
-		return ErrProgramImportBudget
+	if err := charges.admits(balance); err != nil {
+		return err
 	}
 	return ctx.Err()
 }

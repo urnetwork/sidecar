@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -344,6 +345,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			forgetServiceToken: args.ForgetServiceToken,
 			settings:           args.Settings,
 			clock:              clock,
+			fetches:            runtime.GOOS == "js",
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
@@ -381,7 +383,12 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	if err := checkServiceUrl("EvsUrl", endpoint.Url, "http", "https"); err != nil {
 		return err
 	}
+	held := self.http.currentEndpoint().peerAuthenticated
 	self.http.setEndpoint(endpoint)
+	self.pins.forgetImportAsked()
+	if held && !endpoint.PeerAuthenticated {
+		self.subscriber.leaseAgain()
+	}
 	return nil
 }
 

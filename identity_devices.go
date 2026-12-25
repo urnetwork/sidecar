@@ -119,7 +119,10 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 			Ephemeral: admission.Ephemeral,
 			State:     memberDeviceState(admission, revokes != nil && revokes.Suspended(sidecarId)),
 		}
-		if revokes != nil {
+		if admittedTimeMs := admission.Row.GetAdmittedTimeMs(); admittedTimeMs != 0 {
+			// the row's time stands whatever entries this device keeps, which are its newest days' alone
+			memberDevice.AdmittedAt = time.UnixMilli(admittedTimeMs)
+		} else if revokes != nil {
 			if admittedAt, ok := revokes.EntryTime(admission.Row.GetAdmittedAt()); ok {
 				memberDevice.AdmittedAt = admittedAt
 			}
@@ -155,7 +158,7 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 
 // SidecarRevokeAuthority over ConfigState: §16.6's approval-capable device, ACL's predicate.
 func (self *ConfigAuthority) ApprovalCapable(sidecarId Id) bool {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return false
 	}
@@ -165,14 +168,14 @@ func (self *ConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 
 // SidecarRevokeAuthority over ConfigState: whether an active Suspend names the sidecar.
 func (self *ConfigAuthority) Suspended(sidecarId Id) bool {
-	state := self.client.State()
+	state := self.state()
 	return state != nil && state.Suspended(sidecarId)
 }
 
 // SidecarRevokeAuthority over ConfigState: k for a device of an AdminSet member, whose revocation needs authority
 // (ConfigState.revokeSigners), else 1.
 func (self *ConfigAuthority) RevokeSignatures(targetId Id) int {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return 1
 	}
@@ -187,7 +190,7 @@ func (self *ConfigAuthority) RevokeSignatures(targetId Id) int {
 // SidecarRevokeAuthority over ConfigState: the registered keys whose KeyRow names the sidecar as signer, by key_id.
 func (self *ConfigAuthority) RegisteredKeys(sidecarId Id) []*bridge.KeyRow {
 	keys := []*bridge.KeyRow{}
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return keys
 	}
@@ -202,15 +205,14 @@ func (self *ConfigAuthority) RegisteredKeys(sidecarId Id) []*bridge.KeyRow {
 	return keys
 }
 
-// SidecarRevokeAuthority over the client's retained entries: api's time for entry n.
+// SidecarRevokeAuthority over the client's retained entries: api's time for entry n. It waits for no follow, so the list
+// of devices shows while the log's holder is away.
 func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
-	self.client.followLock.Lock()
-	defer self.client.followLock.Unlock()
 	log := self.client.configLog.Load()
 	if log == nil {
 		return time.Time{}, false
 	}
-	for _, kept := range log.kept {
+	for _, kept := range log.keptEntries() {
 		if kept.n == n {
 			return time.UnixMilli(kept.entry.GetTimeMs()), true
 		}

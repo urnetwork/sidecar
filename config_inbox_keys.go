@@ -264,38 +264,27 @@ func (self *Sidecar) inboxKeysAfter(ctx context.Context, state *ConfigState, rev
 	return append(inboxes, moved...), nil
 }
 
-// Those of inboxes whose keys may be lost, once this device looked for the key of each it goes on reading, up to timeout.
+// Those of inboxes whose keys may be lost, once this device looked for the key of each it goes on reading, up to timeout,
+// or once for inboxKeyLook where that is not positive. A look that gets no answer ends with the wait, so a key server out
+// of reach never keeps the plan of a removal, or of a stolen device's revocation, from the person.
 func (self *Sidecar) inboxKeysLost(ctx context.Context, inboxes []*InboxKeys, timeout time.Duration) ([]*InboxKeys, error) {
-	keyHeld, poll := func() (func(ctx context.Context, repoId Id) error, time.Duration) {
-		self.revokePlans.stateLock.Lock()
-		defer self.revokePlans.stateLock.Unlock()
-		if self.revokePlans.settings == nil {
-			self.revokePlans.settings = defaultSidecarRevokePlanSettings()
-		}
-		return self.revokePlans.inboxKeyHeld, self.revokePlans.settings.inboxKeyPoll
-	}()
-	if keyHeld == nil {
-		keyHeld = self.inboxKeyHeld
+	settings := self.inboxKeySettings()
+	poll, bound := settings.inboxKeyPoll, timeout
+	if bound <= 0 {
+		bound = settings.inboxKeyLook
 	}
+	lookCtx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
 	var ended <-chan time.Time
 	if 0 < timeout && 0 < poll {
 		ended = self.clock.After(timeout)
 	}
 	for {
-		waiting := false
-		for _, inbox := range inboxes {
-			if inbox.Keys != inboxKeysHere && inbox.Keys != InboxKeysWaiting {
-				continue
-			}
-			inbox.Keys = inboxKeysHere
-			if err := keyHeld(ctx, inbox.RepoId); err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				inbox.Keys, waiting = InboxKeysWaiting, true
-			}
+		waiting := self.lookForInboxKeys(lookCtx, inboxes)
+		if waiting && ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		if waiting && ended != nil {
+		if waiting && ended != nil && lookCtx.Err() == nil {
 			select {
 			case <-ended:
 				ended = nil
@@ -305,16 +294,49 @@ func (self *Sidecar) inboxKeysLost(ctx context.Context, inboxes []*InboxKeys, ti
 			}
 			continue
 		}
-		return slices.DeleteFunc(inboxes, func(inbox *InboxKeys) bool { return inbox.Keys == inboxKeysHere }), nil
+		return inboxesNotHere(inboxes), nil
 	}
+}
+
+// Looks once for the key of each of inboxes this device goes on reading, and says whether any is not here yet.
+func (self *Sidecar) lookForInboxKeys(ctx context.Context, inboxes []*InboxKeys) bool {
+	keyHeld := func() func(ctx context.Context, repoId Id) error {
+		self.revokePlans.stateLock.Lock()
+		defer self.revokePlans.stateLock.Unlock()
+		return self.revokePlans.inboxKeyHeld
+	}()
+	if keyHeld == nil {
+		keyHeld = self.inboxKeyHeld
+	}
+	waiting := false
+	for _, inbox := range inboxes {
+		if inbox.Keys != inboxKeysHere && inbox.Keys != InboxKeysWaiting {
+			continue
+		}
+		inbox.Keys = inboxKeysHere
+		if err := keyHeld(ctx, inbox.RepoId); err != nil {
+			inbox.Keys, waiting = InboxKeysWaiting, true
+		}
+	}
+	return waiting
+}
+
+// Those of inboxes whose keys may be lost, their keys looked for.
+func inboxesNotHere(inboxes []*InboxKeys) []*InboxKeys {
+	return slices.DeleteFunc(inboxes, func(inbox *InboxKeys) bool { return inbox.Keys == inboxKeysHere })
 }
 
 // How long a member's removal waits for the keys on their way here.
 func (self *Sidecar) inboxKeyWait() time.Duration {
+	return self.inboxKeySettings().inboxKeyWait
+}
+
+// The limits a look for an inbox's keys keeps to.
+func (self *Sidecar) inboxKeySettings() sidecarRevokePlanSettings {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
 	if self.revokePlans.settings == nil {
 		self.revokePlans.settings = defaultSidecarRevokePlanSettings()
 	}
-	return self.revokePlans.settings.inboxKeyWait
+	return *self.revokePlans.settings
 }

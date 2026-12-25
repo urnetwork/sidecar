@@ -100,24 +100,33 @@ func (self *AgentsClient) depositMessage(ctx context.Context, repoId Id, data []
 	return err
 }
 
-// The keyed label check of a pass: K_label read once, at the first check, and every check after it on the same key.
-// A pass that derives no key confirms no label.
+// labelReader for a pass that confirms no label where it derives no key.
 func (self *AgentsClient) labeler(ctx context.Context, place *agentsPlace) func(memberId Id, name AgentName, repoId Id) bool {
-	var key *AgentRepoLabelKey
-	read := false
+	readLabel := self.labelReader(ctx, place)
 	return func(memberId Id, name AgentName, repoId Id) bool {
+		labeled, err := readLabel(memberId, name, repoId)
+		return err == nil && labeled
+	}
+}
+
+// The keyed label check of a pass: K_label read once, at the first check, and every check after it on the same key, or
+// failing as that read did.
+func (self *AgentsClient) labelReader(ctx context.Context, place *agentsPlace) func(memberId Id, name AgentName, repoId Id) (bool, error) {
+	var key *AgentRepoLabelKey
+	var keyErr error
+	read := self.args.LabelKey == nil
+	return func(memberId Id, name AgentName, repoId Id) (bool, error) {
+		if memberId == (Id{}) || repoId == (Id{}) {
+			return false, nil
+		}
 		if !read {
 			read = true
-			if self.args.LabelKey != nil {
-				if derived, err := self.args.LabelKey(ctx); err == nil {
-					key = derived
-				}
-			}
+			key, keyErr = self.args.LabelKey(ctx)
 		}
-		if key == nil || memberId == (Id{}) || repoId == (Id{}) {
-			return false
+		if keyErr != nil || key == nil {
+			return false, keyErr
 		}
-		return place.authority.MemberAgentRepoLabeled(memberId, repoId, key.Mac(name))
+		return place.authority.MemberAgentRepoLabeled(memberId, repoId, key.Mac(name)), nil
 	}
 }
 
@@ -433,14 +442,14 @@ func agentMessageIngested(authority AgentsAuthority, memberId Id, repoId Id, mes
 
 // The verdict on a message an ingest wrote (see the file header's read row): untrusted, its sender its depositor as
 // the config and the cards or the label confirm it.
-func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) *AgentMessageTrust {
+func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) (*AgentMessageTrust, error) {
 	trust := &AgentMessageTrust{Class: AgentMessageTrustUntrusted, Deposited: true}
 	from := &message.From
 	if from.Person {
 		// the ingester held its depositor to an untagged device the config consents for from's member
 		trust.Sender.MemberId = from.MemberId
 		trust.FromVerified = from.MemberId != (Id{})
-		return trust
+		return trust, nil
 	}
 	trust.Sender.SidecarId = from.SidecarId
 	sidecarMember, found := self.authority.MemberOf(from.SidecarId)
@@ -448,23 +457,31 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) *AgentMessa
 		trust.Sender.MemberId = sidecarMember
 	}
 	if !found || sidecarMember != from.MemberId {
-		return trust
+		return trust, nil
 	}
 	repoHolds := false
 	if from.MemberId == self.memberId {
 		if self.card != nil {
-			if card := self.card(from.Name); card != nil && !card.Person() && card.SidecarId == from.SidecarId && card.AgentId == from.AgentId {
+			card, err := self.card(from.Name)
+			if err != nil {
+				return nil, err
+			}
+			if card != nil && !card.Person() && card.SidecarId == from.SidecarId && card.AgentId == from.AgentId {
 				repoHolds = card.AgentRepo == from.RepoId
 			}
 		}
 	} else if self.labeled != nil {
-		repoHolds = self.labeled(from.MemberId, from.Name, from.RepoId)
+		labeled, err := self.labeled(from.MemberId, from.Name, from.RepoId)
+		if err != nil {
+			return nil, err
+		}
+		repoHolds = labeled
 	}
 	if repoHolds {
 		trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
 		trust.FromVerified = true
 	}
-	return trust
+	return trust, nil
 }
 
 // The address a deposited or another member's verified message's sender is answered at: its member, name and repo.

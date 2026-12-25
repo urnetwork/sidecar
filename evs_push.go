@@ -516,8 +516,7 @@ func (self *EvsRepo) postPushBody(
 		reply = &protocol.EvsPushReply{}
 		err := self.client.http.callMessage(ctx, call, reply)
 		if err != nil && queued {
-			if refusal, ok := EvsErrorOf(err); ok && refusal.Recorded && !refusal.OutcomeUnknown &&
-				refusal.PushId != nil && *refusal.PushId == pushId {
+			if evsRefusalSettlesPush(err, pushId) {
 				unsettled = false
 			} else if evsPushMayHaveCommitted(err) {
 				unsettled = true
@@ -529,7 +528,7 @@ func (self *EvsRepo) postPushBody(
 		if unsettled {
 			return nil, &evsUnsettledPushError{cause: err}
 		}
-		if queued && errors.Is(err, ErrEvsHolderOffline) {
+		if queued && (errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueFirst) || errors.Is(err, errEvsQueueStoreChanged)) {
 			return nil, &evsUnsentPushError{cause: err}
 		}
 		return nil, err
@@ -537,10 +536,23 @@ func (self *EvsRepo) postPushBody(
 	return reply, nil
 }
 
+// Whether err is a refusal of pushId that ends each earlier send of it too, so the push committed nowhere and never will
+// (I-EVS-3): one evs recorded, or TIME_STALE. evs looks for the push in its ref's log before it judges its time, and no
+// send of a statement whose time has passed is taken later.
+func evsRefusalSettlesPush(err error, pushId Id) bool {
+	refusal, ok := EvsErrorOf(err)
+	return ok && !refusal.OutcomeUnknown && refusal.PushId != nil && *refusal.PushId == pushId &&
+		(refusal.Recorded || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE)
+}
+
 // Whether a push that failed with err may still have committed at the holder.
 func evsPushMayHaveCommitted(err error) bool {
 	if refusal, ok := EvsErrorOf(err); ok {
 		return refusal.OutcomeUnknown || (refusal.Status >= http.StatusInternalServerError && !refusal.RefusesNothing())
+	}
+	if offline, away := EvsHolderOfflineOf(err); away && !errors.Is(err, errEvsQueueFirst) {
+		// a revocation that goes first may be what the holder left unanswered, and this push was not sent then
+		return offline.Unanswered
 	}
 	// These failures are returned before a write can reach the holder.
 	return !(errors.Is(err, errEvsNoServiceToken) || errors.Is(err, ErrEvsUnauthorized) ||

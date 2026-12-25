@@ -109,7 +109,9 @@ type sidecarGeneration struct {
 	pendingDone chan struct{}
 	// closed once nothing is left of a bundle's admission to post, or the generation ends (repostBundleAdmission)
 	admissionDone chan struct{}
-	core          sidecarCoreSync
+	// closed once the start's post of the replaced clients' removals has returned (identity_remove_api.go)
+	replacedDone chan struct{}
+	core         sidecarCoreSync
 }
 
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
@@ -148,7 +150,13 @@ func (self *sidecarGeneration) connectionChanged(connected bool) {
 		to = SidecarStateOnline
 	}
 	self.sidecar.applyTransition(sidecarTransition{to: to, generation: self.generation, clientReport: true})
+	if connected && storageHolderReconnected != nil {
+		storageHolderReconnected(self.sidecar)
+	}
 }
+
+// Told that the client connected, on a leg that dials another device's store (storage_current_remote.go).
+var storageHolderReconnected func(*Sidecar)
 
 // The generation the run loop is running, or nil.
 func (self *Sidecar) runningGeneration() *sidecarGeneration {
@@ -290,6 +298,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	// made before the generation is published, so whoever reads the generation can wait on its repost below
 	generation.pendingDone = make(chan struct{})
 	generation.admissionDone = make(chan struct{})
+	generation.replacedDone = make(chan struct{})
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -309,6 +318,11 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	// api leaves unanswered goes again until it lands (retryPendingStatements), and the device's own admission by a
 	// pre-approved key until the log answers it (repostBundleAdmission)
 	repostKey := args.identity.SidecarId.String()
+	go func() {
+		// beside the rest of the start, none of which waits for api's answer to it
+		defer close(generation.replacedDone)
+		self.repostPendingRemoves(generationCtx, self.pendingReplacedRemoves)
+	}()
 	go func() {
 		defer close(generation.admissionDone)
 		<-generation.pendingDone
@@ -393,6 +407,9 @@ func (self *Sidecar) stopGeneration() {
 	}
 	if generation.admissionDone != nil {
 		<-generation.admissionDone
+	}
+	if generation.replacedDone != nil {
+		<-generation.replacedDone
 	}
 	if generation.leg != nil {
 		generation.leg.closeAndWait()

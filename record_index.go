@@ -146,7 +146,7 @@ func (self *recordIndexHost) begin() time.Time {
 	self.begun = true
 	for _, logId := range logIds {
 		// a log already here had a push, whose build takes in the whole stream
-		if auth.Writes(logId, writer) && self.logs[logId] == nil {
+		if recordKeepsStream(auth, writer, logId) && self.logs[logId] == nil {
 			self.logs[logId] = &recordIndexLog{owed: true, dueAt: now.Add(self.args.interval), runIds: map[Id]bool{}}
 		}
 	}

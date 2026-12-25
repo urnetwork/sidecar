@@ -178,6 +178,13 @@ func (self *testDeltaApi) RoundTrip(request *http.Request) (*http.Response, erro
 	return respond(http.StatusOK, &sidecarConfigPinReply{N: 100 + n, Chain: chain[:]}), nil
 }
 
+// Has the next posts answered so.
+func (self *testDeltaApi) answersNext(answers ...string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answers = answers
+}
+
 // Every post so far.
 func (self *testDeltaApi) postsSoFar() [][]byte {
 	self.stateLock.Lock()
