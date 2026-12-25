@@ -637,6 +637,121 @@ func TestTlsCustomAccountStatusReadsTheHeldKey(t *testing.T) {
 	}
 }
 
+// A CA that makes one account and keeps what is deactivated.
+type tlsCustomAccountCa struct {
+	tlsCustomUnreachedCa
+	accountUri  string
+	deactivated []string
+}
+
+func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signer, onlyReturnExisting bool) (string, error) {
+	return self.accountUri, nil
+}
+
+func (self *tlsCustomAccountCa) Deactivate(ctx context.Context, key crypto.Signer, accountUri string) error {
+	self.deactivated = append(self.deactivated, accountUri)
+	return nil
+}
+
+// An api that keeps the domain's one account row, as the store does, and may lose the answer that made it.
+type tlsCustomAccountApi struct {
+	*tlsCustomScriptedApi
+	row *TlsCustomAccount
+	// ends the call that makes the row with an error once the row stands
+	loses bool
+	// what the work list answers in place of the row
+	hides   bool
+	workErr error
+}
+
+func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAccountArgs) (*TlsCustomAccount, error) {
+	if self.row != nil {
+		return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
+	}
+	self.row = &TlsCustomAccount{Domain: args.Domain, Ca: "letsencrypt", AccountUri: args.AccountUri, KeySeq: 1, KeyThumbprint: args.KeyThumbprint, KeyRepoId: args.KeyRepoId}
+	if self.loses {
+		return nil, errors.New("the connection ended before the answer")
+	}
+	return self.row, nil
+}
+
+func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, error) {
+	if self.workErr != nil {
+		return nil, self.workErr
+	}
+	if self.hides || self.row == nil {
+		return &TlsCertsResult{}, nil
+	}
+	return &TlsCertsResult{Accounts: []*TlsCustomAccount{self.row}}, nil
+}
+
+// 17.2.13's creation run again over the same key file, after an answer that was lost or on the admin's other desktop,
+// finds the domain's row to be this very account's and answers it: the account every certificate of the domain is ordered
+// under is not deactivated. Only a row that names another account ends this one.
+func TestTlsCustomCreateAccountKeepsTheAccountItsRowNames(t *testing.T) {
+	ctx := context.Background()
+	const domain = "customer.example"
+	repoId := NewId()
+	ca := &tlsCustomAccountCa{accountUri: "https://ca.example/acct/1"}
+	api := &tlsCustomAccountApi{loses: true}
+	keys := &tlsCustomTestKeys{files: map[Id][]byte{}, locals: map[string][]byte{}}
+	orderer := func(keys *tlsCustomTestKeys) *TlsCustomDomainOrderer {
+		t.Helper()
+		orderer, err := NewTlsCustomDomainOrderer(&TlsCustomDomainOrdererDeps{
+			Api: api, Acme: ca, Devices: &tlsCustomTestDevices{}, Keys: keys, Roots: []string{"sidecar.example"}, Clock: newTlsTestClock(),
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return orderer
+	}
+	if _, err := orderer(keys).CreateAccount(ctx, domain, repoId, 7); err == nil || errors.Is(err, ErrTlsCustomAccountExists) || api.row == nil {
+		t.Fatalf("the lost answer: %v, row %+v", err, api.row)
+	}
+	// again on this desktop, then on another that reads the same repo and holds no copy yet
+	other := &tlsCustomTestKeys{files: keys.files, locals: map[string][]byte{}}
+	for _, held := range []*tlsCustomTestKeys{keys, other} {
+		account, err := orderer(held).CreateAccount(ctx, domain, repoId, 7)
+		if err != nil || account.AccountUri != ca.accountUri || account.KeySeq != 1 {
+			t.Fatalf("run again: %+v, %v", account, err)
+		}
+		if local := held.LocalKeyFile(domain); local == nil || !bytes.Equal(local, keys.files[repoId]) {
+			t.Fatal("no local copy of the key file")
+		}
+	}
+
+	// a row this desktop is not shown or cannot read, and this account's under a later key, are no reason to end it
+	unread := errors.New("no route to the server")
+	row := *api.row
+	for _, unsure := range []struct {
+		hides   bool
+		workErr error
+		row     TlsCustomAccount
+	}{
+		{hides: true, row: row},
+		{workErr: unread, row: row},
+		{row: TlsCustomAccount{Domain: domain, AccountUri: row.AccountUri, KeySeq: 2, KeyThumbprint: []byte{2}, KeyRepoId: NewId()}},
+	} {
+		api.hides, api.workErr, api.row = unsure.hides, unsure.workErr, &unsure.row
+		if _, err := orderer(keys).CreateAccount(ctx, domain, repoId, 7); !errors.Is(err, ErrTlsCustomAccountExists) || unsure.workErr != nil && !errors.Is(err, unread) {
+			t.Fatalf("a row that is not known to be this account's: %v", err)
+		}
+	}
+	if len(ca.deactivated) != 0 {
+		t.Fatalf("deactivated %v, which the domain's row names", ca.deactivated)
+	}
+
+	// another admin's account
+	api.hides, api.workErr = false, nil
+	api.row = &TlsCustomAccount{Domain: domain, AccountUri: "https://ca.example/acct/2", KeySeq: 1, KeyThumbprint: []byte{1}, KeyRepoId: NewId()}
+	if _, err := orderer(keys).CreateAccount(ctx, domain, repoId, 7); !errors.Is(err, ErrTlsCustomAccountExists) {
+		t.Fatalf("another admin's row: %v", err)
+	}
+	if !slices.Equal(ca.deactivated, []string{ca.accountUri}) {
+		t.Fatalf("deactivated %v, want this desktop's own account", ca.deactivated)
+	}
+}
+
 // The custom routes as api answers them (DESIGN-DETAILS 17.2.5): each under the certs service token as a bearer, at its
 // path; a refusal whose body is a custom route's is a *TlsCustomError with its row and key sequence, and any other
 // stays a *SidecarApiError; an answer missing what makes it the route's is refused.

@@ -1485,7 +1485,8 @@ type TlsCustomKeyRepos interface {
 // Makes the account (17.2.13's creation) for a verified domain with no account row, with this admin's own secret
 // repo repoId, whose holders_shrunk_at is shrunkAt: the key file before the CA hears of the key, the account URI in
 // it before the row, and the row last. A file with no URI from a run that crashed after newAccount is resumed with
-// onlyReturnExisting. 409 exists answers ErrTlsCustomAccountExists after this account is deactivated.
+// onlyReturnExisting. 409 exists answers the account where the row is this very one's, and ErrTlsCustomAccountExists
+// otherwise, after this account is deactivated where the row is known to be another's.
 func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomAccount, error) {
 	var file *TlsCustomKeyFile
 	if data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain); err == nil {
@@ -1530,9 +1531,24 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 	})
 	var refusal *TlsCustomError
 	if errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists {
-		// another admin won: this account goes, and its file with it
-		self.deps.Acme.Deactivate(ctx, key, file.AccountUri)
-		return nil, ErrTlsCustomAccountExists
+		// the row may be this very account's: its answer was lost, or this admin's other desktop made it from the same
+		// key file. Deactivating that one would end the domain's certificates, so only a row that names another account does
+		held, listErr := self.Account(ctx, domain)
+		switch {
+		case listErr != nil:
+			return nil, fmt.Errorf("%w: %w", ErrTlsCustomAccountExists, listErr)
+		case held == nil:
+			// a row this desktop is not shown
+			return nil, ErrTlsCustomAccountExists
+		case held.AccountUri != file.AccountUri:
+			// another admin won: this account goes, and its file with it
+			self.deps.Acme.Deactivate(ctx, key, file.AccountUri)
+			return nil, ErrTlsCustomAccountExists
+		case !bytes.Equal(held.KeyThumbprint, TlsCustomKeyThumbprint(&key.PublicKey)):
+			// its key changed since, in a file kept elsewhere
+			return nil, ErrTlsCustomAccountExists
+		}
+		account, err = held, nil
 	}
 	if err != nil {
 		return nil, err
@@ -1541,7 +1557,7 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 	return account, nil
 }
 
-// Another admin made the domain's account first.
+// The domain has an account that this desktop did not make now.
 var ErrTlsCustomAccountExists = errors.New("the domain's account exists")
 
 // The file's bytes, nil when they do not marshal, which a key file always does.
