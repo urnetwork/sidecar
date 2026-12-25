@@ -13,9 +13,8 @@
 //	close     Close writes kind close in the thread
 //	write     a create-only write (EvsPathWrite.IfVersion 0) carrying the inbox guard's grant, the one write that
 //	          passes AgentsInboxGuard; the message kept in the outbox from before its first write until it lands
-//	          (agents_outbox.go), from where it goes out by itself where it did not now (agents_outbox_send.go). A retry
-//	          that finds its path taken counts the message sent when the first version there holds its bytes, or its
-//	          call's words composed before, under its own provenance (this sidecar, or for the person any device of the
+//	          (agents_outbox.go). A retry that finds its path taken counts the message sent when the first version
+//	          there holds its bytes under its own provenance (this sidecar, or for the person any device of the
 //	          member), and otherwise alarms id_reuse and gives up the id: nothing is written over another's message
 //	from      an agent's message names the sender's card (its member, name, agent, sidecar and repo), its push sealing
 //	          the agent's id and the run's tainted bit; the person's names the member and person, its push bound to no
@@ -411,71 +410,38 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPreparedSend, id AgentMessageId) (*AgentSendResult, error) {
 	prepared.bindId(id)
 	message := prepared.message
-	if _, err := EncodeAgentMessage(message, self.settings); err != nil {
+	data, err := EncodeAgentMessage(message, self.settings)
+	if err != nil {
 		return nil, err
 	}
 	repo := self.args.Repo(prepared.repoId)
 	if repo == nil {
 		return nil, ErrAgentsUnavailable
 	}
-	release := self.takeMessage(ctx, id, true)
-	if release == nil {
-		return nil, ctx.Err()
-	}
-	defer release()
-	// why the message waits, for its sender: see ErrAgentMessageWaiting
-	waits := func(err error) error {
-		if self.leftInOutbox(message) {
-			return fmt.Errorf("%w: %w", ErrAgentMessageWaiting, err)
-		}
-		return err
-	}
-	// across members the thread lives, on this side, in the sender's own repo, which holds the copy
-	resultOf := func(duplicate bool) *AgentSendResult {
-		result := &AgentSendResult{Message: message, RepoId: prepared.repoId, Path: message.Path(), Duplicate: duplicate,
-			DepositRepoId: prepared.depositRepoId}
-		if prepared.stateOf != "" {
-			result.RecipientState, result.Waits = self.recipientState(ctx, prepared.place, prepared.stateOf)
-		}
-		return result
-	}
-	if self.outboxStanding(prepared, agentsOutboxSentSuffix) != nil {
-		return resultOf(true), nil
-	}
-	depositRepoId := prepared.depositRepoId
-	if held := self.outboxStanding(prepared, agentsOutboxFileSuffix); held != nil {
-		depositRepoId = held.depositRepoId
-	}
-	data, err := EncodeAgentMessage(message, self.settings)
-	if err != nil {
+	if err := self.outboxPutDeposit(prepared.repoId, prepared.depositRepoId, message, data, prepared.agentId, prepared.tainted); err != nil {
 		return nil, err
 	}
-	if err := self.outboxPutDeposit(prepared.repoId, depositRepoId, message, data, prepared.agentId, prepared.tainted); err != nil {
-		return nil, err
-	}
-	if depositRepoId != (Id{}) {
+	if prepared.crossMember() {
 		testHookBarrier("agents_thread.deposit.before", "")
-		if err := self.depositMessage(ctx, depositRepoId, data); err != nil {
-			if agentsWriteRefused(err) {
-				self.outboxRemove(id)
-				return nil, err
-			}
-			return nil, waits(err)
+		if err := self.depositMessage(ctx, prepared.depositRepoId, data); err != nil {
+			return nil, err
 		}
 		testHookBarrier("agents_thread.deposit.after", "")
 		if err := self.outboxDeposited(prepared.repoId, message, data, prepared.agentId, prepared.tainted); err != nil {
-			return nil, waits(err)
+			return nil, err
 		}
 	}
 	duplicate, err := self.landMessage(ctx, prepared.repoId, repo, message, data, prepared.agentId, prepared.tainted)
 	if err != nil {
-		if held, readErr := self.outboxRead(id); readErr == nil && held != nil {
-			return nil, waits(err)
-		}
 		return nil, err
 	}
-	self.sentPastOutbox()
-	return resultOf(duplicate), nil
+	// across members the thread lives, on this side, in the sender's own repo, which holds the copy
+	result := &AgentSendResult{Message: message, RepoId: prepared.repoId, Path: message.Path(), Duplicate: duplicate,
+		DepositRepoId: prepared.depositRepoId}
+	if prepared.stateOf != "" {
+		result.RecipientState, result.Waits = self.recipientState(ctx, prepared.place, prepared.stateOf)
+	}
+	return result, nil
 }
 
 // A message path's first version as a reader takes it: its bytes, signer, time and provenance; withheld where the
@@ -543,20 +509,16 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			authority, err := self.args.Authority()
 			own = err == nil && authority.UntaggedConsented(first.version.SignerSidecarId, message.From.MemberId)
 		}
-		if (own && (bytes.Equal(first.data, data) || self.sameTeamOpening(repoId, first, message, agentId, tainted) ||
-			self.sameCall(first, message, agentId, tainted))) || self.sameSupportNotice(first, message) {
+		if (own && (bytes.Equal(first.data, data) || self.sameTeamOpening(repoId, first, message, agentId, tainted))) || self.sameSupportNotice(first, message) {
 			return true, nil
 		}
 		self.alarmReason(repoId, first.version, SidecarRecordAlarmIdReuse)
 		return false, fmt.Errorf("%w: %s", ErrAgentMessageIdTaken, message.Id)
 	}
 	var lastErr error
-	// whether an earlier try may have written it
-	unknown := false
 	for attempt := 0; attempt < max(self.settings.MessageWriteAttemptCount, 1); attempt += 1 {
 		if 0 < attempt {
 			landed, err := landedAlready()
-			unknown = err != nil
 			if landed || errors.Is(err, ErrAgentMessageIdTaken) {
 				if landed {
 					return true, self.outboxRemove(message.Id)
@@ -590,7 +552,7 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			}
 			return false, err
 		}
-		if errors.Is(err, ErrEvsInboxMessagesOnly) || !unknown && agentsWriteRefused(err) {
+		if errors.Is(err, ErrEvsInboxMessagesOnly) {
 			// refused for good: never retried from the outbox
 			self.outboxRemove(message.Id)
 			return false, err
