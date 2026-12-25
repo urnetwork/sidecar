@@ -17,8 +17,9 @@
 //	         (SidecarStorageState.Left), and StorageLeft, item by item
 //	export   ExportStorageLeft writes it into a new folder that any program reads: a file change's files, a deposit's
 //	         bytes, a git bundle a repo, the record's canonical lines with their bodies (RECORD.md section 9), and
-//	         index.jsonl, a line an item. A bundle holds of a git-lfs file its pointer alone, so the index names each such
-//	         file with where its content is. It is the person's own act, since text leaves the sealed store, and it
+//	         index.jsonl, a line an item. A push that its branch has no more is in the bundle by a ref of its own, which
+//	         its line names. A bundle holds of a git-lfs file its pointer alone, so the index names each such file with
+//	         where its content is. It is the person's own act, since text leaves the sealed store, and it
 //	         changes nothing here. What is kept here exists nowhere else, so one item that does not read, or that the
 //	         folder does not take, stops no other: the index names it with why
 //
@@ -211,6 +212,9 @@ type storageLeftIndexLine struct {
 	RepoId Id              `json:"repo_id"`
 	Repo   string          `json:"repo,omitempty"`
 	Name   string          `json:"name,omitempty"`
+	// the ref of the bundle that has a push's commits where the branch Name has not, as after a later push took them off
+	// it: git clones no such ref, and `git fetch <bundle> <ref>` brings it. "" where the branch has them
+	Ref string `json:"ref,omitempty"`
 	// the file of the branch Name that the line is of, "" for the branch itself
 	Path   string `json:"path,omitempty"`
 	MadeMs int64  `json:"made_ms"`
@@ -225,6 +229,8 @@ type storageLeftIndexLine struct {
 type storageLeftBundle struct {
 	// for each push why its commits are not in the bundle, nil where they are
 	Unread []error
+	// for each push the bundle's ref that has its commits, "" where none has
+	Refs []string
 	// the files whose content git-lfs keeps beside git
 	Lfs []*storageLeftBundleLfs
 }
@@ -482,6 +488,9 @@ func (self *storageLeftExporter) git(ctx context.Context, repoId Id, records []*
 			self.leftOut(line, &storageLeftUnread{err: bundle.Unread[i]})
 		default:
 			line.File = file
+			if ref := bundle.Refs[i]; ref != EvsGitRefOfName(record.RefName) {
+				line.Ref = ref
+			}
 		}
 	}
 	if bundle == nil {

@@ -605,10 +605,13 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			args = append(args, ref.name)
 		}
 	}
-	bundle := &storageLeftBundle{Unread: make([]error, len(records))}
+	bundle := &storageLeftBundle{Unread: make([]error, len(records)), Refs: make([]string, len(records))}
 	for i, ref := range ofRecord {
-		if ref != nil {
-			bundle.Unread[i] = ref.unread
+		if ref == nil {
+			continue
+		}
+		if bundle.Unread[i] = ref.unread; ref.unread == nil {
+			bundle.Refs[i] = ref.name
 		}
 	}
 	if len(args) == 4 {

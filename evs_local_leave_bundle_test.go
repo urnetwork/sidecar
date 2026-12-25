@@ -76,7 +76,7 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines, bundle := []string{}, ""
+	lines, bundle, refs := []string{}, "", map[string]string{}
 	for _, text := range strings.Split(strings.TrimSpace(string(index)), "\n") {
 		line := &storageLeftIndexLine{}
 		if err := json.Unmarshal([]byte(text), line); err != nil || (line.File == "") == (line.Error == "") {
@@ -85,14 +85,18 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 		if line.File != "" {
 			bundle = filepath.Join(out.export.Dir, filepath.FromSlash(line.File))
 		}
-		lines = append(lines, strings.TrimSpace(line.Name+" "+line.Path+" "+strings.ReplaceAll(line.Error, checkout, "<checkout>")))
+		own := ""
+		if line.Ref != "" {
+			refs[line.Name], own = line.Ref, "by a ref of its own"
+		}
+		lines = append(lines, strings.TrimSpace(line.Name+" "+line.Path+own+" "+strings.ReplaceAll(line.Error, checkout, "<checkout>")))
 	}
 	slices.Sort(lines)
 	want := []string{
-		"main",
 		"main  its history does not read whole on this device",
+		"main by a ref of its own",
 		"topic",
-		"topic",
+		"topic by a ref of its own",
 		"topic gone.bin the bundle has its git-lfs pointer alone: this device does not hold its content",
 		"topic held.bin the bundle has its git-lfs pointer alone: git-lfs keeps its content with the checkout at <checkout>",
 	}
@@ -106,4 +110,13 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	}
 	evsTestGit(t, cloned, "cat-file", "-e", tips[0].String()+":held.bin")
 	evsTestGit(t, cloned, "cat-file", "-e", left.tip.String()+":edit.txt")
+	// a plain clone takes branches alone: the index says by which ref the rest comes
+	fetched := t.TempDir()
+	evsTestGit(t, fetched, "init", "-q")
+	for name, want := range map[string]EvsGitOid{"main": left.tip, "topic": tips[0]} {
+		evsTestGit(t, fetched, "fetch", "-q", bundle, refs[name])
+		if got := strings.TrimSpace(evsTestGit(t, fetched, "rev-parse", "FETCH_HEAD")); got != want.String() {
+			t.Errorf("the ref the index names for a push of %s has %s, want %s", name, got, want)
+		}
+	}
 }
