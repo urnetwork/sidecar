@@ -857,11 +857,13 @@ func (self *BridgeFiler) mapPlan(view *bridgeFileView, request *BridgeMapRequest
 	return plan, nil
 }
 
-// The CanonicalAction a map asks for: this host as the target, the port it dials and its expiry, which the readers hold
-// the body to (CheckBridgeApproval).
+// The CanonicalAction a map asks for: this host as the target, the machine, protocol and port it dials and its expiry,
+// which the readers hold the body to (CheckBridgeApproval). So the approver reads which machine a port opens, and a
+// yes for a port of this host spends on no other machine's.
 func bridgeMapAction(target Id, plan *bridgeMapPlan) (*StoredCanonicalAction, error) {
 	return NewCanonicalAction(&protocol.CanonicalAction{
-		Kind: uint32(SidecarActionExpose), TargetSidecarId: target.Bytes(), TargetPort: plan.targetPort, ExpiresMillis: plan.expiresMs,
+		Kind: uint32(SidecarActionExpose), TargetSidecarId: target.Bytes(), Host: bridgeMapDial(plan.body(0)), TargetPort: plan.targetPort,
+		ExpiresMillis: plan.expiresMs,
 	})
 }
 
