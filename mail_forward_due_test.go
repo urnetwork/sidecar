@@ -213,6 +213,39 @@ func TestMailForwardDueOutlivesAClockSetBack(t *testing.T) {
 	}
 }
 
+// A message kept due under a right clock, whose try failed while the clock ran a day ahead, is tried at the first pass after
+// the clock is set right, not a day later, and the wait after a try that fails then is as long as ever.
+func TestMailForwardDueTriedUnderAClockAheadGoesOn(t *testing.T) {
+	world, label, clock, args := newTestMailForwardDueWorld(t)
+	burner := "shop@" + label + ".acme.root.example"
+	settings := world.client.forwardSettings()
+	signer := newTestMailOutboxSigner(world.device)
+	const ahead = 24 * time.Hour
+	if settings.DueLifetime <= ahead || ahead <= settings.DueRetryMaxInterval {
+		t.Fatalf("a day is no time between %s and %s", settings.DueRetryMaxInterval, settings.DueLifetime)
+	}
+	entries := len(testMailSendOutbox(t, world))
+	testMailSendBindOutbox(world, signer, testMailOutboxStanding(AbuseStandingProbation, true))
+	args.filing(testMailForwardIngested(t, world, burner, "store@shop.example", 10, protocol.DmarcVerdict_DMARC_PASS, ""))
+	clock.Advance(ahead)
+	for _, now := range []string{"a day ahead", "set right"} {
+		if _, err := world.client.passForwardDue(t.Context()); !errors.Is(err, ErrMailOutboxStanding) || testMailForwardDueCount(t, world.client) != 1 {
+			t.Fatalf("a try the standing refuses on the clock %s: %v, %d due", now, err, testMailForwardDueCount(t, world.client))
+		}
+		if now == "a day ahead" {
+			clock.Advance(-ahead)
+		}
+	}
+	testMailSendBindOutbox(world, signer, testMailOutboxStanding(AbuseStandingStandard, true))
+	if settled, err := world.client.passForwardDue(t.Context()); err != nil || settled != 0 {
+		t.Fatalf("a pass before the next try: %d settled, %v", settled, err)
+	}
+	clock.Advance(settings.DueRetryMaxInterval)
+	if settled, err := world.client.passForwardDue(t.Context()); err != nil || settled != 1 || len(testMailSendOutbox(t, world)) != entries+1 {
+		t.Fatalf("the try after its wait: %d settled, %v", settled, err)
+	}
+}
+
 // What is due ends: a message no push filed after DueAbsentTimeout, and one no try could decide after DueLifetime, late
 // news being sent to nobody. Mail to a name alias is never due, and a file that does not decode goes.
 func TestMailForwardDueEnds(t *testing.T) {
