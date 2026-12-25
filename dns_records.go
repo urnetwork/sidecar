@@ -418,7 +418,8 @@ func CanonicalDnsRecordName(owner string) string {
 }
 
 // Whether two spellings of one value of recordType say the same. The block keeps a value in a form of its own: an address
-// is compared as one, a TXT by the bytes of its strings, and the rest field by field, host names by their canonical form.
+// is compared as one, a TXT by the bytes of its strings, and the rest field by field: the numbers of an MX or SRV by
+// their value, which 010 and 10 share, and the host name, the last field, by its canonical form.
 func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 	switch recordType {
 	case "A", "AAAA":
@@ -428,10 +429,18 @@ func dnsRecordValuesEqual(recordType string, first string, second string) bool {
 	case "TXT":
 		return dnsTextValue(first) == dnsTextValue(second)
 	}
-	firstFields, secondFields := strings.Fields(first), strings.Fields(second)
-	return slices.EqualFunc(firstFields, secondFields, func(firstField string, secondField string) bool {
-		return CanonicalDnsRecordName(firstField) == CanonicalDnsRecordName(secondField)
-	})
+	fields := func(value string) []string {
+		fields := strings.Fields(value)
+		for index, field := range fields {
+			if number, err := strconv.ParseUint(field, 10, 16); err == nil && index < len(fields)-1 {
+				fields[index] = strconv.FormatUint(number, 10)
+			} else {
+				fields[index] = CanonicalDnsRecordName(field)
+			}
+		}
+		return fields
+	}
+	return slices.Equal(fields(first), fields(second))
 }
 
 // The bytes of a TXT value in presentation form (RFC 1035 §5.1): its strings, quoted or not, joined, as every reader of
