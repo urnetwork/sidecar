@@ -6,6 +6,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -83,11 +84,46 @@ func TestAclAttachSwitchSavesThePlanShown(t *testing.T) {
 	}
 }
 
+// The switch changes its one rule and nobody's name: whom the policy in force names stay whom it names, with no look at
+// the member directory, somebody who has left among them, whose name the policy keeps until somebody edits it.
+func TestAclAttachSwitchKeepsWhomThePolicyNames(t *testing.T) {
+	world := newTestTeamAccessWorld(t)
+	world.network.MustLand(world.network.Sign(world.network.Owner(), bridge.SignedType_SIGNED_MEMBER_REVOKE, world.network.MemberRevoke(world.sam)))
+	client := world.standing(world.running, world.network)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	before := testCarryBaseHead(t, world.configFollowWorld, world.network, client.State()).File(sidecar.ConfigHeadResolvePath)
+	plan, err := world.running.PlanAclAttach(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Save == nil || len(plan.Save.Preview.Resolutions) != 0 {
+		t.Fatalf("the plan: %+v", plan)
+	}
+	if _, err := world.running.SaveAclAttach(ctx, true, plan.Save.Digest, sidecar.SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	client = world.standing(world.running, world.network)
+	after := testCarryBaseHead(t, world.configFollowWorld, world.network, client.State()).File(sidecar.ConfigHeadResolvePath)
+	if len(before) == 0 || !bytes.Equal(before, after) {
+		t.Error("the save changed whom the policy names")
+	}
+	if state := testOwnSessions(t, world.running); state != sidecar.AclAttachOn {
+		t.Errorf("after the save it stands at %s", state)
+	}
+}
+
 // A member whose role edits no policy sees where the switch stands and can't plan a change.
 func TestAclAttachSwitchIsTheAdmins(t *testing.T) {
 	world := newTestTeamAccessWorld(t)
 	member := world.network.AdmitMember(world.network.Owner(), "kim", bridge.MemberRole_MEMBER_ROLE_MEMBER)
-	running, err := world.instance.AddSidecarIn(world.network.NetworkId(), nil)
+	// a computer of the member's own: the Owner's hosts the network already
+	instance, err := world.net.StartInstance("kim's daemon", &sidecartest.TestInstanceArgs{Start: world.follow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	running, err := instance.AddSidecarIn(world.network.NetworkId(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
