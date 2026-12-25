@@ -697,8 +697,8 @@ func configSameDesignation(then *ConfigState, prior ConfigIndexer, current Confi
 }
 
 // The signers of a full admission that takes a paired device's place under a hosted designation, beside an ordinary
-// admission's: an Owner's device among them, as for the pairing, since the person compared that device's number for
-// reach alone; no Delegation's key and no recovery key.
+// admission's: a device that an Owner agreed to among them (config_owner.go), since the person compared that device's
+// number for reach alone; no Delegation's key and no recovery key.
 func (self *ConfigState) checkPairReplacementSigners(statement *configStatement, admit *protocol.SidecarAdmit, admission *configAdmission) error {
 	if row := self.sidecars[admission.sidecarId]; row == nil || admit.GetCapabilities() == configCapabilityPaired {
 		return nil
@@ -709,9 +709,13 @@ func (self *ConfigState) checkPairReplacementSigners(statement *configStatement,
 	if slices.ContainsFunc(statement.signers, func(signer ConfigSigner) bool { return signer.Kind != ConfigSignerSidecar }) {
 		return fmt.Errorf("%w: a paired device's full admission takes devices' signatures", ErrConfigSigner)
 	}
+	acl, err := self.aclOf(statement.signers)
+	if err != nil {
+		return err
+	}
 	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER &&
-			!self.Suspended(signerId) && !self.Suspended(memberId)
+		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(signerId, memberId) &&
+			!acl.Suspended(signerId) && !acl.Suspended(memberId)
 	}); !ok {
 		return fmt.Errorf("%w: a paired device's full admission needs an Owner's device", ErrConfigAuthority)
 	}

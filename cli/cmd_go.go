@@ -15,8 +15,8 @@
 //	ur go permissions [<app>] [--json]
 //	    what the person allowed each file
 //
-// The compiler is ur-go-tool beside ur, and the library ur-go-library.zip, both of the same signed release. The build
-// runs in this process and starts that one program, so it reads no more of the disk than its caller may; only downloads
+// The compiler and the library are inside a release's ur, which starts itself again for each call of the compiler
+// (ur/gotool). The build runs in this process and starts that one program, so it reads no more of the disk than its caller may; only downloads
 // of modules go through the daemon, by the network's way out (cmd_go_modules.go).
 
 package cli
@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -146,21 +147,48 @@ type urGoBuilt struct {
 // The faults were printed, and ur exits 1 with this after them.
 var errUrGoFaults = errors.New("the Go app wasn't built")
 
-// The toolchain beside ur. A test names its own.
+// Go's compiler inside this program. Only the program ur links it, never an app that links this package.
+type LinkedGoToolchain struct {
+	// what ur takes before a call's own arguments, and how it ends where it is another ur by now
+	Arguments       []string
+	ChangedExitCode int
+	// a zip
+	Library string
+}
+
+// nil in a ur that was built without the compiler, and in an app
+var urLinkedGoToolchain *LinkedGoToolchain
+
+// The program ur calls it before Main.
+func LinkGoToolchain(linked *LinkedGoToolchain) {
+	urLinkedGoToolchain = linked
+}
+
+// The toolchain inside ur. A test names its own.
 var openUrGoToolchain = func() (*goappbuilder.DesktopToolchain, error) {
-	executable, err := urRunningExecutable()
+	linked := urLinkedGoToolchain
+	if linked == nil {
+		return nil, errUrGoNoToolchain
+	}
+	program, err := urItsOwnProgram()
 	if err != nil {
 		return nil, err
 	}
-	// ur is often a link into its release's folder
-	if executable, err = filepath.EvalSymlinks(executable); err != nil {
-		return nil, err
+	return goappbuilder.OpenLinkedToolchain(&goappbuilder.LinkedToolchainArgs{
+		ToolPath: program, ToolArguments: linked.Arguments, ChangedExitCode: linked.ChangedExitCode, Library: linked.Library,
+	})
+}
+
+// What starts this same ur again. A daemon can outlive an update that puts another ur in its place: on Linux it still
+// starts the one that it is, and elsewhere the new one says so (goapp.ErrToolChanged), until the daemon has started anew.
+func urItsOwnProgram() (string, error) {
+	const running = "/proc/self/exe"
+	if runtime.GOOS == "linux" {
+		if _, err := os.Stat(running); err == nil {
+			return running, nil
+		}
 	}
-	toolchain, err := goappbuilder.OpenDesktopToolchain(filepath.Dir(executable))
-	if errors.Is(err, goappbuilder.ErrNoDesktopToolchain) {
-		return nil, errUrGoNoToolchain
-	}
-	return toolchain, err
+	return os.Executable()
 }
 
 // A desktop's settings, with ur's own limit of one module: it comes in one answer of the daemon's, in base64 inside one

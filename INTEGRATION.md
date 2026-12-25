@@ -24091,7 +24091,7 @@ model that caches by itself.
 
 *P0 · this release, on M13a · a desktop, on a test build · from CO-200, CO-201; §58.5, §58.6*
 
-**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a folder it wasn't given, the person's mail, or another Go app's folder, since its sidecar holds no key for them and the policy refuses it.
+**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a storage space it wasn't given, the person's mail, or their vault, since its sidecar holds no key for them and the policy refuses it. In the space that its folder is in, whose key it holds ([owner decision 1306](DESIGN.md#od-1306)), the path check of its own storage client still holds it to that folder. It can't read the network's config or a Team's directory either.
 
 <a id="wasm-18"></a>
 
@@ -24197,7 +24197,7 @@ model that caches by itself.
 
 *P0 · with the feature, on M8 · stack (FakeDns, a stock Postfix) · from UI-168; DESIGN §15.9, §12.7*
 
-**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site.
+**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site. An address that DNS refuses though nobody deleted it takes mail again once a device of its owner, or of an Owner of the network, is on, and the device that had it refused can't do so again.
 
 ## 11. Build targets (2026-12-16)
 

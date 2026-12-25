@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -137,6 +138,18 @@ func (self *Sidecar) enclaveWorkAllowed(ctx context.Context, name string) error 
 	}
 	_, err = self.enclaveTierAllowed(ctx, read.File.Provider, ComputeLabel(read.File.Label))
 	return err
+}
+
+// err where it says that an enclave's tier is off or that the tiers' page waits for the person, which every way into
+// an enclave passes on as it is; else other, the way's own refusal.
+func enclaveTierRefusalOr(err error, other error) error {
+	if required := (*DisclosureRequiredError)(nil); errors.As(err, &required) {
+		return required
+	}
+	if refused := (*ComputeModelRefusedError)(nil); errors.As(err, &refused) && refused.Rule == ComputeModelRuleTier {
+		return refused
+	}
+	return other
 }
 
 // The enclave a remote target names, false for a device.

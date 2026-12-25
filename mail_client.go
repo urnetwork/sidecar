@@ -57,6 +57,15 @@ const mailComponentName = "mail"
 // The sealed directory's file that says mail is on for this device's network.
 const mailEnabledFileName = "enabled.json"
 
+// POST /mail/burned's answer.
+type MailBurnedResult struct {
+	// The statement's labels that DNS refuses mail at now, in the statement's order.
+	Published []string `json:"published"`
+	// Those DNS takes mail at because their burn was taken back: by this statement, or before it and for good where this
+	// device's own burn was.
+	TakenBack []string `json:"taken_back,omitempty"`
+}
+
 // What it holds: one of the two times, the other 0.
 type mailEnabledRecord struct {
 	EnabledTimeMillis int64 `json:"enabled_time_ms,omitempty"`

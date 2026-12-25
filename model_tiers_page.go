@@ -98,6 +98,73 @@ func ModelTiersOffOf(settings *InferModelsSettings, network *ComputeNetworkModel
 	return modelTiersOff(modelTiersOnOf(person, limit))
 }
 
+// The tiers as the server shows them in public, for ur.io's page and its price list: the signed policy's own words and
+// lines, with no switch and no person.
+type ComputePublicModelTiers struct {
+	Version  uint32 `json:"version"`
+	Revision uint32 `json:"revision"`
+	// The page's words in each locale the policy has.
+	Locales []*ComputePublicModelTiersText `json:"locales"`
+	// Every company, by tier, the most private first.
+	Providers []*ComputePublicModelTier `json:"providers"`
+}
+
+// The page's words in one locale.
+type ComputePublicModelTiersText struct {
+	Locale     string `json:"locale"`
+	Title      string `json:"title"`
+	Enterprise string `json:"enterprise"`
+	Light      string `json:"light"`
+	NotPrivate string `json:"not_private"`
+	Note       string `json:"note"`
+}
+
+// One company: the most its pill may say.
+type ComputePublicModelTier struct {
+	Id      string    `json:"id"`
+	Kind    string    `json:"kind"`
+	Tier    ModelTier `json:"tier"`
+	Name    string    `json:"name"`
+	SinceMs int64     `json:"since_ms"`
+}
+
+// The policy's tiers for the public, nil where it has no page.
+func (self *ComputePolicy) PublicModelTiers() *ComputePublicModelTiers {
+	page := self.tiersPage()
+	if page == nil {
+		return nil
+	}
+	public := &ComputePublicModelTiers{Version: page.Version, Revision: page.Revision, Locales: []*ComputePublicModelTiersText{}, Providers: []*ComputePublicModelTier{}}
+	for _, text := range page.Locales {
+		if len(text.Private) != computePolicyTiersPrivateCount || len(text.Exposed) != computePolicyTiersExposedCount {
+			return nil
+		}
+		public.Locales = append(public.Locales, &ComputePublicModelTiersText{
+			Locale: text.Locale, Title: ApprovalPrintable(text.Summary), Enterprise: ApprovalPrintable(text.Private[0]),
+			Light: ApprovalPrintable(text.Exposed[0]), NotPrivate: ApprovalPrintable(text.Exposed[1]), Note: ApprovalPrintable(text.Exposed[2]),
+		})
+	}
+	for _, tier := range ModelTiersAll() {
+		for _, line := range self.Tiers {
+			if self.highestTier(line.Id) == tier {
+				public.Providers = append(public.Providers, &ComputePublicModelTier{
+					Id: line.Id, Kind: modelTierCompanyKind(line.Id), Tier: tier, Name: ApprovalPrintable(line.Name), SinceMs: line.SinceMs,
+				})
+			}
+		}
+	}
+	return public
+}
+
+// The most the provider whose disclosure is id may show, empty in a policy without the page: a price list then says
+// nothing.
+func (self *ComputePolicy) PublicModelTier(id string) ModelTier {
+	if self.tiersPage() == nil {
+		return ""
+	}
+	return self.highestTier(id)
+}
+
 // What the company whose disclosure is id is.
 func modelTierCompanyKind(id string) string {
 	family, slug, _ := strings.Cut(id, ":")
@@ -128,19 +195,10 @@ func (self *Sidecar) ModelTiersPage(ctx context.Context, locale string) (*ModelT
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := component.registry.current()
-	if err != nil {
-		return nil, err
-	}
-	disclosure, err := snapshot.disclosure(ComputeDisclosureIdModelTiers)
-	if err != nil {
-		return nil, err
-	}
 	view, err := self.ComputePolicy()
 	if err != nil {
 		return nil, err
 	}
-	network := view.NetworkModels()
 	read, err := self.ModelsKey(ctx)
 	if err != nil {
 		return nil, err
@@ -149,41 +207,51 @@ func (self *Sidecar) ModelTiersPage(ctx context.Context, locale string) (*ModelT
 	if err != nil {
 		return nil, err
 	}
+	whose := ModelTiersAcceptedByPerson
+	switch {
+	case acks.Scope == InferAcknowledgmentNetwork:
+		whose = ModelTiersAcceptedByNetwork
+	case self.enclaveInferenceSponsor() != nil || self.webFetchEnclave():
+		whose = ModelTiersAcceptedBySponsor
+	}
+	return component.tiersPage(locale, view.NetworkModels(), read, whose, acks.Versions[ComputeDisclosureIdModelTiers])
+}
+
+// The page from one policy: the network's tiers, the person's key as read, and the version of the page accepted by
+// whose, 0 for none.
+func (self *computeDisclosureComponent) tiersPage(locale string, network *ComputeNetworkModels, read *HarnessModelsKeyRead, whose string, accepted uint32) (*ModelTiersPage, error) {
+	snapshot, err := self.registry.current()
+	if err != nil {
+		return nil, err
+	}
+	disclosure, err := snapshot.disclosure(ComputeDisclosureIdModelTiers)
+	if err != nil {
+		return nil, err
+	}
 	text := NewComputeDisclosureView(disclosure, locale)
 	if len(text.Private) != computePolicyTiersPrivateCount || len(text.Exposed) != computePolicyTiersExposedCount {
 		return nil, ErrComputeDisclosureRefused
 	}
-	page := &ModelTiersPage{Text: text, Title: text.Summary, Note: text.Exposed[2], AcceptedBy: ModelTiersAcceptedByPerson}
-	text.Acknowledged = acks.Versions[ComputeDisclosureIdModelTiers]
-	text.Covered, _ = computeDisclosureCovered(text.Acknowledged, disclosure, component.check.now())
-	text.Scope = ComputeDisclosureScopePerson
-	switch {
-	case acks.Scope == InferAcknowledgmentNetwork:
+	text.Scope, text.Acknowledged = ComputeDisclosureScopePerson, accepted
+	if whose == ModelTiersAcceptedByNetwork {
 		text.Scope = ComputeDisclosureScopeNetwork
-		page.AcceptedBy = ModelTiersAcceptedByNetwork
-	case self.enclaveInferenceSponsor() != nil || self.webFetchEnclave():
-		page.AcceptedBy = ModelTiersAcceptedBySponsor
-	default:
-		page.CanAccept, page.CanSet = true, true
 	}
-	page.Accepted = text.Covered
-	if !page.Accepted {
-		page.AcceptedBy = ""
+	text.Covered, _ = computeDisclosureCovered(accepted, disclosure, self.check.now())
+	own := whose == ModelTiersAcceptedByPerson
+	page := &ModelTiersPage{Text: text, Title: text.Summary, Note: text.Exposed[2], Accepted: text.Covered, CanAccept: own, CanSet: own}
+	if page.Accepted {
+		page.AcceptedBy = whose
 	}
-	refused := read == nil || read.Unreadable && !read.ToConfirm
+	unread := read == nil || read.Unreadable && !read.ToConfirm
 	var on []ModelTier
-	if !refused {
+	if !unread {
 		on = read.Key.TiersOn()
 	}
-	opened := component.marks.openedAt(ComputeDisclosureIdModelTiers)
+	opened := self.marks.openedAt(ComputeDisclosureIdModelTiers)
 	placement := inferTeePlacementOf(network, read)
+	means := []string{text.Private[0], text.Exposed[0], text.Exposed[1]}
 	for i, tier := range ModelTiersAll() {
-		state := &ModelTierState{Tier: tier, On: !refused && modelTierOn(on, tier), NetworkOff: !modelTierOn(network.Tiers, tier), Companies: []*ModelTierCompany{}}
-		if i == 0 {
-			state.Text = text.Private[0]
-		} else {
-			state.Text = text.Exposed[i-1]
-		}
+		state := &ModelTierState{Tier: tier, Text: means[i], On: !unread && modelTierOn(on, tier), NetworkOff: !modelTierOn(network.Tiers, tier), Companies: []*ModelTierCompany{}}
 		state.Used = state.On && !state.NetworkOff
 		for _, line := range snapshot.policy.Tiers {
 			if snapshot.policy.highestTier(line.Id) != tier {
