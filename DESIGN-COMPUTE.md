@@ -2409,7 +2409,11 @@ hosts     warp copies the files to each host in small pieces, and hard links a f
 
 **Sharing one model.** Local agents that use one model share its engine: one call at a time on a phone, up to two on a desktop with the memory for both, the rest waiting in arrival order between whole calls. Each agent keeps its own conversation handle (#2807) while memory allows; past that, a waiting agent's handle is closed and reopened from its saved messages at its turn. §7.9's backstop on agents a run (§34.8, §35.15) bounds agents at work, not concurrent local calls, and a waiting agent's status reads `waiting`, its activity naming the model (§20.6).
 
+**A loaded model's memory.** A model that no call has used for 5 minutes is let go, and at once where the device says that it is short of memory. An app never holds a second model while the first one is still being freed. On iOS a model isn't loaded where the system leaves the app less memory than its file is long: the call answers that there is no room now. While a model loads, the run's activity says so.
+
 **Phones in the background.** An app's Harness runs only while the app does (§20.7). When the app leaves the foreground, no new model call or tool starts. A call in flight finishes within the time the OS grants (iOS: a background task, about 30 seconds; Android: a short foreground service, about 3 minutes), else it is cancelled: iOS gives a background app no GPU, so a local call on the GPU is cancelled at once; a remote stream is closed, the broker then cancelling the provider's call on the TEE path; and a closed stream is billed as its provider bills it (6.6). Each item already complete is journaled (§24), and the run pauses at that item boundary, its stop reason `backgrounded`, so the next foreground resumes it and retries a cut call, with nothing lost or done twice.
+
+A call on the phone's own model doesn't use that time. It ends 3 seconds after the app left, and the model's memory is freed as soon as the engine has stopped: a loaded model takes gigabytes, and the OS ends the app that holds the most first. The run makes the call again on the way back, at no cost but the load.
 
 **ur.io: local models from the browser** (CO-47). The apps' way does not carry over to ur.io's pages (mmm), so they get a way of their own ([Rpt:lw]):
 

@@ -135,6 +135,13 @@ type InferSettings struct {
 	BackgroundIosGrant time.Duration
 	// The same on Android: 3 minutes, a short foreground service's time.
 	BackgroundAndroidGrant time.Duration
+	// How long a call on a local model may run on, and the model stay loaded, once a phone's app leaves the foreground: 3
+	// seconds, a glance elsewhere. A loaded model holds gigabytes, and the OS ends first the app that holds the most. The
+	// harness makes the call again once the app is back. Non-positive ends both at once.
+	BackgroundLocalGrant time.Duration
+	// How long the engine may then take to stop that call before its model is let go under it: 2 seconds, so that all of
+	// it fits in the few seconds an app gets. Non-positive lets the model go at once.
+	BackgroundLocalStopTimeout time.Duration
 
 	// §6.5's model downloads (CO-49): the chunk index's format (compute-plan-model-index-format, QD-1408), whose bounds
 	// are format limits both ends read, the api (server's ComputeModelConfigStore) as every
@@ -387,6 +394,8 @@ func DefaultInferSettings() *InferSettings {
 		HostLoadedModelMaxCount:            1,
 		BackgroundIosGrant:                 30 * time.Second,
 		BackgroundAndroidGrant:             3 * time.Minute,
+		BackgroundLocalGrant:               3 * time.Second,
+		BackgroundLocalStopTimeout:         2 * time.Second,
 		ModelChunkByteCount:                16 * 1024 * 1024,
 		ModelChunkMinByteCount:             1024 * 1024,
 		ModelChunkMaxByteCount:             64 * 1024 * 1024,
