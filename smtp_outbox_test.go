@@ -418,6 +418,55 @@ func TestSmtpOutboxHaltedQueueHoldsAndResumes(t *testing.T) {
 	}
 }
 
+// A halt that outlasts a message's 5 days never holds it past them: the held queue ends that entry with a DSN that says
+// so, dials nothing for it, and leaves a younger one waiting, which goes once the halt is over.
+func TestSmtpOutboxHeldQueueEndsWhatIsPastItsDays(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	hold := sidecar.NewSmtpStatusHold(world.settings, world.tls.clock)
+	host := world.addHost(member, 1024*1024, hold)
+	phone := newTestOutboxDevice()
+	member.admit(phone)
+	halt := func() {
+		hold.Apply(&protocol.SmtpStatus{Kind: uint32(protocol.SmtpStatusKind_SMTP_STATUS_HALTED), RetryAfterMs: uint32((7 * 24 * time.Hour).Milliseconds())})
+	}
+	halt()
+	old := world.message([]string{"bob@" + testTlsDomain}, nil, "old\r\n")
+	world.queue(phone, old)
+	if pass := world.runOnce(host); !pass.Held || pass.Sent != 0 || pass.Ended != 0 || pass.Left != 1 {
+		t.Fatalf("a halted queue: %+v", pass)
+	}
+	world.tls.clock.Advance(world.settings.RetryGiveUpTimeout - time.Hour)
+	young := world.message([]string{"bob@" + testTlsDomain}, nil, "young\r\n")
+	world.queue(phone, young)
+	if pass := world.runOnce(host); !pass.Held || pass.Ended != 0 || len(world.mailbox.Dsns()) != 0 {
+		t.Fatalf("before the message's end: %+v, %s", pass, testDsnText(world.mailbox.Dsns()))
+	}
+	world.tls.clock.Advance(time.Hour)
+	if pass := world.runOnce(host); !pass.Held || pass.Sent != 0 || pass.Ended != 1 || pass.Left != 1 {
+		t.Errorf("at the message's end: %+v", pass)
+	}
+	outcomes, err := world.mailbox.ReadOutcomes(context.Background(), old.EffectKey)
+	if err != nil || len(outcomes) != 1 || outcomes[0].Outcome != sidecar.SmtpOutcomeFailed {
+		t.Errorf("or/ %+v, %v", outcomes, err)
+	}
+	dsns := world.mailbox.Dsns()
+	if len(dsns) != 1 || !bytes.Equal(dsns[0].EffectKey, old.EffectKey) || !bytes.Contains(dsns[0].Dsn, []byte("could not be delivered within 5 days")) {
+		t.Errorf("DSNs %s", testDsnText(dsns))
+	}
+	if _, err := world.mailbox.ReadOutcomes(context.Background(), young.EffectKey); err == nil {
+		t.Error("the younger message has an outcome under the halt")
+	}
+	if connections := world.mx.Connections(); connections != 0 || len(host.prover.Sends()) != 0 {
+		t.Errorf("%d connections and %d proofs under the halt", connections, len(host.prover.Sends()))
+	}
+	// the halt's end: the ended entry goes, the younger is sent
+	hold.Apply(&protocol.SmtpStatus{Kind: uint32(protocol.SmtpStatusKind_SMTP_STATUS_CLEAR)})
+	if pass := world.runOnce(host); pass.Held || pass.Removed != 1 || pass.Sent != 1 || len(world.mx.Transactions()) != 1 || len(world.mailbox.Dsns()) != 1 {
+		t.Errorf("after the halt: %+v, %d transactions, %d DSNs", pass, len(world.mx.Transactions()), len(world.mailbox.Dsns()))
+	}
+}
+
 // Two hosts racing on one entry, neither yet in p/ so each takes it: at most two sends, and or/ keeps one outcome.
 func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})

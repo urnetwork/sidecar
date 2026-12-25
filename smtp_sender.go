@@ -720,6 +720,9 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		}
 		return end(SmtpOutcomeRefused, nil)
 	}
+	if message.givenUp {
+		return hold(time.Time{}, false, "URnetwork held this network's outside mail through that time.")
+	}
 	// a retry's units: at most RetryUnitsPerMessagePerDay a UTC day
 	isRetry := earlier != nil
 	if isRetry {

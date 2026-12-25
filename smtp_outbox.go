@@ -21,7 +21,9 @@
 //	          when the ordinary pick takes the entry again to end it
 //	end       an entry past its send_before_ms is never sent: an automatic unsubscribe reply waits 7 days for a host,
 //	          then its decision fails and removes it (D-BW-9), which a device back after them would else race
-//	hold      a SmtpStatus hint on topic mail holds the whole queue until its retry_after_ms (SmtpStatusHold)
+//	hold      a SmtpStatus hint on topic mail holds the whole queue until its retry_after_ms (SmtpStatusHold). A hold
+//	          outlasts no message's give-up time (§14.4: held mail still ends at 5 days): once a RetryFirstTimeout a
+//	          held pass ends each entry past it with its DSN, nothing dialed, and removes what has ended
 //	remove    o/ goes once every domain's outcome is an end and the approval's retry window, its not_after, has
 //	          passed (§15.7, D-MCP-11); or/ stays its 30 days
 //	holder    on Community, where another device holds the member's store (D-SMTP-24; owner decision 816), the mailbox is
@@ -252,8 +254,10 @@ type SmtpOutboxPass struct {
 	Refused int
 	// o/ entries removed: every outcome an end, past the approval's window.
 	Removed int
-	// The queue was held for this whole pass.
+	// The queue was held for this whole pass, which sent nothing.
 	Held bool
+	// Entries a held pass ended with their DSNs, past their give-up time.
+	Ended int
 	// The holder of the mailbox's store was away: only the entries this host's write queue holds were read.
 	Away bool
 	// The mailbox was read-only for this whole pass, its hosted store in a grace (the file header's grace row).
@@ -276,6 +280,8 @@ type SmtpOutboxRunner struct {
 
 	// one pass at a time
 	passLock sync.Mutex
+	// under passLock: from when a held pass looks for entries past their give-up time again
+	heldEndTime time.Time
 }
 
 // A runner over args, whose Sender, Mailbox, MemberDeviceKey, Consented and Settings must be set.
@@ -442,7 +448,11 @@ func (self *SmtpOutboxRunner) RunOnce(ctx context.Context) (*SmtpOutboxPass, err
 	if self.args.Hold != nil {
 		if held, _ := self.args.Hold.Held(); held {
 			pass.Held = true
-			return pass, nil
+			now := self.clock.Now()
+			if now.Before(self.heldEndTime) {
+				return pass, nil
+			}
+			self.heldEndTime = now.Add(self.settings.RetryFirstTimeout)
 		}
 	}
 	if self.args.Waits != nil && self.args.Waits() {
@@ -552,6 +562,10 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 		pass.Left += 1
 		return nil
 	}
+	if pass.Held && !self.pastGiveUp(message, now) {
+		pass.Left += 1
+		return nil
+	}
 	own := verified.SignerId == self.args.SidecarId
 	holderMailbox, community := self.args.Mailbox.(SmtpHolderMailbox)
 	var claim *smtpOutboxClaim
@@ -575,6 +589,7 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 		}}
 	}
 	message.leavesTooLarge = self.leavesTooLarge(message, records)
+	message.givenUp = pass.Held
 	_, err = self.args.Sender.sendClaimed(ctx, message, verified.signedBody, claim)
 	if err != nil && claim != nil && own && SmtpMailboxHolderAway(err) {
 		// the holder went away since the listing: this host's own entry goes as it does while the holder is away
@@ -585,6 +600,10 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 			self.log.Infof("[smtp]outbox %s: not sent: %v\n", hex.EncodeToString(effectKey), err)
 		}
 		pass.Left += 1
+		return nil
+	}
+	if pass.Held {
+		pass.Ended += 1
 		return nil
 	}
 	pass.Sent += 1
