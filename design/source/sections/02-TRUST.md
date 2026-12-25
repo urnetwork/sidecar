@@ -629,9 +629,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # which serves the policy and its tickets in ur.io's place. Nothing is published there yet.
 # v96, updated 2026-12-24 for joining a team. api-3 gains the proof that an invited person's device sends to the device
 # that invited them, which our server carries and can't check. In the server, not joined yet. ext-19 also says that a
-# device asks again when its ticket or its policy has run out. smtp-2 and smtp-7 change once the mail proof of owner
-# decision 1214 is built: the key set's id becomes the proof's version, the commitments become SHA-256's, and smtp-7 goes,
-# since there is nothing to fetch.
+# device asks again when its ticket or its policy has run out.
 # v97, updated 2026-12-24 for a Team's invites. api-3 names who made an invitation and, once it is accepted, the person,
 # the membership and the number of keys it gave, so the same person can ask again after a lost answer. In the server, not
 # joined yet.
@@ -644,6 +642,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v100, updated 2026-12-25 for the seats a Team buys (owner decisions 911, 922 and 929). api-13 gains what each
 # subscription pays for, each month's data of those seats and each change of them, with who asked for it; api-3 a member's
 # wait for a seat and the role the invitation named. In the server, not switched on.
+# v101, updated 2026-12-25 for the new mail proof (owner decision 1214). smtp-2: the key set's id becomes the proof's
+# version, and the commitments are SHA-256's. smtp-7 is withdrawn: no device fetches a key set.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1203,7 +1203,7 @@ smtp-1:
 smtp-2:
   service: smtpedge
   store: memory
-  sees: "per connection the network and sidecar (from the ticket), the sending IP (one of its host's shared lb addresses, owner decision 124) and its helo_name (that address's PTR name, already public by FCrDNS), the recipient domain's MX, TLSA and A lookups, MX host and IP, banner and pre-TLS EHLO and STARTTLS replies, TLS version and suite, SNI (the MX host), the MX's certificate (TLS 1.2's in clear with its ServerKeyExchange, TLS 1.3's under the server handshake secret the sidecar discloses; E2), the DNSSEC chain, the id of the key set the sidecar proves under; a proof per part: the key part, one per envelope group, one per header record and, in DATA mode, one per body record (owner decision 125), each with its reply count and, once, the header block's record count; the key commitment and the scan-state commitments the sidecar publishes, uniformly random group elements that depend on no key and no plaintext (D-SMTP-22), the length and timing of every client and server record it relays (client records unpadded, Z3, so each command's length, every RCPT TO's included; server records a part's public inputs, Z7), bytes, result, the self-reported SmtpOutcome; the issued send_id, X-UR-Ref and Feedback-ID (the network's report token, public in its _dmarc, constant for burners), and the envelope_domain it derived from the network, b.<net>.<root> or a strict custom domain's b.<domain>, named back to the sidecar (owner decision 655); the retry delay smtpedge sets from smtp-4's counters; the sidecar subprotocol's framing of each stream with the sending sidecar, its Envelope, Chunk, Error and Stream* fields (ids, codes, offsets, windows, retry times and versions), in which StreamOpen.target holds only the <net>:<name> socket or service target the edge already routes by and early_data only bytes of the connection it already carries; no key that opens application data, so no MX reply's plaintext inside TLS (D-SMTP-21, D-SMTP-22)"
+  sees: "per connection the network and sidecar (from the ticket), the sending IP (one of its host's shared lb addresses, owner decision 124) and its helo_name (that address's PTR name, already public by FCrDNS), the recipient domain's MX, TLSA and A lookups, MX host and IP, banner and pre-TLS EHLO and STARTTLS replies, TLS version and suite, SNI (the MX host), the MX's certificate (TLS 1.2's in clear with its ServerKeyExchange, TLS 1.3's under the server handshake secret the sidecar discloses; E2), the DNSSEC chain, the version of the proof the sidecar proves under; a proof per part: the key part, one per envelope group, one per header record and, in DATA mode, one per body record (owner decision 125), each with its reply count and, once, the header block's record count; the key commitment and the scan-state commitments the sidecar publishes, SHA-256 over a fresh random blind and the value, which tell nothing of a key or of plaintext (D-SMTP-22), the length and timing of every client and server record it relays (client records unpadded, Z3, so each command's length, every RCPT TO's included; server records a part's public inputs, Z7), bytes, result, the self-reported SmtpOutcome; the issued send_id, X-UR-Ref and Feedback-ID (the network's report token, public in its _dmarc, constant for burners), and the envelope_domain it derived from the network, b.<net>.<root> or a strict custom domain's b.<domain>, named back to the sidecar (owner decision 655); the retry delay smtpedge sets from smtp-4's counters; the sidecar subprotocol's framing of each stream with the sending sidecar, its Envelope, Chunk, Error and Stream* fields (ids, codes, offsets, windows, retry times and versions), in which StreamOpen.target holds only the <net>:<name> socket or service target the edge already routes by and early_data only bytes of the connection it already carries; no key that opens application data, so no MX reply's plaintext inside TLS (D-SMTP-21, D-SMTP-22)"
   why: send, verify proofs, attribute, rate-limit (§14.4, §14.5)
   ttl: connection memory; record lengths, the disclosed secret and proofs never stored (D-SMTP-10); then smtp-3, without the MX IP
   owner: §14.5
@@ -1236,12 +1236,7 @@ smtp-6:
   ttl: 30 d after the selector leaves DNS (7 d after rotation, at once on removal; §14.14)
   owner: §14.6
 smtp-7:
-  service: the key set path on ur.io (static files; §2.8 EX7 for who terminates ur.io)
-  store: none of sidecar's
-  sees: per fetch the client's address and time, the key set's id and the names of the files fetched, which say that the address runs a mail prover host, on which key set, and which TLS families it has prepared; no account, token, cookie or sidecar id
-  why: a prover host checks the setup's transcripts itself before it uses a key (D-SMTP-16), and they are about 0.9 GiB a key set, too large for the package (QD-123)
-  ttl: as ur.io's other static downloads (§4.10)
-  owner: §14.9
+  withdrawn: no key set is fetched; the proof has none (owner decision 1214)
 mx-1:
   service: mxedge (router)
   store: memory; Redis {mxc_<HMAC_k(prefix)>} and {vhk}mx:<yyyymmdd>, the fleet's daily key k
