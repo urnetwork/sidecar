@@ -72,13 +72,8 @@ type gkmDropKeyPager interface {
 
 var _ gkmDropKeyPager = (*GkmApi)(nil)
 
-// A verified state that tells which stores were given over to the log's own. ConfigState does. Under a state that
-// doesn't, every generation answers to the state's log.
-type gkmMergeView interface {
-	HostedStoreMerges() []ConfigHostedMerge
-}
-
-// Whether another log's ladders may stand among the repos of state's.
+// Whether another log's ladders may stand among the repos of state's. Under a state that tells of no store given over
+// every generation answers to its log.
 func gkmStateMerged(state GkmAuthView) bool {
 	view, ok := state.(gkmMergeView)
 	return ok && 0 < len(view.HostedStoreMerges())
