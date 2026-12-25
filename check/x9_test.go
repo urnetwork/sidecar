@@ -226,6 +226,14 @@ var x9Rows = []x9Row{
 		defaultOffNotNeeded: "a method connect itself never calls, so a client whose caller does not either asks for contracts as it " +
 			"always has; TestRenewContractBringsALivePairThroughLostEvidence shows a live sequence ask for none by itself",
 	},
+	{
+		// with C21 and C23, on connect's sidecar branch; upstreaming it to connect's main is the owner's
+		id: "C27", disposition: x9Lands, milestone: 1, task: "sealed receipts (connect 2adadbeb, 215a5e48, edf0420c)",
+		marker: "sequenceTlsProtocolSealedReceipts", markerKind: x9MarkerName,
+		defaultOffNotNeeded: "on by default, and agreed in the handshake of the two peers: with one that does not give the name, " +
+			"receipts go as before in both directions; connect's TestSealedReceiptsBetweenVersions holds a pair of any two versions " +
+			"to what two of the first do",
+	},
 }
 
 // The row with that id, or nil.
@@ -948,7 +956,7 @@ func TestX9ReadyForMain(t *testing.T) {
 
 // Every row of §4.6 is in the table once, with the fields its disposition needs.
 func TestX9RowsAreSection46(t *testing.T) {
-	want := []string{"C1", "C2", "C3", "C4", "C5", "C6a", "C6b", "C7", "C8", "C9", "C10", "C11", "C12", "C13", "C14", "C15", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C23", "C24", "C25", "C26"}
+	want := []string{"C1", "C2", "C3", "C4", "C5", "C6a", "C6b", "C7", "C8", "C9", "C10", "C11", "C12", "C13", "C14", "C15", "C16", "C17", "C18", "C19", "C20", "C21", "C22", "C23", "C24", "C25", "C26", "C27"}
 	got := []string{}
 	for _, row := range x9Rows {
 		got = append(got, row.id)

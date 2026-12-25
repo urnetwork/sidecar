@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -20,10 +21,16 @@ type testUrRecordVaultTarget struct {
 	err      error
 	// the member has no vault, until one is filed
 	wants bool
+	// how long the network's log was waited for: before that nobody can tell what vault there is
+	waited time.Duration
+}
+
+func (self *testUrRecordVaultTarget) awaitRecordVault(ctx context.Context, network string, timeout time.Duration) {
+	self.waited = timeout
 }
 
 func (self *testUrRecordVaultTarget) recordVaultWants(network string) (bool, error) {
-	return self.wants && len(self.networks) == 0, nil
+	return 0 < self.waited && self.wants && len(self.networks) == 0, nil
 }
 
 func (self *testUrRecordVaultTarget) fileRecordVault(ctx context.Context, network string) error {
@@ -77,6 +84,27 @@ func TestRecordVaultIsAConfirmMethod(t *testing.T) {
 	}
 	if methods := urRecordVaultMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Fatal("record.vault is served by a target that hosts no networks")
+	}
+}
+
+// ur harness may itself have started the daemon, which has not read its network's log yet: whether there is a vault is
+// answered once it has, or nothing would be asked and the session would fail for want of the vault.
+func TestWhetherAVaultIsWantedWaitsForTheLog(t *testing.T) {
+	target := &testUrRecordVaultTarget{wants: true}
+	methods := urRecordVaultMethods(target)
+	index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == urMethodRecordVaultWants })
+	if index < 0 {
+		t.Fatal("no method says whether a vault is wanted")
+	}
+	answer, err := methods[index].Handler(t.Context(), &sidecar.DaemonCall{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply, ok := answer.(*urRecordVaultWantsReply); !ok || !reply.Wants {
+		t.Errorf("before the log was read the answer is %+v", answer)
+	}
+	if target.waited != defaultUrMountSettings().StandTimeout || defaultUrSettings().CallTimeout <= target.waited {
+		t.Errorf("waited %s, of a call's %s", target.waited, defaultUrSettings().CallTimeout)
 	}
 }
 

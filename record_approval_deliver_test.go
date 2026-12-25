@@ -30,6 +30,7 @@ type testDeliveryKeys struct {
 	err        error
 }
 
+// A key for one requester, its private half kept to open what it is sent.
 func newTestDeliveryKeys(t *testing.T) *testDeliveryKeys {
 	t.Helper()
 	privateKey, err := hpke.MLKEM768X25519().GenerateKey()
@@ -40,6 +41,7 @@ func newTestDeliveryKeys(t *testing.T) *testDeliveryKeys {
 	return &testDeliveryKeys{key: &GkmReaderKey{PublicKey: privateKey.PublicKey(), KeySha256: slices.Concat(digest.Bytes(), digest.Bytes())}, privateKey: privateKey}
 }
 
+// The key or the error, whoever is asked for.
 func (self *testDeliveryKeys) requesterKey(ctx context.Context, logId Id, requesterId Id) (*GkmReaderKey, error) {
 	return self.key, self.err
 }
@@ -157,14 +159,18 @@ type testDeliverLog struct {
 	readers []Id
 }
 
+// None is approved here.
 func (self *testDeliverLog) approved() ([]*RecordPendingApproval, error) { return nil, nil }
 
+// None is held here.
 func (self *testDeliverLog) approvals(logId Id, approvalId Id) [][]byte { return nil }
 
+// Whether the test lets sidecarId read.
 func (self *testDeliverLog) reads(logId Id, sidecarId Id) bool {
 	return slices.Contains(self.readers, sidecarId)
 }
 
+// The pending request by its log and its id.
 func (self *testDeliverLog) storedRequest(logId Id, approvalId Id) *StoredApprovalRequest {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -176,6 +182,7 @@ func (self *testDeliverLog) storedRequest(logId Id, approvalId Id) *StoredApprov
 	return nil
 }
 
+// This device's decisions and cancels, as the record would list them.
 func (self *testDeliverLog) answersOf(signerId Id) ([]*approvalOwnAnswer, error) {
 	answers := []*approvalOwnAnswer{}
 	self.stateLock.Lock()
@@ -202,6 +209,7 @@ type testDeliverWorld struct {
 	keys *testDeliveryKeys
 }
 
+// That device, over a fake api, with the requester's key.
 func newTestDeliverWorld(t *testing.T) *testDeliverWorld {
 	t.Helper()
 	world := &testDeliverWorld{testApproverWorld: newTestApproverWorld(t), api: &testDeltaApi{}, keys: newTestDeliveryKeys(t)}
@@ -218,6 +226,7 @@ func newTestDeliverWorld(t *testing.T) *testDeliverWorld {
 	return world
 }
 
+// Has the network admit sidecarId as admission from now on.
 func (self *testDeliverWorld) admit(sidecarId Id, admission *AclSidecar) {
 	self.authority.stateLock.Lock()
 	defer self.authority.stateLock.Unlock()
@@ -593,14 +602,17 @@ type testDeliveredAnswers struct {
 	copied            [][]byte
 }
 
+// The answers delivered for approvalId, or the error.
 func (self *testDeliveredAnswers) DeliveredAnswers(ctx context.Context, approvalId Id) ([]*ApprovalDeliveredAnswer, error) {
 	return self.approvalIdAnswers[approvalId], self.err
 }
 
+// Whether the answer was filed in the vault.
 func (self *testDeliveredAnswers) Copied(approvalId Id, answer *ApprovalDeliveredAnswer) bool {
 	return slices.ContainsFunc(self.copied, func(copied []byte) bool { return bytes.Equal(copied, answer.StoredSigned) })
 }
 
+// Notes that the answer was filed.
 func (self *testDeliveredAnswers) NoteCopied(approvalId Id, answer *ApprovalDeliveredAnswer, notAfterMs int64) error {
 	self.copied = append(self.copied, answer.StoredSigned)
 	return nil
@@ -612,6 +624,7 @@ type testDeliveredLog struct {
 	copies [][]byte
 }
 
+// Files the copy, as an entry of its own.
 func (self *testDeliveredLog) FileDelivered(request *StoredApprovalRequest, storedSigned []byte) (*RecordEntryRef, error) {
 	self.copies = append(self.copies, storedSigned)
 	return &RecordEntryRef{LogId: testApprovalLogId, EntryId: NewId()}, nil
@@ -626,6 +639,7 @@ type testDeliveredWorld struct {
 	request    *StoredApprovalRequest
 }
 
+// That request, nothing delivered yet.
 func newTestDeliveredWorld(t *testing.T) *testDeliveredWorld {
 	t.Helper()
 	world := &testDeliveredWorld{testApprovalWorld: newTestApprovalWorld(t), deliveries: &testDeliveredAnswers{approvalIdAnswers: map[Id][]*ApprovalDeliveredAnswer{}}}
@@ -638,20 +652,24 @@ func newTestDeliveredWorld(t *testing.T) *testDeliveredWorld {
 	return world
 }
 
+// Has the inbox read the deliveries and file its copies.
 func (self *testDeliveredWorld) wire() {
 	self.args.Deliveries, self.args.Approvals = self.deliveries, self.copies
 }
 
+// Opens the inbox again over what was stored.
 func (self *testDeliveredWorld) restart() {
 	self.open()
 	self.wire()
 }
 
+// Delivers an answer, or a cancel.
 func (self *testDeliveredWorld) deliver(storedSigned []byte, cancel bool) {
 	approvalId := self.request.ApprovalId()
 	self.deliveries.approvalIdAnswers[approvalId] = append(self.deliveries.approvalIdAnswers[approvalId], &ApprovalDeliveredAnswer{StoredSigned: storedSigned, Cancel: cancel})
 }
 
+// Has the inbox read its answers once.
 func (self *testDeliveredWorld) poll() {
 	self.t.Helper()
 	if err := self.inbox.Poll(self.t.Context()); err != nil {
@@ -906,6 +924,7 @@ type testDeliverySource struct {
 	err        error
 }
 
+// The requester's deliveries past after, and how far the log was read.
 func (self *testDeliverySource) approvalDeliveries(ctx context.Context, requesterId Id, after uint64) ([]*configApprovalDelivery, uint64, error) {
 	past := []*configApprovalDelivery{}
 	for _, delivery := range self.deliveries {

@@ -79,11 +79,19 @@ func (self *urBridgeSink) SupportsDedicatedHarness() bool {
 }
 
 func (self *urBridgeSink) SetPending(pending *bridge.Pending) error {
-	return self.bridge.SetPending(pending)
+	return urBridgeKept(self.bridge.SetPending(pending))
 }
 
 func (self *urBridgeSink) SetState(state *bridge.BridgeState, log *sidecar.BridgeStateLog) error {
-	return self.bridge.SetState(state, urPostureLog(log))
+	return urBridgeKept(self.bridge.SetState(state, urPostureLog(log)))
+}
+
+// err, naming a posture's store that failed as the root knows it: what it did not keep is handed to it again.
+func urBridgeKept(err error) error {
+	if errors.Is(err, device.ErrPostureStore) {
+		return fmt.Errorf("%w: %w", sidecar.ErrBridgeStateNotKept, err)
+	}
+	return err
 }
 
 // Narrows the device's installed bridge while a new generation verifies its paired reach.

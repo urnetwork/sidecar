@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -115,10 +116,12 @@ type testCancelsLog struct {
 	cancels [][]byte
 }
 
+// The first cancel, as the family's log answers one.
 func (self *testCancelsLog) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
 	return self.cancels[0], nil
 }
 
+// Every cancel.
 func (self *testCancelsLog) Cancels(ctx context.Context, approvalId Id) ([][]byte, error) {
 	return self.cancels, nil
 }
@@ -149,6 +152,7 @@ type testRequesterStates struct {
 	memberIds map[Id]Id
 }
 
+// The member the test gives the requester.
 func (self *testRequesterStates) requesterMember(requesterId Id) (Id, bool) {
 	memberId, ok := self.memberIds[requesterId]
 	return memberId, ok
@@ -191,6 +195,33 @@ func TestRequestersMemberCancelsWhatAnotherApproved(t *testing.T) {
 	}
 	if memberId, ok := states.requesterMember(testConfigId("closes nobody")); ok {
 		t.Errorf("an unknown sidecar's member: %s", memberId)
+	}
+}
+
+// A request that this build cannot read, as one a newer build filed, is shown with the answer its log holds, and not as one
+// that still waits: the approver's lists of this build show none of it to answer.
+func TestAnAnswerToARequestThisBuildCannotReadShows(t *testing.T) {
+	net := newTestSpendNet(t)
+	auth := NewRecordAuthView(net.log.State())
+	request := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.member)
+	newer := proto.Clone(request.Request).(*protocol.ApprovalRequest)
+	newer.Version = approvalRequestVersion3 + 1
+	stored := testRecordStored(t, newer)
+	if _, err := ParseStoredApprovalRequest(stored); !errors.Is(err, ErrApprovalVersionUnknown) {
+		t.Fatalf("a request of a version no build here knows: %v", err)
+	}
+	for _, test := range []struct {
+		answer *RecordReadEntry
+		want   ApprovalStatusState
+	}{
+		{answer: net.closesDenial(request, net.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), want: ApprovalStatusDenied},
+		{answer: net.closesCancel(request, net.phone, net.phone.sidecarId), want: ApprovalStatusCancelled},
+	} {
+		approval := &recordProjectionLogApproval{request: newer, stored: stored, closings: []*RecordReadEntry{test.answer}}
+		approval.close(auth)
+		if row := recordProjectionLogApprovalRow(request.ApprovalId(), approval, time.UnixMilli(net.timeMs)); row.State != test.want {
+			t.Errorf("the request reads %s, want %s", row.State, test.want)
+		}
 	}
 }
 
@@ -302,6 +333,7 @@ type testNotAskedLog struct {
 	*testApproverLog
 }
 
+// Refuses a cancel, as this member was not asked.
 func (self *testNotAskedLog) FileCancel(ctx context.Context, logId Id, storedSigned []byte) (*RecordEntryRef, error) {
 	return nil, ErrRecordApprovalNotAsked
 }
@@ -312,6 +344,130 @@ func TestCancelOfAnothersRequestSaysNotEligible(t *testing.T) {
 	approver := NewApprovalApprover(world.sidecar, &testNotAskedLog{testApproverLog: world.log})
 	if err := approver.Cancel(t.Context(), NewId(), SidecarActConfirmed); !errors.Is(err, ErrSidecarApprovalNotEligible) {
 		t.Errorf("a cancel that closes nothing: %v", err)
+	}
+}
+
+// A rule asks two of three members and one approved. A cancel of another ends the request in every list, so it ends where the
+// request came from too, which would else wait for a second approval that nobody is asked for. Once two approved, a third's
+// cancel takes nothing away.
+func TestAskedMembersCancelEndsWhatStillGathers(t *testing.T) {
+	approve := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
+	for _, test := range []struct {
+		whole bool
+		want  ApprovalStatusState
+	}{
+		{want: ApprovalStatusCancelled},
+		{whole: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestApprovalWorld(t)
+		spend := world.spend
+		world.states.rule.count = 2
+		world.states.rule.named = []Id{spend.member, spend.other, spend.admin}
+		world.states.approvers = world.states.rule.named
+		log := &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}
+		world.args.Approvals = log
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		approvalId := request.ApprovalId()
+		log.approvalIdLater[approvalId] = [][]byte{testQuorumDecision(t, spend, request, spend.member, spend.phone, approve)}
+		if test.whole {
+			log.approvalIdLater[approvalId] = append(log.approvalIdLater[approvalId], testQuorumDecision(t, spend, request, spend.other, spend.otherDevice, approve))
+		}
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if state := world.state(approvalId); len(state.Decisions) == 0 || state.Cancel != nil {
+			t.Fatalf("%+v: before the cancel: %d decisions, cancelled %t", test, len(state.Decisions), state.Cancel != nil)
+		}
+		world.log.approvalIdCancels[approvalId] = world.cancel(request, spend.adminDevice)
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := world.status(approvalId); got != test.want {
+			t.Errorf("%+v: status %s", test, got)
+		}
+		if test.whole {
+			continue
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(stored), nil); !errors.Is(err, ErrApprovalCancelled) {
+			t.Errorf("the action after the cancel: %v", err)
+		}
+	}
+}
+
+// A sidecar that reads no log of its request's is delivered its own member's cancel, whom the request does not ask, before
+// anybody decided. Every list holds the request no more, so it stops waiting. A cancel by a member with no part in it, and one
+// of another request, change nothing.
+func TestRequestersMembersDeliveredCancelEndsItsWait(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		signer  func(spend *testSpendWorld) Id
+		another bool
+		want    ApprovalStatusState
+	}{
+		{name: "its own member", signer: func(spend *testSpendWorld) Id { return spend.phone }, want: ApprovalStatusCancelled},
+		{name: "its own member, of another request", signer: func(spend *testSpendWorld) Id { return spend.phone }, another: true, want: ApprovalStatusPending},
+		{name: "a third member", signer: func(spend *testSpendWorld) Id { return spend.adminDevice }, want: ApprovalStatusPending},
+	} {
+		world := newTestDeliveredWorld(t)
+		spend := world.spend
+		world.states.approvers, world.states.rule.named = []Id{spend.other}, []Id{spend.other}
+		world.args.States = func() (ApprovalStates, error) {
+			return &testRequesterStates{testApprovalStates: world.states, memberIds: map[Id]Id{spend.laptop: spend.member}}, nil
+		}
+		world.request = world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("another@example.com")), nil))
+		approvalId := world.request.ApprovalId()
+		cancelledId := approvalId
+		if test.another {
+			cancelledId = NewId()
+		}
+		world.deliver(testDeliveryCancel(t, spend, cancelledId, test.signer(spend)), true)
+		world.poll()
+		if got := world.status(approvalId); got != test.want {
+			t.Errorf("%s: status %s, want %s", test.name, got, test.want)
+		}
+	}
+}
+
+// The log holds an approval and the cancel that takes it away as the requester first reads either, as after a night asleep or
+// where an admin's approval is in the team record and the member's cancel in their vault: no use comes between the two. Another
+// asked member's cancel takes the approval from nobody.
+func TestCancelReadWithItsApprovalLeavesNoUse(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		signer func(spend *testSpendWorld) Id
+		want   ApprovalStatusState
+	}{
+		{name: "its approver's", signer: func(spend *testSpendWorld) Id { return spend.otherDevice }, want: ApprovalStatusCancelled},
+		{name: "the requester's member's", signer: func(spend *testSpendWorld) Id { return spend.phone }, want: ApprovalStatusCancelled},
+		{name: "another asked member's", signer: func(spend *testSpendWorld) Id { return spend.adminDevice }, want: ApprovalStatusApproved},
+	} {
+		world := newTestApprovalWorld(t)
+		spend := world.spend
+		world.states.approvers, world.states.rule.named = []Id{spend.other, spend.admin}, []Id{spend.other, spend.admin}
+		world.args.States = func() (ApprovalStates, error) {
+			return &testRequesterStates{testApprovalStates: world.states, memberIds: map[Id]Id{spend.laptop: spend.member}}, nil
+		}
+		stored := world.mailAction("someone@example.com")
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		approvalId := request.ApprovalId()
+		world.log.putDecision(approvalId, testQuorumDecision(t, spend, request, spend.other, spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE))
+		world.log.approvalIdCancels[approvalId] = world.cancel(request, test.signer(spend))
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := world.status(approvalId); got != test.want {
+			t.Errorf("%s cancel: status %s, want %s", test.name, got, test.want)
+		}
+		if test.want != ApprovalStatusCancelled {
+			continue
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(stored), nil); !errors.Is(err, ErrApprovalCancelled) {
+			t.Errorf("the action after %s cancel: %v", test.name, err)
+		}
+		if runCount, _ := world.effect.counts(); runCount != 0 {
+			t.Errorf("%s cancel: the effect ran %d times", test.name, runCount)
+		}
 	}
 }
 

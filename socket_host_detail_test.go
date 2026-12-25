@@ -110,6 +110,40 @@ func TestSocketStreamsOutliveASaveThatKeepsTheirGrant(t *testing.T) {
 	}
 }
 
+// A stream whose open passed the config that stood before a save, and that is counted while the save's detail is still
+// read, is judged by the save's rows as the streams already open are: it stays where they keep its grant, and is denied
+// where they take it.
+func TestSocketOpenInTheMiddleOfASaveIsJudgedByItsRows(t *testing.T) {
+	for _, taken := range []bool{false, true} {
+		world := newTestSocketDetailWorld(t)
+		request := world.fixture.request(world.fixture.ticket(t, world.listener, nil))
+		if taken {
+			world.world.setPolicy(t, `{"grants":[{"src":["autogroup:member"],"dst":["autogroup:member"],"allow":["dial"],"ip":["tcp:22"]}]}`)
+		}
+		state, local := world.install(t, aclTestEnginePin(20, "middle"))
+		_, listenerEnd := newSocketStreamPipe(1024)
+		err := world.listener.acceptStream(t.Context(), world.fixture.generation, request, func() socketStream {
+			// admitted, and not counted yet
+			world.hold(t, state, nil)
+			return listenerEnd
+		}, nil)
+		if taken {
+			if inflight := world.listener.inflightCount(); testRejectCode(err) != protocol.StreamRejectCode_SR_DENIED || inflight != 0 || testListenerQueued(world.listener) != 0 {
+				t.Errorf("a stream whose grant the save took: %v, %d in flight", err, inflight)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("a stream whose grant the save kept: %v", err)
+			continue
+		}
+		world.hold(t, state, local)
+		if inflight := world.listener.inflightCount(); inflight != 1 || testListenerQueued(world.listener) != 1 {
+			t.Errorf("a stream whose grant the save kept: %d in flight once the detail was read", inflight)
+		}
+	}
+}
+
 // The config's K_sock file from the next save on.
 func (self *testSocketDetailWorld) setSocketKey(file *protocol.SocketKeyFile) {
 	self.world.socketKey = file

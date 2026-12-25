@@ -40,10 +40,12 @@ type mergeReaderAuth struct {
 	adminId Id
 }
 
+// The one admin, of every log.
 func (self mergeReaderAuth) Admins(logId Id, sidecarId Id) bool {
 	return sidecarId == self.adminId
 }
 
+// The same rights at every pin.
 func (self mergeReaderAuth) At(pin *bridge.AuthPin) (RecordAuthView, error) {
 	return self, nil
 }
