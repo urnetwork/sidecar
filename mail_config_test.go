@@ -2190,6 +2190,65 @@ func TestMailConfigAnOwnerTakesAdminBackFromAStranger(t *testing.T) {
 	}
 }
 
+// A file no reader honors at admin@'s path before any admin@ stood, bytes that are no record or one that names another
+// device as its maker, doesn't keep the name from an Owner either; an Admin clears it unless an Owner or Admin wrote it.
+func TestMailConfigAFileNobodyHonorsDoesntBlockAdmin(t *testing.T) {
+	const address = "admin@acme.root.example"
+	stranger := evsTestId("mailcfg a stranger's device")
+	for _, content := range [][]byte{
+		{0xff, 0xff, 0xff},
+		testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId),
+	} {
+		for _, c := range []struct {
+			name    string
+			owners  []Id
+			admins  []Id
+			removes bool
+		}{
+			{name: "an Owner", owners: []Id{testMailConfigOtherId}, admins: []Id{stranger}, removes: true},
+			{name: "an Admin", admins: []Id{testMailConfigOtherId}, removes: true},
+			{name: "an Admin after an Admin", admins: []Id{testMailConfigOtherId, stranger}},
+			{name: "a Member"},
+		} {
+			repo, authority := newMailConfigTestWorld(t)
+			authority.roles(c.owners, c.admins)
+			path := testMailConfigAddressPath(t, address)
+			repo.commit(path, stranger, content)
+			running := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+			running.sync(t)
+			if lookup := running.resolve(t, address); lookup.Known {
+				t.Fatalf("%s: a file no reader honors: %+v", c.name, lookup)
+			}
+			device := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, nil)
+			ctx := context.Background()
+			err := device.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+			if !c.removes {
+				if !errors.Is(err, ErrMailConfigAddressAbsent) || repo.versionCount(path) != 1 {
+					t.Errorf("%s: the removal: %v", c.name, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s: the removal: %v", c.name, err)
+				continue
+			}
+			if _, err := device.config.CreateAddress(ctx, &MailCreateAddressArgs{
+				LocalPart: "admin", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, MailboxRepoId: testMailConfigOtherBoxId,
+			}); err != nil {
+				t.Fatalf("%s: the address after it: %v", c.name, err)
+			}
+			running.sync(t)
+			fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+			fresh.sync(t)
+			for index, reader := range []*mailConfigTestDevice{running, fresh} {
+				if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigOtherBoxId {
+					t.Errorf("%s: reader %d: %+v", c.name, index, lookup)
+				}
+			}
+		}
+	}
+}
+
 // Past the bound no version is read one by one, so where one of them is by somebody who may end admin@ the address is
 // unknown, as where one is by somebody who may change it.
 func TestMailConfigAnOwnersVersionsPastTheBoundLeaveAdminUnread(t *testing.T) {
