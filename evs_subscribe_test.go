@@ -1131,6 +1131,59 @@ func TestEvsSubscriptionOutwaitsItsReposMoveUp(t *testing.T) {
 	}
 }
 
+// The app ends before the hosted store it went over to gave its leases, as it can on any of the days a repo is still to come
+// there: what is kept says which store gave a lease, so the next start asks the hosted store for each and takes none of the
+// holder's for one of its own. A lease of the store in use is asked for by no start.
+func TestEvsSubscriberTakesNoHoldersLeaseForTheHostedStoresOverARestart(t *testing.T) {
+	world := newEvsTestWorld(t)
+	held, hosted, store := newEvsTestLeases(world), newEvsTestLeases(world), newEvsTestStore(t)
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	start := func(leases *evsTestLeases, isHeld bool) *evsTestClient {
+		t.Helper()
+		test := newEvsSubscribeTest(t, world, leases, store)
+		if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, leases, isHeld)); err != nil {
+			t.Fatal(err)
+		}
+		test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+		return test
+	}
+	first := start(held, true)
+	if _, err := first.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	leased, posts := held.fields(), held.postCount()
+	if len(leased) == 0 {
+		t.Fatal("the holder gave no lease")
+	}
+	start(held, true).client.subscriber.runDue(ctx)
+	if got := held.postCount(); got != posts {
+		t.Fatalf("a start on the same store asked for %d leases", got-posts)
+	}
+
+	// the repo is still to come: no lease yet, over two starts
+	for range 2 {
+		test := start(hosted, false)
+		endpoint := evsTestStoreEndpoint(test, hosted, false)
+		endpoint.Transport = &evsTestFollowingTransport{
+			RoundTripper: endpoint.Transport, follows: true, refuses: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND,
+		}
+		if err := test.client.SetStoreEndpoint(endpoint); err != nil {
+			t.Fatal(err)
+		}
+		test.client.subscriber.runDue(ctx)
+	}
+	start(hosted, false).client.subscriber.runDue(ctx)
+	if got := hosted.fields(); !slices.Equal(got, leased) {
+		t.Fatalf("a start after the repo came leased %q at the hosted store, want %q", got, leased)
+	}
+	posts = hosted.postCount()
+	start(hosted, false).client.subscriber.runDue(ctx)
+	if got := hosted.postCount(); got != posts {
+		t.Fatalf("a start on the hosted store asked for %d leases it had", got-posts)
+	}
+}
+
 // §11.10's renew row: a lease over 24 h old is renewed at a random time within the next hour, and a reconnect renews
 // nothing.
 func TestEvsLeaseRenewsOnceOverADayAtARandomTime(t *testing.T) {

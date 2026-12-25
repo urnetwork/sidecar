@@ -119,6 +119,9 @@ type evsSubscriptionRecord struct {
 	Prefixes  []string `json:"prefixes,omitempty"`
 	// When its lease last answered 200; 0 while one is still owed.
 	LeasedAtMs int64 `json:"leased_at_ms,omitempty"`
+	// Whether a store that a device holds gave that lease, of which the hosted store knows nothing. An older build kept
+	// none: its lease is taken for the hosted store's.
+	LeasedHeld bool `json:"leased_held,omitempty"`
 }
 
 // One subscription as the subscriber holds it.
@@ -133,6 +136,8 @@ type evsSubscriptionState struct {
 	prefixes  []EvsTokenPath
 	// zero while a lease is owed: a new subscription, a lost lease, a new epoch
 	leasedAt time.Time
+	// whether that lease is one of a store a device holds
+	leasedHeld bool
 	// the renewal's random time once the lease passed SubscribeRenewAge, zero before
 	renewAt time.Time
 	// when an owed lease may be tried next, and how many tries in a row failed
@@ -506,12 +511,18 @@ func (self *evsSubscriber) load() error {
 			return err
 		}
 	}
+	held := self.client.http.currentEndpoint().peerAuthenticated
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.loaded {
 		return nil
 	}
 	for _, state := range states {
+		if state.leasedHeld != held {
+			// the store in use when this was kept is another than now, as where the app ended before the hosted store it
+			// had gone over to gave a lease, which a repo still to come there refuses for days
+			state.leasedAt, state.leasedHeld = time.Time{}, false
+		}
 		self.subscriptions[state.id] = state
 		self.startMarksWithLock(state, pins)
 	}
@@ -542,7 +553,7 @@ func evsSubscriptionStateOf(repoId Id, record *evsSubscriptionRecord) (*evsSubsc
 		state.prefixes = append(state.prefixes, prefix)
 	}
 	if 0 < record.LeasedAtMs {
-		state.leasedAt = time.UnixMilli(record.LeasedAtMs)
+		state.leasedAt, state.leasedHeld = time.UnixMilli(record.LeasedAtMs), record.LeasedHeld
 	}
 	return state, nil
 }
@@ -593,7 +604,7 @@ func (self *evsSubscriber) persist(repoId Id) error {
 				record.Prefixes = append(record.Prefixes, prefix.KeyString())
 			}
 			if !state.leasedAt.IsZero() {
-				record.LeasedAtMs = state.leasedAt.UnixMilli()
+				record.LeasedAtMs, record.LeasedHeld = state.leasedAt.UnixMilli(), state.leasedHeld
 			}
 			records = append(records, record)
 		}
@@ -1106,7 +1117,7 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			obsolete = true
 			return
 		}
-		state.leasedAt = now
+		state.leasedAt, state.leasedHeld = now, endpoint.peerAuthenticated
 		state.renewAt = time.Time{}
 		state.leaseDueAt = time.Time{}
 		state.leaseFailureCount = 0
