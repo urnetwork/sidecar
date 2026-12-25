@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tetratelabs/wazero"
 )
 
 // An ordinary program of the installed Go, as the compiler's is of its own release.
@@ -296,6 +298,42 @@ func TestProgramIsLoadedOnce(t *testing.T) {
 	program.held.Wait()
 	if err := fail(program); err != nil || *readCount != 2 {
 		t.Errorf("after a while: %v, read %d times", err, *readCount)
+	}
+}
+
+// A folder that the engine can't make its own one in, as on a full disk, fails the load and nothing else, and the next one
+// starts over.
+func TestProgramWithoutItsFolder(t *testing.T) {
+	directory := t.TempDir()
+	cache, err := wazero.NewCompilationCacheWithDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := os.ReadDir(directory)
+	if err != nil || len(folders) != 1 {
+		t.Fatalf("the engine's folder: %v, %v", folders, err)
+	}
+	folder := filepath.Join(directory, folders[0].Name())
+	if err := os.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	// nothing can be made under a name that a link to nowhere has
+	if err := os.Symlink(filepath.Join(directory, "gone", "folder"), folder); err != nil {
+		t.Skipf("no links here: %v", err)
+	}
+	program, _ := newTestProgram(t, directory, func(settings *ProgramSettings) { settings.IdleTimeout = 10 * time.Millisecond })
+	if err := program.Load(t.Context(), nil); err == nil {
+		t.Error("loaded without a folder")
+	}
+	program.held.Wait()
+	if err := os.Remove(folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := program.Load(t.Context(), nil); err != nil {
+		t.Errorf("with a folder again: %v", err)
 	}
 }
 

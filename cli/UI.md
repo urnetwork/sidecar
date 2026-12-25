@@ -279,6 +279,24 @@ ur storage restore --start-new    starts new storage instead
 - Only empty storage takes an export. This computer may read and write 72 hours after the restore. Once it is let in, the
   words, entered again, end every other device's access.
 
+## ur storage migrate, to URnetwork (owner decision 1322)
+
+- Where no other migration waits, `ur storage migrate` says what moves and what it costs, and asks. A Team needs the move;
+  with a paid plan the person may make it. Until the yes nothing is sent. The offer names each device that follows and each
+  that gets full access with the yes. Where this device can't move the storage it names the device that can, or what
+  stands in the way.
+- The settings and the list of devices move first and cost nothing. For a Team the command ends there: the files stay on
+  this computer until it is paid, in the app or on ur.io, and follow by themselves while `ur` runs. With a paid plan they
+  follow at once.
+- `ur storage migrate` and `ur storage status` say how far it is and what it waits for: the payment, credit, room, another
+  admin, a connection, our servers, the person's first device, or the device that does the moving, with when it was last
+  heard from. With several devices each has its line.
+- A session that still runs, or a device that was removed here and still stands in the network's list, holds the move up:
+  `ur storage migrate` asks whether to pause the one, and whether to remove the other. Without an answer the move waits.
+- A move that failed goes on from where it stopped after a yes.
+- On another device, once the one that moves counts as lost, `ur storage migrate` says what would be gone without it and
+  asks whether to go on (owner decision 1292). A no leaves everything as it is.
+
 ## ur keychain recover and start-over (§5.9)
 
 ```text
@@ -503,7 +521,7 @@ ur uninstall <harness> --gateway        take out only the local gateway's settin
   whole-uninstall plan covers them. `ur uninstall` with no name, `--all`, `--yes` and `--dry-run` are
   DESIGN-COMPUTE §38.13's (second-pass entry 8) and not built.
 
-## ur acl: rules and groups (§7.5, §8.4 to §8.8; owner decision 1286)
+## ur acl: rules, groups and a team's own roles (§7.5, §8.4 to §8.8; owner decisions 1286, 1290)
 
 ```text
 ur acl show [--network=<name>]          the rules in force, each with the id that names it, and who holds which role
@@ -521,6 +539,14 @@ ur acl rule remove <rule>
 ur acl group add <group> [<email>...]   people into a group, made if there is none of that name
 ur acl group remove <group> [<email>...]
                                         people out of a group, or the whole group with nobody named
+ur acl role [list]                      the roles, and how many people and devices hold each
+ur acl role show <role>                 one role: its people, devices, addresses, rules and rights
+ur acl role add <name> [--group=<group>] [--tag=<tag>] [--range=<range>]
+ur acl role rename <role> <name>
+ur acl role range <role> <range>        its addresses: 22 for the next free range of that size, 16.0/22, or none
+ur acl role remove <role>
+ur acl role rights <role> [--right=<right>]... [--member=<who>]... [--none]
+                                        what the role's people may manage in the team, and who of them has it
 ```
 
 - The words are the policy file's own (§8.4, §8.5). An option can be given more than once, or once with commas. In `set` an
@@ -535,6 +561,19 @@ ur acl group remove <group> [<email>...]
 - Nothing is saved while a test of the policy fails or the policy names somebody who left. `ur` offers to take such people
   out of the rules. A person whom the rules name for the first time is looked up in the team's member list, by a yes in the
   browser.
+- An own role is a name over a group and a tag. `add` makes the ones it names if they aren't there, and with neither named
+  a group by the role's name. `remove` leaves the group, its people, the tag and the rules. A name that people could take
+  for another role's is refused, and where two look alike only the id names one.
+- Being in a role's group gives its access, never a right. Rights are a statement of the team's Owners and Admins, with as
+  many signatures as a change of the admins takes, and nobody gives one to themselves or one that their built-in role
+  lacks. The rights are `read`, `policy`, `devices`, `people`, `keys` and `billing`, the last given by an Owner alone. `read`
+  comes with each of the others. `rights` with neither option only shows them.
+- The people of a change of rights are named by the server's member list, not by the access rules, since whoever edits those
+  could put another person's address on themselves. Where the two differ for somebody who gains, nothing is signed. The
+  question shows each person's address, member_id, role and devices, and what they gain and lose.
+- A team made before this release turns own roles on first: `ur admin settings --feature=team_roles`.
+- With one Owner only, `show` says that nobody can name another once that person has lost every device and has no recovery
+  key, and how to name a second.
 - `show --file` needs a computer that may save the rules. On a terminal it leaves out what a terminal would act on, so an
   edited copy comes from `ur acl show --file > policy.hujson`.
 - The member list is of the network that the person signs in to in the browser. `ur` can't choose it, and says so where the
@@ -704,6 +743,8 @@ ur admin team seats <seats> [--device]  what the change costs, a question on /de
   change the seats. `<seats>` is all that the team is to have, not how many to add.
 - `create` runs nothing. The server takes that act from a signed-in Owner alone, never from an admin token, since it is
   made once and for good.
+- `ur admin team` says how much storage with URnetwork the paid seats include, and `seats` with fewer seats from when on it
+  is less (owner decision 1341).
 - `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
 - `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
 - The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
@@ -812,16 +853,19 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
                                         the same way
 ```
 
-- The settings go in jj's own config for that one repository. In an agents' enclave a fourth, `snapshot.auto-track`,
-  stops jj from tracking a new file until it is named (Q-JJ-5).
+- The settings go in jj's own config for that one repository. `snapshot.auto-track` stays as the person has it, in an
+  agents' enclave too, so jj takes each new file that `.gitignore` doesn't name: look at `jj status` before a push (Q-JJ-5).
 - jj keeps the committer a change was made with, and a push of one ur doesn't know is refused, so setup restates those
   too. Their authors, contents and change ids stay, and `jj undo` takes it back. It touches nothing a remote holds.
 - The network is the one the repository's ur:// remotes name. `--network` is for a repository with none.
 - Setup needs jj on PATH and a git of 2.42 or later, and refuses a repository whose files need git-lfs, which jj
   checks out as pointers. It says so when the jj release is one that hasn't been tested with ur://.
 - `--json` answers `dir`, `jj_version`, `git_version`, `settings`, `restated_count` and `untested`, with `network_id`,
-  `client_id`, `sidecar_id`, `agent` and `enclave`.
+  `client_id`, `sidecar_id` and `agent`.
 - After it, push with `jj git push -c @`.
+- `ur mount add`, with `--jj` or for a clone you have, leaves the pushed history once on this computer: the clone reads it
+  from the daemon's store (§52.2) and keeps only what isn't pushed. `ur logout` puts it back into the clone first. A linked
+  worktree and a shallow or partial clone keep their own, and `ur mount add` says so.
 
 ## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
 

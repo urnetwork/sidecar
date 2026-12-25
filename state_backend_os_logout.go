@@ -10,12 +10,16 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 )
 
 // Removes a network's native directory after Logout has closed its keychain. A file listing
 // omits empty directories, so use the exact directory name and sync its parent even on retry.
 func (self *osStoreBackend) removeLogoutNetworkDirectory(networkId Id) error {
+	// a person's own clones have their history whole again before it goes. One that can't be given it, as on a full disk,
+	// stops no wipe: it lacks only what was pushed
+	_ = returnLentGitStores(filepath.Join(self.directory, networkTreeName, networkId.String()))
 	return self.removeLogoutNetworkDirectoryWithSync(networkId, syncLogoutDirectory)
 }
 

@@ -363,7 +363,8 @@ func TestLoginDoneMailsAListThatTakesNoPost(t *testing.T) {
 		settings := *world.client.inboxSettings()
 		settings.LoginEnd = DefaultMailLoginEndSettings()
 		if !sends {
-			settings.LoginEnd.UnsubscribeTimeout = 300 * time.Millisecond
+			// real time, in which the mail is written and queued too before it is waited for
+			settings.LoginEnd.UnsubscribeTimeout = testScaled(2 * time.Second)
 		}
 		world.client.settings.Inbox = &settings
 		shape := testMailUnsubscribeDefault()
@@ -558,7 +559,7 @@ func TestLoginDoneDaemonAsksForOneUnlock(t *testing.T) {
 
 	answers := world.call(DaemonMethodMailLoginEnd, session, params, nil)
 	shown := world.prompt()
-	if words := shown.Words(); words != "burn the address for good and delete the login for a synthetic shop (shop.example), account otter@acme.example" {
+	if words := shown.Words(); words != "leave any mailing lists, burn the address for good and delete the login for a synthetic shop (shop.example), account otter@acme.example" {
 		t.Errorf("the prompt says %q", words)
 	}
 	shown.answer <- nil

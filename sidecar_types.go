@@ -26,9 +26,12 @@ import (
 type Sidecar struct {
 	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
 	restrictedSessions atomic.Bool
-	host               SidecarHost
-	settings           *SidecarSettings
-	log                Logger
+	// The Sidecars of the other networks that the same daemon hosts, whose runs may stand above a caller of this one
+	// (record_run_beside.go). The daemon alone writes it.
+	hostedBeside atomic.Pointer[[]*Sidecar]
+	host         SidecarHost
+	settings     *SidecarSettings
+	log          Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi
