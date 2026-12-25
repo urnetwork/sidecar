@@ -10787,11 +10787,15 @@ secrets     the record's redaction patterns (DESIGN §16.7) with the person's re
             decodes, every credential the daemon holds (DESIGN §16.6's
             secrets row: gateway and service tokens, connections' tokens and calendar links' secrets) and
             sign-in code and link patterns (§23.4), checked locally with no codes retained for it, in each message, file's
-            name and text file: a code only right beside words that make it one (your code, verification code), since a
-            report is full of error and exit codes, and a link only where it carries its secret. A list that cannot be read
-            sends nothing. A match refuses an agent's message, secret_in_message, naming the pattern's class and the
-            span, never the match, nothing sent or queued; a person's own message is warned and the person
-            decides, as FB section 10.1 has it
+            name and text file: a code only right beside words that make it one, in a sentence or a program's key (your
+            code, verification_code), since a report is full of error and exit codes, and a link only where it carries
+            its secret: a repository's page, a line or a comment of it and a documentation page carry none. A list that
+            cannot be read sends nothing, whoever wrote the message and whatever they confirm, and both are told so. A
+            message that waited is scanned once more as it leaves, and one with what its person hid meanwhile stays
+            not_sent until they send it again themselves. A
+            match refuses an agent's message, secret_in_message, naming the pattern's class and the span, never the
+            match, nothing sent or queued; a person's own message is warned and the person decides, as FB section 10.1
+            has it
 gate        W, or kind 27 (28.8)
 limits      28.14's
 outbox      the body, SupportBody (28.10), its attachments and the client_ref kept in the device's state before
@@ -15918,7 +15922,7 @@ team      an author can't erase a team record entry, so each team record entry t
           naming the entry and the field, never the value; the admins redact it there, as an erasure (DESIGN
           §16.8)
 shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today. An agent's
-          message to another member's agent or into the Team inbox is one
+          message to another member's agent or into the Team inbox is one, with the paths it points at
 admins    a Team's admins never see a member's list or values; the audit reader, where its block reads the
           vault, sees that an entry was redacted, by whom and when, as an erasure shows
 ```
@@ -18256,7 +18260,7 @@ result     the run's `check` (§31.7): "Guardrails: 12 fixed, 3 left; checks pas
            the time and the cost
 ```
 
-**The run's record.** The runner writes a template run's result with the run's own end, in the version of kind 59 that says it completed, stopped or reached its pause limit: `bytes last_result_json = 17` of `ProgramScheduleBody`, RFC 8785 JSON of at most `ProgramSettings.TemplateResultMaxByteCount` bytes (32 KiB by default). It names the run by the version's own `last_run_id`.
+**The run's record.** The runner writes a template run's result with the run's own end, in the version of kind 59 that says it completed, stopped or reached its pause limit: `bytes last_result_json = 17` of `ProgramScheduleBody`, RFC 8785 JSON of at most `ProgramSettings.TemplateResultMaxByteCount` bytes (32 KiB by default). It names the run by the version's own `last_run_id`. Its words, the tools' and the agent's, are redacted as a thread's are (§37.8), before they are cut and before the runner keeps them for a record that cannot take them yet; a check, a rule and a place stay, since later runs look for them.
 
 ```text
 words      the one line the person reads: "Guardrails: 12 fixed, 3 left; checks pass", "Check failed: errcheck 3,

@@ -437,13 +437,16 @@ func (self *Redactor) shared(text []byte, includePii bool) ([]byte, []RedactMatc
 	return scrubApply(text, spans)
 }
 
+// The rule of the one match that stands for a list that does not read.
+const scrubListUnavailableRule = "list-unavailable"
+
 // An unreadable list may contain an arbitrary string. Rule matching alone
 // cannot prove that unmarked text is safe.
 func scrubUnavailable(text []byte) ([]byte, []RedactMatch) {
 	if len(text) == 0 {
 		return nil, nil
 	}
-	return []byte("[REDACTED:list-unavailable]"), []RedactMatch{{Rule: "list-unavailable", Start: 0, End: len(text)}}
+	return []byte("[REDACTED:" + scrubListUnavailableRule + "]"), []RedactMatch{{Rule: scrubListUnavailableRule, Start: 0, End: len(text)}}
 }
 
 // The rule names a marker may carry, sorted, each once: for a reader that counts redactions by rule.

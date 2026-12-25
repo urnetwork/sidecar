@@ -101,6 +101,8 @@ type supportOutboxItem struct {
 	// The policy's recipient scope when the draft was prepared, separate from its approved bytes.
 	Scope string      `json:"scope,omitempty"`
 	Hold  SupportHold `json:"hold,omitempty"`
+	// The person sent it after the scan warned them, or again after it was given up: no pass scans it anew.
+	SecretConfirmed bool `json:"secret_confirmed,omitempty"`
 	// An automatic report's sender and code (support_auto.go); nil for every message a person or an agent sent.
 	Auto *supportOutboxAuto `json:"auto,omitempty"`
 }

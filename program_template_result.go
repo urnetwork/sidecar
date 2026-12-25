@@ -327,6 +327,68 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 	return result
 }
 
+// The result, its words read whole by redact: the record keeps them, and of a value across the cut that encode makes no
+// later reader could tell the beginning. A check, a rule and a place name what later runs look for, so they stay.
+func (self *ProgramTemplateRunResult) redacted(redact func(text string) string) *ProgramTemplateRunResult {
+	if self == nil {
+		return nil
+	}
+	result := *self
+	texts := func(list []string) []string {
+		list = slices.Clone(list)
+		for i := range list {
+			list[i] = redact(list[i])
+		}
+		return list
+	}
+	result.Words, result.Refusals, result.Failures = redact(self.Words), texts(self.Refusals), texts(self.Failures)
+	result.Reports, result.Notes = slices.Clone(self.Reports), slices.Clone(self.Notes)
+	for i := range result.Reports {
+		result.Reports[i].Words = redact(result.Reports[i].Words)
+	}
+	for i := range result.Notes {
+		result.Notes[i].Text, result.Notes[i].Reason = redact(result.Notes[i].Text), redact(result.Notes[i].Reason)
+	}
+	// a verdict's words have bounds a record is read by (ParseHarnessReviewVerdict), which a marker longer than its value
+	// may pass
+	within := func(text string) string {
+		words, most := redact(text), utf8.RuneCountInString(text)
+		if utf8.RuneCountInString(words) <= most {
+			return words
+		}
+		return string([]rune(words)[:most])
+	}
+	result.Delivery, result.Changes = self.Delivery.clone(), self.Changes.clone()
+	for _, delivery := range []*ProgramTemplateRunDelivery{result.Delivery, result.Changes} {
+		if delivery == nil {
+			continue
+		}
+		delivery.Title = redact(delivery.Title)
+		for i := range delivery.Findings {
+			delivery.Findings[i].Text = redact(delivery.Findings[i].Text)
+		}
+		if delivery.Review != nil {
+			for i := range delivery.Review.Verdict.Reasons {
+				reason := &delivery.Review.Verdict.Reasons[i]
+				reason.Finding, reason.Evidence = within(reason.Finding), within(reason.Evidence)
+			}
+		}
+	}
+	return &result
+}
+
+// The result with its words redacted for record, whose writer seals an entry as it is given.
+func (self *ProgramTemplateRunResult) redactedFor(record *SidecarRecord) *ProgramTemplateRunResult {
+	spool := record.writer.spool
+	if spool == nil {
+		return self
+	}
+	return self.redacted(func(text string) string {
+		words, _ := spool.Redactor().RedactKind(RecordKindProgramSchedule, []byte(text))
+		return string(words)
+	})
+}
+
 // The result as its record holds it: every text on one line and within its length, every list within its count, and
 // the whole within its bytes, the findings that stand, the notes and then the failures giving way first.
 func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte, error) {
