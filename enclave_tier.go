@@ -57,8 +57,17 @@ func (self *Sidecar) modelTierAllowed(ctx context.Context, tier ModelTier) error
 // Whether a new use of an enclave of provider with label may go ahead, and its tier either way: nil,
 // a *ComputeModelRefusedError by tier where its switch is off, or a *DisclosureRequiredError for models:tiers.
 func (self *Sidecar) enclaveTierAllowed(ctx context.Context, provider string, label ComputeLabel) (ModelTier, error) {
+	gate, err := self.modelTierGate(ctx)
+	if err != nil {
+		return enclaveTierOf(self.inferCurrentPolicy(), provider, label), err
+	}
+	return self.enclaveTierAllowedBy(ctx, gate, provider, label)
+}
+
+// enclaveTierAllowed with the tiers that gate has on.
+func (self *Sidecar) enclaveTierAllowedBy(ctx context.Context, gate *ComputeModelGate, provider string, label ComputeLabel) (ModelTier, error) {
 	tier := enclaveTierOf(self.inferCurrentPolicy(), provider, label)
-	if err := self.modelTierAllowed(ctx, tier); err != nil {
+	if err := gate.AllowsTier(tier); err != nil {
 		return tier, err
 	}
 	check, err := self.ComputeDisclosureCheck()
