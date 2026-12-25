@@ -404,7 +404,7 @@ func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
 	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 {
 		t.Fatalf("a log not read: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
 	}
-	for _, words := range []string{"nothing changed", "--lose-inboxes", away.Error()} {
+	for _, words := range []string{"nothing changed", "a shared inbox would lose its keys", "a repo what they moved into it", "--lose-inboxes", away.Error()} {
 		if !strings.Contains(stderr.String(), words) {
 			t.Errorf("the refusal lacks %q: %s", words, stderr.String())
 		}
@@ -420,7 +420,7 @@ func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
 	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 1 || !slices.Equal(target.loses, []bool{true}) {
 		t.Errorf("a removal all the same: exit %d, %d runs, signed with %v: %s", code, len(*runs), target.loses, stderr.String())
 	}
-	for _, words := range []string{away.Error(), "lose", sidecar.MemberRemovalNotice, "the server denies the member at once", "is owed until"} {
+	for _, words := range []string{away.Error(), "a shared inbox may lose its keys", "a repo what they moved into it", "lose what may go with them?", sidecar.MemberRemovalNotice, "the server denies the member at once", "is owed until"} {
 		if shown := tty.written.String(); !strings.Contains(shown, words) {
 			t.Errorf("what the person reads before the question lacks %q: %s", words, shown)
 		}

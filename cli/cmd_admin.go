@@ -570,7 +570,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices, or a repo what they moved into it; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
 
 // A removal nothing was done for: this computer's device could not say what goes with the member.
-var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox would lose its keys for good with the member's devices; run this again later, or remove the member all the same with --lose-inboxes")
+var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox would lose its keys for good with the member's devices, or a repo what they moved into it; run this again later, or remove the member all the same with --lose-inboxes")
 
 // A removal nothing was done for: the person said yes to one that takes no device along.
 var errUrMemberAdmittedSince = errors.New("nothing changed: the member was admitted meanwhile, so removing them now does more than you were shown; run this again to see what")
@@ -631,7 +631,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	switch {
 	case unread:
 		lines = []string{
-			fmt.Sprintf("remove member %s: this device can't tell what goes with them, so a shared inbox may lose its keys for good with their devices: %s", memberId, err),
+			fmt.Sprintf("remove member %s: this device can't tell what goes with them, so a shared inbox may lose its keys for good with their devices, and a repo what they moved into it: %s", memberId, err),
 			"  " + sidecar.MemberRemovalNotice,
 			"  the server denies the member at once; the signed MemberRevoke, which revokes their devices, is the removal, and is owed until this device can read the team's log",
 		}
@@ -650,7 +650,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	switch {
 	case unread:
 		params.LoseInboxes = true
-		question = "remove the member and lose what such an inbox holds?"
+		question = "remove the member and lose what may go with them?"
 	case slices.ContainsFunc(plan.Inboxes, func(inbox *urMemberRevokeInbox) bool { return inbox.Holds }):
 		if !urOptionBool(options, "--lose-inboxes") {
 			return errUrMemberInboxesHeld
