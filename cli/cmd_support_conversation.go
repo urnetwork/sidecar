@@ -223,6 +223,10 @@ func renderUrSupportList(cli *urCli, reply *urSupportListReply) {
 			cli.printf("  Review and acknowledge the current support disclosure before this draft can send.\n")
 		case sidecar.SupportHoldPaused:
 			cli.printf("  support_paused — support paused submissions from this sender. The message remains on this device.\n")
+		case sidecar.SupportHoldSecret:
+			cli.printf("  secret_in_message — this message holds something you hid after it was written. It was not sent and remains on this device.\n")
+		case sidecar.SupportHoldUnscanned:
+			cli.printf("  scan_unavailable — this device cannot check the message for what you hide, so it was not sent and remains on this device.\n")
 		case sidecar.SupportHoldNewDraft:
 			cli.printf("  Review the current support disclosure and send a new draft with a new approval where required.\n")
 		}

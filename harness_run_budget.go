@@ -120,6 +120,27 @@ func (self *harnessAgent) searchBudgets() []*ComputeBudget {
 	return chain
 }
 
+// The run budgets that a search from outside an agent's own loop spends, by MCP or ur web-search, which knows the run it
+// is bound to and maybe others of the same process: the open run's, none where that is none of this Harness's or more
+// than one.
+func (self *Harness) searchBudgetsOf(runIds []Id) []*ComputeBudget {
+	open := func() []*harnessAgent {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		found := []*harnessAgent{}
+		for _, agent := range self.agents {
+			if !agent.closed && agent.run != nil && slices.Contains(runIds, agent.run.Id()) {
+				found = append(found, agent)
+			}
+		}
+		return found
+	}()
+	if len(open) != 1 {
+		return nil
+	}
+	return open[0].searchBudgets()
+}
+
 // Takes what the final checks keep off each of chain's caps where the agent is past its first pass (§35.20), and whether
 // it is. The ledger's keys stay the same under the lower limits, so siblings cannot both claim the reserved room in the
 // interval before Hold.

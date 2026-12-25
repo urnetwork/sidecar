@@ -135,9 +135,9 @@ func TestGatewayCacheFormCodexDeveloperHead(t *testing.T) {
 }
 
 // Claude Code marks the text inside its latest tool result, as its recorded
-// second turn does. That marker reaches a Messages upstream where it was, and
-// a Responses upstream on the result's one item. The gateway once dropped it,
-// so every later call read no more than the system text from the cache.
+// second turn does. That marker reaches a Messages upstream where it was, and a
+// Responses upstream on the result's one item. Without it, every later call
+// reads no more than the system text from the cache.
 func TestGatewayCacheFormToolResultMarkers(t *testing.T) {
 	const marker = `"cache_control":{"type":"ephemeral"}`
 	for _, test := range []struct {

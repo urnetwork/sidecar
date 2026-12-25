@@ -119,14 +119,15 @@ func (self *PlanEnd) SetLimitWait(ctx context.Context, origin SidecarActOrigin, 
 // waiting status visible to the person's other devices.
 func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
 	limit := &PlanLimit{Plan: failure.Reason, ResetAtMs: failure.RetryAtMs, Wait: failure.planWait}
-	self.emit(NewHarnessPlanLimitEvent(limit))
+	options := self.planLimitOptions(ctx)
+	self.emit(NewHarnessPlanLimitEvent(limit, options))
 	stop := &harnessRunEnd{stopReason: string(InferErrorPlanLimit), errorMessage: failure.Message}
 	if !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
 	}
 	choice := PlanLimitWait
 	if !limit.Wait {
-		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Plan limit", Message: failure.Message, Options: []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid}})
+		response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Plan limit", Message: failure.Message, Options: options})
 		if ctx.Err() != nil {
 			return false, self.aborted()
 		}
@@ -151,21 +152,77 @@ func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferErr
 			return false, self.aborted()
 		}
 	case PlanLimitLocal:
-		if self.pickLocal(ctx) == nil {
+		err := self.pickLocal(ctx)
+		if err == nil {
 			return true, nil
 		}
+		return false, planLimitRefusal(stop, err)
 	case PlanLimitPaid:
-		if self.pickPaidPlanAlternative(ctx) {
+		picked, err := self.pickPaidPlanAlternative(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return false, self.aborted()
+		case err != nil:
+			return false, planLimitRefusal(stop, err)
+		case picked:
 			return true, nil
 		}
 	}
 	return false, stop
 }
 
-// Moves the run to a paid model the person picks.
-func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) bool {
+// The end of a run whose person picked a model that it could not take: err's words beside the limit's.
+func planLimitRefusal(stop *harnessRunEnd, err error) *harnessRunEnd {
+	return &harnessRunEnd{stopReason: stop.stopReason, errorMessage: fmt.Sprintf("%s The run did not go on: %v.", stop.errorMessage, err)}
+}
+
+// The choices the person has now: to wait, and to go on with a local or a paid model where this device has one to go on
+// with. One it could not carry out would only end the run.
+func (self *harnessAgent) planLimitOptions(ctx context.Context) []string {
+	options := []string{PlanLimitWait}
+	catalog, err := self.harness.router.Catalog(ctx)
+	if err != nil {
+		return options
+	}
+	if name, _ := catalog.Recommended(); name != "" {
+		options = append(options, PlanLimitLocal)
+	}
+	if len(planLimitPaidChoices(catalog, nil)) != 0 {
+		options = append(options, PlanLimitPaid)
+	}
+	return options
+}
+
+// The choices of planLimitOptions by a listing of the device's models, for an app that tells of a limit beside no run.
+func (self *InferModelsListing) PlanLimitChoices() []string {
+	choices := []string{PlanLimitWait}
+	if self.Recommended != "" {
+		choices = append(choices, PlanLimitLocal)
+	}
+	if slices.ContainsFunc(self.Entries, func(entry *InferModelsEntry) bool {
+		return entry != nil && planLimitPaidModel(entry.Kind, entry.Unavailable, entry.Remote)
+	}) {
+		choices = append(choices, PlanLimitPaid)
+	}
+	return choices
+}
+
+// Whether a model can take a run on at a price the person can be shown.
+func planLimitPaidModel(kind InferCatalogKind, unavailable string, price *InferRemoteModel) bool {
+	return price != nil && unavailable == "" && (kind == InferCatalogKindDirect || kind == InferCatalogKindTee) &&
+		0 <= price.InputNanoUsdPerMillion && 0 <= price.CachedInputNanoUsdPerMillion && 0 <= price.OutputNanoUsdPerMillion
+}
+
+// Moves the run to a paid model the person picks: false with no error where they picked none.
+func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) (bool, error) {
 	name, err := self.askPaidModel(ctx, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Paid model for this run"}, nil)
-	return err == nil && name != "" && self.setModel(name, HarnessModelChangedByFailureChoice) == nil
+	if err != nil || name == "" {
+		return false, err
+	}
+	if err := self.setModel(name, HarnessModelChangedByFailureChoice); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Asks request's question over the priced, available models offered takes, every one where it is nil: the name picked, or
@@ -192,10 +249,7 @@ func planLimitPaidChoices(catalog *InferCatalog, offered func(string, *InferCata
 	choices := map[string]string{}
 	for _, entry := range catalog.Entries() {
 		price := entry.Remote
-		if price == nil || entry.Unavailable != "" || (entry.Kind != InferCatalogKindDirect && entry.Kind != InferCatalogKindTee) {
-			continue
-		}
-		if price.InputNanoUsdPerMillion < 0 || price.CachedInputNanoUsdPerMillion < 0 || price.OutputNanoUsdPerMillion < 0 {
+		if !planLimitPaidModel(entry.Kind, entry.Unavailable, price) {
 			continue
 		}
 		name := entry.Name(entry.DefaultEffort)

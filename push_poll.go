@@ -305,6 +305,12 @@ func (self *sidecarGeneration) startCoreSyncWithLock() {
 	}
 }
 
+// Whether api is asked for core now, and its answer stands: while the client is connected, and on a page while it is not
+// too, as its requests may pass where its socket is refused. A page that is truly offline gets no answer.
+func (self *sidecarGeneration) asksCore(request sidecarCoreRequest) bool {
+	return request.online || self.coreByRequests
+}
+
 // Reconnects, resets and hourly versions pages request the latest gates. A failed fetch leaves them unknown and
 // retries on the push client's backoff. A late answer cannot undo an intervening notice or disconnect.
 func (self *sidecarGeneration) runCoreSync() {
@@ -316,7 +322,7 @@ func (self *sidecarGeneration) runCoreSync() {
 	for self.ctx.Err() == nil {
 		request, changed := self.core.requests.Get()
 		var retry <-chan time.Time
-		if request.online {
+		if self.asksCore(request) {
 			start := clock.Now()
 			ctx, cancel := context.WithCancel(self.ctx)
 			stop := clock.AfterFunc(self.sidecar.settings.ProtocolSettings.DefaultCallTimeout, cancel)
@@ -325,6 +331,7 @@ func (self *sidecarGeneration) runCoreSync() {
 			valid := err == nil && ctx.Err() == nil && core.Version >= request.version
 			cancel()
 			if valid {
+				self.takeSecureFloor(core)
 				self.core.answer.Store(&sidecarCoreAnswer{revision: request.revision, fetched: start, core: core})
 				backoff = 0
 				testHookBarrier("sidecar.core_sync.accepted", self.networkId.String())
@@ -350,11 +357,25 @@ func (self *sidecarGeneration) runCoreSync() {
 	}
 }
 
+// Applies the secure floor an accepted answer asserts (§6.4), on this generation alone and kept nowhere: the next answer
+// replaces it, so the raise ends once core stops asserting it. A fetch that failed asserts nothing and leaves it.
+func (self *sidecarGeneration) takeSecureFloor(core *SidecarSyncCore) {
+	if self.applySecureFloor != nil {
+		self.secureUpdateDue.Store(self.applySecureFloor(core.MinSecureVersion))
+	}
+}
+
+// Whether core asserts a secure floor past this release's own secure_version, which only an update meets.
+func (self *Sidecar) secureUpdateDue() bool {
+	generation := self.runningGeneration()
+	return generation != nil && generation.secureUpdateDue.Load()
+}
+
 // A superseded answer stays inaccessible even while its replacement is still in flight.
 func (self *sidecarGeneration) currentCore() *SidecarSyncCore {
 	answer := self.core.answer.Load()
 	request := self.core.requests.Value()
-	if answer == nil || self.ctx.Err() != nil || !request.online || answer.revision != request.revision {
+	if answer == nil || self.ctx.Err() != nil || !self.asksCore(request) || answer.revision != request.revision {
 		return nil
 	}
 	age := self.sidecar.clock.Now().Sub(answer.fetched)

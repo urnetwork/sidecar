@@ -37,11 +37,15 @@ type testDaemonBridgeBackend struct {
 	grantId   []byte
 	live      bool
 	expiresAt time.Time
+	// the target's address, 100.80.4.10 while invalid
+	address netip.Addr
 	// what a route's read fails with, nil for none
 	routeErr error
 	// how many dials the target refuses, as it does while it does not hold the grant, and runs at each
 	refusals  int
 	onRefusal func()
+	// runs while the first dial from now is on its way, nil for none
+	onDial func()
 	// what was asked
 	forwards []*BridgeForwardRequest
 	origins  []*BridgeFileOrigin
@@ -128,17 +132,26 @@ func (self *testDaemonBridgeBackend) ForwardRoute(ctx context.Context, request *
 	if self.routeErr != nil {
 		return nil, self.routeErr
 	}
-	return &DaemonBridgeForwardRoute{Address: netip.MustParseAddr("100.80.4.10"), Live: self.live, ExpiresAt: self.expiresAt}, nil
+	address := self.address
+	if !address.IsValid() {
+		address = netip.MustParseAddr("100.80.4.10")
+	}
+	return &DaemonBridgeForwardRoute{Address: address, Live: self.live, ExpiresAt: self.expiresAt}, nil
 }
 
 func (self *testDaemonBridgeBackend) DialForward(ctx context.Context, network string, address netip.AddrPort) (net.Conn, error) {
-	refused, onRefusal := func() (bool, func()) {
+	refused, onRefusal, onDial := func() (bool, func(), func()) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.dialed = append(self.dialed, address)
 		self.refusals -= 1
-		return 0 <= self.refusals, self.onRefusal
+		onDial := self.onDial
+		self.onDial = nil
+		return 0 <= self.refusals, self.onRefusal, onDial
 	}()
+	if onDial != nil {
+		onDial()
+	}
 	if refused {
 		if onRefusal != nil {
 			onRefusal()
@@ -481,6 +494,80 @@ func TestBridgeForwardClosesWhenItsGrantIsRevoked(t *testing.T) {
 		&DaemonBridgeForwardParams{Target: "peer", Port: 5000}); !errors.Is(err, ErrDaemonBridgeGrantEnded) {
 		t.Fatalf("a revoked grant: %v", err)
 	}
+}
+
+// A target that moved, as a device does with its role (§17.4's Role ranges), is followed at the grants' next reread: the
+// connection to its old address ends, the listener stays, and the next connection dials it where it stands.
+func TestBridgeForwardFollowsItsTargetToItsNewAddress(t *testing.T) {
+	world := newTestDaemonBridges(t)
+	status := world.forward(t, "tcp", []string{"127.0.0.1"})
+	echo := func(conn net.Conn) error {
+		if _, err := conn.Write([]byte("x")); err != nil {
+			return err
+		}
+		_, err := io.ReadFull(conn, make([]byte, 1))
+		return err
+	}
+	before := testDaemonBridgeConn(t, status)
+	if err := echo(before); err != nil {
+		t.Fatal(err)
+	}
+	moved := netip.MustParseAddr("100.80.32.7")
+	world.backend.set(func() { world.backend.address = moved })
+	world.bridges.GrantsChanged(world.networkId)
+	if _, err := before.Read(make([]byte, 1)); err == nil {
+		t.Fatal("the connection to the old address outlived the move")
+	}
+	if len(world.bridges.Forwards(world.networkId)) != 1 {
+		t.Fatal("the move closed the forward")
+	}
+	after := testDaemonBridgeConn(t, status)
+	if err := echo(after); err != nil {
+		t.Fatalf("the forward does not reach its target where it moved: %v", err)
+	}
+	dialed := []netip.AddrPort{}
+	world.backend.set(func() { dialed = append(dialed, world.backend.dialed...) })
+	if len(dialed) != 2 || dialed[0].Addr() == moved || dialed[1] != netip.AddrPortFrom(moved, dialed[0].Port()) {
+		t.Fatalf("it dialed %v", dialed)
+	}
+	// a reread that finds the target there leaves its connections alone
+	world.bridges.GrantsChanged(world.networkId)
+	if err := echo(after); err != nil {
+		t.Fatalf("a reread ended the connection: %v", err)
+	}
+}
+
+// A target that moves while a source's first datagram dials it leaves the source no flow to the old address, which would
+// last for as long as the source sends: the next datagram dials the target where it stands.
+func TestBridgeForwardUdpFollowsATargetThatMovesAsItIsDialed(t *testing.T) {
+	world := newTestDaemonBridges(t)
+	status := world.forward(t, "udp", []string{"127.0.0.1"})
+	moved := netip.MustParseAddr("100.80.32.7")
+	world.backend.set(func() {
+		world.backend.onDial = func() {
+			world.backend.set(func() { world.backend.address = moved })
+			world.bridges.GrantsChanged(world.networkId)
+		}
+	})
+	conn, err := net.Dial("udp", status.LocalAddresses[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, datagram := range []string{"1", "2"} {
+		if _, err := conn.Write([]byte(datagram)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := make([]byte, 1)
+	if _, err := io.ReadFull(conn, answer); err != nil {
+		t.Fatal(err)
+	}
+	world.backend.set(func() {
+		if dialed := world.backend.dialed; string(answer) != "2" || len(dialed) != 2 || dialed[0].Addr() == moved || dialed[1].Addr() != moved {
+			t.Errorf("datagram %s came back, and it dialed %v", answer, dialed)
+		}
+	})
 }
 
 // bridge.close of a forward's own id ends that forward and files nothing: its grant stays.

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The pages a tainted run's person named, in a fetch and in a search.
+
 import (
 	"context"
 	"fmt"

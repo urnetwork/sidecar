@@ -300,6 +300,8 @@ type harnessAgent struct {
 	reviewStart harnessReviewStart
 	reviewer    *harnessDeliveryReviewer
 	amplifier   harnessAmplifier
+	// How many commands of its own the agent has ended, over all its prompts. Its amplifier holds a prompt's by digest.
+	commandCount int
 	// The immutable teacher pack whose lines this prompt actually advertised.
 	taught   HarnessTeacherPack
 	guidance harnessRepositoryGuidance
@@ -324,6 +326,8 @@ type harnessAgent struct {
 	questionPrompt harnessQuestionPromptPosition
 	// Read before publication and handed to the broker once reopening succeeds.
 	reopenedQuestions []*harnessQuestionWait
+	// The parked calls a restart takes up, watched once the agent is open (harness_wait_reopen.go).
+	reopenedParks []*harnessParkedCall
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
 	// The worker's last response and its turn in the prompt, for a meter with no tool call after it. The turn loop's own.
@@ -1174,13 +1178,19 @@ func (self *harnessQueued) isPrompt() bool {
 	return self != nil && self.job == "" && self.step == nil && !self.wake
 }
 
-// The words of the new prompts among queued, which one turn takes together, in order.
+// The words of the new prompts among queued, which one turn takes together, in order. Those whose origin is not trusted
+// stand between the markers the model reads them in (HarnessUntrustedText), or they would pass for the person's beside them.
 func harnessQueuedPrompts(queued []*harnessQueued) []string {
 	prompts := []string{}
 	for _, item := range queued {
-		if item.isPrompt() {
-			prompts = append(prompts, item.text)
+		if !item.isPrompt() {
+			continue
 		}
+		text := item.text
+		if !item.origin.Trusted() {
+			text = HarnessUntrustedText(item.origin.SenderLabel(), text)
+		}
+		prompts = append(prompts, text)
 	}
 	return prompts
 }

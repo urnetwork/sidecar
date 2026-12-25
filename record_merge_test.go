@@ -626,7 +626,13 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	source := merge.source
 	eraser, _ := source.eraserDevice()
 	admin, _ := source.eraserDevice()
-	merge.know(eraser, admin)
+	depositing, _ := source.eraserDevice()
+	writer := source.device(true)
+	// an owner's consented device deposits as it writes (§8.8's vault row)
+	sourceVault := source.fixture.Repos[source.vaultId]
+	sourceVault.Depositors = append(sourceVault.Depositors, depositing.sidecarId)
+	source.publish()
+	merge.know(eraser, admin, depositing, writer)
 	own := merge.destination.device(true)
 	ownRecord := own.open()
 	ownRef := testRecordAppend(t, ownRecord, testRecordNote(nil, "own"))
@@ -654,8 +660,12 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	merge.advance(time.Second)
 	// an erasure entry naming the destination's own entry, which the source holds no entry of
 	admin.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{admin.handChain().sealErasure(ownRef.EntryId)}, nil)
+	// two that name nothing in the source and none in the destination either: a device's that may not erase, by its own
+	// push, and an admin's that came by deposit
+	writer.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{writer.handChain().sealErasure(kept.EntryId)}, nil)
+	source.depositHand(depositing, []*sidecar.RecordSealedEntry{depositing.handChain().sealErasure(after.EntryId)})
 	sourceEntries := source.newReader(nil, nil).sync(t, source)
-	if len(sourceEntries) != 5 {
+	if len(sourceEntries) != 6 {
 		t.Fatalf("the source holds %d entries", len(sourceEntries))
 	}
 
@@ -663,7 +673,7 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Deposited != 5 || result.HeaderOnly != 1 || result.Filed != 5 || result.Refused != 0 {
+	if result.Deposited != 7 || result.HeaderOnly != 3 || result.Filed != 7 || result.Refused != 0 {
 		t.Fatalf("the merge did %+v", result)
 	}
 	reader := merge.destination.newReader(nil, nil)
@@ -672,7 +682,7 @@ func TestRecordMergeKeepsErasedEntriesErased(t *testing.T) {
 	for _, entry := range testRecordMerged(entries, source.vaultId) {
 		merged[entry.EntryId] = entry
 	}
-	if len(merged) != 5 {
+	if len(merged) != 7 {
 		t.Fatalf("the destination holds %d merged entries", len(merged))
 	}
 	if entry := merged[erased.EntryId]; entry == nil || entry.State != sidecar.RecordEntryErased || entry.Body != nil || !reader.reader.Erased(merge.destination.vaultId, erased.EntryId) {

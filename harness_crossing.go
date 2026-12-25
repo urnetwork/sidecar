@@ -80,63 +80,108 @@ func (self *harnessCrossingLock) release() {
 	self.released = nil
 }
 
-// Waits for the crossing's turn, within ctx, and answers what gives it up. It is
+// A call's turn at the crossing, which it gives up while it waits for its own response (cross).
+type harnessCrossingTurn struct {
+	run  *HarnessRun
+	wait *HarnessWait
+	held bool
+	// lets the call become a job again
+	answered func()
+}
+
+// Waits for the crossing's turn, within ctx, for the caller to release. It is
 // a call behind another call's hold on the same thing, which is the container.
 // The call becomes no job until then, however long its person takes.
-func (self *HarnessRun) takeCrossing(ctx context.Context) (func(), error) {
-	wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: self.runId, AgentId: self.agentId,
-		On: "another call's crossing between private data and the container"}
-	answered := func() {}
+func (self *HarnessRun) takeCrossing(ctx context.Context) (*harnessCrossingTurn, error) {
+	turn := &harnessCrossingTurn{run: self, answered: func() {},
+		wait: &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: self.runId, AgentId: self.agentId,
+			On: "another call's crossing between private data and the container"}}
 	if call, ok := HarnessCallFromContext(ctx); ok {
-		wait.CallId = call.ToolCallId()
-		answered = call.job.stay(ctx)
+		turn.wait.CallId = call.ToolCallId()
+		turn.answered = call.job.stay(ctx)
 	}
+	if err := turn.take(ctx); err != nil {
+		turn.answered()
+		return nil, err
+	}
+	return turn, nil
+}
+
+// Waits until the turn is this call's.
+func (self *harnessCrossingTurn) take(ctx context.Context) error {
 	for {
-		taken := self.crossingLock.take()
+		taken := self.run.crossingLock.take()
 		if taken == nil {
-			return func() {
-				self.crossingLock.release()
-				answered()
-			}, nil
+			self.held = true
+			return nil
 		}
-		if err := self.harness.Wait(ctx, wait, taken, nil); err != nil {
-			answered()
-			return nil, err
+		if err := self.run.harness.Wait(ctx, self.wait, taken, nil); err != nil {
+			return err
 		}
 	}
+}
+
+// Gives the turn up for good.
+func (self *harnessCrossingTurn) release() {
+	self.leave()
+	self.answered()
+}
+
+// Gives the turn up, where the call has it.
+func (self *harnessCrossingTurn) leave() {
+	if self.held {
+		self.held = false
+		self.run.crossingLock.release()
+	}
+}
+
+// Does what must not hold the turn, and takes it again. Nil is a crossing outside any turn.
+func (self *harnessCrossingTurn) outside(ctx context.Context, do func() error) error {
+	if self == nil {
+		return do()
+	}
+	self.leave()
+	if err := do(); err != nil {
+		return err
+	}
+	return self.take(ctx)
 }
 
 // Even a declined crossing taints conservatively. Keep the mark and the
 // opposing check serialized across a concurrent private read.
 func (self *HarnessRun) enterContainer(ctx context.Context, role harnessCrossingRole) error {
-	release, err := self.takeCrossing(ctx)
+	turn, err := self.takeCrossing(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer turn.release()
 	if err := self.runs.Taint(ctx, self.runId, harnessContainerTaint); err != nil {
 		return err
 	}
-	return self.crossing(ctx, role, false)
+	return self.crossing(ctx, role, false, turn)
 }
 
 // A tool of either class still crosses after both marks stand. Failure
 // to read the file or its authoritative reasons grants no isolated path.
-func (self *HarnessRun) crossing(ctx context.Context, role harnessCrossingRole, private bool) error {
-	err := self.cross(ctx, role, private)
+func (self *HarnessRun) crossing(ctx context.Context, role harnessCrossingRole, private bool, turn *harnessCrossingTurn) error {
+	err := self.cross(ctx, role, private, turn)
 	if errors.Is(err, errHarnessCrossingJob) {
 		return err
 	}
 	if errors.Is(err, ErrConnectionPrivateContainer) {
 		// the agent learns that it may not cross, and no more
 		self.harness.log.Infof("[harness]a crossing between private data and the container was refused: %v", err)
+		if stopped := ctx.Err(); stopped != nil {
+			// a call stopped while it asked is queued again where it only gave its room back (executeOnHost)
+			return fmt.Errorf("%w: %w", ErrConnectionPrivateContainer, stopped)
+		}
 		return ErrConnectionPrivateContainer
 	}
 	return err
 }
 
-// Decides a crossing, and says why it is refused.
-func (self *HarnessRun) cross(ctx context.Context, role harnessCrossingRole, private bool) error {
+// Decides a crossing in its turn, and says why it is refused.
+func (self *HarnessRun) cross(ctx context.Context, role harnessCrossingRole, private bool, turn *harnessCrossingTurn) error {
 	refuse := func(why string) error { return fmt.Errorf("%w: %s", ErrConnectionPrivateContainer, why) }
 	file, err := self.runs.Get(self.runId)
 	if err != nil || file == nil || file.RunId != self.runId || !file.NativeHarness ||
@@ -183,9 +228,18 @@ func (self *HarnessRun) cross(ctx context.Context, role harnessCrossingRole, pri
 		return errHarnessCrossingJob
 	}
 	if read, ok := ctx.Value(harnessEarlyJobKey{}).(*harnessEarlyRead); ok {
-		// the response's own entry is still to come, and a yes given before it would be for the one before
-		if err := read.awaitResponse(ctx, call); err != nil {
+		stands, err := read.stands()
+		if err != nil {
 			return err
+		}
+		if !stands {
+			// the response's own entry is still to come, and a yes given before it would be for the one before. What decides
+			// whether the response stands may cross itself, as a review's test does, so the read waits outside its turn
+			if err := turn.outside(ctx, func() error { return read.awaitResponse(ctx, call) }); err != nil {
+				return err
+			}
+			// others had the turn since
+			return self.cross(ctx, role, private, turn)
 		}
 	}
 	return self.askCrossing(ctx, call, role, view, private, changed)
@@ -199,7 +253,8 @@ type harnessContainerTool interface {
 
 // Asks the person for a private run's crossing into the agents' container before the call takes room on a host, which
 // other runs' calls wait for, and before a call with background: true becomes a job, whose run goes on. The tool still
-// crosses as it starts, and takes this yes there while the enclave is as they saw it.
+// crosses as it starts, and takes this yes there while the enclave is as they saw it. So does an attempt the host makes
+// again.
 func (self *HarnessCall) crossAhead(ctx context.Context, tool HarnessTool, args []byte) error {
 	container, ok := tool.(harnessContainerTool)
 	if !ok || self.run.crossingRole() == nil || !container.entersContainer(args) {

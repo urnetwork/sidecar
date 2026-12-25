@@ -923,8 +923,8 @@ func TestRecordTeamOwnersRequestIsListedOnce(t *testing.T) {
 
 // The two logs take their pushes apart, so her phone can read the team record's copy of her own request before the
 // vault's and answer that one. The answer still goes by the vault, where her laptop waits for it: filed in the team
-// record alone it reached no requester, and the vault's request stood on the phone for good (TestE2eUserNet2). An
-// approver's answer to a request the vault never holds stays in the team record.
+// record alone it would reach no requester, and the vault's request would stand on the phone for good
+// (TestE2eUserNet2). An approver's answer to a request the vault never holds stays in the team record.
 func TestRecordTeamOwnersAnswerToTheTeamRecordsCopyGoesByHerVault(t *testing.T) {
 	for _, answer := range []sidecar.RecordKind{sidecar.RecordKindApprovalDecision, sidecar.RecordKindApprovalCancel} {
 		world := newTestTeamWorld(t)

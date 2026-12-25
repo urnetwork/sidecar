@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -114,6 +115,69 @@ func TestEvsImportAndExportOutlastTheCallTimeout(t *testing.T) {
 		cli.settings.CallTimeout = callTimeout
 		if code := cli.main(t.Context(), []string{"ur", "evs", part, repoId, t.TempDir()}); code != urExitOk || !strings.Contains(stdout.String(), "evs."+part+" ended") {
 			t.Errorf("ur evs %s: %d, %q, %q", part, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+// A folder named by a relative path is the person's, against the directory they run ur in, so what they export lies
+// where they look for it: the daemon, which has another directory, is sent the absolute one, and takes no other.
+func TestUrEvsImportAndExportSendTheFolderAbsolute(t *testing.T) {
+	sent := make(chan string, 2)
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, name := range []string{urMethodEvsImport, urMethodEvsExport} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Long: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urEvsRepoParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				sent <- params.Dir
+				return &urEvsRepoReply{}, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	want, err := filepath.Abs("backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"import", "export"} {
+		cli, _, stderr := newTestUrCli(started.socketPath)
+		if code := cli.main(t.Context(), []string{"ur", "evs", part, sidecar.NewId().String(), "backup"}); code != urExitOk {
+			t.Errorf("ur evs %s: %d, %q", part, code, stderr.String())
+			continue
+		}
+		if dir := <-sent; dir != want {
+			t.Errorf("ur evs %s backup sent %q, want %q", part, dir, want)
+		}
+	}
+	for _, dir := range []string{"", "backup", "./backup"} {
+		if err := urEvsAbsoluteDir(dir); err == nil {
+			t.Errorf("the daemon takes %q for a folder", dir)
+		}
+	}
+}
+
+// What ur says of an export: every ref with its tip, and in plain words each thing that is not as the repo has it, so a
+// person who keeps the export in place of the repo knows what it lacks.
+func TestUrEvsExportLinesSayWhatIsMissing(t *testing.T) {
+	lines := urEvsExportLines(&sidecar.EvsExportResult{
+		Refs: []*sidecar.EvsExportedRef{
+			{GitRef: "refs/heads/main", Tip: sidecar.EvsGitOid{1}, Versions: 7, Rewritten: 3},
+			{GitRef: "refs/heads/work", Tip: sidecar.EvsGitOid{2}, Versions: 4,
+				Refused: []*sidecar.EvsExportRefusal{{Version: 4, Reason: "a commit by another"}},
+				Ignored: []*sidecar.EvsExportRefusal{{Version: 2, Reason: "ignored: prefix rule (1 changes)"}}},
+		},
+		LeftOut: []*sidecar.EvsExportLeftOut{{GitRef: "refs/heads/typo", Reason: "the repo holds no version of it"}},
+	})
+	said := strings.Join(lines, "\n")
+	for _, want := range []string{
+		"refs/heads/main at " + sidecar.EvsGitOid{1}.String() + ", 7 version(s)", "3 commit(s) have a new id", "a file in them was erased",
+		"version 4 refused: a commit by another", "version 2 not written whole: ignored: prefix rule (1 changes)",
+		"not exported: refs/heads/typo, the repo holds no version of it",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the export's lines lack %q:\n%s", want, said)
 		}
 	}
 }

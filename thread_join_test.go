@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Two versions of one thread, joined (thread_join.go).
+
 import (
 	"slices"
 	"testing"

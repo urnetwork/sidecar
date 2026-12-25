@@ -284,7 +284,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return abandon(err)
 	}
 	if previous != nil {
-		err := self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, credential.Replace, anchor)
+		_, err := self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, credential.Replace, anchor)
 		if err == nil && credential.Ephemeral {
 			self.keepEphemeralClose(result.Close)
 		}

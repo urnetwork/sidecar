@@ -11,7 +11,9 @@
 //	         highest free /32 of the upper /17; never x.y.z.0 or x.y.z.255 (AllocateBridgeAddress). An address a
 //	         person chooses lies in the lower /17 (ValidateBridgeAddress). The block holds 64,770
 //	upper    aliases and exposed prefixes fill the upper /17 first-fit from its bottom, aligned, while spilled hosts
-//	         take its top, and the two never overlap (AllocateBridgeUpperBlock; D-BRIDGE-20)
+//	         take its top, and the two never overlap (AllocateBridgeUpperBlock; D-BRIDGE-20). An exposed prefix whose
+//	         route drains is given to no other until the drain ends: its host still serves it, so a second route there
+//	         would share an address with a device its person stopped sharing
 //	renumber a host keeps its host bits across a block change while the old block drains (RenumberBridgeAddress)
 //	first    a network's first block, drawn at its bootstrap into its first config head, and for a head that holds
 //	         none, an older network's or one bootstrapped before the bridge shipped, by any config writer's next head
@@ -40,6 +42,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -346,21 +349,21 @@ func RenumberBridgeAddress(address uint32, block *bridge.BridgeIpv4Prefix) (uint
 
 // A prefix of the block's upper /17 for an alias (BRIDGE-M6-03) or an exposed_prefix (plan-BRIDGE-small-readings #14),
 // of the length asked, /17 to /32: first aligned fit from the upper /17's bottom. A /32 must be a usable host
-// address. Skip any candidate that overlaps an alias, an exposed prefix, a live host or a host's tombstone.
+// address. Skip any candidate that overlaps an alias, an exposed prefix, one whose route still drains at the ledger's
+// time (bridgeUpperMap), a live host or a host's tombstone.
 // ErrBridgeUpperBlockNoSpace when none fits, and ErrBridgeAddressInvalid for a length the upper /17 cannot hold.
 func AllocateBridgeUpperBlock(plan *BridgeAddressPlan, length uint32) (*bridge.BridgeIpv4Prefix, error) {
+	return AllocateBridgeUpperBlockAt(plan, length, time.UnixMilli(plan.ledger.TimeMs()))
+}
+
+// AllocateBridgeUpperBlock with the drains read at now, a filer's clock, or at the ledger's time where that is later.
+func AllocateBridgeUpperBlockAt(plan *BridgeAddressPlan, length uint32, now time.Time) (*bridge.BridgeIpv4Prefix, error) {
 	if length < 17 || 32 < length {
 		return nil, fmt.Errorf("%w: a /%d does not fit the upper /17", ErrBridgeAddressInvalid, length)
 	}
-	size := uint32(1) << (32 - length)
-	for first := bridgeUpperHostBits; first <= 0xffff; first += size {
-		if length == 32 && !bridgeHostBitsValid(first) {
-			continue
-		}
-		last := first + size - 1
-		if plan.ledger.upperRangeHolding(first, last) == nil && !plan.ledger.hostIn(first, last) {
-			return &bridge.BridgeIpv4Prefix{Address: plan.block.address | first, Length: length}, nil
-		}
+	first, ok := newBridgeUpperMapAt(plan.ledger, now.UnixMilli()).firstFit(length)
+	if !ok {
+		return nil, ErrBridgeUpperBlockNoSpace
 	}
-	return nil, ErrBridgeUpperBlockNoSpace
+	return &bridge.BridgeIpv4Prefix{Address: plan.block.address | first, Length: length}, nil
 }

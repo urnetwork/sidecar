@@ -66,7 +66,7 @@ func TestUrHarnessRunsOffersNoEmptyExpiry(t *testing.T) {
 	cli, stdout, _ := newTestUrCli("")
 	run := &sidecar.SessionRunSize{RunId: sidecar.NewId(), NodeCount: 1, NodeByteCount: 1024}
 	printUrHarnessRuns(cli, &sidecar.SessionSizes{Runs: []*sidecar.SessionRunSize{run}, Largest: []*sidecar.SessionRunSize{run}, Caps: &sidecar.SessionCapState{
-		StorageLimit: 8 << 20, NetworkCap: 7 << 20, NetworkUsed: 7 << 20, MemberShare: 1, MemberCap: 8 << 20, MemberUsed: 1 << 20, Warning: sidecar.SessionCapNetwork}})
+		StorageLimit: 8 * 1024 * 1024, NetworkCap: 7 * 1024 * 1024, NetworkUsed: 7 * 1024 * 1024, MemberShare: 1, MemberCap: 8 * 1024 * 1024, MemberUsed: 1024 * 1024, Warning: sidecar.SessionCapNetwork}})
 	out := stdout.String()
 	if !strings.Contains(out, "warning: history is near the network cap; the largest runs:\n  "+run.RunId.String()) ||
 		!strings.Contains(out, "expiring blobs frees nothing") || strings.Contains(out, "frees 0 B") {

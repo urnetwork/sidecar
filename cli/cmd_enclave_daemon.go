@@ -277,7 +277,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 	return daemon.Run(ctx)
 }
 
-// urEnclaveEgressFollow is the incarnation's egress follower (sidecar.EnclaveEgressFollower), started once it joined.
+// The incarnation's egress follower (sidecar.EnclaveEgressFollower), started once it joined.
 type urEnclaveEgressFollow struct {
 	ctx           context.Context
 	running       *sidecar.Sidecar
@@ -297,7 +297,7 @@ type urEnclaveEgressFollow struct {
 	done      chan struct{}
 }
 
-// start follows from here on, reading the config's rows through filer. A second start is the first's.
+// Follows from here on, reading the config's rows through filer. A second start is the first's.
 func (self *urEnclaveEgressFollow) start(filer *sidecar.BridgeFiler) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -330,7 +330,7 @@ func (self *urEnclaveEgressFollow) start(filer *sidecar.BridgeFiler) error {
 	return nil
 }
 
-// wake asks for a pass now, never blocking: the bridge's change callback.
+// Asks for a pass now, never blocking: the bridge's change callback.
 func (self *urEnclaveEgressFollow) wake() {
 	started := func() *sidecar.EnclaveEgressFollower {
 		self.stateLock.Lock()
@@ -342,7 +342,7 @@ func (self *urEnclaveEgressFollow) wake() {
 	}
 }
 
-// close ends the follower, joined, with none in force, before the daemon's bridges go.
+// Ends the follower, joined, with none in force, before the daemon's bridges go.
 func (self *urEnclaveEgressFollow) close() {
 	cancel, done := func() (context.CancelFunc, chan struct{}) {
 		self.stateLock.Lock()
@@ -355,7 +355,7 @@ func (self *urEnclaveEgressFollow) close() {
 	}
 }
 
-// joinUrEnclaveNetwork checks the boot's own admission and only files that sidecar's address. It answers the address and
+// Checks the boot's own admission and only files that sidecar's address. It answers the address and
 // the filer whose view the egress follows.
 func joinUrEnclaveNetwork(ctx context.Context, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, bridges *urBridgeDaemon, joined *sidecar.EnclaveGuestJoined, networkId sidecar.Id, enclaveId sidecar.Id, clock sidecar.Clock) (netip.Addr, *sidecar.BridgeFiler, error) {
 	client, err := follower.WaitStanding(ctx)
@@ -443,13 +443,13 @@ func startUrEnclaveMail(boot *urEnclaveBootState) {
 	}
 }
 
-// urEnclaveDns is the daemon's resolver at the agents' container's gateway, with its listener.
+// The daemon's resolver at the agents' container's gateway, with its listener.
 type urEnclaveDns struct {
 	done  <-chan struct{}
 	close func()
 }
 
-// startUrEnclaveDns answers container's names: private ones by the overlay's resolver on the daemon's tun, public
+// Answers container's names: private ones by the overlay's resolver on the daemon's tun, public
 // ones by the mode in force alone (sidecar.EnclaveResolver). It listens at the veth's host address, which container
 // has once it started, and answers nothing but the container.
 func startUrEnclaveDns(ctx context.Context, running *sidecar.Sidecar, bridges *urBridgeDaemon, container *sidecar.EnclaveContainer) (*urEnclaveDns, error) {
@@ -471,7 +471,7 @@ func startUrEnclaveDns(ctx context.Context, running *sidecar.Sidecar, bridges *u
 	}}, nil
 }
 
-// newUrEnclaveBridgeNetwork is wire's network with what root's control route files through: this enclave's own signer
+// wire's network with what root's control route files through: this enclave's own signer
 // over its verified log, and the expose's lookup alone, so its gate reserves no other kind here.
 func newUrEnclaveBridgeNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
 	identity := running.Identity()
@@ -498,7 +498,7 @@ func newUrEnclaveBridgeNetwork(wire *urBridgeWire, running *sidecar.Sidecar, fol
 	return network, nil
 }
 
-// startUrEnclaveListeners lists the enclave's listeners and its agents' container's for its sponsor (DESIGN-COMPUTE
+// Lists the enclave's listeners and its agents' container's for its sponsor (DESIGN-COMPUTE
 // §26.4) and opens root's control route, which maps one. The answer's close ends both.
 func startUrEnclaveListeners(ctx context.Context, boot *urEnclaveBootState, bridges *urBridgeDaemon, container *sidecar.EnclaveContainer, instance string, runtime string) (*urEnclaveControl, error) {
 	running := boot.Sidecar

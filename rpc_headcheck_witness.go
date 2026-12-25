@@ -1,7 +1,9 @@
 // §6.4's witness, stops and alarms rows as they read witnessed_at (D-TRUST-10): the refresh at the end of
 // an exchange that counts, the bound the stop reads, and the 24 h alarm. A device never witnessed runs
 // its clock from this state's first start, so a new device gets the bound's grace before its first
-// HeadCheck, and not a stop at once.
+// HeadCheck, and not a stop at once. The bound and the alarm count the time a device slept, which its
+// process's own clock leaves out, and a wall clock set back after a witness begins them again from there
+// and never waits out the difference (headStopElapsed, settleTimesWithLock).
 //
 // HeadStopState's methods, with its rules (rpc_headcheck_stop.go). No connect type appears here.
 
@@ -85,6 +87,33 @@ func (self *HeadStopState) lastWitnessWithLock() time.Time {
 	return self.unwitnessedSince
 }
 
+// How long since has been at now, by this process's own clock or by the wall clock, whichever shows more. The
+// process's clock stops while the device sleeps, so alone it would let a laptop that sleeps most of the day seal for
+// days past the bound, and the wall clock alone loses what it was set back by. Negative where both put since past now.
+func headStopElapsed(since time.Time, now time.Time) time.Duration {
+	return max(now.Sub(since), now.Round(0).Sub(since.Round(0)))
+}
+
+// Puts at now each time this state counts from that the clock now stands before: it was stamped by a clock that ran
+// ahead and has been set back, and what it stamps came before now whatever that clock said. Without it a server could
+// hide a Remove for as long as the clock had been ahead, the bound and the alarms beside it. Answers whether it moved
+// one, which the caller persists.
+func (self *HeadStopState) settleTimesWithLock(now time.Time) bool {
+	settled := false
+	settle := func(at *time.Time) {
+		if !at.IsZero() && headStopElapsed(*at, now) < 0 {
+			*at = now
+			settled = true
+		}
+	}
+	settle(&self.witnessedAt)
+	settle(&self.unwitnessedSince)
+	for _, revocation := range self.revocations {
+		settle(&revocation.since)
+	}
+	return settled
+}
+
 // Ends one exchange with peerId, once its acts have run: refreshes witnessed_at when witnessDecision
 // counts it, but only for this device's pin as it stands now, since a witness never refreshes a pin it
 // did not reconcile; and lets the revoker see the pin the peer holds. message is what the peer sent and
@@ -154,7 +183,7 @@ func (self *HeadStopState) witnessTickWithLock(now time.Time, myPinBytes []byte)
 		return nil, time.Time{}, false
 	}
 	interval := self.env.Settings.HeadCheckInterval
-	alarmAt := self.lastWitnessWithLock().Add(HeadCheckUnwitnessedAlarmTimeout)
+	alarmAt := now.Add(HeadCheckUnwitnessedAlarmTimeout - headStopElapsed(self.lastWitnessWithLock(), now))
 	switch {
 	case self.unwitnessedWake.IsZero():
 		if 0 < interval && !now.Before(alarmAt.Add(interval)) {

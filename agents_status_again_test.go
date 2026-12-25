@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An agent's status written again where evs refused it or another write came first.
+
 import (
 	"context"
 	"errors"

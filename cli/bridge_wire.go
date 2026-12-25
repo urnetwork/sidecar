@@ -612,7 +612,8 @@ type urBridgeDaemon struct {
 	coreClockChecks   map[uint64]func()
 	coreClockCheckSeq uint64
 	tun               *urTun
-	// the network whose tun ended with a retired bridge, which comes back up over the one built next; nil for none
+	// the network whose tun ended with a retired bridge, which comes back up over the one built next (returnOwedTun);
+	// nil for none
 	owedTun *sidecar.Id
 	closed  bool
 	// what the last judgment found
@@ -673,6 +674,11 @@ func newUrBridgeDaemon(ctx context.Context, args *urBridgeDaemonArgs) *urBridgeD
 	}
 	if self.clock == nil {
 		self.clock = sidecar.RealClock{}
+	}
+	if system, ok := self.system.(urTunPastEndSystem); ok {
+		// one daemon runs an instance, and it starts with no tun: what the resolver holds of the instance's is a past
+		// daemon's, which did not live to take it off
+		system.ClearPastEnd(urTunDeviceName(self.instance, self.settings.DeviceNameByteCount))
 	}
 	go self.runSharedBlocks()
 	if args.ResumeWatch != nil {
@@ -795,15 +801,33 @@ func (self *urBridgeDaemon) retireWithLock(network *urBridgeNetwork) {
 	self.log.Infof("[bridge]%s its follower closed: its bridge is built again over the next", network.networkId)
 }
 
-// Whether a tun is owed over the network's new bridge, which the caller brings up: answered once.
-func (self *urBridgeDaemon) takeOwedTun(networkId sidecar.Id) bool {
+// Whether the network's tun ended with its last bridge, and has neither come back since nor been taken down.
+func (self *urBridgeDaemon) owesTun(networkId sidecar.Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.owedTun == nil || *self.owedTun != networkId {
-		return false
+	return self.owedTun != nil && *self.owedTun == networkId && self.tun == nil && !self.closed
+}
+
+// Brings the tun the network is owed up again over the bridge that follows its config now, and answers the failure
+// after which it is still owed, for follow to try again: a resolver or a device away for a moment must not take a
+// computer that was on the network off it, with a line in the log alone to say so. Nil once it is up, or owed no more:
+// ur tun down ends the debt, ur tun pays it, and an app's bridge that holds the block by now takes it over, as it ends
+// a tun that asks to come up (§17.11's yield).
+func (self *urBridgeDaemon) returnOwedTun(networkId sidecar.Id, running *sidecar.Sidecar) error {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	if !self.owesTun(networkId) {
+		return nil
 	}
-	self.owedTun = nil
-	return self.tun == nil
+	_, err := self.tunUpWithLock(networkId, running, nil)
+	if errors.Is(err, errUrTunYield) {
+		self.log.Warningf("[tun]%s does not come back over the network's new bridge: %s", networkId, err)
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.owedTun = nil
+		return nil
+	}
+	return err
 }
 
 // Brings the instance's tun up over the network's bridge, or answers it as it is when it carries that network
@@ -813,11 +837,16 @@ func (self *urBridgeDaemon) takeOwedTun(networkId sidecar.Id) bool {
 // in its VPN component whenever that runs (owner decision 197), so a route inside the block on another interface is
 // its.
 func (self *urBridgeDaemon) tunUp(networkId sidecar.Id, running *sidecar.Sidecar, change *urTunChoiceChange) (*urTunStatus, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	return self.tunUpWithLock(networkId, running, change)
+}
+
+// tunUp's body, under operationLock.
+func (self *urBridgeDaemon) tunUpWithLock(networkId sidecar.Id, running *sidecar.Sidecar, change *urTunChoiceChange) (*urTunStatus, error) {
 	if self.system == nil {
 		return nil, errUrTunPlatform
 	}
-	self.operationLock.Lock()
-	defer self.operationLock.Unlock()
 	current := func() *urTun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -875,6 +904,7 @@ func (self *urBridgeDaemon) tunUp(networkId sidecar.Id, running *sidecar.Sidecar
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.tun = tun
+		self.owedTun = nil
 	}()
 	// the device can send into the overlay now, so its discovery watches (§17.7.1's viewer row), and a Linux
 	// advertising proxy answers on the tun's link
@@ -903,18 +933,19 @@ func (self *urBridgeDaemon) forgetTun(tun *urTun, reason error) {
 	}
 }
 
-// Ends the tun, removing its routes. False when none was up.
+// Ends the tun, removing its routes, or the wait of one that was to come back. False when there was neither.
 func (self *urBridgeDaemon) tunDown() bool {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
-	tun := func() *urTun {
+	tun, owed := func() (*urTun, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		owed := self.owedTun != nil
 		self.owedTun = nil
-		return self.tun
+		return self.tun, owed
 	}()
 	if tun == nil {
-		return false
+		return owed
 	}
 	tun.close()
 	return true
@@ -988,7 +1019,8 @@ func (self *urBridgeDaemon) close() {
 // asks. Called again for the follower that replaces a closed one, whose bridge is then retired for a new one, the tun
 // it carried up again. Waits on a goroutine close joins; a follower that never stands, or a daemon that closes first,
 // builds nothing, and a build that fails is logged and left to the next command that asks for the bridge (ur tun, ur
-// tun ip).
+// tun ip). A tun that does not come up again is tried every SyncRetryInterval for as long as the network is owed it and
+// this follower is the network's, the bridge built with it where that is what failed.
 func (self *urBridgeDaemon) follow(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower) {
 	if running == nil || follower == nil || self.build == nil {
 		return
@@ -1016,13 +1048,27 @@ func (self *urBridgeDaemon) follow(running *sidecar.Sidecar, follower *sidecar.S
 		if err != nil && !errors.Is(err, errUrTunClosed) {
 			self.log.Warningf("[bridge]%s no bridge was built as the network's follower stood: %s", networkId, err)
 		}
-		if err == nil && self.takeOwedTun(networkId) {
-			if _, err := self.tunUp(networkId, running, nil); err != nil {
-				self.log.Warningf("[tun]%s did not come back over the network's new bridge: %s", networkId, err)
-			}
-		}
+		tunErr := self.returnOwedTun(networkId, running)
 		if self.onFollowBuilt != nil {
 			self.onFollowBuilt(networkId, err)
+		}
+		// said once for each failure, not at each try
+		said := ""
+		for tunErr != nil {
+			if message := tunErr.Error(); message != said {
+				said = message
+				self.log.Warningf("[tun]%s did not come back over the network's new bridge, and is tried again: %s", networkId, message)
+			}
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-self.clock.After(self.settings.SyncRetryInterval):
+			}
+			if running.ConfigFollower() != follower {
+				// the follower that replaces this one takes the tun up
+				return
+			}
+			tunErr = self.returnOwedTun(networkId, running)
 		}
 	}()
 }

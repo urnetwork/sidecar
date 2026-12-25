@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -19,7 +20,7 @@ func TestHarnessHostStatusReadsBackWhole(t *testing.T) {
 	server.know(harnessHostStatusPath(id))
 	sample := testHarnessHostSample(world.core.clock, id)
 	sample.At = sample.At.UTC()
-	sample.Accelerators = []HarnessHostAccelerator{{Kind: "gpu", Model: "Synthetic GPU", Memory: 24 << 30}}
+	sample.Accelerators = []HarnessHostAccelerator{{Kind: "gpu", Model: "Synthetic GPU", Memory: 24 * 1024 * 1024 * 1024}}
 	sample.FirstToken, sample.SoloFirstToken, sample.Speed = 310*time.Millisecond, 250*time.Millisecond, 41.5
 	kept := func(want HarnessHostSample) {
 		t.Helper()
@@ -98,6 +99,122 @@ func TestHarnessHostsFailedReadLeavesItsStatusDue(t *testing.T) {
 	world.harness.hostSaves.Wait()
 	if at := <-saves; !at.Equal(due) || len(saves) != 0 {
 		t.Fatalf("the status was kept at %s and %d times more, want the run's end at %s alone", at, len(saves), due)
+	}
+}
+
+// DUE-18. Helpers launched one after another on one device keep its status together: the first run to start writes it, the
+// starts and ends of the others within a sample interval are one write more, and the last run to end writes it at once.
+func TestHarnessHostsRunsShareOneStatus(t *testing.T) {
+	const runCount = 20
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	settings := world.harness.settings.Hosts
+	saves := make(chan time.Time, 4*runCount)
+	pool, err := NewHarnessHostPool(settings, world.clock, HarnessHostSource{SidecarId: Id{1}, Local: true,
+		Allowed: func(ctx context.Context) bool { return ctx.Err() == nil },
+		Sample: func(context.Context) (*HarnessHostSample, error) {
+			sample := testHarnessHostSample(world.clock, Id{1})
+			return &sample, nil
+		},
+		Save: func(ctx context.Context, sample HarnessHostSample) error {
+			saves <- sample.At
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.harness.hosts = pool
+	kept := func(when string, want ...time.Time) {
+		t.Helper()
+		world.harness.hostSaves.Wait()
+		got := []time.Time{}
+		for 0 < len(saves) {
+			got = append(got, <-saves)
+		}
+		if !slices.EqualFunc(got, want, time.Time.Equal) {
+			t.Fatalf("%s: the status was kept at %v, want %v", when, got, want)
+		}
+	}
+	// moves to the next report of each of count runs, and waits until all have made it
+	next := func(count int) time.Time {
+		t.Helper()
+		for i := range 2 {
+			if err := world.clock.AwaitTimers(t.Context(), count); err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				world.clock.Advance(settings.SampleInterval)
+			}
+		}
+		return world.clock.Now()
+	}
+	started := world.clock.Now()
+	stops := []func(){}
+	for range runCount {
+		stops = append(stops, agent.reportHosts(t.Context()))
+	}
+	kept("as the runs start", started)
+	due := next(runCount)
+	kept("at the next report", due)
+	next(runCount)
+	kept("at the report after it, with nothing new")
+	for _, stop := range stops[1:] {
+		stop()
+	}
+	kept("as all runs but one end")
+	due = next(1)
+	kept("at the next report of the run that goes on", due)
+	stops[0]()
+	kept("as the last run ends", due)
+}
+
+// DUE-18. A run that ends while its write of the device's status is under way leaves the status to the runs that go on.
+func TestHarnessHostsStatusOutlivesTheRunThatWroteIt(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	settings := world.harness.settings.Hosts
+	begun, saves := make(chan struct{}), make(chan time.Time, 4)
+	first := true
+	pool, err := NewHarnessHostPool(settings, world.clock, HarnessHostSource{SidecarId: Id{1}, Local: true,
+		Allowed: func(ctx context.Context) bool { return ctx.Err() == nil },
+		Sample: func(context.Context) (*HarnessHostSample, error) {
+			sample := testHarnessHostSample(world.clock, Id{1})
+			return &sample, nil
+		},
+		Save: func(ctx context.Context, sample HarnessHostSample) error {
+			if first {
+				first = false
+				close(begun)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			saves <- sample.At
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.harness.hosts = pool
+	stopFirst := agent.reportHosts(t.Context())
+	<-begun
+	stop := agent.reportHosts(t.Context())
+	stopFirst()
+	world.harness.hostSaves.Wait()
+	if len(saves) != 0 {
+		t.Fatal("the run that ended wrote the status while another goes on")
+	}
+	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	due := world.clock.Now().Add(settings.SampleInterval)
+	world.clock.Advance(settings.SampleInterval)
+	if at := <-saves; !at.Equal(due) {
+		t.Fatalf("the status was kept at %s, want the other run's next report at %s", at, due)
+	}
+	stop()
+	world.harness.hostSaves.Wait()
+	if at := <-saves; !at.Equal(due) || len(saves) != 0 {
+		t.Fatalf("the status was kept at %s and %d times more, want the last run's end at %s alone", at, len(saves), due)
 	}
 }
 

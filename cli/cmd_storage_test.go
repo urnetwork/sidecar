@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -186,6 +187,28 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		!strings.Contains(left, "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them") {
 		t.Errorf("a network's store beside changes for another: %q", left)
 	}
+	// queued changes that ended refused: the newest by name, with nothing in it that a terminal would act on
+	for want, state := range map[string]*sidecar.DaemonStorageState{
+		"refused:    3 changes did not go through, the newest: a.txt in notes was not saved (REPO_DELETED), and this device does not try again: make the change again where it is still needed": {
+			Mode: "network", Holder: "nas", Refused: 3, RefusedRepo: "no\x1btes", RefusedPath: "a\x1b.txt", RefusedCode: "REPO_DELETED",
+		},
+		"refused:    a message for notes may have arrived or not, and this device does not send it again: ask there before you do": {
+			Mode: "hosted", Refused: 1, RefusedRepo: "notes", RefusedCode: sidecar.EvsQueueCodeUncertain,
+		},
+		"refused:    a message was not saved (EVS_QUEUE_CONTENT), and this device does not try again: send it again where it is still needed": {
+			Mode: "island", HolderThis: true, Refused: 1, RefusedCode: sidecar.EvsQueueCodeContent,
+		},
+	} {
+		if lines := urStorageStatusLines(state); !slices.Contains(lines, want) {
+			t.Errorf("got %q, want the line %q", lines, want)
+		}
+	}
+	// a device that waits for its approval has no holder that could be away
+	for mode, want := range map[string]string{"island": "holder:     a device not known yet", "network": "holder:     a device not known yet"} {
+		if lines := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: mode}); !slices.Contains(lines, want) {
+			t.Errorf("%s with no holder known: %q", mode, lines)
+		}
+	}
 	// this device as the store indexer, its cache not shown
 	this := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", HolderThis: true, CacheBytes: 1})
 	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {
@@ -197,9 +220,18 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		t.Errorf("hosted: %q", hosted)
 	}
 	// a plan that began while a device still holds the store: the move that waits is told there too
-	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 << 10})
+	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 * 1024})
 	if len(upgraded) != 3 || upgraded[2] != "migrations: 1, the newest pending; 2 KiB of local content waits to move" {
 		t.Errorf("hosted with a store still to move: %q", upgraded)
+	}
+	// and what waits for a store used before, and what an import took, which no hosted store takes either
+	hosted = urStorageStatusLines(&sidecar.DaemonStorageState{
+		Mode: "hosted", Left: 3, ImportKept: 1, ImportExportMs: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC).UnixMilli(),
+	})
+	if len(hosted) != 4 ||
+		hosted[2] != "older:      this storage came back from the export of 2026-03-02, and what was made after it is not in it; this device keeps 1 change of it aside: ur storage left shows them" ||
+		hosted[3] != "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them" {
+		t.Errorf("hosted with changes for a store used before: %q", hosted)
 	}
 }
 

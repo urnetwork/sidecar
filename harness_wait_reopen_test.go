@@ -1,0 +1,266 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// A person's decision reaches the call it is about, whatever became of the daemon that parked it (DESIGN-COMPUTE §34.6,
+// Q-PAR-8).
+package sidecar
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// An outward effect whose yes rests on facts beside its action, which no restart keeps.
+type testParkedFactsEffect struct {
+	harnessTestEffect
+}
+
+func (self *testParkedFactsEffect) yesFacts() []harnessYesFact {
+	return []harnessYesFact{{What: harnessYesSettings, Sum: "as shown"}}
+}
+
+func (self *testParkedFactsEffect) askedWith([]harnessYesFact) {}
+
+// One parked call whose daemon can be restarted: the approvals, the gate, the run's record and its threads outlive it.
+type testParkedDaemon struct {
+	approval *harnessApprovalWorld
+	world    *harnessTestWorld
+	args     HarnessArgs
+	threads  *ThreadStore
+	harness  *Harness
+	agent    *harnessAgent
+	view     *HarnessParkedCall
+}
+
+// Parks one call, which asks for effect's approval, and lets its turn end.
+func newTestParkedDaemon(t *testing.T, effect SidecarEffect) *testParkedDaemon {
+	t.Helper()
+	approval := newHarnessApprovalWorld(t, nil)
+	request := approval.request(t)
+	if effect != nil {
+		request.Effect = effect
+	}
+	spec := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "held", tier: HarnessToolTierOutward,
+		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) {
+			again := *request
+			return &again, nil
+		}}}, false, HarnessProfileLocal)
+	tools := map[string]*HarnessToolSpec{spec.Name: spec}
+	store, _ := newThreadTestStore(nil)
+	openRuns := newHarnessTestOpenRuns()
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Gate: approval.gate, Approvals: approval.approvals, Threads: store, OpenRuns: openRuns})
+	approval.gate.runs = world.runs
+	daemon := &testParkedDaemon{approval: approval, world: world, threads: store, harness: world.harness,
+		args: HarnessArgs{Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs, Clock: world.clock, Tools: tools,
+			TurnHooks: map[string]HarnessTurnHook{}, OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal},
+			Gate: approval.gate, Approvals: approval.approvals, Threads: store, RunBudgets: world.runBudgets}}
+	daemon.agent = world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, daemon.agent)
+	world.router.script(harnessToolsCall([3]string{"send", spec.Name, "{}"}), harnessTextCall("Waiting."))
+	harnessPromptIdle(t, daemon.agent, "send a note")
+	parked := log.until(t, HarnessEventCallParked)
+	daemon.view = parked[len(parked)-1].ParkedCall()
+	log.until(t, HarnessEventAgentSettled)
+	if err := daemon.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return daemon
+}
+
+// Stops the daemon and starts the next one, which takes its run up.
+func (self *testParkedDaemon) restart(t *testing.T) {
+	t.Helper()
+	self.harness.Close()
+	self.start(t)
+}
+
+// Starts a daemon on what the last one left.
+func (self *testParkedDaemon) start(t *testing.T) {
+	t.Helper()
+	args := self.args
+	args.WorkspaceParent = t.TempDir()
+	harness, err := NewHarness(&args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(harness.Close)
+	harness.reviewSettings = harnessTestSingleWorkerSettings
+	reopened, err := harness.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 || reopened[0].Id() != self.agent.Id() {
+		t.Fatalf("reopened %d agents: %v", len(reopened), err)
+	}
+	self.harness, self.agent = harness, reopened[0].(*harnessAgent)
+}
+
+// Waits until no parked call is left and its message has been read.
+func (self *testParkedDaemon) settled(t *testing.T) {
+	t.Helper()
+	self.agent.parkedWorkers.Wait()
+	if err := self.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if left := self.harness.ParkedCalls(self.agent.run.Id()); len(left) != 0 {
+		t.Fatalf("still parked: %+v", left)
+	}
+}
+
+// What the model read last.
+func (self *testParkedDaemon) heard() string {
+	calls := self.world.router.made()
+	messages := calls[len(calls)-1].Messages
+	return messages[len(messages)-1].Text()
+}
+
+// The one thread of the parked call.
+func (self *testParkedDaemon) thread(t *testing.T) *Thread {
+	t.Helper()
+	versions, err := self.threads.List(t.Context())
+	if err != nil || len(versions) != 1 || versions[0].Thread.What != ThreadWhatParkedCall {
+		t.Fatalf("threads %+v: %v", versions, err)
+	}
+	return versions[0].Thread
+}
+
+// The person approves while the daemon is down. The next one runs the call once and tells the agent, and the one after
+// that does neither again.
+func TestHarnessParkedCallApprovedWhileDaemonDown(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	daemon.harness.Close()
+	if thread := daemon.thread(t); !thread.State.Counted() {
+		t.Fatalf("the stopped daemon closed the waiting call's thread: %+v", thread)
+	}
+	daemon.approval.approvals.decide(daemon.view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	daemon.world.router.script(harnessTextCall("Sent."))
+	daemon.start(t)
+	daemon.settled(t)
+	if runs := daemon.approval.effect.count(); runs != 1 {
+		t.Fatalf("the approved call ran %d times", runs)
+	}
+	if heard := daemon.heard(); !strings.Contains(heard, "Your call send (held, which waited on your approval of held") || !strings.Contains(heard, "it was approved and ran") {
+		t.Fatalf("the agent heard %q", heard)
+	}
+	if thread := daemon.thread(t); thread.State != ThreadStateFinished || thread.Close == nil || thread.Close.Text != "approved, and the action ran" {
+		t.Fatalf("the decided call's thread %+v", thread)
+	}
+	calls := len(daemon.world.router.made())
+	daemon.restart(t)
+	daemon.settled(t)
+	if runs := daemon.approval.effect.count(); runs != 1 || len(daemon.world.router.made()) != calls {
+		t.Fatalf("a further restart ran the call again: %d runs, %d model calls", runs, len(daemon.world.router.made())-calls)
+	}
+}
+
+// A restart leaves the call as it was: the same id, request and expiry, nothing run. Its decision then counts, a denial
+// as well as a yes.
+func TestHarnessParkedCallWaitsOverRestart(t *testing.T) {
+	for _, decision := range []ApprovalStatusState{ApprovalStatusApproved, ApprovalStatusDenied} {
+		daemon := newTestParkedDaemon(t, nil)
+		calls := len(daemon.world.router.made())
+		daemon.restart(t)
+		waiting := daemon.harness.ParkedCalls(daemon.agent.run.Id())
+		if len(waiting) != 1 || waiting[0].Id != daemon.view.Id || waiting[0].ApprovalId != daemon.view.ApprovalId ||
+			!waiting[0].Expires.Equal(daemon.view.Expires) || waiting[0].WaitingOn != daemon.view.WaitingOn {
+			t.Fatalf("after the restart %+v, before it %+v", waiting, daemon.view)
+		}
+		if daemon.approval.effect.count() != 0 || len(daemon.world.router.made()) != calls {
+			t.Fatal("the restart alone ran something")
+		}
+		daemon.world.router.script(harnessTextCall("Understood."))
+		daemon.approval.approvals.decide(daemon.view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, decision)
+		daemon.settled(t)
+		runs, told := 1, "it was approved and ran"
+		if decision == ApprovalStatusDenied {
+			runs, told = 0, "the person denied it, so it did not run"
+		}
+		if daemon.approval.effect.count() != runs || !strings.Contains(daemon.heard(), told) {
+			t.Fatalf("%s: %d runs, the agent heard %q", decision, daemon.approval.effect.count(), daemon.heard())
+		}
+	}
+}
+
+// A call nobody decided expires at the time it was given, not at one the restart gave it.
+func TestHarnessParkedCallExpiresOverRestart(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	daemon.harness.Close()
+	daemon.world.clock.Advance(daemon.view.Expires.Sub(daemon.world.clock.Now()) + time.Minute)
+	daemon.world.router.script(harnessTextCall("Understood."))
+	daemon.start(t)
+	daemon.settled(t)
+	if heard := daemon.heard(); daemon.approval.effect.count() != 0 || !strings.Contains(heard, "no decision came by") {
+		t.Fatalf("%d runs, the agent heard %q", daemon.approval.effect.count(), heard)
+	}
+}
+
+// What the person dropped stays dropped: a late approval finds no call to run after a restart either.
+func TestHarnessParkedCallDroppedBeforeRestart(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	runId := daemon.agent.run.Id()
+	if !daemon.harness.parked.withdraw(daemon.agent.id, runId, daemon.view.Id, Id{}) {
+		t.Fatal("the waiting call was not withdrawn")
+	}
+	daemon.agent.parkedWorkers.Wait()
+	calls := len(daemon.world.router.made())
+	daemon.approval.approvals.decide(daemon.view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	daemon.restart(t)
+	daemon.settled(t)
+	if daemon.approval.effect.count() != 0 || len(daemon.world.router.made()) != calls {
+		t.Fatalf("the dropped call ran %d times", daemon.approval.effect.count())
+	}
+}
+
+// A yes that rested on more than the action can't be held to it after a restart, so nothing runs, and the agent and
+// the thread don't wait on.
+func TestHarnessParkedCallLostAtRestart(t *testing.T) {
+	effect := &testParkedFactsEffect{}
+	daemon := newTestParkedDaemon(t, effect)
+	daemon.world.router.script(harnessTextCall("Understood."))
+	daemon.restart(t)
+	daemon.settled(t)
+	if heard := daemon.heard(); effect.count() != 0 || !strings.Contains(heard, "the daemon restarted while it waited, so it did not run") {
+		t.Fatalf("%d runs, the agent heard %q", effect.count(), heard)
+	}
+	if thread := daemon.thread(t); thread.State.Counted() {
+		t.Fatalf("the lost call's thread still waits: %+v", thread)
+	}
+}
+
+// A call's record is written beside the run, so it can follow a message whose parent it shares. The run goes on from
+// the message, not from the record.
+func TestHarnessReopenGoesOnPastParkedRecord(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	runId := daemon.agent.run.Id()
+	nodes, err := daemon.args.RunReader.Nodes(t.Context(), runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := slices.IndexFunc(nodes, func(node *HarnessJournalNode) bool {
+		message := node.Entry.Message()
+		return message != nil && message.Role() == HarnessPiRoleAssistant && message.Text() == "Waiting."
+	})
+	if last < 0 {
+		t.Fatal("the last reply is not on record")
+	}
+	parent, _ := nodes[last].Entry.ParentId()
+	data, err := json.Marshal(&harnessTimedPark{Run: runId, Agent: daemon.agent.id, Call: "other", Tool: "held", Parked: NewId(), Pass: AgentWorkLater, Withdrawn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), parent, daemon.world.clock.Now(), harnessTimedParkEntry, data)
+	if err := daemon.world.journal.Journal(t.Context(), &HarnessJournalNode{RunId: runId, AgentId: daemon.agent.id, Entry: late}); err != nil {
+		t.Fatal(err)
+	}
+	daemon.restart(t)
+	daemon.world.router.script(harnessTextCall("Yes."))
+	harnessPromptIdle(t, daemon.agent, "are you still there?")
+	if err := daemon.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := daemon.world.router.made()
+	if !slices.ContainsFunc(calls[len(calls)-1].Messages, func(message *InferMessage) bool { return message.Text() == "Waiting." }) {
+		t.Fatal("the reopened run lost its last reply")
+	}
+}

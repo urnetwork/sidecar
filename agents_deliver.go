@@ -648,94 +648,104 @@ func agentBusyWait(agent AgentName) *HarnessWait {
 	return &HarnessWait{Row: "K-61", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsCall, On: string(agent) + "'s next turn"}
 }
 
-// Hands a thread's untaken messages to the recipients they are for, in (seq, id) order.
+// Hands a thread's untaken messages to the recipients they are for. With the first failure, each recipient that could be
+// handed its own: one agent whose run or record fails keeps the thread from no other.
 func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPlace, targets []*agentWatchTarget, repoId Id, thread *AgentThreadRead) error {
+	var firstErr error
 	for _, target := range targets {
-		closed := false
-		for i, message := range thread.Messages {
-			if closed {
+		if err := self.deliverThreadTo(ctx, place, target, repoId, thread); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// Hands a thread's untaken messages for target to it, in (seq, id) order.
+func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsPlace, target *agentWatchTarget, repoId Id, thread *AgentThreadRead) error {
+	closed := false
+	for i, message := range thread.Messages {
+		if closed {
+			break
+		}
+		if message.Message.Kind == AgentMessageKindClose {
+			closed = true
+		}
+		if !self.addressed(place, target, repoId, message) {
+			continue
+		}
+		if agentManagementSubject(message.Message.Subject) {
+			if !target.person && self.args.management != nil {
+				self.args.management(ctx, message)
+			}
+			continue
+		}
+		if !target.person && self.args.Delivery == nil {
+			continue
+		}
+		key := agentInboxReceiptKey{agent: target.name, thread: thread.Thread, message: message.Message.Id}
+		// before the record, which is written before a receipt goes
+		if receipt := self.client.inboxReceipt(key); receipt != nil {
+			if err := receipt.settle(); err != nil {
+				return err
+			}
+			self.hold(key, agentBusyWait(target.name))
+			continue
+		}
+		taken, err := self.taken.Taken(target.name, thread.Thread, message.Message.Id)
+		if err != nil {
+			return err
+		}
+		if taken {
+			delete(self.heldLast, key)
+			continue
+		}
+		if target.person {
+			self.args.Person(agentThreadMessageOf(message))
+			if err := self.taken.Take(target.name, thread.Thread, message.Message.Id); err != nil {
+				return err
+			}
+			continue
+		}
+		if !self.args.Delivery.RunOpen(target.name) {
+			// waits in the inbox for the run to reopen (Untaken)
+			self.hold(key, &HarnessWait{Row: "K-62", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: string(target.name) + "'s run to open again"})
+			continue
+		}
+		// from outside the member it wakes only an answer to the agent's own thread, and otherwise waits for a turn
+		// its person drives (agents_wake.go's outside row)
+		outside, answers := AgentWakeOutside(place.memberId, target.card, thread, i)
+		if outside && !answers && !self.limiter.PersonTurn(target.name) {
+			self.hold(key, &HarnessWait{Row: "K-63", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "a turn " + string(target.name) + "'s person drives"})
+			continue
+		}
+		wake := !outside || answers
+		if wake {
+			allowed, refusal := self.limiter.Allow(target.name, agentWakeSender(message), i+1, self.clock.Now())
+			if !allowed {
+				// the delivery stops queuing, the status says so, and the message waits for the person's turn
+				if self.args.Limited != nil {
+					self.args.Limited(target.name, refusal)
+				}
 				break
 			}
-			if message.Message.Kind == AgentMessageKindClose {
-				closed = true
-			}
-			if !self.addressed(place, target, repoId, message) {
-				continue
-			}
-			if agentManagementSubject(message.Message.Subject) {
-				if !target.person && self.args.management != nil {
-					self.args.management(ctx, message)
-				}
-				continue
-			}
-			if !target.person && self.args.Delivery == nil {
-				continue
-			}
-			key := agentInboxReceiptKey{agent: target.name, thread: thread.Thread, message: message.Message.Id}
-			// before the record, which is written before a receipt goes
-			if receipt := self.client.inboxReceipt(key); receipt != nil {
-				if err := receipt.settle(); err != nil {
-					return err
-				}
-				self.hold(key, agentBusyWait(target.name))
-				continue
-			}
-			taken, err := self.taken.Taken(target.name, thread.Thread, message.Message.Id)
-			if err != nil {
-				return err
-			}
-			if taken {
-				delete(self.heldLast, key)
-				continue
-			}
-			if target.person {
-				self.args.Person(agentThreadMessageOf(message))
-				if err := self.taken.Take(target.name, thread.Thread, message.Message.Id); err != nil {
-					return err
-				}
-				continue
-			}
-			if !self.args.Delivery.RunOpen(target.name) {
-				// waits in the inbox for the run to reopen (Untaken)
-				self.hold(key, &HarnessWait{Row: "K-62", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: string(target.name) + "'s run to open again"})
-				continue
-			}
-			// from outside the member it wakes only an answer to the agent's own thread, and otherwise waits for a turn
-			// its person drives (agents_wake.go's outside row)
-			outside, answers := AgentWakeOutside(place.memberId, target.card, thread, i)
-			if outside && !answers && !self.limiter.PersonTurn(target.name) {
-				self.hold(key, &HarnessWait{Row: "K-63", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "a turn " + string(target.name) + "'s person drives"})
-				continue
-			}
-			wake := !outside || answers
-			if wake {
-				allowed, refusal := self.limiter.Allow(target.name, agentWakeSender(message), i+1, self.clock.Now())
-				if !allowed {
-					// the delivery stops queuing, the status says so, and the message waits for the person's turn
-					if self.args.Limited != nil {
-						self.args.Limited(target.name, refusal)
-					}
-					break
-				}
-			}
-			receipt := self.handReceipt(key)
-			err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Taints: message.Trust.Taints(), receipt: receipt})
-			if err != nil {
-				receipt.release()
-				return err
-			}
-			if receipt.isKept() {
-				// the run takes it as it journals it
-				self.hold(key, agentBusyWait(target.name))
-				continue
-			}
-			err = self.taken.Take(target.name, thread.Thread, message.Message.Id)
-			receipt.release()
-			if err != nil {
-				return err
-			}
-			delete(self.heldLast, key)
 		}
+		receipt := self.handReceipt(key)
+		err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Taints: message.Trust.Taints(), receipt: receipt})
+		if err != nil {
+			receipt.release()
+			return err
+		}
+		if receipt.isKept() {
+			// the run takes it as it journals it
+			self.hold(key, agentBusyWait(target.name))
+			continue
+		}
+		err = self.taken.Take(target.name, thread.Thread, message.Message.Id)
+		receipt.release()
+		if err != nil {
+			return err
+		}
+		delete(self.heldLast, key)
 	}
 	return nil
 }

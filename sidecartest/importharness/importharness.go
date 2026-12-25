@@ -278,7 +278,7 @@ func hasFlag(argv []string, flag string, value string) bool {
 	return 0 <= at && at+1 < len(argv) && argv[at+1] == value
 }
 
-// member decodes one member of a line, its zero value where it is not there or of another kind.
+// Decodes one member of a line, its zero value where it is not there or of another kind.
 func member[T any](line map[string]json.RawMessage, name string) T {
 	var value T
 	_ = json.Unmarshal(line[name], &value)

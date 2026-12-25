@@ -753,29 +753,50 @@ func (self *bridgePolicyState) matchMap(addr netip.Addr, port uint16, protocolNu
 	return nil
 }
 
-// The first served subnet whose exposed prefix holds the address at now, and the address it remaps to.
+// The served subnet whose exposed prefix holds the address at now, and the address it remaps to: the first in force,
+// else the first that drains. A range withdrawn may be given to another route while the old one still drains, so a new
+// flow to it is the new route's, never the device's behind the old; and a flow opened under a draining row ends with
+// its drain, which one opened beside a route in force must not.
 func (self *bridgePolicyState) matchExposed(addr netip.Addr, now time.Time) (*bridgePolicyServed, netip.Addr) {
 	if self.lapsedInPreviousBlock(addr, now) {
 		return nil, netip.Addr{}
 	}
+	var match *bridgePolicyServed
 	for _, served := range self.served {
 		if served.exit || !served.exposed.IsValid() || !served.exposed.Contains(addr) || !served.admits(now) {
 			continue
 		}
-		offset := bridgeAddrUint32(addr) - bridgeAddrUint32(served.exposed.Addr())
-		return served, bridgeRuleAddr(bridgeAddrUint32(served.prefix.Addr()) + offset)
-	}
-	return nil, netip.Addr{}
-}
-
-// The first served subnet whose prefix holds the address at now; nil for none.
-func (self *bridgePolicyState) matchServed(addr netip.Addr, now time.Time) *bridgePolicyServed {
-	for _, served := range self.served {
-		if !served.exit && served.prefix.Contains(addr) && served.admits(now) {
-			return served
+		if served.drainEnd.IsZero() {
+			match = served
+			break
+		}
+		if match == nil {
+			match = served
 		}
 	}
-	return nil
+	if match == nil {
+		return nil, netip.Addr{}
+	}
+	offset := bridgeAddrUint32(addr) - bridgeAddrUint32(match.exposed.Addr())
+	return match, bridgeRuleAddr(bridgeAddrUint32(match.prefix.Addr()) + offset)
+}
+
+// The served subnet whose prefix holds the address at now, the first in force, else the first that drains, as
+// matchExposed takes one; nil for none.
+func (self *bridgePolicyState) matchServed(addr netip.Addr, now time.Time) *bridgePolicyServed {
+	var draining *bridgePolicyServed
+	for _, served := range self.served {
+		if served.exit || !served.prefix.Contains(addr) || !served.admits(now) {
+			continue
+		}
+		if served.drainEnd.IsZero() {
+			return served
+		}
+		if draining == nil {
+			draining = served
+		}
+	}
+	return draining
 }
 
 // Whether this host serves an exit at now.

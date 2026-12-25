@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,5 +190,40 @@ func TestPlanGrokEffortIsTheRequestsOwn(t *testing.T) {
 	if !InferApiResponses.changesEffortInBand(&InferCatalogEntry{Provider: "openai", Kind: InferCatalogKindDirect}) ||
 		InferApiChatCompletions.changesEffortInBand(nil) {
 		t.Fatal("a direct seller's form no longer decides")
+	}
+}
+
+// An answer the company cut at its output limit is an answer: its text, its reasoning and its usage come whole, a call the
+// cut fell in is dropped, and the usage says it was cut. Any other incomplete answer is a broken one.
+func TestPlanAnswerCutAtItsOutputLimit(t *testing.T) {
+	path := &planPath{settings: DefaultPlanSettings()}
+	call := &InferCall{Request: &InferRequest{Tools: []*InferTool{{Name: "lookup"}}}, Entry: &InferCatalogEntry{Provider: PlanIdGrok, Model: "plain"}}
+	raw := `data: {"type":"response.created","sequence_number":0,"response":{"id":"one","model":"plain"}}
+data: {"type":"response.output_text.delta","sequence_number":1,"delta":"half"}
+data: {"type":"response.incomplete","sequence_number":2,"response":{"id":"one","model":"plain","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1,"output_tokens":9},"output":[{"type":"reasoning","status":"completed","encrypted_content":"opaque"},{"type":"message","status":"incomplete","content":[{"type":"output_text","text":"half"}]},{"type":"function_call","status":"completed","call_id":"a","name":"lookup","arguments":"{}"},{"type":"function_call","status":"incomplete","call_id":"b","name":"lookup","arguments":"{\"pa"}]}}
+`
+	var usage *InferUsage
+	calls := []string{}
+	emit := func(event *InferEvent) {
+		switch event.Kind {
+		case InferEventUsage:
+			usage = inferEventEmitted(event).Usage
+		case InferEventToolCallEnd:
+			calls = append(calls, event.ToolCall.Id)
+		}
+	}
+	if err := path.responses(strings.NewReader(raw), call, emit); err != nil || usage == nil || !usage.outputCut || usage.OutputTokens != 9 || usage.planReasoning == nil {
+		t.Fatalf("an answer cut at its output limit: %+v, %v", usage, err)
+	}
+	if !slices.Equal(calls, []string{"a"}) {
+		t.Fatalf("the calls of a cut answer: %q", calls)
+	}
+	if stop := (&harnessStream{actualUsage: usage}).finalStopReason(nil, false, false); stop != HarnessPiStopLength {
+		t.Errorf("the agent reads a cut answer as %q", stop)
+	}
+	for _, broken := range []string{strings.ReplaceAll(raw, "max_output_tokens", "content_filter"), strings.ReplaceAll(raw, `"status":"incomplete","incomplete_details"`, `"status":"completed","incomplete_details"`)} {
+		if err := path.responses(strings.NewReader(broken), call, emit); err == nil {
+			t.Error("a broken answer was taken for a cut one")
+		}
 	}
 }

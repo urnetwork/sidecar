@@ -293,8 +293,53 @@ func TestApproverDeliversWhatItsRequesterCannotRead(t *testing.T) {
 			continue
 		}
 		delivered := world.delivered()
-		if len(delivered) != c.deliveries || (0 < c.deliveries && !bytes.Equal(delivered[0], world.lastDecision().Bytes)) {
+		if len(delivered) != c.deliveries {
 			t.Errorf("%s: %d deliveries, want %d", c.name, len(delivered), c.deliveries)
+			continue
+		}
+		if 0 < c.deliveries && (world.decisionCount() != 1 || !bytes.Equal(delivered[0], world.log.decisions[0])) {
+			t.Errorf("%s: what it delivered is not the decision it filed, %d in the log", c.name, world.decisionCount())
+		}
+	}
+}
+
+// An approval of a template, and one of a Harness grant, which its own requester activates, are owed to a requester that
+// does not read the log they are in; one of a publish, which the approver's device activates, is not.
+func TestApproverDeliversTheApprovalsNoActivationCarries(t *testing.T) {
+	world := newTestDeliverWorld(t)
+	template := world.putUses(world.requesterId, testApproverDnsTemplate(t), 3)
+	if err := world.approver.Decide(t.Context(), template.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, Uses: 3}, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if delivered := world.delivered(); len(delivered) != 1 || !bytes.Equal(delivered[0], world.log.decisions[0]) {
+		t.Fatalf("%d deliveries of the template's approval", len(delivered))
+	}
+	harness, err := NewCanonicalAction(&protocol.CanonicalAction{
+		Kind: uint32(SidecarActionAccessRequest), Version: canonicalActionVersionHarnessGrant, Subject: world.requesterId.Bytes(),
+		GrantDst: []string{aclTestDst(testConfigId("deliver harness device"))}, GrantAllow: []string{"ssh"},
+		RuleId: testConfigId("deliver rule").Bytes(), ExpiresMillis: world.sidecar.clock.Now().Add(time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, identity, _, err := world.approver.standing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spend := newTestSpendWorld(t)
+	for _, c := range []struct {
+		name   string
+		action *StoredCanonicalAction
+		owed   bool
+	}{
+		{name: "a Harness grant", action: harness, owed: true},
+		{name: "a publish", action: testDeliverPublish(t, world.requesterId)},
+	} {
+		request := world.put(world.requesterId, c.action, "")
+		approval := testQuorumDecision(t, spend, request, spend.member, spend.phone, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+		answer := &approvalOwnAnswer{request: request, storedSigned: approval, logIds: []Id{world.vaultId}}
+		if owed := world.approver.owesDelivery(authority, identity, answer); !answer.approves() || owed != c.owed {
+			t.Errorf("an approval of %s: owed %t, want %t", c.name, owed, c.owed)
 		}
 	}
 }
@@ -457,15 +502,30 @@ func (self *testDeliveredWorld) poll() {
 	}
 }
 
-// An admin's delivered denial, or cancel, closes the request though the vault holds the member's later approval: the gate
-// runs nothing, a restart changes nothing, and the vault gets the copy once.
+// An admin's delivered denial, or cancel, closes the request though the vault holds the member's later approval and though
+// the admin's device was revoked before the requester read it: the gate runs nothing, a restart changes nothing, and the
+// vault gets the copy once.
 func TestDeliveredRefusalStandsBeforeALaterApproval(t *testing.T) {
-	for _, cancel := range []bool{false, true} {
+	for _, c := range []struct {
+		cancel  bool
+		revoked bool
+	}{
+		{},
+		{cancel: true},
+		{revoked: true},
+		{cancel: true, revoked: true},
+	} {
+		cancel := c.cancel
 		world := newTestDeliveredWorld(t)
 		approvalId := world.request.ApprovalId()
 		answer, want := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY), ApprovalStatusDenied
 		if cancel {
 			answer, want = testDeliveryCancel(t, world.spend, approvalId, world.spend.otherDevice), ApprovalStatusCancelled
+		}
+		if c.revoked {
+			device := [2]Id{world.spend.otherDevice, world.spend.other}
+			delete(world.states.approvalCapable, device)
+			world.states.formerlyCapable = map[[2]Id]bool{device: true}
 		}
 		heard := 0
 		defer world.inbox.AddUpdateCallback(func(id Id) {
@@ -477,7 +537,7 @@ func TestDeliveredRefusalStandsBeforeALaterApproval(t *testing.T) {
 		world.log.putDecision(approvalId, world.approve(world.request))
 		world.poll()
 		if got := world.status(approvalId); got != want || heard == 0 {
-			t.Fatalf("cancel %t: status %s, want %s, heard %d times", cancel, got, want, heard)
+			t.Fatalf("%+v: status %s, want %s, heard %d times", c, got, want, heard)
 		}
 		// the delivery is gone by the restart, as one a week old is, and the member's approval still stands in the vault
 		world.restart()
@@ -485,18 +545,60 @@ func TestDeliveredRefusalStandsBeforeALaterApproval(t *testing.T) {
 		world.deliveries.approvalIdAnswers = nil
 		world.poll()
 		if got := world.status(approvalId); got != want {
-			t.Errorf("cancel %t: after a restart: %s, want %s", cancel, got, want)
+			t.Errorf("%+v: after a restart: %s, want %s", c, got, want)
 		}
 		world.deliveries.approvalIdAnswers = copied
 		world.poll()
 		if len(world.copies.copies) != 1 || !bytes.Equal(world.copies.copies[0], answer) {
-			t.Errorf("cancel %t: %d copies in the vault", cancel, len(world.copies.copies))
+			t.Errorf("%+v: %d copies in the vault", c, len(world.copies.copies))
 		}
 		if err := world.gate.Authorize(t.Context(), world.action(world.stored), nil); err == nil {
-			t.Errorf("cancel %t: the refused action runs", cancel)
+			t.Errorf("%+v: the refused action runs", c)
 		}
 		if len(world.state(approvalId).Reserves) != 0 {
-			t.Errorf("cancel %t: a use was reserved", cancel)
+			t.Errorf("%+v: a use was reserved", c)
+		}
+	}
+}
+
+// An admin's delivered denial, or cancel, stands though the admin's device was revoked before the requester read it: the
+// member's later approval opens nothing, and the vault gets the copy once. The same device's cancel of another request
+// closes neither.
+func TestDeliveredRefusalOfADeviceRevokedSinceStands(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		cancel  bool
+		another bool
+		want    ApprovalStatusState
+		copies  int
+	}{
+		{name: "a denial", want: ApprovalStatusDenied, copies: 1},
+		{name: "a cancel", cancel: true, want: ApprovalStatusCancelled, copies: 1},
+		{name: "a cancel of another request", cancel: true, another: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestDeliveredWorld(t)
+		approvalId := world.request.ApprovalId()
+		answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+		if test.cancel {
+			cancelledId := approvalId
+			if test.another {
+				cancelledId = NewId()
+			}
+			answer = testDeliveryCancel(t, world.spend, cancelledId, world.spend.otherDevice)
+		}
+		world.deliver(answer, test.cancel)
+		device := [2]Id{world.spend.otherDevice, world.spend.other}
+		delete(world.states.approvalCapable, device)
+		world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		world.log.putDecision(approvalId, world.approve(world.request))
+		for range 2 {
+			world.poll()
+		}
+		if got := world.status(approvalId); got != test.want || len(world.copies.copies) != test.copies {
+			t.Errorf("%s: status %s, want %s, %d copies in the vault, want %d", test.name, got, test.want, len(world.copies.copies), test.copies)
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(world.stored), nil); (err == nil) != test.another {
+			t.Errorf("%s: the action: %v", test.name, err)
 		}
 	}
 }
@@ -528,8 +630,9 @@ func TestDeliveredApprovalCountsOnce(t *testing.T) {
 }
 
 // A delivered answer counts for nothing, and no copy of it is filed, where its approver is not one the request asks, it
-// answers another request, its device was revoked before the requester read it, its signature is not its signer's or it
-// comes after the request expired. The member's own approval still counts afterwards.
+// answers another request, it approves and its device was revoked before the requester read it, it cancels and its device
+// was never the approver's, its signature is not its signer's or it comes after the request expired. The member's own
+// approval still counts afterwards.
 func TestDeliveredAnswerThatDoesNotCount(t *testing.T) {
 	deny := protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
 	cases := []struct {
@@ -556,11 +659,23 @@ func TestDeliveredAnswerThatDoesNotCount(t *testing.T) {
 		{name: "a cancel of another request", cancel: true, answer: func(world *testDeliveredWorld) []byte {
 			return testDeliveryCancel(t, world.spend, NewId(), world.spend.otherDevice)
 		}},
-		{name: "a denial of a device revoked since", answer: func(world *testDeliveredWorld) []byte {
+		{name: "an approval of a device revoked since", answer: func(world *testDeliveredWorld) []byte {
+			device := [2]Id{world.spend.otherDevice, world.spend.other}
+			delete(world.states.approvalCapable, device)
+			world.states.formerlyCapable = map[[2]Id]bool{device: true}
+			return testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)
+		}},
+		{name: "a cancel of another request by a device revoked since", cancel: true, answer: func(world *testDeliveredWorld) []byte {
+			device := [2]Id{world.spend.otherDevice, world.spend.other}
+			delete(world.states.approvalCapable, device)
+			world.states.formerlyCapable = map[[2]Id]bool{device: true}
+			return testDeliveryCancel(t, world.spend, NewId(), world.spend.otherDevice)
+		}},
+		{name: "a denial of a device that was never the approver's", answer: func(world *testDeliveredWorld) []byte {
 			delete(world.states.approvalCapable, [2]Id{world.spend.otherDevice, world.spend.other})
 			return testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, deny)
 		}},
-		{name: "a cancel of a device revoked since", cancel: true, answer: func(world *testDeliveredWorld) []byte {
+		{name: "a cancel of a device that was never the approver's", cancel: true, answer: func(world *testDeliveredWorld) []byte {
 			delete(world.states.approvalCapable, [2]Id{world.spend.otherDevice, world.spend.other})
 			return testDeliveryCancel(t, world.spend, world.request.ApprovalId(), world.spend.otherDevice)
 		}},
@@ -711,11 +826,18 @@ func TestRequesterReadsItsDeliveriesOnce(t *testing.T) {
 }
 
 // The client answers the deliveries to one sidecar alone, from the entries it keeps and, once a base folded them, from
-// the base's head, each once and past the position asked.
+// the base's head, each once and past the position asked. One of a device already revoked, and one another key signed,
+// are answered from neither, though a head holds them as it holds every entry.
 func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	net := world.net
 	requester, another := net.admitMemberDevice("requester"), net.admitMemberDevice("another")
+	refuse := func(signed []byte, want error) {
+		t.Helper()
+		if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, signed)); !errors.Is(verdict.Refusal, want) {
+			t.Fatalf("%v, want %v", verdict.Refusal, want)
+		}
+	}
 	post := func(requesterId Id) uint64 {
 		delivery := aclTestDelivery(requesterId, 4)
 		delivery.Header = net.header()
@@ -724,6 +846,14 @@ func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	}
 	first := post(requester.sidecarId)
 	post(another.sidecarId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(another, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	revoked, forged := aclTestDelivery(requester.sidecarId, 4), aclTestDelivery(requester.sidecarId, 4)
+	revoked.Header = net.header()
+	refuse(net.sign(another, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, revoked), ErrConfigAuthority)
+	forged.Header = net.header()
+	forger := net.owner
+	forger.key = another.key
+	refuse(net.sign(forger, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, forged), ErrConfigSigner)
 	world.publish()
 	client := world.client(nil)
 	world.caughtUp(client)
