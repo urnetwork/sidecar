@@ -227,7 +227,7 @@ func TestHarnessReviewLedger(t *testing.T) {
 					t.Fatalf("second hold: %+v %v", next, err)
 				}
 				spent += charge
-				if _, err := review.check(t.Context(), input, 3); !errors.Is(err, ErrBudgetExceeded) {
+				if _, err := review.check(t.Context(), input, 3); !errors.Is(err, errHarnessReviewSpent) || review.blocked {
 					t.Fatal("accepted an unreserved third check")
 				}
 			} else if _, err := review.check(t.Context(), input, 2); !errors.Is(err, ErrHarnessReviewUnavailable) {

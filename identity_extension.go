@@ -41,3 +41,6 @@ func (self *SidecarInstance) writeStartOverDocumentWithLock(document *sidecarSta
 
 // The forwarding role pairs with no island.
 func (self *Sidecar) pairingAdmissionPosted(pending *sidecarPendingStatement, landed bool) {}
+
+// See pairingAdmissionPosted.
+func (self *Sidecar) pairingAdmissionDropping(pending *sidecarPendingStatement) error { return nil }

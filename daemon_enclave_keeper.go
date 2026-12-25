@@ -185,6 +185,9 @@ func (self *daemonEnclaveKeeper) endUnfit(ctx context.Context, generation int64)
 		return
 	}
 	left, _ := settings.endKept(ctx, kept, state.Pin().GetVersion())
+	if 0 < len(kept) {
+		self.device.log.Infof("[enclave]nothing shows this device to be always on any more: of %d appointments as a keeper %d stand", len(kept), len(left))
+	}
 	self.setKept(left)
 	self.lookedGeneration = generation
 }

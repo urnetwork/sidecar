@@ -216,12 +216,10 @@ type harnessDeliveryReviewer struct {
 	request string
 	// The delivery of the turns in hand is behind them: what a later item changes from here on has no other review.
 	judged bool
-	// The run has a first pass that the delivery of the turns in hand doesn't show whole: they follow one it already made, or
-	// a prompt before them or a step's child wrote part of it.
+	// The turns in hand follow a first pass the run already made, which their own delivery doesn't show whole.
 	follows bool
-	// What the run's reviews took before this prompt, while a later item stands: they count against the same two checks (§49.12).
-	earlierChecks int
-	earlierCost   uint64
+	// The commands run by the last verdict, by digest.
+	commands map[[sha256.Size]byte]bool
 	// The files the last judged delivery changed, by name, for the attempt after a fail.
 	changed []string
 }
@@ -240,6 +238,9 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 	fingerprint := sha256.Sum256(append(fmt.Appendf(nil, "%d:", attempt), body...))
 	if self.last != nil && self.fingerprint == fingerprint {
 		return self.last, nil
+	}
+	if self.budget != nil && 2 <= self.budget.checks {
+		return nil, errHarnessReviewSpent
 	}
 	self.blocked = true
 	settings := self.agent.harness.settings
@@ -287,6 +288,7 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 			self.fingerprint = fingerprint
 			self.files = input.reviewedFiles()
 			self.tree = input.tree
+			self.commands = maps.Clone(self.agent.amplifier.commands)
 			self.blocked = false
 			return self.last, nil
 		}

@@ -80,7 +80,7 @@ func newTestHarnessReviewAgent(t *testing.T, dir string) (*harnessAgent, *harnes
 	agent.startAmplifier()
 	reviewer := &harnessDeliveryReviewer{agent: agent}
 	agent.reviewer = reviewer
-	agent.pinReviewCheckout(t.Context(), nil)
+	agent.pinReviewCheckout(t.Context())
 	if reviewer.checkout == nil {
 		t.Fatal("the checkout was not pinned")
 	}
