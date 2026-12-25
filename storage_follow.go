@@ -910,11 +910,17 @@ func (self *Sidecar) madeRepoHosted(repoId Id) bool {
 	return first != nil && bytes.Equal(first.GetSidecarId(), identity.SidecarId.Bytes()) && bytes.Equal(first.GetSigner(), first.GetSidecarId())
 }
 
+// That a repo moved could not be kept: neither the refusal of its keys nor that nobody waits for it is said then.
+var errStorageFollowedUnkept = errors.New("that a repo of this device's moved away from the hosted store could not be kept")
+
 // Whether a repo that this device made in the hosted store moved away from there since, as moved asks that store, which is
 // kept: from then on the repo is looked for as any other.
 func (self *Sidecar) madeRepoMoved(ctx context.Context, repoId Id, moved func(sidecar *Sidecar, ctx context.Context, repoId Id) (bool, error)) (bool, error) {
 	went, err := moved(self, ctx, repoId)
-	return err == nil && went && self.noteNetworkStoreUsed(), err
+	if err == nil && went && !self.noteNetworkStoreUsed() {
+		err = errStorageFollowedUnkept
+	}
+	return err == nil && went, err
 }
 
 // logNamesRepo for a call on the repo. The DELETE of the repo itself goes out once the log took the repo's deletion, for the

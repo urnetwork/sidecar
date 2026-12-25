@@ -1642,6 +1642,17 @@ func TestStorageFollowFindsARepoItsDeviceMadeThatTheStoreTookDown(t *testing.T) 
 			continue
 		}
 
+		// on a full disk the move is not kept, and no call says that this device has no right to its own repo
+		keep()
+		disk := &testRoomDisk{SidecarStoreBackend: device.instance.backend}
+		device.instance.backend = disk
+		disk.full.Store(true)
+		_, err := world.keys.Generations(t.Context(), madeId, madeId, 0)
+		if _, refused := GkmErrorOf(err); err == nil || refused {
+			t.Fatalf("the keys of a repo that is to come back up, on a full disk: %v", err)
+		}
+		disk.full.Store(false)
+
 		// no call came yet, and the holder is away
 		keep()
 		device.storageFollow().serves = func(_ *Sidecar, _ context.Context, repoId Id) (bool, error) { return repoId != madeId, nil }
