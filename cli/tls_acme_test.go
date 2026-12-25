@@ -134,6 +134,10 @@ func TestUrTlsAccountCreateNeedsTheTermsAndAYes(t *testing.T) {
 	if !strings.Contains(out.String(), "account   https://ca.example/acct/1") {
 		t.Fatalf("the standing account not printed: %s", out.String())
 	}
+	// its records are what a run whose answer was lost never printed
+	if !strings.Contains(out.String(), `customer.example. CAA 0 issue "letsencrypt.org; accounturi=https://ca.example/acct/1"`) {
+		t.Errorf("no CAA records for the standing account: %s", out.String())
+	}
 }
 
 func TestUrTlsAccountRollSaysWhatItDid(t *testing.T) {

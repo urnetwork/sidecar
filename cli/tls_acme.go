@@ -655,6 +655,8 @@ func runUrTlsAccountCreate(ctx context.Context, cli *urCli, network string, doma
 	}
 	if 0 < len(status.Accounts) {
 		printUrTlsAccount(cli, status.Accounts[0])
+		// a run whose answer was lost printed no records, and the domain's first host waits for them
+		printUrTlsCaa(cli, status.Accounts[0])
 		return sidecar.ErrTlsCustomAccountExists
 	}
 	if status.TermsOfService != "" {
