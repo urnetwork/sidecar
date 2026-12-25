@@ -153,7 +153,7 @@ func TestMessageIsJudgedAtTheStateItsReadReached(t *testing.T) {
 	}
 	reader := world.client(world.laptop)
 	newTestAgentsBehind(reader, tablet, scout.InboxRepoId)
-	if card, err := reader.Card(world.ctx, "scout"); err != nil || card.Card.SidecarId != tablet {
+	if card, err := reader.Card(world.ctx, "scout"); err != nil || card.Card == nil || card.WriterSidecarId != tablet {
 		t.Errorf("a new device's card: %+v, %v", card, err)
 	}
 	if count := world.alarmCount(); count != 0 {

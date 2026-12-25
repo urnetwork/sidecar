@@ -426,8 +426,9 @@ func (self *AgentsClient) readCardFrom(ctx context.Context, place *agentsPlace, 
 		read, err := agentsReaderCheck(ctx, repo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
 			passedOver = append(passedOver, version)
 		})
-		if err == nil && 0 < len(passedOver) {
-			// a device newer than place wrote as another's sidecar would: judged again where the log has moved since
+		if 0 < len(passedOver) {
+			// a device newer than place wrote as another's sidecar would: judged again where the log has moved since,
+			// read whole or not, since an alarm names the device
 			if moved, stateErr := self.followState(place); stateErr == nil && moved {
 				continue
 			}
