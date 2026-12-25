@@ -119,6 +119,8 @@ type urStatusReply struct {
 	// The sockets and live shares the daemon holds, each keeping it up (§5.8, §9.9).
 	Sockets    int `json:"sockets,omitempty"`
 	LiveShares int `json:"live_shares,omitempty"`
+	// The device clock, where the daemon's measure has it wrong (DESIGN-MCP.md §51.27; sidecar device_clock.go).
+	ClockSkew *sidecar.DeviceClockSkew `json:"clock_skew,omitempty"`
 	// Ending this daemon now loses an enclave that was made in the person's own cloud and waits for their yes
 	// (sidecar's Daemon.EndingLosesEnclave).
 	EndingLosesEnclave bool `json:"ending_loses_enclave,omitempty"`
@@ -821,6 +823,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					stats := target.stats()
 					reply.Stats = &stats
 				}
+				if skew := sidecar.CurrentDeviceClockSkew(); skew.Known && skew.Wrong {
+					reply.ClockSkew = &skew
+				}
 				return reply, nil
 			},
 		},
@@ -1002,7 +1007,10 @@ func urServiceUrlsFromHostTable(settings *sidecar.SidecarSettings) error {
 // Install both §16.5 registrations before enabling an optional agreement.
 // This completes before the first session can start.
 func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.McpCallSink, name string) error {
-	mcp.NewDaemonMcpCatalog(server, sink).Install(server)
+	catalog := mcp.NewDaemonMcpCatalog(server, sink)
+	catalog.Install(server)
+	// every other row of the one catalog, listed and answering what it needs (DESIGN-MCP.md §51.4; D-AG-1)
+	mcp.InstallMcpCatalogPlaceholders(catalog, server)
 	mcp.NewDaemonMcpResources(ctx, server).Install()
 	if name != "" {
 		return server.EnableEvsReadExtension(name)

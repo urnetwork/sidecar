@@ -97,6 +97,12 @@ type HarnessAgentSpec struct {
 	// from their own choice alone, never from a prompt, a tool's arguments or a file. A scheduled program's are in its
 	// standing approval (ProgramStandingScope.GitRepositories).
 	GitHostRepositories []string
+	// A subagent of a connected harness (harness_subagent.go): the session that asked, which the run file names, and
+	// whose agent's budget the run's calls are charged to (BillingAgentId). Nil for every other agent.
+	Asker *RunAsker
+	// The agent whose budget and charges the run's calls use, in place of the registration's: a subagent's asking
+	// session agent (DESIGN-MCP.md §51.11; §16.4). Nil keeps the registration's.
+	BillingAgentId *Id
 }
 
 // An agent's budget (§16.4), in nano-USD a day, a month and a run; 0 for none on that period. Its id is what a call's
@@ -590,6 +596,15 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	runArgs := &HarnessRunArgs{harness: self, lease: lease, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead), gitHosts: start.gitHosts(spec, scheduled)}
+	if spec.Asker != nil {
+		// a subagent starts tainted, whatever its asker's own taint, and its file names who asked (§51.11)
+		runArgs.Asker = spec.Asker.clone()
+		runArgs.TaintReasons = append(runArgs.TaintReasons, RunTaintMcpSubagent)
+	}
+	if spec.BillingAgentId != nil && *spec.BillingAgentId != (Id{}) {
+		billingAgentId := *spec.BillingAgentId
+		runArgs.billingAgentId = &billingAgentId
+	}
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks

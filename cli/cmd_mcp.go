@@ -16,8 +16,9 @@ import (
 
 func init() {
 	registerUrCommand(&urCommand{
-		name:    "mcp",
-		usage:   "  ur mcp [--agent=<name>] [--harness=<name>] [--mcp-evs-read-extension=<name>]",
+		name: "mcp",
+		usage: "  ur mcp [--agent=<name>] [--harness=<name>] [--mcp-evs-read-extension=<name>]\n" +
+			"  ur mcp --enclave=<net> [--require-ech]",
 		summary: "relay MCP over stdio to the daemon (what bare ur does on a pipe)",
 		run:     runUrMcp,
 	})
@@ -43,6 +44,12 @@ func urEvsReadOption(settings *urSettings, options docopt.Opts) (string, error) 
 }
 
 func runUrMcp(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if options["--enclave"] != nil {
+		// the stdio bridge to the network's MCP enclave (cmd_mcp_enclave.go)
+		network, _ := options.String("--enclave")
+		requireEch, _ := options.Bool("--require-ech")
+		return runUrMcpEnclave(ctx, cli, network, requireEch)
+	}
 	name, err := urEvsReadOption(cli.settings, options)
 	if err != nil {
 		return err

@@ -32,8 +32,10 @@ import (
 )
 
 // The host labels §12.7 keeps for the system's mail and burner records in every network, alias and
-// scope zone.
-var dnsUserRefusedHostLabels = []string{"b", "mx", "mail", "mta-sts"}
+// scope zone, and mcp, the network's MCP enclave's own name, whose HTTPS record the system publishes and
+// whose name only the enclave serves (DESIGN-MCP.md §51.9, §51.22; Q-AG-18, D-AG-15). A member's record
+// at mcp or below it, and a Team scope named mcp, are refused.
+var dnsUserRefusedHostLabels = []string{"b", "mx", "mail", "mta-sts", "mcp"}
 
 // The underscore labels of §12.7's system owners and of names certs, mail and §13 rely on, which no
 // user TXT takes: the challenges, DMARC, DKIM, MTA-STS, TLS-RPT, the PSL's proof, SPF's include and the

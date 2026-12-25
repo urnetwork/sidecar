@@ -23,8 +23,8 @@ func TestAttachedToolsRegisterWithAdmission(t *testing.T) {
 	}
 	want := map[string][]string{
 		"harness_models":    {"model"},
-		"harness_run":       {"model", "task", "effort", "on", "when_busy", "dir", "read_only"},
-		"harness_run_wait":  {"run", "timeout"},
+		"harness_run":       {"harness", "model", "task", "effort", "on", "when_busy", "dir", "read_only"},
+		"harness_run_wait":  {"run", "timeout", "timeout_ms"},
 		"harness_run_steer": {"run", "text", "mode"},
 		"harness_run_stop":  {"run"},
 	}

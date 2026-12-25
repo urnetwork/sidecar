@@ -80,7 +80,7 @@ func init() {
 		if !mcpAgentsToolsDesigned() {
 			return
 		}
-		addAgentsTools(catalog)
+		addAgentsTools(catalog, server)
 	})
 }
 
@@ -236,10 +236,11 @@ func mcpAgentsFenceEntry(result *McpResult, entry *sidecar.AgentListEntry) {
 	}
 }
 
-// Registers the tools on catalog.
-func addAgentsTools(catalog *McpCatalog) {
+// Registers the tools on catalog, and the run tools beside them, whose attached sessions know a session by the agent
+// it registered here (tools_harness_run.go).
+func addAgentsTools(catalog *McpCatalog, server *McpServer) {
 	sessions := newMcpAgentsSessions()
-	addAttachedTools(catalog, sessions)
+	addHarnessRunTools(catalog, server, sessions)
 	mayAct := func(name string) bool {
 		row, _ := mcpAgentsDesignRow(name)
 		return row.mayAct

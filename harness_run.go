@@ -132,6 +132,8 @@ type HarnessRunArgs struct {
 	AffinityRunId Id
 	// The outside git repositories the run starts with (harness_git_host.go), nil for none.
 	gitHosts *RunGitHostStart
+	// The connected harness's session a subagent's run was asked by, which its run file names (harness_subagent.go).
+	Asker *RunAsker
 }
 
 // One agent's run.
@@ -192,7 +194,7 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
-	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled})
+	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled, Asker: args.Asker})
 	run.scheduleRestricted = scheduled
 	if errors.Is(err, ErrRunExists) {
 		previous, readErr := args.Runs.Get(args.RunId)

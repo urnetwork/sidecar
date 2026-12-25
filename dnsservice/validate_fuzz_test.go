@@ -46,7 +46,7 @@ func checkAcceptedUserRecordSet(context *DnsUserRecordContext, set *DnsRecordSet
 		return "an owner deeper than §12.7's"
 	}
 	for _, label := range relative {
-		if slices.Contains([]string{"b", "mx", "mail", "mta-sts", "_acme-challenge", "_dmarc", "_domainkey", "_mta-sts", "_smtp"}, label) ||
+		if slices.Contains([]string{"b", "mx", "mail", "mta-sts", "mcp", "_acme-challenge", "_dmarc", "_domainkey", "_mta-sts", "_smtp"}, label) ||
 			slices.Contains(context.ScopeLabels, label) || sidecar.IsWordNumberDnsLabel(label) {
 			return "a refused owner label " + label
 		}
