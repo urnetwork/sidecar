@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -121,21 +122,25 @@ func (self *testBridgeIdentities) RoundTrip(request *http.Request) (*http.Respon
 		self.events.add("lookup " + clientId.String())
 		if 0 < self.failures {
 			self.failures -= 1
-			return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+			return syntheticResponse(request, http.StatusServiceUnavailable, `{"error":"unavailable"}`, nil), nil
 		}
 		answer = self.byClient[clientId]
 	}
 	binding, err := VerifySidecarIdentityBinding(answer.signed)
 	if err != nil {
-		return testApiAnswer(http.StatusNotFound, map[string]string{"error": "not found"})
+		return syntheticResponse(request, http.StatusNotFound, `{"error":"not found"}`, nil), nil
 	}
-	return testApiAnswer(http.StatusOK, map[string]any{
+	body, err := json.Marshal(map[string]any{
 		"sidecar_id":          answer.sidecarId,
 		"identity_public_key": binding.IdentityPublicKey,
 		"identity_alg":        "mldsa65-ed25519",
 		"status":              "active",
 		"binding":             answer.signed,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return syntheticResponse(request, http.StatusOK, string(body), nil), nil
 }
 
 // A host's component serving a generation, whose compile holds the peer's first client.
