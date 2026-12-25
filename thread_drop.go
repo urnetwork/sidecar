@@ -95,6 +95,9 @@ type threadDropFiles interface {
 	remove(ctx context.Context, t *Thread, snapshot *threadDropSnapshot) error
 	restorable(ctx context.Context, t *Thread, snapshot *threadDropSnapshot) error
 	restore(ctx context.Context, t *Thread, snapshot *threadDropSnapshot) error
+	// Puts back what is missing of work whose removal or restoration stopped on its way (thread_drop_settle.go). False, and
+	// nothing written, where something else stands in its place by now.
+	settle(ctx context.Context, t *Thread, snapshot *threadDropSnapshot) (bool, error)
 }
 
 // A preexisting journal is never silently replaced. Each restoration cycle gets a new archive identity.
@@ -281,6 +284,9 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		files, holderName, keeperName = container, container.name, drops.deviceName(place.Holder)
 		if choice.Verb == ThreadDrop {
 			snapshot, err = container.inspect(ctx, t)
+			if errors.Is(err, ErrGitWorkspaceFull) {
+				return &threadDropTooLarge{limit: drops.settings.ArchiveByteCount}
+			}
 			if err != nil && !errors.Is(err, errThreadContainerUnreachable) {
 				return err
 			}
@@ -333,7 +339,14 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	d.work.drop = op
 	if choice.Verb == ThreadRestore {
 		for _, entry := range j {
-			if entry.Receipt.Label.Thread == t.Id && entry.DroppedRevision == v.EntryId && entry.Phase == "dropped" {
+			if entry.Receipt.Label.Thread != t.Id || entry.DroppedRevision != v.EntryId {
+				continue
+			}
+			if entry.Phase == "restoring" || entry.Phase == "reopening" {
+				d.preview.Blocked = "This is on its way back. " + keeperName + " goes on with it by itself"
+				return nil
+			}
+			if entry.Phase == "dropped" {
 				op.journal = *entry
 				break
 			}
@@ -367,6 +380,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 			return err
 		}
 		d.preview.Lines = append(d.preview.Lines, "Restore on "+holderName+" without replacing any existing work")
+		d.preview.Lines = append(d.preview.Lines, threadRestoreLines(t.What)...)
 	} else {
 		for _, entry := range j {
 			if entry.Receipt.Label.Thread == t.Id && !entry.Receipt.Restored && entry.Phase != "retired" {
@@ -375,13 +389,19 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		}
 		if op.snapshot == nil {
 			op.snapshot, err = files.inspect(ctx, t)
+			if errors.Is(err, ErrGitWorkspaceFull) {
+				return &threadDropTooLarge{limit: drops.settings.ArchiveByteCount}
+			}
 			if err != nil {
 				return err
 			}
 		}
 		op.raw, err = json.Marshal(op.snapshot)
-		if err != nil || int64(len(op.raw)) > drops.settings.ArchiveByteCount {
-			return ErrThreadVaultUnavailable
+		if err != nil {
+			return err
+		}
+		if int64(len(op.raw)) > drops.settings.ArchiveByteCount {
+			return &threadDropTooLarge{limit: drops.settings.ArchiveByteCount}
 		}
 		if _, err := readThreadDropSnapshot(op.raw, t); err != nil {
 			return err
@@ -391,6 +411,9 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 			"Archive first. Ignored files are excluded.",
 			"Restore requires this same device and its protected local key ("+keeperName+").",
 			"Losing this device or key can permanently lose this work. Restore ends 30 days after removal.")
+		if len(op.snapshot.Held) != 0 {
+			d.preview.Lines = append(d.preview.Lines, "This repository is too large to archive whole. The archive keeps what only this work has, and Restore needs the repository for the rest.")
+		}
 		if container != nil {
 			d.preview.Lines = append(d.preview.Lines, "Restore puts this back in "+holderName+", and only until that enclave is stopped: its disk ends then.")
 		}
@@ -534,11 +557,15 @@ func (self *threadDrops) commitDrop(ctx context.Context, d *threadDecision, rest
 				return err
 			}
 			if err := op.files.remove(ctx, t, snapshot); err != nil {
-				if errors.Is(err, errThreadContainerKept) {
-					// nothing went, so this archive ends here and the work can be looked at again
-					drops.stateLock.Lock()
-					defer drops.stateLock.Unlock()
-					err = errors.Join(err, drops.retire(journal))
+				if errors.Is(err, errThreadContainerKept) || errors.Is(err, errThreadDropKept) || drops.putBack(ctx, op.files, t, snapshot) {
+					// all of the work stands, so this archive ends here and the work can be looked at again
+					if held {
+						drops.stateLock.Lock()
+						defer drops.stateLock.Unlock()
+					}
+					if retireErr := drops.retire(journal); retireErr != nil {
+						err = errors.Join(err, retireErr)
+					}
 				}
 				return err
 			}
@@ -587,6 +614,15 @@ func (self *threadDrops) commitDrop(ctx context.Context, d *threadDecision, rest
 		journal.DroppedRevision = after.EntryId
 	}
 	return drops.save(journal)
+}
+
+// Whether all of t's work stands after a removal that stopped on its way, what it took put back. Where this says no, the
+// monitor settles it.
+func (self *threadDrops) putBack(ctx context.Context, files threadDropFiles, t *Thread, snapshot *threadDropSnapshot) bool {
+	gone := t.Clone()
+	gone.State = ThreadStateDropped
+	whole, err := files.settle(ctx, gone, snapshot)
+	return err == nil && whole
 }
 
 // Journal the holder key before upload. A partial write or incomplete authentication grants no removal.

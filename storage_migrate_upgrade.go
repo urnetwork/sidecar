@@ -338,12 +338,19 @@ func (self *Sidecar) hostedRepoServed(ctx context.Context, repoId Id) (bool, err
 
 // hostedRepoServed, whose read goes again after a refusal that refuses nothing only where again.
 func (self *Sidecar) askHostedRepoServed(ctx context.Context, repoId Id, again bool) (bool, error) {
-	err := self.readHostedRepo(ctx, repoId, again)
+	served, _, err := self.askHostedRepo(ctx, repoId, again)
+	return served, err
+}
+
+// askHostedRepoServed, and of a repo that is not served whether the move of its whole store is bringing it there.
+func (self *Sidecar) askHostedRepo(ctx context.Context, repoId Id, again bool) (served bool, arriving bool, err error) {
+	err = self.readHostedRepo(ctx, repoId, again)
 	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
-		return false, nil
+		refusal, _ := EvsErrorOf(err)
+		return false, refusal.Arriving, nil
 	}
-	return err == nil, err
+	return err == nil, false, err
 }
 
 // Whether the hosted store says that the repo moved away from it, as the network's store takes each along as it moves down.

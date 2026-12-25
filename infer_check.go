@@ -660,6 +660,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 	refusals := map[string]*InferError{}
 	remoteReasons := []string{}
 	policyChanged := false
+	planCtx := self.checkOfList(ctx)
 	for _, entry := range entries {
 		policyChanged = policyChanged || entry.policyChanged(facts.policy)
 		if entry.Kind == InferCatalogKindSearch || entry.Unavailable != "" {
@@ -668,7 +669,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		call := &InferCall{Entry: entry, Effort: entry.DefaultEffort, Name: entry.Name(entry.DefaultEffort)}
 		var refused *InferError
 		if entry.Kind == InferCatalogKindPlan {
-			if err := self.checkPlan(inferCheckWithoutAsking(ctx), call); err != nil {
+			if err := self.checkPlan(planCtx, call); err != nil {
 				refused = inferErrorOf(err)
 				// Keep the selector usable so the caller gets plan_limit with
 				// its deadline, or can acknowledge the current disclosure.

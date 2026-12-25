@@ -187,6 +187,7 @@ type testAgentsRefusingDelivery struct {
 	refuses AgentName
 }
 
+// Refuses the one agent's messages and takes every other's.
 func (self *testAgentsRefusingDelivery) Deliver(ctx context.Context, delivery *AgentDelivery) error {
 	if delivery.Agent == self.refuses {
 		return errors.New("the run took nothing")
@@ -287,6 +288,7 @@ type testAgentsUnreadRepo struct {
 	fail *atomic.Bool
 }
 
+// Fails once, while armed, for the one path.
 func (self *testAgentsUnreadRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	if args.Path == self.path && self.fail.CompareAndSwap(true, false) {
 		return nil, errors.New("evs did not answer")

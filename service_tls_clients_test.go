@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
 package sidecar
 
@@ -15,7 +15,7 @@ import (
 
 // The clients this package makes for itself toward URnetwork's hosts, where its caller gives none, offer TLS 1.3 and
 // X25519MLKEM768 alone (§6.9, D-PROTO-29): the one a members endpoint signs its visitors in with, and the one of the
-// attestation collateral's cache.
+// attestation collateral's cache. A Worker's are the browser's fetch, whose TLS is the browser's.
 func TestServiceClientsOfTheirOwnOfferServiceTlsAlone(t *testing.T) {
 	hellos, requests := make(chan *tls.ClientHelloInfo, 16), make(chan string, 16)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests <- r.URL.Path }))

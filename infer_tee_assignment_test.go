@@ -33,6 +33,7 @@ type testTeeAssignmentWorld struct {
 	off bool
 }
 
+// A dialer's world whose assignments the test refuses or changes.
 func newTestTeeAssignmentWorld(t *testing.T, change func(world *testTeePathWorld)) *testTeeAssignmentWorld {
 	t.Helper()
 	self := &testTeeAssignmentWorld{}
@@ -162,6 +163,7 @@ func TestTeePathGoesOnWithBeaconEvidencePastTheEndpointsRate(t *testing.T) {
 // Hardware makers' records whose read a run's limit cuts.
 type testCutRecords struct{}
 
+// Cut short by the run's limit.
 func (self testCutRecords) Get(ctx context.Context, ref *AttestCollateralRef, policy *ComputePolicy) (*AttestCollateralItem, error) {
 	return nil, attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "the cache gave none: %w", errHarnessWaitRunLimit)
 }

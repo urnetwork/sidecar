@@ -1,5 +1,8 @@
 package sidecar
 
+// A device past the export a repo was brought back from takes the import its driver signed, once, and no other word
+// for a head below its pins; whatever the import does not explain stays a fork with its alarm.
+
 import (
 	"bytes"
 	"context"
@@ -42,7 +45,7 @@ type evsImportedTestSite struct {
 	holdsNoKeys bool
 }
 
-// The erasure ref, which the world does not serve: every ERASE taken here, past the version the reader is pinned at.
+// The erasure ref, where the world serves none (evsTestWorld.erasureRef): every ERASE taken here, past the version the reader is pinned at.
 func (self *evsImportedTestSite) serveErasures(writer http.ResponseWriter, read *protocol.EvsReadRequest) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -121,12 +124,14 @@ func (self *evsImportedTestSite) serveErase(writer http.ResponseWriter, request 
 	writer.Write(reply)
 }
 
+// The keys of each ERASE taken, in order.
 func (self *evsImportedTestSite) erases() [][]*EvsErasedKey {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.erased)
 }
 
+// Has the next ERASE refused, or taken again.
 func (self *evsImportedTestSite) refuse(refuses bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -140,6 +145,7 @@ func (self *evsImportedTestSite) eraseNothing(holdsNoKeys bool) {
 	self.holdsNoKeys = holdsNoKeys
 }
 
+// Serves the ref as moved with imported from now on.
 func (self *evsImportedTestSite) serve(moved []byte, imported *protocol.EvsImported) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -160,12 +166,14 @@ func (self *evsImportedTestSite) leaveUnlisted(unlisted bool) {
 	self.unlisted = unlisted
 }
 
+// How often the import was asked for.
 func (self *evsImportedTestSite) asks() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.askCount
 }
 
+// Serves erasures, the moved head and the import itself, and has the world answer the rest.
 func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if strings.HasSuffix(request.URL.Path, "/slots/delete") {
 		self.serveErase(writer, request)
@@ -188,7 +196,7 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 	if err := proto.Unmarshal(body, read); err != nil {
 		self.world.t.Error(err)
 	}
-	if erasureRefId := EvsErasureRefId(self.world.repoId); bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+	if erasureRefId := EvsErasureRefId(self.world.repoId); bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) && self.world.otherOfId(erasureRefId) == nil {
 		self.serveErasures(writer, read)
 		return
 	}
@@ -272,6 +280,7 @@ type evsImportedTestCase struct {
 	at      time.Time
 }
 
+// A repo exported after its first pushes and pushed to again since, and the site that serves it.
 func newEvsImportedTestCase(t *testing.T) *evsImportedTestCase {
 	t.Helper()
 	world := newEvsTestWorld(t)
@@ -321,6 +330,7 @@ func (self *evsImportedTestCase) bringBack(t *testing.T, signer *evsTestSigner) 
 	self.site.serve(moved, imported)
 }
 
+// How many alarms device raised of the store or of a head.
 func evsImportedTestAlarms(device *evsTestClient) int {
 	return len(device.eventsOf(SidecarEventEvsAlarm)) + len(device.eventsOf(SidecarEventHeadAlarm))
 }
@@ -505,6 +515,7 @@ type evsImportedTestClock struct {
 	ends time.Duration
 }
 
+// Ends the one length of wait at once; any other is the clock's.
 func (self *evsImportedTestClock) AfterFunc(timeout time.Duration, function func()) func() bool {
 	if timeout != self.ends {
 		return self.evsTestClock.AfterFunc(timeout, function)
@@ -524,6 +535,10 @@ func TestEvsImportAskHeldOpenLeavesTheAlarm(t *testing.T) {
 	device.clock.advance(10 * 365 * 24 * time.Hour)
 	ctx, cancel := context.WithDeadline(t.Context(), device.clock.Now().Add(4*time.Second))
 	defer cancel()
+	// an ask that is never ended fails the checks below in place of holding up the tests after it
+	guard, end := context.WithTimeout(t.Context(), 30*time.Second)
+	defer end()
+	defer context.AfterFunc(guard, cancel)()
 	device.client.clock = &evsImportedTestClock{evsTestClock: device.clock, ends: 2 * time.Second}
 	_, err := device.client.Repo(check.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, io.Discard)
 	if !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) == 0 {

@@ -1105,6 +1105,7 @@ barrier safety.limits.take.after safety_limits.go
 barrier safety.limits.take.before safety_limits.go
 barrier safety.request.journaled record_approval_log.go
 barrier safety.verdict.journaled safety_verdict_entry.go
+barrier scrub.rewrite.scan scrub_rewrite.go
 barrier scrub_key.write.after scrub_key.go
 barrier scrub_key.write.before scrub_key.go
 barrier search.cache.cut.applied state_search_delete.go
