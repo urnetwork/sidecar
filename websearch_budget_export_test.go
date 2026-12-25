@@ -98,4 +98,13 @@ func VerifySearchRunBudgetForTest(t *testing.T, device *Sidecar) {
 	if err := search(agent(nil, &HarnessAgentSpec{laterStep: true, Budget: capped(.21)})); !errors.Is(err, ErrBudgetExceeded) {
 		t.Fatalf("a later step's search spent what the final checks keep: %v", err)
 	}
+	// an agent with a budget of its own for a day spends it on searches as on model calls, a child's among them
+	daily := agent(nil, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), DayNanoUsd: testBudgetUsd(.30)}})
+	if err := search(agent(daily, &HarnessAgentSpec{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := search(daily); !errors.Is(err, ErrBudgetExceeded) || !strings.Contains(err.Error(), "this agent's budget for the day") ||
+		strings.ContainsAny(err.Error(), "0123456789") {
+		t.Fatalf("a search past its agent's own day: %v", err)
+	}
 }

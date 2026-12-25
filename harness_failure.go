@@ -209,8 +209,12 @@ func (self *harnessAgent) raiseBudget(ctx context.Context, failure *InferError) 
 		return err
 	}
 	budget := request.Action.Action.GetBudget()
-	if outcome != nil && outcome.State == ApprovalOutcomeDone && ComputeBudgetPeriod(budget.GetPeriod()) == ComputeBudgetPeriodRun {
-		self.raiseRunBudget(budget.GetAmount())
+	if outcome != nil && outcome.State == ApprovalOutcomeDone {
+		taken := self.harness.clock.Now()
+		if answer, err := ParseComputeBudgetRaiseReference(outcome.EffectRef); err == nil {
+			taken = computeBudgetRaiseTime(answer, taken)
+		}
+		self.takeBudgetRaise(ComputeBudgetPeriod(budget.GetPeriod()), budget.GetAmount(), taken)
 	}
 	return nil
 }

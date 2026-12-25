@@ -2931,7 +2931,7 @@ When the task is done, reply without calling a tool, and say what you produced a
 [sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M, 78%) out 41K | $1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it | CPU 96% on 3 hosts | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
 ```
 
-- `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which. A local model's line reads `local, no charge`, and a plan's model `on your plan` (§30).
+- `budget left` is the smallest of the agent's run, day and month budgets (§16.4), naming which. An agent opened with a budget of its own for a day or a month is held to it as its run is to the run's: the call's worst case is held before the call goes, in the UTC period, the agent's children's calls among it, whatever room the default budget has, and a raise its person approves lifts it until the period ends. A local model's line reads `local, no charge`, and a plan's model `on your plan` (§30).
 - `turn 12` shows the turn cap where one applies, `turn 12 of 100` in a strong harness and `turn 12 of 1,000` in a weak one; once a turn has made no progress, the line adds `no progress 4 of 10`, the model's limit, until a turn does; and where the bench set a cost stop, `budget left` names it when it is the smallest, `budget left $2.10 (cost stop)`. So every limit that can end a run is on the line before it binds (§42.11, IC-35).
 - `cached` is the run's cached input, and its share of all input so far, the run's hit rate (§50.5).
 - `waits`, the run's time waiting so far by cause, `parallel`, its work time over its wall time, and `hedges`, the router's hedged calls and their cost, show once they apply (CO-67, §34.12).

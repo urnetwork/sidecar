@@ -202,7 +202,10 @@ type harnessAgent struct {
 	refinementStarted bool
 	refinedText       string
 	// The cap a person raised this run to; 0 before a raise.
-	raisedRunNanoUsd  atomic.Uint64
+	raisedRunNanoUsd atomic.Uint64
+	// The caps a person raised the agent's own day's and month's budgets to, each until its period ends; the map is
+	// replaced whole. Nil before a raise.
+	raisedPeriods     atomic.Pointer[map[ComputeBudgetPeriod]harnessPeriodRaise]
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
