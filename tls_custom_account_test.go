@@ -624,6 +624,14 @@ func TestTlsCustomLocalKeyFileTellsNoneFromUnread(t *testing.T) {
 	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); err != nil || string(data) != "synthetic copy" {
 		t.Errorf("one: %q, %v", data, err)
 	}
+	for range 2 {
+		if err := store.DeleteLocalKeyFile(tlsCustomAccountTestDomain); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); err != nil || data != nil {
+			t.Errorf("deleted: %q, %v", data, err)
+		}
+	}
 	store.secrets = &testSecretMatchFailingSecrets{SidecarSecrets: secrets, failName: tlsCustomLocalKeyName(tlsCustomAccountTestDomain), err: ErrSidecarStoreLocked}
 	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); !errors.Is(err, ErrSidecarStoreLocked) || data != nil {
 		t.Errorf("locked: %q, %v", data, err)
@@ -753,6 +761,41 @@ func TestTlsCustomKeyFileLeftAtAnotherSequenceStillOrders(t *testing.T) {
 		_, world.api.row.KeyThumbprint = tlsCustomAccountTestKey(t)
 		if _, _, _, err := world.orderer.accountKey(ctx, world.api.row); !errors.Is(err, ErrTlsCustomKeyUnavailable) {
 			t.Errorf("next made %t: a key the row does not name: %v", moved, err)
+		}
+	}
+}
+
+// A desktop whose share of the key's repo ended still has the copy it ordered with, and the key change that is due for it
+// leaves the copy's keys dead: a pass deletes it then. A copy stays while the CA takes its key, whatever the row says, and
+// while the CA does not answer, since it may be all that is left of the account's keys.
+func TestTlsCustomLocalKeyFileGoesOnceItsKeysAreDead(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	account, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, thumbprint := tlsCustomAccountTestKey(t)
+	known := world.ca.accounts[account.AccountUri]
+	world.api.row.KeySeq, world.api.row.KeyThumbprint = 2, thumbprint
+	for _, c := range []struct {
+		name   string
+		taken  []byte
+		outage error
+		copies int
+	}{
+		{name: "the row alone went on", taken: known, copies: 1},
+		{name: "the CA does not answer", taken: thumbprint, outage: errors.New("synthetic outage"), copies: 1},
+		{name: "the CA takes the next key alone", taken: thumbprint, copies: 0},
+	} {
+		// the repo is another member's, and this desktop is not among its holders
+		world.keys.unread = ErrTlsCustomKeyUnavailable
+		world.ca.accounts[account.AccountUri], world.ca.outage = c.taken, c.outage
+		if _, err := world.orderer.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if copies := len(world.keys.locals); copies != c.copies {
+			t.Errorf("%s: %d local copies, not %d", c.name, copies, c.copies)
 		}
 	}
 }

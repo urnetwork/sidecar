@@ -387,6 +387,12 @@ type tlsCustomLocalKeyReader interface {
 	ReadLocalKeyFile(domain string) ([]byte, error)
 }
 
+// A TlsCustomKeyStore that can take a local copy away.
+type tlsCustomLocalKeyDeleter interface {
+	// Deletes the local copy. None there is no error.
+	DeleteLocalKeyFile(domain string) error
+}
+
 // A key file this desktop cannot read.
 var ErrTlsCustomKeyUnavailable = errors.New("tls custom account key unavailable")
 
@@ -636,6 +642,30 @@ func (self *TlsCustomDomainOrderer) storeLocalKeyFile(account *TlsCustomAccount,
 		return
 	}
 	self.deps.Keys.SetLocalKeyFile(account.Domain, read)
+}
+
+// Deletes this desktop's copy of account's key file once its keys open nothing: the row went on past its key sequence, no
+// file this desktop reads holds the row's key, and the CA takes neither of the copy's. A holder's copy is replaced with
+// the file its repo holds, so this one is of a desktop that is no longer a holder (17.2.13). The CA is asked because the
+// row alone is the server's word, and the copy may be the last of a key the CA still takes.
+func (self *TlsCustomDomainOrderer) deleteDeadLocalKeyFile(ctx context.Context, account *TlsCustomAccount) {
+	store, ok := self.deps.Keys.(tlsCustomLocalKeyDeleter)
+	if !ok {
+		return
+	}
+	local, err := self.localKeyFile(account.Domain)
+	if err != nil || local == nil {
+		return
+	}
+	file, err := ParseTlsCustomKeyFile(local, account.Domain)
+	if err != nil || file.AccountUri != account.AccountUri || account.KeySeq <= file.KeySeq {
+		return
+	}
+	if live, err := self.liveKeyOf(ctx, file); live != nil || err != nil {
+		return
+	}
+	// one that is not deleted now is at the next pass
+	store.DeleteLocalKeyFile(account.Domain)
 }
 
 // Whether data is a key file of account's that holds the key thumbprint names.
@@ -959,6 +989,8 @@ func (self *TlsCustomDomainOrderer) RunOnce(ctx context.Context) (*TlsCustomPass
 		if err != nil {
 			if self.repairAccount(ctx, account) {
 				report.Rolled = append(report.Rolled, account.Domain)
+			} else {
+				self.deleteDeadLocalKeyFile(ctx, account)
 			}
 			continue
 		}
@@ -2504,6 +2536,11 @@ func (self *sidecarTlsCustomKeyStore) ReadLocalKeyFile(domain string) ([]byte, e
 // See TlsCustomKeyStore.
 func (self *sidecarTlsCustomKeyStore) SetLocalKeyFile(domain string, data []byte) error {
 	return self.secrets.Put(tlsCustomLocalKeyName(domain), data)
+}
+
+// See tlsCustomLocalKeyDeleter.
+func (self *sidecarTlsCustomKeyStore) DeleteLocalKeyFile(domain string) error {
+	return self.secrets.Delete(tlsCustomLocalKeyName(domain))
 }
 
 // TlsCustomDevices and TlsCustomKeyRepos on this Sidecar's own verified view: the authority's admissions and the
