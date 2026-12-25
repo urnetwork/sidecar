@@ -110,7 +110,12 @@ func awaitUrStanding(ctx context.Context, running *sidecar.Sidecar, timeout time
 // as a mount call does, since the command may itself have started the daemon (§5.9) and a record before that has no log to
 // name and no entry to read. One that will not stand is the record's to say (ErrRecordLogUnread).
 func (self *urDaemonNetwork) standingRecord(ctx context.Context) (*sidecar.Sidecar, *sidecar.SidecarRecord, error) {
-	running, err := self.onlySidecar()
+	return self.standingRecordOf(ctx, "")
+}
+
+// standingRecord for the network a command names.
+func (self *urDaemonNetwork) standingRecordOf(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.SidecarRecord, error) {
+	running, err := self.mailSidecar(network)
 	if err != nil {
 		return nil, nil, err
 	}

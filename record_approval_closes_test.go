@@ -382,3 +382,30 @@ func TestCancelReadWithItsApprovalLeavesNoUse(t *testing.T) {
 		}
 	}
 }
+
+// The approval family's log on a device that reads two: the first holds another's request under the approval's id, the
+// second the one its member may cancel.
+type testNotAskedFirstLog struct {
+	*testApproverLog
+}
+
+func (self *testNotAskedFirstLog) FileCancel(ctx context.Context, logId Id, storedSigned []byte) (*RecordEntryRef, error) {
+	if logId == self.logIds[0] {
+		return nil, ErrRecordApprovalNotAsked
+	}
+	return self.testApproverLog.FileCancel(ctx, logId, storedSigned)
+}
+
+// A cancel goes to the log whose request it closes, though a log read before it holds another's under the same id.
+func TestCancelGoesOnToTheLogItCloses(t *testing.T) {
+	world := newTestApproverWorld(t)
+	action, err := NewCanonicalAction(&protocol.CanonicalAction{Kind: uint32(SidecarActionDnsSet), DnsName: "app.example", DnsType: "A", DnsValue: "198.51.100.7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := world.put(world.requesterId, action, "set it")
+	approver := NewApprovalApprover(world.sidecar, &testNotAskedFirstLog{testApproverLog: world.log})
+	if err := approver.Cancel(t.Context(), request.ApprovalId(), SidecarActConfirmed); err != nil || len(world.log.cancels) != 1 {
+		t.Errorf("%d cancels are filed: %v", len(world.log.cancels), err)
+	}
+}

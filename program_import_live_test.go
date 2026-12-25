@@ -360,3 +360,23 @@ func TestProgramPackReviewedPull(t *testing.T) {
 		t.Fatal("pull replay")
 	}
 }
+
+// What a failed import's page says for each reason, in the product's words alone: a silent one still costs its person
+// money, and says so. A reason nobody knows says nothing.
+func TestProgramImportFailureWords(t *testing.T) {
+	for _, row := range []struct{ code, step, words string }{
+		{code: "source", step: "source", words: "The source could not be verified."},
+		{code: "setup", step: "setup", words: "The approved setup did not finish."},
+		{code: "install", step: "install", words: "The installation could not be verified."},
+		{code: "snapshot", step: "snapshot", words: "The snapshot could not be verified."},
+		{code: "start", step: "start", words: "The enclave did not start."},
+		{code: "run", step: "run", words: "The import's harness ended by itself."},
+		{code: "silent", step: "run", words: "The import's enclave can't be reached. It still runs and is charged until you stop it."},
+		{code: "exit status 1: /home/agent"},
+		{},
+	} {
+		if step, words := importFailure(row.code); step != row.step || words != row.words {
+			t.Errorf("%q says %q, %q", row.code, step, words)
+		}
+	}
+}

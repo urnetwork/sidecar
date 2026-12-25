@@ -50,6 +50,9 @@ const (
 	computeServiceJsonContentType = "application/json"
 	// The ClientKey's proof of one request (RFC 9449).
 	computeServiceDpopHeader = "DPoP"
+	// The capacity reason of an operation that had ended before the request came: computeservice's
+	// ComputeSearchCapacityReasonLedger and ComputeDirectCapacityLedger, which say nothing of what ended it.
+	computeServiceReasonLedger = "ledger"
 	// The component's name (compute_sidecar.go).
 	computeServiceComponentName = "compute-service"
 )
@@ -287,7 +290,8 @@ func (self *ComputeServiceClient) call(ctx context.Context, method string, path 
 	target := *self.base
 	target.Path = path
 	renewed := false
-	var first *ComputeServiceError
+	// The last refusal asked again that told more than that the operation had ended
+	var reasoned *ComputeServiceError
 	for attempt := 0; ; attempt += 1 {
 		status, answerBody, answerHeader, err := self.send(ctx, method, target.String(), header, body, maxByteCount)
 		if err != nil {
@@ -319,19 +323,20 @@ func (self *ComputeServiceClient) call(ctx context.Context, method string, path 
 		case refusal.Code == ComputeRefusalPaused:
 			return refusal
 		case status == http.StatusServiceUnavailable && attempt < self.settings.ComputeServiceRetryCount:
-			if first == nil {
-				first = refusal
+			if refusal.Reason != "" && refusal.Reason != computeServiceReasonLedger {
+				reasoned = refusal
 			}
 			if err := self.wait(ctx, refusal.RetryAfter); err != nil {
 				return err
 			}
 			continue
 		}
-		if first != nil && first.Code == refusal.Code {
-			// The first refusal ended the operation at the broker, so the same request asked again reads only that it
-			// ended (a search's hold released, reason ledger): what stopped it is the first one's reason.
-			first.RetryAfter = refusal.RetryAfter
-			return first
+		if reasoned != nil && reasoned.Code == refusal.Code && refusal.Reason == computeServiceReasonLedger {
+			// The refusal before ended the operation at the broker, so the same request asked again reads only that it
+			// had ended (a search's hold released): what stopped it is the reason given then. Every other answer is the
+			// broker's newest word, and stands.
+			reasoned.RetryAfter = refusal.RetryAfter
+			return reasoned
 		}
 		return refusal
 	}

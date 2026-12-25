@@ -6,8 +6,10 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -123,6 +125,47 @@ func (self *testParkedDaemon) thread(t *testing.T) *Thread {
 		t.Fatalf("threads %+v: %v", versions, err)
 	}
 	return versions[0].Thread
+}
+
+// Names the request that the gate files and spends next.
+func (self *testParkedDaemon) presents(approvalId Id) {
+	self.approval.gate.stateLock.Lock()
+	defer self.approval.gate.stateLock.Unlock()
+	self.approval.gate.approvalId = approvalId
+}
+
+// Refuses the nodes that gate answers an error for, none where it is nil.
+func (self *testParkedDaemon) refuses(gate func(node *HarnessJournalNode) error) {
+	self.world.journal.stateLock.Lock()
+	defer self.world.journal.stateLock.Unlock()
+	self.world.journal.gate = gate
+}
+
+// Parks one more call, which asks for a request of its own, and lets its turn end.
+func (self *testParkedDaemon) parksAnother(t *testing.T, callId string, args string) *HarnessParkedCall {
+	t.Helper()
+	self.presents(NewId())
+	log := harnessCollect(t, self.agent)
+	self.world.router.script(harnessToolsCall([3]string{callId, self.view.ToolName, args}), harnessTextCall("Waiting for both."))
+	harnessPromptIdle(t, self.agent, "send another")
+	parked := log.until(t, HarnessEventCallParked)
+	log.until(t, HarnessEventAgentSettled)
+	if err := self.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return parked[len(parked)-1].ParkedCall()
+}
+
+// Decides the request and waits for the turn in which the agent reads what came of it, while other calls still wait.
+func (self *testParkedDaemon) decides(t *testing.T, approvalId Id, state ApprovalStatusState) {
+	t.Helper()
+	log := harnessCollect(t, self.agent)
+	self.world.router.script(harnessTextCall("Understood."))
+	self.approval.approvals.decide(approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, state)
+	log.until(t, HarnessEventAgentSettled)
+	if err := self.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The person approves while the daemon is down. The next one runs the call once and tells the agent, and the one after
@@ -262,5 +305,171 @@ func TestHarnessReopenGoesOnPastParkedRecord(t *testing.T) {
 	calls := daemon.world.router.made()
 	if !slices.ContainsFunc(calls[len(calls)-1].Messages, func(message *InferMessage) bool { return message.Text() == "Waiting." }) {
 		t.Fatal("the reopened run lost its last reply")
+	}
+}
+
+// A model may give two calls one id. The message that ends the first says nothing of the second, so a restart takes the
+// second up, and its decision still reaches it.
+func TestHarnessParkedCallsOfOneIdEndApart(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	second := daemon.parksAnother(t, daemon.view.CallId, "{}")
+	daemon.decides(t, daemon.view.ApprovalId, ApprovalStatusDenied)
+	daemon.restart(t)
+	waiting := daemon.harness.ParkedCalls(daemon.agent.run.Id())
+	if len(waiting) != 1 || waiting[0].Id != second.Id || waiting[0].ApprovalId != second.ApprovalId {
+		t.Fatalf("after the restart %+v, before it %+v", waiting, second)
+	}
+	daemon.world.router.script(harnessTextCall("Sent."))
+	daemon.approval.approvals.decide(second.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	daemon.settled(t)
+	if runs := daemon.approval.effect.count(); runs != 1 || !strings.Contains(daemon.heard(), "it was approved and ran") {
+		t.Fatalf("the second call ran %d times, and the agent heard %q", runs, daemon.heard())
+	}
+}
+
+// A call's request can change long after the call, and a later call may share its id. After a restart each is still made
+// with the arguments of its own message.
+func TestHarnessParkedCallChangedKeepsItsArguments(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	later := daemon.parksAnother(t, daemon.view.CallId, `{"later":true}`)
+	changed := NewId()
+	daemon.presents(changed)
+	// the gate asks for another request, so the approved call waits on
+	daemon.decides(t, daemon.view.ApprovalId, ApprovalStatusApproved)
+	daemon.restart(t)
+	first, other := func() (*harnessParkedCall, *harnessParkedCall) {
+		daemon.harness.parked.stateLock.Lock()
+		defer daemon.harness.parked.stateLock.Unlock()
+		entries := daemon.harness.parked.agents[daemon.agent.id]
+		return entries[daemon.view.Id], entries[later.Id]
+	}()
+	if first == nil || other == nil || first.view.ApprovalId != changed {
+		t.Fatalf("after the restart %+v", daemon.harness.ParkedCalls(daemon.agent.run.Id()))
+	}
+	if mine, its := string(first.toolCall.Arguments), string(other.toolCall.Arguments); mine != "{}" || its != `{"later":true}` {
+		t.Fatalf("the changed call is made with %s and the later one with %s", mine, its)
+	}
+}
+
+// A daemon can die once the message that ends a call is on record and before the call's thread closes. The next one
+// closes it, so that nothing asks the person for what they have decided.
+func TestHarnessParkedCallThreadClosesAfterCrash(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	// this daemon gets no further than the message
+	threads := daemon.harness.threads
+	daemon.harness.threads = nil
+	daemon.world.router.script(harnessTextCall("Understood."))
+	daemon.approval.approvals.decide(daemon.view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusDenied)
+	daemon.settled(t)
+	if thread := daemon.thread(t); !thread.State.Counted() {
+		t.Fatalf("the daemon closed the thread before it died: %+v", thread)
+	}
+	daemon.harness.threads = threads
+	daemon.restart(t)
+	daemon.settled(t)
+	if thread := daemon.thread(t); thread.State.Counted() {
+		t.Fatalf("the decided call's thread still waits: %+v", thread)
+	}
+}
+
+// A run its person closes is closed, though its host begins to stop before the run's work has ended. No daemon takes its
+// calls up, so their threads don't wait on.
+func TestHarnessParkedCallThreadOfClosedRun(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	closed := daemon.agent.closeAgentWhere(func() bool {
+		// the host stops once the person's close has begun
+		daemon.harness.stateLock.Lock()
+		defer daemon.harness.stateLock.Unlock()
+		daemon.harness.closed = true
+		return true
+	})
+	open, err := daemon.args.OpenRuns.List()
+	if !closed || err != nil || len(open) != 0 {
+		t.Fatalf("closed %t, with %d runs left open: %v", closed, len(open), err)
+	}
+	if thread := daemon.thread(t); thread.State.Counted() {
+		t.Fatalf("the closed run's thread still waits: %+v", thread)
+	}
+}
+
+// The next daemon knows a parked call from its record alone. Where the record was refused, the call's thread does not
+// wait on as its daemon stops, and that of a recorded call does.
+func TestHarnessParkedCallOffRecordClosesItsThread(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	daemon.refuses(func(node *HarnessJournalNode) error {
+		if harnessParkedEntry(node.Entry) {
+			return errors.New("the journal is full")
+		}
+		return nil
+	})
+	unrecorded := daemon.parksAnother(t, "unrecorded", "{}")
+	daemon.harness.Close()
+	versions, err := daemon.threads.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := map[string]bool{}
+	for _, version := range versions {
+		waits[version.Thread.Where.Message] = version.Thread.State.Counted()
+	}
+	if len(versions) != 2 || !waits[daemon.view.Id.String()] || waits[unrecorded.Id.String()] {
+		t.Fatalf("of %d threads these wait: %v", len(versions), waits)
+	}
+}
+
+// A daemon that dies before a batch's results are on record leaves its calls without one, which a provider refuses to go
+// on past. The next daemon answers each in its place, once: the parked call waits still, and nothing runs the other.
+func TestHarnessReopenAnswersCutCalls(t *testing.T) {
+	daemon := newTestParkedDaemon(t, nil)
+	parked := NewId()
+	daemon.presents(parked)
+	died := &atomic.Bool{}
+	daemon.refuses(func(node *HarnessJournalNode) error {
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
+			died.Store(true)
+		}
+		if died.Load() {
+			return errors.New("the daemon died")
+		}
+		return nil
+	})
+	daemon.world.router.script(harnessToolsCall([3]string{"parked", daemon.view.ToolName, "{}"}, [3]string{"cut", "no_such_tool", "{}"}))
+	harnessPromptIdle(t, daemon.agent, "send two more")
+	if err := daemon.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !died.Load() {
+		t.Fatal("the batch had no result to lose")
+	}
+	daemon.harness.Close()
+	daemon.refuses(nil)
+	daemon.start(t)
+	daemon.restart(t)
+	if waiting := daemon.harness.ParkedCalls(daemon.agent.run.Id()); len(waiting) != 2 {
+		t.Fatalf("%d calls wait after the restart", len(waiting))
+	}
+	daemon.world.router.script(harnessTextCall("Yes."))
+	harnessPromptIdle(t, daemon.agent, "are you still there?")
+	if err := daemon.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := daemon.world.router.made()
+	messages := calls[len(calls)-1].Messages
+	asked := slices.IndexFunc(messages, func(message *InferMessage) bool { return len(message.ToolCalls) == 2 })
+	results := 0
+	for _, message := range messages {
+		if message.ToolCallId == "parked" || message.ToolCallId == "cut" {
+			results += 1
+		}
+	}
+	if asked < 0 || results != 2 || len(messages) < asked+3 {
+		t.Fatalf("the two calls are message %d of %d and have %d results", asked, len(messages), results)
+	}
+	first, second := messages[asked+1], messages[asked+2]
+	if first.ToolCallId != "parked" || !strings.Contains(first.Text(), parked.String()) {
+		t.Fatalf("the parked call's result is %s: %q", first.ToolCallId, first.Text())
+	}
+	if second.ToolCallId != "cut" || !strings.Contains(second.Text(), "the daemon restarted before its result came") {
+		t.Fatalf("the lost call's result is %s: %q", second.ToolCallId, second.Text())
 	}
 }
