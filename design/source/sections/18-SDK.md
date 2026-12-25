@@ -1301,7 +1301,11 @@ community   a Community network's log and config live only in its local store, w
             row names. The role runs every 5 minutes, at once when its log applies an entry or the number of
             devices the island is paired with changes, and after a run that left a part behind, as a paired
             device that did not answer, 2 seconds later, twice as long each time up to the 5 minutes; an
-            answer that states the same as the last compiles nothing. Between the role's runs the component keeps its last verified state, so a policy
+            answer that states the same as the last compiles nothing. A desktop app takes its daemon's pages
+            by bridge.forwarding.community (§5.8's control mode, the paired app alone), a page a call, each
+            call carrying where the component stands after the page before, and waits in
+            bridge.forwarding.changes for the moment the daemon's log applies an entry, so it runs then too.
+            Between the role's runs the component keeps its last verified state, so a policy
             narrowing signed on another device applies at the role's next run, as owner decision 816 accepts
             for Community, while a revocation cuts off at once, the revoking device removing the revoked
             device's clients at api, which every gate then refuses (§7.10, §8.9; D-SDK-35)
