@@ -115,10 +115,8 @@ type SmtpEdgeSettings struct {
 	ProofVerifyWaitTimeout time.Duration `yaml:"proof_verify_wait_timeout"`
 	// retry_after for a part the edge could not take or check now. Default 60 s.
 	ProofRetryTimeout time.Duration `yaml:"proof_retry_timeout"`
-	// The proof key sets the edge accepts (DESIGN-DETAILS 3.2.7): each the id a preamble names, the directory
-	// that holds its keyset.json and verifying keys, and an optional not_after. None by default, so the edge's
-	// verifier holds none and answers every preamble KEYS until the file lists one. The edge's config checks
-	// the list and each directory (SmtpEdgeConfig); the intake reads the same file and none of this.
+	// Groth16's key sets, which nothing reads any more: the proof takes no setup, and a preamble names the proof version
+	// its edge was built with (owner decision 1214). The file may still list them, and the config checks the list.
 	ProofKeySets []SmtpProofKeySetEntry `yaml:"proof_key_sets"`
 	// How many key sets the file may list. Default 4, the most smtpproof's verifier holds
 	// (VerifierSettings.KeySetMaxCount).

@@ -144,7 +144,7 @@ func TestPartVerifierChecksInAProcessOfItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := broken.keySet(version[:]).backend.verifyPart(context.Background(), statement, proof); !errors.Is(err, sidecar.ErrSmtpPartUnchecked) {
+	if err := broken.backend.verifyPart(context.Background(), statement, proof); !errors.Is(err, sidecar.ErrSmtpPartUnchecked) {
 		t.Errorf("with no program: %v", err)
 	}
 }
