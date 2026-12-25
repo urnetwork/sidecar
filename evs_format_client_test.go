@@ -118,4 +118,22 @@ func TestEvsFormat2GateOfAHeldStoreStandsOffline(t *testing.T) {
 			t.Errorf("the %s store of a device that is %v: admitted %t, known %t, want %t", c.mode, c.state, admitted, known, c.want)
 		}
 	}
+
+	// a page whose socket is refused is offline and reads api's gates by its requests; a native device's answer of
+	// before its connection fell is none
+	core.sidecarApi, core.clock = newTestSidecarApi(t, &scriptedApiTransport{}), newEvsTestClock()
+	core.settings.ProtocolSettings = DefaultSidecarProtocolSettings()
+	core.generation.sidecar = core
+	core.generation.core.answer.Store(&sidecarCoreAnswer{
+		fetched: core.clock.Now(), core: &SidecarSyncCore{Gates: []string{EvsFormat2GateName}},
+	})
+	for _, byRequests := range []bool{true, false} {
+		core.generation.coreByRequests = byRequests
+		if admitted, known := gate(StorageModeHosted, SidecarStateOffline); admitted != byRequests || known != byRequests {
+			t.Errorf("offline, core by requests %t: admitted %t, known %t", byRequests, admitted, known)
+		}
+		if admitted, known := gate(StorageModeHosted, SidecarStateRevoked); admitted || known {
+			t.Errorf("revoked, core by requests %t: admitted %t, known %t", byRequests, admitted, known)
+		}
+	}
 }

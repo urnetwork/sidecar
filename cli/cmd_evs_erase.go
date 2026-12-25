@@ -355,7 +355,8 @@ func urEvsErasureState(erasure *urEvsErasure) string {
 	case sidecar.SidecarErasureDone:
 		return "done"
 	case sidecar.SidecarErasureStalled:
-		return "stalled; erase the same path again to go on"
+		// an admin's device that lists it takes it up, but for one that destroyed nothing, whose path was written again
+		return "stalled; ur evs erasures on a repo admin's device goes on with it; if it stays stalled there, erase the path again, which erases the file there now too"
 	case sidecar.SidecarErasureWaiting:
 		if erasure.NextTryMs != 0 {
 			return "waiting, next try " + urEvsEraseTime(erasure.NextTryMs)

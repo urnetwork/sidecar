@@ -15,11 +15,17 @@ import (
 )
 
 // Of the pushes that stay, each branch that reads whole comes out though another is broken, with what a later push took off
-// it, and the index names the broken one and every file whose content git-lfs keeps beside the bundle.
+// it, and of the broken one the push before what broke. The index names the push that broke and every file whose content
+// git-lfs keeps beside the bundle.
 func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	own, _ := newEvsTestImporter(t)
 	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
 	left.writer.world.otherRef([]byte("topic"))
+	later := left.receiver.clone()
+	left.receiver.commit(later, map[string]string{"edit.txt": "a second push"})
+	if output, ok := left.receiver.push(later, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatal(output)
+	}
 	content := []byte("a large object")
 	held, oid := evsTestLfsPointerOf(content)
 	nowhere, _ := evsTestLfsPointerOf([]byte("an object that is gone"))
@@ -44,7 +50,7 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	if err := evsTestBreakInPack(t, bareDir, blob); err != nil {
 		t.Fatal(err)
 	}
-	if taken, stays, err := left.take(t); err != nil || !taken || stays != 3 {
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 4 {
 		t.Fatalf("taken %t, %v, and %d pushes stay", taken, err, stays)
 	}
 	checkout := t.TempDir()
@@ -83,6 +89,7 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	}
 	slices.Sort(lines)
 	want := []string{
+		"main",
 		"main  its history does not read whole on this device",
 		"topic",
 		"topic",
@@ -98,4 +105,5 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 		t.Errorf("topic comes out at %s, want %s", got, tips[1])
 	}
 	evsTestGit(t, cloned, "cat-file", "-e", tips[0].String()+":held.bin")
+	evsTestGit(t, cloned, "cat-file", "-e", left.tip.String()+":edit.txt")
 }

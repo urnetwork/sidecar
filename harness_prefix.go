@@ -353,6 +353,9 @@ func (self *harnessAgent) planCompaction(nodes []*harnessContextNode, lead *harn
 	if err := self.checkContextEditBranch(branch, byId); err != nil {
 		return nil, errHarnessCompactionNoBranch
 	}
+	if err := branch.packTargets(self.harness.settings.ContextEditTargetCount); err != nil {
+		return nil, errHarnessCompactionNoBranch
+	}
 	return &harnessCompactionPlan{journal: journal, branch: branch, byId: byId}, nil
 }
 

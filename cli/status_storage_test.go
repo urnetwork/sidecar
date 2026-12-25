@@ -25,6 +25,9 @@ func TestUrStatusStorageLine(t *testing.T) {
 		"storage:    island on this device\n            notes waits, with all its changes: git fetched its branches for a long time and then said nothing new. That is tried again, with more time": {
 			Mode: "island", HolderThis: true, MovingRepo: "notes", MovingWait: sidecar.StorageMovingSlow,
 		},
+		"storage:    network on nas\n            report.md in notes was not saved (REPO_DELETED), and this device does not try again: make the change again where it is still needed": {
+			Mode: "network", Holder: "nas", HolderReachable: true, Refused: 1, RefusedRepo: "notes", RefusedPath: "report.md", RefusedCode: "REPO_DELETED",
+		},
 	} {
 		if got := urStatusStorageLine(state); got != want {
 			t.Errorf("got %q, want %q", got, want)

@@ -97,6 +97,21 @@ func TestTeamRecordKeepsItsAdminsOnceItsCreatorIsGone(t *testing.T) {
 	check("once its maker's computer is gone", false, second, admin)
 	keeps("once its maker's computer is gone", second, admin)
 
+	// a device a grant lets write takes deposits in and expires nothing, so it relieves no admin of the record (§5.4)
+	net.mustPost(admin, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+		Header: net.header(), RepoId: recordId.Bytes(), Subject: member.sidecarId.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER,
+	})
+	state := net.apiAtTip().State()
+	auth := newConfigRecordAuth(state, time.UnixMilli(state.TimeMs()))
+	for _, device := range []testConfigDevice{second, admin, member} {
+		if !recordKeepsStream(auth, device.sidecarId, recordId) {
+			t.Errorf("%s keeps the record no more beside a device that only writes it", device.sidecarId)
+		}
+	}
+	net.mustPost(admin, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{
+		Header: net.header(), RepoId: recordId.Bytes(), Subject: member.sidecarId.Bytes(),
+	})
+
 	deletionId := testConfigId("the record's deletion")
 	deletion := func() proto.Message {
 		return &protocol.RepoDelete{Header: net.header(), RepoId: recordId.Bytes(), DeletionId: deletionId.Bytes()}
@@ -144,5 +159,78 @@ func TestRecordErasureStandsByAnAdminAlone(t *testing.T) {
 	}
 	if stands(member, member) || stands(member, net.owner) || stands(member, net.owner, member) {
 		t.Error("a member's erasure stands")
+	}
+}
+
+// The right goes with what it stands on, at the statement that takes it away and for every judge at once: the member's
+// role, the member, or the device. What the device erased before goes on standing; what it pushes from then on names
+// nothing, by a pin of before the end or of after it as the log's order has them.
+func TestTeamRecordAdminEndsWithItsRole(t *testing.T) {
+	for name, end := range map[string]func(net *testConfigNet, adminId Id, admin testConfigDevice){
+		"the role": func(net *testConfigNet, adminId Id, admin testConfigDevice) {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}})
+		},
+		"the role for a network admin's": func(net *testConfigNet, adminId Id, admin testConfigDevice) {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+				Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, NetworkAdmins: [][]byte{adminId.Bytes()},
+			})
+		},
+		"the member": func(net *testConfigNet, adminId Id, admin testConfigDevice) {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: adminId.Bytes()})
+		},
+		"the device": func(net *testConfigNet, adminId Id, admin testConfigDevice) {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(admin, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			net := newTestConfigNetOf(t, "whose role ends")
+			adminId, admin := net.consentedMember("an admin")
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+				Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{adminId.Bytes()},
+			})
+			recordId := testConsentRowsRepo(net, net.owner, "the team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+			before := net.apiAtTip().State()
+			judged := func(state *ConfigState) map[string]bool {
+				acl, err := state.Acl()
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.UnixMilli(state.TimeMs())
+				scope := aclExchangeScope(recordId, "admin")
+				grant, err := AclExchangeScopes(state, &AclExchangeRequest{SidecarId: admin.sidecarId, Audience: AclTokenAudienceEvs, Scopes: []string{scope}, Now: now})
+				return map[string]bool{
+					"evs":        acl.EvsAccess(AclSidecarSubject(admin.sidecarId), recordId, AclTokenAudienceEvs, now).Rights.Has(AclEvsAdmin),
+					"gkm":        acl.EvsAccess(AclSidecarSubject(admin.sidecarId), recordId, AclTokenAudienceGkm, now).Rights.Has(AclEvsAdmin),
+					"api":        err == nil && slices.Contains(grant.Scopes, scope),
+					"a reader":   EvsRepoAdminIn(state, recordId, admin.sidecarId),
+					"gkm's form": GkmFormSignerAllowed(state, recordId, admin.sidecarId) == nil,
+					"the eraser": recordEraseAdmin(newConfigRecordAuth(state, now), admin.sidecarId, recordId) == nil,
+				}
+			}
+			for judge, admits := range judged(before) {
+				if !admits {
+					t.Errorf("before the end, %s takes the device for no admin", judge)
+				}
+			}
+			end(net, adminId, admin)
+			after := net.apiAtTip().State()
+			for judge, admits := range judged(after) {
+				if admits {
+					t.Errorf("after the end, %s still takes the device for an admin", judge)
+				}
+			}
+			deletion := &protocol.RepoDelete{Header: net.header(), RepoId: recordId.Bytes(), DeletionId: NewId().Bytes()}
+			if net.post(admin, bridge.SignedType_SIGNED_REPO_DELETE, deletion).Accepted() {
+				t.Error("after the end, the device deletes the record")
+			}
+			auth := newConfigRecordAuth(after, time.UnixMilli(after.TimeMs()))
+			for _, pushed := range []*ConfigState{before, after} {
+				entry := &RecordReadEntry{LogId: recordId, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{WriterSidecarId: admin.sidecarId.Bytes()}},
+					Copies: []*RecordEntryCopy{{StreamSidecarId: admin.sidecarId, AuthPin: pushed.Pin()}}}
+				if stands := recordErasureStands(auth, recordId, entry); stands != (pushed == before) {
+					t.Errorf("the erasure pushed at %d stands: %t", pushed.Pin().GetVersion(), stands)
+				}
+			}
+		})
 	}
 }

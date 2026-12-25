@@ -32,6 +32,10 @@ type testTeamRepoDevice struct {
 	// api's answer to an ask of the tier, and what the ask meets instead
 	tier    string
 	tierErr error
+	// evs's answer for another device's repo, which every test but those of an unfinished one leaves standing
+	unfinished bool
+	standsErr  error
+	looked     int
 }
 
 func newTestTeamRepoDevice(t *testing.T, net *testConfigNet, device testConfigDevice, store SidecarStore) *testTeamRepoDevice {
@@ -71,6 +75,10 @@ func newTestTeamRepoDevice(t *testing.T, net *testConfigNet, device testConfigDe
 			}
 			self.created = append(self.created, args.Kind)
 			return nil, nil
+		},
+		stands: func(ctx context.Context, repoId Id) (bool, error) {
+			self.looked += 1
+			return !self.unfinished, self.standsErr
 		},
 		lock: func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() },
 	}
@@ -114,7 +122,111 @@ func TestTeamsFirstDeviceFilesItsDirectoryAndRecordOnce(t *testing.T) {
 	restarted := newTestTeamRepoDevice(t, team.testConfigNet, team.owner, store)
 	restarted.requirePass(t, "a restart", quotaTierTeam, 0, nil, nil)
 	other := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
-	other.requirePass(t, "another admin's device", quotaTierTeam, 0, nil, nil)
+	other.requirePass(t, "another admin's device", quotaTierTeam, time.Minute, nil, nil)
+	other.clock.Advance(time.Minute)
+	other.requirePass(t, "once the first device had its time", quotaTierTeam, 0, nil, nil)
+	if other.looked != 2 {
+		t.Errorf("the other device asked evs %d times whether the two repos stand", other.looked)
+	}
+	other.requirePass(t, "a later look", quotaTierTeam, 0, nil, nil)
+	again := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, other.filer.store)
+	again.requirePass(t, "the other device's restart", quotaTierTeam, 0, nil, nil)
+	if other.looked != 2 || again.looked != 0 {
+		t.Errorf("the other device asked evs %d times more", other.looked-2+again.looked)
+	}
+	team.everyReaderAgrees()
+}
+
+// A team of an Owner's device, an Admin's and a network admin's, each consented.
+func newTestTeamRepoAdmins(t *testing.T) (net *testConfigNet, admin testConfigDevice, networkAdmin testConfigDevice) {
+	net = newTestConfigNetOf(t, "a team's repos")
+	adminId, admin := net.consentedMember("an admin")
+	networkAdminId, networkAdmin := net.consentedMember("a network admin")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{adminId.Bytes()}, NetworkAdmins: [][]byte{networkAdminId.Bytes()},
+	})
+	return net, admin, networkAdmin
+}
+
+// A repo whose creator's device never came back after its RepoCreate, or before it was active, is finished by the next
+// device that administers it, a minute after that one first saw it: another config writer's the directory, and an Owner's
+// or Admin's the team record too, which a network admin's leaves alone (§8.8). Its own failure goes again after the wait
+// every filing has, and it files nothing.
+func TestAnotherAdminsDeviceFinishesWhatTheCreatorLeft(t *testing.T) {
+	team, adminDevice, networkAdmin := newTestTeamRepoAdmins(t)
+	stopped := errors.New("the device stopped")
+	owner := newTestTeamRepoDevice(t, team, team.owner, newEvsTestStore(t))
+	owner.createErrors[protocol.RepoKind_REPO_KIND_TEAM_RECORD] = stopped
+	owner.requirePass(t, "the creator, which stops", quotaTierTeam, 10*time.Second, testTeamRepoKinds, testTeamRepoKinds[:1])
+
+	admin := newTestTeamRepoDevice(t, team, adminDevice, newEvsTestStore(t))
+	admin.unfinished = true
+	admin.requirePass(t, "the first look", quotaTierTeam, time.Minute, nil, nil)
+	admin.clock.Advance(59 * time.Second)
+	admin.requirePass(t, "a second before", quotaTierTeam, time.Second, nil, nil)
+	admin.clock.Advance(time.Second)
+	admin.createErrors[protocol.RepoKind_REPO_KIND_TEAM_RECORD] = stopped
+	admin.requirePass(t, "a failure of its own", quotaTierTeam, 10*time.Second, nil, testTeamRepoKinds[:1])
+	delete(admin.createErrors, protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	admin.clock.Advance(10 * time.Second)
+	admin.requirePass(t, "the next try", quotaTierTeam, 0, nil, testTeamRepoKinds)
+	looked := admin.looked
+	admin.requirePass(t, "a later look", quotaTierTeam, 0, nil, testTeamRepoKinds)
+	if admin.looked != looked {
+		t.Error("evs is asked again for a repo this device finished")
+	}
+
+	other := newTestTeamRepoDevice(t, team, networkAdmin, newEvsTestStore(t))
+	other.unfinished = true
+	other.requirePass(t, "the network admin's first look", quotaTierTeam, time.Minute, nil, nil)
+	other.clock.Advance(time.Minute)
+	other.requirePass(t, "the network admin's device", quotaTierTeam, 0, nil, testTeamRepoKinds[:1])
+	if other.looked != 1 {
+		t.Errorf("the network admin's device asked for %d repos", other.looked)
+	}
+	team.everyReaderAgrees()
+}
+
+// evs not answering is no word that a repo was left: the look goes again after the wait, and creates nothing.
+func TestALookThatFailsFinishesNothing(t *testing.T) {
+	team := newTestConfigTeam(t)
+	newTestTeamRepoDevice(t, team.testConfigNet, team.owner, newEvsTestStore(t)).filer.pass(t.Context(), quotaTierTeam)
+	admin := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
+	admin.requirePass(t, "the first look", quotaTierTeam, time.Minute, nil, nil)
+	admin.clock.Advance(time.Minute)
+	admin.standsErr = errors.New("evs did not answer")
+	admin.requirePass(t, "no answer", quotaTierTeam, 10*time.Second, nil, nil)
+	admin.standsErr = nil
+	admin.clock.Advance(10 * time.Second)
+	admin.requirePass(t, "an answer", quotaTierTeam, 0, nil, nil)
+}
+
+// A person's own new team record: none beside a live one, none from a device whose member is no Owner or Admin, one
+// once the Team's is deleted, which the device then finishes as any it files.
+func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
+	team, adminDevice, networkAdmin := newTestTeamRepoAdmins(t)
+	newTestTeamRepoDevice(t, team, team.owner, newEvsTestStore(t)).filer.pass(t.Context(), quotaTierTeam)
+	recordId := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD).GetRepoId()
+	admin := &testTeamDirectoryFiler{net: team, device: adminDevice}
+	if repoId, err := fileNewTeamRecord(t.Context(), admin.args()); !errors.Is(err, ErrTeamRecordStands) || len(admin.posted) != 0 {
+		t.Fatalf("beside a live one: %s, %v", repoId, err)
+	}
+	team.mustPost(adminDevice, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: team.header(), RepoId: recordId, DeletionId: NewId().Bytes()})
+	other := &testTeamDirectoryFiler{net: team, device: networkAdmin}
+	if repoId, err := fileNewTeamRecord(t.Context(), other.args()); !errors.Is(err, ErrTeamDirectoryNotWriter) || len(other.posted) != 0 {
+		t.Fatalf("a network admin's device: %s, %v", repoId, err)
+	}
+	repoId, err := fileNewTeamRecord(t.Context(), admin.args())
+	live := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	if err != nil || repoId == Id(recordId) || Id(live.GetRepoId()) != repoId || teamRepoDeleted(live) || !teamRepoCreatedBy(live, adminDevice.sidecarId) {
+		t.Fatalf("the next record: %s, %v, %v", repoId, live, err)
+	}
+	if len(admin.createdRepos) != 1 || *admin.createdRepos[0].ResumeRepoId != repoId {
+		t.Fatalf("the device created %v", admin.createdRepos)
+	}
+	if again, err := fileNewTeamRecord(t.Context(), admin.args()); !errors.Is(err, ErrTeamRecordStands) {
+		t.Fatalf("a second one: %s, %v", again, err)
+	}
 	team.everyReaderAgrees()
 }
 
@@ -155,6 +267,9 @@ func TestATeamWithoutThemGetsThemFromTheNextAdminsDevice(t *testing.T) {
 	admin.requirePass(t, "a second before", quotaTierTeam, time.Second, nil, nil)
 	admin.clock.Advance(time.Second)
 	admin.requirePass(t, "a minute on", quotaTierTeam, 0, record, record)
+	if admin.looked != 1 {
+		t.Errorf("the admin's device asked evs %d times for the directory another filed", admin.looked)
+	}
 	team.everyReaderAgrees()
 }
 
@@ -176,7 +291,13 @@ func TestADeletedTeamRecordStaysDeleted(t *testing.T) {
 	owner.requirePass(t, "after the deletion", quotaTierTeam, 0, testTeamRepoKinds, testTeamRepoKinds)
 	newTestTeamRepoDevice(t, team.testConfigNet, team.owner, store).requirePass(t, "after a restart", quotaTierTeam, 0, nil, nil)
 	other := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
-	other.requirePass(t, "another admin's device", quotaTierTeam, 0, nil, nil)
+	// the directory that stands is all it asks evs for
+	other.requirePass(t, "another admin's device", quotaTierTeam, time.Minute, nil, nil)
+	other.clock.Advance(time.Minute)
+	other.requirePass(t, "another admin's device, a minute on", quotaTierTeam, 0, nil, nil)
+	if other.looked != 1 {
+		t.Errorf("another admin's device asked evs for %d repos", other.looked)
+	}
 	if TeamRecordDue(team.log.State(), team.owner.sidecarId) {
 		t.Error("a deleted team record is due")
 	}
@@ -215,7 +336,8 @@ func TestTwoDevicesThatFileAtOnceLeaveOneOfEach(t *testing.T) {
 		post, refused := second.filer.fileStatement, 0
 		second.filer.fileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
 			if body.(*protocol.RepoCreate).GetKind() == kind {
-				first.requirePass(t, "the first, meanwhile", quotaTierTeam, 0, testTeamRepoKinds[count:], testTeamRepoKinds[count:])
+				// the directory the second filed is its own to finish for a minute
+				first.requirePass(t, "the first, meanwhile", quotaTierTeam, time.Duration(count)*time.Minute, testTeamRepoKinds[count:], testTeamRepoKinds[count:])
 			}
 			err := post(ctx, signedType, body)
 			if err != nil {
@@ -231,6 +353,8 @@ func TestTwoDevicesThatFileAtOnceLeaveOneOfEach(t *testing.T) {
 		}
 		for _, device := range []*testTeamRepoDevice{first, second} {
 			filed, created := device.filed, device.created
+			device.filer.pass(t.Context(), quotaTierTeam)
+			device.clock.Advance(time.Minute)
 			device.requirePass(t, "a later look", quotaTierTeam, 0, filed, created)
 		}
 		rows, err := team.log.State().Acl()

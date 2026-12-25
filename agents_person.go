@@ -228,7 +228,7 @@ func (self *AgentPersonWatch) run() {
 		}
 		// A failing inbox must still drain the member's repo changes and reconcile the startup snapshot.
 		changed := self.takeChanged()
-		changed = self.noteWithout(started) || changed
+		changed = self.noteWithout(started, err == nil) || changed
 		if self.args.Changed != nil && (self.stateStarting || !leased || changed) && self.ctx.Err() == nil {
 			changed = self.refreshState(place, leased) || changed
 		}
@@ -367,16 +367,19 @@ func (self *AgentPersonWatch) refreshState(place *agentsPlace, leased bool) bool
 }
 
 // Notes what the pass begun at started went on without, and whether that differs from before: a card its store gives no
-// more leaves the lists and its agent's messages read unverified, and both answer anew once it is given again.
-func (self *AgentPersonWatch) noteWithout(started time.Time) bool {
+// more leaves the lists and its agent's messages read unverified, and both answer anew once it is given again. A whole
+// pass, one that did not fail, asks for each it still needs: one it did not ask for is waited for no more, as a card of a
+// repo the member left, since the watch would otherwise read again for as long as it runs.
+func (self *AgentPersonWatch) noteWithout(started time.Time, whole bool) bool {
 	changed := false
+	gone := self.client.goneWithout(started)
 	for key := range self.without {
-		if !self.client.isWithout(key) {
+		if !self.client.isWithout(key) || (whole && !slices.Contains(gone, key)) {
 			delete(self.without, key)
 			changed = true
 		}
 	}
-	for _, key := range self.client.goneWithout(started) {
+	for _, key := range gone {
 		if !self.without[key] {
 			if self.without == nil {
 				self.without = map[agentsUnreadKey]bool{}

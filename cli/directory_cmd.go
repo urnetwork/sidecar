@@ -443,13 +443,18 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 // DaemonDirectoryBackends.Decide: the call's Sidecar's decision, the daemon having run the method only for a confirmed
-// call (RECORD-M6-19's protocol, which refuses while no statements seam is bound).
+// call (RECORD-M6-19's protocol, which refuses while no statements seam is bound). A grant that is signed and whose post
+// goes again is a decision made, which stands at its statement.
 func urDirectoryDecideBackend(ctx context.Context, running *sidecar.Sidecar, args *sidecar.DirectoryDecideArgs) (any, error) {
 	client := running.Directory()
 	if client == nil {
 		return nil, fmt.Errorf("%w: this network is personal, or its team directory does not exist yet", sidecar.ErrDirectoryNone)
 	}
-	return client.Decide(ctx, args)
+	decided, err := client.Decide(ctx, args)
+	if decided != nil && errors.Is(err, sidecar.ErrSidecarActPending) {
+		return decided, nil
+	}
+	return decided, err
 }
 
 // --state's values as the filter takes them: decided stands for approved, denied and cancelled.
@@ -1192,6 +1197,10 @@ func runUrDirectoryDecide(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	ended := decided.Ended
+	if decided.Step == sidecar.DirectoryDecideStepStatement {
+		cli.printf("request %s: signed: the network's answer was lost, so the same statement is sent again until it lands\n", params.RequestId)
+		return nil
+	}
 	if ended == "" {
 		ended = "the notice's rewrite waits for this device's decision entry to land"
 	}
