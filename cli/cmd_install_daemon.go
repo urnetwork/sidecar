@@ -9,7 +9,9 @@
 // signing its SidecarRevoke{removed} first (CORE-M2-07), and stops with everything kept if one cannot; then the unit
 // goes and, with --purge, <state>.
 //
-// Before anything else it asks a person whose cloud enclave waits for their yes, since the daemon alone can finish it.
+// Before anything else --purge is refused while the URnetwork app runs the daemon in its own process, since the app would
+// go on over a state that is gone, and a person whose cloud enclave waits for their yes is asked, since the daemon alone
+// can finish it.
 //
 // A store indexer's store designation is no retire (owner decision 816; D-CORE-23; storage-daemon-migrate): it goes
 // only with the store's move (§11.12), so uninstall-daemon asks for the move first, walking `ur storage migrate`'s
@@ -101,6 +103,11 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if err != nil {
 		return err
 	}
+	if purge {
+		if err := refusePurgeInApp(ctx, cli); err != nil {
+			return err
+		}
+	}
 	enclaveLossConfirmed, err := confirmEnclaveLoss(ctx, cli)
 	if err != nil {
 		return err
@@ -162,6 +169,21 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		}
 	}
 	cli.printf("the daemon unit of instance %s is removed\n", cli.instance)
+	return nil
+}
+
+// The app's own daemon has no unit to remove and ends only with the app.
+var errUrPurgeInApp = errors.New("uninstall stopped, and nothing changed: the URnetwork app is open and uses this state. Quit the app, then run this again")
+
+// An error while the URnetwork app runs the instance's daemon in its own process.
+func refusePurgeInApp(ctx context.Context, cli *urCli) error {
+	status := &urStatusReply{}
+	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
+		return fmt.Errorf("uninstall stopped: %w", err)
+	}
+	if status.InApp {
+		return errUrPurgeInApp
+	}
 	return nil
 }
 

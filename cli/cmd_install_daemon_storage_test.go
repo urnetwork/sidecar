@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -228,5 +229,40 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		if warned != c.warned {
 			t.Errorf("%s: warned %v: stdout %q, tty %q", c.name, warned, stdout.String(), tty.written.String())
 		}
+	}
+}
+
+// --purge while the URnetwork app runs the daemon in its own process stops before any question, with the state, the unit
+// and the sign-ins as they are: the app would go on over a state that is gone.
+func TestUrUninstallDaemonPurgeRefusedWhileTheAppRunsTheDaemon(t *testing.T) {
+	asked := []string{}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, name := range []string{urMethodStatus, urMethodIndexerDesignations, urMethodLogout} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				asked = append(asked, name)
+				return &urStatusReply{InApp: true}, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	runner := &testUnitRunner{}
+	cli, tty, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, "y", "y")
+	state := t.TempDir()
+	kept := filepath.Join(state, "daemon.lock")
+	if err := os.WriteFile(kept, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
+	stderr := &strings.Builder{}
+	cli.stderr = stderr
+	code := cli.main(t.Context(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+	_, unitErr := os.Stat(unitPath)
+	_, stateErr := os.Stat(kept)
+	if code != urExitFailed || !strings.Contains(stderr.String(), errUrPurgeInApp.Error()) || tty.written.Len() != 0 || unitErr != nil || stateErr != nil {
+		t.Errorf("exit %d, %q, asked %q, unit %v, state %v", code, stderr.String(), tty.written.String(), unitErr, stateErr)
+	}
+	if len(asked) == 0 || slices.ContainsFunc(asked, func(name string) bool { return name != urMethodStatus }) {
+		t.Errorf("the daemon was asked %v", asked)
 	}
 }
