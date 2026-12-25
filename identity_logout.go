@@ -113,29 +113,13 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		self.networkId = nil
 		self.identity = nil
 		self.coreSecrets = nil
-		self.endedGeneration = 0
 	}()
-	// the run loop ends the generation, and the wipe waits for it, so nothing of it writes under the keychain again. A pass
-	// that read the network before it was taken away may still start one, so the wipe waits for that pass first.
 	self.wake()
 	// Independent record readers can outlive a generation. Stop their pin I/O
 	// before the network wipe, including a logout with no running generation.
 	self.closeRecordPinSession()
-	if err := self.awaitPassEnded(ctx); err != nil {
-		return err
-	}
-	for {
-		running, changed := self.runningGenerationNumber.Get()
-		if running == 0 {
-			break
-		}
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	if err := self.instance.forgetNetwork(*networkId); err != nil {
+	if err := self.forgetEndedNetwork(ctx, *networkId); err != nil {
+		self.takeNetworkBack(*networkId)
 		return err
 	}
 	// no generation runs to take away a token that this logout installed
@@ -153,6 +137,7 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		}
 		// a later enrollment is a first one, whose generations count from 1 again, as after a start over
 		self.lifecycle.generation = 0
+		self.endedGeneration = 0
 	}()
 	event := sidecarQueuedEvent{
 		SidecarEvent: SidecarEvent{Kind: SidecarEventState, State: SidecarStateUnenrolled},
@@ -187,6 +172,42 @@ func (self *Sidecar) holdForSignOut(networkId Id, secrets SidecarSecrets, identi
 		return
 	}
 	self.sidecarApi.SetByJwt(byJwt)
+}
+
+// Wipes the network a logout took away from the Sidecar, once nothing of it runs: the run loop ends the generation, and
+// the wipe waits for it, so nothing of it writes under the keychain again. A pass that read the network before it was
+// taken away may still start one, so the wipe waits for that pass first.
+func (self *Sidecar) forgetEndedNetwork(ctx context.Context, networkId Id) error {
+	if err := self.awaitPassEnded(ctx); err != nil {
+		return err
+	}
+	for {
+		running, changed := self.runningGenerationNumber.Get()
+		if running == 0 {
+			break
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return self.instance.forgetNetwork(networkId)
+}
+
+// Gives the Sidecar back the network of a logout that ended before its wipe, its caller's time over or a file refused:
+// the keys are still here, so the person can log out again, where they were told that nothing is enrolled until the next
+// start. Nothing where sidecar.json names the network no more, the wipe's last write. Called with enrollLock held.
+func (self *Sidecar) takeNetworkBack(networkId Id) {
+	if _, ok := self.networkRecordOf(networkId); !ok {
+		return
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.networkId = &networkId
+	}()
+	self.wake()
 }
 
 // Waits until the pass the run loop is in, if any, has ended. A Sidecar whose loop has ended is in none.

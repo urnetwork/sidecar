@@ -25,7 +25,7 @@ func (self *testHeldPlatform) OpenClient(ctx context.Context, args *SidecarPlatf
 }
 
 // A logout while the loop is still starting the generation wipes nothing under it: one that is given up then has wiped
-// nothing, and one that goes on wipes once the generation has started and ended.
+// nothing, and the next one signs the device out, and one that goes on wipes once the generation has started and ended.
 func TestLogoutWaitsForThePassThatStartsAGeneration(t *testing.T) {
 	for _, givenUp := range []bool{true, false} {
 		world := newTestEnrollWorld(t)
@@ -67,6 +67,12 @@ func TestLogoutWaitsForThePassThatStartsAGeneration(t *testing.T) {
 			close(platform.release)
 			if !errors.Is(err, context.Canceled) || files == 0 {
 				t.Errorf("a logout given up while a generation starts: %v, with %d files of the network left", err, files)
+			}
+			if err := running.Logout(t.Context()); err != nil {
+				t.Fatalf("the next logout: %v", err)
+			}
+			if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || running.Identity() != nil {
+				t.Errorf("the next logout left %d network files and the identity %+v", len(files), running.Identity())
 			}
 			continue
 		}
