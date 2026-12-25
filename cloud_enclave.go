@@ -92,8 +92,9 @@ var (
 	// The image on the VM's boot disk is no longer one the verified policy pins: it starts no more, and only the newest
 	// image's VM takes the enclave on.
 	ErrCloudEnclaveImage = errors.New("cloud enclave: the policy no longer pins the VM's image")
-	// The check got no answer by its deadline, from the cloud, api, a hardware maker or the policy's follower: nothing was
-	// refused. The VM stands, admitted by no one, its nonce unspent, and is checked again.
+	// The check got no answer by its deadline, from the cloud, api, a hardware maker, Google's endorsements, the release's
+	// source or the policy's follower: nothing was refused. The VM stands, admitted by no one, its nonce unspent, and is
+	// checked again.
 	ErrCloudEnclaveUnanswered = errors.New("cloud enclave: the VM's check got no answer, and the VM stands")
 	// Beside a refusal: the refused VM's deletion failed, so it still runs, admitted by no one.
 	ErrCloudEnclaveVmStands = errors.New("cloud enclave: the refused VM could not be deleted")
@@ -357,9 +358,10 @@ func (self *CloudEnclaveProvider) check(ctx context.Context, args *CloudEnclaveV
 }
 
 // Whether err, a verification's, came of what this device could not read rather than of the evidence: no current policy,
-// or a hardware maker's record that neither the cache nor the device's own fetch gave, with no other check failed.
+// a release whose files did not read, or a hardware maker's record or Google's endorsement that neither the cache nor the
+// device's own fetch gave, with no other check failed.
 func cloudEvidenceUnanswered(err error) bool {
-	if errors.Is(err, ErrComputePolicyNotCurrent) {
+	if errors.Is(err, ErrComputePolicyNotCurrent) || errors.Is(err, errCloudReleaseUnread) {
 		return true
 	}
 	checks := AttestChecksOf(err)
