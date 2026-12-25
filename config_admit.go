@@ -852,7 +852,8 @@ func configImplicitAdmissionTagIds(rows *protocol.AclRows) ([]Id, bool) {
 }
 
 // A SidecarAdmit carrying bit 5 (§7.9's pair row; D-TEAM-41, D-TEAM-42): an untagged, non-ephemeral device of a member
-// of this state, with no not_after and bit 5 alone, signed by one standing config_signer device of an Owner, k = 1, on
+// of this state, with no not_after and bit 5 alone, signed by one standing config_signer device of an Owner that they
+// agreed to, k = 1, on
 // the person's comparison of the pairing number and no server's word, never by a Delegation or a recovery key; refused
 // while a store indexer's designation stands, since no device pairs while its network has a network store (retire).
 // Readers know no tier: a Pro or Team network has no island, and its log takes the admission by the same rule, which
@@ -873,8 +874,12 @@ func (self *ConfigState) checkPairedAdmission(statement *configStatement, admit 
 	if _, standing := self.StoreIndexer(); standing {
 		return ConfigSigner{}, fmt.Errorf("%w: no device pairs while a store indexer's designation stands", ErrConfigRule)
 	}
+	acl, err := self.aclOf(statement.signers)
+	if err != nil {
+		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigRule, err)
+	}
 	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER
+		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(signerId, memberId)
 	})
 	if !ok {
 		return ConfigSigner{}, fmt.Errorf("%w: a paired admission is an Owner's device's own", ErrConfigAuthority)
