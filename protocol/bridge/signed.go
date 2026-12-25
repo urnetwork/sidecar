@@ -13,14 +13,17 @@ package bridge
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"strings"
 )
 
@@ -51,7 +54,7 @@ var (
 	ErrSignedPurpose = errors.New("signed purpose refused")
 	// Signed.type is not the expected type.
 	ErrSignedTypeMismatch = errors.New("signed type mismatch")
-	// The evidence does not fit the signer, or for webauthn-es256 does not pass (§6.9, §16.6).
+	// The evidence does not fit the signer, or for a WebAuthn profile does not pass (§6.9, §16.6).
 	ErrSignedEvidence = errors.New("signed evidence refused")
 	// An act's size, index or inclusion path cannot be an act's, whatever it hashes to (§7.9).
 	ErrSignedAct = errors.New("signed act refused")
@@ -87,6 +90,18 @@ const (
 	// recovery, Delegation, forwarding and share keys all sign with it, each kind having switched as its track
 	// landed, the identity key last (sig-switch-identity); a recovery key's statements check by VerifyRecoverySigned.
 	SignedKeyAlgDouble
+	// An RSA public key as its modulus alone (presenceRsaKey), with a signature over authenticator data and client data
+	// as SignedKeyAlgWebAuthnEs256 has them (§16.6's webauthn-rs256): Windows Hello makes no other kind on many
+	// computers. A presence key's, as SignedKeyAlgEcdsaP256's is.
+	SignedKeyAlgWebAuthnRs256
+)
+
+// A webauthn-rs256 key's modulus: 2,048 bits at least, and an upper bound so that a check stays cheap. The exponent is
+// no part of the key, since every authenticator uses the one below, and neither is the padding: the profile has one.
+const (
+	presenceRsaMinBitCount = 2048
+	presenceRsaMaxBitCount = 4096
+	presenceRsaExponent    = 65537
 )
 
 // What a signature covers (§6.9): "urnetwork-sidecar-v1/" || purpose || 0x00 || u32be(type) || body.
@@ -131,7 +146,7 @@ func SignedBytesSha256(purpose string, signedType SignedType, body []byte) [sha2
 // A purpose and type that were not signed together fail the signature, since both are in the signed bytes.
 // A heterogeneous list (deltas) maps each Signed.type to its purpose and parser before calling this (§6.11).
 //
-// Evidence must fit: without its key_id only for a webauthn-es256 signer, and with it, a countersignature,
+// Evidence must fit: without its key_id only for a WebAuthn signer, and with it, a countersignature,
 // only beside a double signature, which is as near as this comes to knowing an identity key. A
 // countersignature is never checked here: nil says nothing about one, so a caller holding a statement
 // §7.9's presence row covers, or a presence decision (§16.6), must check it apart with
@@ -140,10 +155,10 @@ func SignedBytesSha256(purpose string, signedType SignedType, body []byte) [sha2
 // A statement's signer is a double key, both halves of which must verify (§6.9, D-PROTO-27): no algorithm here takes
 // an Ed25519 signature alone, whatever key or record a caller passes (§2.6's Algorithms, D-TRUST-14).
 //
-// A presence key, ecdsa-p256-sha256 or webauthn-es256, signs nothing alone (D-MCP-43; owner decision 821's
-// answer 2): either algorithm is refused, ErrSignedKey, at every purpose and type but SignedPurposeKeyProof's
-// SIGNED_KEY_REGISTER, a KeyRegister's own proof (§16.6's register row; QD-086). For that proof's
-// webauthn-es256 this checks everything §16.6's profile asks that needs no state: the rp id hash, UP and UV,
+// A presence key, ecdsa-p256-sha256, webauthn-es256 or webauthn-rs256, signs nothing alone (D-MCP-43; owner
+// decision 821's answer 2): each algorithm is refused, ErrSignedKey, at every purpose and type but
+// SignedPurposeKeyProof's SIGNED_KEY_REGISTER, a KeyRegister's own proof (§16.6's register row; QD-086). For that
+// proof's WebAuthn profiles this checks everything §16.6 asks that needs no state: the rp id hash, UP and UV,
 // the client data's type and challenge, its origin against the per-platform list (webAuthnOrigins, QD-073),
 // and the signature. A registration compares no signCount.
 func VerifySigned(signed *Signed, purpose string, expectedType SignedType, keyAlg SignedKeyAlg, publicKey []byte) error {
@@ -243,15 +258,15 @@ func verifySignedMessage(
 		digest := SignedBytesSha256(purpose, expectedType, signed.GetBody())
 		return verifyP256Signature(publicKey, digest[:], signed.GetSignature())
 
-	case SignedKeyAlgWebAuthnEs256:
+	case SignedKeyAlgWebAuthnEs256, SignedKeyAlgWebAuthnRs256:
 		if err := checkPresenceKeySigns(purpose, expectedType); err != nil {
 			return err
 		}
 		if evidence == nil {
-			return fmt.Errorf("%w: a webauthn-es256 signature without evidence", ErrSignedEvidence)
+			return fmt.Errorf("%w: a WebAuthn signature without evidence", ErrSignedEvidence)
 		}
 		if len(evidence.GetKeyId()) != 0 {
-			return fmt.Errorf("%w: a countersignature beside a webauthn-es256 signature", ErrSignedEvidence)
+			return fmt.Errorf("%w: a countersignature beside a WebAuthn signature", ErrSignedEvidence)
 		}
 		// Only a countersignature uses these, and no signature here covers them.
 		if len(evidence.GetSignature()) != 0 || evidence.GetActSize() != 0 || evidence.GetActIndex() != 0 ||
@@ -264,7 +279,7 @@ func verifySignedMessage(
 		if err := checkWebAuthnAssertion(evidence, signedBytes, origins); err != nil {
 			return err
 		}
-		return verifyWebAuthnSignature(evidence, signed.GetSignature(), publicKey)
+		return verifyWebAuthnSignature(evidence, signed.GetSignature(), keyAlg, publicKey)
 
 	default:
 		return fmt.Errorf("%w: algorithm %d", ErrSignedKey, int(keyAlg))
@@ -327,6 +342,50 @@ func verifyP256Signature(publicKey []byte, digest []byte, signature []byte) erro
 		return ErrSignedSignature
 	}
 	return nil
+}
+
+// A webauthn-rs256 key, its public key being the modulus, big-endian with its top bit set: so one key has one form, and
+// its length is its strength.
+func presenceRsaKey(publicKey []byte) (*rsa.PublicKey, error) {
+	bitCount := 8 * len(publicKey)
+	if bitCount < presenceRsaMinBitCount || presenceRsaMaxBitCount < bitCount || publicKey[0]&0x80 == 0 {
+		return nil, fmt.Errorf("%w: an RSA modulus of %d bytes, of %d to %d bits with the top one set", ErrSignedKey,
+			len(publicKey), presenceRsaMinBitCount, presenceRsaMaxBitCount)
+	}
+	if publicKey[len(publicKey)-1]&0x01 == 0 {
+		return nil, fmt.Errorf("%w: an even RSA modulus", ErrSignedKey)
+	}
+	return &rsa.PublicKey{N: new(big.Int).SetBytes(publicKey), E: presenceRsaExponent}, nil
+}
+
+// Checks an RSASSA-PKCS1-v1_5 signature over digest, a SHA-256, under a key as SignedKeyAlgWebAuthnRs256 holds it. No
+// other padding is taken, so nothing about a signature says which one it has.
+func verifyRsaSignature(publicKey []byte, digest []byte, signature []byte) error {
+	rsaKey, err := presenceRsaKey(publicKey)
+	if err != nil {
+		return err
+	}
+	if err := rsa.VerifyPKCS1v15(rsaKey, crypto.SHA256, digest, signature); err != nil {
+		return ErrSignedSignature
+	}
+	return nil
+}
+
+// Whether publicKey is a presence key of keyAlg in its one form (§16.6's profiles): a P-256 point of 65 bytes, or an RSA
+// modulus. ErrSignedKey for any other, and for an algorithm that is no presence key's.
+func CheckPresencePublicKey(keyAlg SignedKeyAlg, publicKey []byte) error {
+	switch keyAlg {
+	case SignedKeyAlgEcdsaP256, SignedKeyAlgWebAuthnEs256:
+		if _, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), publicKey); err != nil {
+			return fmt.Errorf("%w: %w", ErrSignedKey, err)
+		}
+		return nil
+	case SignedKeyAlgWebAuthnRs256:
+		_, err := presenceRsaKey(publicKey)
+		return err
+	default:
+		return fmt.Errorf("%w: algorithm %d is no presence key's", ErrSignedKey, int(keyAlg))
+	}
 }
 
 // Checks a statement a member's recovery key signed (§7.9's Recovery), before or after its device is admitted. The
