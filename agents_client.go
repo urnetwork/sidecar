@@ -75,6 +75,9 @@ type AgentsClientArgs struct {
 	AgentId func(label string) (Id, error)
 	// Whether AgentRevoke tombstoned an agent's subkey on this sidecar (Sidecar.AgentRevoked): its card retires.
 	AgentRevoked func(agentId Id) (bool, error)
+	// This device's clock against api's (Sidecar.DeviceClockSkew), beside the measure a daemon installs for its process,
+	// which an app has none of: no card retires for idleness while either is wrong. Nil measures nothing.
+	ClockSkew func() DeviceClockSkew
 	// The client name the config gives a sidecar, "" for none (§7.7): a view's host.
 	HostName func(sidecarId Id) string
 	// Nil where the network's agent_repos feature is on; else the prompt's *AuthFeatureRequiredError
@@ -254,6 +257,7 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 		},
 		AgentId:      sidecar.ResolveAgentId,
 		AgentRevoked: sidecar.AgentRevoked,
+		ClockSkew:    sidecar.DeviceClockSkew,
 		HostName:     agentsHostNames(sidecar),
 		FeatureCheck: func() error {
 			return sidecar.CheckAuthFeature(AuthFeatureAgentRepos)
