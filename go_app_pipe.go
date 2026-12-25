@@ -137,9 +137,13 @@ func joinGoAppStream(ctx context.Context, clock Clock, stream *wire.Stream, conn
 	go func() {
 		defer close(over)
 		stream.WaitClosed()
-		conn.SetWriteDeadline(clock.Now().Add(goAppLingerTimeout))
-		<-outward
+		// a connection's own deadline is held to the system's time, whatever clock tells it
+		select {
+		case <-outward:
+		case <-clock.After(goAppLingerTimeout):
+		}
 		conn.Close()
+		<-outward
 	}()
 	_, err := io.Copy(stream, conn)
 	if closed := (*wire.ClosedError)(nil); err == nil {

@@ -112,6 +112,9 @@ var enclaveRefusalReasonCodes = []string{"insufficient_quota", "suspended", "app
 // Lium's, the three CO-28 chose. Identifiers.
 var enclaveProviderGates = []string{"G-PROV-hippius", "G-PROV-cathedral", "G-PROV-lium"}
 
+// What the daemon answers for ErrEnclaveOwnStorage. It stands with the error, since an app without a daemon of its own reads it too.
+const DaemonReasonOwnStorage = "own_storage"
+
 var (
 	// The catalog offers no enclave shape: no provider has passed its gate (§11.3), so a create has nowhere to go. An
 	// *EnclaveNoProviderError names the gates; its word is no_enclave_provider.
