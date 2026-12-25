@@ -119,6 +119,11 @@ func (self *GkmGroupClient) recoveryWrapMigration(ctx context.Context, repoId Id
 	if !current {
 		return waits("the store's newest form is another")
 	}
+	if moved && form.generation < rotate.GetGeneration() && (top.key == nil || top.poisoned) {
+		// a generation past the form speaks for the floor only where this device opened it: the ladder of one whose key it
+		// lacks may lead nowhere, and that of a poisoned one does
+		rotate = nil
+	}
 	if moved && reusedDigest {
 		// The public recovery encryption key can change while the Ed25519 digest stays the same. A later
 		// generation may still serve ciphertext to the earlier encryption key under this prefix.
@@ -281,7 +286,7 @@ func (self *GkmGroupClient) deliverMovedMigrationRecovery(ctx context.Context, r
 		}
 		if !own && newest.GetGeneration() <= form.generation {
 			// another wrap at the path proves nothing: a recovery read opens the floor once the group turned
-			return "another wrap stands at its path, and the group has not turned since the form", nil
+			return "another wrap stands at its path, and this device opened no generation past the form", nil
 		}
 		if reusedDigest || !own {
 			shown, err := self.migrationRecoveryFloorShows(ctx, repoId, form, newest, bindingAt)

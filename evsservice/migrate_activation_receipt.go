@@ -23,7 +23,11 @@ func newMergeWitnessFold(repoId sidecar.Id) hash.Hash {
 
 // Includes one signed canonical marker at its ref's position in the ordered fold.
 func addMergeWitness(fold hash.Hash, refId sidecar.Id, raw []byte) {
-	digest := sha256.Sum256(raw)
+	addMergeWitnessDigest(fold, refId, sha256.Sum256(raw))
+}
+
+// addMergeWitness of the marker with that digest.
+func addMergeWitnessDigest(fold hash.Hash, refId sidecar.Id, digest [sha256.Size]byte) {
 	fold.Write(refId.Bytes())
 	fold.Write(digest[:])
 }
@@ -109,7 +113,7 @@ func (self *EvsEngine) foldRetainedMergeWitnesses(request *EvsRequest, migration
 				return false, ErrEvsStatementMismatch
 			}
 			after = info.Key
-			raw, moved, err := self.retainedMergeWitness(request, info.Key)
+			digest, moved, err := self.retainedMergeWitness(request, info.Key)
 			if err != nil {
 				return false, err
 			}
@@ -133,7 +137,7 @@ func (self *EvsEngine) foldRetainedMergeWitnesses(request *EvsRequest, migration
 				return false, err
 			}
 			refs.Add(refId, moved.GetVersion(), boundary)
-			addMergeWitness(witnesses, refId, raw)
+			addMergeWitnessDigest(witnesses, refId, digest)
 		}
 		if !more {
 			return true, nil
@@ -144,27 +148,30 @@ func (self *EvsEngine) foldRetainedMergeWitnesses(request *EvsRequest, migration
 	}
 }
 
-// Decodes a canonical marker for inclusion in the activated receipt. Only the final digest trusts its bytes.
-func (self *EvsEngine) retainedMergeWitness(request *EvsRequest, key string) ([]byte, *protocol.EvsMoved, error) {
+// Decodes a canonical marker for inclusion in the activated receipt, with the digest the activation took of it: its own,
+// or the first marker's where another repo admin signed the same boundary again since (migrate_moved_again.go). Only the
+// final digest trusts its bytes.
+func (self *EvsEngine) retainedMergeWitness(request *EvsRequest, key string) ([sha256.Size]byte, *protocol.EvsMoved, error) {
 	object, err := request.Cluster.Get(request.Ctx, key)
 	if err != nil {
-		return nil, nil, err
+		return [sha256.Size]byte{}, nil, err
 	}
 	defer object.Body.Close()
 	raw, err := readAllLimited(object, int64(self.settings.ReseedStatementMaxByteCount))
 	if err != nil {
-		return nil, nil, err
+		return [sha256.Size]byte{}, nil, err
 	}
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(raw, signed); err != nil {
-		return nil, nil, err
+		return [sha256.Size]byte{}, nil, err
 	}
 	if signed.GetType() != uint32(bridge.SignedType_SIGNED_EVS_MOVED) {
-		return nil, nil, nil
+		return [sha256.Size]byte{}, nil, nil
 	}
 	moved := &protocol.EvsMoved{}
 	if err := proto.Unmarshal(signed.GetBody(), moved); err != nil {
-		return nil, nil, err
+		return [sha256.Size]byte{}, nil, err
 	}
-	return raw, moved, nil
+	digest, err := firstMovedDigest(object.Metadata, raw)
+	return digest, moved, err
 }

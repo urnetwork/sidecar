@@ -542,6 +542,56 @@ func TestStorageComponentKeepsTheNetworkStoreOverItsFirstLimitsAnswer(t *testing
 	}
 }
 
+// The network store's holder starts as a new process, whose first Open comes before its keychain is read, and api answers
+// it nothing, as when it is offline or its account is closed: the store on its disk opens all the same, before the first
+// client, and at the next Open.
+func TestStorageComponentOpensTheNetworkStoreWithNoLimitsAnswer(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	before := newTestStorageSidecar(t, instance, enrollment.sidecarId)
+	before.networkId = &enrollment.networkId
+	if err := before.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeNetwork), &enrollment.sidecarId
+		kept := storageStateStoreRef(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &enrollment.sidecarId})
+		record.StoreInUse = &kept
+	}); err != nil {
+		t.Fatal(err)
+	}
+	disk, err := NewStorageOsFs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform := newTestSidecarPlatform()
+	settings := testSidecarSettings(platform)
+	settings.Connect.StorageFs = disk
+	settings.Connect.StorageEngines = func(host *ServiceHost) (HttpEngine, HttpEngine, error) {
+		return hostHttpEngine{}, hostHttpEngine{}, nil
+	}
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	for opens := 1; opens <= 2; opens++ {
+		platform.awaitOpened(t, opens)
+		component := sidecar.storageComponent()
+		if component == nil {
+			t.Fatal("the sidecar has no storage component")
+		}
+		if service := component.Service(); service == nil {
+			t.Fatalf("open %d: a client started with the network store on this disk not open", opens)
+		}
+		if handle := sidecar.CurrentStore(); handle.Err() != nil || !storageCurrentTestIs(handle.Ref(), StorageModeNetwork, &enrollment.sidecarId) {
+			t.Fatalf("open %d: the store in use is %+v: %v", opens, handle.Ref(), handle.Err())
+		}
+		if count := instance.holdCount.Load(); count != 1 {
+			t.Errorf("open %d: the network store holds the instance %d times", opens, count)
+		}
+		if opens == 1 {
+			instance.Lock()
+			awaitSidecarStatus(t, sidecar, atStatus(SidecarStateLocked, 1))
+			if err := sidecar.Unlock(nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 // Two limits answers meet, as an ending generation's and the next one's do: the second leaves the store to the first,
 // which is opening it, and waits for nothing.
 func TestStorageComponentOpensItsStoreOnceForTwoLimitsAnswers(t *testing.T) {

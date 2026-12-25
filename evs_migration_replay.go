@@ -161,7 +161,7 @@ func (self *evsMigrationLog) checkPin(verifier *EvsVerifier, pin *EvsPin, versio
 // Verifies the ref through the exact listed head before making new objects eligible for replay.
 func (self *evsMigrationLog) verify(ctx context.Context, client *EvsClient, ask *evsPinAsk, headVersion uint64, headChain [sha256.Size]byte) error {
 	verifier := client.verifier
-	if err := verifier.checkAsked(self.repoId, self.refId, ask, headVersion, headChain); err != nil {
+	if err := verifier.checkAsked(ctx, self.repoId, self.refId, ask, headVersion, headChain); err != nil {
 		return err
 	}
 	version, chain, err := self.checkpoint()
