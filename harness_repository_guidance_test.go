@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -114,5 +115,32 @@ func TestHarnessRepositoryGuidanceSkills(t *testing.T) {
 		if err != nil || strings.Count(text, "\n- ") != lines || strings.Contains(text, "and more") != (count == 2) {
 			t.Errorf("at most %d skills: %q, %v", count, text, err)
 		}
+	}
+}
+
+// Files that name no skill are opened up to a number too.
+func TestHarnessRepositoryGuidanceSkillReads(t *testing.T) {
+	network := newHarnessTestNetwork()
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	id, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	for i := range 50 {
+		repo.put(fmt.Sprintf(".agents/skills/s%02d/SKILL.md", i), "No front matter.", network.identity.SidecarId, &EvsPushProvenance{State: EvsProvenanceVerified})
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: world.run})
+	call.guidance = &harnessRepositoryGuidance{}
+	call.guidanceBytes = 100
+	call.guidanceSkillCount = 3
+	text, err := newHarnessDesignResult(call).guidance(t.Context(), network, repo, id, "")
+	if err != nil || text != "" {
+		t.Errorf("skills without a name are shown as %q, %v", text, err)
+	}
+	opened := 0
+	for _, read := range repo.reads {
+		if strings.HasPrefix(read.Path, ".agents/skills/") {
+			opened++
+		}
+	}
+	if opened != 6 {
+		t.Errorf("%d files were opened", opened)
 	}
 }

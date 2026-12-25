@@ -190,13 +190,16 @@ func (self *harnessGuidanceReader) instructions(ctx context.Context) (string, er
 }
 
 // The repository's skills, each its name, its description and its file, up to count of them. The texts stay in their
-// files, and the model decides whether to read one. A skill whose file can't be read or names none isn't listed.
+// files, and the model decides whether to read one. A skill whose file can't be read or names none isn't listed, but it
+// counts among the files that are opened, so a folder full of such files ends the search too.
 func (self *harnessGuidanceReader) skills(ctx context.Context, count int) (string, error) {
 	limit, _ := harnessEvsReadLimit(self.network.Mcp())
 	most := DefaultSkillSettings().DescriptionCharCount
 	var lines []string
 	seen := map[string]bool{}
 	trusted, more := true, false
+	// each folder may hold a copy of the same skills
+	reads := count * len(skillFolders)
 	for _, folder := range skillFolders {
 		if count <= 0 || !self.admits(ctx, harnessRepoList, folder) {
 			continue
@@ -216,10 +219,11 @@ func (self *harnessGuidanceReader) skills(ctx context.Context, count int) (strin
 			if !programPlainText(file, false) || !self.admits(ctx, harnessRepoRead, file) {
 				continue
 			}
-			if len(lines) == count {
+			if len(lines) == count || reads <= 0 {
 				more = true
 				break
 			}
+			reads--
 			text, own, err := self.read(ctx, file, limit)
 			if errors.Is(err, ErrEvsPathAbsent) {
 				continue
