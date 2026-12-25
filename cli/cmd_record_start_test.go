@@ -17,6 +17,10 @@ import (
 // Each command that names a log of the record, or reads one, waits until the daemon it may itself have started has read
 // the network's log: before that no log has a name, and the answer was that this author has no vault.
 func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
+	// a new team record gets no further than its client, so none is filed here
+	build := urDaemonEvsClient
+	t.Cleanup(func() { urDaemonEvsClient = build })
+	urDaemonEvsClient = func(running *sidecar.Sidecar) (*sidecar.EvsClient, error) { return nil, errUrNoEvsClient }
 	world := newTestUrFollowWorldWithSettings(t, 1, func() *sidecar.SidecarSettings {
 		return testUrHostedDaemonSettings(sidecar.DefaultSidecarSettings())
 	})
@@ -63,6 +67,10 @@ func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
 			_, err := target.recordAttest(ctx, &urRecordAttestParams{
 				Statement: sidecar.RecordStatementReviewed.String(), Commits: []string{strings.Repeat("1", 40)},
 			}, os.Getpid(), true)
+			return err
+		}),
+		"admin record new": standing(func(ctx context.Context) error {
+			_, err := target.fileNewTeamRecord(ctx)
 			return err
 		}),
 		"harness show": standing(func(ctx context.Context) error {
@@ -116,7 +124,7 @@ func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
 	close(held)
 	for range commands {
 		if got := <-answers; got.err != nil || got.logId != vaultId {
-			t.Errorf("ur record %s as the daemon starts names the vault %s, %v, want %s", got.name, got.logId, got.err, vaultId)
+			t.Errorf("%s as the daemon starts names the vault %s, %v, want %s", got.name, got.logId, got.err, vaultId)
 		}
 	}
 }
