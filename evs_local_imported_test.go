@@ -212,3 +212,73 @@ func TestEvsLocalSyncCountsATipKeptBeforeAStop(t *testing.T) {
 		t.Errorf("the git pushes set aside: %+v %v", records, err)
 	}
 }
+
+// A branch the export did not hold goes from the mount as after its deletion, and its tip is kept, listed and counted;
+// nothing the mount holds says any more that evs has its commits. Made again in the store in use, it is applied from its
+// start, and nothing of it is kept aside.
+func TestEvsLocalSyncLetsGoOfABranchTheExportDidNotHold(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	c1 := publisher.commit(map[string]string{"plan.md": "plan one\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	world := publisher.writer.world
+	branch := world.otherRef([]byte("feature"))
+	none := branch.snapshot()
+	c2 := publisher.commit(map[string]string{"plan.md": "plan on a branch\n"}, c1)
+	if _, err := publisher.publish("feature", &c2); err != nil {
+		t.Fatal(err)
+	}
+	device := newEvsTestDevice(t, publisher, "device b")
+	device.replay("main")
+	device.replay("feature")
+	refId := publisher.ref("feature").refId
+	if local := device.local("refs/heads/feature"); local == nil || *local != c2 {
+		t.Fatalf("the branch before the import is %v", local)
+	}
+
+	branch.restore(none)
+	taken := evsLocalImportedTestTake(t, device, "feature", "migration", 1, 0, EvsChainStart(world.repoId, refId))
+	for range 2 {
+		device.replay("feature")
+		if local := device.local("refs/heads/feature"); local != nil {
+			t.Fatalf("the branch after the import is %v", local)
+		}
+	}
+	if ref := device.ref("feature"); ref.Version != 0 || ref.Tip != nil || ref.AppliedTip != nil {
+		t.Errorf("the record after the import: %+v", ref)
+	}
+	if held := device.local(evsLocalEvsRefPrefix + evsUrlId(refId)); held != nil {
+		t.Errorf("the mount says evs holds %v", held)
+	}
+	if kept := device.local(evsLocalKeptRef(taken.MigrationId, refId)); kept == nil || *kept != c2 {
+		t.Errorf("the branch's commits are kept at %v", kept)
+	}
+	if local := device.local("refs/heads/main"); local == nil || *local != c1 {
+		t.Errorf("main after the import is %v", local)
+	}
+
+	// the publisher knows of the branch what the store does
+	evsLocalImportedTestPublisher(t, publisher)
+	delete(publisher.refs, "feature")
+	delete(publisher.state.refs, refId)
+	evsTestGit(t, publisher.mount.repo.BareDir, "update-ref", "-d", evsLocalEvsRefPrefix+evsUrlId(refId))
+	c3 := publisher.commit(map[string]string{"plan.md": "plan on a branch made again\n"}, c1)
+	if _, err := publisher.publish("feature", &c3); err != nil {
+		t.Fatal(err)
+	}
+	device.replay("feature")
+	if local := device.local("refs/heads/feature"); local == nil || *local != c3 {
+		t.Errorf("the branch made again is %v", local)
+	}
+	records, _, err := device.test.client.writeQueue().aside()
+	if err != nil || len(records) != 1 || records[0].Git.New != c2.String() || string(records[0].RefName) != "feature" {
+		t.Errorf("the git pushes set aside: %+v %v", records, err)
+	}
+	if imports, err := device.test.client.pins.Imports(world.repoId); err != nil || imports[0].KeptCount != 1 {
+		t.Errorf("what the import says is kept: %+v %v", imports, err)
+	}
+	if alarms := device.alarms(); len(alarms) != 0 {
+		t.Errorf("an import alarmed: %+v", alarms)
+	}
+}
