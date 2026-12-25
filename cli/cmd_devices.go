@@ -215,13 +215,16 @@ func urPrintMovedRepoNote(tty io.Writer, items []*sidecar.DaemonDeviceRevokeItem
 	}
 }
 
-// What a plan's rows of shared inboxes mean, after them, since confirming the plan loses them. Nothing for a plan with none.
+// What a plan's rows of shared inboxes and of the Team's record mean, after them, since confirming the plan loses them.
+// Nothing for a plan with none.
 func urPrintInboxNote(tty io.Writer, items []*sidecar.DaemonDeviceRevokeItem) {
-	rows := func(keys string) bool {
+	rowsOf := func(record bool, keys string) bool {
 		return slices.ContainsFunc(items, func(item *sidecar.DaemonDeviceRevokeItem) bool {
-			return item.Kind == sidecar.DeviceRevokeKindInbox && strings.HasSuffix(item.Name, " "+keys)
+			kind, stand, _ := strings.Cut(item.Name, " ")
+			return item.Kind == sidecar.DeviceRevokeKindInbox && (kind == sidecar.InboxKindRecord) == record && stand == keys
 		})
 	}
+	rows := func(keys string) bool { return rowsOf(false, keys) }
 	if rows(sidecar.InboxKeysNobody) {
 		fmt.Fprintln(tty, "  nobody else reads an inbox named nobody: its mail becomes unreadable for everyone")
 	}
@@ -230,6 +233,15 @@ func urPrintInboxNote(tty io.Writer, items []*sidecar.DaemonDeviceRevokeItem) {
 	}
 	if rows(sidecar.InboxKeysOthers) {
 		fmt.Fprintln(tty, "  this device doesn't read an inbox named others: it can't tell whether those who do have its keys")
+	}
+	if rowsOf(true, sidecar.InboxKeysNobody) {
+		fmt.Fprintln(tty, "  nobody else reads the Team's record: what it holds becomes unreadable for everyone")
+	}
+	if rowsOf(true, sidecar.InboxKeysWaiting) {
+		fmt.Fprintln(tty, "  the keys of the Team's record have not reached this device, or the key server did not answer: what it holds may become unreadable for everyone")
+	}
+	if rowsOf(true, sidecar.InboxKeysOthers) {
+		fmt.Fprintln(tty, "  this device doesn't read the Team's record: it can't tell whether those who do have its keys")
 	}
 }
 

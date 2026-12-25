@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,6 +57,37 @@ func TestUrLocalGitTierStartsOnceItsDiskHasRoom(t *testing.T) {
 		case <-world.ctx.Done():
 			t.Fatal("the tier does not start though there is room")
 		}
+	}
+}
+
+// A start of the local git tier that comes after its network's clients ended, as a retry does while the device joins its
+// network's own store, tells git's http and ssh of no mounts: those of the clients made after them are served by then.
+func TestUrLocalGitTierOfEndedClientsIsServedNoMore(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	newTestUrGit(t, world.ctx)
+	loaded := make(chan *sidecar.EvsMounts, 2)
+	urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) { loaded <- mounts }
+	engines := enginenet.NewEngines(t, world.net, nil)
+	network := world.networks[0]
+	engines.OpenNetwork(network.NetworkId())
+	running := world.host(network, nil)
+	world.standing(running, network)
+	client, err := urDaemonEvsClient(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients, err := urNetworkClientsOf(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := clients.startLocalTier(client, &sidecar.EvsClientArgs{}); err != nil || len(loaded) != 2 {
+		t.Fatalf("the tier starts again while its clients run: %v, told %d times", err, len(loaded))
+	}
+	<-loaded
+	<-loaded
+	clients.close()
+	if err := clients.startLocalTier(client, &sidecar.EvsClientArgs{}); !errors.Is(err, errUrClientsClosed) || len(loaded) != 0 {
+		t.Fatalf("the tier of ended clients: %v, told %d times", err, len(loaded))
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -320,5 +321,23 @@ func TestPlanEndWaitsForARenewalInFlightOnly(t *testing.T) {
 	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
 	if err != nil || !result.Deleted || !fixture.world.Deleted(id) {
 		t.Fatalf("a device that stopped in its renewal still holds the login: %+v, %v", result, err)
+	}
+}
+
+// A device whose clock runs hours ahead stopped in its renewal: the person ends the login now, not once their own clock
+// has come that far.
+func TestPlanEndWaitsForNoRenewalDatedAhead(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, false)
+	if _, err := fixture.deviceA.Plans.Update(t.Context(), id, func(connection *sidecar.Connection) (*sidecar.Connection, error) {
+		connection.Refresh.AtMs += (6 * time.Hour).Milliseconds()
+		return connection, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs())
+	if err != nil || !result.Deleted || !fixture.world.Deleted(id) {
+		t.Fatalf("a device whose clock runs ahead holds the login: %+v, %v", result, err)
 	}
 }

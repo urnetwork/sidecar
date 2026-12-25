@@ -298,8 +298,9 @@ func (self *EvsLocalRepo) hardenGit(ctx context.Context) error {
 	return nil
 }
 
-// Reopens every mount the store records that is not open yet. One that does not open holds back no other: the error
-// joins those of each, and calling it again tries them again.
+// Reopens every mount the store records that is not open yet, with this daemon's hooks (SetHookCommand). One that does not
+// open holds back no other, and one whose hooks cannot be written is open all the same, for what is fetched from it: the
+// error joins those of each, and calling it again tries them again.
 func (self *EvsMounts) Load(ctx context.Context) error {
 	self.mountLock.Lock()
 	defer self.mountLock.Unlock()
@@ -317,12 +318,17 @@ func (self *EvsMounts) Load(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		if _, ok := self.Get(repoId); ok {
-			continue
+		mount, open := self.Get(repoId)
+		if !open {
+			if mount, err = self.recordedRepo(store, repoId, entry.Name); err != nil {
+				failures = append(failures, fmt.Errorf("mount %s: %w", repoId, err))
+				continue
+			}
 		}
-		mount, err := self.recordedRepo(store, repoId, entry.Name)
-		if err != nil {
-			failures = append(failures, fmt.Errorf("mount %s: %w", repoId, err))
+		if err := self.renewHooks(mount); err != nil {
+			failures = append(failures, fmt.Errorf("mount %s takes no push yet: its hooks: %w", repoId, err))
+		}
+		if open {
 			continue
 		}
 		if self.managed.Load() {

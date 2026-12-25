@@ -130,7 +130,7 @@ func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *Encl
 	if len(spec.Argv) == 0 {
 		return nil, ErrEnclaveContainerRefused
 	}
-	asked, room := self.roomCommand(spec.Argv)
+	asked, room, own := self.roomCommand(spec.Argv)
 	argv := make([]string, 0, len(asked))
 	for _, argument := range asked {
 		argv = append(argv, self.into.Replace(argument))
@@ -145,7 +145,11 @@ func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *Encl
 	cmd.Env = append(slices.Clone(spec.Env), "HOME="+filepath.Join(self.root, "home"), "TMPDIR="+filepath.Join(self.root, "tmp"), "PATH="+self.searchPath(spec.Env), "COPYFILE_DISABLE=1")
 	if room != nil {
 		// a measured agent has its own home, and none of the container's
-		cmd.Dir, cmd.Env = room.folder(), append(slices.Clone(spec.Env), "PATH="+self.searchPath(spec.Env))
+		cmd.Env = append(slices.Clone(spec.Env), "PATH="+self.searchPath(spec.Env))
+		if !own {
+			// the product's own room goes into its tree by itself
+			cmd.Dir = room.folder()
+		}
 	}
 	cmd.Stdin = spec.Stdin
 	process := &harnessTestProcess{cmd: cmd, container: self, spec: spec}
@@ -177,29 +181,33 @@ var harnessTestRoomRoutes = sync.OnceValue(func() error {
 	return nil
 })
 
-// The command of a measured agent's room as this host can run it, with its room, nil for any other command. A Linux
-// host that may make namespaces runs the product's own. Elsewhere something stands in, and what the product asks a
-// room about itself is answered for it, so nothing here proves the namespaces there:
+// The command of a measured agent's room as this host can run it, with its room, nil for any other command, and whether
+// that room is the product's own. A Linux host that may make namespaces makes that one (local/rooms.sh). Elsewhere
+// something stands in, and what the product asks a room about itself is answered for it, so nothing here proves the
+// namespaces there:
 //
 //	macOS             its sandbox: no network at all, and of the template's work directory the room and the pinned
 //	                  tools alone, under this user's own id
 //	a test container  the room's own user id, which no route takes anywhere, no capability, and of the files the
 //	                  system's, the pinned tools and the room alone. Tests that aren't its root keep their own user id,
 //	                  and a filter refuses the room every socket but a local one
-func (self *HarnessProcessContainerForTest) roomCommand(argv []string) ([]string, *programTemplateRoom) {
+func (self *HarnessProcessContainerForTest) roomCommand(argv []string) (command []string, room *programTemplateRoom, own bool) {
 	at := slices.Index(argv, templateRoomScript)
 	switch {
 	case (runtime.GOOS == "darwin" || os.Getuid() != 0) && argv[0] == "chown":
-		return []string{"true"}, nil
-	case argv[0] != "unshare" || at < 0 || len(argv) < at+7 || runtime.GOOS != "darwin" && harnessTestRooms():
-		return argv, nil
+		return []string{"true"}, nil, false
+	case argv[0] != "unshare" || at < 0 || len(argv) < at+7:
+		return argv, nil, false
 	}
 	userId, err := strconv.Atoi(argv[at+5])
 	if err != nil {
-		return argv, nil
+		return argv, nil, false
 	}
-	room := &programTemplateRoom{work: argv[at+2], root: argv[at+3], name: argv[at+4], userId: userId}
-	command := argv[at+6:]
+	room = &programTemplateRoom{work: argv[at+2], root: argv[at+3], name: argv[at+4], userId: userId}
+	if runtime.GOOS != "darwin" && harnessTestRooms() {
+		return argv, room, true
+	}
+	command = argv[at+6:]
 	if slices.Contains(command, templateRoomProbe) {
 		command = []string{"printf", "%s", room.sealed()}
 	}
@@ -208,17 +216,17 @@ func (self *HarnessProcessContainerForTest) roomCommand(argv []string) ([]string
 		if os.Getuid() != 0 {
 			filter, err := self.roomFilter()
 			if err != nil {
-				return argv, nil
+				return argv, nil, false
 			}
 			standing = []string{"setpriv", "--inh-caps=-all", "--no-new-privs", "--seccomp-filter", filter, "--landlock-access", "fs"}
 		} else {
 			if err := harnessTestRoomRoutes(); err != nil || userId < 52000 || 59999 < userId {
-				return argv, nil
+				return argv, nil, false
 			}
 			// its user passes through the folders above it, and Landlock keeps it from all they hold
 			for dir := room.root; dir != "/" && dir != "."; dir = filepath.Dir(dir) {
 				if info, err := os.Stat(dir); err != nil || info.Mode().Perm()&0o001 == 0 && os.Chmod(dir, info.Mode().Perm()|0o001) != nil {
-					return argv, nil
+					return argv, nil, false
 				}
 			}
 			user := strconv.Itoa(userId)
@@ -232,7 +240,7 @@ func (self *HarnessProcessContainerForTest) roomCommand(argv []string) ([]string
 		} {
 			standing = append(standing, "--landlock-rule", "path-beneath:"+rule.may+":"+rule.dir)
 		}
-		return append(append(standing, "--"), command...), room
+		return append(append(standing, "--"), command...), room, false
 	}
 	within := func(name string) string {
 		if resolved, err := filepath.EvalSymlinks(name); err == nil {
@@ -243,7 +251,7 @@ func (self *HarnessProcessContainerForTest) roomCommand(argv []string) ([]string
 	profile := "(version 1)(allow default)(deny network*)(deny file-read* file-write* (subpath " + within(room.work) + "))(allow file-read-metadata (subpath " + within(room.work) + "))" +
 		"(allow file-read* (subpath " + within(filepath.Join(room.root, "bin")) + ") (subpath " + within(filepath.Join(room.root, "tools")) + "))" +
 		"(allow file-read* file-write* (subpath " + within(filepath.Join(room.root, room.name)) + "))"
-	return append([]string{"sandbox-exec", "-p", profile}, command...), room
+	return append([]string{"sandbox-exec", "-p", profile}, command...), room, false
 }
 
 // The file of the seccomp filter that refuses a room's commands every socket but a local one, in setpriv's form.

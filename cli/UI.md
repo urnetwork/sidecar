@@ -452,10 +452,12 @@ ur support report <code> [--network=<net>]
 ur support auto [--json] [--network=<net>]
                                         whether automatic failure reports are on, for the network and each agent,
                                         and until when
-ur support auto on [--agent=<name>] [--days=<n>] [--network=<net>]
-                                        on for 30 days or the days named, at most 90, after a yes on /dev/tty
-ur support auto off [--agent=<name>] [--network=<net>]
-                                        off for one agent, or for the network and every agent
+ur support auto on [--agent=<name> | --indexer] [--days=<n>] [--network=<net>]
+                                        on for 30 days or the days named, at most 90, after a yes on /dev/tty;
+                                        with --indexer for the network's indexer enclave alone, an Owner's or Admin's
+ur support auto off [--agent=<name> | --indexer] [--network=<net>]
+                                        off for one agent, or for the network and every agent; with --indexer for the
+                                        network's indexer enclave alone
 ur support auto preview [<code>] [--network=<net>]
                                         the reports that would go now, on the terminal; nothing is sent
 ```

@@ -294,24 +294,25 @@ func TestRecordEraseTakenUpLooksAgainForAFileThatReadsLate(t *testing.T) {
 }
 
 // A run erased whole, an erasure an entry here. The note's lists the note alone, since no card folds a note (RECORD.md
-// 7.4's sources). The handoff's lists itself, the card and each turn, and its re-entry gives the index the card and the
-// turns back, for the transcript that still holds them. The transcript's takes them all.
+// 7.4's sources). The context's lists the card and each turn, and the handoff's itself too: the re-entry of each gives the
+// index the card and the turns back, for the transcript that still holds them. The transcript's takes them all.
 func TestRecordEraseOfARunOfMoreTurnsThanTheSetHolds(t *testing.T) {
 	ctx := t.Context()
 	world := newTestEraseTurnsWorld(t, 11, 3)
+	opening := testRecordAppend(t, world.laptop, testEraseVaultRunDrafts(&world.runId, "src/keys.go")[0])
 	settings := sidecar.DefaultRecordEraserSettings()
 	settings.CutDocumentCount, settings.CutPartCount, settings.EntryCount = 3, 6, 1
 	world.laptop.SetEraserSettingsForTest(settings)
 	handoff := world.handoff()
 	args := world.args()
-	args.EntryIds = []sidecar.Id{world.note.EntryId, handoff.EntryId, world.entry.EntryId}
+	args.EntryIds = []sidecar.Id{world.note.EntryId, opening.EntryId, handoff.EntryId, world.entry.EntryId}
 	results, err := world.laptop.Eraser().EraseAll(ctx, args)
-	if err != nil || len(results) != 3 {
+	if err != nil || len(results) != 4 {
 		t.Fatalf("%d erasures: %v", len(results), err)
 	}
 	for i, want := range []struct {
 		documentCount, enteredCount int
-	}{{documentCount: 1}, {documentCount: 13, enteredCount: 12}, {documentCount: 12}} {
+	}{{documentCount: 1}, {documentCount: 12, enteredCount: 12}, {documentCount: 13, enteredCount: 12}, {documentCount: 12}} {
 		index := results[i].Index
 		if index == nil || !index.Completed || index.DocumentCount != want.documentCount || index.EnteredCount != want.enteredCount {
 			t.Fatalf("erasure %d of the run, want %+v: %+v", i, want, index)
