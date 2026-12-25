@@ -85,7 +85,8 @@ const (
 	// The state in force carries rules that do not parse: the bridge holds none of them, which opens nothing.
 	BridgeAlarmRulesRefused BridgeAlarmKind = "rules_refused"
 	// Contracts whose sealed subject their delegation's subject does not bind, which the hook refused (§17.9's verify
-	// row, plan-BRIDGE-small-readings #17's principal_mismatch).
+	// row, plan-BRIDGE-small-readings #17's principal_mismatch). Those of a client a later state bound to that subject,
+	// as after a device paired again, leave it (bridge_refused_client.go).
 	BridgeAlarmPrincipalMismatch BridgeAlarmKind = "principal_mismatch"
 	// A local /32 the physical path needs is a host's overlay address, so this device reaches that host on its LAN
 	// instead: an admin should cycle the block (§17.4, D-BRIDGE-16).

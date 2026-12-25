@@ -2,7 +2,8 @@
 
 // The refused clients' lookup (bridge_refused_client.go): a device that paired again is admitted under its new client at
 // the host's first refusal of it, an api that does not answer is asked again, and a client that is not the delegation's
-// device's is alarmed once and binds nothing.
+// device's is alarmed once and binds nothing. The other half, the device this host dials: its current binding is read
+// again once a link to it failed the destination check, and at its refresh, a binding kept over a restart included.
 
 package sidecar
 
@@ -20,12 +21,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A device role that tells of the clients it refused: the component test's sink, with the callback a bridge keeps.
+// A device role that tells of what it refused: the component test's sink, with the callbacks a bridge keeps.
 type testBridgeRefusingSink struct {
 	*testBridgeSink
 
-	refusedLock sync.Mutex
-	callback    BridgeRefusedClientFunction
+	refusedLock    sync.Mutex
+	callback       BridgeRefusedClientFunction
+	targetCallback BridgeRefusedTargetFunction
 }
 
 var _ BridgeRefusedClientSource = (*testBridgeRefusingSink)(nil)
@@ -39,6 +41,31 @@ func (self *testBridgeRefusingSink) AddRefusedClientCallback(callback BridgeRefu
 		defer self.refusedLock.Unlock()
 		self.callback = nil
 	}
+}
+
+func (self *testBridgeRefusingSink) AddRefusedTargetCallback(callback BridgeRefusedTargetFunction) func() {
+	self.refusedLock.Lock()
+	defer self.refusedLock.Unlock()
+	self.targetCallback = callback
+	return func() {
+		self.refusedLock.Lock()
+		defer self.refusedLock.Unlock()
+		self.targetCallback = nil
+	}
+}
+
+// Refuses a contract of the link to sidecarId as the bridge does, answering whether anybody was told.
+func (self *testBridgeRefusingSink) refuseTarget(sidecarId Id) bool {
+	callback := func() BridgeRefusedTargetFunction {
+		self.refusedLock.Lock()
+		defer self.refusedLock.Unlock()
+		return self.targetCallback
+	}()
+	if callback == nil {
+		return false
+	}
+	callback(sidecarId)
+	return true
 }
 
 // Refuses clientId's contract as the bridge does, answering whether anybody was told.
@@ -71,14 +98,15 @@ func (self *testBridgeRefusingSink) clientIds(t *testing.T, sidecarId Id) []Id {
 	return clientIds
 }
 
-// Api's identity routes: each sidecar's current binding, and each client's own.
+// Api's identity routes: each sidecar's current binding, and each client's own. Every ask is an event, "read" with the
+// sidecar or "lookup" with the client.
 type testBridgeIdentities struct {
 	events *testBridgeEvents
 
 	stateLock sync.Mutex
 	current   map[Id][]byte
 	byClient  map[Id]testBridgeIdentityAnswer
-	// answers to the lookups by client that api fails before it answers one
+	// the asks api fails before it answers one
 	failures int
 }
 
@@ -107,11 +135,22 @@ func (self *testBridgeIdentities) pair(t *testing.T, networkId Id, device testCo
 func (self *testBridgeIdentities) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	unavailable := func() bool {
+		if self.failures == 0 {
+			return false
+		}
+		self.failures -= 1
+		return true
+	}
 	answer := testBridgeIdentityAnswer{}
 	if name, ok := strings.CutPrefix(request.URL.Path, "/sidecar/identity/"); ok {
 		sidecarId, err := ParseId(name)
 		if err != nil {
 			return nil, err
+		}
+		self.events.add("read " + sidecarId.String())
+		if unavailable() {
+			return syntheticResponse(request, http.StatusServiceUnavailable, `{"error":"unavailable"}`, nil), nil
 		}
 		answer = testBridgeIdentityAnswer{sidecarId: sidecarId, signed: self.current[sidecarId]}
 	} else {
@@ -120,8 +159,7 @@ func (self *testBridgeIdentities) RoundTrip(request *http.Request) (*http.Respon
 			return nil, err
 		}
 		self.events.add("lookup " + clientId.String())
-		if 0 < self.failures {
-			self.failures -= 1
+		if unavailable() {
 			return syntheticResponse(request, http.StatusServiceUnavailable, `{"error":"unavailable"}`, nil), nil
 		}
 		answer = self.byClient[clientId]
@@ -168,6 +206,28 @@ func newTestBridgeRefusals(t *testing.T) (*testBridgeComponentWorld, *BridgeComp
 	return world, component, sink, identities, firstClientId
 }
 
+// Moves the world's clock on past each wait of a lookup api did not answer: the retry interval, then twice it.
+func testBridgeAwaitRetries(t *testing.T, world *testBridgeComponentWorld) {
+	t.Helper()
+	for _, retry := range []time.Duration{world.settings.CompileRetryInterval, 2 * world.settings.CompileRetryInterval} {
+		testBridgeAwaitArmed(t, world, retry)
+		world.clock.Advance(retry)
+	}
+}
+
+// Waits until a loop on the world's clock arms a wait of timeout.
+func testBridgeAwaitArmed(t *testing.T, world *testBridgeComponentWorld, timeout time.Duration) {
+	t.Helper()
+	bound := time.After(testScaled(time.Minute))
+	for armed := time.Duration(0); armed != timeout; {
+		select {
+		case armed = <-world.clock.armed:
+		case <-bound:
+			t.Fatalf("no loop waits %s", timeout)
+		}
+	}
+}
+
 // How many of the events so far start with prefix.
 func testBridgeEventCount(world *testBridgeComponentWorld, prefix string) int {
 	count := 0
@@ -208,17 +268,7 @@ func TestADevicePairedAgainIsBoundAtItsFirstRefusal(t *testing.T) {
 		<-world.clock.armed
 	}
 	sink.refuse(thirdClientId, world.peer.sidecarId)
-	for _, retry := range []time.Duration{world.settings.CompileRetryInterval, 2 * world.settings.CompileRetryInterval} {
-		timeout := time.After(testScaled(time.Minute))
-		for armed := time.Duration(0); armed != retry; {
-			select {
-			case armed = <-world.clock.armed:
-			case <-timeout:
-				t.Fatalf("no lookup waits %s to be tried again", retry)
-			}
-		}
-		world.clock.Advance(retry)
-	}
+	testBridgeAwaitRetries(t, world)
 	world.events.waitFor(t, "a state with the peer's three clients", func(event string) bool {
 		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, world.peer.sidecarId), want)
 	})
@@ -265,4 +315,145 @@ func TestARefusedClientOfNoDeviceIsAlarmedAndBindsNothing(t *testing.T) {
 	if clientIds := sink.clientIds(t, world.peer.sidecarId); !slices.Equal(clientIds, []Id{firstClientId}) {
 		t.Errorf("the peer's clients %v, want its own %v", clientIds, firstClientId)
 	}
+}
+
+// A device this host dials paired again, and a link to it, still naming its first client, had a contract fail the
+// destination check: the peer's current binding is read at once, though its refresh is hours away, and the next state
+// names the new client, api asked again by itself where it did not answer. A binding that stands as it did, and one that
+// is not the peer's, change nothing: no state, no client and no alarm.
+func TestALinkTargetPairedAgainIsReadAtItsFirstRefusal(t *testing.T) {
+	world, component, sink, identities, firstClientId := newTestBridgeRefusals(t)
+	peerId := world.peer.sidecarId
+	currentClientId := func() Id {
+		return component.bindings.Current(peerId).ClientId
+	}
+	readCount := func() int {
+		return testBridgeEventCount(world, "read "+peerId.String())
+	}
+
+	// the peer paired again, with an api that is away twice
+	pairedClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's second client", 2)
+	func() {
+		identities.stateLock.Lock()
+		defer identities.stateLock.Unlock()
+		identities.failures = 2
+	}()
+	for 0 < len(world.clock.armed) {
+		<-world.clock.armed
+	}
+	if !sink.refuseTarget(peerId) {
+		t.Fatal("the component takes no refused link target")
+	}
+	testBridgeAwaitRetries(t, world)
+	want := []Id{firstClientId, pairedClientId}
+	slices.SortFunc(want, Id.Cmp)
+	world.events.waitFor(t, "a state with both of the peer's clients", func(event string) bool {
+		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, peerId), want)
+	})
+	if currentClientId() != pairedClientId {
+		t.Errorf("the peer's current client is %v, want the one it paired again as, %v", currentClientId(), pairedClientId)
+	}
+
+	// Refuses the link until the peer's binding was read twice more. A refusal during a read is taken for the one it
+	// answers, so each try waits for a pass to end; the second read is of a later pass, so the first has ended whole.
+	refuseTwice := func() {
+		t.Helper()
+		for range 2 {
+			reads := readCount()
+			for tries := 0; readCount() == reads; tries++ {
+				if tries == 64 {
+					t.Fatal("a refused link's target is not read again")
+				}
+				sink.refuseTarget(peerId)
+				testBridgeAwaitArmed(t, world, world.settings.BindingRefreshInterval)
+			}
+		}
+	}
+	world.settle(component)
+	stateCount := testBridgeEventCount(world, "state ")
+	// the contract was refused for something else than the binding
+	refuseTwice()
+	// api answers another device's binding for the peer
+	identities.pair(t, world.net.networkId, world.host, "the host's client", 1)
+	func() {
+		identities.stateLock.Lock()
+		defer identities.stateLock.Unlock()
+		identities.current[peerId] = identities.current[world.host.sidecarId]
+	}()
+	refuseTwice()
+	world.settle(component)
+	if count := testBridgeEventCount(world, "state "); count != stateCount || currentClientId() != pairedClientId {
+		t.Errorf("%d states after reads that change nothing, %d before; the peer's client is %v, want %v", count, stateCount, currentClientId(), pairedClientId)
+	}
+	if alarm := world.events.index(func(event string) bool { return strings.HasPrefix(event, "alarm ") }); alarm != -1 {
+		t.Errorf("an alarm for a link's target: %v", world.events.list())
+	}
+
+	component.Close()
+	if sink.refuseTarget(peerId) {
+		t.Error("a closed component still takes refused link targets")
+	}
+}
+
+// A daemon that restarted holds its peers' bindings from its store, and reads each again BindingRefreshInterval after
+// api last answered for it: not at the restart, and not never. The peer paired again while the daemon was away, which
+// nothing else tells.
+func TestABindingKeptOverARestartIsReadAgainAtItsRefresh(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	peerId, refresh := world.peer.sidecarId, world.settings.BindingRefreshInterval
+	identities := &testBridgeIdentities{events: world.events, current: map[Id][]byte{}, byClient: map[Id]testBridgeIdentityAnswer{}}
+	readCount := func() int {
+		return testBridgeEventCount(world, "read "+peerId.String())
+	}
+	store := newTestConfigClientStore()
+	// a daemon's life on the store, once its state gives the peer clientIds
+	start := func(clientIds ...Id) (*BridgeComponent, *testBridgeRefusingSink) {
+		t.Helper()
+		sink := &testBridgeRefusingSink{testBridgeSink: &testBridgeSink{events: world.events, hook: testBridgeHook{}, decision: BridgeSinkDecision{State: BridgeSinkLegacy}}}
+		component := world.component()
+		env, end := world.generation()
+		t.Cleanup(end)
+		env.Store, env.SidecarApi = store, newTestSidecarApi(t, identities)
+		// the store is read before the first compile
+		if err := component.Attach(env); err != nil {
+			t.Fatal(err)
+		}
+		if err := component.SetDeviceRole(sink); err != nil {
+			t.Fatal(err)
+		}
+		world.events.waitFor(t, "a state with the peer's client", func(event string) bool {
+			return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, peerId), clientIds)
+		})
+		return component, sink
+	}
+	firstClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's first client", 1)
+	component, _ := start(firstClientId)
+	component.Close()
+	reads := readCount()
+
+	pairedClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's second client", 2)
+	for 0 < len(world.clock.armed) {
+		<-world.clock.armed
+	}
+	component, sink := start(firstClientId)
+	// the fetcher's wait as it starts, and the one after the pass its first compile woke
+	testBridgeAwaitArmed(t, world, refresh)
+	testBridgeAwaitArmed(t, world, refresh)
+	world.settle(component)
+	if count := readCount(); count != reads {
+		t.Errorf("the peer's binding was read %d times by a restart inside its refresh, want none", count-reads)
+	}
+	// a pass under way as the clock moves arms its wait after the move, and the next move meets it
+	for moves := 0; readCount() == reads; moves++ {
+		if moves == 4 {
+			t.Fatalf("the peer's binding was not read again %d refreshes after the restart", moves)
+		}
+		world.clock.Advance(refresh)
+		testBridgeAwaitArmed(t, world, refresh)
+	}
+	want := []Id{firstClientId, pairedClientId}
+	slices.SortFunc(want, Id.Cmp)
+	world.events.waitFor(t, "a state with both of the peer's clients", func(event string) bool {
+		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, peerId), want)
+	})
 }

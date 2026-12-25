@@ -276,7 +276,8 @@ func (self *Bridge) CheckClock() {
 // a scan, so call it off the packet path.
 func (self *Bridge) Status() BridgeStatus {
 	pinnedPairCount := self.pins.PinnedCount()
-	verifiedCount, mismatchCount := self.policy.principalCounts()
+	verifiedCount, _ := self.policy.principalCounts()
+	mismatchCount := self.policy.principalMismatchStanding()
 	linkOpenCount, linkBuildingCount := self.links.counts()
 	rejectSentCount, rejectUnsentCount := self.reject.Counts()
 	resolverAnsweredCount, resolverPassedCount, resolverDroppedCount := self.resolver.Counts()

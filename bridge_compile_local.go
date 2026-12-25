@@ -10,8 +10,9 @@
 //
 // The compile reads no clock, no network and no random source, so the cache keeps its own times and hands the compile
 // an immutable snapshot: equal snapshots give equal bytes. What it persists is each current binding as api signed it,
-// which a load verifies again, and each kept client id with the time it may be dropped, in the component's sealed
-// store. Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg, with no connect
+// which a load verifies again, with the time api last answered for it, so a restart neither forgets its refresh nor reads
+// every binding again at once, and each kept client id with the time it may be dropped, in the component's sealed store.
+// Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret. On every leg, with no connect
 // import: the forwarding role compiles with these types (DESIGN-DETAILS 4.7).
 
 package sidecar
@@ -177,6 +178,8 @@ type bridgeKeptClient struct {
 // One sidecar's bindings in the cache.
 type bridgeBindingEntry struct {
 	current *BridgeBinding
+	// when api last answered for the sidecar, ms since the epoch on the cache's clock; 0 for a time not known
+	readMs int64
 	// newest first
 	kept []bridgeKeptClient
 }
@@ -198,8 +201,8 @@ func NewBridgeBindingCache(retainTimeout time.Duration, maxCount int) *BridgeBin
 	return &BridgeBindingCache{retainTimeout: retainTimeout, maxCount: max(1, maxCount), entries: map[Id]*bridgeBindingEntry{}}
 }
 
-// Takes a verified binding as its sidecar's current one at now: a current one of another client is kept for the
-// retain timeout. Whether anything changed.
+// Takes a verified binding api answered at now as its sidecar's current one: a current one of another client is kept for
+// the retain timeout. Whether anything a compile reads changed; the time of the answer is kept either way (Due).
 func (self *BridgeBindingCache) Record(binding *BridgeBinding, now time.Time) bool {
 	if binding == nil {
 		return false
@@ -211,6 +214,7 @@ func (self *BridgeBindingCache) Record(binding *BridgeBinding, now time.Time) bo
 		entry = &bridgeBindingEntry{}
 		self.entries[binding.SidecarId] = entry
 	}
+	entry.readMs = now.UnixMilli()
 	if entry.current != nil && entry.current.ClientId == binding.ClientId && bytes.Equal(entry.current.Signed, binding.Signed) {
 		return false
 	}
@@ -247,6 +251,19 @@ func (self *BridgeBindingCache) keepWithLock(entry *bridgeBindingEntry, clientId
 		entry.kept = entry.kept[:max(0, limit)]
 	}
 	return true
+}
+
+// The sidecars whose current binding is to be read again at now, ascending: api last answered for each interval ago or
+// longer, a cache that was loaded from its store included. One read at no known time, or past now, as after the clock was
+// set back, is due.
+func (self *BridgeBindingCache) Due(now time.Time, interval time.Duration) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.DeleteFunc(self.sidecarIdsWithLock(), func(sidecarId Id) bool {
+		entry := self.entries[sidecarId]
+		elapsedMs := now.UnixMilli() - entry.readMs
+		return entry.current == nil || 0 <= elapsedMs && elapsedMs < interval.Milliseconds()
+	})
 }
 
 // Drops every kept id whose time has passed at now, and every sidecar with nothing left. Whether anything changed.
@@ -349,16 +366,18 @@ func (self *bridgeBindingSnapshot) ClientIds(sidecarId Id) []Id {
 	return self.clientIds[sidecarId]
 }
 
-// The cache file: each sidecar's current binding as signed, and its kept ids.
+// The cache file: each sidecar's current binding as signed, when api last answered for it, and its kept ids.
 type bridgeBindingCacheFile struct {
 	Format   int                         `json:"format"`
 	Sidecars []*bridgeBindingCacheRecord `json:"sidecars"`
 }
 
-// One sidecar in the cache file: its current binding as api signed it, and its kept ids.
+// One sidecar in the cache file: its current binding as api signed it, when api last answered for it, 0 in a file from
+// before the time was kept, and its kept ids.
 type bridgeBindingCacheRecord struct {
 	SidecarId Id                        `json:"sidecar_id"`
 	Current   []byte                    `json:"current,omitempty"`
+	ReadMs    int64                     `json:"read_ms,omitempty"`
 	Kept      []*bridgeBindingCacheKept `json:"kept,omitempty"`
 }
 
@@ -379,6 +398,7 @@ func (self *BridgeBindingCache) Save(store SidecarStore) error {
 			record := &bridgeBindingCacheRecord{SidecarId: sidecarId}
 			if entry.current != nil {
 				record.Current = bytes.Clone(entry.current.Signed)
+				record.ReadMs = entry.readMs
 			}
 			for _, kept := range entry.kept {
 				record.Kept = append(record.Kept, &bridgeBindingCacheKept{ClientId: kept.clientId, UntilMs: kept.untilMs})
@@ -431,6 +451,7 @@ func (self *BridgeBindingCache) Load(store SidecarStore, networkId Id, identityK
 		if 0 < len(record.Current) {
 			if binding, err := VerifyBridgeBinding(record.Current, networkId, record.SidecarId, identityKey(record.SidecarId)); err == nil {
 				entry.current = binding
+				entry.readMs = record.ReadMs
 			}
 		}
 		for _, kept := range record.Kept {
