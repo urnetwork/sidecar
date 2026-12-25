@@ -21,6 +21,8 @@
 //	relay    mail to r-<token> from the confirmed address, passing DMARC as received, is relayed From the burner to the
 //	         original sender ra/ names, under a key derived from its id; mail from any other address, or failing
 //	         DMARC, stays in the mailbox and is relayed nowhere
+//	due      a forward or a relay that could not be decided as its message came in is kept and tried again
+//	         (mail_forward_due.go)
 //	quota    each code, forward or relay is a connection, against the daily connection quota at smtpedge (owner
 //	         decision 30)
 //
@@ -533,6 +535,10 @@ func (self *MailClient) queueForward(ctx context.Context, effectKey []byte, reci
 	binding, _, err := self.bound()
 	if err != nil {
 		return err
+	}
+	if binding.Sign == nil {
+		// says nothing of the message, which stays due until a signer is bound
+		return fmt.Errorf("%w: no signer", ErrMailUnbound)
 	}
 	outbox, err := self.memberOutbox(binding.Standing)
 	if err != nil {

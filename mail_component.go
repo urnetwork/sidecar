@@ -610,6 +610,9 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	self.passReceive(run, binding)
 	self.passMtaSts(run, binding)
 	self.passOutcomes(run)
+	if _, err := self.passForwardDue(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]a message due a forward waits for the next try: %v", err)
+	}
 	self.passGroupInboxes(run, binding)
 	self.passRepoAdmin(run)
 	// a rotated label past its end burns on the owner's first device to pass it (§15.9's Rotation)
@@ -952,10 +955,12 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 			self.notePairedMail()
 			self.judgeReceiver(binding, message)
 			// an opted-in burner's mail forwarded, and a reply to a reverse alias relayed (MAIL-M9-04)
-			if _, err := self.considerForward(run.ctx, message); err != nil {
+			if _, err := self.forwardIngested(run.ctx, message); err != nil {
+				// kept due, so the component's pass tries again
 				self.log.Warningf("[mail]a forward was not queued: %v", err)
 			}
 		},
+		filing: self.noteForwardDue,
 		Alarm: func(alarm *MailIngestAlarm) {
 			self.log.Warningf("[mail]ingest alarm %s on %s", alarm.Kind, alarm.RepoId)
 			self.raiseReceiverAlarm(SidecarMailReceiverAlarmDeposit, alarm.DepositorId, alarm.RepoId)
