@@ -10705,6 +10705,8 @@ BridgeComponent's states, per client generation
   closed        the generation's context ended: its NAT, provider and flows are gone; the sink stays
 a compile       idle -> wanted (for CompileDelay) -> running -> idle, or wanted again if something arrived
                 meanwhile; an error -> idle, retried at CompileRetryInterval, doubling
+                a state or an anchor the sink's store did not keep, as on a full disk, is an error too; one the sink
+                refused waits for the next state
 ```
 
 Three rules make that order safe against everything that runs beside it.
