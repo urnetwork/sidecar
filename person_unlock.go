@@ -69,9 +69,11 @@ const (
 	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
 	PersonUnlockNetworkStart PersonUnlockPurpose = "network_start"
 	// The move of this computer's storage to our servers for the network that the prompt names, and going on without the
-	// device that did the moving, which leaves the network (daemon_storage_move.go).
+	// device that did the moving, which leaves the network: before anything is given up, and with the folders that can't be
+	// kept without it (daemon_storage_move.go).
 	PersonUnlockStorageMove        PersonUnlockPurpose = "storage_move"
 	PersonUnlockStorageMoveWithout PersonUnlockPurpose = "storage_move_without"
+	PersonUnlockStorageMoveLeave   PersonUnlockPurpose = "storage_move_leave"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it beside the app, which not everybody has
@@ -83,9 +85,9 @@ type PersonUnlockPrompt struct {
 	Purpose PersonUnlockPurpose
 	Site    string
 	Account string
-	// PersonUnlockDeviceLink's and PersonUnlockStorageMoveWithout's: the device's name, which is another computer's text,
-	// and for the first the eight hexadecimal digits of its short id where another device of the person has that name, else
-	// empty.
+	// PersonUnlockDeviceLink's, PersonUnlockStorageMoveWithout's and PersonUnlockStorageMoveLeave's: the device's name, which
+	// is another computer's text, and for the first the eight hexadecimal digits of its short id where another device of the
+	// person has that name, else empty.
 	Device        string
 	DeviceShortId string
 	// A request's: what it does and to what, as ApprovalUnlockAsk.Act has it, the name of the agent that asks, which is
@@ -95,7 +97,15 @@ type PersonUnlockPrompt struct {
 	Code  string
 	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's and PersonUnlockStorageMove's: the network's name.
 	Network string
+	// PersonUnlockStorageMoveLeave's: how many folders the yes puts in the trash, the names of as many as a person reads at a
+	// glance, and how many it leaves closed that are someone else's.
+	FolderCount int
+	FolderNames string
+	ClosedCount int
 }
+
+// How many folders a prompt names.
+const personUnlockFolderNameMaxCount = 3
 
 // Whether the prompt is for a request, which takes Act and Code.
 func (self *PersonUnlockPrompt) request() bool {
@@ -118,8 +128,53 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Network) != ""
 	case self.Purpose == PersonUnlockStorageMoveWithout:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == ""
+	case self.Purpose == PersonUnlockStorageMoveLeave:
+		return mailSecretLine(self.Device) != "" && self.DeviceShortId == "" && 0 <= self.FolderCount && 0 <= self.ClosedCount && 0 < self.FolderCount+self.ClosedCount
 	}
 	return true
+}
+
+// Sets the folders that a PersonUnlockStorageMoveLeave is about: those that go to the trash by their names, "" for one
+// without, and how many others stay closed. The count is always of all.
+func (self *PersonUnlockPrompt) setFolders(names []string, closedCount int) {
+	self.FolderCount, self.FolderNames, self.ClosedCount = len(names), "", closedCount
+	shown := []string{}
+	for _, name := range names {
+		if line := mailSecretLine(name); line != "" && len(shown) < personUnlockFolderNameMaxCount {
+			shown = append(shown, line)
+		}
+	}
+	if len(shown) == 0 {
+		return
+	}
+	self.FolderNames = strings.Join(shown, ", ")
+	if len(shown) < len(names) {
+		self.FolderNames += fmt.Sprintf(" and %d more", len(names)-len(shown))
+	}
+}
+
+// What a PersonUnlockStorageMoveLeave does to the folders, as every system's prompt says it.
+func (self *PersonUnlockPrompt) FolderWords() string {
+	folders := func(count int) string {
+		if count == 1 {
+			return "1 folder"
+		}
+		return fmt.Sprintf("%d folders", count)
+	}
+	parts := []string{}
+	if 0 < self.FolderCount {
+		words := "put " + folders(self.FolderCount) + " in the trash"
+		if names := promptLine(self.FolderNames); names != "" {
+			words += " (" + names + ")"
+		}
+		parts = append(parts, words)
+	}
+	if self.ClosedCount == 1 {
+		parts = append(parts, "leave "+folders(1)+" closed that isn't yours")
+	} else if 1 < self.ClosedCount {
+		parts = append(parts, "leave "+folders(self.ClosedCount)+" closed that aren't yours")
+	}
+	return strings.Join(parts, " and ")
 }
 
 // Who asks, as a request's prompt names them: the agent in quotes, no quote inside them.
@@ -185,6 +240,8 @@ func (self *PersonUnlockPrompt) Words() string {
 		return "move this computer's storage for the network " + self.network() + " to URnetwork, where the network's own devices can read it"
 	case PersonUnlockStorageMoveWithout:
 		return "go on without the device " + self.device() + " and remove it from your network. What only that device has is lost"
+	case PersonUnlockStorageMoveLeave:
+		return "go on without the device " + self.device() + ", remove it from your network and " + self.FolderWords() + ". What only that device has is lost"
 	}
 	words := "show a password"
 	switch self.Purpose {

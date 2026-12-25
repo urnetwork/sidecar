@@ -94,6 +94,8 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 		name, detail = prompt.Network, ""
 	case sidecar.PersonUnlockStorageMoveWithout:
 		name, detail = prompt.Device, ""
+	case sidecar.PersonUnlockStorageMoveLeave:
+		name, detail = prompt.Device, prompt.FolderWords()
 	}
 	answer, err := bus.ask(ctx, connection, string(prompt.Purpose), name, detail)
 	switch {

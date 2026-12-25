@@ -66,6 +66,8 @@ type fakeGkmAuthState struct {
 	// what HoldersDropped answers for a repo, Denied when unset, and what it was last asked
 	holdersDroppedAnswers map[sidecar.Id]GkmAuthAnswer
 	holdersDroppedAsks    []*fakeGkmHoldersDroppedAsk
+	// the Owners' own devices
+	ownersDeviceIds map[sidecar.Id]bool
 }
 
 // One HonorScope question as the fake state was asked it: the token's sidecar, the repo and the whole right set.
@@ -97,7 +99,26 @@ func newFakeGkmAuthState() *fakeGkmAuthState {
 		writerOverrides:   map[sidecar.Id][]sidecar.Id{},
 
 		holdersDroppedAnswers: map[sidecar.Id]GkmAuthAnswer{},
+		ownersDeviceIds:       map[sidecar.Id]bool{},
 	}
+}
+
+func (self *fakeGkmAuthState) setOwnersDevice(sidecarId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.ownersDeviceIds[sidecarId] = true
+}
+
+func (self *fakeGkmAuthState) OwnersOwnDevice(principal *sidecar.Principal, now time.Time) GkmAuthAnswer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch {
+	case self.unloaded:
+		return GkmAuthUnknown
+	case principal.SidecarId != nil && self.ownersDeviceIds[sidecar.Id(*principal.SidecarId)]:
+		return GkmAuthAllowed
+	}
+	return GkmAuthDenied
 }
 
 // What HoldersDropped answers for repoId from now on: Allowed as a shrink, an expiry or a compromise retirement since

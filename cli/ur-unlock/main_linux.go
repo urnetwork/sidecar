@@ -82,13 +82,14 @@ const (
 const purposeDeviceLink = "device_link"
 
 // The first pass over all of ur's keys on this computer, a recovery code of a network, a network's first set-up, the move of
-// its storage to URnetwork, and going on without the device that did the moving.
+// its storage to URnetwork, and going on without the device that did the moving, also with folders that are given up.
 const (
 	purposeFirstPass          = "first_pass"
 	purposeRecoveryCode       = "recovery_code"
 	purposeNetworkStart       = "network_start"
 	purposeStorageMove        = "storage_move"
 	purposeStorageMoveWithout = "storage_move_without"
+	purposeStorageMoveLeave   = "storage_move_leave"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -116,6 +117,7 @@ var actions = map[string]string{
 
 	purposeStorageMove:        "network.ur.unlock.storage-move",
 	purposeStorageMoveWithout: "network.ur.unlock.storage-move-without",
+	purposeStorageMoveLeave:   "network.ur.unlock.storage-move-leave",
 }
 
 // The purposes that are a request's.
@@ -181,6 +183,11 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{"device": quoted(name)}
+	case purposeStorageMoveLeave:
+		if !says(name) || !says(detail) {
+			return answerFailed, nil
+		}
+		details = map[string]string{"device": quoted(name), "folders": cleanTo(detail, actMaxCount)}
 	}
 	user, err := self.user(string(caller))
 	if err != nil {

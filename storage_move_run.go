@@ -238,7 +238,8 @@ type StorageTeamMover interface {
 	// The devices whose storage has still to come, as the log says, this one not among them. It asks nobody.
 	Others(ctx context.Context) ([]StorageTeamDevice, error)
 	// Goes on without the device that did the moving (owner decision 1292), signed by this one. A *StorageMoveLeftError
-	// names what can't be kept, and nothing is given up: it goes on once a yes names all of that in leave.
+	// names what can't be kept, and nothing is given up: it goes on once a yes names all of that in leave. A
+	// *StorageMoveHoldersError names the devices that have to be on before it can say what can't be.
 	GoOnWithout(ctx context.Context, migrationId Id, leave []Id) error
 }
 
