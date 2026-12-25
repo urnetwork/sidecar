@@ -303,6 +303,7 @@ func TestAdminInviteThatLetsNobodyInShowsNoLink(t *testing.T) {
 	}{
 		{name: "a device that may not", inviter: errors.New("synthetic refusal"), want: "synthetic refusal"},
 		{name: "an unknown role", args: []string{"--role=queen"}, inviter: newTestUrInviter(), want: "--role takes one of owner, "},
+		{name: "days with a letter", args: []string{"--expire-days=7x"}, inviter: newTestUrInviter(), want: `--expire-days takes a number of days: "7x"`},
 		{name: "a refusal", inviter: newTestUrInviter(), answer: `{"error":{"message":"No seat is free."}}`, runs: 1, want: "No seat is free."},
 		{name: "a lost answer", inviter: newTestUrInviter(), answer: `{"expire_time":"2027-01-02T03:04:05Z"}`, runs: 1, want: "Invite new.person@example.com again"},
 		{name: "not kept", inviter: newTestUrInviter(), keep: errors.New("synthetic refusal"), answer: `{"invite_bearer":"` + bearer + `","expire_time":"2027-01-02T03:04:05Z"}`, runs: 1,
