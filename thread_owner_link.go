@@ -60,11 +60,11 @@ func (self *harnessSidecarThreads) threadAct(ctx context.Context, device, agent 
 // probes neither.
 func (self *Sidecar) remoteHarnessNameOf(ctx context.Context, device Id) (string, error) {
 	selected := "device:" + device.String()
-	_, targets, _, err := self.remoteHarnessList(ctx, remoteHarnessNoProbe)
+	list, targets, _, err := self.remoteHarnessList(ctx, remoteHarnessNoProbe)
 	if err != nil {
 		return "", err
 	}
-	return sshJoinHarnessName(selected, targets)
+	return list.joinName(selected, targets)
 }
 
 // Selects no harness, so a read of the roster probes none.

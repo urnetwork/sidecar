@@ -300,6 +300,8 @@ type harnessAgent struct {
 	reviewStart harnessReviewStart
 	reviewer    *harnessDeliveryReviewer
 	amplifier   harnessAmplifier
+	// How many commands of its own the agent has ended, over all its prompts. Its amplifier holds a prompt's by digest.
+	commandCount int
 	// The immutable teacher pack whose lines this prompt actually advertised.
 	taught   HarnessTeacherPack
 	guidance harnessRepositoryGuidance
