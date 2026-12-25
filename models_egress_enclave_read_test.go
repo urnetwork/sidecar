@@ -42,6 +42,8 @@ func (self *testOvertakingVault) count() int {
 	return self.overtaken
 }
 
+// Overtakes a read that is due to be: one push lands before its answer and one after it, which the client's pin has
+// seen by the time the answer comes.
 func (self *testOvertakingVault) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	overtakes := evsTestIsRead(request) && func() bool {
 		self.stateLock.Lock()
