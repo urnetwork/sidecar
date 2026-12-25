@@ -510,9 +510,13 @@ func urModelsPullLine(reply *sidecar.DaemonModelsPullReply) string {
 		return fmt.Sprintf("engine %s (%d of %d): %s of %s", file, progress.FileIndex, progress.FileCount,
 			urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount))
 	}
-	return fmt.Sprintf("model %s: %d of %d chunks done, %s of %s, from the %s", file, progress.DoneChunkCount,
-		progress.ChunkCount, urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount), progress.Source)
+	return fmt.Sprintf("model %s: %d of %d chunks done, %s of %s", file, progress.DoneChunkCount,
+		progress.ChunkCount, urModelsSize(progress.DoneByteCount), urModelsSize(progress.ByteCount))
 }
+
+// What a pull says where the api doesn't serve the model's file. The files come from nowhere else (owner, 1278), so
+// there is nothing for the person to do but wait.
+const urModelsAbsentText = "isn't available yet, try again later"
 
 // What a failed pull says: its code, the chunk download_corrupt names, and why.
 func urModelsPullError(pullErr *sidecar.InferPullError) error {
@@ -533,6 +537,8 @@ func urModelsPullError(pullErr *sidecar.InferPullError) error {
 		fix = "; what passed is kept, so ur models pull again resumes there"
 	case string(sidecar.InferDownloadErrorUnavailable), string(sidecar.InferErrorCanceled):
 		fix = "; ur models pull again resumes at the first chunk missing"
+	case string(sidecar.InferDownloadErrorAbsent):
+		return fmt.Errorf("%s: the model %s", pullErr.Code, urModelsAbsentText)
 	}
 	return fmt.Errorf("%s%s: %s%s", pullErr.Code, where, sidecar.HarnessSanitizeLine(pullErr.Message), fix)
 }

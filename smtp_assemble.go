@@ -31,7 +31,7 @@
 // message whole. Only the header block, at most mailHeaderMaxByteCount as read and HeaderBlockMaxByteCount as sent,
 // is held, since its fields are rewritten.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

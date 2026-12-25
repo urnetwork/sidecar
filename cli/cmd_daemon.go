@@ -1117,10 +1117,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		urlsErr = applyUrHttpsProxy(cli.getenv, settings)
 	}
 
-	if !ephemeral && urlsErr == nil {
-		if hosts, err := sidecar.SidecarHostListV1(); err == nil {
-			settings.Connect.SmtpProver = newSmtpProver(filepath.Join(stateDirectory, "smtp-proof"), hosts.SmtpProofKeysUrl())
-		}
+	if !ephemeral {
+		settings.Connect.SmtpProver = newSmtpProver()
 	}
 	// DESIGN-COMPUTE §8.4's gateway: built first, so the sockets the daemon's unit hands over are taken before anything
 	// starts a child, and before the daemon, whose busy rule its standing grants are; it holds its port only once the
