@@ -209,6 +209,37 @@ func TestEvsFileEraseTakenUpIsNoLongerThanWhatItErasedEndToEnd(t *testing.T) {
 	world.requireReads("taken up", path, longer)
 }
 
+// A directory stands at the path since, so evs shows no version of what was erased there. An admin's device that lists the
+// erasure ends it all the same, and what the directory holds stays.
+func TestEvsFileEraseIsTakenUpUnderADirectoryEndToEnd(t *testing.T) {
+	path := "team/secret"
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	w.eraseFileCutOff(path)
+	if _, err := v.write(path+"/notes.txt", []byte("notes")); err != nil {
+		t.Fatal(err)
+	}
+	world.replaceAdmin()
+	admin := world.device("w", func(settings *sidecar.EvsSettings) {
+		// a few documents, all of which are cut
+		settings.FileEraseDocumentMaxCount, settings.FileErasePartMaxCount = 2, 3
+	})
+	admin.client.SetFormat2Source(func() bool { return true })
+	admin.client.EnableFormat2Reader()
+	world.clock.Advance(sidecar.DefaultEvsSettings().ErasureStallAfter + time.Minute)
+	if states := admin.erasureStates(path); states != "[stalled]" && states != "[waiting]" {
+		t.Errorf("before it is taken up: %s", states)
+	}
+	if next, err := admin.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Errorf("taken up: due %s, %v", next, err)
+	}
+	v.requireErased("taken up", 1)
+	world.requireReads("taken up", path+"/notes.txt", []byte("notes"))
+}
+
 // Two devices are gone, each with an erasure of the path whose ERASE has committed. The one that erases the path again
 // carries the newest on, and takes up the one before it.
 func TestEvsFileEraseTakesUpTheEarlierOfTwoLeftEndToEnd(t *testing.T) {

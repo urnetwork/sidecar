@@ -253,6 +253,9 @@ type EvsHistory struct {
 	// predecessor, at an answer that did not descend, at an overlay's
 	// base, or with BelowUnknown.
 	Whole bool
+	// The walk ended at a directory that stands at the path, which evs serves for every number: what a file there had
+	// below it is not to be read.
+	underDirectory bool
 }
 
 // One version of a path.
