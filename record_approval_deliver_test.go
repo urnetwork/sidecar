@@ -504,6 +504,41 @@ func TestOwedApprovalDeliveryIsFiledAgain(t *testing.T) {
 	}
 }
 
+// A device that may answer nothing for a while, as a suspended one, goes on looking after what it owes and delivers it
+// once it may again. One that owes nothing, its request expired, looks no more.
+func TestOwedApprovalDeliveryOutlastsItsDevicesSuspension(t *testing.T) {
+	for _, expires := range []bool{false, true} {
+		world := newTestDeliverWorld(t)
+		watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+		consent := func(stands bool) {
+			world.authority.stateLock.Lock()
+			defer world.authority.stateLock.Unlock()
+			world.authority.consents[[2]Id{world.sidecar.currentIdentity().SidecarId, world.memberId}] = stands
+		}
+		round := func(name string, owed bool, deliveries int) {
+			t.Helper()
+			if left, err := watch.round(t.Context()); left || err != nil || (watch.wait != 0) != owed || len(world.delivered()) != deliveries {
+				t.Errorf("expires %t, %s: %t, %v, the next round after %s, %d deliveries", expires, name, left, err, watch.wait, len(world.delivered()))
+			}
+		}
+		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		world.keys.err = errApprovalDeliveryKey
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		world.keys.err = nil
+		consent(false)
+		round("while it may not", true, 0)
+		if expires {
+			world.sidecar.clock.(*identityTestClock).advance(time.UnixMilli(request.Request.GetNotAfterMillis()).Sub(world.sidecar.clock.Now()))
+			round("past the request's end", false, 0)
+			continue
+		}
+		consent(true)
+		round("once it may again", false, 1)
+	}
+}
+
 // The answers a requester was delivered, as the log's reader answers them, and the copies it filed in the vault.
 type testDeliveredAnswers struct {
 	approvalIdAnswers map[Id][]*ApprovalDeliveredAnswer

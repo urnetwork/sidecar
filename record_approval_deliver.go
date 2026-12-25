@@ -12,8 +12,8 @@
 //	          its approvers' devices activate, which carries it (acl_grant_deliver.go), and one whose request expired
 //	in line   a person's call waits for the delivery no longer than ApprovalDeliverTimeout: the answer is in the log
 //	          already, and the rounds below file what gkm or api did not take
-//	again     approvalDeliveryWatch: a requester that has no ReaderKey yet, gkm or api away, a day's statements used up
-//	          or a stop before the filing leaves the answer owed. This device files it again after
+//	again     approvalDeliveryWatch: a requester that has no ReaderKey yet, gkm or api away, a day's statements used up,
+//	          this device suspended or a stop before the filing leaves the answer owed. This device files it again after
 //	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires. A
 //	          note beside each answer keeps it from being filed twice: written before its post, marked once it landed
 //
@@ -468,11 +468,16 @@ func (self *approvalDeliveryWatch) round(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	log, ok := approver.log.(approverOwnAnswers)
-	if err != nil || !ok {
+	if identity == nil || !ok {
 		return false, nil
 	}
-	answers, err := log.answersOf(identity.SidecarId)
-	if err != nil {
+	answers, answersErr := log.answersOf(identity.SidecarId)
+	if err != nil || answersErr != nil {
+		// a suspension or a consent that is missing now may end, and a log that does not read now may later, while the
+		// requester still waits
+		self.again(answersErr != nil || slices.ContainsFunc(answers, func(answer *approvalOwnAnswer) bool {
+			return approver.owesDelivery(authority, identity, answer)
+		}))
 		return false, nil
 	}
 	owed := false
