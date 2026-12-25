@@ -276,16 +276,21 @@ func TestAclLogPrintsTheChangeAudit(t *testing.T) {
 	}
 }
 
-// A save that left another device's record out of the head names the record and the device to the person, with its
-// preview and beside its result, and the change audit names it under the head that left it out.
+// A save that left another device's record or access rules out of the head names each and the device to the person, with
+// its preview and beside its result, and the change audit names them under the head that left them out. The preview also
+// names what another device pushed that the save publishes with its own change.
 func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	signerId, memberId := sidecar.NewId(), sidecar.NewId()
-	leftOut := []*sidecar.ConfigLeftOutRecord{{Record: sidecar.ConfigHeadServiceSettingsPath, ConfigVersion: 4, SignerId: signerId, MemberId: &memberId}}
-	want := "left out: service_settings in config version 4, signed by " + signerId.String() + " of member " + memberId.String() + ", which may not sign it"
+	leftOut := []*sidecar.ConfigLeftOutRecord{{Record: sidecar.ConfigHeadServiceSettingsPath, ConfigVersion: 4, SignerId: signerId, MemberId: &memberId},
+		{Record: sidecar.ConfigHeadPolicyPath, ConfigVersion: 4, SignerId: signerId, MemberId: &memberId}}
+	pending := []*sidecar.ConfigLeftOutRecord{{Record: sidecar.ConfigHeadVersioningRulesPath, ConfigVersion: 3, SignerId: signerId, MemberId: &memberId}}
+	by := signerId.String() + " of member " + memberId.String()
+	wants := []string{"left out: service_settings in config version 4, signed by " + by + ", which may not sign it",
+		"left out: policy.hujson in config version 4, pushed by " + by + ", which may not change it"}
 	const source = `{"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"]}]}`
 	target := &testUrAclTarget{
 		leftOut:  leftOut,
-		plan:     &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{1}, LeftOut: leftOut},
+		plan:     &sidecar.AclSavePlan{Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{1}, LeftOut: leftOut, Pending: pending},
 		logEntry: []sidecar.AclLogEntry{{ConfigVersion: 3, N: 17}, {ConfigVersion: 5, N: 42, LeftOut: leftOut}},
 	}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -294,15 +299,22 @@ func TestAclPushAndLogNameARecordLeftOut(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "acl", "push", testUrAclPolicyFile(t, source)}); code != urExitOk || len(target.saved) != 1 {
 		t.Fatalf("exit %d, saved %d: %s", code, len(target.saved), stderr)
 	}
-	if strings.Count(stderr.String(), want) != 2 {
-		t.Errorf("the preview's and the save's stderr: %q", stderr)
+	for _, want := range wants {
+		if strings.Count(stderr.String(), want) != 2 {
+			t.Errorf("the preview's and the save's stderr, without %q: %q", want, stderr)
+		}
+	}
+	if want := "saved with it: versioning_rules in config version 3, pushed by " + by + " and not published yet\n"; strings.Count(stderr.String(), want) != 1 {
+		t.Errorf("the preview doesn't name what it publishes too: %q", stderr)
 	}
 	stdout.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "acl", "log"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
-	if _, after, found := strings.Cut(stdout.String(), "config version 5"); !found || !strings.Contains(after, want) || strings.Count(stdout.String(), want) != 1 {
-		t.Errorf("the change audit:\n%s", stdout)
+	for _, want := range wants {
+		if _, after, found := strings.Cut(stdout.String(), "config version 5"); !found || !strings.Contains(after, want) || strings.Count(stdout.String(), want) != 1 {
+			t.Errorf("the change audit, without %q:\n%s", want, stdout)
+		}
 	}
 }
 

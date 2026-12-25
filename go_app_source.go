@@ -12,6 +12,7 @@ import (
 	"strings"
 )
 
+// Whether a file is source by its name alone, without a //go:embed that names it.
 func goAppSourceName(name string) bool {
 	switch path.Base(name) {
 	case "go.mod", "go.sum":

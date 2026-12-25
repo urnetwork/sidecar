@@ -405,6 +405,9 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 		return fmt.Errorf("%w: no open proposal with this id", ErrConfigRule)
 	}
 	cosigner := statement.signers[0]
+	if state.recordedFeatureOn(AuthFeatureTeamRoles) && state.cosignsOwnerRecovery(proposal, cosigner) {
+		return fmt.Errorf("%w: a recovery key's cosign of an Owner's recovery", ErrConfigAuthority)
+	}
 	targets, _ := configStatementTargets(state, proposal.statement)
 	proposed := *proposal.statement
 	proposed.signers = append(slices.Clone(proposal.statement.signers), cosigner)

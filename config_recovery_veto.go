@@ -3,7 +3,9 @@
 //	valid veto  a RecoveryVeto whose entry lies between the proposal's entry o and its activation a, or one a device
 //	              holds (signed, or verified in HeadCheck) whose at.version is >= o and < a, either signed by an
 //	              AdminSet member's admitted device, never the proposed device or a read_only one, and countersigned
-//	              as the presence row asks
+//	              as the presence row asks. An Owner's own recovery takes an Owner's device, the person's own among
+//	              them, that its person agreed to (owner decision 1343; config_recovery_owner.go): an Admin is told of
+//	              it and can't stop it
 //	precedence  a device that held a valid veto before it applied a refuses the activation: its log forks at a; one
 //	              that first verifies the veto after a only alarms
 //
@@ -59,7 +61,8 @@ func (self *ConfigState) vetoedProposal(veto *protocol.RecoveryVeto, timeMs int6
 
 // A RecoveryVeto: of an open proposal Recovery's window holds, by one standing member device of an AdminSet member, or of
 // the person whose recovery it is where a right by an own role holds it there (memberProtected), not read_only, the
-// subject's other devices included, never the device the proposal admits.
+// subject's other devices included, never the device the proposal admits. An Owner's own recovery takes an Owner's
+// device (ownerVetoes); a veto that stands in a log from before that rule stays one.
 func configCheckRecoveryVeto(state *ConfigState, statement *configStatement) error {
 	veto := statement.body.(*protocol.RecoveryVeto)
 	proposal, proposedId, err := state.vetoedProposal(veto, statement.timeMs)
@@ -76,6 +79,9 @@ func configCheckRecoveryVeto(state *ConfigState, statement *configStatement) err
 		return (configRoleInAdminSet(role) || own && state.GivenRights(memberId) != 0) && (proposedId == nil || signerId != *proposedId)
 	}); !ok {
 		return fmt.Errorf("%w: a veto needs an AdminSet member's admitted device", ErrConfigAuthority)
+	}
+	if state.recordedFeatureOn(AuthFeatureTeamRoles) && !state.ownerVetoes(proposal, statement.signers, statement.timeMs) {
+		return fmt.Errorf("%w: a veto of an Owner's recovery", ErrConfigNeedsOwner)
 	}
 	return nil
 }

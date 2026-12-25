@@ -257,6 +257,23 @@ func TestProofDayHoldsWithoutRedis(t *testing.T) {
 	}
 }
 
+// A connection that outlives its day charges its proofs without starting over what the network's new day has counted.
+func TestProofOfTheDayBeforeKeepsTheDaysCount(t *testing.T) {
+	w := newQuotaWorld(t)
+	before := w.reserve(w.request(communityLimits(), 1), protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK, "").Reservation
+	if _, err := w.faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpRedis, KeyPrefix: "{smq_", Result: sidecartest.FailBeforeApply, Repeat: -1}); err != nil {
+		t.Fatal(err)
+	}
+	w.clock.Advance(w.untilTomorrow())
+	for range 5 {
+		w.send(communityLimits())
+	}
+	if charged, _ := w.quota.ChargeProof(w.ctx, before, 1000); !charged {
+		t.Fatal("the day had room for the proof")
+	}
+	w.reserve(w.request(communityLimits(), 1), protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, "fail_open_day")
+}
+
 // A check that could not run says nothing of the proof: the mail is held, and two in a day halt nobody.
 func TestPartNotCheckedIsNoCut(t *testing.T) {
 	w := newEdgeWorld(t, nil)

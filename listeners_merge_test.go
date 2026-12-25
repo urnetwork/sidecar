@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -116,7 +117,7 @@ func TestListenersMergeKeepsTheDestinationsOwnFile(t *testing.T) {
 
 	empty, _ := newListenersMergeTest(t)
 	posted := empty.posted()
-	if result, err := storageMergeListeners(t.Context(), empty.args); err != nil || *result != (StorageMergeResult{}) || empty.posted() != posted {
+	if result, err := storageMergeListeners(t.Context(), empty.args); err != nil || !reflect.DeepEqual(result, &StorageMergeResult{}) || empty.posted() != posted {
 		t.Fatalf("an empty source: %+v, %v", result, err)
 	}
 }

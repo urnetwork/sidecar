@@ -6,7 +6,7 @@ import (
 	"os"
 
 	"github.com/urnetwork/sidecar/cli"
-	"github.com/urnetwork/sidecar/cli/ur/gotool"
+	"github.com/urnetwork/sidecar/cli/gotool"
 )
 
 func main() {

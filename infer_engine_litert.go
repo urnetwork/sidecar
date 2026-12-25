@@ -4,8 +4,9 @@
 // the phones' and the macOS apps drive in their own process, over the library in their bundle (infer_engine_bundled.go).
 // On Linux and Windows only the ur_engine build tag builds this file, which the helper's executable sets, so ur and the sdk
 // link no binding and no LiteRT-LM symbol, and nothing here runs with the daemon's keys. The executable is cli built
-// with that tag, whose cli/main_ur_engine.go calls InferEngineHelperMain (QD-1401). There is no cgo: purego loads the C
-// library and calls it, and one callback, made once, carries every stream's chunks by an integer key.
+// with that tag, whose cli/main_ur_engine.go calls InferEngineHelperMain (QD-1401). No cgo of ours: purego loads the C
+// library and calls it, and one callback, made once, carries every stream's chunks by an integer key. On Android purego's
+// own dlopen is a cgo file (check/settings_test.go's thirdPartyCgoFiles).
 //
 // What it holds to (§6.5):
 //

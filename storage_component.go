@@ -483,6 +483,15 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		NetworkStore: func(state *ConfigState) bool {
 			return network
 		},
+		HostedLog: func(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error) {
+			self.stateLock.Lock()
+			api := self.api
+			self.stateLock.Unlock()
+			if api == nil {
+				return ConfigHostedLog{}, ErrConfigHostedNotConnected
+			}
+			return api.HostedConfigLog(ctx, genesisSha256)
+		},
 		ClientsGone: self.sidecar.sidecarClientsGone,
 		Log:         self.sidecar.log,
 	})

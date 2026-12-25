@@ -52,6 +52,7 @@ func (self *ConfigState) GoAppsOn() bool {
 	return self.Settings().GetGoApps() != uint32(protocol.GoAppsMode_GO_APPS_MODE_OFF)
 }
 
+// Whether the row is a Go app's Delegation.
 func configDelegationRowGoApp(delegation *bridge.DelegationRow) bool {
 	return len(delegation.GetGoApp()) != 0
 }

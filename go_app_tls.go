@@ -97,7 +97,7 @@ func (self *goAppRun) serveVisitors(ctx context.Context, request *goAppRequest, 
 				visitor.Close()
 				return
 			}
-			joinGoAppStream(self.ctx, visitor, conn)
+			joinGoAppStream(self.ctx, self.clock, visitor, conn)
 		}()
 	}
 }
