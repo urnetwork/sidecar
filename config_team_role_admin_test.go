@@ -422,6 +422,26 @@ func TestOnlyWhoSignsTheRecordPlansARole(t *testing.T) {
 	}
 }
 
+// What a person confirms names the member behind each email the team's rules newly name, as the server's directory
+// proposed it, and one whose member the directory now says is another, though the change does not touch them.
+func TestARolePlanShowsWhomItsEmailsName(t *testing.T) {
+	team := newTestTeamRoleNet(t)
+	cleo, eli, fay := team.person("cleo"), team.person("eli"), team.person("fay")
+	team.change(&TeamRoleChange{Name: "contractors", New: true, AddPeople: []string{"cleo@acme.example"}})
+	team.members["cleo@acme.example"] = fay.memberId
+	answer, err := TeamRolePlanAnswerOf(team.plan(&TeamRoleChange{Name: "contractors", AddPeople: []string{"eli@acme.example"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []*AclSaveResolutionAnswer{
+		{Kind: "user", Text: "cleo@acme.example", Id: fay.memberId.String(), PreviousId: cleo.memberId.String(), Role: "member", SidecarIds: []string{fay.sidecarId.String()}},
+		{Kind: "user", Text: "eli@acme.example", Id: eli.memberId.String(), Role: "member", SidecarIds: []string{eli.sidecarId.String()}},
+	}
+	if answer.Rules == nil || !reflect.DeepEqual(answer.Rules.Resolutions, want) {
+		t.Fatalf("the plan shows %+v", answer.Rules)
+	}
+}
+
 // A change finds the role the readers hold, whatever rows they left out stand beside it, and brings none of those to
 // life: a role nobody asked for, of which the team's rules hold nothing.
 func TestARoleChangeBringsNoLeftOutRowToLife(t *testing.T) {
@@ -459,6 +479,36 @@ func TestARoleChangeBringsNoLeftOutRowToLife(t *testing.T) {
 		}
 		if !proto.Equal(saved.GetTeamRoles()[0], unread.wire()) || saved.GetWitnessBoundHours() != 48 {
 			t.Errorf("%+v drops a row it cannot read: %v", test.change, saved)
+		}
+	}
+}
+
+// The list tells a person to take a built-in role only for rights theirs has not (§7.5's table), never one that would
+// take rights from them.
+func TestARolesManagementRightsAreDueToWhoLacksThem(t *testing.T) {
+	const testRoleItAdmin = bridge.MemberRole_MEMBER_ROLE_IT_ADMIN
+	// who lacks the rights of each built-in role
+	due := map[bridge.MemberRole][]bridge.MemberRole{
+		testRoleOwner:        {testRoleAdmin, testRoleNetworkAdmin, testRoleItAdmin, testRoleBilling, testRoleAuditor, testRoleMember},
+		testRoleAdmin:        {testRoleNetworkAdmin, testRoleItAdmin, testRoleBilling, testRoleAuditor, testRoleMember},
+		testRoleNetworkAdmin: {testRoleItAdmin, testRoleBilling, testRoleAuditor, testRoleMember},
+		testRoleItAdmin:      {testRoleNetworkAdmin, testRoleBilling, testRoleAuditor, testRoleMember},
+		testRoleBilling:      {testRoleAdmin, testRoleNetworkAdmin, testRoleItAdmin, testRoleAuditor, testRoleMember},
+		testRoleAuditor:      {testRoleMember},
+		bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED: {},
+	}
+	for wanted, lacking := range due {
+		for value := range bridge.MemberRole_name {
+			held := bridge.MemberRole(value)
+			if held == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+				continue
+			}
+			memberId := testConfigId("a person")
+			view := &TeamRoleView{Role: testTeamRole("contractors", 0x2000, 24), People: []*TeamRolePerson{{Email: "cleo@acme.example", MemberId: memberId, Role: held}}}
+			view.Role.ManagementRole = wanted
+			if got := view.Answer().People[0].ManagementDue; got != slices.Contains(lacking, held) {
+				t.Errorf("a role that manages as %s, held by a %s: due %t", wanted, held, got)
+			}
 		}
 	}
 }
