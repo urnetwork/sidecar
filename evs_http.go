@@ -95,6 +95,9 @@ var (
 	// An answer whose connection, deadline or caller ended before the whole of it had come, with what did. It says
 	// nothing of the store, as no answer does.
 	ErrEvsReplyCut = errors.New("evs: the answer was cut short")
+	// A request that had no answer yet as EvsSettings.RequestTimeout passed. net/http answers it with the cancel that
+	// ended it, which it still holds, though its caller cancelled nothing.
+	ErrEvsReplyLate = errors.New("evs: no answer in time")
 )
 
 // EVS_HOLDER_OFFLINE, the code of an *EvsHolderOfflineError as a tool, the sdk and the cli name it (§11.20).
@@ -1064,6 +1067,9 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if callCtx.Err() != nil {
+			err = fmt.Errorf("%w: %w", ErrEvsReplyLate, err)
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
 		return nil, fmt.Errorf("evs %s: %w", call.route, storeTransportFailure{error: err})
