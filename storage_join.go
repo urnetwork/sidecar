@@ -929,6 +929,8 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 	self.storageJoinObserve()
 	self.storageJoinKeep()
 	if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
+		// what waited for this device's own store needs no listener
+		self.takeLeftNamed(ctx)
 		return wait
 	}
 	if self.storageRestoredPass(ctx, settings, device) {
@@ -944,6 +946,9 @@ func (self *Sidecar) storageJoinPassWithLock(ctx context.Context) time.Duration 
 		}
 		if wait, asked := self.askStoreTakenBack(ctx, settings, device); asked {
 			return min(wait, interval)
+		}
+		if !self.takeLeftNamed(ctx) {
+			return join.nextRetry(settings, interval)
 		}
 		join.resetRetry()
 		return interval

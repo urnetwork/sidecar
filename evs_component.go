@@ -418,7 +418,7 @@ func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType,
 // review of the removal said so to the person who confirmed it, and the log is this device's own. It takes no other
 // statement, and none on a store another device holds.
 func (self *Sidecar) fileLeftRepo(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-	if !self.storageJoinHoldsIsland() {
+	if !self.storageTakesLeft() {
 		return fmt.Errorf("%w: only a device's own island starts with what it held waiting", ErrSidecarActMode)
 	}
 	client := self.followedConfigClient()

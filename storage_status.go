@@ -89,6 +89,9 @@ type SidecarStorageState struct {
 	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
 	// and to export (storage_left.go).
 	Left int
+	// The network's store is the island this device began once a store left it, named the network's in place, so what
+	// waited for that store is on its way here as on the island (storage_leave.go).
+	takesLeft bool
 	// Files and deposits this device queued that the holder refused for good, or that never got an answer, in the last
 	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. Then the newest's repo by
 	// the name it has here, "" for none known, its path, "" for a deposit, and its code, an evs refusal's or EVS_QUEUE_*.
@@ -313,6 +316,8 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
 		state.Restored, state.RestoredExport = record.restoredStatus()
+		kept := record.StoreInUse
+		state.takesLeft = state.HolderThis && mode == StorageModeNetwork && kept != nil && kept.Mode == mode && record.beganOwnStore(kept.GenesisSha256)
 	}
 	if mode == StorageModeIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()
