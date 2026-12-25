@@ -1,0 +1,108 @@
+//go:build !js && !ios_extension && !sidecar_http
+
+// Which denials and cancels close an approval's request, from the devices of a signed network, and what the requester and
+// the approver's device make of one that does not.
+
+package sidecar
+
+import (
+	"crypto/sha256"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A request of requesterId that asks approvers, as its log stores it.
+func testClosesRequest(t *testing.T, requesterId Id, expiryMs int64, approvers ...Id) *StoredApprovalRequest {
+	t.Helper()
+	body := testNoticeProjectionRequest(t, testConfigId("closes approval"), expiryMs)
+	body.RequesterSidecarId = requesterId.Bytes()
+	for _, approver := range approvers {
+		body.Approvers = append(body.Approvers, approver.Bytes())
+	}
+	request, err := ParseStoredApprovalRequest(testRecordStored(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request
+}
+
+// device's denial of request on channel, in its own member's name, as its log holds it.
+func (self *testSpendNet) closesDenial(request *StoredApprovalRequest, device testConfigDevice, channel protocol.ApprovalChannel) *RecordReadEntry {
+	self.t.Helper()
+	requestSha256, payloadSha256 := request.Sha256(), request.Action.PayloadSha256()
+	denial := &protocol.ApprovalDecision{
+		ApprovalId: request.Request.GetApprovalId(), RequestSha256: requestSha256[:], PayloadSha256: payloadSha256[:],
+		Decision: uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY), NotAfterMillis: request.Request.GetNotAfterMillis(),
+		ApproverMemberId: device.memberId.Bytes(), Channel: uint32(channel), RequesterSidecarId: request.Request.GetRequesterSidecarId(),
+		AuthPin: self.log.State().Pin(), Version: 1,
+	}
+	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
+		evidence := sha256.Sum256([]byte("closes hook event"))
+		denial.EvidenceSha256 = evidence[:]
+	}
+	stored, err := proto.Marshal(testSpendSignedBy(self.t, device.sidecarId, device.key, denial))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return testNoticeProjectionRow(RecordKindApprovalDecision, device.sidecarId, 1, stored)
+}
+
+// A cancel of request that device signs in signerId's name, as its log holds it.
+func (self *testSpendNet) closesCancel(request *StoredApprovalRequest, device testConfigDevice, signerId Id) *RecordReadEntry {
+	self.t.Helper()
+	body := testConfigMarshal(self.t, &protocol.ApprovalCancel{ApprovalId: request.Request.GetApprovalId()})
+	return testNoticeProjectionRow(RecordKindApprovalCancel, device.sidecarId, 2, testRecordStored(self.t, &bridge.Signed{
+		Body: body, SignerId: signerId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
+		Signature: testRecordSigningKey(device.key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body),
+	}))
+}
+
+// A denial or a cancel closes a request where a device admitted to approve for its member signed it: one revoked since and
+// one of a member who left count, a read_only or an ephemeral device of the same member does not, whose answers no
+// requester takes. A harness's denial is the requesting sidecar's own, whether or not its member is asked.
+func TestAnswerClosesFromAnApprovingDeviceAlone(t *testing.T) {
+	net := newTestSpendNet(t)
+	device := protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE
+	harness := protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS
+	readOnly, brief, lost := net.device("closes read only", net.member), net.device("closes ephemeral", net.member), net.device("closes lost", net.member)
+	net.admitDevice(net.laptop, readOnly, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	net.mustPost(net.laptop, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(brief, nil, true, net.timeMs+testConfigHourMs, 0))
+	net.admitDevice(net.laptop, lost, 0)
+	net.mustPost(net.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(lost, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	_, stranger := net.consentedMember("closes stranger")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: net.other.Bytes()})
+
+	auth := NewRecordAuthView(net.log.State())
+	both := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.member, net.other)
+	others := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.other)
+	for _, test := range []struct {
+		name    string
+		request *StoredApprovalRequest
+		answer  *RecordReadEntry
+		closes  bool
+	}{
+		{name: "the phone's cancel", request: both, answer: net.closesCancel(both, net.phone, net.phone.sidecarId), closes: true},
+		{name: "the phone's denial", request: both, answer: net.closesDenial(both, net.phone, device), closes: true},
+		{name: "a lost phone's cancel", request: both, answer: net.closesCancel(both, lost, lost.sidecarId), closes: true},
+		{name: "a lost phone's denial", request: both, answer: net.closesDenial(both, lost, device), closes: true},
+		{name: "a former member's denial", request: both, answer: net.closesDenial(both, net.otherDevice, device), closes: true},
+		{name: "a read_only device's cancel", request: both, answer: net.closesCancel(both, readOnly, readOnly.sidecarId)},
+		{name: "a read_only device's denial", request: both, answer: net.closesDenial(both, readOnly, device)},
+		{name: "an ephemeral sidecar's cancel", request: both, answer: net.closesCancel(both, brief, brief.sidecarId)},
+		{name: "an ephemeral sidecar's denial", request: both, answer: net.closesDenial(both, brief, device)},
+		{name: "a stranger's cancel", request: both, answer: net.closesCancel(both, stranger, stranger.sidecarId)},
+		{name: "a stranger's cancel in the phone's name", request: both, answer: net.closesCancel(both, stranger, net.phone.sidecarId)},
+		{name: "the requester's harness", request: others, answer: net.closesDenial(others, net.laptop, harness), closes: true},
+		{name: "another sidecar's harness", request: others, answer: net.closesDenial(others, net.phone, harness)},
+		{name: "a denial by its member, not asked", request: others, answer: net.closesDenial(others, net.phone, device)},
+		{name: "a cancel by its member, not asked", request: others, answer: net.closesCancel(others, net.phone, net.phone.sidecarId), closes: true},
+	} {
+		if closes := recordAnswerCloses(auth, test.request, test.answer); closes != test.closes {
+			t.Errorf("%s closes the request: %t", test.name, closes)
+		}
+	}
+}

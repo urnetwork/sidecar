@@ -618,17 +618,39 @@ func recordEntryApproves(entry *RecordReadEntry) bool {
 	return err == nil && protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 }
 
-// Whether answer, a denial or a cancel entry of request, is the word of a member the request asks: the identity key of a
-// device of theirs signs it, also of one revoked since, and a denial names them and the request's bytes. A harness's
-// denial is its own member's, asked or not, and so may a member cancel what a sidecar of theirs asked. A log holds
-// whatever its writers file, a tagged sidecar that deposits in its sponsor's vault and a colleague's that deposits in
-// the team record among them, and no such answer takes a request from its approvers' lists or from its requester.
+// What a RecordAuthView may also answer: the member that a sidecar was admitted to answer approvals for, whether or not it
+// was revoked or suspended since, or its member left. False for a tagged sidecar, an agents' enclave and a read_only or
+// ephemeral device, whose answers no requester takes (approvalFormerDevices).
+type recordApproverDevices interface {
+	approverMember(sidecarId Id) (Id, bool)
+}
+
+// The member whose answers sidecarId gives, by auth; the member of any untagged sidecar where auth tells no more.
+func recordApproverMember(auth RecordAuthView, sidecarId Id) (Id, bool) {
+	if devices, ok := auth.(recordApproverDevices); ok {
+		return devices.approverMember(sidecarId)
+	}
+	return auth.Member(sidecarId)
+}
+
+// Whether memberId may cancel request: a member it names, or the one whose sidecar asked, its sponsor for a tagged one.
+func recordApprovalCancels(auth RecordAuthView, request *protocol.ApprovalRequest, memberId Id) bool {
+	if named, _ := recordApprovalNames(request, memberId); named {
+		return true
+	}
+	authorId, ok := recordApprovalAuthor(auth, recordIdOf(request.GetRequesterSidecarId()))
+	return ok && memberId == authorId
+}
+
+// Whether answer, a denial or a cancel entry of request, is the word of a member the request asks: the identity key of an
+// approving device of theirs signs it, also of one revoked since, and a denial names them and the request's bytes. A
+// harness's denial is the requesting sidecar's own, for its member, asked or not, as its requester takes it
+// (approvalVerifyDecision); and a member may cancel what a sidecar of theirs asked. A log holds whatever its writers
+// file, a tagged sidecar that deposits in its sponsor's vault and a colleague's that deposits in the team record among
+// them, and no such answer takes a request from its approvers' lists or from its requester.
 func recordAnswerCloses(auth RecordAuthView, request *StoredApprovalRequest, answer *RecordReadEntry) bool {
 	signed, signedType := &bridge.Signed{}, bridge.SignedType_SIGNED_APPROVAL_CANCEL
-	may := func(memberId Id) bool {
-		authorId, ok := recordApprovalAuthor(auth, recordIdOf(request.Request.GetRequesterSidecarId()))
-		return ok && memberId == authorId || approvalRequestNames(request, memberId[:])
-	}
+	may := func(signerId Id, memberId Id) bool { return recordApprovalCancels(auth, request.Request, memberId) }
 	if answer.Kind() == RecordKindApprovalDecision {
 		decision, err := ParseStoredApprovalDecision(answer.Body)
 		if err != nil || !decision.Binds(request) {
@@ -636,8 +658,15 @@ func recordAnswerCloses(auth RecordAuthView, request *StoredApprovalRequest, ans
 		}
 		signed, signedType = decision.Signed, bridge.SignedType_SIGNED_APPROVAL_DECISION
 		harness := protocol.ApprovalChannel(decision.Decision.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS
-		may = func(memberId Id) bool {
-			return bytes.Equal(decision.Decision.GetApproverMemberId(), memberId[:]) && (harness || approvalRequestNames(request, memberId[:]))
+		may = func(signerId Id, memberId Id) bool {
+			if !bytes.Equal(decision.Decision.GetApproverMemberId(), memberId[:]) {
+				return false
+			}
+			if harness {
+				return bytes.Equal(request.Request.GetRequesterSidecarId(), signerId[:])
+			}
+			named, _ := recordApprovalNames(request.Request, memberId)
+			return named
 		}
 	} else if err := proto.Unmarshal(answer.Body, signed); err != nil {
 		return false
@@ -647,7 +676,7 @@ func recordAnswerCloses(auth RecordAuthView, request *StoredApprovalRequest, ans
 		// a presence key alone answers nothing (D-MCP-43)
 		return false
 	}
-	if memberId, ok := auth.Member(signerId); !ok || !may(memberId) {
+	if memberId, ok := recordApproverMember(auth, signerId); !ok || !may(signerId, memberId) {
 		return false
 	}
 	identityKey := auth.IdentityKey(signerId)

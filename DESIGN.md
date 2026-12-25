@@ -21356,10 +21356,12 @@ cancel      an approver signs ApprovalCancel{approval_id}, delivered like a deci
             made before the cancel still completes, a server-gated one only if its gate committed first; a
             denial or a cancel that a device of the approver's signed before it was revoked stands for the
             daemon that reads it later, since it opens nothing and the approvers list the request no more; a
-            denial or a cancel in a record log closes nothing unless a device of a member the request names
-            signed it, and a denial names that member and the request's bytes (a harness's denial is its own
-            member's, named or not, and a member may cancel what a sidecar of theirs asked): the approvers go on
-            listing the request, and the daemon alarms bad_decision and reads the answers after it
+            denial or a cancel in a record log closes nothing unless a device admitted to approve for a member
+            the request names signed it, no read_only or ephemeral one, and a denial names that member and the
+            request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, and a
+            member may cancel what a sidecar of theirs asked, also once another approved it): the approvers go on
+            listing the request, and the daemon alarms bad_decision and reads the answers after it, each cancel
+            until one counts; a device whose member's cancel would count for nothing files none
 expiry      a local use is reserved until not_after and completes until not_after + 10 min; a server-gated
             use is reserved until not_after - 60 s, a first presentation past not_after (server time) is
             refused, and a replay gets its stored result while the row lasts; past these, a retry only reconciles
