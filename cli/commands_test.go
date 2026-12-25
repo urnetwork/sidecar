@@ -85,12 +85,18 @@ type testUrDaemon struct {
 // Starts a daemon in directory, with register run on it before it serves.
 func startTestUrDaemon(t *testing.T, directory string, register func(daemon *sidecar.Daemon)) *testUrDaemon {
 	t.Helper()
+	return startTestUrDaemonWith(t, directory, sidecar.DefaultSidecarSettings().LocalSettings, register)
+}
+
+// startTestUrDaemon on local, the settings of its socket and its calls.
+func startTestUrDaemonWith(t *testing.T, directory string, local *sidecar.SidecarLocalSettings, register func(daemon *sidecar.Daemon)) *testUrDaemon {
+	t.Helper()
 	socketPath := filepath.Join(directory, "s")
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "test",
 		StateDirectory: directory,
 		SocketPath:     socketPath,
-		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Local:          local,
 		Version:        sidecar.Version,
 	})
 	if err != nil {
