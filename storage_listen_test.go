@@ -359,6 +359,7 @@ func TestStorageIslandIsListedAgainOnceTheServiceEndedItsListing(t *testing.T) {
 // since: its hints stream told an unpaired or a revoked device of the island's changes for as long as it stayed open.
 func TestStorageIslandResetsAStreamItsNewestStateRefuses(t *testing.T) {
 	fixture := newTestListenFixture(t)
+	fixture.dialer.IdentityPublicKey = bytes.Repeat([]byte{0x22}, 32)
 	component, held := newTestListedIsland(t, fixture)
 	// the same registration over a scripted service, whose word on a caller the test changes
 	held.Close()
