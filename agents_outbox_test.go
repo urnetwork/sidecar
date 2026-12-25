@@ -80,7 +80,7 @@ func (self *testAgentThreadEnv) runOutbox(t *testing.T, client *AgentsClient) (w
 // Waits for one write, the outbox's next try let through where it waits for one.
 func (self *testAgentThreadEnv) awaitWrite(t *testing.T, written <-chan struct{}) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
 	defer cancel()
 	armed := make(chan error, 1)
 	go func() { armed <- self.world.timers.AwaitTimers(ctx, 1) }()
@@ -234,14 +234,14 @@ func TestSidecarRunsItsAgentsOutbox(t *testing.T) {
 		}
 		return core, client
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
 	defer cancel()
 	_, running := agentsOf(ctx)
 	for range 3 {
 		// the second wake has room only once the outbox's loop took the first
 		select {
 		case running.outboxWake <- struct{}{}:
-		case <-t.Context().Done():
+		case <-ctx.Done():
 			t.Fatal("nothing takes the outbox's wakes")
 		}
 	}
