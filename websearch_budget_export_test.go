@@ -75,17 +75,22 @@ func VerifySearchRunBudgetForTest(t *testing.T, device *Sidecar) {
 	if err := budget.Hold(t.Context(), NewId(), &loose, none.searchBudgets(), int64(price)); err != nil {
 		t.Fatal(err)
 	}
-	// a search by MCP or from a shell spends the budgets of the run it is bound to, and none where it can't be told which
+	// a search by MCP or from a shell spends the budgets of the run it is bound to, and where it can't be told which run
+	// asks, those that all of the open ones spend: a run's own while a sub-agent of it works, none of two apart
 	asked, other := agent(parent, &HarnessAgentSpec{Budget: capped(.30)}), agent(nil, &HarnessAgentSpec{Budget: capped(.30)})
-	harness.agents = map[Id]*harnessAgent{asked.id: asked, other.id: other}
+	harness.agents = map[Id]*harnessAgent{parent.id: parent, sibling.id: sibling, asked.id: asked, other.id: other}
 	ended := NewId()
 	for _, row := range []struct {
 		runIds []Id
 		want   int
-	}{{runIds: []Id{asked.run.Id()}, want: 2}, {runIds: []Id{ended, other.run.Id()}, want: 1}, {runIds: []Id{ended}}, {runIds: []Id{asked.run.Id(), other.run.Id()}}} {
+	}{{runIds: []Id{asked.run.Id()}, want: 2}, {runIds: []Id{ended, other.run.Id()}, want: 1}, {runIds: []Id{ended}}, {runIds: []Id{asked.run.Id(), other.run.Id()}},
+		{runIds: []Id{asked.run.Id(), parent.run.Id()}, want: 1}, {runIds: []Id{asked.run.Id(), parent.run.Id(), other.run.Id()}}} {
 		if budgets := harness.searchBudgetsOf(row.runIds); len(budgets) != row.want || 0 < row.want && !slices.Contains(row.runIds, budgets[0].SubjectId) {
 			t.Fatalf("a search bound to %v spends %+v", row.runIds, budgets)
 		}
+	}
+	if budgets := harness.searchBudgetsOf([]Id{asked.run.Id(), sibling.run.Id()}); len(budgets) != 1 || budgets[0].SubjectId != parent.run.Id() || budgets[0].CapNanoUsd != testBudgetUsd(.50) {
+		t.Fatalf("a search of one of two sub-agents spends %+v", budgets)
 	}
 	other.closed = true
 	if budgets := harness.searchBudgetsOf([]Id{other.run.Id()}); len(budgets) != 0 {

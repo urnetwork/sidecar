@@ -13,29 +13,28 @@ import (
 	"net/http"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
 // One device's catalog and Responses transport. A nil service refuses work.
 type planPath struct {
-	settings    *PlanSettings
-	infer       *InferSettings
-	clock       Clock
-	chatGptList atomic.Bool
-	grokList    atomic.Bool
-	checker     *inferSourceChecker
-	store       func() (*PlanStore, error)
-	tokens      func() (PlanTokenSource, error)
-	http        PlanHttpSource
+	settings *PlanSettings
+	infer    *InferSettings
+	clock    Clock
+	checker  *inferSourceChecker
+	store    func() (*PlanStore, error)
+	tokens   func() (PlanTokenSource, error)
+	http     PlanHttpSource
 	// Whether this device's calls leave as a page's do; nil reads the build alone.
 	page func() bool
 	// Ends with the Sidecar, and with it a list's refresh that outlives its reader; nil never ends.
 	life context.Context
 
 	stateLock sync.Mutex
-	// when each plan's last refresh of its list failed, by plan id, until one succeeds
-	listFailedAt map[string]time.Time
+	// the logins whose list is being read, and when each login's last refresh failed, until one succeeds. Both are by the
+	// login's repo: a plan signed in to again waits for nothing the login before it left.
+	listing      map[Id]bool
+	listFailedAt map[Id]time.Time
 }
 
 // The bound on one request to a company, as its context's cause.

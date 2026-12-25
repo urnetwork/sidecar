@@ -14,6 +14,9 @@ import (
 // has; a call that says nothing ends at its bound as before.
 func TestUrCallOutlastsItsWaitForTheLog(t *testing.T) {
 	const callTimeout = 2 * time.Second
+	// test.waits has said that it waits; it may answer; the test is over
+	asked, answers, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(ended)
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, waits := range []bool{true, false} {
 			name := map[bool]string{true: "test.waits", false: "test.silent"}[waits]
@@ -23,9 +26,10 @@ func TestUrCallOutlastsItsWaitForTheLog(t *testing.T) {
 					if err := call.Notify(sidecar.DaemonLogWaitMethod, wait); err != nil {
 						return nil, err
 					}
+					close(asked)
 				}
 				select {
-				case <-time.After(callTimeout + callTimeout/2):
+				case <-map[bool]chan struct{}{true: answers, false: ended}[waits]:
 					return "answered", nil
 				case <-ctx.Done():
 					return nil, ctx.Err()
@@ -37,8 +41,21 @@ func TestUrCallOutlastsItsWaitForTheLog(t *testing.T) {
 	})
 	cli, _, stderr := newTestUrCli(started.socketPath)
 	cli.settings.CallTimeout = callTimeout
-	answer := ""
-	if err := cli.callDaemon(t.Context(), "test.waits", nil, false, &answer); err != nil || answer != "answered" {
+	answer, waited := "", make(chan error, 1)
+	go func() { waited <- cli.callDaemon(t.Context(), "test.waits", nil, false, &answer) }()
+	select {
+	case <-asked:
+	case err := <-waited:
+		t.Fatalf("a call that waits for the log ended before it could: %v", err)
+	}
+	// it is answered once a call begun after it, with a bound half as long again as its own, has run out of it
+	longer, _, _ := newTestUrCli(started.socketPath)
+	longer.settings.CallTimeout = callTimeout + callTimeout/2
+	if err := longer.callDaemon(t.Context(), "test.silent", nil, false, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a call past its longer bound: %v", err)
+	}
+	close(answers)
+	if err := <-waited; err != nil || answer != "answered" {
 		t.Fatalf("a call that waits for the log: %q, %v", answer, err)
 	}
 	if said := stderr.String(); !strings.HasPrefix(said, "ur: waiting up to 2 s for this device to read the network's log: this device's disk is full") ||

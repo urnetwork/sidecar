@@ -25,13 +25,35 @@ type cloudCreateProgress struct {
 	message  string
 }
 
+// What the person asks of a stack that stands, in the words a refusal uses: what to do again later, and what is being done.
+type cloudStackAct struct {
+	verb  string
+	doing string
+}
+
+// The acts that hold a stack (claimAct).
+var (
+	cloudStackActDelete = cloudStackAct{verb: "delete", doing: "deleted"}
+	cloudStackActStart  = cloudStackAct{verb: "start", doing: "started"}
+	cloudStackActStop   = cloudStackAct{verb: "stop", doing: "stopped"}
+	cloudStackActResize = cloudStackAct{verb: "resize", doing: "resized"}
+)
+
+// The refusal of whatever is asked of stackId while an act holds it, nil where none does.
+func (self *CloudWizard) actConflictWithLock(stackId Id) error {
+	if act, ok := self.acts[stackId]; ok {
+		return cloudRefusal(CloudCodeConflict, "the stack is being "+act.doing)
+	}
+	return nil
+}
+
 // Takes stackId for the create that holds the gate, until setCreateProgress says that it runs no more or releaseCreate:
-// refused while the stack is being deleted.
+// refused while an act holds the stack.
 func (self *CloudWizard) claimCreate(stackId Id) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.deletes[stackId] {
-		return cloudRefusal(CloudCodeConflict, "the stack is being deleted")
+	if err := self.actConflictWithLock(stackId); err != nil {
+		return err
 	}
 	self.creating = &stackId
 	return nil
@@ -44,22 +66,23 @@ func (self *CloudWizard) releaseCreate() {
 	self.creating = nil
 }
 
-// Takes stackId for a delete until the answered end is called: refused while a create, restart or image update of it
-// runs, which would go on to make what the delete looked for and did not find, and while another delete does.
-func (self *CloudWizard) claimDelete(stackId Id) (func(), error) {
+// Takes stackId for act until the answered end is called: refused while a create, restart or image update of it runs, and
+// while another act holds it. A create goes on to make what a delete looked for and did not find, boots the VM a stop
+// ended or a resize is changing, and writes the record a resize writes. One that only waits for the person holds nothing.
+func (self *CloudWizard) claimAct(stackId Id, act cloudStackAct) (func(), error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	switch {
-	case self.creating != nil && *self.creating == stackId, self.creates[stackId].running:
-		return nil, cloudRefusal(CloudCodeConflict, "the stack is being made or started: delete it once that has stopped")
-	case self.deletes[stackId]:
-		return nil, cloudRefusal(CloudCodeConflict, "the stack is being deleted")
+	if self.creating != nil && *self.creating == stackId || self.creates[stackId].running {
+		return nil, cloudRefusal(CloudCodeConflict, "the stack is being made or started: "+act.verb+" it once that has ended")
 	}
-	self.deletes[stackId] = true
+	if err := self.actConflictWithLock(stackId); err != nil {
+		return nil, err
+	}
+	self.acts[stackId] = act
 	return func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		delete(self.deletes, stackId)
+		delete(self.acts, stackId)
 	}, nil
 }
 
@@ -179,13 +202,13 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 	return &CloudCreateResult{Record: initial, Running: true}, nil
 }
 
-// Marks stackId's create as running, unless it is, and answers its progress before: refused while the stack is being
-// deleted, as claimCreate, for a create that does not hold the gate yet.
+// Marks stackId's create as running, unless it is, and answers its progress before: refused while an act holds the
+// stack, as claimCreate, for a create that does not hold the gate yet.
 func (self *CloudWizard) beginCreate(stackId Id) (cloudCreateProgress, bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.deletes[stackId] {
-		return cloudCreateProgress{}, false, cloudRefusal(CloudCodeConflict, "the stack is being deleted")
+	if err := self.actConflictWithLock(stackId); err != nil {
+		return cloudCreateProgress{}, false, err
 	}
 	progress := self.creates[stackId]
 	if progress.running {

@@ -213,9 +213,9 @@ type supportHost interface {
 	supportAgentReaders(ctx context.Context, scope string, version uint32) (supportReaderPair, error)
 	SecretMatcher() (*SecretMatcher, error)
 	ScanSharedWrite(text []byte) ([]RedactMatch, error)
-	// Has the list ScanSharedWrite reads take what the person decided on their other devices, within a bounded wait
-	// (scrub_sidecar.go).
-	supportTakeDecisions(ctx context.Context)
+	// Has the list ScanSharedWrite reads take what the person decided on their other devices, within a bounded wait, and
+	// answers whether it did (scrub_sidecar.go).
+	supportTakeDecisions(ctx context.Context) bool
 	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func()
 	Runs() (*RunStore, error)
@@ -299,8 +299,10 @@ type SupportClient struct {
 	personReadings supportPersonReadings
 	// what this process keeps of automatic reports (support_auto.go)
 	autoRun supportAutoRun
-	// when the pass last had the list take the person's other devices' decisions (checkHidden); the pass's alone
+	// when the list last took the person's other devices' decisions for a pass, and whether the pass under way has asked for
+	// them (checkHidden); the pass's alone
 	decisionsTaken time.Time
+	decisionsAsked bool
 
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
@@ -977,14 +979,15 @@ func (self *SupportClient) logQueued(args *SupportSendArgs, item *supportOutboxI
 }
 
 // §28.14's limits for a message of agentName ("" the person's), from what this device sent and holds: the refusal, or
-// nil.
+// nil. What it holds as sent later than now went while the clock ran ahead, and counts against no limit: it would keep
+// a person from support until that date came.
 func (self *SupportClient) limitRefusal(state *supportState, agentName string, logs bool) *SupportRefusalError {
 	now := self.clock.Now()
 	hourAgo, dayAgo := now.Add(-time.Hour).UnixMilli(), now.Add(-24*time.Hour).UnixMilli()
 	hourCount, dayCount, deviceDayCount, waiting, deviceWaiting := 0, 0, 0, 0, 0
 	oldestInHour, oldestInDay := int64(0), int64(0)
 	for _, sent := range state.Sends {
-		if sent.Millis < dayAgo {
+		if sent.Millis < dayAgo || now.UnixMilli() < sent.Millis {
 			continue
 		}
 		if sent.Agent != "" {
@@ -1030,7 +1033,8 @@ func (self *SupportClient) limitRefusal(state *supportState, agentName string, l
 		return refusal
 	case agentName != "" && self.settings.OutboxAgentMaxCount <= waiting, self.settings.OutboxDeviceMaxCount <= deviceWaiting:
 		return supportRefused(SupportRefusalQueueFull)
-	case logs && state.LastBundleMillis != 0 && now.Sub(time.UnixMilli(state.LastBundleMillis)) < self.settings.BundleMinInterval:
+	case logs && state.LastBundleMillis != 0 && state.LastBundleMillis <= now.UnixMilli() &&
+		now.Sub(time.UnixMilli(state.LastBundleMillis)) < self.settings.BundleMinInterval:
 		refusal := supportRefused(SupportRefusalRateLimited)
 		refusal.RetryAfter = time.UnixMilli(state.LastBundleMillis).Add(self.settings.BundleMinInterval).Sub(now)
 		return refusal
@@ -1359,6 +1363,7 @@ func (self *SupportClient) Wake(ctx context.Context) error {
 // so reads at each pass what tells the client nothing: a newly verified policy, or the network's block.
 func (self *SupportClient) pass() error {
 	defer self.markState()
+	self.decisionsAsked = false
 	if !self.settings.ServiceEnabled {
 		return ErrSupportUnavailable
 	}
@@ -1640,6 +1645,10 @@ func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 		return err
 	}
 	sources := self.currentSources()
+	if sources.isIndexer() {
+		// its token carries feedback:auto alone, and no one reads a conversation there (§28.6)
+		return nil
+	}
 	records, _ := self.host.supportRecords()
 	host, token, err := self.hostAndTokenFrom(self.ctx, sources)
 	if err != nil {
@@ -1749,6 +1758,10 @@ func (self *SupportClient) noteSent(owner supportWriteOwner, records RecordWrite
 // and its mark writes it twice, which its client_ref joins as one.
 func (self *SupportClient) recordLeaving(owner supportWriteOwner, records RecordWriter, item *supportOutboxItem) {
 	if item.Recorded || records == nil || owner.current(self.ctx) != nil {
+		return
+	}
+	if self.currentSources().isIndexer() {
+		// no vault is its own, so an entry would wait in its spool for good
 		return
 	}
 	if _, err := records.Append(supportLeavingDraft(item, supportOutboxBody(item))); err != nil {

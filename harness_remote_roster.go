@@ -468,6 +468,20 @@ func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget)
 	return found, nil
 }
 
+// The member's scope for one request of this device's person. The device's own
+// work may hold what the capture reads for a moment, as following a new repo
+// does. That says nothing of the host that was asked for, so it is waited out,
+// but not for ever.
+func (self *Sidecar) settledMemberScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
+	settings := DefaultSshSettings()
+	if held := self.settings; held != nil && held.Ssh != nil {
+		settings = held.Ssh
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
+	defer cancel()
+	return self.captureSettledMemberTeamScope(ctx, memberId)
+}
+
 // Serialize checks on one live target. Its scope uses a nonblocking
 // snapshot. Concurrent watcher and request checks must not invalidate
 // one another, and neither may reuse a previous authorization. This device's

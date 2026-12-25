@@ -80,6 +80,68 @@ func TestSocketListenEndsAStreamAsItsOwnGrantEnds(t *testing.T) {
 	}
 }
 
+// A dialer whose own admission ends, as an ephemeral agent's, keeps no stream past it, whether its grant has no end or a
+// later one, though nothing changes in the config then.
+func TestSocketListenEndsAStreamAsItsDialersAdmissionEnds(t *testing.T) {
+	for _, grantEnd := range []time.Duration{0, time.Hour} {
+		fixture := newTestListenFixture(t)
+		listener := fixture.listen(t, "db/primary", nil)
+		start := fixture.clock.Now()
+		fixture.policy.set(func(policy *testSocketPolicy) {
+			policy.dialerEnd = start.Add(10 * time.Minute)
+			if 0 < grantEnd {
+				policy.inboundEnd = start.Add(grantEnd)
+			}
+		})
+		stream := testGrantEndOpen(t, fixture, listener, time.Time{})
+		fixture.clock.advance(10*time.Minute - time.Second)
+		if count := listener.inflightCount(); count != 1 {
+			t.Errorf("a grant that ends after %s: %d in flight a second before the dialer's end", grantEnd, count)
+		}
+		fixture.clock.advance(time.Second)
+		if count := listener.inflightCount(); count != 0 {
+			t.Errorf("a grant that ends after %s: %d in flight at the dialer's end", grantEnd, count)
+		} else if code := testClockCheckResetCode(stream); code != protocol.StreamResetCode_RST_REVOKED {
+			t.Errorf("a grant that ends after %s: %s", grantEnd, code)
+		}
+		listener.Close()
+	}
+}
+
+// While a save's detail is read nothing new opens, and a stream already open is still held to its grant's end, by the
+// save's rows: it is reset there where they allow it no more, and stays where they hold a later end.
+func TestSocketListenEndsAStreamInTheMiddleOfASave(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		fixture := newTestListenFixture(t)
+		listener := fixture.listen(t, "db/primary", nil)
+		start := fixture.clock.Now()
+		fixture.policy.set(func(policy *testSocketPolicy) { policy.inboundEnd = start.Add(10 * time.Minute) })
+		stream := testGrantEndOpen(t, fixture, listener, time.Time{})
+		if later {
+			fixture.policy.set(func(policy *testSocketPolicy) { policy.inboundEnd = start.Add(30 * time.Minute) })
+		}
+		// as installSocketConfig leaves the two while the detail is read
+		fixture.component.setPolicies(nil, fixture.policy)
+		fixture.clock.advance(10*time.Minute - time.Second)
+		if count := listener.inflightCount(); count != 1 {
+			t.Errorf("a later end %t: %d in flight a second before the end", later, count)
+		}
+		fixture.clock.advance(time.Second)
+		if later {
+			if count := listener.inflightCount(); count != 1 {
+				t.Errorf("a grant the save made longer: %d in flight at its old end", count)
+			}
+			fixture.clock.advance(20 * time.Minute)
+		}
+		if count := listener.inflightCount(); count != 0 {
+			t.Errorf("a later end %t: %d in flight at the end", later, count)
+		} else if code := testClockCheckResetCode(stream); code != protocol.StreamResetCode_RST_REVOKED {
+			t.Errorf("a later end %t: %s", later, code)
+		}
+		listener.Close()
+	}
+}
+
 // A grant that ends while another allows the stream leaves it open, held to the other's end; a config change that brings
 // a sooner end holds it to that one, and one that brings a grant with no end holds it to none.
 func TestSocketListenHoldsAStreamToTheGrantThatAllowsItNow(t *testing.T) {

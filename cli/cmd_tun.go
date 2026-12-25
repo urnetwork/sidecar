@@ -341,7 +341,8 @@ func runUrTun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrTunDown(ctx, cli)
 	case options["ip"] == true:
 		address, _ := options.String("<ip>")
-		if device, _ := options.String("--device"); device != "" {
+		// one given with no value, as an unset shell variable leaves it, still means another device: never this host's claim
+		if device, err := options.String("--device"); err == nil {
 			return runUrTunIpAssign(ctx, cli, &urTunIpAssignParams{Network: network, Device: device, Address: address})
 		}
 		return runUrTunIp(ctx, cli, network, address)
@@ -413,6 +414,8 @@ func runUrTunIp(ctx context.Context, cli *urCli, network string, address string)
 func runUrTunIpAssign(ctx context.Context, cli *urCli, params *urTunIpAssignParams) error {
 	question := fmt.Sprintf("Give %s the address %s?", params.Device, params.Address)
 	switch {
+	case strings.TrimSpace(params.Device) == "":
+		return errors.New("ur tun ip --device names no device: give its private name, its address or its id")
 	case params.Address == "":
 		return errors.New("ur tun ip --device takes the device's new address, or auto")
 	case params.Address == urTunIpAuto:

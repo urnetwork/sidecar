@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"runtime"
@@ -19,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A reader whose store another device holds, and that holder.
@@ -112,6 +114,27 @@ func (self *evsCacheDestroyedTest) files(prefix string) []string {
 	}
 	if prefix != "" && indexed != len(names) {
 		self.t.Fatalf("%s: %d files, %d in the index", prefix, len(names), indexed)
+	}
+	return names
+}
+
+// The names the cache's index holds of the repo.
+func (self *evsCacheDestroyedTest) indexed() []string {
+	self.t.Helper()
+	cache := self.reader.client.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	names := []string{}
+	for page := range cache.pages {
+		entries, err := cache.readPage(page)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.repoId == self.world.repoId {
+				names = append(names, entry.name)
+			}
+		}
 	}
 	return names
 }
@@ -424,4 +447,96 @@ func TestEvsWalkTrailKeepsItsDrops(t *testing.T) {
 			t.Fatalf("the DROPs of a walk from %d: %v", floor, drops)
 		}
 	}
+}
+
+// A repo this device may read no longer leaves the cache whole, so nothing of it is shown while the holder is away; a
+// queued write's file stays for the queue, and what another store's log rules is left to that log.
+func TestEvsCacheLetsGoOfARepoItMayNotRead(t *testing.T) {
+	world := newEvsTestWorld(t)
+	slotId := evsTestId("a slot")
+	world.push(&evsTestChange{path: "a.txt", content: []byte("keyed in a slot"), segment: true, slotId: &slotId})
+	world.push(&evsTestChange{path: "b.txt", content: []byte("inline")})
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	test.expect(client, "a.txt", []byte("keyed in a slot"))
+	test.expect(client, "b.txt", []byte("inline"))
+	test.goAway()
+	genesis := test.holder.genesis
+	for _, stays := range []struct {
+		genesis  []byte
+		readable map[Id]bool
+	}{{genesis[:], map[Id]bool{world.repoId: true}}, {bytes.Repeat([]byte{7}, len(genesis)), map[Id]bool{}}} {
+		if err := client.cacheDropUnread(stays.genesis, stays.readable); err != nil {
+			t.Fatal(err)
+		}
+		test.expect(client, "a.txt", []byte("keyed in a slot"))
+		test.expect(client, "b.txt", []byte("inline"))
+	}
+	segments := test.files(evsCacheSegmentDirectory)
+	if len(segments) == 0 {
+		segments = test.files(evsCacheRangeDirectory)
+	}
+	if len(segments) == 0 {
+		t.Fatal("nothing of the segment is cached")
+	}
+	cache := client.mirrorCache()
+	func() {
+		cache.lock.Lock()
+		defer cache.lock.Unlock()
+		if err := cache.pinWithLock(world.repoId, segments, EvsCachePinQueued); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	if err := client.cacheDropUnread(genesis[:], map[Id]bool{}); err != nil {
+		t.Fatal(err)
+	}
+	test.expectWithheld(client, "a.txt")
+	test.expectWithheld(client, "b.txt")
+	for _, entry := range test.indexed() {
+		if !slices.Contains(segments, entry) {
+			t.Fatalf("%s is still in the cache", entry)
+		}
+	}
+	left := test.files("")
+	for _, name := range segments {
+		if !slices.Contains(left, name) {
+			t.Fatalf("the queued write's file %s went: %v", name, left)
+		}
+	}
+	runtime.KeepAlive(test.device)
+}
+
+// Dana's grant to a repo ends while her laptop's index cache cannot open, as with a locked keychain: the cache of the
+// other device's store is told at once which repos she still reads, and again at each look until the index went too.
+func TestALostReadReachesTheEvsCacheWithoutTheIndex(t *testing.T) {
+	net := newTestConfigNet(t)
+	dana, laptop := net.consentedMember("dana")
+	repoId := testConfigId("a repo")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+		Header: net.header(), RepoId: repoId.Bytes(), Subject: dana.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+	})
+	locked := errors.New("the keychain is locked")
+	told := []bool{}
+	lost := &searchLostReads{
+		state: net.log.State, clock: newTestConfigClock(), log: NewNoopLogger(), self: laptop.sidecarId, wake: make(chan struct{}, 1),
+		cache: func() (*SearchCache, error) { return nil, locked },
+		unread: func(genesis []byte, readable map[Id]bool) error {
+			if !bytes.Equal(genesis, net.log.State().GenesisSha256()) {
+				t.Errorf("judged by the log of %x", genesis)
+			}
+			told = append(told, readable[repoId])
+			return nil
+		},
+	}
+	look := func(want ...bool) {
+		t.Helper()
+		if err := lost.look(t.Context()); !errors.Is(err, locked) || !slices.Equal(told, want) {
+			t.Fatalf("the evs cache was told %v, want %v: %v", told, want, err)
+		}
+	}
+	look(true)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{Header: net.header(), RepoId: repoId.Bytes(), Subject: dana.Bytes()})
+	look(true, false)
+	look(true, false, false)
 }

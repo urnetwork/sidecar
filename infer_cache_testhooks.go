@@ -60,9 +60,10 @@ func (self *InferCacheTestFixture) Body(ctx context.Context, api InferApiForm, k
 	}
 	if api == InferApiResponses {
 		call.Entry.Remote.Cache.Mode = InferCacheModeAutomatic
-		call.Entry.Remote.Cache.Lifetimes[1].Seconds = 24 * 60 * 60
+		// before GPT-5.6 a longer retention costs nothing more
+		call.Entry.Remote.Cache.Lifetimes[1] = &InferRemoteCacheLifetime{Seconds: 24 * 60 * 60, WriteNanoUsdPerMillion: call.Entry.Remote.Cache.Lifetimes[0].WriteNanoUsdPerMillion}
 	}
-	call.cacheRetention = self.fanout.retention(call, mode, ctx)
+	call.cacheRetention = self.fanout.retention(call, api, mode, ctx)
 	return self.encode(call, api)
 }
 
