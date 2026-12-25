@@ -1,6 +1,6 @@
 // The key store of a desktop's session: the Secret Service (freedesktop.org's API 0.2) as a program meets it on the
-// session bus, with one unlocked collection and no prompt. It speaks what a client of it needs of D-Bus and nothing
-// else: a call it does not know is refused, and kept as a problem for the test to read.
+// session bus, with one collection, open until SetCollection says otherwise, and no prompt. It speaks what a client of
+// it needs of D-Bus and nothing else: a call it does not know is refused, and kept as a problem for the test to read.
 
 package computer
 
@@ -33,16 +33,29 @@ type KeyStoreItem struct {
 	Secret     []byte
 }
 
+// How the store's one collection stands.
+type KeyStoreCollection int
+
+const (
+	KeyStoreOpen KeyStoreCollection = iota
+	// Locked, its items in no search, as KeePassXC keeps them; other services list them as locked.
+	KeyStoreLocked
+	// None, as before anyone made one, or in a session that nobody signed in to.
+	KeyStoreNone
+)
+
 // Answers every connection of its listener until Close.
 type KeyStore struct {
 	listener net.Listener
 
 	stateLock sync.Mutex
-	pathItems map[string]*KeyStoreItem
-	made      int
-	conns     map[net.Conn]bool
-	closed    bool
-	problems  []error
+	// how the one collection stands
+	collection KeyStoreCollection
+	pathItems  map[string]*KeyStoreItem
+	made       int
+	conns      map[net.Conn]bool
+	closed     bool
+	problems   []error
 }
 
 // Answers the programs that open listener's socket as their session bus.
@@ -78,6 +91,13 @@ func (self *KeyStore) putWithLock(item *KeyStoreItem) string {
 	path := fmt.Sprintf("%s/%d", keyStoreCollection, self.made)
 	self.pathItems[path] = item
 	return path
+}
+
+// Changes how the store's collection stands. What it keeps stays.
+func (self *KeyStore) SetCollection(collection KeyStoreCollection) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.collection = collection
 }
 
 // What the store holds of the programs whose attributes have these pairs.
@@ -191,18 +211,22 @@ func (self *KeyStore) answer(call *busMessage) *busMessage {
 		reply.signature, reply.body = "vo", []any{busVariant{signature: "s", value: ""}, keyStoreSession}
 	case name == "Close()" && call.path == keyStoreSession:
 	case name == "ReadAlias(s)" && call.body[0] == "default":
-		reply.signature, reply.body = "o", []any{keyStoreCollection}
+		alias := keyStoreCollection
+		if self.collection == KeyStoreNone {
+			alias = keyStoreNoObject
+		}
+		reply.signature, reply.body = "o", []any{alias}
 	case name == "Get(ss)" && call.path == keyStoreCollection && call.body[1] == "Locked":
-		reply.signature, reply.body = "v", []any{busVariant{signature: "b", value: false}}
+		reply.signature, reply.body = "v", []any{busVariant{signature: "b", value: self.collection == KeyStoreLocked}}
 	case name == "SearchItems(a{ss})":
 		found := []any{}
 		for path, item := range self.pathItems {
-			if item.has(busStrings(call.body[0])) {
+			if self.collection == KeyStoreOpen && item.has(busStrings(call.body[0])) {
 				found = append(found, path)
 			}
 		}
 		reply.signature, reply.body = "aoao", []any{found, []any{}}
-	case name == "CreateItem(a{sv}(oayays)b)" && call.path == keyStoreCollection:
+	case name == "CreateItem(a{sv}(oayays)b)" && call.path == keyStoreCollection && self.collection == KeyStoreOpen:
 		item := &KeyStoreItem{Attributes: map[string]string{}, Secret: busBytes(call.body[1].([]any)[2])}
 		for _, entry := range call.body[0].([]any) {
 			value := entry.([]any)[1].(busVariant)

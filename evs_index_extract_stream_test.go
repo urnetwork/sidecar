@@ -12,7 +12,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/rand/v2"
 	"runtime"
 	"slices"
 	"strings"
@@ -137,13 +137,13 @@ func testIndexStreamDifferences(t testing.TB, whole []*indexStreamDocument, stre
 
 // The cuts a test writes a message in: whole, byte by byte, and seeded random pieces of up to 1, 7 and 300 bytes.
 func testIndexStreamCuts(seed int64) map[string]func(remaining int) int {
-	random := rand.New(rand.NewSource(seed))
+	random := testIndexRandom(seed)
 	return map[string]func(remaining int) int{
 		"whole":       func(remaining int) int { return remaining },
 		"bytes":       func(remaining int) int { return 1 },
-		"small":       func(remaining int) int { return 1 + random.Intn(7) },
-		"medium":      func(remaining int) int { return 1 + random.Intn(300) },
-		"around-1024": func(remaining int) int { return 1000 + random.Intn(50) },
+		"small":       func(remaining int) int { return 1 + random.IntN(7) },
+		"medium":      func(remaining int) int { return 1 + random.IntN(300) },
+		"around-1024": func(remaining int) int { return 1000 + random.IntN(50) },
 	}
 }
 
@@ -191,92 +191,92 @@ func TestIndexStreamConformanceFile(t *testing.T) {
 func testIndexGeneratedMail(random *rand.Rand, settings *IndexFormatSettings) []byte {
 	message := &bytes.Buffer{}
 	newline := func() string {
-		return []string{"\n", "\r\n", "\r\r\n"}[random.Intn(3)]
+		return []string{"\n", "\r\n", "\r\r\n"}[random.IntN(3)]
 	}
 	words := []string{"alpha", "Beta", "gamma", "δέλτα", "日本語", "x", "", " ", "\t", "=", "==", "=3D", "=\r\n", "= \n", "&amp;", "&ampx", "&#65", "&#x;", "&notit;", "&", "<p>", "</div>", "<!-- c -->", "<!--", "-->", "<script>s</script>", "<style>", "</style >", "<a href='>'>", "<", ">", "\"", "'", "\x00", "\xff", "\xe2\x82", "\xac"}
 	text := func(count int) string {
 		parts := []string{}
 		for range count {
-			parts = append(parts, words[random.Intn(len(words))])
+			parts = append(parts, words[random.IntN(len(words))])
 		}
-		return strings.Join(parts, []string{" ", "", newline()}[random.Intn(3)])
+		return strings.Join(parts, []string{" ", "", newline()}[random.IntN(3)])
 	}
 	header := func(name string, value string) {
 		message.WriteString(name + ":" + value + newline())
-		if random.Intn(4) == 0 {
+		if random.IntN(4) == 0 {
 			message.WriteString(" " + text(3) + newline())
 		}
 	}
 	var entity func(depth int, boundaries []string)
 	entity = func(depth int, boundaries []string) {
-		kind := random.Intn(6)
+		kind := random.IntN(6)
 		if 3 < depth {
-			kind = 1 + random.Intn(5)
+			kind = 1 + random.IntN(5)
 		}
 		switch kind {
 		case 0:
-			boundary := fmt.Sprintf("b%d%s", depth, strings.Repeat("x", random.Intn(4)*300))
-			header("Content-Type", fmt.Sprintf(" multipart/%s; boundary=\"%s\"", []string{"mixed", "alternative", "digest"}[random.Intn(3)], boundary))
-			if random.Intn(3) == 0 {
+			boundary := fmt.Sprintf("b%d%s", depth, strings.Repeat("x", random.IntN(4)*300))
+			header("Content-Type", fmt.Sprintf(" multipart/%s; boundary=\"%s\"", []string{"mixed", "alternative", "digest"}[random.IntN(3)], boundary))
+			if random.IntN(3) == 0 {
 				header("Content-Type", " text/plain")
 			}
 			message.WriteString(newline())
-			message.WriteString(text(random.Intn(4)) + newline())
-			for range 1 + random.Intn(3) {
-				message.WriteString("--" + boundary + []string{"", " ", "\t\r", strings.Repeat(" ", 1020)}[random.Intn(4)] + newline())
+			message.WriteString(text(random.IntN(4)) + newline())
+			for range 1 + random.IntN(3) {
+				message.WriteString("--" + boundary + []string{"", " ", "\t\r", strings.Repeat(" ", 1020)}[random.IntN(4)] + newline())
 				entity(depth+1, append(boundaries, boundary))
 				message.WriteString(newline())
 			}
-			switch random.Intn(4) {
+			switch random.IntN(4) {
 			case 0:
 				// no close delimiter
 			case 1:
 				if 0 < len(boundaries) {
 					// an outer part's delimiter ends this one
-					message.WriteString("--" + boundaries[random.Intn(len(boundaries))] + newline())
+					message.WriteString("--" + boundaries[random.IntN(len(boundaries))] + newline())
 				}
 			default:
 				message.WriteString("--" + boundary + "--" + newline() + text(2) + newline())
 			}
 		default:
-			mediaType := []string{"text/plain", "text/html", "application/pdf", "", "TEXT/HTML; charset=windows-1252", "text/plain; charset=iso-2022-jp", "text/plain; charset=koi8-r"}[random.Intn(7)]
+			mediaType := []string{"text/plain", "text/html", "application/pdf", "", "TEXT/HTML; charset=windows-1252", "text/plain; charset=iso-2022-jp", "text/plain; charset=koi8-r"}[random.IntN(7)]
 			if mediaType != "" {
 				header("Content-Type", " "+mediaType)
 			}
-			if random.Intn(3) == 0 {
-				header("Content-Disposition", []string{" attachment; filename=a.txt", " inline; filename*0*=utf-8''n%C3%A9; filename*1=e.txt", " inline"}[random.Intn(3)])
+			if random.IntN(3) == 0 {
+				header("Content-Disposition", []string{" attachment; filename=a.txt", " inline; filename*0*=utf-8''n%C3%A9; filename*1=e.txt", " inline"}[random.IntN(3)])
 			}
-			encoding := []string{"", "base64", "quoted-printable", "7bit", " BASE64 "}[random.Intn(5)]
+			encoding := []string{"", "base64", "quoted-printable", "7bit", " BASE64 "}[random.IntN(5)]
 			if encoding != "" {
 				header("Content-Transfer-Encoding", encoding)
 			}
-			if random.Intn(8) != 0 {
+			if random.IntN(8) != 0 {
 				message.WriteString(newline())
 			}
-			body := text(5 + random.Intn(40))
+			body := text(5 + random.IntN(40))
 			switch strings.TrimSpace(strings.ToLower(encoding)) {
 			case "base64":
 				encoded := []byte{}
 				const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 				for range len(body) {
-					encoded = append(encoded, alphabet[random.Intn(len(alphabet))])
-					if random.Intn(60) == 0 {
+					encoded = append(encoded, alphabet[random.IntN(len(alphabet))])
+					if random.IntN(60) == 0 {
 						encoded = append(encoded, []byte(newline())...)
 					}
 				}
-				if random.Intn(4) == 0 {
+				if random.IntN(4) == 0 {
 					encoded = append(encoded, '=')
 				}
 				body = string(encoded)
 			case "quoted-printable":
-				body = strings.ReplaceAll(body, "x", "="+strings.Repeat(" ", random.Intn(3)*600)+newline())
+				body = strings.ReplaceAll(body, "x", "="+strings.Repeat(" ", random.IntN(3)*600)+newline())
 			}
 			message.WriteString(body)
 		}
 	}
 	header("Subject", " =?UTF-8?Q?a_b?= =?utf-8?B?w6k=?= "+text(3))
 	header("From", " Ann <ann@example.com>")
-	if random.Intn(3) == 0 {
+	if random.IntN(3) == 0 {
 		header("Subject", " "+strings.Repeat("s", settings.HeaderMaxByteCount+10))
 	}
 	header("To", " bob@example.com")
@@ -289,11 +289,11 @@ func testIndexGeneratedMail(random *rand.Rand, settings *IndexFormatSettings) []
 // stage: the whole-value form's documents.
 func TestIndexStreamEqualsWholeOnGeneratedMail(t *testing.T) {
 	for seed := range int64(300) {
-		random := rand.New(rand.NewSource(seed))
+		random := testIndexRandom(seed)
 		settings := DefaultIndexFormatSettings()
 		if seed%2 == 1 {
-			settings.ChunkByteCount = 16 + random.Intn(200)
-			settings.OverlapByteCount = random.Intn(settings.ChunkByteCount)
+			settings.ChunkByteCount = 16 + random.IntN(200)
+			settings.OverlapByteCount = random.IntN(settings.ChunkByteCount)
 		}
 		content := testIndexGeneratedMail(random, settings)
 		path := []byte(fmt.Sprintf("m/202611/%d", seed))
@@ -310,13 +310,13 @@ func TestIndexStreamEqualsWholeOnGeneratedMail(t *testing.T) {
 // a block: the whole-value form's documents at every read size.
 func TestIndexStreamEqualsWholeOnGeneratedFiles(t *testing.T) {
 	for seed := range int64(200) {
-		random := rand.New(rand.NewSource(seed))
+		random := testIndexRandom(seed)
 		settings := DefaultIndexFormatSettings()
-		settings.ChunkByteCount = 8 + random.Intn(100)
-		settings.OverlapByteCount = random.Intn(settings.ChunkByteCount)
-		settings.ExtractReadByteCount = 1 + random.Intn(20)
+		settings.ChunkByteCount = 8 + random.IntN(100)
+		settings.OverlapByteCount = random.IntN(settings.ChunkByteCount)
+		settings.ExtractReadByteCount = 1 + random.IntN(20)
 		content := []byte{}
-		switch random.Intn(4) {
+		switch random.IntN(4) {
 		case 0:
 			content = append(content, 0xFE, 0xFF)
 		case 1:
@@ -325,13 +325,13 @@ func TestIndexStreamEqualsWholeOnGeneratedFiles(t *testing.T) {
 			content = append(content, 0xEF, 0xBB, 0xBF)
 		}
 		lines := []string{"", "###", "# ", "   ", "\t", "\r", "## Title of it  \t\r", "\xff\xfe", "\xe2\x82", "héllo wörld", strings.Repeat("y", 100), strings.Repeat("# ", 60) + "Late title", "\x00"}
-		for range random.Intn(30) {
-			content = append(content, lines[random.Intn(len(lines))]...)
-			if random.Intn(4) != 0 {
+		for range random.IntN(30) {
+			content = append(content, lines[random.IntN(len(lines))]...)
+			if random.IntN(4) != 0 {
 				content = append(content, '\n')
 			}
-			if random.Intn(10) == 0 {
-				content = append(content, byte(random.Intn(256)), byte(random.Intn(256)))
+			if random.IntN(10) == 0 {
+				content = append(content, byte(random.IntN(256)), byte(random.IntN(256)))
 			}
 		}
 		path := []byte(fmt.Sprintf("notes/%d.md", seed))
@@ -522,22 +522,22 @@ func TestIndexStreamStagesEqualWhole(t *testing.T) {
 	alphabet := []byte("<>!-/&#xX;= \t\r\n\"'aAbBpPsScCrRiItTyYlLeE019Fqumz\x80\xe2\xff")
 	words := []string{"script", "style", "SCRIPT", "</script", "</style", "<!--", "-->", "amp", "amp;", "notin;", "nLt;", "AElig", "frac12", "&#x110000;", "&#00065", "blockquote", "figcaption", "br"}
 	for seed := range int64(3000) {
-		random := rand.New(rand.NewSource(seed))
+		random := testIndexRandom(seed)
 		text := []byte{}
-		for range random.Intn(120) {
-			if random.Intn(4) == 0 {
-				text = append(text, words[random.Intn(len(words))]...)
+		for range random.IntN(120) {
+			if random.IntN(4) == 0 {
+				text = append(text, words[random.IntN(len(words))]...)
 			} else {
-				text = append(text, alphabet[random.Intn(len(alphabet))])
+				text = append(text, alphabet[random.IntN(len(alphabet))])
 			}
 		}
 		settings := DefaultIndexFormatSettings()
 		if seed%3 == 0 {
-			settings.LineWindowByteCount = 1 + random.Intn(4)
+			settings.LineWindowByteCount = 1 + random.IntN(4)
 		}
 		run := func(stage indexStreamStage, sink *testIndexCollectStage) []byte {
 			for rest := text; 0 < len(rest); {
-				piece := min(len(rest), 1+random.Intn(5))
+				piece := min(len(rest), 1+random.IntN(5))
 				stage.write(rest[:piece])
 				rest = rest[piece:]
 			}

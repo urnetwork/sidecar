@@ -10,8 +10,8 @@
 // answers BALANCE_EMPTY, and every open connection it pays for ends as resetSpent says (charge_payer.go):
 // RST_QUOTA for its own listeners' connections, and for the connections it pays for as a visitor the
 // grant's fallback. The next connection asks again, whoever still holds the spent lease: a connection the
-// network listens for and a visitor pays for goes on through it, for hours where it is a WebSocket. So a
-// network that bought more comes back by itself.
+// network listens for and a visitor pays for goes on through it, for hours where it is a WebSocket, and asks
+// again itself once its visitor stops paying (renewLease). So a network that bought more comes back by itself.
 //
 // With no Quota the host gave nothing to spend from, so every connection is refused, the closed
 // direction. Safe for concurrent use.

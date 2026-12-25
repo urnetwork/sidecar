@@ -306,8 +306,9 @@ func TestStorageFieldsTakeTheirNumbersOnTheWire(t *testing.T) {
 		{name: "EvsRepoObject.state arriving", message: &EvsRepoObject{State: EvsRepoState_EVS_REPO_ARRIVING}, want: []byte{0x20, 6}},
 		{name: "EvsRepoObject.state moving", message: &EvsRepoObject{State: EvsRepoState_EVS_REPO_MOVING}, want: []byte{0x20, 7}},
 		{name: "EvsRepoObject.state moved", message: &EvsRepoObject{State: EvsRepoState_EVS_REPO_MOVED}, want: []byte{0x20, 8}},
-		// field 10, varint; and field 2's codes, 138 a two-byte varint
+		// fields 10 and 11, varints; and field 2's codes, 138 a two-byte varint
 		{name: "EvsRefusalReply.moved_to", message: &EvsRefusalReply{MovedTo: EvsStoreMode_EVS_STORE_HOSTED}, want: []byte{0x50, 1}},
+		{name: "EvsRefusalReply.arriving", message: &EvsRefusalReply{Arriving: true}, want: []byte{0x58, 1}},
 		{name: "EvsRefusalReply.code moved", message: &EvsRefusalReply{Code: EvsRefusalCode_EVS_REFUSAL_MOVED}, want: []byte{0x10, 77}},
 		{name: "EvsRefusalReply.code moving", message: &EvsRefusalReply{Code: EvsRefusalCode_EVS_REFUSAL_MOVING}, want: []byte{0x10, 0x8a, 0x01}},
 	}

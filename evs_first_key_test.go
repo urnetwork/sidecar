@@ -18,10 +18,12 @@ type evsTestFirstKeyGkm struct {
 	asked chan struct{}
 }
 
+// A client that holds no key and tells each ask for one.
 func newEvsTestFirstKeyGkm() *evsTestFirstKeyGkm {
 	return &evsTestFirstKeyGkm{evsTestReadGkm: evsTestReadGkm{newest: 1}, taken: make(chan struct{}), asked: make(chan struct{}, 64)}
 }
 
+// Gives the device the key and wakes who waits for it.
 func (self *evsTestFirstKeyGkm) take() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -30,12 +32,14 @@ func (self *evsTestFirstKeyGkm) take() {
 	self.taken = make(chan struct{})
 }
 
+// Whether the key is held, and the next change of that.
 func (self *evsTestFirstKeyGkm) RepoKeyHeld(repoId Id) (bool, <-chan struct{}) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.held, self.taken
 }
 
+// The key once held; unavailable, and told, before.
 func (self *evsTestFirstKeyGkm) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	if held, _ := self.RepoKeyHeld(repoId); !held {
 		select {

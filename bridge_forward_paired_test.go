@@ -36,6 +36,7 @@ type testForwarderPaired struct {
 	api   *testForwarderLocalStoreApi
 }
 
+// That world with a laptop and a tablet paired to it, its forwarder running and the rules it last handed over kept.
 func newTestForwarderPaired(t *testing.T) *testForwarderPaired {
 	t.Helper()
 	world := newTestForwarderWorld(t)

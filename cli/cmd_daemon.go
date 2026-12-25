@@ -427,7 +427,9 @@ func (self *urDaemonNetwork) unlock(pass []byte) error {
 		}
 	}
 	if err := self.instance.Unlock(pass); err != nil {
-		if refusal := self.keyStoreRefusal(); refusal != "" {
+		// a pass that was refused, or typed too often, is no answer of the key store's
+		byStore := errors.Is(err, sidecar.ErrSidecarStoreLocked) || errors.Is(err, sidecar.ErrSidecarStoreFailed)
+		if refusal := self.keyStoreRefusal(); refusal != "" && byStore {
 			return fmt.Errorf("%w: the system's key store holds what opens it, and %s", err, urKeyStoreRefusalText(refusal))
 		}
 		if len(pass) == 0 && errors.Is(err, sidecar.ErrSidecarStoreLocked) {
@@ -666,7 +668,7 @@ func urDaemonMethods(instance string, target urDaemonTarget, keyStoreKind osKeyS
 	for _, extension := range urDaemonMethodExtensions {
 		methods = append(methods, extension(target)...)
 	}
-	return methods
+	return urSayWhyUnread(target, methods)
 }
 
 // The control methods of this file's own commands.

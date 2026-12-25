@@ -133,6 +133,7 @@ type testRecordIndexAnswer struct {
 	err  error
 }
 
+// The indexer's schedule on a test's clock, its passes counted and its state set by the test.
 func newTestRecordIndexSchedule(t *testing.T) *testRecordIndexSchedule {
 	t.Helper()
 	self := &testRecordIndexSchedule{clock: newTestConfigClock(), logId: evsTestId("vault")}
@@ -291,14 +292,17 @@ type testRecordIndexAuth struct {
 	writes   []Id
 }
 
+// A pin past the first entry.
 func (self *testRecordIndexAuth) Pin() *bridge.AuthPin {
 	return &bridge.AuthPin{Version: 1}
 }
 
+// The logs set, nil while none is there.
 func (self *testRecordIndexAuth) Logs() *RecordLogIds {
 	return self.logs
 }
 
+// Whether the writer may write the log.
 func (self *testRecordIndexAuth) Writes(repoId Id, sidecarId Id) bool {
 	return sidecarId == self.writerId && slices.Contains(self.writes, repoId)
 }

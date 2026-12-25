@@ -2,6 +2,9 @@
 
 package sidecar
 
+// What a watch of an agents repo reads: a card again only once it moved (agents_cards_kept.go), counted by the
+// requests its passes make of evs.
+
 import (
 	"context"
 	"fmt"
@@ -22,6 +25,7 @@ type testAgentCardsKeptEnv struct {
 	pathReads int
 }
 
+// A repo with one writer and a reader of its own, the reads that name a path counted.
 func newTestAgentCardsKeptEnv(t *testing.T) *testAgentCardsKeptEnv {
 	t.Helper()
 	writer, world := newEvsTestWriter(t), newTestAgentCardsWorld(t)
@@ -166,6 +170,7 @@ type testAgentsCountedRepo struct {
 	historyCounts map[string]int
 }
 
+// Counts the read by its path.
 func (self *testAgentsCountedRepo) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
 	self.historyCounts[args.Path] += 1
 	return self.AgentsRepoAccess.History(ctx, args)
