@@ -128,21 +128,27 @@ func (self *templateGit) headWithLock(ctx context.Context) (*templateGitTree, er
 	return tree, nil
 }
 
-// Every file of a commit by its path. A name that a check's folder couldn't hold as it is refuses the repository, and
-// another repository inside it (a submodule) is left out.
+// Every file of a commit by its path. A name that a check's folder couldn't hold as it is refuses the repository, as
+// do too many files or folders, and another repository inside it (a submodule) is left out.
 func (self *templateGit) readTree(ctx context.Context, commit EvsGitOid) (*templateGitTree, error) {
 	view, err := self.git.objects.ReadCommit(ctx, commit)
 	if err != nil {
 		return nil, err
 	}
 	tree := &templateGitTree{commit: commit, files: map[string]templateGitFile{}, links: map[string]templateGitFile{}}
-	var walk func(oid EvsGitOid, directory string, depth int) error
-	walk = func(oid EvsGitOid, directory string, depth int) error {
-		entries, err := self.git.objects.ReadTree(ctx, oid)
+	settings := DefaultEvsGitTreeSettings()
+	settings.DepthCount, settings.FolderCount = 64, templateTreeFileCount
+	tally := &evsGitTreeTally{settings: settings, refusal: ErrProgramTemplateUnavailable}
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.git.objects.ReadTree(ctx, oid) }
+	var walk func(oid EvsGitOid, directory string) error
+	walk = func(oid EvsGitOid, directory string) error {
+		sides, err := tally.openTrees(len(directory), read, &oid)
 		if err != nil {
 			return err
 		}
-		if depth > 64 || len(tree.files)+len(tree.links)+len(entries) > templateTreeFileCount {
+		defer tally.leave()
+		entries := sides[0]
+		if len(tree.files)+len(tree.links)+len(entries) > templateTreeFileCount {
 			return fmt.Errorf("%w: the repository has too many files", ErrProgramTemplateUnavailable)
 		}
 		for _, entry := range entries {
@@ -152,7 +158,7 @@ func (self *templateGit) readTree(ctx context.Context, commit EvsGitOid) (*templ
 			}
 			switch entry.CanonMode {
 			case EvsGitModeDirectory:
-				if err := walk(entry.Oid, name, depth+1); err != nil {
+				if err := walk(entry.Oid, name); err != nil {
 					return err
 				}
 			case EvsGitModeSymlink:
@@ -164,7 +170,7 @@ func (self *templateGit) readTree(ctx context.Context, commit EvsGitOid) (*templ
 		}
 		return nil
 	}
-	if err := walk(view.TreeOid, "", 0); err != nil {
+	if err := walk(view.TreeOid, ""); err != nil {
 		return nil, err
 	}
 	if len(tree.files) == 0 {
