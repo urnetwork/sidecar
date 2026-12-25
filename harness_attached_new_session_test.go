@@ -661,6 +661,22 @@ func TestAttachedNewSessionPolicyEnds(t *testing.T) {
 		len(beside.starter.opened[0].submitted) != 0 || beside.host.queue.extra != 0 {
 		t.Fatalf("the run refused while its session opened reads %+v", card)
 	}
+	// one its asker took back while its session opened reads so, whatever the policy says by then
+	beside = newTestAttachedBeside(t)
+	run = beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.starter.before = func() {
+		if _, err := beside.sender.postPerson(t.Context(), "", beside.cardOf(t, run), &AgentAttachedRun{Op: "stop"}); err != nil {
+			t.Error(err)
+		}
+		if err := beside.host.closeIneligible(t.Context(), beside.local, beside.session, refusal); err != nil {
+			t.Error(err)
+		}
+	}
+	beside.pass(t)
+	if card := beside.cardOf(t, run); !card.finished() || card.Stopped != "withdrawn" || beside.starter.opened[0].closed != 1 ||
+		len(beside.starter.opened[0].submitted) != 0 || len(beside.session.tasks) != 0 {
+		t.Fatalf("the run taken back while its session opened reads %+v", card)
+	}
 }
 
 // A start that can't be told hands nothing over, and leaves no start behind to
