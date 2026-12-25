@@ -66,3 +66,22 @@ func TestUrHarnessRemoteGapIsHeldAside(t *testing.T) {
 		t.Fatalf("back from the editor the terminal shows %s and stands at event %d", said, attach.last)
 	}
 }
+
+// The person redacts a value after the host started anew and before its first event: the word to draw again comes under
+// the seq shown last, of the old numbers, and the event after it under a new one.
+func TestUrHarnessRemoteRedactionAcrossAGap(t *testing.T) {
+	cli, out, _ := newTestUrCli("unreachable")
+	agent := sidecar.NewId().String()
+	attach := &urHarnessAttach{view: &urHarnessView{cli: cli, person: true, json: true, network: "example", agent: &sidecar.HarnessAgentReply{Agent: agent}}, name: "enclave:studio", last: 40}
+	for _, reply := range []*sidecar.HarnessRemoteReply{
+		{Gap: true, Events: []json.RawMessage{testUrRemoteEvent(t, agent, sidecar.NewHarnessRedactionEvent(), 40)}},
+		{Events: []json.RawMessage{testUrRemoteEvent(t, agent, sidecar.NewHarnessAgentStartEvent(), 1)}},
+	} {
+		if err := attach.show(t.Context(), reply); err != nil {
+			t.Fatalf("after %s: %v", out.String(), err)
+		}
+	}
+	if !strings.Contains(out.String(), `"redaction"`) || !strings.Contains(out.String(), `"agent_start"`) || attach.last != 1 {
+		t.Fatalf("the terminal shows %s and stands at event %d", out.String(), attach.last)
+	}
+}
