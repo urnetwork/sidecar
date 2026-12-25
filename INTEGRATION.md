@@ -3852,10 +3852,11 @@ A person who lost every device gets their network, mail and files back, and a th
 - The recovered device checks the network's history back to its genesis before it writes anything, and stops with an
   alarm on a forked log.
 - A network of one person recovers alone after the window. In a team the recovery key counts as one signature only
-  after it, but an Owner's lets in one new device of that Owner alone (UI-193; not in the code yet).
+  after it, but an Owner's lets in one new device of that Owner alone (UI-193). Where a recovery has to be signed after
+  all, it stays so to its end, and the waiting page says that an admin or another Owner has to sign.
 - The vetoed recovery admits nothing. The new code works and the old one doesn't.
 - In a team, an Owner's recovery is stopped by another Owner or by a device of that person. An Admin's device shows it
-  without the act, and a stop it signs is refused (UI-190; not in the code yet).
+  without the act, and a stop it signs is refused (UI-190).
 
 **Also:** A mistyped word fails its checksum before any request. The words are read only from the terminal, never from
 arguments or the environment. A Community island recovers from an export and the words (HOME-6).
