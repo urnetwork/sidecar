@@ -376,6 +376,13 @@ func TestEvsLocalServeNamesAFullDisk(t *testing.T) {
 			t.Errorf("%v reads as %q", err, words)
 		}
 	}
+	// a repo that has yet to leave its old holder is said to be moving, and that holder is offline only where it is
+	for _, moving := range []bool{true, false} {
+		err := fmt.Errorf("evs: %w", &EvsHolderOfflineError{HolderId: NewId(), Moving: moving})
+		if words := evsGitReadRefusal(err); strings.Contains(words, "is offline") == moving || strings.Contains(words, "still moving") != moving {
+			t.Errorf("%v reads as %q", err, words)
+		}
+	}
 	// what is missing stays a failure of the store, never a file that is not there
 	if err := storeFault(syscall.ENOENT); errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a store's missing directory reads as an absent file: %v", err)
