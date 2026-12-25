@@ -11,7 +11,7 @@
 //	fetch         on, through auto egress (Q-FETCH-2)
 //	calendar      on, through auto egress (§23)
 //	connect       on, every service, service_call offered, members' own definitions, through auto egress (§25)
-//	support       egress on, agents writing and attaching the log (§28.6)
+//	support       egress on, agents writing and attaching the log, no grant for the indexer enclave's reports (§28.6)
 //	approvals     one switch for the classifier, on by default (§27.10, QD-1676)
 //	disclosures   the network's acknowledgments, none by default (§2.8, CO-41), CTRUST-M12-02's to verify
 //	history       a member's share of the network's storage, auto (Q-CTXH-16)
@@ -338,6 +338,8 @@ type ComputeSupportPolicy struct {
 	Egress string
 	Agents bool
 	Logs   bool
+	// The network's grant of its indexer enclave's reports, nil for none. Not a narrowing: nothing else lets them go.
+	Indexer *AclComputeSupportIndexer
 }
 
 // Support: egress on, agents writing and attaching the log, unless the block says.
@@ -355,6 +357,7 @@ func (self *ComputePolicyView) Support() *ComputeSupportPolicy {
 	if self.block.Support.Logs != nil {
 		support.Logs = *self.block.Support.Logs
 	}
+	support.Indexer = self.block.Support.Indexer
 	return support
 }
 

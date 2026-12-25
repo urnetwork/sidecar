@@ -421,6 +421,21 @@ func (self *RedisTwinCall) StreamGroupCreateFromStart(key string, group string) 
 	return store.StreamGroupCreateFromStartWithLock(key, group)
 }
 
+// XCLAIM entryId JUSTID for consumer where XPENDING shows it as consumer's, which counts it as idle from now. False means
+// that it is not consumer's, or gone from the stream.
+func (self *RedisTwinCall) StreamGroupKeep(key string, group string, consumer string, entryId string) (bool, error) {
+	if err := self.check(key); err != nil {
+		return false, err
+	}
+	store, ok := self.store.(interface {
+		StreamGroupKeepWithLock(key string, group string, consumer string, entryId string) (bool, error)
+	})
+	if !ok {
+		return false, errors.New("redis twin store does not support keeping a group's entries")
+	}
+	return store.StreamGroupKeepWithLock(key, group, consumer, entryId)
+}
+
 // XREVRANGE + - COUNT 1: the stream's last entry, found false while the stream is absent or empty.
 func (self *RedisTwinCall) StreamLast(key string) (*RedisStreamEntry, bool, error) {
 	if err := self.check(key); err != nil {

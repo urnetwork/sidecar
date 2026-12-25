@@ -20,6 +20,15 @@ import (
 	"testing"
 )
 
+// The fixtures' certificates, by their place in certspotter.json: the zone's certificate, which crt.sh also lists as a
+// precertificate; a second for the same names on another key; the custom host's; and one past its validity.
+const (
+	tlsCtTestZoneCertificate = iota
+	tlsCtTestSecondCertificate
+	tlsCtTestCustomCertificate
+	tlsCtTestExpiredCertificate
+)
+
 // The zone and custom host the fixtures' certificates name.
 const (
 	tlsCtTestZone   = "abcdefghij.sidecar.example"

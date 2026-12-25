@@ -67,7 +67,8 @@ New blocks serve `GET /status` on port 80, mount `{vault: no, config: yes, site:
 
 ```text
 input    each {wakeq_<shard>} stream, read through one consumer group, so an entry has one sender, and held by
-         due time; an entry left unacknowledged is XAUTOCLAIMed after 30 s idle; entries older than 60 s, past
+         due time; an entry left unacknowledged is XAUTOCLAIMed after 30 s idle, but not one whose sender waits
+         for the vendor's retry, which its sender keeps (XCLAIM, each 10 s); entries older than 60 s, past
          §15.6's hold, are dropped and trimmed (clients resync, §6.8)
 due      it MGETs {scp_<C>}ack, tok and tokrev: an ack at or past the entry's hint, or no token, drops the
          entry; otherwise it wakes, then XACKs (WK1-WK5, §18.7)
@@ -985,7 +986,7 @@ api        api            next, behind restore_hold, before api's public routes,
                           (behind the head too), projrows/' revoked_at, the restored network_admin_event rows
                           or a restored client's deactivate_time (server/db_migrations.go:3481), their DKIM and
                           TLSA deletions committing as ordinary dns writes; re-creates rev/ objects for those
-                          under 20 min old (§7.8); and raises every sidecar_push_token row's rev by 2^32 and
+                          under 20 min old and for each Suspend as recent (§7.8); and raises every sidecar_push_token row's rev by 2^32 and
                           its update_time to now, so §18.7's sweep re-applies each row above any revision the
                           lost primary applied (FS-42)
 labels     taskworker     re-reads CT for <root> names logged since the sidecar dump's time minus 7 d; a

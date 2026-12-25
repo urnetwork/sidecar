@@ -1,4 +1,4 @@
-// Go twins of the push sender's group creation and rate scripts, holding the fake's lock for the whole run.
+// Go twins of the push sender's group creation, rate and keep scripts, holding the fake's lock for the whole run.
 // RunPushStoreSuite runs the rate twin and the Lua through the same cases (push_wake_suite.go, D-TEST-2).
 
 package sidecartest
@@ -25,6 +25,24 @@ func pushWakeGroupCreateTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, er
 		return RedisIntegerReply(0), nil
 	}
 	return RedisIntegerReply(1), nil
+}
+
+// pushservice.WakeKeepScript.
+func pushWakeKeepTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error) {
+	if len(call.Keys) != 1 || len(call.Args) < 3 {
+		return nil, errPushTwinArguments
+	}
+	keptCount := int64(0)
+	for _, entryId := range call.Args[2:] {
+		kept, err := call.StreamGroupKeep(call.Keys[0], call.Args[0], call.Args[1], entryId)
+		if err != nil {
+			return nil, err
+		}
+		if kept {
+			keptCount += 1
+		}
+	}
+	return RedisIntegerReply(keptCount), nil
 }
 
 var errPushWakeRateTwinArguments = errors.New("ERR wake rate arguments malformed")
