@@ -17,7 +17,8 @@
 //	          takes up the step the journal names. An erasure that waits, or that a failure stopped, is tried again by
 //	          the record's loop from its journal's next try (hookErasures), and one that a kill cut off at the loop's
 //	          next pass. One that is asked for again before anything of it has gone, as while the log's index side is
-//	          away, is the new one's to make: its own journal goes
+//	          away, is the new one's to make: its own journal goes. An expiry that nothing of has gone is its next pass's,
+//	          never its journal's, since what is kept, and for how long, may have changed meanwhile
 //	refused   what refuses an erasure, a CUT of too many documents or a journaled one in a log whose index takes part,
 //	          is asked before anything else, while its entries still read live, and is not asked again once it passed.
 //	          So a refused erasure leaves nothing behind: its journal goes, and this device's reader shows the entries
@@ -674,12 +675,11 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 		return nil, err
 	}
 	entryIds := slices.Clone(args.EntryIds)
-	if args.Reason != RecordErasureReasonRedaction {
-		// an entry a redaction rewrote goes with every replacement of it
-		entryIds = append(entryIds, reader.replacementsOf(args.LogId, entryIds)...)
-	}
 	slices.SortFunc(entryIds, Id.Cmp)
 	entryIds = slices.Compact(entryIds)
+	if args.Reason != RecordErasureReasonRedaction {
+		entryIds = reader.withReplacements(args.LogId, entryIds)
+	}
 	for _, entryId := range entryIds {
 		if entry, ok := reader.Entry(args.LogId, entryId); ok && entry.Header.Kind().Class() == RecordClassLog {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordEraseLogClass, entryId)
@@ -1618,6 +1618,10 @@ func (self *RecordEraser) runSteps(ctx context.Context, journal *recordEraseJour
 		}
 	}
 	unjudged := journal.undrawn() && journal.judges() && !journal.Judged
+	if unjudged && !journal.read && RecordErasureReason(journal.Reason) == RecordErasureReasonRetention {
+		// a pass that failed runs again (record_retention.go), by the policies and the holds of then
+		return nil, self.store.Remove(recordEraseJournalName(journal.ErasureId))
+	}
 	if !unjudged {
 		mark()
 	}
@@ -1631,6 +1635,13 @@ func (self *RecordEraser) runSteps(ctx context.Context, journal *recordEraseJour
 			return nil, err
 		}
 		journal.read = true
+		// a redaction may have rewritten an entry of it while it waited, as no erasure had taken the entry
+		if entryIds := reader.withReplacements(logId, journal.EntryIds); len(entryIds) != len(journal.EntryIds) {
+			journal.EntryIds, journal.TurnsNamed = entryIds, false
+			if !unjudged {
+				mark()
+			}
+		}
 	}
 	if unjudged {
 		if err := self.judge(ctx, journal, index); err != nil {
