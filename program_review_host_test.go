@@ -27,7 +27,11 @@ func ScheduleDisplayHostForTest(t *testing.T, sheet *ProgramSchedules, host *Sid
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	host.stateLock.Lock()
-	host.generation = &sidecarGeneration{ctx: ctx, identity: identity, generation: identity.Generation}
+	// with what a started generation holds, since it hears of the authority installed next (push_core_standing.go)
+	host.generation = &sidecarGeneration{
+		sidecar: host, ctx: ctx, identity: identity, generation: identity.Generation,
+		core: sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})},
+	}
 	host.stateLock.Unlock()
 	sheet.app = host
 	return cancel
