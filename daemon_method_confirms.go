@@ -111,7 +111,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
 	},
 	daemonNeedsNoYesPersonAlone: {
-		"bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "cloud.facts",
+		"approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "cloud.facts",
 		"compute.budget.raise", "devices.keep", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
