@@ -213,8 +213,8 @@ type SidecarAdmissionAuthority interface {
 type SidecarMemberAuthority interface {
 	// The member's role at the newest state, false for one it does not hold.
 	MemberRole(memberId Id) (bridge.MemberRole, bool)
-	// What signerId's signature is worth on a MemberAdmit of memberId.
-	MemberAdmitSigning(signerId Id, memberId Id) SidecarAdmissionSigning
+	// What signerId's signature is worth on a MemberAdmit that gives memberId role.
+	MemberAdmitSigning(signerId Id, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning
 }
 
 // The Sidecar's installed authority, under its own lock.

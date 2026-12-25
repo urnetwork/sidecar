@@ -150,6 +150,9 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			return &urComputeRefusalError{code: "may_not_buy"}
 		}
 		if !plans.SalesOpen {
+			if plans.NotForSale == sidecar.ComputeRefusalOwnStorage {
+				return &urComputeRefusalError{code: plans.NotForSale}
+			}
 			return &urComputeRefusalError{code: "sales_closed"}
 		}
 		review := plans.Review(tier)

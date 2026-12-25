@@ -269,7 +269,7 @@ _dmarc             TXT "v=DMARC1; p=reject; sp=reject; np=reject; psd=n; adkim=s
                    deleted with the last selector
 <blabel>           MX 0 . (null MX), from the burn on and for good, in place of   §15.9
                    *'s MX; written on the device's signed burn (owner decision 1301;
-                   being built, 2026-12-25)
+                   written, its tests not run yet, 2026-12-25)
 _mta-sts           TXT "v=STSv1; id=<the policy's UTC change time>"               §15; mail on, verified
 _smtp._tls         TXT "v=TLSRPTv1; rua=mailto:<report_token>@rpt.bringyour.com"  §15; mail on;
                    writer POST /mail/enable (§15.9.1)

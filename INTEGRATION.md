@@ -1267,6 +1267,7 @@ parentheses.
 | [HOME-9](#home-9) | Community mail through one receiver | P1 | M7; phones at M8, sends at M9 | stack (island, store) |
 | [HOME-10](#home-10) | The policy holds with no server to enforce it | P1 | M5 | stack (store, island) |
 | [HOME-11](#home-11) | A phone's data comes back from its own backup | P2 | M8 | stack (island) |
+| [HOME-12](#home-12) | An account page asks for the sign-in once after a start, on Windows and Linux | P0 | M8; this release | package tests, by hand on each system |
 
 **TEAM.** Teams: people, roles, rules and removal
 
@@ -2647,6 +2648,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-179 | The view of the devices shifts as the page scrolls, a trial | [SITE-9](#site-9) |
 | UI-180 | The view lowers to the plane, with many devices on the horizon, a trial | [SITE-9](#site-9) |
 | UI-181 | The islands lie flat on the plane | [SITE-9](#site-9) |
+| UI-182 | The desktop app's sign-in asked for once after each start, and kept in no file | [HOME-12](#home-12) |
+| UI-183 | One Owner's signature for making or removing an Owner | [TEAM-4](#team-4) |
+| UI-184 | A Team's access managed on ur.io, with a passkey at every change | [SITE-5](#site-5) |
+| UI-185 | A Team bought by somebody whose storage is on their own devices | [PAY-6](#pay-6) |
+| UI-186 | The products page's sample network, which is the owner's | [SITE-9](#site-9) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3412,6 +3418,7 @@ itself (10.1).
 | Go apps | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-4](#wasm-4), [WASM-6](#wasm-6), [WASM-8](#wasm-8), [WASM-14](#wasm-14), [WASM-16](#wasm-16), [WASM-17](#wasm-17) |
 | Privacy tiers | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | Five features of 2026-12-24 | [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
+| The desktop app's sign-in, once after each start | [HOME-12](#home-12) |
 | ur.io's privacy and products pages | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10) |
 
 ### 10.7 Order, cadence and gates
@@ -3442,6 +3449,7 @@ features a test needs, P0 before P1 before P2:
 | 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14), [WASM-15](#wasm-15), [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
 | 12 | The privacy tiers (DESIGN-COMPUTE §59), part of version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | 13 | The new privacy and products pages, and the five features of 2026-12-24 (DESIGN-UI.md) | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10), [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
+| 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the desktop app's sign-in (DESIGN.md owner decisions 1304, 1315, 1316 and 1322) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [TEAM-4](#team-4) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -3480,6 +3488,7 @@ and fewer once the first runs measure real times.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps. They are being written, and none has run (2026-12-25).
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
 - SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
+- HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -4374,6 +4383,14 @@ outside: a copier that follows each backup service's rules.
 
 *In* `user_home_test.go`, `TestE2eUserHome11`. *Builds on* FS-147.
 
+<a id="home-12"></a>
+
+##### HOME-12. An account page asks for the sign-in once after a start, on Windows and Linux
+
+*P0 · M8; this release · package tests, by hand on each system · from UI-182; DESIGN §18.7, D-SDK-11*
+
+**It holds when** — after a sign-in, a quit and a new start, the VPN connects, Burner and Bot work, and nothing has asked for anything. The first account page then asks "Sign in again", once, and no other page asks until the app closes. The network's sign-in is in no file of the app, before that and after it. On the Mac nobody is asked, and another program of the same person can't read the file. Being built (2026-12-25).
+
 #### TEAM. Teams: people, roles, rules and removal
 
 <a id="team-1"></a>
@@ -4488,7 +4505,8 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
 **Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count. Ana edits the
 rules and makes a role of the team's own in each app, and gives it to Cleo with a second signature where one is needed
 (UI-135; not built yet). The role holds one chosen management right: Cleo can use that one and no other, and can't give
-anybody, Cleo included, a right that Cleo doesn't have (UI-137; not built yet).
+anybody, Cleo included, a right that Cleo doesn't have (UI-137; not built yet). Making or removing an Owner takes one Owner's
+signature while the team has one, and two Admins without it change nothing (UI-183; being built).
 
 *Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`, `ur acl log`, `ur admin`,
 `ur admin scopes`, `ur admin versioning`; MCP: `acl_check`, `acl_grants`; services: api, evs, sockets, tlsedge,
@@ -6266,7 +6284,9 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
   waits, and gets the first seat that is bought or freed.
 
 **Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout on
-ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136).
+ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
+devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged for
+a Team that can't be made (UI-185; being built).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
@@ -7628,7 +7648,7 @@ installing anything, and the page may do no more than the design lets it.
 1. Ben signs in by the hand-off from the ur.io session. The key origin's Worker is admitted like any device. Ben reads
    the directory, the drops, the policy and a record Cleo shared.
 2. Ben asks the page to change a role. Before M13a nothing it signs is taken. From M13a the page approves as Ben's
-   phone does.
+   phone does, and each single change, a role, a signature or an edited rule, asks for Ben's passkey (UI-184; being built).
 3. Ana revokes the browser while the page is open.
 
 **Holds**
@@ -24027,7 +24047,7 @@ model that caches by itself.
 
 *P0 · with the feature, on M8 · stack, every app · from UI-144, UI-170; DESIGN §15.9, §15.9.2*
 
-**It holds when** — With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent.
+**It holds when** — With the rule on, a signed list the person hasn't opened in 60 days is unsubscribed from once, in the way Block Wizard does it, and the history says which rule did it. A person's mail, a receipt, a sign-in code, an unsigned list and a list the person opened are left alone. No text of the mail leaves the device for the decision. With the rule off, or from an agent, nothing is sent. On a device without a model nothing is sent either, and the page says why. The person's devices together leave at most 10 lists in 24 hours.
 
 <a id="br-enc-1"></a>
 

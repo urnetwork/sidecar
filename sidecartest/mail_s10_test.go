@@ -44,8 +44,10 @@ func TestS10IsRegisteredWholeOnT2AndT3(t *testing.T) {
 		tier   string
 		want   []string
 	}{
-		{clause: "burned-label-550-no-dns-change", tier: sidecartest.ScenarioTierT2, want: []string{"sidecar TestScenarioS10ReceiveOnlyBurner", "sidecar TestScenarioS10ReplyingBurner"}},
-		{clause: "burned-label-550-no-dns-change", tier: sidecartest.ScenarioTierT3, want: []string{"server TestScenarioS10ReceiveOnlyOnT3", "server TestScenarioS10ReplyingOnT3"}},
+		{clause: "burned-label-550", tier: sidecartest.ScenarioTierT2, want: []string{"sidecar TestScenarioS10ReceiveOnlyBurner", "sidecar TestScenarioS10ReplyingBurner"}},
+		{clause: "burned-label-550", tier: sidecartest.ScenarioTierT3, want: []string{"server TestScenarioS10ReceiveOnlyOnT3", "server TestScenarioS10ReplyingOnT3"}},
+		{clause: "burned-label-null-mx", tier: sidecartest.ScenarioTierT2, want: []string{"sidecar TestScenarioS10ReceiveOnlyBurner"}},
+		{clause: "burned-label-null-mx", tier: sidecartest.ScenarioTierT3, want: []string{"server TestScenarioS10ReceiveOnlyOnT3"}},
 		{clause: "receive-only-burner-creates-no-child", tier: sidecartest.ScenarioTierT3, want: []string{"server TestScenarioS10ReceiveOnlyOnT3"}},
 		{clause: "first-selector-keeps-blabel-mx-and-a", tier: sidecartest.ScenarioTierT2, want: []string{"sidecar TestScenarioS10ReplyingBurner"}},
 		{clause: "last-selector-restores-wildcard-only", tier: sidecartest.ScenarioTierT3, want: []string{"server TestScenarioS10ReplyingOnT3"}},

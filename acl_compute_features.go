@@ -85,6 +85,10 @@ const (
 	// The default policies' mail rules (acl_mail_rules.go): each member's own addresses, an Owner's or Admin's groups and
 	// admin's, a receiver's ask with no end, and the forms mail:autogroup:self and mail:autogroup:groups.
 	AuthFeatureMailRules AuthFeature = 32
+	// A network's own roles and the rights they give (RoleRights, config_rights.go), the policy document's roles block,
+	// and the rules that come with them: what a base's signer may change (config_base_changes.go), an Owner's signature to
+	// give or take Billing admin, and an Owner's to make or remove an Owner.
+	AuthFeatureTeamRoles AuthFeature = 64
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -98,11 +102,12 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureEnclaves, name: "enclaves"},
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
 	{feature: AuthFeatureMailRules, name: "mail_rules"},
+	{feature: AuthFeatureTeamRoles, name: "team_roles"},
 }
 
 // Every bit the format names.
 const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
-	AuthFeatureImplicitTagOwners | AuthFeatureMailRules
+	AuthFeatureImplicitTagOwners | AuthFeatureMailRules | AuthFeatureTeamRoles
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"
@@ -317,18 +322,55 @@ func configRowsAuthFeatures(rows []byte) (AuthFeature, error) {
 // §16.6's base rows for a base at kept whose rows are rowsBytes, landing on state: a bit this log's release does not
 // implement holds the log there (the hold row), with nothing applied; a bit the base before set and these rows clear
 // withholds the base (bits only accumulate). Nil where the base goes on to its checks.
-func (self *ConfigLog) checkBaseAuthFeatures(state *ConfigState, kept *configKeptEntry, rowsBytes []byte) error {
+func (self *ConfigLog) checkBaseAuthFeatures(state *ConfigState, kept *configKeptEntry, header *bridge.ProjectionHeader, rowsBytes []byte) error {
 	features, err := configRowsAuthFeatures(rowsBytes)
 	if err != nil {
 		return self.baseFork(kept, "rows: %v", err)
 	}
-	return self.checkBaseFeatures(state, kept, features)
+	return self.checkBaseFeatures(state, kept, header, features)
 }
 
-// Holds the log on unsupported features and withholds a base that clears an earlier feature.
-func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEntry, features AuthFeature) error {
+// What a base's header says of its rows' features: all of them from the one that turns team_roles on, and nothing before.
+func configHeaderAuthFeatures(features AuthFeature) uint32 {
+	if features&AuthFeatureTeamRoles == 0 {
+		return 0
+	}
+	return uint32(features)
+}
+
+// ProjectionHeader.auth_features for a base of these rows, for a signer of one outside this package.
+func ProjectionHeaderAuthFeatures(rows []byte) (uint32, error) {
+	features, err := configRowsAuthFeatures(rows)
+	return configHeaderAuthFeatures(features), err
+}
+
+// Refuses a header that says other features than its base's rows, or fewer than the header before.
+func configCheckHeaderAuthFeatures(previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader, features AuthFeature) error {
+	if header.GetAuthFeatures() != configHeaderAuthFeatures(features) {
+		return fmt.Errorf("%w: the header says features %d, its rows %d", ErrConfigRule, header.GetAuthFeatures(), uint32(features))
+	}
+	return configCheckHeaderFeaturesKept(previous, header)
+}
+
+func configCheckHeaderFeaturesKept(previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader) error {
+	if cleared := previous.GetAuthFeatures() &^ header.GetAuthFeatures(); cleared != 0 {
+		return fmt.Errorf("%w: the header clears %s, which the base before set", ErrConfigRule, AuthFeature(cleared))
+	}
+	return nil
+}
+
+// Holds the log on unsupported features and withholds a base that clears an earlier feature. A header that says others
+// than the rows is a fork.
+func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEntry, header *bridge.ProjectionHeader, features AuthFeature) error {
 	if lacking := features &^ self.authFeatures; lacking != 0 {
 		return self.holdAtBase(kept, lacking)
+	}
+	var previous *bridge.ProjectionHeader
+	if state.base != nil {
+		previous = state.base.header
+	}
+	if err := configCheckHeaderAuthFeatures(previous, header, features); err != nil {
+		return self.baseFork(kept, "%v", err)
 	}
 	if cleared := state.AuthFeatures() &^ features; state.base != nil && cleared != 0 {
 		self.log.Errorf("[config]%s base %d clears %s, which the base before set: withheld", self.networkId, kept.n, cleared)
@@ -341,7 +383,7 @@ func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEnt
 // implemented outside implemented, api's own release's, and ErrConfigRule for rows clearing a bit the base before set,
 // so neither base reaches the log. Whether every gate serving the network implements a feature is api's to check
 // beside this (CACL-M11-03's feature_unsupported).
-func configCheckBaseAuthFeatures(state *ConfigState, rowsBytes []byte, implemented AuthFeature) error {
+func configCheckBaseAuthFeatures(state *ConfigState, header *bridge.ProjectionHeader, rowsBytes []byte, implemented AuthFeature) error {
 	features, err := configRowsAuthFeatures(rowsBytes)
 	if err != nil {
 		return fmt.Errorf("%w: rows: %w", ErrConfigRule, err)
@@ -352,7 +394,11 @@ func configCheckBaseAuthFeatures(state *ConfigState, rowsBytes []byte, implement
 	if cleared := state.AuthFeatures() &^ features; state.base != nil && cleared != 0 {
 		return fmt.Errorf("%w: the base clears %s, which the base before set", ErrConfigRule, cleared)
 	}
-	return nil
+	var previous *bridge.ProjectionHeader
+	if state.base != nil {
+		previous = state.base.header
+	}
+	return configCheckHeaderAuthFeatures(previous, header, features)
 }
 
 // Holds the log at the base kept, which turns on lacking, features this release does not implement (§16.6's hold):
