@@ -171,6 +171,7 @@ func TestUrComputePlanNamesTheRenewalOfASmallerPlan(t *testing.T) {
 		current, tier, asked, answered string
 	}{
 		{"ultra", "pro", "Compute Pro starts when Compute Ultra renews on Jan 14, 2027; nothing is charged today.", "changed    Compute Pro starts when Compute Ultra renews on Jan 14, 2027\n"},
+		{"ultra", "ultra", "Compute Ultra renews on Jan 14, 2027; nothing is charged today.", "changed    Compute Ultra renews on Jan 14, 2027\n"},
 		{"mini", "pro", "A prorated invoice may be charged immediately.", "changed    Compute Pro on Stripe, prorated; its grant lands once the invoice is paid\n"},
 	} {
 		stand := newTestUrComputeStand()
@@ -185,6 +186,26 @@ func TestUrComputePlanNamesTheRenewalOfASmallerPlan(t *testing.T) {
 		}
 		if asked := tty.written.String(); !strings.Contains(asked, c.asked) || out.stdout.String() != c.answered {
 			t.Fatalf("%s to %s asked %q and answered %q", c.current, c.tier, asked, out.stdout.String())
+		}
+	}
+}
+
+// A change of plan the server refuses after the person confirmed it says why and that nothing was charged, opens no
+// page, and fails: the plan is on already or another member pays for it, and a card that does not pay.
+func TestUrComputePlanSaysWhyAChangeIsRefused(t *testing.T) {
+	for code, want := range map[string]string{
+		"monthly_on":    "refused: monthly_on: the network is on this plan already, or another member pays for its plan and changes it: nothing was charged\n",
+		"card_declined": "refused: card_declined: the card your plan renews with was declined: nothing was charged and the plan stays as it was; check the card, then run it again\n",
+	} {
+		stand := newTestUrComputeStand()
+		stand.replies[sidecar.DaemonMethodComputeCheckout] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: code}}}
+		cli, out := testUrComputeCli(t, stand)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		if exit := cli.main(t.Context(), []string{"ur", "compute", "plan", "pro"}); exit == urExitOk {
+			t.Errorf("%s: exit ok", code)
+		}
+		if printed := out.stderr.String(); !strings.HasSuffix(printed, want) || out.stdout.Len() != 0 || len(out.opened) != 0 {
+			t.Errorf("%s printed %q and %q, opened %v", code, printed, out.stdout.String(), out.opened)
 		}
 	}
 }

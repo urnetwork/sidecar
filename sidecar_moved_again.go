@@ -293,6 +293,8 @@ func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigS
 		}
 		if err != nil {
 			self.log.Warningf("[evs]repo %s: what the devices to be removed moved in is not signed for: %v", repoId, err)
+		}
+		if err != nil && (len(owed) != 0 || state.movedRowAdminLeaves(repoId, leavingIds)) {
 			held = append(held, &InboxKeys{RepoId: repoId, Moved: true, Keys: InboxKeysWaiting})
 		}
 	}
@@ -337,6 +339,13 @@ func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, o
 	if self != nil {
 		repoIds = self.movedReposOf(state, leavingIds)
 	}
+	lookCtx := ctx
+	if self != nil {
+		// all the looks together: a lost device's revocation waits for its plan, and a store that is away tells nothing
+		var cancel context.CancelFunc
+		lookCtx, cancel = context.WithTimeout(ctx, self.settings.MovedAgainWait)
+		defer cancel()
+	}
 	for _, repoId := range repoIds {
 		if !state.movedAdminLeaves(repoId, leavingIds) || !state.movedReadersStay(repoId, leavingIds, leavingMemberId) {
 			continue
@@ -351,11 +360,11 @@ func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, o
 			}
 			continue
 		}
-		owed, err := self.lookMovedAgain(ctx, state, repoId, leavingIds)
+		owed, err := self.lookMovedAgain(lookCtx, state, repoId, leavingIds)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err == nil && len(owed) == 0 {
+		if err == nil && len(owed) == 0 || err != nil && !state.movedRowAdminLeaves(repoId, leavingIds) {
 			continue
 		}
 		proven := err == nil && !slices.ContainsFunc(owed, func(ref *EvsMovedOwed) bool { return ref.Err != nil })

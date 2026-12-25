@@ -625,8 +625,8 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 17 | `change` | action | V | V, T | the daemon, at a scan | observed | M3 |
 | 18 | `permission` | action | V | V, T | the daemon | hook | M3 |
 | 19 | `approval` | action | V | route | the daemon, in `Authorize` | observed | M3 |
-| 20 | `approval_decision` | action | V | route | the approver's device; the daemon for channel harness | approver; hook for channel harness (FS-28) | M3 |
-| 21 | `approval_cancel` | action | V | route | the approver's device | approver | M3 |
+| 20 | `approval_decision` | action | V | route | the approver's device; the daemon for channel harness; the requester, V alone, for its copy of one delivered to it (§16.8) | approver; hook for channel harness (FS-28); observed for a delivered copy | M3 |
+| 21 | `approval_cancel` | action | V | route | the approver's device; the requester, V alone, for its copy of one delivered to it (§16.8) | approver; observed for a delivered copy | M3 |
 | 22 | `approval_use` | action | V | route | the spending daemon | observed | M3 |
 | 23 | `route` | action | V | T | the sidecar that files the grant or rule | observed | M4 |
 | 24 | `publish` | action | V | T | the publishing sidecar | observed | M5 |

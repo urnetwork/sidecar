@@ -193,6 +193,36 @@ func TestHarnessConfigActTakenBackMeanwhile(t *testing.T) {
 	}
 }
 
+// The config moves on before the push leaves, and two other settings of the file are written before the write starts
+// over. Nothing of the attempt could land, so nothing newer is taken back: the person's save goes through beside both.
+func TestHarnessConfigActUnsentBesideOthers(t *testing.T) {
+	for _, act := range testHarnessConfigActs {
+		world, server := newTestSafetyApprovalWriter(t, testHarnessConfigStart)
+		client := world.core.MemberReplica().evs
+		sign, moved := client.args.Sign, 0
+		client.args.Sign = func(purpose string, kind bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			signed, err := sign(purpose, kind, body, agentId)
+			if moved == 0 && err == nil {
+				moved += 1
+				for _, model := range []string{"local:one", "local:two"} {
+					world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"models":{"allow":["` + model + `"]}}`)})
+				}
+				world.config.admitMemberDevice("a device admitted while " + act.name + " were saved")
+			}
+			return signed, err
+		}
+		_, base := testHarnessConfigText(t, world)
+		if err := act.write(world); err != nil {
+			t.Errorf("%s beside two other settings: %v", act.name, err)
+			continue
+		}
+		text, version := testHarnessConfigText(t, world)
+		if moved != 1 || version != base+3 || len(server.postedStatements) != 1 || !strings.Contains(text, act.holds) || !strings.Contains(text, "local:two") {
+			t.Errorf("%s: moved %d times, version %d after %d by %d pushes: %s", act.name, moved, version, base, len(server.postedStatements), text)
+		}
+	}
+}
+
 // The app is another network's by the time the write starts over. The person made the change in the network it began in,
 // so nothing is written in the other: the approvals mode names no vault that would tell.
 func TestHarnessConfigActOtherNetwork(t *testing.T) {

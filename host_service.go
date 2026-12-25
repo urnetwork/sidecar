@@ -53,6 +53,9 @@ type ServiceHost struct {
 	// §19.11's gates, reread by the host every 60 s (host_gates.go). Nil answers every gate closed, so a
 	// host that forgets them opens nothing.
 	Gates ServiceGates
+	// What the engines say where they are given no log of their own: a held store's, which takes their warnings and errors
+	// (storage_engines.go). Nil says nothing.
+	Log Logger
 	// §11.13's write budget, one per process (host_budget.go).
 	Budget WriteBudget
 	// §21.7's standing and network_verified, from memory the host fills off the path (host_abuse.go).

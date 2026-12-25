@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -320,7 +321,9 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	requireRow("the one device that may sign", net.owner.sidecarId, &member, "", false)
 	store.proofErr = ErrEvsMovedUnproven
 	requireRow("the one device that may sign, which never read it", net.owner.sidecarId, &member, InboxKeysWaiting, true)
-	store.proofErr = nil
+	store.proofErr, store.lookErr = nil, errTestMovedAgainAway
+	requireRow("a store that is away", net.owner.sidecarId, &member, InboxKeysWaiting, true)
+	store.lookErr = nil
 
 	// the removal's own signing, before it: the member's plan is held where the store takes none
 	store.signErr = errTestMovedAgainAway
@@ -336,6 +339,32 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	// which its own RepoAdmin{add} went ahead of
 	net.repoAdmin(net.owner, repoId, net.owner.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
 	requireRow("once signed for", reader.sidecarId, &member, "", false)
+}
+
+// The two plans a person reads before a removal, a member's and a device's, name the repo the leaving phone moved in, as
+// a device that does not read it sees it.
+func TestARemovalsPlansNameWhatWasMovedIn(t *testing.T) {
+	ctx := t.Context()
+	world := newTestConfigClientWorld(t)
+	member, phone := world.net.consentedMember("leaving member")
+	staying, _ := world.net.consentedMember("staying member")
+	repoId := world.net.movedRepo(phone, "a repo moved in")
+	world.net.mustPost(phone, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+		Header: world.net.header(), RepoId: repoId.Bytes(), Subject: staying.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+	})
+	admin, _ := testServiceSettingsSidecar(t, world, "owner laptop", world.net.ownerMemberId)
+
+	plan, err := admin.PlanMemberRemoval(ctx, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Inboxes) != 1 || !plan.Inboxes[0].Moved || plan.Inboxes[0].RepoId != repoId || plan.Inboxes[0].Keys != InboxKeysUnread {
+		t.Errorf("the member's plan names %d repos", len(plan.Inboxes))
+	}
+	items := admin.previewInboxKeys(ctx, &DeviceRevokePlan{SidecarId: phone.sidecarId})
+	if len(items) != 1 || items[0].Effect != DeviceRevokeEffectLose || items[0].Kind != DeviceRevokeKindMoved || !bytes.Equal(items[0].Id, repoId.Bytes()) {
+		t.Errorf("the device's plan: %+v", items)
+	}
 }
 
 // Every notice says what is lost, and a name reaches the person alone, never an error.

@@ -165,3 +165,17 @@ func ComputeTierPlanChange(newGrantNanoUsd int64, oldGrantNanoUsd int64, period 
 	deduction.Quo(deduction, big.NewInt(period))
 	return max(newGrantNanoUsd-deduction.Int64(), 0)
 }
+
+// What a move from oldGrant's tier up to newGrant's within a month that keeps its end credits, as Stripe makes one
+// (§48.6): the difference of the two tiers' grants for the rest of the period, unused of period, which is the part of
+// their prices' difference the move charges. A new period paid at once, as the App Store's, is
+// ComputeTierPlanChange's: there the new tier's whole month is charged and credited. Nothing below zero, and nothing
+// for a move outside the period. Exact: the product is taken in 128 bits.
+func ComputeTierRestOfMonth(newGrantNanoUsd int64, oldGrantNanoUsd int64, period int64, unused int64) int64 {
+	if period <= 0 || unused <= 0 || newGrantNanoUsd <= oldGrantNanoUsd {
+		return 0
+	}
+	credit := new(big.Int).Sub(big.NewInt(newGrantNanoUsd), big.NewInt(oldGrantNanoUsd))
+	credit.Mul(credit, big.NewInt(min(unused, period)))
+	return credit.Quo(credit, big.NewInt(period)).Int64()
+}

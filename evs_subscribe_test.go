@@ -1017,7 +1017,8 @@ func evsTestStoreEndpoint(test *evsTestClient, handler http.Handler, held bool) 
 		}),
 	}
 	if held {
-		endpoint.Url = StorageServiceUrl
+		// StorageServiceUrl, which the page Worker's leg does not name
+		endpoint.Url = "http://evs-store.invalid"
 	} else {
 		endpoint.Token = test.client.http.serviceToken
 	}

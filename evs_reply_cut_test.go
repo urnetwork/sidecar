@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -121,6 +122,38 @@ func TestEvsReadCutByItsCaller(t *testing.T) {
 	if _, _, err := client.postRead(ctx, evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()}); err != context.Canceled || count != 1 {
 		t.Fatalf("%v after %d requests", err, count)
 	}
+}
+
+// A read whose store says nothing until the request's time is over is told as late, since the cancel that net/http
+// answers it with is the request's own and no caller's.
+func TestEvsReadPastItsTimeIsLate(t *testing.T) {
+	client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	clock := &evsTestEndingClock{Clock: client.http.clock, timeout: client.http.settings.RequestTimeout}
+	client.http.clock = clock
+	count := 0
+	client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		count += 1
+		clock.end()
+		<-request.Context().Done()
+		return nil, request.Context().Err()
+	})
+	if _, _, err := client.postRead(t.Context(), evsTestId("repo"), &protocol.EvsReadRequest{RefId: evsTestId("ref").Bytes()}); !errors.Is(err, ErrEvsReplyLate) || count != 1 {
+		t.Fatalf("%v after %d requests", err, count)
+	}
+}
+
+// A clock whose waits of timeout end as the test says.
+type evsTestEndingClock struct {
+	Clock
+	timeout time.Duration
+	end     func()
+}
+
+func (self *evsTestEndingClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	if timeout == self.timeout {
+		self.end = function
+	}
+	return self.Clock.AfterFunc(timeout, function)
 }
 
 // A browser's fetch says one thing of every loss, so a read lost there is asked for again whatever lost it, as few times

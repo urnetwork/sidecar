@@ -530,6 +530,17 @@ enum PrefixAction {
   PREFIX_ACTION_WRITE = 1;                // the only action
 }
 
+// §16.8 (owner decision 447): an approver's answer, or its cancel, where no log its requester reads carries it back.
+// The approver's device that signed the answer files it. It folds no row and authorizes nothing: the requester still
+// runs §16.6's spend check.
+message ApprovalDelivery {
+  StatementHeader header = 1;
+  bytes requester_sidecar_id = 2;         // the sidecar whose request the sealed answer is to, which alone opens it
+  bytes sealed = 3;                       // the Signed ApprovalDecision or ApprovalCancel as stored, then 0x80 and zeros
+                                          // to a multiple of 1,024 B, HPKE-XWing to the requester's current ReaderKey
+                                          // (§10.5): enc (1,120 B) || ct, whose tag is 16 B
+}
+
 // Authority statements, purpose authority, k of n (§7.9).
 
 message AuditOptIn {

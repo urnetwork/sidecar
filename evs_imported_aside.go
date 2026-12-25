@@ -31,6 +31,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Gives the import's reader what this file keeps aside, and wakes the write queue once an import is settled.
 func init() {
 	evsImportedAside = keepImportedAside
 	evsImportedSettled = func(client *EvsClient, repoId Id, taken *EvsImportTaken) { client.writeQueue().changed() }

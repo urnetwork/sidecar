@@ -364,7 +364,9 @@ func (self *NightlyPass) OrphanHorizon(ctx context.Context, cluster sidecar.Blob
 	}
 	unsure := clockCheck.UnsureChannel()
 	if !clockCheck.Sure() {
-		return time.Time{}, ErrNightlyClockUnsure
+		// how far it is off, or has moved at a step: a refused dry run's one word of why, in the log
+		offset, known := clockCheck.Offset()
+		return time.Time{}, fmt.Errorf("%w: offset %v, known %t", ErrNightlyClockUnsure, offset, known)
 	}
 	clusterId := cluster.ClusterId()
 	if err := self.step(BarrierGcHorizonBefore, clusterId); err != nil {
