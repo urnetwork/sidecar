@@ -143,6 +143,8 @@ func TestPushRefusesAnOldFirstHeadTheLogDoesNotName(t *testing.T) {
 			if refusal := fixture.postAsWriter(first); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
 				t.Fatalf("answered %v", refusal)
 			}
+			// a ref records one refusal in each interval
+			fixture.clock.Advance(fixture.settings.RefusalFenceInterval)
 		}
 		if version := fixture.head().Version(); version != 0 {
 			t.Fatalf("the ref stands at %d", version)
@@ -160,7 +162,9 @@ func TestPushOutlastsALapsedRefusalOnceTheLogNamesIt(t *testing.T) {
 		if refusal := fixture.postAsWriter(first); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE || refusal.GetRecorded() {
 			t.Fatalf("an old push of a log not read yet: %v", refusal)
 		}
-		if refusal := fixture.postAsWriter(first); !refusal.GetRecorded() {
+		// the record of so old a push has lapsed, and the head keeps none that has: a retry is judged anew
+		fixture.clock.Advance(fixture.settings.RefusalFenceInterval)
+		if refusal := fixture.postAsWriter(first); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE || refusal.GetRecorded() {
 			t.Fatalf("its retry: %v", refusal)
 		}
 		views.base = fixture.check.firstHeadBase(first.GetStatement(), 1)

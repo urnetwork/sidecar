@@ -36,8 +36,9 @@ func TestMigrateSealFencesInFlightFirstHistoryCommit(t *testing.T) {
 	}
 }
 
-// A new version can commit after the preliminary boundary check but before the close CAS. The second scan keeps
-// the repo sealed until the authorized driver files a boundary that covers the winning version.
+// A new version can commit after the preliminary boundary check but before the close CAS. The second scan keeps the repo
+// sealed: it opens only as what its own device filed before the merge entry, and a boundary that covers the winning
+// version changes nothing about that.
 func TestMigrateSealRechecksTheBoundaryOnResume(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	repoId, refId := world.check.repoId, world.check.refId
@@ -45,18 +46,24 @@ func TestMigrateSealRechecksTheBoundaryOnResume(t *testing.T) {
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
 	head := world.head()
 	next := world.sourceOnlyPush(refId, 1, [32]byte(head.Head.GetChain()))
+	path := world.activationPath(world.activationDigest())
+	if filed := world.call(world.token, http.MethodPut, path, nil); filed.Code != http.StatusOK {
+		t.Fatalf("file what the copy opens as: %d %s", filed.Code, refusalOf(t, filed).GetCode())
+	}
 	atBarrierOnce(t, BarrierRepoCasBefore, barrierRepoKey(repoId), func() {
 		world.requireCommitted(world.take(next), 2)
 	})
-	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	requireRefusal(t, world.call(world.token, http.MethodPost, path, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED {
 		t.Fatalf("the changed head left the repo in %s", state)
 	}
 	requireRefusal(t, world.call(world.token, http.MethodGet, "/refs", nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 	requireRefusal(t, world.take(next), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 2)
-	if recorder := world.activate(); recorder.Code != http.StatusOK {
-		t.Fatalf("activate after refiling: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	requireRefusal(t, world.call(world.token, http.MethodPost, path, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED {
+		t.Fatalf("the refiled boundary left the repo in %s", state)
 	}
 }
 

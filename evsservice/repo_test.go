@@ -54,7 +54,7 @@ func (self *evsFixture) activeRepo(repoId sidecar.Id, admin sidecar.Id) {
 	if status := self.putRepo(repoId, admin); status != http.StatusOK {
 		self.t.Fatalf("create: %d", status)
 	}
-	self.formGroup(repoId, testId("group "+string(repoId[:4])), true)
+	self.formGroup(repoId, testId("group "+string(repoId[:10])), true)
 	if status := self.lifecycle(http.MethodPost, repoId, "/activate", admin); status != http.StatusOK {
 		self.t.Fatalf("activate: %d", status)
 	}

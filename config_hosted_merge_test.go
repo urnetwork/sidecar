@@ -156,7 +156,9 @@ func TestHostedMergeEntryNamesNoIdTheLogKnows(t *testing.T) {
 	laptop := net.designated("laptop")
 	removed := net.device("removed", net.ownerMemberId)
 	net.admitDevice(net.owner, removed, 0)
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE))
+	compromise := net.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE)
+	compromise.SinceN = net.n
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, compromise)
 	unknown := net.device("unknown", net.ownerMemberId)
 	set := bridge.SignedType_SIGNED_INDEXER_SET
 	for _, known := range []testConfigDevice{net.owner, laptop, removed} {
