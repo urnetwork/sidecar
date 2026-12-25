@@ -61,4 +61,22 @@ func TestEvsJjImagePin(t *testing.T) {
 	if !strings.HasPrefix(string(lock), "version="+version+"\n") || !strings.Contains(string(lock), "/v"+version+"/jj-v"+version+"-") {
 		t.Errorf("the image pins %q, not jj %s", lock, version)
 	}
+	// ur's own container has the same release, for both its architectures
+	dockerfile, err := os.ReadFile("docker/ur/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := func(name string) string {
+		for line := range strings.Lines(string(lock)) {
+			if value, ok := strings.CutPrefix(line, name+"="); ok {
+				return strings.TrimSpace(value)
+			}
+		}
+		return ""
+	}
+	archive := "/v" + version + "/jj-v" + version + "-"
+	if !strings.Contains(string(dockerfile), "ADD --checksum=sha256:"+field("sha256")+" "+field("url")+" ") ||
+		strings.Count(string(dockerfile), archive) != 2 || strings.Count(string(dockerfile), "/jj-v") != 2 {
+		t.Errorf("docker/ur/Dockerfile's jj isn't that of enclave/image/jj.lock")
+	}
 }
