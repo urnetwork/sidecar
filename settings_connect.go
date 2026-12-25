@@ -19,6 +19,11 @@ import (
 type SidecarConnectSettings struct {
 	// How a client dials: connect's default.
 	ClientStrategySettings *connect.ClientStrategySettings
+	// Hears once of the strategy the Sidecar makes from ClientStrategySettings, before any of its clients dials by it, for
+	// a host whose person changes how the device dials while it runs, as an app's network space does (extenders, VLESS,
+	// DoH servers): the host puts each change on it too. The strategy is the Sidecar's, which closes it. Nil, the default:
+	// it dials as ClientStrategySettings says for as long as the Sidecar runs.
+	ClientStrategyOpened func(strategy *connect.ClientStrategy)
 	// Required, no P2P. A client provides Network, plus Service while on tls/ or smtp/ (§13.6) and
 	// FriendsAndFamily while sharing (§8.11), never Public (§6).
 	ClientSettings *connect.ClientSettings
