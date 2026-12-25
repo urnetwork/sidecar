@@ -268,7 +268,7 @@ func TestStorageMigrateDriverJobsEndWithTheRoute(t *testing.T) {
 	route := newStorageMigrateDriverTestRoute(engine, NewId(), nil)
 	started := make(chan struct{})
 	ended := make(chan error, 1)
-	route.job(func(ctx context.Context) {
+	route.job(&StorageMigrateDriverRequest{}, func(ctx context.Context) {
 		close(started)
 		<-ctx.Done()
 		ended <- ctx.Err()
