@@ -193,6 +193,12 @@ type ConfigWriterSettings struct {
 	// evs) or gkm's wait: 2 s, the time a gate takes to load the revocation its hint names. Non-positive tries again at
 	// once.
 	BridgeBlockRetryWait time.Duration
+	// How long a save or a base that somebody waits for asks again while BeforeBase holds it (ErrConfigBaseMovedOwed), and
+	// how long it waits between: 90 s, past MovedAgainSaveHold and the looks at the store about it, and 5 s. A head it
+	// pushed before the hold keeps its place, and the writer is free for other saves between the tries. Non-positive
+	// HeldBaseWait answers the hold at once.
+	HeldBaseWait      time.Duration
+	HeldBaseRetryWait time.Duration
 	// The fold delay's randomness, a fraction in [0, 1). Nil is crypto/rand.
 	Random func() float64
 	// The first bridge block's draw (ConfigWriterArgs.BridgeBlock). Nil is crypto/rand's reader.
@@ -217,6 +223,8 @@ func DefaultConfigWriterSettings() *ConfigWriterSettings {
 		PublishTimeout:          60 * time.Second,
 		BridgeBlockAttemptCount: 4,
 		BridgeBlockRetryWait:    2 * time.Second,
+		HeldBaseWait:            90 * time.Second,
+		HeldBaseRetryWait:       5 * time.Second,
 		SocketKeyRing:           DefaultSocketKeyRingSettings(),
 	}
 }
@@ -481,10 +489,35 @@ type configWriterRequest struct {
 	own bool
 }
 
+// One publish as it goes on, from tip to tip and past a hold (publishOn).
+type configWriterPublish struct {
+	// what is asked still, less what a head that stands already holds
+	request *configWriterRequest
+	// the newest plan made in full, nil before the first
+	plan *configWriterPlan
+}
+
 // One publish (DESIGN-DETAILS 5.2.4's WriterPublishBase), planned and signed at each new tip up to PublishAttemptCount
-// times (publishRequest).
+// times (publishRequest). Held by BeforeBase, it asks again each HeldBaseRetryWait for up to HeldBaseWait, with the head
+// it pushed already kept as its own, and answers the hold where that is over, or ctx or the writer ends first.
 func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head *ConfigHead) (*ConfigHead, error), expected *ConfigHeadTip) (*bridge.AuthPin, error) {
-	return self.publishRequest(ctx, &configWriterRequest{fold: fold, edit: edit, expected: expected})
+	publishing := &configWriterPublish{request: &configWriterRequest{fold: fold, edit: edit, expected: expected}}
+	waitEnd := self.clock.Now().Add(self.settings.HeldBaseWait)
+	for {
+		pin, err := self.publishOn(ctx, publishing)
+		if !errors.Is(err, ErrConfigBaseMovedOwed) || !self.clock.Now().Before(waitEnd) {
+			return pin, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-self.ctx.Done():
+			return nil, err
+		case <-self.clock.After(self.settings.HeldBaseRetryWait):
+		}
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("%w: %w", err, ctx.Err())
+		}
+	}
 }
 
 // The publish request asks for, planned and signed at each new tip up to PublishAttemptCount times. The tip moves under
@@ -499,12 +532,17 @@ func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head
 // plan of this publish saved or stood on, or one pushed past it, folded as far as the next plan would, nothing is left
 // to publish, and the publish answers that base.
 func (self *ConfigWriter) publishRequest(ctx context.Context, request *configWriterRequest) (*bridge.AuthPin, error) {
+	return self.publishOn(ctx, &configWriterPublish{request: request})
+}
+
+// publishRequest from where publishing stands, which it leaves for a later call to go on from.
+func (self *ConfigWriter) publishOn(ctx context.Context, publishing *configWriterPublish) (*bridge.AuthPin, error) {
 	self.publishLock.Lock()
 	defer self.publishLock.Unlock()
-	var plan *configWriterPlan
 	// one attempt, which leaves plan and request as they were where its plan fails: a confirmed save whose push landed
 	// keeps requiring that push's head when it plans again (plan's expected rule), and an edit or a block is made once
 	attempt := func() (*bridge.AuthPin, error) {
+		plan, request := publishing.plan, publishing.request
 		if state := self.args.Client.State(); state != nil && self.args.BeforeBase != nil {
 			if err := self.args.BeforeBase(ctx, state, request.own); err != nil {
 				return nil, err
@@ -521,7 +559,8 @@ func (self *ConfigWriter) publishRequest(ctx context.Context, request *configWri
 			return next.landed, nil
 		}
 		// the head the first plan saved holds its edit and its block, pushed or found there, never made again
-		plan, request = next, &configWriterRequest{fold: request.fold, expected: request.expected, own: request.own}
+		plan = next
+		publishing.plan, publishing.request = next, &configWriterRequest{fold: request.fold, expected: request.expected, own: request.own}
 		signedHeader, err := self.signBase(plan)
 		if err != nil {
 			return nil, err
