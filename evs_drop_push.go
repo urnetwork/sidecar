@@ -74,6 +74,8 @@ var (
 	// This device may not sign the DROP: not a repo admin, an owner-bound repo's other device, a locked repo for a
 	// drop, or a repo kind that takes none (§11.7's refused row; D-ACL-25).
 	ErrEvsDropRefused = errors.New("evs: this device may not sign the drop")
+	// ErrEvsDropRefused for the lock alone, which ends: this device may sign the drop but for that.
+	errEvsDropLocked = fmt.Errorf("%w: the repo is locked", ErrEvsDropRefused)
 )
 
 // The word a drop with now needs typed (§11.7's cli row).
@@ -299,7 +301,7 @@ func (self *EvsRepo) dropSigner(cancel bool) error {
 	case aclRepoKindOwnerBound(repo.GetKind()) && !evsDropOwnerDevice(state, repo, signerId):
 		return fmt.Errorf("%w: an owner-bound repo's drop is its owner's consented device's", ErrEvsDropRefused)
 	case !cancel && repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED:
-		return fmt.Errorf("%w: the repo is locked", ErrEvsDropRefused)
+		return errEvsDropLocked
 	}
 	return nil
 }

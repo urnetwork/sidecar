@@ -10,7 +10,9 @@
 //	          was revoked since, an approval does not
 //	first     a poll takes what was delivered before what its log holds, so an admin's refusal stands before the
 //	          member's approval that came after it. One kept is a ledger row, so no restart and no later answer undoes it
-//	cancel    one on a request nobody decided yet closes it in the ledger too, where a log's is read again at each poll
+//	cancel    one on a request nobody decided yet closes it in the ledger too, where a log's is read again at each poll.
+//	          One that takes an approval away is kept before that approval, whether it was delivered after it or is in the
+//	          log alone: an approval is good for a use from the moment it is kept
 //	copy      an answer another member gave than the one this sidecar works for is filed, as signed, in that person's
 //	          vault with source observed, once: their other devices look there, find the request answered and drop its
 //	          card. An answer of the person's own is in that vault already. Only one the ledger kept is copied
@@ -95,14 +97,69 @@ func (self *ApprovalInbox) pollDelivered(ctx context.Context, approvalId Id) err
 	if err != nil || request == nil {
 		return err
 	}
-	for _, answer := range answers {
-		if err := self.receiveDelivered(ctx, request, answer); errors.Is(err, ErrApprovalNoState) {
+	before, rest, approvals, err := self.orderDelivered(request, answers)
+	if err != nil {
+		return err
+	}
+	receive := func(answers []*ApprovalDeliveredAnswer) error {
+		for _, answer := range answers {
+			if err := self.receiveDelivered(ctx, request, answer); errors.Is(err, ErrApprovalNoState) {
+				return err
+			} else if err != nil {
+				self.log.Warningf("[approval]an answer delivered on approval %s was not kept: %s", approvalId, err)
+			}
+		}
+		return nil
+	}
+	if err := receive(before); err != nil {
+		return err
+	}
+	if 0 < len(approvals) && !self.cancelKept(approvalId) {
+		if cancelled, err := self.cancelledUnread(ctx, approvalId, approvals); errors.Is(err, ErrApprovalNoState) || cancelled {
 			return err
-		} else if err != nil {
-			self.log.Warningf("[approval]an answer delivered on approval %s was not kept: %s", approvalId, err)
+		} else if err != nil && self.log.V(1).Enabled() {
+			// a log that is away holds no delivered answer back, as it takes back no approval kept
+			self.log.Infof("[approval]the cancels of approval %s did not read: %s", approvalId, err)
 		}
 	}
-	return nil
+	return receive(rest)
+}
+
+// Splits answers for their keeping: what comes before the approvals of a member request names, with every cancel that takes
+// one of those away, though it was delivered after it, and the rest from the first of them on. An approval is good for a use
+// as it is kept, and its waiters hear of it then.
+func (self *ApprovalInbox) orderDelivered(request *StoredApprovalRequest, answers []*ApprovalDeliveredAnswer) (before []*ApprovalDeliveredAnswer, rest []*ApprovalDeliveredAnswer, approvals []*StoredApprovalDecision, err error) {
+	first := len(answers)
+	for i, answer := range answers {
+		if answer.Cancel {
+			continue
+		}
+		decision, err := ParseStoredApprovalDecision(answer.StoredSigned)
+		if err != nil || protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE ||
+			!approvalRequestNames(request, decision.Decision.GetApproverMemberId()) {
+			continue
+		}
+		approvals = append(approvals, decision)
+		first = min(first, i)
+	}
+	if len(approvals) == 0 {
+		return answers, nil, nil, nil
+	}
+	states, err := self.args.states()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	before = slices.Clone(answers[:first])
+	for _, answer := range answers[first:] {
+		signed := &bridge.Signed{}
+		if answer.Cancel && proto.Unmarshal(answer.StoredSigned, signed) == nil && approvalCancelNames(signed, request.ApprovalId()) &&
+			self.cancelTakes(signed, approvals, states) {
+			before = append(before, answer)
+		} else {
+			rest = append(rest, answer)
+		}
+	}
+	return before, rest, approvals, nil
 }
 
 // Keeps one delivered answer to request (the file header's named and cancel rows).

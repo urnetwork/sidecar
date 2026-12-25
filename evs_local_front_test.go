@@ -257,6 +257,87 @@ func TestEvsLocalFrontsShowAnotherDevicesNewBranch(t *testing.T) {
 	}
 }
 
+// A device that knows it is out of the network and cannot read the store shows nothing of the mount over its own fronts
+// either (owner decision 816), a clone's, a fetch's or a push's first request, and says why; one that is only away from
+// the store serves what it last read.
+func TestEvsLocalFrontsServeNothingOnADeviceThatIsOut(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	c1 := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	client := publisher.writer.test.client
+	holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
+	var away, removed atomic.Bool
+	client.args.Out = removed.Load
+	holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if away.Load() {
+			if request.Body != nil {
+				request.Body.Close()
+			}
+			return nil, &EvsHolderOfflineError{HolderId: holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}
+		}
+		return client.args.Transport.RoundTrip(request)
+	})
+	if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	receiver := newEvsTestReceiver(t, publisher)
+	listener, err := DaemonLocalListen(&DaemonLocalListenArgs{Service: DaemonLocalGitHttp, Listen: []string{"127.0.0.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evsTestHttpFront(t, receiver, listener)
+	httpUrl := "http://127.0.0.1:" + strconv.Itoa(listener.Port()) + "/" + evsUrlId(receiver.mount.RepoId) + ".git"
+	keyPath, public := evsTestSshKey(t)
+	command, sshUrl := evsTestSshFront(t, receiver, public, keyPath)
+	fronts := []struct {
+		name string
+		env  []string
+		args []string
+	}{
+		{name: "http", args: []string{"-c", evsTestBasicHeader(receiver), "ls-remote", "--heads", httpUrl}},
+		{name: "ssh", env: []string{"GIT_SSH_COMMAND=" + command}, args: []string{"ls-remote", "--heads", sshUrl}},
+	}
+	pushStatus := func() int {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodGet, httpUrl+"/info/refs?service=git-receive-pack", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.SetBasicAuth(EvsGitHttpUser, receiver.mount.HttpPassword())
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	for _, c := range []struct {
+		name    string
+		away    bool
+		removed bool
+		served  bool
+	}{
+		{name: "the store at hand", served: true},
+		{name: "the store away", away: true, served: true},
+		{name: "a removed device, the store away", away: true, removed: true},
+		{name: "the device back in the network", served: true},
+	} {
+		away.Store(c.away)
+		removed.Store(c.removed)
+		for _, front := range fronts {
+			out, ok := evsTestGitWith(t, front.env, front.args...)
+			if ok != c.served || strings.Contains(out, "refs/heads/main") != c.served || strings.Contains(out, evsGitOutRefusal) == c.served {
+				t.Errorf("%s over %s: %s", c.name, front.name, out)
+			}
+		}
+		if status := pushStatus(); (status == http.StatusOK) != c.served || !c.served && status != http.StatusForbidden {
+			t.Errorf("%s: a push over http begins with %d", c.name, status)
+		}
+	}
+}
+
 // An http listener asked to bind off loopback with no certificate is refused before it binds anything: no plaintext
 // setup reaches past this host.
 func TestEvsLocalHttpOffLoopbackWithoutTlsRefused(t *testing.T) {

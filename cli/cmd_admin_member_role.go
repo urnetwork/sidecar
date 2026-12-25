@@ -37,16 +37,16 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminMemberRoleMethods)
 }
 
-// What a role change and its cosign ask of a target hosting a Sidecar.
+// What a role change and its cosign ask of a target hosting a Sidecar, of the network a call names (namedSidecar).
 type urAdminMemberRolesTarget interface {
-	planMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error)
-	changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error)
-	memberProposals(ctx context.Context) ([]*sidecar.MemberProposal, error)
-	cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error)
+	planMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error)
+	changeMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error)
+	memberProposals(ctx context.Context, network string) ([]*sidecar.MemberProposal, error)
+	cosignMemberProposal(ctx context.Context, network string, proposalId []byte, effect string) (*sidecar.MemberCosign, error)
 }
 
-func (self *urDaemonNetwork) planMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) planMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -54,8 +54,8 @@ func (self *urDaemonNetwork) planMemberRole(ctx context.Context, memberId sideca
 }
 
 // A confirmed control call, the person having answered on /dev/tty, under the daemon's presence prompt.
-func (self *urDaemonNetwork) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) changeMemberRole(ctx context.Context, network string, memberId sidecar.Id, role bridge.MemberRole, loseInboxes bool) (*sidecar.MemberRoleChange, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +64,8 @@ func (self *urDaemonNetwork) changeMemberRole(ctx context.Context, memberId side
 	})
 }
 
-func (self *urDaemonNetwork) memberProposals(ctx context.Context) ([]*sidecar.MemberProposal, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) memberProposals(ctx context.Context, network string) ([]*sidecar.MemberProposal, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -73,8 +73,8 @@ func (self *urDaemonNetwork) memberProposals(ctx context.Context) ([]*sidecar.Me
 }
 
 // A confirmed control call, as changeMemberRole is.
-func (self *urDaemonNetwork) cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) cosignMemberProposal(ctx context.Context, network string, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +85,9 @@ func (self *urDaemonNetwork) cosignMemberProposal(ctx context.Context, proposalI
 
 // admin.members.role_plan's and admin.members.role's params. The role is a word, one of the seven.
 type urMemberRoleParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network  string     `json:"network,omitempty"`
 	MemberId sidecar.Id `json:"member_id"`
 	Role     string     `json:"role"`
 	// admin.members.role: the person read that the admin inbox may lose its keys, or a repo what was moved into it.
@@ -135,6 +138,13 @@ type urMemberProposalReply struct {
 	Effect string `json:"effect"`
 }
 
+// admin.members.proposals' params.
+type urMemberProposalsParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network string `json:"network,omitempty"`
+}
+
 // admin.members.proposals' reply.
 type urMemberProposalsReply struct {
 	Proposals []*urMemberProposalReply `json:"proposals"`
@@ -142,6 +152,9 @@ type urMemberProposalsReply struct {
 
 // admin.members.cosign's params: the proposal, and what the person was shown that it does.
 type urMemberCosignParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network    string `json:"network,omitempty"`
 	ProposalId string `json:"proposal_id"`
 	Effect     string `json:"effect"`
 }
@@ -202,7 +215,7 @@ func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				plan, err := members.planMemberRole(ctx, params.MemberId, role)
+				plan, err := members.planMemberRole(ctx, params.Network, params.MemberId, role)
 				if err != nil {
 					return nil, err
 				}
@@ -221,7 +234,7 @@ func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				change, err := members.changeMemberRole(ctx, params.MemberId, role, params.LoseInboxes)
+				change, err := members.changeMemberRole(ctx, params.Network, params.MemberId, role, params.LoseInboxes)
 				// signed and kept, its post going again, is no failure: the decision is made
 				if change == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
@@ -234,7 +247,11 @@ func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodAdminMemberProposals,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				proposals, err := members.memberProposals(ctx)
+				params := &urMemberProposalsParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				proposals, err := members.memberProposals(ctx, params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -257,7 +274,7 @@ func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, sidecar.ErrMemberProposalUnknown
 				}
-				cosign, err := members.cosignMemberProposal(ctx, proposalId, params.Effect)
+				cosign, err := members.cosignMemberProposal(ctx, params.Network, proposalId, params.Effect)
 				if cosign == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
 				}

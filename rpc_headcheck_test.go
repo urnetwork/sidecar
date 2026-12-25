@@ -106,6 +106,8 @@ type testHeadCheckSourceDevice struct {
 	// what its proofs serve from, in entry bytes
 	retainByteCount int
 	heldVetoes      [][]byte
+	// what it signed itself, beside the vetoes it holds for others
+	ownVetoes [][]byte
 	// what gen/ and the refs' statements hold past the pins
 	storeGens  map[Id]*protocol.GenHead
 	storeRefs  map[[2]Id]*protocol.RefHead
@@ -132,6 +134,11 @@ func (self *testHeadCheckSourceDevice) sources() *HeadCheckSources {
 		Auth: self, Gens: self, Groups: self, Refs: self, Peers: self,
 		SharesGen: testHeadShared, SharesRepo: testHeadShared,
 	}
+}
+
+// The vetoes set, its own apart.
+func (self *testHeadCheckSourceDevice) VetoOrigins() (own [][]byte, peers [][]byte) {
+	return self.ownVetoes, self.vetoes
 }
 
 // Applies what api serves past the pin, if api's chain is the device's at its pin.
@@ -581,6 +588,74 @@ func TestHeadCheckRotatesItsVetoes(t *testing.T) {
 	for _, veto := range a.source.vetoes {
 		if !slices.ContainsFunc(b.source.heldVetoes, func(held []byte) bool { return bytes.Equal(held, veto) }) {
 			t.Errorf("the peer never heard of %s", veto)
+		}
+	}
+}
+
+// A device's own veto goes in each message, however many it holds for others, which take turns beside it: a stolen device
+// that vetoes one recovery after another keeps no peer waiting for this device's.
+func TestHeadCheckSendsItsOwnVetoEachTime(t *testing.T) {
+	world := newTestHeadCheckWorldOf(t, 10)
+	a := world.add(testMainChain, 10, nil)
+	b := world.add(testMainChain, 10, nil)
+	own := []byte("its own veto")
+	a.source.ownVetoes = [][]byte{own}
+	for i := range 2 * (HeadCheckMaxVetoCount - 1) {
+		a.source.vetoes = append(a.source.vetoes, fmt.Appendf(nil, "veto %d", i))
+	}
+	for exchange := 1; exchange <= 2; exchange += 1 {
+		if _, err := a.subprotocol.HeadCheckNow(t.Context(), Id(b.clientId)); err != nil {
+			t.Fatal(err)
+		}
+		b.awaitExchanges(uint64(exchange))
+	}
+	for _, message := range a.sentHeadChecks(t) {
+		if len(message.Vetoes) != HeadCheckMaxVetoCount || !bytes.Equal(message.Vetoes[0], own) {
+			t.Errorf("a message carries %q", message.Vetoes)
+		}
+	}
+	if err := b.subprotocol.AwaitHeadCheckResponders(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b.source.actLock.Lock()
+	defer b.source.actLock.Unlock()
+	for _, veto := range slices.Concat(a.source.ownVetoes, a.source.vetoes) {
+		if !slices.ContainsFunc(b.source.heldVetoes, func(held []byte) bool { return bytes.Equal(held, veto) }) {
+			t.Errorf("the peer never heard of %s", veto)
+		}
+	}
+}
+
+// How a message's places go to a device's own vetoes and to those it holds for others, and that each gets its turn.
+func TestHeadCheckVetoPlaces(t *testing.T) {
+	for _, row := range []struct{ own, peers, ownPlaces, peerPlaces int }{
+		{own: 0, peers: 9, ownPlaces: 0, peerPlaces: 4},
+		{own: 1, peers: 9, ownPlaces: 1, peerPlaces: 3},
+		{own: 2, peers: 1, ownPlaces: 2, peerPlaces: 1},
+		{own: 5, peers: 2, ownPlaces: 3, peerPlaces: 1},
+		{own: 6, peers: 0, ownPlaces: 4, peerPlaces: 0},
+	} {
+		named := func(name string, count int) (vetoes [][]byte) {
+			for i := range count {
+				vetoes = append(vetoes, fmt.Appendf(nil, "%s %d", name, i))
+			}
+			return vetoes
+		}
+		own, peers := named("own", row.own), named("peer", row.peers)
+		rotation := &headCheckRotation{}
+		heard := map[string]bool{}
+		for range row.own + row.peers {
+			places := map[bool]int{}
+			for _, veto := range rotation.vetoes(own, peers) {
+				heard[string(veto)] = true
+				places[bytes.HasPrefix(veto, []byte("own"))] += 1
+			}
+			if places[true] != row.ownPlaces || places[false] != row.peerPlaces {
+				t.Errorf("%+v: a message with %d of its own and %d of others'", row, places[true], places[false])
+			}
+		}
+		if len(heard) != row.own+row.peers {
+			t.Errorf("%+v: %d vetoes got their turn", row, len(heard))
 		}
 	}
 }

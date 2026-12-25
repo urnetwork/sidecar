@@ -442,6 +442,10 @@ func (self *Sidecar) applyAlarmEntry(authority SidecarAuthority, entry *SidecarA
 	if entry != nil && entry.Pin == nil {
 		return
 	}
+	if entry != nil && entry.Landed {
+		// it brings nothing but what came before it
+		entry = nil
+	}
 	identity := self.currentIdentity()
 	if identity == nil {
 		self.noteAlarmsBehind(true)

@@ -198,6 +198,9 @@ type HeadStopState struct {
 	unwitnessedWake time.Time
 	forks           []*headStopFork
 	revocations     []*headStopRevocation
+	// until when each own device is not summoned for a witness again (takeSummons), over client generations but not a
+	// restart
+	summonsHolds map[Id]time.Time
 	// the group whose content each cause last refused since this process started, which SealStops names while it stands
 	refused map[HeadStopCause]Id
 	// bumped at each change, so a slower write of an older one never lands over a newer
@@ -224,6 +227,7 @@ func NewHeadStopState(ctx context.Context, env *HeadStopStateEnv) (*HeadStopStat
 		loopMark: NewMonitorValue(headStopLoopMark{}),
 
 		peerIdSeenAt: map[Id]time.Time{},
+		summonsHolds: map[Id]time.Time{},
 		refused:      map[HeadStopCause]Id{},
 	}
 	fresh, err := self.load()

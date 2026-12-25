@@ -70,6 +70,9 @@ var webSearchHostPattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.
 var (
 	// The policy's search line does not read: a member unknown, missing or twice, a value not of its format.
 	ErrWebSearchPolicyLine = errors.New("web search: the policy's search line does not read")
+	// The broker refused the search before its query left this device: beneath the refusal, which without it says no
+	// more than that nothing was paid.
+	ErrWebSearchNotSent = errors.New("web search: refused before the query left")
 )
 
 // The refusal codes a search answers (§21.5, §21.9, §21.6): the broker's, the device's own and the tool's.

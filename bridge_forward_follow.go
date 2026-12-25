@@ -365,8 +365,9 @@ type forwarderPageEntry struct {
 	chain [sha256.Size]byte
 }
 
-// Follows once and sets when the next follow is due: FollowInterval after one that reached api, FollowRetryInterval
-// doubling to FollowInterval after one that did not, both from the follow's end, read before Status counts it
+// Follows once and sets when the next follow is due: FollowInterval after one that read all api has, FollowRetryInterval
+// after one that left more of it, since a revocation may be in what it left, and FollowRetryInterval doubling to
+// FollowInterval after one that did not reach api, each from the follow's end, read before Status counts it
 // (wantCompileAt's reason). On run's goroutine.
 func (self *Forwarder) followNow() {
 	err := self.follow()
@@ -379,6 +380,9 @@ func (self *Forwarder) followNow() {
 	if err == nil {
 		self.followRetryCount = 0
 		self.followAt = now.Add(self.settings.FollowInterval)
+		if self.followMore {
+			self.followAt = now.Add(min(self.settings.FollowRetryInterval, self.settings.FollowInterval))
+		}
 		self.clearAlarm(SidecarBridgeAlarm(ForwarderAlarmForwardClientLapsed))
 		// api served a continuation of the anchored chain, or nothing past the tip: no genesis or page it serves now is
 		// off that chain
@@ -412,6 +416,7 @@ func (self *Forwarder) followNow() {
 // (wantCompileAt). On run's goroutine.
 func (self *Forwarder) follow() error {
 	startedAt := self.clock.Now()
+	self.followMore = false
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.FollowTimeout)
 	defer cancel()
 	from, through, err := self.records.logRange()
@@ -445,6 +450,8 @@ func (self *Forwarder) follow() error {
 		if unserved && 0 < len(projection.SignedGenesis) {
 			self.keepServedAnchor()
 		}
+		// where this page is the last one read, by the page count or since it brought nothing, what is left is read next
+		self.followMore = projection.More
 		if len(projection.Entries) == 0 {
 			break
 		}
@@ -676,7 +683,7 @@ func forwarderEntriesRemove(entries [][]byte) bool {
 // (fork, with both pins) or past what api serves (withheld), and sets the sink's fork. Each is raised once while it
 // stands: the app's sidecar role witnessing again while api still serves less, or while its chain and this one still
 // disagree, raises nothing, and a witness at a pin the store holds on its own chain ends both. A pin before what the
-// store holds tells nothing either way. On run's goroutine.
+// store holds tells nothing either way, nor does one past it where the follow left entries unread. On run's goroutine.
 func (self *Forwarder) witness(pin *bridge.AuthPin, fork bool) {
 	self.followNow()
 	if 0 < pin.GetVersion() {
@@ -684,6 +691,8 @@ func (self *Forwarder) witness(pin *bridge.AuthPin, fork bool) {
 		switch {
 		case err != nil:
 			self.log.Warningf("[forward]%s the stored log did not read at a witness: %v", self.args.NetworkId, err)
+		case through < pin.GetVersion() && self.followMore:
+			// api has more than this follow read: whether it reaches the pin is the next follow's to say
 		case through < pin.GetVersion():
 			tip, _ := self.records.tip()
 			self.raiseHeadAlarm(forwarderConditionWitnessWithheld, SidecarHeadAlarmWithheld, tip, pin)

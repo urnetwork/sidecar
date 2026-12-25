@@ -106,7 +106,7 @@ func TestComputeEnclaveCallsItsRoutesAlone(t *testing.T) {
 	calls := map[string]bool{
 		ComputeRouteCatalog: true, ComputeRouteTunnel: true, ComputeRouteInferPrepare: true, ComputeRouteInfer: true,
 		ComputeRouteInferDispute: true, ComputeRouteInferAuthorize: true, ComputeRouteInferSettle: true,
-		ComputeRouteSearchAuthorize: true, ComputeRouteSearchOutcomes: true, ComputeRouteBudgetRaise: true,
+		ComputeRouteSearchAdmission: true, ComputeRouteSearchAuthorize: true, ComputeRouteSearchOutcomes: true, ComputeRouteBudgetRaise: true,
 		ComputeRouteEnclaveGet: true,
 	}
 	callers := newTestEnclaveCallers(t, "")
