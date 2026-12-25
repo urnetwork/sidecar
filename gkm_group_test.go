@@ -10,9 +10,12 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -194,6 +197,78 @@ func TestCreateGroupResumesAfterAKillAtEachStep(t *testing.T) {
 		}
 		if verdict := world.memberAccepts(world.log.Tip(), 1, nil); !verdict.Passed() {
 			t.Errorf("%s: a member's check of gen/1: %+v", c.name, verdict)
+		}
+	}
+}
+
+// A creator cut short whose device was away for hours, past the 10 minutes of skew gkm takes of gen/1's time, with the
+// log moved on past what it retains or not: at each step the creation resumes under the group and key it drafted, which
+// for the config repo already seal the network's first head. What stands at gkm is taken as it stands, and what never
+// landed is signed again.
+func TestCreateGroupResumesAfterItsDeviceWasAwayForHours(t *testing.T) {
+	cases := []struct {
+		name  string
+		plant func(world *gkmFlowWorld)
+		// gkm died between its writes: the form stands and gen/1 does not
+		noGeneration bool
+	}{
+		{name: "before the POST", plant: func(world *gkmFlowWorld) { world.store.plantCount("CreateGroup", true, 3) }},
+		{name: "between the form and gen/1", plant: func(world *gkmFlowWorld) { world.store.plantCount("CreateGroup", false, 3) }, noGeneration: true},
+		{name: "after the POST, its answers lost", plant: func(world *gkmFlowWorld) { world.store.plantCount("CreateGroup", false, 3) }},
+		{name: "before generation 1's reader wraps", plant: func(world *gkmFlowWorld) { world.store.plant("UploadWraps", true) }},
+	}
+	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_CONFIG} {
+		for _, logMoved := range []bool{false, true} {
+			for _, c := range cases {
+				label := fmt.Sprintf("%s, the log moved %t, %s", kind, logMoved, c.name)
+				world, _ := newGkmCreateWorld(t, kind)
+				a := world.flows[world.a]
+				a.mls = nil
+				a.restart()
+				var drafted *sidecar.EvsRepoKey
+				if kind == protocol.RepoKind_REPO_KIND_CONFIG {
+					var err error
+					if drafted, err = a.client.DraftGroup(world.ctx, world.createArgs()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				c.plant(world)
+				if activated, err := world.createThenActivate(a); activated || err == nil {
+					t.Fatalf("%s: the creation cut short activated the repo: %v", label, err)
+				}
+				if c.noGeneration {
+					clear(world.store.groupGenerations)
+				}
+				stood := maps.Clone(world.store.groupGenerations)
+				world.advance(14 * time.Hour)
+				if logMoved {
+					world.log.Retain(world.stateFor().Pin().GetVersion())
+				}
+				a.restart()
+				if activated, err := world.createThenActivate(a); err != nil || !activated {
+					t.Fatalf("%s: the resumed creation: %v", label, err)
+				}
+				if len(world.store.groupOwnerRepoIds) != 1 || len(world.store.repoForms[world.repoId]) != 1 || world.store.newestGeneration(world.groupId) != 1 {
+					t.Errorf("%s: a second group, form or generation after the resumed creation", label)
+				}
+				first := world.store.groupGenerations[world.groupId][0]
+				if generations := stood[world.groupId]; 0 < len(generations) && !proto.Equal(generations[0], first) {
+					t.Errorf("%s: gen/1 is not the one that stood", label)
+				}
+				key, _, found, err := a.client.TestHeldGeneration(world.repoId, 1)
+				if err != nil || !found || key == nil || !bytes.Equal(key.TestCommitmentOfKey(), world.storedGeneration(world.log.Tip(), 1).Rotate.GetCommitment()) {
+					t.Fatalf("%s: the creator's generation 1: %v", label, err)
+				}
+				if drafted != nil && (key.GroupId() != drafted.GroupId() || !bytes.Equal(key.TestCommitmentOfKey(), drafted.TestCommitmentOfKey())) {
+					t.Errorf("%s: the config group formed is not the one the first head is sealed under", label)
+				}
+				if kept, _, err := a.client.TestCreateDraft(world.repoId); err != nil || kept {
+					t.Errorf("%s: the draft outlived the group's deliveries: %v", label, err)
+				}
+				if verdict := world.memberAccepts(world.log.Tip(), 1, nil); verdict.Refused {
+					t.Errorf("%s: a member's check of gen/1: %+v", label, verdict)
+				}
+			}
 		}
 	}
 }

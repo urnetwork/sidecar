@@ -18,7 +18,10 @@
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // The methods' names.
 const (
@@ -63,14 +66,21 @@ func HarnessExportReplyOf(exported *SessionPiExported) *HarnessExportReply {
 //
 //	harness.runs              SessionSizesFilter: the storage view (session_storage.go), nothing of a run's text
 //	harness.runs_search       SessionSearchFilter: a person's search of the verified text this device holds
+//	                          (harness.runs_search_member, which names the member too, is session_search_member_daemon.go's)
 //	harness.runs_expire       {cap?}: the warning's one tap, the person's confirmed act with no harness among the
 //	                          caller's ancestors
 //	harness.runs_auto_expire  {on}: the switch that expires again at each cap, the person's act likewise
+//	harness.runs_prune_plan   SessionPruneSpec: what a prune of a run, or of entries, erases and what it cuts, listed for
+//	                          the person before they confirm; nothing is erased, and nothing is listed under a harness
+//	harness.runs_prune        {entries, log?}: the entries the plan listed, erased: the person's act likewise. It names no
+//	                          run, since a run still open may have written more after the person read the list
 const (
 	HarnessDaemonMethodRuns           = "harness.runs"
 	HarnessDaemonMethodRunsSearch     = "harness.runs_search"
 	HarnessDaemonMethodRunsExpire     = "harness.runs_expire"
 	HarnessDaemonMethodRunsAutoExpire = "harness.runs_auto_expire"
+	HarnessDaemonMethodRunsPrunePlan  = "harness.runs_prune_plan"
+	HarnessDaemonMethodRunsPrune      = "harness.runs_prune"
 )
 
 // harness.runs' params.
@@ -93,8 +103,7 @@ func HarnessRunsSearchDaemonMethod(underHarness func(context.Context, *DaemonCal
 		Network: true,
 		Confirm: true,
 		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-			if call.Hello == nil || call.Hello.Mode != DaemonModeControl || call.Hello.PeerPid <= 0 ||
-				!call.Confirmed || call.Sidecar == nil || underHarness == nil || underHarness(ctx, call) {
+			if !harnessPersonCall(ctx, call, underHarness) {
 				return nil, ErrHarnessPersonOnly
 			}
 			params := &HarnessRunsSearchParams{}
@@ -110,6 +119,13 @@ func HarnessRunsSearchDaemonMethod(underHarness func(context.Context, *DaemonCal
 	}
 }
 
+// Whether a call is the person's own: confirmed on a control session of a known process with no harness among its
+// ancestors. An ancestry nobody checks is a harness's.
+func harnessPersonCall(ctx context.Context, call *DaemonCall, underHarness func(context.Context, *DaemonCall) bool) bool {
+	return call.Hello != nil && call.Hello.Mode == DaemonModeControl && 0 < call.Hello.PeerPid && call.Confirmed && call.Sidecar != nil &&
+		underHarness != nil && !underHarness(ctx, call)
+}
+
 // harness.runs_expire's params: the cap warned at, network or member; empty takes the warning's.
 type HarnessRunsExpireParams struct {
 	Network string `json:"network,omitempty"`
@@ -121,6 +137,15 @@ type HarnessRunsAutoExpireParams struct {
 	Network string `json:"network,omitempty"`
 	On      bool   `json:"on"`
 }
+
+// harness.runs_prune_plan's and harness.runs_prune's params: the network, and the spec.
+type HarnessRunsPruneParams struct {
+	Network string `json:"network,omitempty"`
+	SessionPruneSpec
+}
+
+// A prune asked for by its run, or by nothing: the erasure takes the entries its plan listed.
+var ErrHarnessPruneUnlisted = errors.New("a prune names the entries its plan listed")
 
 // Opens the view log of a continued agent, as harness.agent opens a new one's, so `ur harness --agent` and
 // harness.events watch it.

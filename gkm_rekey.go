@@ -9,7 +9,9 @@
 //
 //	generation  the one EvsRepo's writes seal to when the job begins, from GkmClient.EnsureWritable, which rotates
 //	            first when a shrink is not covered; the job is done when every file it walked has a chain whose every
-//	            record is of that generation or a newer one
+//	            record is of that generation or a newer one. A stopped job asked for again after the repo rotated begins
+//	            its scope anew at the newer generation, since the files it had brought to the older one are open to
+//	            whoever a removal since took the repo from
 //	walk        each ref named, each path named on it, depth first with a directory's children in name order; a file
 //	            whose chain is already wholly of the generation is left as it stands, so a second run writes nothing
 //	pushes      a push carries at most PushEntryWriteCount entry writes, 1,024, and at most PushByteCount of content,
@@ -375,8 +377,9 @@ func (self *GkmRekey) Progress(repoId Id) (*GkmRekeyProgress, bool, error) {
 	return progress, true, nil
 }
 
-// Takes the repo's slot and readies its run: the unfinished record when request names its scope or none, else a
-// new record at the generation writes seal to now.
+// Takes the repo's slot and readies its run: the unfinished record when request names its scope or none and writes
+// still seal to its generation, else a new record at the generation they seal to now, over the unfinished job's scope
+// where request names none.
 func (self *GkmRekey) begin(ctx context.Context, request *GkmRekeyRequest) (*gkmRekeyRun, error) {
 	if request == nil || request.RepoId == (Id{}) {
 		return nil, fmt.Errorf("%w: a rekey names its repo", ErrEvsWriteInvalid)
@@ -413,15 +416,19 @@ func (self *GkmRekey) begin(ctx context.Context, request *GkmRekeyRequest) (*gkm
 		if refNames == nil {
 			refNames = [][]byte{EvsMainRefName}
 		}
-		if record != nil && !record.Done && (unscoped || gkmRekeySameScope(record, refNames, paths)) {
-			run.record = record
-			return nil
+		resumes := record != nil && !record.Done && (unscoped || gkmRekeySameScope(record, refNames, paths))
+		if resumes {
+			refNames, paths = record.RefNames, record.Paths
 		}
-		// a new job: the generation its writes seal to, which EnsureWritable rotates to first when a shrink or
-		// an expiry is not covered (§10.6)
+		// the generation the job's writes seal to, which EnsureWritable rotates to first when a shrink or an expiry is
+		// not covered (§10.6)
 		repoKey, err := self.args.Evs.args.Gkm.EnsureWritable(ctx, repoId)
 		if err != nil {
 			return err
+		}
+		if resumes && repoKey.Generation() <= record.Generation {
+			run.record = record
+			return nil
 		}
 		now := self.clock.Now().UnixMilli()
 		run.record = &gkmRekeyRecord{

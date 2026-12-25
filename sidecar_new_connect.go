@@ -560,6 +560,12 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		return nil, err
 	}
 
+	// core's answers come once the generation is published, so its floor is applied to this dispatcher alone (§6.4)
+	generation.applySecureFloor = func(floor uint32) bool {
+		subprotocol.SetRaisedSecureFloor(floor)
+		return SecureVersion < floor
+	}
+
 	connectGeneration := &sidecarConnectGeneration{
 		leg:            self,
 		generation:     generation,

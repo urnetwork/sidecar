@@ -6827,6 +6827,7 @@ type EvsRefusalReply struct {
 	Quota         *EvsQuotaRefusal       `protobuf:"bytes,8,opt,name=quota,proto3" json:"quota,omitempty"`                                                          // QUOTA_PAYMENT, QUOTA_LIMIT and RESOURCE_EXHAUSTED past a quota (§20.7)
 	DepositHead   *EvsDepositHead        `protobuf:"bytes,9,opt,name=deposit_head,json=depositHead,proto3" json:"deposit_head,omitempty"`                           // BASE_STALE on the caller's own deposit ref, read from the cluster head
 	MovedTo       EvsStoreMode           `protobuf:"varint,10,opt,name=moved_to,json=movedTo,proto3,enum=urnetwork.sidecar.EvsStoreMode" json:"moved_to,omitempty"` // MOVED: the destination's mode, as repo/ names it (11.12's Migration)
+	Arriving      bool                   `protobuf:"varint,11,opt,name=arriving,proto3" json:"arriving,omitempty"`                                                  // REPO_KEYING: the move of its whole store brings the repo here (11.12's Migration)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6929,6 +6930,13 @@ func (x *EvsRefusalReply) GetMovedTo() EvsStoreMode {
 		return x.MovedTo
 	}
 	return EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
+}
+
+func (x *EvsRefusalReply) GetArriving() bool {
+	if x != nil {
+		return x.Arriving
+	}
+	return false
 }
 
 type EvsQuotaRefusal struct {
@@ -9484,7 +9492,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\fEvsPushReply\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x121\n" +
 	"\x05place\x18\x02 \x01(\v2\x1b.urnetwork.sidecar.EvsPlaceR\x05place\x12D\n" +
-	"\fdeposit_head\x18\x03 \x01(\v2!.urnetwork.sidecar.EvsDepositHeadR\vdepositHead\"\xf6\x03\n" +
+	"\fdeposit_head\x18\x03 \x01(\v2!.urnetwork.sidecar.EvsDepositHeadR\vdepositHead\"\x92\x04\n" +
 	"\x0fEvsRefusalReply\x12\x17\n" +
 	"\apush_id\x18\x01 \x01(\fR\x06pushId\x125\n" +
 	"\x04code\x18\x02 \x01(\x0e2!.urnetwork.sidecar.EvsRefusalCodeR\x04code\x12\x1a\n" +
@@ -9496,7 +9504,8 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x05quota\x18\b \x01(\v2\".urnetwork.sidecar.EvsQuotaRefusalR\x05quota\x12D\n" +
 	"\fdeposit_head\x18\t \x01(\v2!.urnetwork.sidecar.EvsDepositHeadR\vdepositHead\x12:\n" +
 	"\bmoved_to\x18\n" +
-	" \x01(\x0e2\x1f.urnetwork.sidecar.EvsStoreModeR\amovedTo\"\x98\x01\n" +
+	" \x01(\x0e2\x1f.urnetwork.sidecar.EvsStoreModeR\amovedTo\x12\x1a\n" +
+	"\barriving\x18\v \x01(\bR\barriving\"\x98\x01\n" +
 	"\x0fEvsQuotaRefusal\x12\x1b\n" +
 	"\tlimit_key\x18\x01 \x01(\tR\blimitKey\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x03R\x05limit\x12\x12\n" +

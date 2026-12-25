@@ -15,6 +15,7 @@ import (
 	"time"
 )
 
+// The digest's hex, as the list spells it.
 func testFeaturedSha256(data []byte) string {
 	digest := sha256.Sum256(data)
 	return hex.EncodeToString(digest[:])

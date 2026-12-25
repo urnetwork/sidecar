@@ -99,7 +99,9 @@ func (self *SidecarConfigFollower) bindRecord(config *ConfigClient) (func(), err
 		return nil, err
 	}
 	removeEntries := config.AddEntryCallback(func(*SidecarAuthorityEntry) { record.writer.signal() })
+	stopLostReads := self.bindLostReads(config, record.writer.sidecarId)
 	return func() {
+		stopLostReads()
 		removeEntries()
 		stopRepoIndex()
 		stopIndex()

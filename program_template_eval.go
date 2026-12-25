@@ -8,7 +8,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"maps"
 	"math"
 	"slices"
@@ -218,27 +217,26 @@ type templateEvalRun struct {
 	counts   PickerCounts
 }
 
-// Takes the step of every run of a batch at the same time, and answers the first error, which stops the others.
+// Takes the step of every run of a batch at the same time, and answers the error of the first to fail, which stops the
+// others. What they answer afterwards is dropped: one stopped as it claimed its session says that the store gave no
+// answer, which would pass for what broke.
 func templateEvalBatch(ctx context.Context, first, last int, step func(ctx context.Context, at int) error) error {
-	stepping, stop := context.WithCancel(ctx)
-	defer stop()
-	errs := make([]error, last-first)
+	stepping, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var failed error
+	var failing sync.Once
 	var steps sync.WaitGroup
 	for at := first; at < last; at++ {
 		steps.Go(func() {
-			if errs[at-first] = step(stepping, at); errs[at-first] != nil {
-				stop()
+			if err := step(stepping, at); err != nil {
+				failing.Do(func() {
+					failed = err
+					stop(err)
+				})
 			}
 		})
 	}
 	steps.Wait()
-	// the first to fail stopped the others, whose own errors say only that
-	var failed error
-	for _, err := range errs {
-		if err != nil && (failed == nil || errors.Is(failed, context.Canceled)) {
-			failed = err
-		}
-	}
 	return failed
 }
 
