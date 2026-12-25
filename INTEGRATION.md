@@ -15551,8 +15551,8 @@ evs; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
 The eval suite mines tasks from merged pull requests whose tests the agent never sees, runs three arms, no rule, the
 rule and a rewording, at least 3 times each, computes a paired, clustered 95% interval with its smallest detectable
-effect stated first, and reports helps, hurts, costs more for nothing, or no detectable difference, with cost and time
-per solved task; the report goes into the rule's pull request.
+effect stated first, and reports helps, hurts, rarely opened, costs more for nothing, or no detectable difference, with
+cost and time per solved task; the report goes into the rule's pull request.
 
 **Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; two AGENTS.md rules, one naming
 the repository's test command and one saying "write clean code"; ScriptedModel arms scripted so the first rule raises
@@ -15571,6 +15571,8 @@ success and the second changes nothing but cost.
 - The statistics are the template's own: per-task means first, differences paired by task, errors clustered by module,
   never single runs pooled as independent.
 - The tasks' tests never enter the agent's context, and the runs stay in the enclave.
+- A skill opened in fewer than half of its known runs, with no effect either way, is *rarely opened*: its text isn't
+  judged, and no pull request proposes removing it (DESIGN-COMPUTE §54.3).
 
 **Also:** With 8 usable pull requests the report gives no verdict but "no detectable difference", with the effect it
 could have detected.
@@ -19816,7 +19818,8 @@ pack.
 *P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-114, CO-93, CO-59*
 
 With drafts on, the eval suite's drafting model writes up to two drafts of a rule from the rule-as-written arm's runs of
-a quarter of the tasks, with which of them passed and never their tests; the arms measure each draft on the other tasks; a draft that helps
+a quarter of the tasks, with which of them passed, opened the skill or hit a limit, and never their tests; each command
+a draft relies on runs first; the arms measure each draft on the other tasks; a draft that helps
 goes into a pull request with its report, and nothing changes until the person taps.
 
 **Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; an AGENTS.md rule, "run `npm test`
@@ -19825,8 +19828,8 @@ draft, which says where the fixtures live, raises success, and the other changes
 
 1. The preview shows the drafts' arms and what they add to the run's cost; the cost passes the run's budget, and Dana
    raises it once, kind 21.
-2. The drafting model reads the rule-as-written runs of 9 tasks, named in the report, and none of their tests or
-   results; it writes two drafts, one on how the agents work and one on what this repository needs.
+2. The drafting model reads the rule-as-written runs of 9 tasks, named in the report, the failed ones first, with
+   whether each passed and hit a limit, and none of their tests or the tests' output; it writes two drafts, one on how the agents work and one on what this repository needs.
 3. The arms run the other 27 tasks: the second draft helps against the rule as written, +9 points, its interval clear of
    the margin; the first is no detectable difference at a higher cost.
 4. A pull request on the template's own branch carries the helping draft's diff and its report, "Drafted from 9 tasks,
