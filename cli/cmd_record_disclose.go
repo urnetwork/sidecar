@@ -360,7 +360,7 @@ func runUrRecordDisclose(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return err
 	}
 	if urOptionBool(options, "--dry-run") {
-		printUrRecordDisclosePlan(cli.stdout, plan)
+		printUrRecordDisclosePlan(cli.printed(), plan)
 		return nil
 	}
 	tty, err := cli.openTty()

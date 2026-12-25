@@ -143,8 +143,9 @@ type SidecarConfigFollowerSettings struct {
 	// How long one read of api's genesis for first use may take: 60 s, a follow's (ConfigClientSettings.FollowTimeout).
 	// Must be positive.
 	AnchorReadTimeout time.Duration
-	// How long the key client may take to give one of the config repo's generation keys: 10 s. A key it does not give
-	// in time reads as one not held. Must be positive.
+	// How long the key client may take to give one of the config repo's generation keys, or to read the listing of its
+	// generations for a base's plan (sidecar_config_bridge_fold.go): 10 s. A key it does not give in time reads as one
+	// not held, and a listing as one not read. Must be positive.
 	RepoKeyTimeout time.Duration
 	// Whether a sidecar whose enrollment recorded no anchor trusts the first genesis api serves (§5.6's genesis row): a
 	// ur device's, from ur login or ur connect, which shows its SafetyNumber for its admitter to compare. False follows
@@ -1295,7 +1296,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		// join alone (QD-817)
 		clientArgs.Joiner = joiner
 	}
-	clientArgs.HeldRepoKey = self.sidecar.GkmHeldKey
+	clientArgs.HeldRepoKey = self.sidecar.GkmReadKey
 	left, err := self.leftLogStore(directory, store, genesisChain)
 	if err != nil {
 		return nil, err
@@ -1337,11 +1338,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
 			BeforeBase:  self.sidecar.movedAgainBeforeBase,
-		}
-		// a writer folds the bridge ledger where the readers of its heads check that fold, which the follower's own judge
-		// does not (BridgeBodyJudge.ReadHead); until then the rules stay above the fold (ConfigWriter.bridgeFold)
-		if judge := client.logSettings.BridgeBodyJudge; judge != nil && judge.ReadHead != nil {
-			args.BridgeFold = judge.Fold
+			// the writer folds the bridge ledger where this device checks it in the heads of others; else the rules stay
+			// above the fold (ConfigWriter.bridgeFold)
+			BridgeFoldFor: self.bridgeFoldFor(client),
 		}
 		if generalWriter {
 			writer, err := NewConfigWriter(client.ctx, args)

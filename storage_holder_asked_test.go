@@ -11,6 +11,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The key of a value a test's context carries.
 type storageHolderAskedTestKey struct{}
 
 // A daemon that has just started has asked its store's holder nothing yet: storage.status says that nobody was asked, and

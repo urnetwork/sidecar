@@ -562,7 +562,14 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 	}
 	if args.HeldRepoKey != nil && self.logSettings.BridgeBodyJudge == nil {
 		copied := *self.logSettings
-		copied.BridgeBodyJudge = &BridgeBodyJudge{RepoKeyAt: self.heldConfigKey}
+		judge := &BridgeBodyJudge{RepoKeyAt: self.heldConfigKey}
+		if args.Heads != nil && copied.AclSpendCheck != nil {
+			// it checks each head's bridge ledger, and a writer on it folds one (DESIGN-DETAILS 12.2.3). A log with no
+			// spend check refuses every approval, so its own fold would differ from an honest writer's: it takes the
+			// heads' rows unchecked, as a forwarding role does
+			judge.ReadHead = self.judgedHead
+		}
+		copied.BridgeBodyJudge = judge
 		self.logSettings = &copied
 	}
 	if err := self.restoreVetoes(); err != nil {
@@ -627,7 +634,12 @@ func (self *ConfigClient) heldHead(state *ConfigState) *ConfigHead {
 	if base == nil {
 		return nil
 	}
-	if held := self.localHead.Load(); held != nil && base.GetConfigVersion() == held.version && bytes.Equal(base.GetConfigHeadSha256(), held.chain[:]) {
+	return self.heldHeadAt(base.GetConfigVersion(), base.GetConfigHeadSha256())
+}
+
+// heldHead of the head at configVersion whose chain value is configHeadSha256.
+func (self *ConfigClient) heldHeadAt(configVersion uint64, configHeadSha256 []byte) *ConfigHead {
+	if held := self.localHead.Load(); held != nil && configVersion == held.version && bytes.Equal(configHeadSha256, held.chain[:]) {
 		return held.head
 	}
 	if self.args == nil {
@@ -636,9 +648,21 @@ func (self *ConfigClient) heldHead(state *ConfigState) *ConfigHead {
 	if local, ok := self.args.Heads.(interface {
 		CachedConfigHead(uint64, []byte) *ConfigHead
 	}); ok {
-		return local.CachedConfigHead(base.GetConfigVersion(), base.GetConfigHeadSha256())
+		return local.CachedConfigHead(configVersion, configHeadSha256)
 	}
 	return nil
+}
+
+// The previous base's head as the check of the next one's bridge ledger reads it (BridgeBodyJudge.ReadHead): the one
+// this device holds, else read as any base's is, within one follow's time. It runs inside a follow, past the read of
+// the head it checks, and a head it cannot read withholds that base until a later follow reads both.
+func (self *ConfigClient) judgedHead(configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	if held := self.heldHeadAt(configVersion, configHeadSha256); held != nil {
+		return held, nil
+	}
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.FollowTimeout)
+	defer cancel()
+	return self.args.Heads.ReadConfigHead(ctx, configVersion, configHeadSha256)
 }
 
 // The newest state this client verified, the log a full start is still building included: while its pages apply,

@@ -897,6 +897,7 @@ func (self *gkmFakeApi) DropKeys(ctx context.Context, repoId sidecar.Id, since u
 	return self.dropKeys("DropKeys", repoId, since, false)
 }
 
+// The keys of since and every later generation dropped.
 func (self *gkmFakeApi) DropKeysFrom(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
 	return self.dropKeys("DropKeysFrom", repoId, since, true)
 }
