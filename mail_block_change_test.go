@@ -7,10 +7,13 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Dana unblocks a sender, and then changes her mind about another card, just as one of her devices writes the same
@@ -204,5 +207,50 @@ func TestMailBlockSharesAreFiledByOneDevice(t *testing.T) {
 	ahead.SharesUntil = first.clock.Now().Add(time.Hour).UnixMilli()
 	if err := ahead.claimShares(ctx, first.vault, testMailVaultDeviceId); err != nil || ahead.SharesBy != testMailVaultDeviceId {
 		t.Fatalf("a claim an hour ahead held the shares: %v", err)
+	}
+}
+
+// The device that filed the block set's repo was removed before evs placed it, or another creator holds its id. Every one
+// of her devices reads that id in the receipt, so one gives the set another and the rest go on with that one. A repo that
+// may stand yet keeps its id.
+func TestMailBlockTakesAnotherRepoWhereNobodyMakesTheFirst(t *testing.T) {
+	ctx, store := t.Context(), newMailVaultTestStore()
+	first := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	second := newMailVaultTestDevice(t, store, testMailVaultOtherId, nil)
+	read := func(device *mailVaultTestDevice) *mailBlockPublication {
+		t.Helper()
+		publication, err := device.vault.blockPublication(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return publication
+	}
+	mine := read(first)
+	if err := mine.claimShares(ctx, first.vault, testMailVaultDeviceId); err != nil {
+		t.Fatal(err)
+	}
+	filed, late := mine.Repo, read(second)
+	for _, readErr := range []error{nil, errGkmGroupUnformed, ErrGkmKeyMissing, errors.New("evs is away")} {
+		if err := mine.renewRepo(ctx, first.vault, readErr); err != readErr || mine.Repo != filed {
+			t.Errorf("a read that ended with %v gave the set repo %s in place of %s: %v", readErr, mine.Repo, filed, err)
+		}
+	}
+	abandoned := fmt.Errorf("%w: %w", errDeviceSealRepoAbandoned, ErrGkmKeyMissing)
+	if err := mine.renewRepo(ctx, first.vault, abandoned); !errors.Is(err, errDeviceSealConflict) || mine.Repo == filed {
+		t.Fatalf("a repo nobody makes was kept: %v", err)
+	}
+	if err := late.renewRepo(ctx, second.vault, abandoned); !errors.Is(err, ErrMailStoreConflict) {
+		t.Fatalf("a second device gave the set a third repo: %v", err)
+	}
+	standing := read(second)
+	if standing.Repo != mine.Repo {
+		t.Fatalf("one device publishes to %s and the other to %s", mine.Repo, standing.Repo)
+	}
+	if err := standing.claimShares(ctx, second.vault, testMailVaultOtherId); err != nil {
+		t.Errorf("the claim on the first repo's shares held up the second's: %v", err)
+	}
+	placed := &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED}
+	if err := standing.renewRepo(ctx, second.vault, placed); !errors.Is(err, errDeviceSealConflict) || standing.Repo == mine.Repo {
+		t.Errorf("an id another creator holds was kept: %v", err)
 	}
 }

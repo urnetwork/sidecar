@@ -60,14 +60,19 @@ func TestCloudAwsHoldsAreNotRefusedAccess(t *testing.T) {
 
 // The cloud's words are one printable line within the bound, or none.
 func TestCloudWordsArePrintableOrNone(t *testing.T) {
+	limit := DefaultCloudGcpSettings().ReasonMaxByteCount
+	if aws := DefaultCloudAwsSettings().ReasonMaxByteCount; aws != limit || limit != 256 {
+		t.Fatalf("a status carries %d bytes of AWS's words and %d of Google's", aws, limit)
+	}
 	for words, want := range map[string]string{
-		" Billing is disabled. ": "Billing is disabled.",
-		"two\nlines":             "",
-		"\x1b[2Jcleared":         "",
-		"\xff":                   "",
-		strings.Repeat("a", cloudWordsMaxByteCount+1): "",
+		" Billing is disabled. ":     "Billing is disabled.",
+		"two\nlines":                 "",
+		"\x1b[2Jcleared":             "",
+		"\xff":                       "",
+		strings.Repeat("a", limit+1): "",
+		strings.Repeat("a", limit):   strings.Repeat("a", limit),
 	} {
-		if got := cloudWords(words); got != want {
+		if got := cloudWords(words, limit); got != want {
 			t.Errorf("%q reads as %q, want %q", words, got, want)
 		}
 	}

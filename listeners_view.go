@@ -758,7 +758,12 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 	if !ok {
 		return nil, ErrSidecarNoIdentity
 	}
-	self.listing <- struct{}{}
+	// behind the listings before it, no longer than the caller waits
+	select {
+	case self.listing <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	defer func() { <-self.listing }()
 	if err := self.lease(); err != nil && !errors.Is(err, ErrListenersRepoNoState) {
 		self.log.Warningf("[listeners] the view's lease was not taken; it is tried again at the next list")

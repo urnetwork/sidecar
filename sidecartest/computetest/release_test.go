@@ -96,7 +96,7 @@ func releaseGet(t *testing.T, client *http.Client, address string) (int, []byte,
 		return 0, nil, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1024*1024))
 	return response.StatusCode, body, err
 }
 
@@ -355,7 +355,7 @@ func TestFakeInstallScriptFillsBothPins(t *testing.T) {
 // Every fault changes what its reader gets, counts it, and stops at its count.
 func TestFakeFileSiteFaults(t *testing.T) {
 	site, err := computetest.NewFakeFileSite(&computetest.FakeFileSiteArgs{
-		Settings: &computetest.FakeFileSiteSettings{ChunkByteCount: 1024, EndlessMaxByteCount: 1 << 30},
+		Settings: &computetest.FakeFileSiteSettings{ChunkByteCount: 1024, EndlessMaxByteCount: 1024 * 1024 * 1024},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -524,7 +524,7 @@ func TestFakeFileSiteFaultsCountWhereTheyAct(t *testing.T) {
 // An endless answer goes on as long as its reader does, and a reader with no bound is a failure and never a full disk.
 func TestFakeFileSiteEndlessAnswer(t *testing.T) {
 	// less than a connection's buffers hold would blame the bounded reader for what the kernel took
-	maxByteCount := int64(64 << 20)
+	maxByteCount := int64(64 * 1024 * 1024)
 	site, err := computetest.NewFakeFileSite(&computetest.FakeFileSiteArgs{
 		Settings: &computetest.FakeFileSiteSettings{ChunkByteCount: 32 * 1024, EndlessMaxByteCount: maxByteCount},
 	})
@@ -557,7 +557,7 @@ func TestFakeFileSiteEndlessAnswer(t *testing.T) {
 	if err := site.Err(); err != nil {
 		t.Fatalf("a bounded reader: %v", err)
 	}
-	if count, err := read(1 << 30); err == nil || maxByteCount+32*1024 < count {
+	if count, err := read(1024 * 1024 * 1024); err == nil || maxByteCount+32*1024 < count {
 		t.Fatalf("an unbounded reader read %d: %v", count, err)
 	}
 	if err := site.Err(); !errors.Is(err, computetest.ErrFakeFileUnbounded) || fault.Acted() != 2 {

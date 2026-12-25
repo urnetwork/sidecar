@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -22,7 +23,9 @@ type unhintedTestWorld struct {
 	started time.Time
 	// the route's next page, nil while the service gives no answer
 	versions map[string]uint64
-	epoch    uint64
+	// how long each answer takes
+	hold  time.Duration
+	epoch uint64
 	// how long after the start each request came, since the last take
 	asked []time.Duration
 }
@@ -44,6 +47,9 @@ func newUnhintedTestWorld(t *testing.T, interval time.Duration, versions map[str
 
 func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
 	self.asked = append(self.asked, time.Since(self.started))
+	if 0 < self.hold {
+		<-time.After(self.hold)
+	}
 	if self.versions == nil {
 		return nil, errors.New("no answer")
 	}
@@ -156,6 +162,21 @@ func TestPushFeedAsksASilentServiceEverLess(t *testing.T) {
 		}
 		world.versions = map[string]uint64{PushTopicCore: 1}
 		requireUnhintedAsks(t, "answered again", world.pass(330*time.Second), at(1500, 1515, 1530)...)
+	})
+}
+
+// A person who turns to the page while a request hangs is asked for as soon as it fails, not after its backoff.
+func TestPushFeedAsksForAPersonWhoTurnedWhileARequestHung(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newUnhintedTestWorld(t, 15*time.Second, nil)
+		defer world.feed.close()
+		requireUnhintedAsks(t, "at start", world.take(), 0)
+		world.hold = 40 * time.Second
+		requireUnhintedAsks(t, "a request that hangs", world.pass(time.Second), time.Second)
+		requireUnhintedAsks(t, "they turn to the page", world.setUnhinted(true))
+		world.pass(5 * time.Second)
+		world.hold = 0
+		requireUnhintedAsks(t, "it fails", world.pass(35*time.Second), 41*time.Second)
 	})
 }
 
@@ -404,6 +425,22 @@ func TestPushPageOfCoresClockKeepsNothing(t *testing.T) {
 	action = machine.reset(map[string]uint64{PushTopicCore: 200, PushTopicTeam: 4}, machine.inputCount)
 	if !action.changed {
 		t.Error("a team version is not kept")
+	}
+}
+
+// A page whose socket is refused learns at a versions page that its account was closed or its session ended: the 401 asks
+// for a refresh, and the refresh's refusal ends the generation, so the page says that it is signed out and asks no more. A
+// native client hears it from the platform (TestUnavailableCloseDuringTheStartAsksForNothing holds it to that).
+func TestAPageWithoutASocketEndsWithItsAccount(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestRefusingSidecarPlatform(connect.AuthorizationCloseUnavailable)
+	settings := testSidecarSettings(platform)
+	settings.ProtocolSettings.UnhintedRefetchInterval = 15 * time.Second
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	atRefusal := atStatus(SidecarStateUnenrolled, 1)
+	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return atRefusal(status) && status.Reason != "" })
+	if status.Reason != SidecarReasonRefused {
+		t.Errorf("reason %q", status.Reason)
 	}
 }
 

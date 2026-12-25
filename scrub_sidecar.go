@@ -197,7 +197,7 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 
 // The secrets a write to a repo other people read is refused for (DESIGN §16.7, DESIGN-COMPUTE §37.21's shared row):
 // every match the person has not kept, and each value of their list no rule would find. It fails closed: a list that is
-// not there to ask is an error, and one that does not read answers a match for any text, so the write is refused.
+// not there to ask, or that does not read, is an error, never a match, for a match is what a person may send anyway.
 func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	redactor, err := NewRedactor(rand.Reader)
 	if err != nil {
@@ -210,7 +210,11 @@ func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	if list != nil {
 		redactor.SetList(list, func() bool { return self.redactionsApply(list) })
 	}
-	return redactor.Scan(text), nil
+	matches := redactor.Scan(text)
+	if slices.ContainsFunc(matches, func(match RedactMatch) bool { return match.Rule == scrubListUnavailableRule }) {
+		return nil, ErrRedactionListUnavailable
+	}
+	return matches, nil
 }
 
 // Counts the bodies this device may read: what the vault took since its last

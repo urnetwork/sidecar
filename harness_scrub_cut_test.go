@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Texts that are cut, checked whole before the cut, so that no part of a hidden value shows.
+
 import (
 	"context"
 	"crypto/rand"

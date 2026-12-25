@@ -148,6 +148,23 @@ type RemoteHarnessListEntry struct {
 type RemoteHarnessList struct {
 	Harnesses []*RemoteHarnessListEntry `json:"harnesses"`
 	NotBuilt  []string                  `json:"not_built"`
+	// The configuration the list was read under, where the enclaves' settings could not be read.
+	unread *ConfigState
+}
+
+// The name of the harness that writes as selected, "device:<sidecar id>". While the enclaves' settings cannot be read, one
+// that the signed configuration names an enclave's is not refused: whoever asks waits for them.
+func (self *RemoteHarnessList) joinName(selected string, targets map[string]RemoteHarnessTarget) (string, error) {
+	name, err := sshJoinHarnessName(selected, targets)
+	if err == nil || self.unread == nil {
+		return name, err
+	}
+	if writer, invalid := ParseId(strings.TrimPrefix(selected, "device:")); invalid == nil {
+		if row := self.unread.SidecarRow(writer); row != nil && configRowEnclave(row) && row.GetRevokedAt() == 0 {
+			return "", errRemoteHarnessUnread
+		}
+	}
+	return "", err
 }
 
 // Resolve the current signed member without accepting one from a remote
@@ -212,7 +229,7 @@ func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSet
 
 // Whether this device waits for the consent of the member an Admin admitted it
 // for, by the configuration it last verified.
-func (self *Sidecar) deviceUnconsented() bool {
+func (self *Sidecar) DeviceUnconsented() bool {
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
 	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
@@ -235,7 +252,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 	if !ok || (expected != (Id{}) && member != expected) {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
 	}
-	if self.deviceUnconsented() {
+	if self.DeviceUnconsented() {
 		return nil, nil, nil, ErrDeviceUnconsented
 	}
 	scope, err := self.CaptureMemberTeamScope(ctx, member)
@@ -276,7 +293,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 		if errors.Is(err, errRemoteHarnessUnread) && !strings.HasPrefix(selected, "enclave:") {
 			// the devices are listed without them, and the list says so; only an enclave that was asked for is an error
 			enclaves, err = nil, nil
-			list.NotBuilt = append(list.NotBuilt, "enclaves")
+			list.NotBuilt, list.unread = append(list.NotBuilt, "enclaves"), state
 		}
 		if err != nil {
 			return nil, nil, nil, err
@@ -305,7 +322,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 		}
 	}
 	if _, joining := ctx.Value(sshJoinTarget{}).(Id); joining {
-		selected, err = sshJoinHarnessName(selected, targets)
+		selected, err = list.joinName(selected, targets)
 		if err != nil {
 			return nil, nil, nil, err
 		}

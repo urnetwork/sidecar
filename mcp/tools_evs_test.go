@@ -797,6 +797,38 @@ func TestMemberImportedAndRefusedVersions(t *testing.T) {
 	}
 }
 
+// A file that is not text answers in base64, in which no rule reads anything, so its own bytes are checked: one holding
+// the daemon's credential or a token form is refused through evs_read and ur://evs alike, and any other reads whole.
+func TestEvsReadRefusesACredentialInABinaryFile(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	signer := env.tools.identity.SidecarId
+	fine := "\xff\xfe\x00 an image of nothing"
+	files := map[string]string{
+		"credential.bin": "\xff\xfe\x00" + string(testToolCredential),
+		"hex.bin":        "\xff\xfe\x00" + hex.EncodeToString(testToolCredential),
+		"token.bin":      "\xff\xfe\x00\nur_sk_" + "synthetic0value\n",
+	}
+	for path, content := range files {
+		env.putWith(env.general, path, content, signer, testEvsCleanProvenance())
+	}
+	env.putWith(env.general, "fine.bin", fine, signer, testEvsCleanProvenance())
+	for path, content := range files {
+		encoded := base64.StdEncoding.EncodeToString([]byte(content))
+		read := env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"repo": env.general.String(), "path": path})
+		wantMcpError(t, read, McpCodeResultRefused, "")
+		resource := conn.call("resources/read", map[string]any{"uri": McpEvsUri(env.general, path)})
+		if resource.Error == nil || strings.Contains(string(resource.Result), encoded) || strings.Contains(string(read.Result), encoded) {
+			t.Errorf("%s: ur://evs answered %+v", path, resource.Error)
+		}
+	}
+	out := &mcpEvsReadOut{}
+	testViewData(t, env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"repo": env.general.String(), "path": "fine.bin"}), out)
+	if out.Encoding != "base64" || out.Content != base64.StdEncoding.EncodeToString([]byte(fine)) {
+		t.Errorf("a file with no secret read as %s %q", out.Encoding, out.Content)
+	}
+}
+
 // A taint that cannot be written fails the read, and nothing of the version returns.
 func TestFailedTaintFailsRead(t *testing.T) {
 	env := newTestEvsToolEnv(t)
