@@ -8,7 +8,8 @@
 //	           address drawn at random or chosen by `ur tun ip <ip>`; the ledger's first claim in log order wins
 //	team       hosted in a Team with roles of its own (team_roles.go; owner decisions 909, 911): a device's address drawn
 //	           at random in its first role's range and refused while that is full, one with no role past every role's;
-//	           a chosen one held to the same; an address held already stays, whatever its device's roles become
+//	           a chosen one held to the same; an address held already moves with its device's first role where the
+//	           network turned moves on (bridge_address_move.go), and stays elsewhere
 //	community  Community, island or network store: the block derived from the network's id (CommunityBridgeBlock), the
 //	           first head at an island's Genesis taking it and a writer's next head taking it where a head holds none;
 //	           a host's address its first derivation that no other sidecar holds, a taken one moving to the next i;

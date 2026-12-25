@@ -170,6 +170,8 @@ func TestEvsVersioningForRefusesNoSettingAndKeepsWhatItCannotRead(t *testing.T) 
 // list format2, and false at once while the client reaches a held store, whose holder keeps format 2 off.
 func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
 	client := &EvsClient{http: &evsHttp{baseUrl: "https://evs.example"}, pins: &EvsPinStore{}}
+	// going over to the hosted store asks for the subscriptions' leases again
+	client.subscriber = newEvsSubscriber(client)
 	if client.Format2Admitted() {
 		t.Error("admitted with no source")
 	}

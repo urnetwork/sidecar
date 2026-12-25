@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A receiver's lease of the block set and its tries for it (mail_block_watch.go).
+
 import (
 	"context"
 	"errors"

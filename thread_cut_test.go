@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A thread's words, read whole for secrets before they are cut.
+
 import (
 	"strings"
 	"testing"

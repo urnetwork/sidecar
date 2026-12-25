@@ -80,6 +80,13 @@ var (
 	ErrEvsVersionRule = errors.New("evs: version off the rule")
 )
 
+// Whether err holds the finding that a store showed two histories of a ref, or an older one than this device has seen. An
+// error may join it with a cut or late answer, or with a cancel, which a store that lies can cause: what a person is told
+// asks this first.
+func EvsForkFound(err error) bool {
+	return errors.Is(err, ErrEvsPinLower) || errors.Is(err, ErrEvsPinFork) || errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsHeadForked)
+}
+
 // Format 2's verdicts on a version (evs_verify_format2.go).
 var (
 	// A version whose versioning §11.7's refused row does not allow where it sits: refused, with an alarm.
@@ -298,6 +305,12 @@ func EvsRepoKindRecordClass(kind protocol.RepoKind) bool {
 		kind != protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
+// The kinds of a Team's own two repos, one live a network under an id its log names: its directory and its record (§8.8).
+// Any of their admins finishes one whose creator left it unplaced or keying.
+func EvsRepoKindTeams(kind protocol.RepoKind) bool {
+	return kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+}
+
 // Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and those its kind
 // gives it (evsKindAdmin). In the network's admin inbox a row counts only while it names an untagged device of an Owner
 // or Admin, as aclRepoState.administeredBy has it (§15.8), so one that outlived its member's role erases, drops, moves
@@ -429,7 +442,7 @@ func (self *EvsVerifier) VerifyStatement(ctx context.Context, statementBytes []b
 	if len(identityKey) == 0 {
 		return nil, fmt.Errorf("%w: a signer the state never admitted", ErrEvsStatementRefused)
 	}
-	if err := statement.Verify(identityKey); err != nil {
+	if err := self.client.signatures.verify(statement, identityKey); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %w", ErrEvsStatementRefused, err)
 	}
 	if unsupported != nil {

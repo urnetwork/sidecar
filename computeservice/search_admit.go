@@ -107,6 +107,8 @@ type computeSearchTestDeps struct {
 	acl func(caller *ComputeCaller) computeSearchAcl
 	// compute_search_flag, in place of the Env's.
 	flags computeSearchFlagStore
+	// The day's charges, in place of the Env's.
+	charges computeSearchChargeDayStore
 }
 
 // One engine's web search: the admission, its stores, the suspension and the report loop. Safe for concurrent use.

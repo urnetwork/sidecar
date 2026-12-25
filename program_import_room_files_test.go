@@ -194,7 +194,7 @@ func TestProgramImportBoundsAreSettings(t *testing.T) {
 
 	owner := *newImportSetupFixture(t).owner
 	settings := *DefaultProgramSettings()
-	settings.ImportSetups = &ProgramImportSetupSettings{RecordMaxCount: 1, RecordTimeout: time.Hour, RecordMaxByteCount: 1 << 20}
+	settings.ImportSetups = &ProgramImportSetupSettings{RecordMaxCount: 1, RecordTimeout: time.Hour, RecordMaxByteCount: 1024 * 1024}
 	owner.settings = &settings
 	program, _ := testProgramImportDefinition(t)
 	for i := range 3 {

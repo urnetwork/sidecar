@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The island a device begins once a store left it (storage_leave.go).
+
 import (
 	"bytes"
 	"net/http"

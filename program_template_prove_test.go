@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a run measures of each fix and of each new test (program_template_prove.go).
+
 import (
 	"context"
 	"crypto/sha256"

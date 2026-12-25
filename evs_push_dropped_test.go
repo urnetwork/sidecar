@@ -1,5 +1,7 @@
 package sidecar
 
+// Reads of a push whose segment a drop took versions from (evs_push_dropped.go).
+
 import (
 	"bytes"
 	"context"

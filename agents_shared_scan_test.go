@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The secrets check of an agent's message that other people's agents read.
+
 import (
 	"bytes"
 	"errors"

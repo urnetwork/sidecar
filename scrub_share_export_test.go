@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The pass that shares a redaction list, for the tests outside the package.
+
 import (
 	"context"
 	"reflect"

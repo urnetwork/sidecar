@@ -305,6 +305,12 @@ func (self *sidecarGeneration) startCoreSyncWithLock() {
 	}
 }
 
+// Whether api is asked for core now, and its answer stands: while the client is connected, and on a page while it is not
+// too, as its requests may pass where its socket is refused. A page that is truly offline gets no answer.
+func (self *sidecarGeneration) asksCore(request sidecarCoreRequest) bool {
+	return request.online || self.coreByRequests
+}
+
 // Reconnects, resets and hourly versions pages request the latest gates. A failed fetch leaves them unknown and
 // retries on the push client's backoff. A late answer cannot undo an intervening notice or disconnect.
 func (self *sidecarGeneration) runCoreSync() {
@@ -316,7 +322,7 @@ func (self *sidecarGeneration) runCoreSync() {
 	for self.ctx.Err() == nil {
 		request, changed := self.core.requests.Get()
 		var retry <-chan time.Time
-		if request.online {
+		if self.asksCore(request) {
 			start := clock.Now()
 			ctx, cancel := context.WithCancel(self.ctx)
 			stop := clock.AfterFunc(self.sidecar.settings.ProtocolSettings.DefaultCallTimeout, cancel)
@@ -354,7 +360,7 @@ func (self *sidecarGeneration) runCoreSync() {
 func (self *sidecarGeneration) currentCore() *SidecarSyncCore {
 	answer := self.core.answer.Load()
 	request := self.core.requests.Value()
-	if answer == nil || self.ctx.Err() != nil || !request.online || answer.revision != request.revision {
+	if answer == nil || self.ctx.Err() != nil || !self.asksCore(request) || answer.revision != request.revision {
 		return nil
 	}
 	age := self.sidecar.clock.Now().Sub(answer.fetched)

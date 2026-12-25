@@ -199,7 +199,8 @@ type harnessContainerTool interface {
 
 // Asks the person for a private run's crossing into the agents' container before the call takes room on a host, which
 // other runs' calls wait for, and before a call with background: true becomes a job, whose run goes on. The tool still
-// crosses as it starts, and takes this yes there while the enclave is as they saw it.
+// crosses as it starts, and takes this yes there while the enclave is as they saw it. So does an attempt the host makes
+// again.
 func (self *HarnessCall) crossAhead(ctx context.Context, tool HarnessTool, args []byte) error {
 	container, ok := tool.(harnessContainerTool)
 	if !ok || self.run.crossingRole() == nil || !container.entersContainer(args) {

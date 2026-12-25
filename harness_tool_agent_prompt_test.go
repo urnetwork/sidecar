@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The agent prompt tool, to an enclave's agent and from a tainted run (harness_tool_agent_prompt.go).
+
 import (
 	"context"
 	"errors"

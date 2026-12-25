@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A shared write held to its person's redaction list (scrub_sidecar.go).
+
 import (
 	"crypto/rand"
 	"errors"

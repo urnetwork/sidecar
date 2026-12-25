@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The TLS a mail app meets at the daemon's listeners (mail_app_tls.go).
+
 import (
 	"crypto/tls"
 	"net"

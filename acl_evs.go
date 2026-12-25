@@ -119,7 +119,7 @@ type AclEvsAccess struct {
 	ReceiptsOnly bool
 	// The admin among Rights, and the write it brings, come from its member's role alone, in the Team record (§8.8's
 	// team_record row): no RepoAdmin, RepoGrant or rule gives the sidecar a write there. Its record goes on depositing
-	// its entries while a device that writes there by a row stands (recordKeepsStream).
+	// its entries while a device that administers it by a row stands (recordKeepsStream).
 	ByRole bool
 	AclDecision
 }
@@ -562,26 +562,27 @@ func (self *AclState) TeamRecordRoleAdmin(sidecarId Id) bool {
 	return sidecar != nil && self.teamRecordRoleAdmin(sidecar)
 }
 
-// Whether a sidecar that stands at now writes the repo by more than its member's role: the Team record's creator, one a
-// RepoAdmin names, or one a RepoGrant or a rule lets write. The admins the access log names are asked first, since the
-// creator's device answers for nearly every Team.
-func (self *AclState) repoWrittenByRow(repoId Id, now time.Time) bool {
+// Whether a sidecar that stands at now administers the repo and writes it by more than its member's role: the Team
+// record's creator, one a RepoAdmin names, or one a rule or a RepoGrant gives as much. One that only writes is none: an
+// indexer takes deposits in and expires nothing, so a record left to it would keep every entry for good. The admins the
+// access log names are asked first, since the creator's device answers for nearly every Team.
+func (self *AclState) repoAdministeredByRow(repoId Id, now time.Time) bool {
 	repo := self.repos[repoId]
 	if repo == nil {
 		return false
 	}
 	nowMs := now.UnixMilli()
-	writes := func(sidecar *aclSidecarState) bool {
+	administers := func(sidecar *aclSidecarState) bool {
 		access := self.sidecarEvsAccess(sidecar, repoId, AclTokenAudienceEvs, nowMs)
-		return access.Rights.Has(AclEvsWrite) && !access.ByRole
+		return access.Rights.Has(AclEvsAdmin) && !access.ByRole
 	}
 	for adminId := range repo.admins {
-		if sidecar := self.sidecarState(adminId); sidecar != nil && writes(sidecar) {
+		if sidecar := self.sidecarState(adminId); sidecar != nil && administers(sidecar) {
 			return true
 		}
 	}
 	for i := range self.sidecars {
-		if writes(&self.sidecars[i]) {
+		if administers(&self.sidecars[i]) {
 			return true
 		}
 	}

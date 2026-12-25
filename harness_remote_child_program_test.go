@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// An enclave's read of the program that started an agent in it (harness_remote_child_program.go).
+
 import (
 	"errors"
 	"sync/atomic"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A template's runs over its person's git host, for the tests outside the package.
+
 import (
 	"context"
 	"maps"

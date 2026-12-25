@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The secrets check of what is sent to support (support_scan.go).
+
 import (
 	"crypto/rand"
 	"encoding/base64"

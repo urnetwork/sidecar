@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A prune of git-lfs objects while a store's merge brings branches that need them.
+
 import (
 	"bytes"
 	"context"

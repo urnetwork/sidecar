@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The names a statement gives the member's enclaves (enclave_compute_labels.go).
+
 import (
 	"context"
 	"slices"

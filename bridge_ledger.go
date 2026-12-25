@@ -104,6 +104,11 @@ type BridgeLedgerSettings struct {
 	// How long a released overlay address routes to no new holder, by the log's time (§17.4, I-14): 30 days.
 	// Non-positive is the default.
 	AddressTombstoneTimeout time.Duration
+	// The most addresses one standing host may have left by moving (§17.4's Role ranges) whose tombstones still hold:
+	// 8, so no device can fill a range or the block by moving through it. Past them a move is void unless it goes back
+	// to one of them. Every reader of a network reads the default, since a verdict rides on it. Non-positive is the
+	// default.
+	AddressMoveHoldMaxCount int
 	// The longest drain a route's or map's drain_seconds may name (§17.8's disposition): 3,600 s. Non-positive is the
 	// default.
 	DrainMaximum time.Duration
@@ -128,6 +133,7 @@ func DefaultBridgeLedgerSettings() *BridgeLedgerSettings {
 		GenerationFormGrace:      time.Hour,
 		UnformedVoidWaitMargin:   30 * time.Minute,
 		AddressTombstoneTimeout:  30 * 24 * time.Hour,
+		AddressMoveHoldMaxCount:  8,
 		DrainMaximum:             time.Hour,
 		BodyListMaxCount:         64,
 		SiteIdMaxByteCount:       32,
@@ -155,6 +161,9 @@ func bridgeLedgerSettingsOrDefault(settings *BridgeLedgerSettings) *BridgeLedger
 	}
 	if read.AddressTombstoneTimeout <= 0 {
 		read.AddressTombstoneTimeout = defaults.AddressTombstoneTimeout
+	}
+	if read.AddressMoveHoldMaxCount <= 0 {
+		read.AddressMoveHoldMaxCount = defaults.AddressMoveHoldMaxCount
 	}
 	if read.DrainMaximum <= 0 {
 		read.DrainMaximum = defaults.DrainMaximum
@@ -722,7 +731,7 @@ func (self *BridgeLedger) loadAddressRow(row *protocol.BridgeLedgerAddressRow) e
 	}
 	address := &BridgeLedgerAddress{SidecarId: sidecarId, HostBits: hostBits, ClaimedAt: row.GetClaimedAt()}
 	if row.GetReleasedAt() != 0 {
-		address.folded = &bridgeRelease{n: row.GetReleasedAt(), timeMs: row.GetReleasedMs(), timeMsKnown: true}
+		address.released = &bridgeRelease{n: row.GetReleasedAt(), timeMs: row.GetReleasedMs(), timeMsKnown: true}
 	} else if self.bySidecar[sidecarId] != nil {
 		return errors.New("two live addresses for one sidecar")
 	}

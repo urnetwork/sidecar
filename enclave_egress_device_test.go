@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a device says of its own exit and of its enclaves' input (enclave_egress_device.go).
+
 import (
 	"context"
 	"errors"

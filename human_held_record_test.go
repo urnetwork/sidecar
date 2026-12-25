@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// The record of an attached harness's held call.
+
 import (
 	"encoding/json"
 	"slices"

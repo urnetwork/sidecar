@@ -220,6 +220,11 @@ func (self *Sidecar) readPendingRemoves(prefix string) ([]*sidecarPendingRemove,
 	if secrets == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	return readSidecarPendingRemoves(secrets, prefix)
+}
+
+// readPendingRemoves of the keychain secrets reads.
+func readSidecarPendingRemoves(secrets SidecarSecrets, prefix string) ([]*sidecarPendingRemove, error) {
 	names, err := secrets.List(prefix)
 	if err != nil {
 		return nil, err
@@ -405,12 +410,24 @@ func (self *Sidecar) postRemoves(ctx context.Context, removes []*sidecarPendingR
 }
 
 // Posts every replaced client's removal once more before a logout's wipe takes their tokens, whatever comes of it, and
-// all of them in one removal's time, so however many api leaves hanging, the logout has the rest of its caller's.
-func (self *Sidecar) postReplacedRemovesBeforeWipe(ctx context.Context) {
+// all of them in one removal's time, so however many api leaves hanging, the logout has the rest of its caller's. From
+// the logout's own secrets: a Sidecar whose pending binding does not finish holds no identity, and so none of its own.
+func (self *Sidecar) postReplacedRemovesBeforeWipe(ctx context.Context, secrets SidecarSecrets) {
 	replacedCtx, cancel := context.WithTimeout(ctx, self.settings.replacedRemoveTimeout())
 	defer cancel()
-	if _, err := self.postKeptRemoves(replacedCtx, self.pendingReplacedRemoves); err != nil {
-		self.log.Infof("[identity]a replaced client's removal did not reach api before the wipe: %s", err)
+	removes, err := readSidecarPendingRemoves(secrets, sidecarPendingReplacedPrefix)
+	if err != nil {
+		self.log.Infof("[identity]the replaced clients' removals did not read before the wipe: %s", err)
+		return
+	}
+	for _, remove := range removes {
+		err := self.removeReplacedClient(replacedCtx, remove.replacedByJwt)
+		if err == nil {
+			err = secrets.Delete(remove.recordName())
+		}
+		if err != nil {
+			self.log.Infof("[identity]a replaced client's removal did not end before the wipe: %s", err)
+		}
 	}
 }
 
