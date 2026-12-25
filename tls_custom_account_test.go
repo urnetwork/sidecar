@@ -30,6 +30,8 @@ type tlsCustomAccountCa struct {
 	outage      error
 	deactivated []string
 	keyChanges  int
+	// what a key change alone answers instead, nil for making it
+	keyChangeErr error
 }
 
 func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signer, onlyReturnExisting bool) (string, error) {
@@ -64,6 +66,9 @@ func (self *tlsCustomAccountCa) KeyChange(ctx context.Context, accountUri string
 	if err := self.Account(ctx, oldKey, accountUri); err != nil {
 		return err
 	}
+	if self.keyChangeErr != nil {
+		return self.keyChangeErr
+	}
 	self.accounts[accountUri] = TlsCustomKeyThumbprint(newKey.Public().(*ecdsa.PublicKey))
 	self.keyChanges += 1
 	return nil
@@ -87,6 +92,8 @@ type tlsCustomAccountApi struct {
 	// what the work list answers instead, nil for the row
 	workErr error
 	ops     []string
+	// whether the account's lock is held, under which no desktop orders
+	held bool
 }
 
 func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, error) {
@@ -101,10 +108,14 @@ func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, err
 }
 
 func (self *tlsCustomAccountApi) Claim(ctx context.Context, args *TlsCustomClaimArgs) (*TlsCustomClaimResult, error) {
+	self.held = true
 	return &TlsCustomClaimResult{ClaimSeq: 1, LeaseMs: 120_000}, nil
 }
 
 func (self *tlsCustomAccountApi) Progress(ctx context.Context, args *TlsCustomProgressArgs) (*TlsCustomClaimResult, error) {
+	if args.Event == TlsCustomEventRelease {
+		self.held = false
+	}
 	return &TlsCustomClaimResult{ClaimSeq: 1, LeaseMs: 120_000}, nil
 }
 
@@ -334,6 +345,9 @@ func TestTlsCustomKeyChangeIsLostOnlyWhenTheCaRefusesBothKeys(t *testing.T) {
 		if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); !errors.Is(err, outage) {
 			t.Errorf("a CA answering %v: %v", outage, err)
 		}
+		if world.api.held {
+			t.Errorf("a CA answering %v: the account's lock is still held, and no desktop orders", outage)
+		}
 	}
 	if 0 < len(world.alarms) || 0 < len(world.api.ops) {
 		t.Fatalf("while the CA did not answer: alarms %q, account operations %q", world.alarms, world.api.ops)
@@ -485,5 +499,68 @@ func TestTlsCustomKeyChangeIsNotLostWhileTheNextKeyIsUnread(t *testing.T) {
 	}
 	if held := world.file(t); held.KeySeq != 2 || held.Next != nil || 0 < len(world.alarms) {
 		t.Errorf("the change ended at key sequence %d, alarms %q", held.KeySeq, world.alarms)
+	}
+}
+
+// Key repos of this user's own, with no change due.
+type tlsCustomOwnRepos struct{}
+
+func (self tlsCustomOwnRepos) RolloverDue(repoId Id, shrunkAt uint64) (bool, bool) {
+	return false, true
+}
+
+func (self tlsCustomOwnRepos) RollTarget(ctx context.Context, repoId Id) (Id, uint64, error) {
+	return repoId, 1, nil
+}
+
+// A key change that ends on an error leaves the account's lock free, or no desktop would order while it is tried again
+// each poll: one that can't begin, its key's repo another member's, and one the CA refuses. One the CA did not answer
+// may be made yet, and keeps the lock until its lease ends.
+func TestTlsCustomKeyChangeThatEndsShortFreesTheLock(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		repos TlsCustomKeyRepos
+		err   error
+		held  bool
+	}{
+		{name: "another member's repo", repos: &tlsCustomTestRepos{}, err: ErrTlsCustomRollTarget},
+		{name: "refused", repos: tlsCustomOwnRepos{}, err: &TlsAcmeProblem{Type: TlsAcmeProblemRateLimited, Status: http.StatusTooManyRequests}},
+		{name: "no answer", repos: tlsCustomOwnRepos{}, err: context.DeadlineExceeded, held: true},
+		{name: "the CA's own failure", repos: tlsCustomOwnRepos{}, err: &TlsAcmeProblem{Type: "serverInternal", Status: http.StatusInternalServerError}, held: true},
+	} {
+		world := newTlsCustomAccountWorld(t)
+		if _, err := world.create(); err != nil {
+			t.Fatal(err)
+		}
+		world.ca.keyChangeErr = c.err
+		if err := world.orderer.RollAccount(context.Background(), world.api.row, c.repos); !errors.Is(err, c.err) || world.api.held != c.held {
+			t.Errorf("%s: %v, the lock held %t", c.name, err, world.api.held)
+		}
+	}
+}
+
+// A desktop reads the row, and another then begins a change the CA makes. The first one's claim finds the row as it
+// stands now: with the repo not reading, it begins no change of its own over the only file that holds the account's key.
+func TestTlsCustomKeyChangeReadsTheRowUnderItsClaim(t *testing.T) {
+	world := newTlsCustomKeyChangeWorld(t)
+	read := *world.api.row
+	read.NextKeyThumbprint, read.NextKeyRepoId = nil, Id{}
+	older := world.file(t)
+	older.Next = nil
+	data, err := older.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.keys.locals[tlsCustomAccountTestDomain] = data
+	world.keys.unread = ErrTlsCustomKeyUnavailable
+	world.ca.accounts[read.AccountUri] = world.api.row.NextKeyThumbprint
+	held := slices.Clone(world.keys.files[world.repoId])
+	if err := world.orderer.RollAccount(context.Background(), &read, tlsCustomOwnRepos{}); !errors.Is(err, ErrTlsCustomKeyUnavailable) || !bytes.Equal(world.keys.files[world.repoId], held) {
+		t.Errorf("%v, or the repo's file changed", err)
+	}
+	// ended by the other desktop, the change is not this one's to go on with
+	world.api.row.KeySeq = 2
+	if err := world.orderer.RollAccount(context.Background(), &read, tlsCustomOwnRepos{}); !errors.Is(err, errTlsCustomRollMoved) || world.api.held {
+		t.Errorf("%v, the lock held %t", err, world.api.held)
 	}
 }

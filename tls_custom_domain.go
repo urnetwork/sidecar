@@ -650,6 +650,8 @@ type tlsCustomHold struct {
 	// when the order's attempt began, which lasts at most OrderDeadline (17.2.7); zero outside one
 	attemptStart time.Time
 	lost         bool
+	// a key change the CA did not answer, which it may make yet (rollChange)
+	unsettled bool
 }
 
 // Takes the claim, answering the hold or the claim's refusal.
@@ -1706,11 +1708,15 @@ func (self *TlsCustomDomainOrderer) writeKeyFile(ctx context.Context, repoId Id,
 	return self.deps.Keys.SetLocalKeyFile(file.Domain, data)
 }
 
+// The row moved between this desktop's read of it and its claim: the next pass reads it anew.
+var errTlsCustomRollMoved = errors.New("another desktop changed the account's key since this one read it")
+
 // 17.2.13's key change R1 to R7, with its resume, for account whose current key file this desktop holds: the new
 // key committed where the remaining holders read it before the CA is asked to require it, and the row's key_seq
 // moved last. ErrTlsCustomKeyUnavailable when neither key is the account's: tls_account_lost, which nothing on our
-// side recovers.
-func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *TlsCustomAccount, repos TlsCustomKeyRepos) error {
+// side recovers. A change that ends on an error frees its claim, under which no desktop orders for the account: each
+// poll takes it again, before the lease of the last one ends.
+func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *TlsCustomAccount, repos TlsCustomKeyRepos) (returnErr error) {
 	file, _, _, err := self.accountKey(ctx, account)
 	if err != nil {
 		return err
@@ -1725,6 +1731,21 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if returnErr != nil && !hold.lost && !hold.unsettled {
+			hold.progress(ctx, &TlsCustomProgressArgs{Event: TlsCustomEventRelease})
+		}
+	}()
+	// under the claim nobody else moves the row. What the work list said of it may be from before another desktop began a
+	// change, whose next key a change begun here would write over
+	standing, err := self.Account(ctx, account.Domain)
+	if err != nil {
+		return err
+	}
+	if standing == nil || standing.KeySeq != s {
+		return errTlsCustomRollMoved
+	}
+	account = standing
 	accountOp := func(op string, thumbprint []byte, repoId Id) (*TlsCustomAccount, error) {
 		return self.deps.Api.Account(ctx, &TlsCustomAccountArgs{
 			Domain:        account.Domain,
@@ -1805,11 +1826,16 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 }
 
 // R5 to R7: the CA asked to require K', then the file at s + 1, then the row.
+//
+// A CA that does not answer may still make the change: the claim is then kept until its lease ends, by when it did or
+// did not, and nobody else gives the key up meanwhile.
 func (self *TlsCustomDomainOrderer) rollChange(ctx context.Context, hold *tlsCustomHold, account *TlsCustomAccount, accountOp func(op string, thumbprint []byte, repoId Id) (*TlsCustomAccount, error), currentKey *ecdsa.PrivateKey, nextKey *ecdsa.PrivateKey, targetRepoId Id, shrunkAt uint64) error {
 	if !hold.renew(ctx) {
 		return errors.New("the rollover claim was lost before the key change")
 	}
 	if err := self.deps.Acme.KeyChange(ctx, account.AccountUri, currentKey, nextKey); err != nil {
+		problem := tlsAcmeProblemOf(err)
+		hold.unsettled = problem == nil || http.StatusInternalServerError <= problem.Status
 		return err
 	}
 	return self.rollFinish(ctx, account, accountOp, targetRepoId, nextKey, shrunkAt)
