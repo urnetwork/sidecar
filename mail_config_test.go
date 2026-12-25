@@ -2094,8 +2094,9 @@ func TestMailConfigWhoMayEndTheNetworksAdminAddress(t *testing.T) {
 				fresh.sync(t)
 				return []*mailConfigTestDevice{running, fresh}
 			}
+			// one that starts now finds no file, whoever removed it, until something stands there again
 			for index, reader := range readers() {
-				if lookup := reader.resolve(t, address); lookup.Known == c.ends {
+				if lookup := reader.resolve(t, address); lookup.Known != (!c.ends && reader == running) {
 					t.Errorf("reader %d after the removal: %+v", index, lookup)
 				}
 			}
@@ -2137,6 +2138,7 @@ func TestMailConfigAnOwnerEndsNoOtherAddress(t *testing.T) {
 		address := c.localPart + "@" + zone.Domain()
 		path := testMailConfigAddressPath(t, address)
 		repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, c.kind, testMailConfigMailboxId, testMailConfigPhoneId))
+		owner.sync(t)
 		if err := owner.config.DeleteAddress(context.Background(), &MailDeleteAddressArgs{LocalPart: c.localPart}); !errors.Is(err, ErrMailConfigNotOwner) {
 			t.Errorf("%s: the removal: %v", address, err)
 		}
@@ -2159,11 +2161,12 @@ func TestMailConfigAnOwnerTakesAdminBackFromAStranger(t *testing.T) {
 		authority.roles([]Id{testMailConfigOtherId}, []Id{testMailConfigPhoneId})
 		path := testMailConfigAddressPath(t, address)
 		repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId))
+		reader := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+		reader.sync(t)
 		repo.commit(path, stranger, nil)
 		if isTaken {
 			repo.commit(path, stranger, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigOtherBoxId, stranger))
 		}
-		reader := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
 		reader.sync(t)
 		if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigMailboxId {
 			t.Fatalf("taken %t, before the Owner: %+v", isTaken, lookup)

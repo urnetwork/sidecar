@@ -231,6 +231,41 @@ func TestGitIndexPackRefusals(t *testing.T) {
 	}
 }
 
+// An empty object is the base of two deltas, and what is indexed after it needs the room of all that was kept before.
+func TestGitIndexPackEmptyBase(t *testing.T) {
+	oidOf := func(content string) []byte {
+		oid := evsGitObjectOid(evsGitBlobKind, []byte(content))
+		return oid[:]
+	}
+	long := strings.Repeat("b", 40)
+	limits := testGitPackIndexLimits()
+	limits.cacheByteCount = 64
+	pack := testGitPack(7,
+		testGitPackEntry(evsGitPackBlob, 1, nil, []byte("a")),
+		testGitPackEntry(gitPackRefDelta, 2, oidOf("a"), []byte{1, 0}),
+		testGitPackEntry(gitPackRefDelta, 4, oidOf(""), []byte{0, 1, 1, 'x'}),
+		testGitPackEntry(gitPackRefDelta, 4, oidOf(""), []byte{0, 1, 1, 'y'}),
+		testGitPackEntry(evsGitPackBlob, 40, nil, []byte(long)),
+		testGitPackEntry(gitPackRefDelta, 6, oidOf(long), []byte{40, 41, 0x90, 40, 1, '!'}),
+		testGitPackEntry(gitPackRefDelta, 6, oidOf(long+"!"), []byte{41, 42, 0x90, 41, 1, '?'}))
+	rows, _, err := testGitIndexPack(t, pack, limits, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexed := map[EvsGitOid]bool{}
+	for _, row := range rows {
+		indexed[row.oid] = true
+	}
+	for _, content := range []string{"a", "", "x", "y", long, long + "!", long + "!?"} {
+		if !indexed[EvsGitOid(oidOf(content))] {
+			t.Fatalf("%q is not among the %d indexed", content, len(rows))
+		}
+	}
+	if len(rows) != 7 {
+		t.Fatalf("%d rows", len(rows))
+	}
+}
+
 // A pack of any bytes is refused or indexed, in bounded work; one indexed reads back object by object.
 func FuzzGitIndexPack(f *testing.F) {
 	blob := testGitPackEntry(evsGitPackBlob, 5, nil, []byte("hello"))

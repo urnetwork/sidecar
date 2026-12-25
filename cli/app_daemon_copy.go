@@ -4,8 +4,8 @@
 // copy under the person's own cache, and the daemon watches the installed one (daemon_update.go) and ends at its idle
 // minute once that is another release.
 //
-//	<cache>/app/<digest>/ur.exe, ur-engine.exe,     named by the files' content, so a copy is of one release alone, and
-//	    ur-go-tool.exe, ur-go-library.zip           written whole, by one rename
+//	<cache>/app/<digest>/ur.exe, ur-engine.exe      named by the files' content, so a copy is of one release alone, and
+//	                                                written whole, by one rename
 //
 // A copy no daemon runs from is removed once a newer one is made.
 
@@ -18,13 +18,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-
-	"github.com/urnetwork/sidecar/goappbuilder"
 )
 
-// The files of a copy: ur first, and what ur looks for beside itself, the engine where this architecture has one and what
-// builds Go apps (cmd_go.go).
-var urAppCopyNames = []string{"ur.exe", "ur-engine.exe", goappbuilder.DesktopToolName + ".exe", goappbuilder.DesktopLibraryName}
+// The files of a copy: ur first, and what ur looks for beside itself, the engine where this architecture has one.
+var urAppCopyNames = []string{"ur.exe", "ur-engine.exe"}
 
 // The app's installed ur and the copy of it to run a daemon from, both empty where the daemon runs from ur itself: on
 // every system but Windows, and for a ur that is not the app's.
