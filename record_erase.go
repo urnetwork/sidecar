@@ -65,11 +65,12 @@
 //	late      a log admin's daemon that reads, at a later sync, a live copy of an entry an erasure names ERASEs that
 //	          copy's key row under the same erasure id, its note the erasure's own, then takes steps 4 to 6 for that
 //	          copy, the CUT adding its documents to the erasure's set entry (EraseLateCopies); no second erasure entry
-//	          is written, the first naming the entry. Where the erasure was not complete before, its device may never
-//	          list the rest, and this copy's part would end it all the same, so that CUT lists every document of the
-//	          entries the note names. Its rewrite lists before it trusts a complete it reads
-//	          (IndexRewriteArgs.Relisted), so another device's ERASE that ended the erasure after this copy's reopened
-//	          it leaves no file holding the copy's documents unrewritten
+//	          is written, the first naming the entry. So too where the erasure found no copy and made no ERASE, by its
+//	          erasure entry, which every reader counts the entry erased by: its body is then the note. Where the
+//	          erasure was not complete before, its device may never list the rest, and this copy's part would end it
+//	          all the same, so that CUT lists every document of the entries the note names. Its rewrite lists before
+//	          it trusts a complete it reads (IndexRewriteArgs.Relisted), so another device's ERASE that ended the
+//	          erasure after this copy's reopened it leaves no file holding the copy's documents unrewritten
 //	complete  in a format-2 log an erasure is complete while its newest ERASE says so (recordEraseNewestStore and the
 //	          binding's complete), so a late copy's ERASE opens it again until that copy's rewrite ends it, and no CUT
 //	          drops its set entry meanwhile
@@ -1711,9 +1712,10 @@ func (self *RecordEraser) lateRead(ctx context.Context, logId Id, sync bool) (re
 }
 
 // Erases each live copy of an erased entry this device reads in logId now (the file header's late row): one whose
-// key row no ERASE names, of an entry an erasure's note names, erased under that erasure, the first naming it, with
-// steps 4 to 6 for its copies in a format-2 log. Nothing where this sidecar does not erase in the log, and an erasure
-// this device still journals is left to its own steps. A result an erasure taken up.
+// key row no ERASE names, of an entry an erasure's note names, or the erasure entry of one that made no ERASE, erased
+// under that erasure, the first naming it, with steps 4 to 6 for its copies in a format-2 log. Nothing where this sidecar
+// does not erase in the log, and an erasure this device still journals is left to its own steps. A result an erasure taken
+// up.
 func (self *RecordEraser) EraseLateCopies(ctx context.Context, logId Id) ([]*RecordEraseResult, error) {
 	return self.eraseLateCopies(ctx, logId, true)
 }
@@ -1764,6 +1766,31 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 			}
 			if _, named := entryErasureIds[Id(entryId)]; !named {
 				entryErasureIds[Id(entryId)] = erasure.ErasureId
+			}
+		}
+	}
+	if self.privateReads(logId) == nil {
+		// an erasure that found no key of its entries, a copy of which was still on its way, made no ERASE: its entry alone
+		// names them, and every reader counts them erased by it
+		entries, _ := self.record.reader.EntriesOfKinds(logId, 0, RecordKindErasure)
+		for _, entry := range entries {
+			body := &protocol.ErasureBody{}
+			if _, merged := entry.SourceLogId(); merged || !self.record.reader.erasureStands(logId, entry) || proto.Unmarshal(entry.Body, body) != nil {
+				continue
+			}
+			erasureId := recordIdOf(body.GetErasureId())
+			if _, held := erasureNotes[erasureId]; held || erasureId == (Id{}) {
+				continue
+			}
+			note, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
+			if err != nil {
+				return nil, err
+			}
+			erasureNotes[erasureId], erasureBodies[erasureId] = note, body
+			for _, entryId := range recordErasureEntryIds(body) {
+				if _, named := entryErasureIds[entryId]; !named {
+					entryErasureIds[entryId] = erasureId
+				}
 			}
 		}
 	}
