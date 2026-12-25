@@ -199,7 +199,8 @@ func TestMailBurnedStatementHoldsNoSite(t *testing.T) {
 	if !bytes.Contains(statement, []byte(created.Label)) {
 		t.Fatal("no label")
 	}
-	for _, private := range []string{"secret-site", "example.org", "@", "acme"} {
+	// the address whole: its sign alone is one byte, which the ids and the signature hold by chance
+	for _, private := range []string{"secret-site", "example.org", created.Address, "acme"} {
 		if bytes.Contains(statement, []byte(private)) {
 			t.Errorf("the statement holds %q", private)
 		}
