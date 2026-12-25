@@ -32,6 +32,8 @@ type testEnclaveAgain struct {
 	decisions chan bool
 	// what holds a room back while it is made, nil for nothing
 	making chan struct{}
+	// called as a request is on its way, nil for nothing
+	filing func()
 
 	stateLock sync.Mutex
 	filed     []Id
@@ -83,6 +85,9 @@ func (self *testEnclaveAgain) Decide(ctx context.Context, canonical []byte) (*br
 		defer self.stateLock.Unlock()
 		self.filed = append(self.filed, approvalId)
 	}()
+	if self.filing != nil {
+		self.filing()
+	}
 	enclaveRequestFiled(ctx, approvalId, sha256.Sum256(canonical))
 	select {
 	case approved := <-self.decisions:
@@ -508,6 +513,36 @@ func TestNewEnclaveTakenBack(t *testing.T) {
 	}
 	if counts := test.counts(); counts != [3]int{2, 1, 1} {
 		t.Fatal(counts)
+	}
+}
+
+// The caller leaves as the request is on its way: nobody is asked for an approval that nothing waits for.
+func TestNewEnclaveWithdrawsWhatNobodyWaitsFor(t *testing.T) {
+	test := newTestEnclaveAgain(t)
+	test.seed(t, "build-box", nil)
+	offer := test.offer(t, "")
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	left := make(chan struct{})
+	test.filing = func() {
+		leave()
+		<-left
+	}
+	if start, err := test.launch.Again(ctx, *offer, SidecarActConfirmed); !errors.Is(err, context.Canceled) {
+		t.Fatal(start, err)
+	}
+	close(left)
+	waiting, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for test.counts()[1] == 0 {
+		select {
+		case <-waiting.Done():
+			t.Fatal("the request stays with the person's devices")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if counts := test.counts(); counts != [3]int{1, 1, 0} || test.withdrawn[0] != test.filed[0] {
+		t.Fatal(counts, test.withdrawn, test.filed)
 	}
 }
 

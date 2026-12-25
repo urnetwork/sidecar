@@ -125,7 +125,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"team.roles.on.plan",
 		"team.roles.plan", "tls.publish",
 		// plans of the person's own acts
-		"calendar.link.check", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
+		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
 		"enclave.launch_plan", "mail.indexer_plan",
 	},
 	daemonNeedsNoYesProof: {
