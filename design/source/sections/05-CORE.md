@@ -789,8 +789,9 @@ alarm    M's devices raise admission_alarm for every admission under M that none
          min after the device applied p, or though the person vetoed it there, the veto never having
          landed, or if the device first verifies a valid veto only after
          applying the activation; each device that may revoke the recovered device then offers its
-         revocation (§7.9); an answer whose statement was refused, or lapsed before it landed, is no
-         answer: the device asks its person again, under a new approval id; every admitted
+         revocation (§7.9); an answer whose statement was refused, lapsed before it landed, or
+         went as a proposal that ended without the cosigns it needed, is no answer: the device asks
+         its person again, under a new approval id; every admitted
          sidecar raises head_alarm for each of §6.4's alarms:
          FORK, PROOF OF WITHHOLDING, an UNVERIFIED pin, and no consistent witness (5.4)
 reads    every admitted sidecar, ephemeral ones included, reads the config repo and, in a team
@@ -885,6 +886,18 @@ sign      RevokeDevice re-derives the plan at the tip it signs at, answering REV
           selected (§7.9's KeyRegister signer row), else none; and posts each as §7.9's statement,
           keeping its signed bytes in keychain.ur (5.9) until it lands, so a kill or an uncertain
           post retries the same bytes until its not_after
+waits     a proposal in the log is not its act. From its post on, the device that signed it lists it in
+          the approvals as an item of kind proposal, which takes no decision: what the act is, that it
+          has not taken effect, whose signatures may still count and how many it takes, read from the
+          newest verified state, and its not_after. The same holds for every act that goes as an
+          AuthorityProposal (a member's removal or role, the Owners and Admins, a recovery binding, an
+          agents' enclave) and for a cosign that left its proposal open. ur prints the words under the
+          command that signed, and §18.5's results carry them. The completing cosign, a veto, or a read
+          of the log past its not_after, never the device's clock alone, ends it: the approvals event
+          goes out, and the item says how it ended until the person takes it away. A revocation, a
+          member's removal or a change of the Owners and Admins, signed as no answer to an approval,
+          whose post was to go again and was then refused or lapsed is told by the same event and
+          item, unless another signature did it meanwhile
 effects   from the revocation's position n', at k > 1 its completing cosign's (§7.10; §10.7's KF4):
           the target leaves every repo's key holders, so a write needs a generation covering n'
           (412; receivers 451); api removes its client, and evs and gkm refuse its tokens through
@@ -1257,7 +1270,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 
 **D-CORE-26 (proposed).** A cloud VM's first start reads the wizard's single-use, minutes-long invite from GCE's metadata server or EC2's user data through IMDSv2, enrolls with it, writes its `sidecar_id` and safety number to the serial console and waits unadmitted; the wizard proposes the admission only for the sidecar that console line names, an enclave's only after its evidence verifies; the image runs `ur daemon` unprivileged with `--listen 127.0.0.1` (5.8; owner decision 817). *Why:* the cloud's metadata is readable by every process on the VM and by the account's other principals, so the invite alone must not decide which device the person admits, and the serial console is the one channel the VM writes and only the account's credential reads; loopback binding keeps a later firewall change from exposing the local services.
 
-**D-CORE-27 (proposed).** Island pairing is §5.8's `storage.pairings`, a plain read with its candidates from §9.6's listeners list, and `storage.pair` and `storage.unpair`, the person's confirmed acts, never through MCP, which `ur pair add|rm|ls` and §18.5's `Pairings()` call: `storage.pair` opens pairing on this device and runs §7.9's pairing route, both devices showing 5.6's pairing number, SHA-256 over its label, the network id and the two identity keys in bytewise order, in the safety number's sixty digits, and each device signs its island's admission of the other, for reach alone, only once its own person confirms the numbers match, a mismatch cancelling it on both; `storage.unpair` files this island's `SidecarRevoke{reason: unpaired}`, which the route hands the other so one unpairing ends both directions (5.4's `Paired` and `PairingPending`; owner decision 816's answer 19). *Why:* the owner made the comparison the only trust step, so the number binds both identities and the network and nothing either side could vary, and only a person can compare two screens; the methods sit with the storage methods since pairing exists only for islands, which a store indexer's designation retires.
+**D-CORE-27 (proposed).** Island pairing is §5.8's `storage.pairings`, a plain read with its candidates from §9.6's listeners list, and `storage.pair` and `storage.unpair`, the person's confirmed acts, never through MCP, which `ur pair add|rm|ls` and §18.5's `Pairings()` call: `storage.pair` opens pairing on this device and runs §7.9's pairing route, both devices showing 5.6's pairing number, SHA-256 over its label, the network id and the two identity keys in bytewise order, in the safety number's sixty digits, and each device signs its island's admission of the other, for reach alone, only once its own person confirms the numbers match, a mismatch cancelling it on both; a pairing reads paired only once that admission landed in this island's log, waits until then in words, across a restart too, and is taken back in words where the admission was refused or lapsed; `storage.unpair` files this island's `SidecarRevoke{reason: unpaired}`, which the route hands the other so one unpairing ends both directions (5.4's `Paired` and `PairingPending`; owner decision 816's answer 19). *Why:* the owner made the comparison the only trust step, so the number binds both identities and the network and nothing either side could vary, and only a person can compare two screens; the methods sit with the storage methods since pairing exists only for islands, which a store indexer's designation retires.
 
 **D-CORE-28 (proposed).** Every signing key but agent subkeys is one 32-byte seed deriving an Ed25519 and an ML-DSA-65 half (§6.9), so a keychain, an auth key's bundle and a recovery code hold what they held. *Why:* owner decision 821; a found Ed25519 private scalar gives neither the seed nor the other half.
 

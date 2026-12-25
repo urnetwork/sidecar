@@ -183,9 +183,11 @@ type DaemonDeviceRevokeProposal struct {
 	ProposedAt  uint64                    `json:"proposed_at"`
 	NotAfterMs  int64                     `json:"not_after_ms"`
 	// Each in hex.
-	Signers   []string `json:"signers"`
-	Suspended bool     `json:"suspended,omitempty"`
-	Presence  bool     `json:"presence,omitempty"`
+	Signers []string `json:"signers"`
+	// The counted signatures it takes; 0 where the daemon cannot say.
+	Signatures int  `json:"signatures,omitempty"`
+	Suspended  bool `json:"suspended,omitempty"`
+	Presence   bool `json:"presence,omitempty"`
 }
 
 // devices.proposal's reply. Unknown is an id no open revocation proposal has.
@@ -512,6 +514,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 					ProposedAt:  proposal.ProposedAt,
 					NotAfterMs:  daemonDevicesMs(proposal.NotAfter),
 					Signers:     signers,
+					Signatures:  proposal.Signatures,
 					Suspended:   proposal.Suspended,
 					Presence:    proposal.Presence,
 				}}, nil

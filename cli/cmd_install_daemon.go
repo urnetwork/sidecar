@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -102,8 +103,14 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if err != nil {
 		return err
 	}
-	if err := retireDaemonIndexer(ctx, cli); err != nil {
+	ended, err := endDaemonDuties(ctx, cli, purge)
+	if err != nil {
 		return err
+	}
+	// what a no to a later question leaves
+	unchanged := "nothing changed\n"
+	if ended {
+		unchanged = "nothing else changed\n"
 	}
 	if purge {
 		status := &urStatusReply{}
@@ -116,7 +123,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			return err
 		}
 		if !lossConfirmed {
-			cli.printf("nothing changed\n")
+			cli.printf("%s", unchanged)
 			return nil
 		}
 		// an agent's wallet too: the daemon knows nothing of it, so no sign-out names its network
@@ -128,7 +135,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			return err
 		}
 		if !lossConfirmed {
-			cli.printf("nothing changed\n")
+			cli.printf("%s", unchanged)
 			return nil
 		}
 		// what each sign-out loses beside the stores, as ur logout names it
@@ -149,7 +156,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			return err
 		}
 		if !confirmed {
-			cli.printf("nothing changed\n")
+			cli.printf("%s", unchanged)
 			return nil
 		}
 		// every network signs out and its client goes first, while the daemon still runs; a failure keeps everything
@@ -353,42 +360,95 @@ func readDaemonIndexerDesignations(ctx context.Context, cli *urCli) (*urIndexerD
 	return designations, nil
 }
 
-// Retires the device's indexer designations before its daemon's unit goes (CORE-M2-09), asking the person on
-// /dev/tty when any stand. Stops, saying why, when they cannot be read or a retire does not land, and while a store
-// designation stands (D-CORE-23): its store's move first, then the retire.
-func retireDaemonIndexer(ctx context.Context, cli *urCli) error {
+// Ends what others rely on this device for before its daemon's unit goes, after one question on /dev/tty where it does
+// anything: its appointments as an enclave's keeper (cmd_install_daemon_keeper.go), and its indexer designations
+// (CORE-M2-09). Stops, saying why, when the designations cannot be read or a retire does not land, and while a store
+// designation stands (D-CORE-23): its store's move first, then the retire. An appointment that cannot end now stops
+// nothing. Reports whether the person confirmed anything.
+func endDaemonDuties(ctx context.Context, cli *urCli, purge bool) (bool, error) {
 	designations, err := readDaemonIndexerDesignations(ctx, cli)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if 0 < len(designations.StoreNetworks) {
 		if err := moveHeldStores(ctx, cli, designations.StoreNetworks); err != nil {
-			return err
+			return false, err
 		}
 		if designations, err = readDaemonIndexerDesignations(ctx, cli); err != nil {
-			return err
+			return false, err
 		}
 		if 0 < len(designations.StoreNetworks) {
-			return fmt.Errorf("uninstall stopped: this device still holds the store of network %s, and uninstall-daemon waits until its move completes (D-CORE-23)",
+			return false, fmt.Errorf("uninstall stopped: this device still holds the store of network %s, and uninstall-daemon waits until its move completes (D-CORE-23)",
 				designations.StoreNetworks[0])
 		}
 	}
-	if designations.Count == 0 {
-		return nil
-	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("this device is an indexer under %d designation(s): retire them before its daemon goes?", designations.Count))
+	kept, err := readDaemonEnclavesKept(ctx, cli)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if designations.Count == 0 && len(kept) == 0 {
+		return false, nil
+	}
+	question := fmt.Sprintf("this device is an indexer under %d designation(s): retire them before its daemon goes?", designations.Count)
+	switch {
+	case designations.Count == 0:
+		question = "End its keeping and remove its daemon?"
+	case 0 < len(kept):
+		question = fmt.Sprintf("It is an indexer under %d designation(s) too. Retire them, end its keeping and remove its daemon?", designations.Count)
+	}
+	question = urEnclavesKeptText(kept, "once its daemon is gone nothing here watches it") + question
+	confirmed, err := confirmOnTty(cli, question)
+	if err != nil {
+		return false, err
+	}
+	if !confirmed && designations.Count == 0 {
+		return false, fmt.Errorf("uninstall stopped: this computer goes on keeping %s", urEnclaveKeptNames(kept))
 	}
 	if !confirmed {
-		return errors.New("uninstall stopped: the indexer designations stand, and a designation left standing lists a dead indexer")
+		return false, errors.New("uninstall stopped: the indexer designations stand, and a designation left standing lists a dead indexer")
+	}
+	if err := endDaemonEnclavesKept(ctx, cli, kept, purge); err != nil {
+		return false, err
+	}
+	if designations.Count == 0 {
+		return true, nil
 	}
 	retired := &urIndexerRetireReply{}
 	if err := cli.callDaemon(ctx, urMethodIndexerRetire, nil, true, retired); err != nil {
-		return fmt.Errorf("uninstall stopped: the indexer designations did not retire: %w", err)
+		return false, fmt.Errorf("uninstall stopped: the indexer designations did not retire: %w", err)
 	}
 	cli.printf("retired %d indexer designation(s)\n", retired.Retired)
-	return nil
+	return true, nil
+}
+
+// Whether the instance's daemon unit is installed, running or not. An error where that can't be told, which is no
+// answer.
+func daemonUnitInstalled(ctx context.Context, cli *urCli) (bool, error) {
+	env, err := cli.unitEnv()
+	if err != nil {
+		return false, err
+	}
+	executable, err := urHarnessExecutable()
+	if err != nil {
+		return false, err
+	}
+	plan, err := unitPlanFor(env, cli.instance, executable, 0)
+	if err != nil {
+		return false, err
+	}
+	if plan.path == "" {
+		err := cli.unitRunner(cli)(ctx, plan.installed[0], plan.installed[1:]...)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	_, err = os.Stat(plan.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Installs the instance's daemon unit when it is not installed, as `ur indexer add` asks (CORE-M2-09), so an indexer

@@ -97,16 +97,12 @@ func (self *urDaemonNetwork) harnessContinue(ctx context.Context, params *sideca
 
 // A harness ancestor's runs tainted first, then the run exported under the network's capture redactor.
 func (self *urDaemonNetwork) harnessExport(ctx context.Context, params *sidecar.HarnessExportParams, pid int, confirmed bool) (*sidecar.HarnessExportReply, error) {
-	running, err := self.onlySidecar()
+	running, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if err := running.TaintAncestorRuns(ctx, pid); err != nil {
 		return nil, fmt.Errorf("the runs of the harness this command runs under could not be tainted: %w", err)
-	}
-	record, err := running.Record()
-	if err != nil {
-		return nil, err
 	}
 	args := &sidecar.SessionPiExportArgs{RunId: params.Run, Confirmed: confirmed}
 	if spool, err := running.Spool(); err == nil {

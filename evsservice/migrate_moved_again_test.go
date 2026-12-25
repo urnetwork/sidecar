@@ -27,6 +27,8 @@ func newMovedAgainFixture(t *testing.T) *movedAgainFixture {
 	fixture.first = world.fileBoundary(world.genesis[:])
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: fixture.first}), 1)
 	fixture.requireActivated()
+	// the gate lets the other device's admin token through, so the route's own check of who may sign is what is seen
+	world.auth.grant(world.check.signerId, world.check.repoId, sidecar.AclEvsAdmin)
 	return fixture
 }
 

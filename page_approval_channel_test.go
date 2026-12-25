@@ -214,6 +214,41 @@ func TestPageApprovalSaysThatAnAnswerIsUnsent(t *testing.T) {
 	}
 }
 
+// The page shows an act the person signed that waits for others as a card that says so and takes no decision, and once it
+// ended the card says how, until the person takes it away.
+func TestPageShowsAnActThatWaitsForOthers(t *testing.T) {
+	world, proposal, carried := newOwnProposalWorld(t)
+	world.apply(carried)
+	t.Cleanup(world.sidecar.InstallApproverLog(&testApproverLog{logIds: []Id{NewId()}}))
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	view, err := channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || view.Items[0].Kind != SidecarApprovalProposal || view.Items[0].Decisions == nil ||
+		len(view.Items[0].Decisions) != 0 || !strings.Contains(view.Items[0].Text, "has not taken effect") {
+		t.Fatalf("while it waits: %+v %v", view, err)
+	}
+	world.apply(func(entry *SidecarAuthorityEntry) {
+		entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_SIDECAR_REVOKE, Body: proposal.GetStatement()}}
+	})
+	view, err = channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || !strings.Contains(view.Items[0].Text, "took effect") {
+		t.Fatalf("once it took effect: %+v %v", view, err)
+	}
+	approvalId, err := ParseId(view.Items[0].Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.Decide(t.Context(), PageApprovalDecision{ApprovalId: approvalId, Decision: SidecarDecisionDeny, Confirmation: view.Items[0].Confirmation}); err != nil {
+		t.Fatal(err)
+	}
+	if view, err = channel.Pending(t.Context(), ""); err != nil || len(view.Items) != 0 {
+		t.Fatalf("taken away: %+v %v", view, err)
+	}
+}
+
 func TestPageApprovalReachesAnOpenPageOnly(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))

@@ -211,6 +211,42 @@ func TestTeamBroadcastTaintsEveryReader(t *testing.T) {
 	}
 }
 
+// A label key that could not be read is no bad entry of another member's agent: its message waits for the next read, and
+// reads unverified, with its alarm, only once the key stayed unread for CardUnreadTimeout.
+func TestTeamMessageWaitsForAnUnreadLabelKey(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	team := &testAgentsTeamInbox{world: world, team: true}
+	team.bind(env.a, world.laptop)
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.a, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := tools.Broadcast(world.ctx, (&testAgentsCaller{}).caller("alice"), &AgentBroadcastToolArgs{Scope: AgentFindScopeTeam, Body: "check the fixtures"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := ParseAgentThreadId(answer.Data.(*AgentSendToolResult).Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelKey := env.b.args.LabelKey
+	env.b.args.LabelKey = func(ctx context.Context) (*AgentRepoLabelKey, error) { return nil, errors.New("gkm did not answer") }
+	for range 2 {
+		if read, err := env.b.Thread(world.ctx, world.teamInbox, thread); err == nil || world.alarmCount() != 0 {
+			t.Fatalf("the thread was judged without the label key: %+v, %+v", read, world.alarms)
+		}
+		world.clock.Set(world.now().Add(world.settings.CardUnreadTimeout / 2))
+	}
+	if read := env.only(t, env.b, world.teamInbox, thread, 1); read.Trust.FromVerified || !read.Trust.Taints() || world.alarmCount() != 1 {
+		t.Fatalf("the message whose label nothing confirms: %+v, %+v", read.Trust, world.alarms)
+	}
+	env.b.args.LabelKey = labelKey
+	if read := env.only(t, env.b, world.teamInbox, thread, 1); !read.Trust.FromVerified || world.alarmCount() != 1 {
+		t.Fatalf("the message once the key is read: %+v, %+v", read.Trust, world.alarms)
+	}
+}
+
 func TestTaintedTeamBroadcastRequiresKind24(t *testing.T) {
 	env := newTestAgentsCrossEnv(t)
 	world := env.world

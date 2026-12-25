@@ -38,3 +38,6 @@ func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, check func() 
 func (self *SidecarInstance) writeStartOverDocumentWithLock(document *sidecarStateDocument, check func() error) error {
 	return ErrSidecarStartOverStore
 }
+
+// The forwarding role pairs with no island.
+func (self *Sidecar) pairingAdmissionPosted(pending *sidecarPendingStatement, landed bool) {}

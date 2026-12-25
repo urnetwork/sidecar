@@ -266,7 +266,18 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	}
 	if urOptionBool(options, "rm") {
-		confirmed, err := confirmOnTty(cli, fmt.Sprintf("retire this device's %s indexer designation?", urIndexerScopeName(scope)))
+		kept := &sidecar.DaemonEnclavesKept{}
+		params := &sidecar.DaemonEnclavesKeptByIndexerParams{Network: network, Scope: int32(scope)}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodEnclavesKeptByIndexer, params, false, kept); err != nil && !sidecar.IsDaemonMethodMissing(err) {
+			return err
+		}
+		printKeepingUnread(cli, kept)
+		question := fmt.Sprintf("retire this device's %s indexer designation?", urIndexerScopeName(scope))
+		if 0 < len(kept.Enclaves) {
+			question = urEnclavesKeptText(kept.Enclaves, "without the designation nothing shows it to be always on") +
+				fmt.Sprintf("Retire this device's %s indexer designation and end its keeping?", urIndexerScopeName(scope))
+		}
+		confirmed, err := confirmOnTty(cli, question)
 		if err != nil {
 			return err
 		}
@@ -274,7 +285,10 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("nothing changed\n")
 			return nil
 		}
-		return cli.callDaemon(ctx, urMethodIndexerRetireOne, &urIndexerParams{Network: network, Scope: int32(scope)}, true, nil)
+		if err := cli.callDaemon(ctx, urMethodIndexerRetireOne, &urIndexerParams{Network: network, Scope: int32(scope)}, true, nil); err != nil {
+			return err
+		}
+		return printEnclaveKeepingEnded(ctx, cli, kept.Enclaves)
 	}
 	store := urOptionBool(options, "--store")
 	if store && scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {

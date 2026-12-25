@@ -1811,8 +1811,9 @@ judged    (owner decisions 706, 707) each statement's authority is judged at its
           taken as a statement pinned before the window is, its pin, which lies in another store's log, never
           judged, its signature checked where this store's rows admit its signer and otherwise vouched for by
           the EvsMoved's signer, a repo admin judged at the EvsMoved's own pin (owner decision 816), or at the
-          reader's newest state once the reader no longer retains that pin, where its device has to stand as one: a
-          revoked device's word ends there, so another repo admin signs it again (11.13.1's vouch row)
+          reader's newest state once the reader no longer retains that pin: both ask whether that device administers
+          the repo there, by its row or the policy, so a revoked device's word ends with the pin, and another repo
+          admin signs it again (11.13.1's vouch row)
 collected from T, the end of the UTC minute in the replacing record's EvsPlace plus 60 s, every read of a replaced
           versionless version answers `collected` by evs's checked clock, whether or not its bytes remain (staged in
           a batch, purge: observe, or kept by a hold), evs serving it before T and never using time_ms, which may
@@ -3520,10 +3521,12 @@ move      moving store to another indexer, or removing the store indexer, moves 
           island went another way or keeps files, or one whose history the device no longer holds whole: an object
           that the branch itself reaches is gone or broken, whatever else git finds amiss. Any other
           failure of git, on a full disk or where a command was cut off, say, is no refusal: the branch is tried
-          again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
-          went on from meanwhile has come. The fetch out of the
-          mount has no bound while git says something new: it ends after GitCommandTimeout of silence, and each
-          that ends so gives the next twice as long, up to GitFetchSilentMaxTimeout. Until a repo's branches are
+           again until it comes, and only the file changes of its own repo wait behind it. A branch that the island
+           went on from meanwhile has come. The fetch out of the mount goes on beside the store join, which waits for
+           it GitLeftPassTimeout, then sees to the other repos and to all else it does, and takes the branches at the
+           pass after their end. The fetch ends after GitCommandTimeout in which git said nothing new, and each that
+           ends so gives the next twice as long, up to GitFetchSilentMaxTimeout; one that only trickles ends after
+           GitMovingMaxTimeout. Until a repo's branches are
           there its file changes wait, and storage.status and `ur status` name it with why: its branches are on
           their way, git was silent for too long, the disk is full, or another failure. A repo that cannot be
           made or written yet keeps no other's back either, and one the person deletes on the island before all of it
@@ -3696,9 +3699,9 @@ copy      per repo, the source's committed history in version order through the 
 verify    the destination checks every object as a re-seed does, statements by signature, chain and version (a
           merge's by chain and the rules no right excuses alone, unjudged, as the boundary row says), segments
           by content id and slots by the version naming them, and the engine compares each with the source repo's
-          object list (11.12's list route) by SHA-256, passing over a segment or map part that no version
-          names, an upload whose push the source refused and its collection has yet to take (11.13's orphans
-          row), which is no part of the history; only once every object of a repo verifies does the
+          object list (11.12's list route) by SHA-256, passing over a segment, map part or slot that no version
+          names, what a push the source refused left there (11.13's orphans row; a slot stays until the repo is
+          freed), which is no part of the history; only once every object of a repo verifies does the
           destination activate it and the source move it to moved and free it (11.12's Migration); a mismatch stops
           that repo, naming the object, and leaves the source untouched; nothing a person skipped is freed
 resume    each migration's state, its id and each repo's phase and cursor, lives in the source store's migrate/
@@ -3779,9 +3782,9 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     repo admin in the oldest state it does retain; or the device's own pin of the ref, raised over what
                     it verified, lies on the chain that goes on from C_v, which it walks in the log. The last needs no
                     earlier word of this build, so it repairs repos moved before it and devices long asleep
-          who       a repo admin's device that stands; where none does, a device that §8.8 lets add itself, a
-                    consented device of an owner-bound repo's owner or else a config writer that reads the repo, files
-                    its own RepoAdmin{add} first, with nobody asked
+          who       a device that administers the repo now, by a RepoAdmin or the network's policy; where none does, a
+                    device that §8.8 lets add itself, a consented device of an owner-bound repo's owner or else a
+                    config writer that reads the repo, files its own RepoAdmin{add} first, with nobody asked
           removal   the device that signs a MemberRevoke first signs for what that member's devices moved in, within
                     MovedAgainWait, 10 s. The removal is held, nothing signed, where it can't, or where nobody who
                     stays can: the review in ur and the apps names each such repo and what is lost, as it does a shared
@@ -3789,8 +3792,10 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
           lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
                     signed at once, and the device that signed it signs for them as soon as it has read it, before the
                     base its bridge block takes
-          keep      every device looks at each move of the log for repos an admin of which stands no more, by any road,
-                    a RepoAdmin{remove} among them, and signs where it may: the devices that may in id order,
+          keep      every device looks once a start at each repo it may sign in, remembers who signed each EvsMoved
+                    there, and looks again once one of them administers it no more, by any road, a RepoAdmin{remove}, a
+                    change of role or of the policy among them, or any device ended. What is owed it signs: the devices
+                    that may in id order,
                     MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled to 10 min, until it
                     stands. A signer who goes in turn is signed for the same way
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it

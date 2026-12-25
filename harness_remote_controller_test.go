@@ -41,7 +41,7 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	net.registerRemoteHarnessKey(desktop, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	net.registerRemoteHarnessKey(phone, "phone", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	id := NewEnclaveId()
-	opened, changes, observed, unasked := 0, 0, 0, false
+	opened, changes, observed, unasked, unread := 0, 0, 0, false, false
 	errDialed := errors.New("the fixture was dialed")
 	var notify func()
 	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
@@ -52,6 +52,9 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 		Enclaves: func(ctx context.Context, member Id) ([]RemoteHarnessEnclave, error) {
 			if member != net.member {
 				return nil, ErrRemoteHarnessUnavailable
+			}
+			if unread {
+				return nil, errRemoteHarnessUnread
 			}
 			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: id, Incarnation: 3, State: "running"}}, nil
 		},
@@ -120,6 +123,16 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	if _, err := core.AttachRemoteHarness(t.Context(), "enclave:studio", NewId()); !errors.Is(err, ErrRemoteHarnessUnavailable) || opened != 0 {
 		t.Fatal("opened a denied target", err)
 	}
+	// With the enclaves' settings out of reach the devices are listed alone. An enclave that is asked for by its name is not
+	// refused then: a view of one waits for it.
+	unread = true
+	if list, err := core.RemoteHarnessList(t.Context()); err != nil || len(list.Harnesses) != 2 {
+		t.Fatalf("the list without the enclaves' settings: %+v, %v", list, err)
+	}
+	if _, err := core.AttachRemoteHarness(t.Context(), "enclave:studio", NewId()); err == nil || harnessSessionRefused(err) || opened != 0 {
+		t.Fatalf("an enclave whose settings cannot be read is refused: %v", err)
+	}
+	unread = false
 	// a probe that went unanswered, or none since the configuration moved, says nothing about an opening now
 	for index, silent := range []bool{false, true} {
 		unasked = silent

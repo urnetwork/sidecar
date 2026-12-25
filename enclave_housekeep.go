@@ -15,10 +15,10 @@ type enclaveHousekeepKey struct{}
 type enclaveHousekeepProof struct {
 	live  func() bool
 	claim func(EnclaveLifecycleTarget, bool) bool
-	// Told after a whole directory read whether any setting names this
-	// device as its keeper, one whose enclave is stopped included, since
-	// another device may start it again. Nil where nobody asks.
-	keeps func(bool)
+	// Told after a whole directory read which settings name this device as
+	// their keeper, one whose enclave is stopped included, since another
+	// device may start it again. Nil where nobody asks.
+	keeps func([]*EnclaveKept)
 }
 
 // Direct lifecycle users keep their own effect guards. A background
@@ -55,7 +55,7 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 		return err
 	}
 	var ids, running []Id
-	keeps := false
+	kept := []*EnclaveKept{}
 	seen := map[Id]bool{}
 	if err := self.Store.walk(ctx, func(file *EnclaveSettingsFile) error {
 		if file.EnclaveId == (Id{}) || seen[file.EnclaveId] {
@@ -63,7 +63,9 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 		}
 		seen[file.EnclaveId] = true
 		ids = append(ids, file.EnclaveId)
-		keeps = keeps || file.Keeper != nil && *file.Keeper == device
+		if file.Keeper != nil && *file.Keeper == device {
+			kept = append(kept, &EnclaveKept{EnclaveId: file.EnclaveId, Name: file.Name})
+		}
 		if _, _, err := enclaveKeeperTarget(file, self.Store.settings); err == nil {
 			running = append(running, file.EnclaveId)
 		}
@@ -72,7 +74,7 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 		return err
 	}
 	if proof.keeps != nil {
-		proof.keeps(keeps)
+		proof.keeps(kept)
 	}
 	// A pending effect for one setting does not block an independent
 	// setting. All of them still depend on a current hosted generation.
