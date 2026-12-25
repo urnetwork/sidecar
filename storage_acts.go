@@ -45,6 +45,9 @@ const (
 	StorageRefusalFolder        = "STORAGE_FOLDER"
 	StorageRefusalPairOffline   = "STORAGE_PAIR_OFFLINE"
 	StorageRefusalPairMismatch  = "STORAGE_PAIR_MISMATCH"
+	// Nothing was done: the act asks for the person's unlock, which this computer can't ask for, or which they didn't give.
+	StorageRefusalNoUnlock    = "no_unlock"
+	StorageRefusalNotUnlocked = "not_unlocked"
 )
 
 // The choices storage.cache and storage.cap take.
@@ -242,6 +245,17 @@ func StorageActRefusal(err error) *StorageRefusalError {
 	var refusal *StorageRefusalError
 	if errors.As(err, &refusal) {
 		return &StorageRefusalError{Code: refusal.Code, Message: refusal.Message}
+	}
+	var unlock *PersonUnlockRefusal
+	if errors.As(err, &unlock) {
+		switch unlock.Reason {
+		case PersonUnlockDeclined, PersonUnlockTimedOut, PersonUnlockEnded:
+			return &StorageRefusalError{Code: StorageRefusalNotUnlocked, Message: "the person didn't unlock this computer for it"}
+		}
+		if unlock.Reason.Unavailable() {
+			return &StorageRefusalError{Code: StorageRefusalNoUnlock, Message: "this computer can't ask for its unlock"}
+		}
+		return &StorageRefusalError{Code: StorageRefusalRefused, Message: "this computer asks for its unlock no more now: try again in a few minutes"}
 	}
 	code := ""
 	switch {

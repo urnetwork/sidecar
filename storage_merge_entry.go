@@ -45,6 +45,7 @@ type configDeltaPoster interface {
 // What the change-over's acts begin from: the held store's own log and mark, and the hosted store's log as it is now.
 type storageMergeLook struct {
 	ownId               Id
+	ownKey              []byte
 	sourceGenesisSha256 [sha256.Size]byte
 	own                 *ConfigState
 	mark                *storageMergeMark
@@ -80,7 +81,7 @@ func (self *storageComponent) lookAtMerge(ctx context.Context, service *StorageS
 	if !trusts && !self.merge.log.trusted(own, identity.SidecarId, self.sidecar.clock.Now()) {
 		return nil, fmt.Errorf("%w: this device did not come to trust the hosted store's log", ErrStorageMigrationIncomplete)
 	}
-	return &storageMergeLook{ownId: identity.SidecarId, sourceGenesisSha256: genesisSha256, own: own, mark: mark, hosted: hosted}, nil
+	return &storageMergeLook{ownId: identity.SidecarId, ownKey: identity.IdentityPublicKey, sourceGenesisSha256: genesisSha256, own: own, mark: mark, hosted: hosted}, nil
 }
 
 // Stops the held store's log at its tip for the move migrationId. The mark names the move before that, so a cut in between
@@ -127,7 +128,7 @@ func (self *storageComponent) giveStoreOver(ctx context.Context, service *Storag
 	if err != nil {
 		return err
 	}
-	if home, _ := judgeStorageMergeHome(look.mark, look.ownId, look.sourceGenesisSha256, look.hosted); home == storageMergeHomeGiven {
+	if home, _ := judgeStorageMergeHome(look.mark, look.ownId, look.ownKey, look.sourceGenesisSha256, look.hosted); home == storageMergeHomeGiven {
 		return self.awaitGiven(ctx, service, network, nil)
 	} else if home != storageMergeHomeInUse && home != storageMergeHomeWaits {
 		return ErrStorageMergeNotDesignated
