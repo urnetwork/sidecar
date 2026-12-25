@@ -219,28 +219,27 @@ func TestComputePolicyOlderVersionRefusedWhoeverSigned(t *testing.T) {
 			older: func(keys *testAttestKeys) *ComputePolicySigningKeys { return keys.release },
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestAttestStoreWorld(t)
-			world.verifier = world.keys.verifierOfBoth()
-			store := world.open(t, 0)
-			offer := func(signing *ComputePolicySigningKeys, version int) error {
-				document := testAttestPolicyVersion(t, version)
-				_, err := store.Offer(document, testAttestSign(t, signing, ComputePolicyNamespace, document))
-				return err
-			}
-			if err := offer(c.newer(world.keys), 5); err != nil {
-				t.Fatal(err)
-			}
-			if err := offer(c.older(world.keys), 4); !errors.Is(err, ErrComputePolicyStale) || testAttestNewestVersion(store) != 5 {
-				t.Errorf("version 4 after 5: %v, and the store holds %d", err, testAttestNewestVersion(store))
-			}
-			if err := offer(c.older(world.keys), 6); err != nil || testAttestNewestVersion(store) != 6 {
-				t.Errorf("version 6 after 5: %v, and the store holds %d", err, testAttestNewestVersion(store))
-			}
-			if reopened := world.open(t, 0); testAttestNewestVersion(reopened) != 6 {
-				t.Errorf("after a restart the store holds %d", testAttestNewestVersion(reopened))
-			}
-		})
+		t.Log(name)
+		world := newTestAttestStoreWorld(t)
+		world.verifier = world.keys.verifierOfBoth()
+		store := world.open(t, 0)
+		offer := func(signing *ComputePolicySigningKeys, version int) error {
+			document := testAttestPolicyVersion(t, version)
+			_, err := store.Offer(document, testAttestSign(t, signing, ComputePolicyNamespace, document))
+			return err
+		}
+		if err := offer(c.newer(world.keys), 5); err != nil {
+			t.Fatal(err)
+		}
+		if err := offer(c.older(world.keys), 4); !errors.Is(err, ErrComputePolicyStale) || testAttestNewestVersion(store) != 5 {
+			t.Errorf("version 4 after 5: %v, and the store holds %d", err, testAttestNewestVersion(store))
+		}
+		if err := offer(c.older(world.keys), 6); err != nil || testAttestNewestVersion(store) != 6 {
+			t.Errorf("version 6 after 5: %v, and the store holds %d", err, testAttestNewestVersion(store))
+		}
+		if reopened := world.open(t, 0); testAttestNewestVersion(reopened) != 6 {
+			t.Errorf("after a restart the store holds %d", testAttestNewestVersion(reopened))
+		}
 	}
 }
 

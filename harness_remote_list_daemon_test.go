@@ -264,7 +264,8 @@ func TestDaemonListingSaysThatANetworkLostItsKeys(t *testing.T) {
 		"a link": func() error { return world.manage(t, client) },
 	}
 	for name, call := range calls {
-		t.Run(name, func(t *testing.T) { requireTestLinkRefusal(t, call(), HarnessLinkUnlockKeysLost) })
+		t.Log(name)
+		requireTestLinkRefusal(t, call(), HarnessLinkUnlockKeysLost)
 	}
 
 	runs, err := world.core.Runs()
@@ -283,7 +284,8 @@ func TestDaemonListingSaysThatANetworkLostItsKeys(t *testing.T) {
 	refusals := map[string]error{"a list": ErrDaemonMethodPersonOnly, "a link": ErrDaemonMethodPersonOnly,
 		"ur harness ls": ErrHarnessPersonOnly, "a device's rows": ErrHarnessPersonOnly}
 	for name, call := range calls {
-		t.Run(name+" by an agent", func(t *testing.T) { requireTestDaemonRefusal(t, call(), refusals[name]) })
+		t.Log(name + " by an agent")
+		requireTestDaemonRefusal(t, call(), refusals[name])
 	}
 	if world.opened != 0 {
 		t.Errorf("%d links were opened", world.opened)

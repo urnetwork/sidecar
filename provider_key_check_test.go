@@ -110,46 +110,45 @@ func TestProviderKeyCheckAsksEachProvider(t *testing.T) {
 			models:   []string{"moonshotai/kimi-k3"},
 		},
 	} {
-		t.Run(test.provider, func(t *testing.T) {
-			online, desktop := newTestProviderKeyOnline(t, nil)
-			online.serve(test.host, test.handler)
-			checked, err := desktop.keys.CheckTyped(t.Context(), &ProviderKeySaveArgs{Confirmed: true, Provider: test.provider, Key: []byte(test.key)})
-			if err != nil || checked.Check != ProviderKeyCheckPassed {
-				t.Fatalf("the check: %+v %v", checked, err)
+		t.Log(test.provider)
+		online, desktop := newTestProviderKeyOnline(t, nil)
+		online.serve(test.host, test.handler)
+		checked, err := desktop.keys.CheckTyped(t.Context(), &ProviderKeySaveArgs{Confirmed: true, Provider: test.provider, Key: []byte(test.key)})
+		if err != nil || checked.Check != ProviderKeyCheckPassed {
+			t.Fatalf("the check: %+v %v", checked, err)
+		}
+		asked := []string{}
+		for _, request := range online.requests(test.host) {
+			asked = append(asked, request.Path+"?"+request.Query)
+			if request.Method != http.MethodGet || request.Host != test.host || len(request.Body) != 0 {
+				t.Errorf("%s %s to %s with %d bytes", request.Method, request.Path, request.Host, len(request.Body))
 			}
-			asked := []string{}
-			for _, request := range online.requests(test.host) {
-				asked = append(asked, request.Path+"?"+request.Query)
-				if request.Method != http.MethodGet || request.Host != test.host || len(request.Body) != 0 {
-					t.Errorf("%s %s to %s with %d bytes", request.Method, request.Path, request.Host, len(request.Body))
-				}
-				for name, want := range test.header {
-					if got := request.Header.Get(name); got != want {
-						t.Errorf("%s: %s is %q", request.Path, name, got)
-					}
-				}
-				if strings.Contains(request.Path+request.Query, test.key) {
-					t.Errorf("the key is in the URL")
+			for name, want := range test.header {
+				if got := request.Header.Get(name); got != want {
+					t.Errorf("%s: %s is %q", request.Path, name, got)
 				}
 			}
-			if !slices.Equal(asked, test.requests) {
-				t.Errorf("asked %q", asked)
+			if strings.Contains(request.Path+request.Query, test.key) {
+				t.Errorf("the key is in the URL")
 			}
-			models := []string{}
-			for _, model := range checked.Models {
-				models = append(models, model.Id)
-			}
-			if !slices.Equal(models, test.models) {
-				t.Errorf("the models: %q", models)
-			}
-			// nothing was saved, and the key is out of the matcher
-			if entries, err := desktop.keys.List(t.Context()); err != nil || len(entries) != 0 {
-				t.Errorf("a check saved %v: %v", entries, err)
-			}
-			if held, _ := desktop.keys.CustodyCredentials(t.Context()); len(held) != 0 {
-				t.Errorf("a checked key is still held")
-			}
-		})
+		}
+		if !slices.Equal(asked, test.requests) {
+			t.Errorf("asked %q", asked)
+		}
+		models := []string{}
+		for _, model := range checked.Models {
+			models = append(models, model.Id)
+		}
+		if !slices.Equal(models, test.models) {
+			t.Errorf("the models: %q", models)
+		}
+		// nothing was saved, and the key is out of the matcher
+		if entries, err := desktop.keys.List(t.Context()); err != nil || len(entries) != 0 {
+			t.Errorf("a check saved %v: %v", entries, err)
+		}
+		if held, _ := desktop.keys.CustodyCredentials(t.Context()); len(held) != 0 {
+			t.Errorf("a checked key is still held")
+		}
 	}
 }
 
@@ -200,36 +199,35 @@ func TestProviderKeyCheckOfAnAddress(t *testing.T) {
 		"it refuses the key":    {handler: testProviderKeyAnswer(http.StatusUnauthorized, `{"error":{"message":"no"}}`), fault: ProviderKeyFaultRefused, sent: []string{"Bearer " + testProviderKeyCanaryWork}},
 		"it answers a web page": {handler: testProviderKeyAnswer(http.StatusOK, "<html>"), sent: []string{"Bearer " + testProviderKeyCanaryWork}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			online, desktop := newTestProviderKeyOnline(t, nil)
-			online.serve("models.acme-hosting.example.com", test.handler)
-			checked, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com:8443/v1", testProviderKeyCanaryWork))
-			judged := (*ProviderKeyError)(nil)
-			switch {
-			case test.check != "":
-				if err != nil || checked.Check != test.check || len(checked.Models) != test.models {
-					t.Errorf("the check: %+v %v", checked, err)
-				}
-			case test.fault != "":
-				if !errors.As(err, &judged) || judged.Fault != test.fault {
-					t.Errorf("the refusal: %v", err)
-				}
-			default:
-				if !errors.Is(err, ErrProviderKeyUnreachable) {
-					t.Errorf("an answer that is no list: %+v %v", checked, err)
-				}
+		t.Log(name)
+		online, desktop := newTestProviderKeyOnline(t, nil)
+		online.serve("models.acme-hosting.example.com", test.handler)
+		checked, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySaveAddress("work", "https://models.acme-hosting.example.com:8443/v1", testProviderKeyCanaryWork))
+		judged := (*ProviderKeyError)(nil)
+		switch {
+		case test.check != "":
+			if err != nil || checked.Check != test.check || len(checked.Models) != test.models {
+				t.Errorf("the check: %+v %v", checked, err)
 			}
-			sent := []string{}
-			for _, request := range online.requests("models.acme-hosting.example.com") {
-				sent = append(sent, request.Header.Get("Authorization"))
-				if request.Path != "/v1/models" || request.Host != "models.acme-hosting.example.com:8443" {
-					t.Errorf("asked %s at %s", request.Path, request.Host)
-				}
+		case test.fault != "":
+			if !errors.As(err, &judged) || judged.Fault != test.fault {
+				t.Errorf("the refusal: %v", err)
 			}
-			if !slices.Equal(sent, test.sent) {
-				t.Errorf("the keys sent: %q", sent)
+		default:
+			if !errors.Is(err, ErrProviderKeyUnreachable) {
+				t.Errorf("an answer that is no list: %+v %v", checked, err)
 			}
-		})
+		}
+		sent := []string{}
+		for _, request := range online.requests("models.acme-hosting.example.com") {
+			sent = append(sent, request.Header.Get("Authorization"))
+			if request.Path != "/v1/models" || request.Host != "models.acme-hosting.example.com:8443" {
+				t.Errorf("asked %s at %s", request.Path, request.Host)
+			}
+		}
+		if !slices.Equal(sent, test.sent) {
+			t.Errorf("the keys sent: %q", sent)
+		}
 	}
 }
 
@@ -270,27 +268,26 @@ func TestProviderKeyNameThatTurnsPrivate(t *testing.T) {
 		"private the second time": {answers: [][]netip.Addr{{public}, {private}}, dials: 1},
 		"no address":              {answers: [][]netip.Addr{{}}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			online, desktop := newTestProviderKeyOnline(t, nil)
-			// the check asks twice: with the key, and once without
-			online.serve("models.acme-hosting.example.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
-			online.answer("models.acme-hosting.example.com", test.answers...)
-			client := desktop.keys.client(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.example.com"}, nil)
-			var err error
-			for range test.answers {
-				var response *http.Response
-				if response, err = client.send(t.Context(), &providerKeyRequest{method: http.MethodGet, path: "/models", key: []byte(testProviderKeyCanaryWork)}); err == nil {
-					response.Body.Close()
-				}
+		t.Log(name)
+		online, desktop := newTestProviderKeyOnline(t, nil)
+		// the check asks twice: with the key, and once without
+		online.serve("models.acme-hosting.example.com", testProviderKeyAnswer(http.StatusOK, `{"data":[]}`))
+		online.answer("models.acme-hosting.example.com", test.answers...)
+		client := desktop.keys.client(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.example.com"}, nil)
+		var err error
+		for range test.answers {
+			var response *http.Response
+			if response, err = client.send(t.Context(), &providerKeyRequest{method: http.MethodGet, path: "/models", key: []byte(testProviderKeyCanaryWork)}); err == nil {
+				response.Body.Close()
 			}
-			refusal := (*ProviderKeyAddressError)(nil)
-			if !errors.As(err, &refusal) || refusal.Code != ProviderKeyAddressCodePrivate {
-				t.Errorf("the last request: %v", err)
-			}
-			if dialed := online.dialed(); len(dialed) != test.dials || len(online.requests("models.acme-hosting.example.com")) != test.dials {
-				t.Errorf("dialed %q", dialed)
-			}
-		})
+		}
+		refusal := (*ProviderKeyAddressError)(nil)
+		if !errors.As(err, &refusal) || refusal.Code != ProviderKeyAddressCodePrivate {
+			t.Errorf("the last request: %v", err)
+		}
+		if dialed := online.dialed(); len(dialed) != test.dials || len(online.requests("models.acme-hosting.example.com")) != test.dials {
+			t.Errorf("dialed %q", dialed)
+		}
 	}
 }
 

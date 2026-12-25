@@ -340,7 +340,8 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 		}
 	}
 
-	t.Run("a yes to both", func(t *testing.T) {
+	t.Log("a yes to both")
+	{
 		self, shown := start(t, nil)
 		words := shown.Words()
 		if shown.Purpose != PersonUnlockApproveLasting || !strings.Contains(words, "let all your agents read the git repository code.example/acme/app") ||
@@ -351,26 +352,29 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 		if answer := <-self.answers; answer.err != nil || !answer.reply.Approved || self.decisionCount() != 1 || self.key.assertCountNow() != 1 {
 			t.Fatalf("%+v, %v with %d decisions and %d signatures", answer.reply, answer.err, self.decisionCount(), self.key.assertCountNow())
 		}
-	})
-	t.Run("outside content", func(t *testing.T) {
+	}
+	t.Log("outside content")
+	{
 		self, shown := start(t, func(request *protocol.ApprovalRequest) { request.Tainted = true })
 		if shown.Purpose != PersonUnlockApproveLastingOutside || !strings.Contains(shown.Words(), "The agent had read content from outside") {
 			t.Errorf("the prompt: %s", shown.Words())
 		}
 		shown.answer <- &PersonUnlockRefusal{Reason: PersonUnlockDeclined}
 		end(t, self, PersonUnlockDeclined, 0)
-	})
-	t.Run("a no to the unlock", func(t *testing.T) {
+	}
+	t.Log("a no to the unlock")
+	{
 		self, shown := start(t, nil)
 		shown.answer <- &PersonUnlockRefusal{Reason: PersonUnlockDeclined}
 		end(t, self, PersonUnlockDeclined, 0)
-	})
-	t.Run("a no to the key", func(t *testing.T) {
+	}
+	t.Log("a no to the key")
+	{
 		self, shown := start(t, nil)
 		self.key.refuse = &PersonUnlockRefusal{Reason: PersonUnlockDeclined}
 		shown.answer <- nil
 		end(t, self, PersonUnlockDeclined, 1)
-	})
+	}
 	for name, test := range map[string]struct {
 		err    error
 		reason PersonUnlockReason
@@ -383,36 +387,38 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 		"a reason that nobody knows":       {testPresenceRefusal("later"), PersonUnlockFailed},
 		"a key that fails and says no why": {errors.New("the device answered 0x7f"), PersonUnlockFailed},
 	} {
-		t.Run(name, func(t *testing.T) {
-			self, shown := start(t, nil)
-			self.key.refuse = test.err
-			shown.answer <- nil
-			end(t, self, test.reason, 1)
-			if _, err := self.remote.UnlockAsk(t.Context(), self.request.ApprovalId()); err != nil {
-				t.Errorf("the request waits no more: %v", err)
-			}
-		})
+		t.Log(name)
+		self, shown := start(t, nil)
+		self.key.refuse = test.err
+		shown.answer <- nil
+		end(t, self, test.reason, 1)
+		if _, err := self.remote.UnlockAsk(t.Context(), self.request.ApprovalId()); err != nil {
+			t.Errorf("the request waits no more: %v", err)
+		}
 	}
-	t.Run("changed under the unlock", func(t *testing.T) {
+	t.Log("changed under the unlock")
+	{
 		self, shown := start(t, nil)
 		self.change(func(waiting *RecordPendingApproval) { waiting.Flagged = true })
 		shown.answer <- nil
 		end(t, self, PersonUnlockChanged, 0)
-	})
-	t.Run("changed under the key", func(t *testing.T) {
+	}
+	t.Log("changed under the key")
+	{
 		self, shown := start(t, nil)
 		self.key.standing = func() {
 			self.change(func(waiting *RecordPendingApproval) { waiting.Flagged = true })
 		}
 		shown.answer <- nil
 		end(t, self, PersonUnlockChanged, 1)
-	})
-	t.Run("the page closes under the key", func(t *testing.T) {
+	}
+	t.Log("the page closes under the key")
+	{
 		self, shown := start(t, nil)
 		self.key.standing = self.close
 		shown.answer <- nil
 		end(t, self, PersonUnlockEnded, 0)
-	})
+	}
 }
 
 // Where an admin turned the unlock off, or left it out of the proofs, the key approves one act (owner decision 1288): the

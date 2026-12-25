@@ -333,40 +333,39 @@ func TestStandingApprovalsTemplateOutlastsAnothersEntries(t *testing.T) {
 			return nil
 		}},
 	} {
-		t.Run(entries.name, func(t *testing.T) {
-			world := newTestStandingApprovals(t)
-			ctx := t.Context()
-			runner := sidecar.NewMailForTest(t, world.laptop.host)
-			mail, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
-				Kind: uint32(sidecar.SidecarActionMail), Recipients: []string{"a@example.com"}, BodySha256: make([]byte, 32), Alias: "me", Preview: "An example",
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			template, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
-				Kind: uint32(sidecar.SidecarActionMail), Scope: true, Alias: "me", Recipients: []string{"a@example.com", "b@example.com"},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			approvalId := world.approve(runner.Send(ctx, mail, template, 2), 0)
-			_, request, err := world.phone.record.Approvals().VaultRequest(ctx, approvalId)
-			if err != nil {
-				t.Fatal(err)
-			}
-			record := world.other.open()
-			if err := errors.Join(entries.file(world, record, request), record.Flush(ctx)); err != nil {
-				t.Fatal(err)
-			}
-			world.settle()
-
-			world.phone.stores.Reader = world.tablet.open()
-			row := world.requireListed(sidecar.StandingApprovalTemplate, approvalId)
-			world.takeBack(world.phone, row)
-			if err := runner.Send(ctx, mail, nil, 0); err == nil || runner.Sent() != 0 {
-				t.Fatalf("a mail went out after it: %d, %v", runner.Sent(), err)
-			}
+		t.Log(entries.name)
+		world := newTestStandingApprovals(t)
+		ctx := t.Context()
+		runner := sidecar.NewMailForTest(t, world.laptop.host)
+		mail, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
+			Kind: uint32(sidecar.SidecarActionMail), Recipients: []string{"a@example.com"}, BodySha256: make([]byte, 32), Alias: "me", Preview: "An example",
 		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		template, err := sidecar.NewCanonicalAction(&protocol.CanonicalAction{
+			Kind: uint32(sidecar.SidecarActionMail), Scope: true, Alias: "me", Recipients: []string{"a@example.com", "b@example.com"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		approvalId := world.approve(runner.Send(ctx, mail, template, 2), 0)
+		_, request, err := world.phone.record.Approvals().VaultRequest(ctx, approvalId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := world.other.open()
+		if err := errors.Join(entries.file(world, record, request), record.Flush(ctx)); err != nil {
+			t.Fatal(err)
+		}
+		world.settle()
+
+		world.phone.stores.Reader = world.tablet.open()
+		row := world.requireListed(sidecar.StandingApprovalTemplate, approvalId)
+		world.takeBack(world.phone, row)
+		if err := runner.Send(ctx, mail, nil, 0); err == nil || runner.Sent() != 0 {
+			t.Fatalf("a mail went out after it: %d, %v", runner.Sent(), err)
+		}
 	}
 }
 
@@ -663,17 +662,17 @@ func TestStandingApprovalsFinish(t *testing.T) {
 		{name: "on another device", device: func(world *testStandingApprovals) *testStandingDevice { return world.phone }},
 		{name: "on the computer that finishes", device: func(world *testStandingApprovals) *testStandingDevice { return world.laptop }},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world, finish, approvalId := give(t)
-			row := world.requireListed(sidecar.StandingApprovalFinish, approvalId)
-			if row.Name != "web" || row.ExpiresMs != 0 || row.Uses != 0 {
-				t.Fatalf("the finish's row: %+v", row)
-			}
-			world.takeBack(c.device(world), row)
-			requireEnded(t, world, finish, approvalId)
-		})
+		t.Log(c.name)
+		world, finish, approvalId := give(t)
+		row := world.requireListed(sidecar.StandingApprovalFinish, approvalId)
+		if row.Name != "web" || row.ExpiresMs != 0 || row.Uses != 0 {
+			t.Fatalf("the finish's row: %+v", row)
+		}
+		world.takeBack(c.device(world), row)
+		requireEnded(t, world, finish, approvalId)
 	}
-	t.Run("on the page of repositories", func(t *testing.T) {
+	t.Log("on the page of repositories")
+	{
 		world, finish, approvalId := give(t)
 		policies := finish.Policies(t.Context())
 		if len(policies) != 1 || !policies[0].Standing || policies[0].ApprovalId != approvalId.String() || policies[0].AllowedMs == 0 {
@@ -688,8 +687,9 @@ func TestStandingApprovalsFinish(t *testing.T) {
 			t.Fatalf("the phone's list after the laptop ended it: %+v", reading)
 		}
 		requireEnded(t, world, finish, approvalId)
-	})
-	t.Run("with no network", func(t *testing.T) {
+	}
+	t.Log("with no network")
+	{
 		world, finish, approvalId := give(t)
 		row := world.requireListed(sidecar.StandingApprovalFinish, approvalId)
 		world.laptop.tap.setDown(true)
@@ -712,7 +712,7 @@ func TestStandingApprovalsFinish(t *testing.T) {
 			t.Fatalf("the phone's list once the laptop is back: %+v", reading)
 		}
 		requireEnded(t, world, finish, approvalId)
-	})
+	}
 }
 
 // A yes given with a key held on the computer that asked shows that computer's name and the time, on every device.

@@ -184,16 +184,16 @@ func TestProviderKeyFormChat(t *testing.T) {
 		},
 		{provider: ProviderKeyCustom, members: `"stream_options":{"include_usage":true}`},
 	} {
-		t.Run(test.provider, func(t *testing.T) {
-			carry := &planReasoning{Provider: test.provider + "key"}
-			for _, item := range test.carry {
-				carry.Items = append(carry.Items, testProviderKeyCarry(t, item))
-			}
-			body, err := testProviderKeyCall(test.provider, test.effort, testProviderKeyConversation(carry)).body(DefaultProviderKeySettings())
-			if err != nil {
-				t.Fatal(err)
-			}
-			testProviderKeyBody(t, body, `{
+		t.Log(test.provider)
+		carry := &planReasoning{Provider: test.provider + "key"}
+		for _, item := range test.carry {
+			carry.Items = append(carry.Items, testProviderKeyCarry(t, item))
+		}
+		body, err := testProviderKeyCall(test.provider, test.effort, testProviderKeyConversation(carry)).body(DefaultProviderKeySettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		testProviderKeyBody(t, body, `{
 				"model":"maker/model-1","stream":true,"max_tokens":4096,"temperature":0.5,`+test.members+`,
 				"messages":[
 					{"role":"system","content":"Be brief."},
@@ -204,7 +204,6 @@ func TestProviderKeyFormChat(t *testing.T) {
 					{"role":"system","content":"The person is waiting."}],
 				"tools":[{"type":"function","function":{"name":"look","description":"Looks.","parameters":`+testProviderKeyToolSchemaJson+`}}],
 				"tool_choice":"auto"}`)
-		})
 	}
 }
 

@@ -20,56 +20,55 @@ import (
 // it up, and the next prompt starts anew.
 func TestHarnessStopEndsAPausedRun(t *testing.T) {
 	for _, when := range []string{"while it settles", "once it is paused"} {
-		t.Run(when, func(t *testing.T) {
-			router := newHarnessScriptedRouter(t)
-			host := &harnessTestHost{directory: t.TempDir(), mobile: true}
-			var world *harnessTestWorld
-			var agent HarnessAgent
-			world = newHarnessTestWorld(t, router, nil, &HarnessArgs{Observer: func(agentId Id, event *HarnessEvent) {
-				if when == "while it settles" && event.Type == HarnessEventAgentSettled && harnessStopReason(event) == HarnessStopBackgrounded {
-					agent.Abort()
-					host.setForeground(true)
-					world.harness.HostForegroundChanged(context.Background())
-				}
-			}})
-			world.harness.SetHost(host)
-			agent = world.agent(t, &HarnessAgentSpec{Name: "phone"})
-			log := harnessCollect(t, agent)
-			if err := agent.Prompt(t.Context(), "work", nil); err != nil {
-				t.Fatal(err)
-			}
-			events := log.until(t, HarnessEventAgentSettled)
-			if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopBackgrounded {
-				t.Fatalf("in the background: %s", reason)
-			}
-			if when == "once it is paused" {
-				if err := agent.WaitForIdle(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+		t.Log(when)
+		router := newHarnessScriptedRouter(t)
+		host := &harnessTestHost{directory: t.TempDir(), mobile: true}
+		var world *harnessTestWorld
+		var agent HarnessAgent
+		world = newHarnessTestWorld(t, router, nil, &HarnessArgs{Observer: func(agentId Id, event *HarnessEvent) {
+			if when == "while it settles" && event.Type == HarnessEventAgentSettled && harnessStopReason(event) == HarnessStopBackgrounded {
 				agent.Abort()
+				host.setForeground(true)
+				world.harness.HostForegroundChanged(context.Background())
 			}
-			waitHarnessTurnStop(t, agent, log, HarnessStopAborted)
-			host.setForeground(true)
-			world.harness.HostForegroundChanged(t.Context())
-			if err := agent.Resume(t.Context()); err != nil {
+		}})
+		world.harness.SetHost(host)
+		agent = world.agent(t, &HarnessAgentSpec{Name: "phone"})
+		log := harnessCollect(t, agent)
+		if err := agent.Prompt(t.Context(), "work", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopBackgrounded {
+			t.Fatalf("in the background: %s", reason)
+		}
+		if when == "once it is paused" {
+			if err := agent.WaitForIdle(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if calls := len(router.made()); agent.Running() || calls != 0 {
-				t.Fatalf("a stopped run went on: running %t, %d calls", agent.Running(), calls)
-			}
-			router.script(harnessTextCall("done"))
-			if err := agent.Prompt(t.Context(), "again", nil); err != nil {
-				t.Fatal(err)
-			}
-			waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
-			requests := router.made()
-			if len(requests) != 1 {
-				t.Fatalf("the next prompt made %d calls", len(requests))
-			}
-			if last := requests[0].Messages; last[len(last)-1].Text() != "again" {
-				t.Fatalf("the next prompt asked %q", last[len(last)-1].Text())
-			}
-		})
+			agent.Abort()
+		}
+		waitHarnessTurnStop(t, agent, log, HarnessStopAborted)
+		host.setForeground(true)
+		world.harness.HostForegroundChanged(t.Context())
+		if err := agent.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if calls := len(router.made()); agent.Running() || calls != 0 {
+			t.Fatalf("a stopped run went on: running %t, %d calls", agent.Running(), calls)
+		}
+		router.script(harnessTextCall("done"))
+		if err := agent.Prompt(t.Context(), "again", nil); err != nil {
+			t.Fatal(err)
+		}
+		waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
+		requests := router.made()
+		if len(requests) != 1 {
+			t.Fatalf("the next prompt made %d calls", len(requests))
+		}
+		if last := requests[0].Messages; last[len(last)-1].Text() != "again" {
+			t.Fatalf("the next prompt asked %q", last[len(last)-1].Text())
+		}
 	}
 }
 
@@ -556,7 +555,8 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 	for _, form := range []string{"parked", "held", "running"} {
 		for _, same := range []bool{false, true} {
 			for _, remote := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s same %t remote %t", form, same, remote), func(t *testing.T) {
+				t.Logf("%s same %t remote %t", form, same, remote)
+				func() {
 					ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 					defer cancel()
 					approval := newTestApprovalWorld(t)
@@ -665,7 +665,7 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 						t.Fatalf("%d effects, running %t, settled %s, %d calls more, %d requests", effects, agent.Running(), agent.lastStopReason,
 							len(world.router.made())-calls, approval.log.filedCount())
 					}
-				})
+				}()
 			}
 		}
 	}

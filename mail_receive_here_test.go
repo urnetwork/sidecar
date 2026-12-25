@@ -76,36 +76,35 @@ func TestMailReceiveHereIsRefusedWhereThisDeviceMayNot(t *testing.T) {
 		{name: "another device's store", rules: true, storage: &SidecarStorageState{Mode: string(StorageModeIsland)}, want: ErrMailReceiveNotAllowed},
 		{name: "mail in another store", rules: true, storage: &SidecarStorageState{Mode: string(StorageModeIsland), HolderThis: true}, want: ErrMailOnReceiver},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world := newTestMailReceivingWorld(t)
-			client := world.mail.client
-			if err := client.Disable(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if !c.rules {
-				world.gate.net.withAclRows(func(rows *protocol.AclRows) { rows.Requests = nil })
-				world.gate.install()
-			}
-			client.storageStateOverride = func() *SidecarStorageState { return c.storage }
-			if errors.Is(c.want, ErrMailOnReceiver) {
-				// this store has none of the network's mail repos
-				repos := world.mail.repos
-				repos.fixture.rows.Repos = slices.DeleteFunc(repos.fixture.rows.Repos, func(repo *protocol.AclRepo) bool {
-					return repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG
-				})
-				repos.rebuild()
-			}
-			if err := client.ReceiveHere(t.Context()); !errors.Is(err, c.want) || client.EnabledHere() {
-				t.Errorf("a press: %v", err)
-			}
-			binding, _, err := client.bound()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if can := client.canReceiveHere(binding); can != errors.Is(c.want, ErrMailOnReceiver) {
-				t.Errorf("offered: %t", can)
-			}
-		})
+		t.Log(c.name)
+		world := newTestMailReceivingWorld(t)
+		client := world.mail.client
+		if err := client.Disable(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !c.rules {
+			world.gate.net.withAclRows(func(rows *protocol.AclRows) { rows.Requests = nil })
+			world.gate.install()
+		}
+		client.storageStateOverride = func() *SidecarStorageState { return c.storage }
+		if errors.Is(c.want, ErrMailOnReceiver) {
+			// this store has none of the network's mail repos
+			repos := world.mail.repos
+			repos.fixture.rows.Repos = slices.DeleteFunc(repos.fixture.rows.Repos, func(repo *protocol.AclRepo) bool {
+				return repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG
+			})
+			repos.rebuild()
+		}
+		if err := client.ReceiveHere(t.Context()); !errors.Is(err, c.want) || client.EnabledHere() {
+			t.Errorf("a press: %v", err)
+		}
+		binding, _, err := client.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if can := client.canReceiveHere(binding); can != errors.Is(c.want, ErrMailOnReceiver) {
+			t.Errorf("offered: %t", can)
+		}
 	}
 }
 

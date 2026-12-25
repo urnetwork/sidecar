@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -145,31 +144,30 @@ func TestMailShredTrashDatedAheadCountsFromItsFirstLook(t *testing.T) {
 		{name: "both an hour", op: 25 * time.Hour, push: 25 * time.Hour},
 	} {
 		for _, edited := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, edited %t", item.name, edited), func(t *testing.T) {
-				world := newMailEraseTestWorld(t)
-				ctx := t.Context()
-				ids := world.ingestMessages("Trashed ahead", "Kept")
-				start := world.clock.Now()
-				world.eraseStore.pushClock = &mailTestClock{now: start.Add(item.push)}
-				testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
-				world.eraseStore.pushClock = world.clock
-				for day := 1; day <= 31; day += 1 {
-					world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
-					shred, err := world.eraser().ShredTrash(ctx)
-					if err != nil {
-						t.Fatalf("day %d: %v", day, err)
-					}
-					if day < 31 && (len(shred.Erasures) != 0 || shred.Waiting != 1) || day == 31 && !slices.Equal(testMailTrashShredded(shred), ids[:1]) {
-						t.Fatalf("day %d: %d erased, %d waiting", day, len(testMailTrashShredded(shred)), shred.Waiting)
-					}
-					if edited {
-						testMailTrashFlag(t, world.eraseStore, world.clock, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_SEEN, day%2 == 0)
-					}
+			t.Logf("%s, edited %t", item.name, edited)
+			world := newMailEraseTestWorld(t)
+			ctx := t.Context()
+			ids := world.ingestMessages("Trashed ahead", "Kept")
+			start := world.clock.Now()
+			world.eraseStore.pushClock = &mailTestClock{now: start.Add(item.push)}
+			testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+			world.eraseStore.pushClock = world.clock
+			for day := 1; day <= 31; day += 1 {
+				world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
+				shred, err := world.eraser().ShredTrash(ctx)
+				if err != nil {
+					t.Fatalf("day %d: %v", day, err)
 				}
-				if rows := world.rowIds(); !slices.Equal(rows, ids[1:]) {
-					t.Errorf("%d rows left, want the kept", len(rows))
+				if day < 31 && (len(shred.Erasures) != 0 || shred.Waiting != 1) || day == 31 && !slices.Equal(testMailTrashShredded(shred), ids[:1]) {
+					t.Fatalf("day %d: %d erased, %d waiting", day, len(testMailTrashShredded(shred)), shred.Waiting)
 				}
-			})
+				if edited {
+					testMailTrashFlag(t, world.eraseStore, world.clock, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_SEEN, day%2 == 0)
+				}
+			}
+			if rows := world.rowIds(); !slices.Equal(rows, ids[1:]) {
+				t.Errorf("%d rows left, want the kept", len(rows))
+			}
 		}
 	}
 }
@@ -243,25 +241,24 @@ func TestMailShredTrashOfTwoClocksTakesTheLaterDate(t *testing.T) {
 		{name: "one a year ahead, trashed first", first: 365 * day, second: 5 * day, look: 6, erased: 36},
 		{name: "both ahead, by a year and by 3 days", first: 365 * day, second: 8 * day, look: 6, erased: 36},
 	} {
-		t.Run(item.name, func(t *testing.T) {
-			world := newMailEraseTestWorld(t)
-			ids := world.ingestMessages("Trashed on two devices")
-			start := world.clock.Now()
-			trash := func(at time.Duration, clock time.Duration) {
-				t.Helper()
-				world.clock.now = start.Add(at)
-				testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(clock)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+		t.Log(item.name)
+		world := newMailEraseTestWorld(t)
+		ids := world.ingestMessages("Trashed on two devices")
+		start := world.clock.Now()
+		trash := func(at time.Duration, clock time.Duration) {
+			t.Helper()
+			world.clock.now = start.Add(at)
+			testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(clock)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+		}
+		trash(0, item.first)
+		trash(5*day, item.second)
+		for now := item.look; now <= item.erased; now += 1 {
+			world.clock.now = start.Add(time.Duration(now) * day)
+			shred, err := world.eraser().ShredTrash(t.Context())
+			if want := now == item.erased; err != nil || (len(testMailTrashShredded(shred)) == 1) != want {
+				t.Fatalf("day %d: %+v, %v", now, shred, err)
 			}
-			trash(0, item.first)
-			trash(5*day, item.second)
-			for now := item.look; now <= item.erased; now += 1 {
-				world.clock.now = start.Add(time.Duration(now) * day)
-				shred, err := world.eraser().ShredTrash(t.Context())
-				if want := now == item.erased; err != nil || (len(testMailTrashShredded(shred)) == 1) != want {
-					t.Fatalf("day %d: %+v, %v", now, shred, err)
-				}
-			}
-		})
+		}
 	}
 }
 
@@ -283,34 +280,33 @@ func TestMailShredTrashInTheNetworksOwnStorageCountsFromTheFirstLook(t *testing.
 		{name: "a year ahead", op: 365 * day, push: 365 * day},
 		{name: "an hour ahead", op: time.Hour, push: time.Hour},
 	} {
-		t.Run(item.name, func(t *testing.T) {
-			world := newMailEraseTestWorld(t)
-			world.hostedStorage = func() (bool, bool) { return false, true }
-			ids := world.ingestMessages("Trashed", "Put back", "Kept")
-			start := world.clock.Now()
-			world.eraseStore.pushClock = &mailTestClock{now: start.Add(item.push)}
-			testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
-			testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
-			world.eraseStore.pushClock = world.clock
-			// the first look comes on day 2
-			for now := 2; now <= 33; now += 1 {
-				world.clock.now = start.Add(time.Duration(now) * day)
-				if now == 20 {
-					testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.AddDate(2, 0, 0)}, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_TRASH, false)
-				}
-				testMailTrashFlag(t, world.eraseStore, world.clock, world.month, ids[2], protocol.MailFlagKind_MAIL_FLAG_SEEN, now%2 == 0)
-				shred, err := world.eraser().ShredTrash(t.Context())
-				if want := now == 32; err != nil || (len(testMailTrashShredded(shred)) != 0) != want {
-					t.Fatalf("day %d: %+v, %v", now, shred, err)
-				}
+		t.Log(item.name)
+		world := newMailEraseTestWorld(t)
+		world.hostedStorage = func() (bool, bool) { return false, true }
+		ids := world.ingestMessages("Trashed", "Put back", "Kept")
+		start := world.clock.Now()
+		world.eraseStore.pushClock = &mailTestClock{now: start.Add(item.push)}
+		testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[0], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+		testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.Add(item.op)}, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_TRASH, true)
+		world.eraseStore.pushClock = world.clock
+		// the first look comes on day 2
+		for now := 2; now <= 33; now += 1 {
+			world.clock.now = start.Add(time.Duration(now) * day)
+			if now == 20 {
+				testMailTrashFlag(t, world.eraseStore, &mailTestClock{now: start.AddDate(2, 0, 0)}, world.month, ids[1], protocol.MailFlagKind_MAIL_FLAG_TRASH, false)
 			}
-			if rows := world.rowIds(); !slices.Equal(testMailIdsSorted(rows...), testMailIdsSorted(ids[1:]...)) {
-				t.Errorf("%d rows left, want the put back and the kept", len(rows))
+			testMailTrashFlag(t, world.eraseStore, world.clock, world.month, ids[2], protocol.MailFlagKind_MAIL_FLAG_SEEN, now%2 == 0)
+			shred, err := world.eraser().ShredTrash(t.Context())
+			if want := now == 32; err != nil || (len(testMailTrashShredded(shred)) != 0) != want {
+				t.Fatalf("day %d: %+v, %v", now, shred, err)
 			}
-			if dates := openMailTrashDates(world.trashDates); len(dates.dates) != 0 {
-				t.Errorf("%d dates left with nothing in trash", len(dates.dates))
-			}
-		})
+		}
+		if rows := world.rowIds(); !slices.Equal(testMailIdsSorted(rows...), testMailIdsSorted(ids[1:]...)) {
+			t.Errorf("%d rows left, want the put back and the kept", len(rows))
+		}
+		if dates := openMailTrashDates(world.trashDates); len(dates.dates) != 0 {
+			t.Errorf("%d dates left with nothing in trash", len(dates.dates))
+		}
 	}
 }
 
@@ -318,42 +314,41 @@ func TestMailShredTrashInTheNetworksOwnStorageCountsFromTheFirstLook(t *testing.
 // was: in our own storage what has stood its days goes at once, in the network's own its days begin then.
 func TestMailShredTrashWaitsUntilItIsKnownWhoHoldsTheStorage(t *testing.T) {
 	for _, hosted := range []bool{true, false} {
-		t.Run(fmt.Sprintf("hosted %t", hosted), func(t *testing.T) {
-			world := newMailEraseTestWorld(t)
-			ids := world.ingestMessages("Trashed", "Kept")
-			world.trash(true, ids[0])
-			start := world.clock.Now()
-			look := func(day int, storage func() (bool, bool)) (*MailTrashShred, error) {
-				world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
-				world.hostedStorage = storage
-				return world.eraser().ShredTrash(t.Context())
+		t.Logf("hosted %t", hosted)
+		world := newMailEraseTestWorld(t)
+		ids := world.ingestMessages("Trashed", "Kept")
+		world.trash(true, ids[0])
+		start := world.clock.Now()
+		look := func(day int, storage func() (bool, bool)) (*MailTrashShred, error) {
+			world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
+			world.hostedStorage = storage
+			return world.eraser().ShredTrash(t.Context())
+		}
+		for name, storage := range map[string]func() (bool, bool){
+			"unknown":                           func() (bool, bool) { return false, false },
+			"a hosted answer that is not known": func() (bool, bool) { return true, false },
+			"none to ask":                       nil,
+		} {
+			if shred, err := look(40, storage); !errors.Is(err, ErrMailTrashStorageUnsure) || shred != nil || len(world.rowIds()) != 2 || len(world.events) != 0 {
+				t.Fatalf("%s: %+v, %v", name, shred, err)
 			}
-			for name, storage := range map[string]func() (bool, bool){
-				"unknown":                           func() (bool, bool) { return false, false },
-				"a hosted answer that is not known": func() (bool, bool) { return true, false },
-				"none to ask":                       nil,
-			} {
-				if shred, err := look(40, storage); !errors.Is(err, ErrMailTrashStorageUnsure) || shred != nil || len(world.rowIds()) != 2 || len(world.events) != 0 {
-					t.Fatalf("%s: %+v, %v", name, shred, err)
+			if dates := openMailTrashDates(world.trashDates); len(dates.dates) != 0 {
+				t.Fatalf("%s: %d dates kept", name, len(dates.dates))
+			}
+		}
+		known := func() (bool, bool) { return hosted, true }
+		erasedDay := 40
+		if !hosted {
+			erasedDay = 70
+			for _, day := range []int{40, 41, 69} {
+				if shred, err := look(day, known); err != nil || len(shred.Erasures) != 0 || shred.Waiting != 1 {
+					t.Fatalf("day %d: %+v, %v", day, shred, err)
 				}
-				if dates := openMailTrashDates(world.trashDates); len(dates.dates) != 0 {
-					t.Fatalf("%s: %d dates kept", name, len(dates.dates))
-				}
 			}
-			known := func() (bool, bool) { return hosted, true }
-			erasedDay := 40
-			if !hosted {
-				erasedDay = 70
-				for _, day := range []int{40, 41, 69} {
-					if shred, err := look(day, known); err != nil || len(shred.Erasures) != 0 || shred.Waiting != 1 {
-						t.Fatalf("day %d: %+v, %v", day, shred, err)
-					}
-				}
-			}
-			if shred, err := look(erasedDay, known); err != nil || !slices.Equal(testMailTrashShredded(shred), ids[:1]) {
-				t.Fatalf("day %d: %+v, %v", erasedDay, shred, err)
-			}
-		})
+		}
+		if shred, err := look(erasedDay, known); err != nil || !slices.Equal(testMailTrashShredded(shred), ids[:1]) {
+			t.Fatalf("day %d: %+v, %v", erasedDay, shred, err)
+		}
 	}
 }
 
@@ -368,21 +363,20 @@ func TestMailShredTrashOfAStorageThatMovedIsNeverEarly(t *testing.T) {
 		{name: "to the network's own", hosted: true, erased: 59},
 		{name: "to ours", erased: 31},
 	} {
-		t.Run(item.name, func(t *testing.T) {
-			world := newMailEraseTestWorld(t)
-			ids := world.ingestMessages("Trashed", "Kept")
-			start := world.clock.Now()
-			world.trash(true, ids[0])
-			for day := 1; day <= item.erased; day += 1 {
-				world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
-				hosted := item.hosted == (day < 29)
-				world.hostedStorage = func() (bool, bool) { return hosted, true }
-				shred, err := world.eraser().ShredTrash(t.Context())
-				if want := day == item.erased; err != nil || (len(testMailTrashShredded(shred)) == 1) != want {
-					t.Fatalf("day %d: %+v, %v", day, shred, err)
-				}
+		t.Log(item.name)
+		world := newMailEraseTestWorld(t)
+		ids := world.ingestMessages("Trashed", "Kept")
+		start := world.clock.Now()
+		world.trash(true, ids[0])
+		for day := 1; day <= item.erased; day += 1 {
+			world.clock.now = start.Add(time.Duration(day) * testMailTrashDay)
+			hosted := item.hosted == (day < 29)
+			world.hostedStorage = func() (bool, bool) { return hosted, true }
+			shred, err := world.eraser().ShredTrash(t.Context())
+			if want := day == item.erased; err != nil || (len(testMailTrashShredded(shred)) == 1) != want {
+				t.Fatalf("day %d: %+v, %v", day, shred, err)
 			}
-		})
+		}
 	}
 }
 
@@ -406,7 +400,8 @@ func TestMailShredTrashErasesOnlyByAClockTheServerConfirms(t *testing.T) {
 		{name: "10 minutes ahead, a minute early", server: month - time.Minute, device: month + 9*time.Minute},
 		{name: "3 days behind", server: month, device: month - 3*testMailTrashDay, erases: true},
 	} {
-		t.Run(item.name, func(t *testing.T) {
+		t.Log(item.name)
+		func() {
 			world := newMailEraseTestWorld(t)
 			ids := world.ingestMessages("Trashed")
 			world.trash(true, ids...)
@@ -423,7 +418,7 @@ func TestMailShredTrashErasesOnlyByAClockTheServerConfirms(t *testing.T) {
 			if want := map[bool][]Id{true: ids, false: {}}[item.erases]; err != nil || !slices.Equal(testMailTrashShredded(shred), want) {
 				t.Fatalf("shred: %+v, %v", shred, err)
 			}
-		})
+		}()
 	}
 	world := newMailEraseTestWorld(t)
 	world.trash(true, world.ingestMessages("Trashed")...)
@@ -780,52 +775,51 @@ func TestMailEraseStoreReadsAPathAsItStoodAtATime(t *testing.T) {
 		{name: "ahead throughout", pushes: []time.Duration{400 * day, 401 * day, 402 * day}},
 		{name: "a long run ahead", pushes: aheadRun, cut: true},
 	} {
-		t.Run(item.name, func(t *testing.T) {
-			ctx := t.Context()
-			writer := newEvsTestWriter(t)
-			writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
-			store := &mailEraseEvsStore{mailVaultEvsStore: &mailVaultEvsStore{mailEvsStore: newMailEvsStore(writer.repo, nil, nil)}}
-			path := MailFlagPath(MailYearMonthOf(testMailIngestReceiveMillis), 0)
-			content := func(version int) []byte { return bytes.Repeat([]byte("op"), version) }
-			start := writer.test.clock.Now()
-			present := start.Add(100 * day)
-			if _, err := store.ReadPushedBy(ctx, path, start, present, 1024); !errors.Is(err, ErrEvsPathAbsent) {
-				t.Fatalf("a path never pushed: %v", err)
+		t.Log(item.name)
+		ctx := t.Context()
+		writer := newEvsTestWriter(t)
+		writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+		store := &mailEraseEvsStore{mailVaultEvsStore: &mailVaultEvsStore{mailEvsStore: newMailEvsStore(writer.repo, nil, nil)}}
+		path := MailFlagPath(MailYearMonthOf(testMailIngestReceiveMillis), 0)
+		content := func(version int) []byte { return bytes.Repeat([]byte("op"), version) }
+		start := writer.test.clock.Now()
+		present := start.Add(100 * day)
+		if _, err := store.ReadPushedBy(ctx, path, start, present, 1024); !errors.Is(err, ErrEvsPathAbsent) {
+			t.Fatalf("a path never pushed: %v", err)
+		}
+		for index, at := range item.pushes {
+			writer.test.clock.advance(start.Add(at).Sub(writer.test.clock.Now()))
+			if _, err := writer.write(t, path, content(index+1)); err != nil {
+				t.Fatal(err)
 			}
+		}
+		newest, pushTime, err := store.ReadNewest(ctx, path, 1024)
+		if last := len(item.pushes) - 1; err != nil || !bytes.Equal(newest, content(last+1)) || !pushTime.Equal(start.Add(item.pushes[last])) {
+			t.Fatalf("the newest: %d bytes pushed at %s, %v", len(newest), pushTime.Sub(start), err)
+		}
+		cut := false
+		for _, by := range []time.Duration{-time.Millisecond, 0, day - time.Millisecond, day, 2 * day, 3*day - time.Millisecond, 3 * day, 5 * day, 99 * day} {
+			want := 0
 			for index, at := range item.pushes {
-				writer.test.clock.advance(start.Add(at).Sub(writer.test.clock.Now()))
-				if _, err := writer.write(t, path, content(index+1)); err != nil {
-					t.Fatal(err)
+				if at <= by {
+					want = index + 1
 				}
 			}
-			newest, pushTime, err := store.ReadNewest(ctx, path, 1024)
-			if last := len(item.pushes) - 1; err != nil || !bytes.Equal(newest, content(last+1)) || !pushTime.Equal(start.Add(item.pushes[last])) {
-				t.Fatalf("the newest: %d bytes pushed at %s, %v", len(newest), pushTime.Sub(start), err)
+			got, err := store.ReadPushedBy(ctx, path, start.Add(by), present, 1024)
+			if err != nil {
+				t.Fatalf("by %s: %v", by, err)
 			}
-			cut := false
-			for _, by := range []time.Duration{-time.Millisecond, 0, day - time.Millisecond, day, 2 * day, 3*day - time.Millisecond, 3 * day, 5 * day, 99 * day} {
-				want := 0
-				for index, at := range item.pushes {
-					if at <= by {
-						want = index + 1
-					}
-				}
-				got, err := store.ReadPushedBy(ctx, path, start.Add(by), present, 1024)
-				if err != nil {
-					t.Fatalf("by %s: %v", by, err)
-				}
-				cut = cut || got.Cut
-				if got.Cut && len(got.Content) <= len(content(want)) {
-					// it may answer an older version, never a newer one
-					continue
-				}
-				if got.Stood != (0 < want) || !bytes.Equal(got.Content, content(want)) {
-					t.Errorf("by %s: %d bytes, stood %t, want version %d", by, len(got.Content), got.Stood, want)
-				}
+			cut = cut || got.Cut
+			if got.Cut && len(got.Content) <= len(content(want)) {
+				// it may answer an older version, never a newer one
+				continue
 			}
-			if cut != item.cut {
-				t.Errorf("a run cut: %t, want %t", cut, item.cut)
+			if got.Stood != (0 < want) || !bytes.Equal(got.Content, content(want)) {
+				t.Errorf("by %s: %d bytes, stood %t, want version %d", by, len(got.Content), got.Stood, want)
 			}
-		})
+		}
+		if cut != item.cut {
+			t.Errorf("a run cut: %t, want %t", cut, item.cut)
+		}
 	}
 }

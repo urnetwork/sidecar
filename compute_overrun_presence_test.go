@@ -101,26 +101,25 @@ func TestComputeOverrunStopTakesPresenceInABrowser(t *testing.T) {
 			browser.saver.open = func(context.Context) { browser.world.ref.tip.Version++ }
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			browser := newTestComputeOverrunBrowser(t)
-			if current.change != nil {
-				current.change(browser)
-			}
-			err := browser.answer(t, "stop")
-			if !errors.Is(err, current.want) || len(browser.saver.asked) != current.asked {
-				t.Fatalf("%v, asked %v", err, browser.saver.asked)
-			}
-			if slices.ContainsFunc(browser.saver.asked, func(save HarnessSave) bool { return save != HarnessSavePolicy }) {
-				t.Fatalf("asked %v", browser.saver.asked)
-			}
-			stops, answers := []string{"engy"}, 1
-			if current.want != nil {
-				stops, answers = nil, 0
-			}
-			if !slices.Equal(browser.stopped(t), stops) || browser.answers != answers || current.want != nil && browser.world.ref.prepared != 0 {
-				t.Fatalf("the policy stops %v, api heard %d answers, %d pushes prepared", browser.stopped(t), browser.answers, browser.world.ref.prepared)
-			}
-		})
+		t.Log(name)
+		browser := newTestComputeOverrunBrowser(t)
+		if current.change != nil {
+			current.change(browser)
+		}
+		err := browser.answer(t, "stop")
+		if !errors.Is(err, current.want) || len(browser.saver.asked) != current.asked {
+			t.Fatalf("%v, asked %v", err, browser.saver.asked)
+		}
+		if slices.ContainsFunc(browser.saver.asked, func(save HarnessSave) bool { return save != HarnessSavePolicy }) {
+			t.Fatalf("asked %v", browser.saver.asked)
+		}
+		stops, answers := []string{"engy"}, 1
+		if current.want != nil {
+			stops, answers = nil, 0
+		}
+		if !slices.Equal(browser.stopped(t), stops) || browser.answers != answers || current.want != nil && browser.world.ref.prepared != 0 {
+			t.Fatalf("the policy stops %v, api heard %d answers, %d pushes prepared", browser.stopped(t), browser.answers, browser.world.ref.prepared)
+		}
 	}
 }
 

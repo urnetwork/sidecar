@@ -117,31 +117,30 @@ func TestStoppedInstallNeedsThePersonsYes(t *testing.T) {
 		{name: "a dry install", args: []string{"install", "claude", "--dry-run"}, ok: true, says: "once this is put back"},
 		{name: "a dry uninstall", args: []string{"uninstall", "claude", "--dry-run"}, ok: true, says: "stopped before its end"},
 	} {
-		t.Run(one.name, func(t *testing.T) {
-			cli, tty, home, state, _ := testInstallBatch(t, one.answers...)
-			stderr := &strings.Builder{}
-			cli.stderr = stderr
-			if one.noTty {
-				cli.openTty = func() (urTty, error) { return nil, os.ErrNotExist }
-			}
-			cli.updateHost.underHarness = func(context.Context, *urCli, *urUpdateSettings) (bool, error) { return one.under, nil }
-			testStoppedInstall(t, home, state)
-			before := testUninstallSnapshot(t, home, filepath.Join(state, "harness", "installs"))
-			code := cli.main(context.Background(), append([]string{"ur"}, one.args...))
-			if one.ok != (code == urExitOk) {
-				t.Errorf("exit %d", code)
-			}
-			said := tty.written.String() + stderr.String()
-			if !strings.Contains(said, one.says) {
-				t.Errorf("it says:\n%s", said)
-			}
-			if strings.Contains(said, testStoppedSecret) {
-				t.Error("the output says what the settings held")
-			}
-			if after := testUninstallSnapshot(t, home, filepath.Join(state, "harness", "installs")); !maps.Equal(before, after) {
-				t.Error("something changed")
-			}
-		})
+		t.Log(one.name)
+		cli, tty, home, state, _ := testInstallBatch(t, one.answers...)
+		stderr := &strings.Builder{}
+		cli.stderr = stderr
+		if one.noTty {
+			cli.openTty = func() (urTty, error) { return nil, os.ErrNotExist }
+		}
+		cli.updateHost.underHarness = func(context.Context, *urCli, *urUpdateSettings) (bool, error) { return one.under, nil }
+		testStoppedInstall(t, home, state)
+		before := testUninstallSnapshot(t, home, filepath.Join(state, "harness", "installs"))
+		code := cli.main(context.Background(), append([]string{"ur"}, one.args...))
+		if one.ok != (code == urExitOk) {
+			t.Errorf("exit %d", code)
+		}
+		said := tty.written.String() + stderr.String()
+		if !strings.Contains(said, one.says) {
+			t.Errorf("it says:\n%s", said)
+		}
+		if strings.Contains(said, testStoppedSecret) {
+			t.Error("the output says what the settings held")
+		}
+		if after := testUninstallSnapshot(t, home, filepath.Join(state, "harness", "installs")); !maps.Equal(before, after) {
+			t.Error("something changed")
+		}
 	}
 }
 

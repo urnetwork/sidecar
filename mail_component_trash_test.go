@@ -627,49 +627,48 @@ func TestMailComponentErasesNoTrashByAClockSetAhead(t *testing.T) {
 		{name: "offline after an answer"},
 		{name: "offline since the start", restarts: true},
 	} {
-		t.Run(item.name, func(t *testing.T) {
-			phone := newMailTrashTestPhone(t)
-			ids := phone.erase.ingestMessages("Yesterday's", "Kept")
-			phone.ask()
-			phone.setTrash(phone.client, true, ids[0])
-			phone.advance(testMailTrashDay)
-			phone.online = item.online
-			if item.restarts {
-				phone.start()
-			}
-			retry := phone.client.settings.TrashRetryInterval
-			refused := func(step string) {
-				t.Helper()
-				for range 3 {
-					phone.ask()
-					if wait := phone.pass(); wait != retry {
-						t.Fatalf("%s: the next look in %s, want %s", step, wait, retry)
-					}
-					phone.advance(retry)
-				}
-				if rows, kept := phone.erase.rowIds(), phone.client.trashShredTimes(); len(rows) != 2 || len(phone.events) != 0 || len(kept) != 0 {
-					t.Fatalf("%s: %d rows, %d events, %d kept times", step, len(rows), len(phone.events), len(kept))
-				}
-			}
-			phone.setAhead(40 * testMailTrashDay)
-			refused("40 days ahead")
-			phone.setAhead(0)
-			if item.restarts {
-				refused("set right, the server not heard yet")
-				phone.online = true
-			}
-			for day := 1; day < 30; day += 1 {
+		t.Log(item.name)
+		phone := newMailTrashTestPhone(t)
+		ids := phone.erase.ingestMessages("Yesterday's", "Kept")
+		phone.ask()
+		phone.setTrash(phone.client, true, ids[0])
+		phone.advance(testMailTrashDay)
+		phone.online = item.online
+		if item.restarts {
+			phone.start()
+		}
+		retry := phone.client.settings.TrashRetryInterval
+		refused := func(step string) {
+			t.Helper()
+			for range 3 {
 				phone.ask()
-				if wait := phone.pass(); wait != 0 || len(phone.erase.rowIds()) != 2 || len(phone.events) != 0 {
-					t.Fatalf("day %d: the next look in %s, %d rows, %d events; %v", day, wait, len(phone.erase.rowIds()), len(phone.events), phone.log.snapshot())
+				if wait := phone.pass(); wait != retry {
+					t.Fatalf("%s: the next look in %s, want %s", step, wait, retry)
 				}
-				phone.advance(testMailTrashDay)
+				phone.advance(retry)
 			}
+			if rows, kept := phone.erase.rowIds(), phone.client.trashShredTimes(); len(rows) != 2 || len(phone.events) != 0 || len(kept) != 0 {
+				t.Fatalf("%s: %d rows, %d events, %d kept times", step, len(rows), len(phone.events), len(kept))
+			}
+		}
+		phone.setAhead(40 * testMailTrashDay)
+		refused("40 days ahead")
+		phone.setAhead(0)
+		if item.restarts {
+			refused("set right, the server not heard yet")
+			phone.online = true
+		}
+		for day := 1; day < 30; day += 1 {
 			phone.ask()
-			if wait := phone.pass(); wait != 0 || !slices.Equal(phone.erase.rowIds(), ids[1:]) {
-				t.Fatalf("day 30: the next look in %s, %d rows; %v", wait, len(phone.erase.rowIds()), phone.log.snapshot())
+			if wait := phone.pass(); wait != 0 || len(phone.erase.rowIds()) != 2 || len(phone.events) != 0 {
+				t.Fatalf("day %d: the next look in %s, %d rows, %d events; %v", day, wait, len(phone.erase.rowIds()), len(phone.events), phone.log.snapshot())
 			}
-		})
+			phone.advance(testMailTrashDay)
+		}
+		phone.ask()
+		if wait := phone.pass(); wait != 0 || !slices.Equal(phone.erase.rowIds(), ids[1:]) {
+			t.Fatalf("day 30: the next look in %s, %d rows; %v", wait, len(phone.erase.rowIds()), phone.log.snapshot())
+		}
 	}
 }
 
@@ -695,29 +694,28 @@ func TestMailFlagClockKnowsWhatIsPast(t *testing.T) {
 		{name: "offline, a month behind the shred", ahead: -30 * day, push: 3, shred: 2, want: -2 * day},
 		{name: "offline, behind and nothing known", ahead: -30 * day, want: -30 * day},
 	} {
-		t.Run(item.name, func(t *testing.T) {
-			phone := newMailTrashTestPhone(t)
-			now := phone.trueTime
-			before := func(days int) time.Time { return now.Add(-time.Duration(days) * day) }
-			if item.push != 0 {
-				phone.erase.eraseStore.pushes["a path"] = []*mailEraseTestPush{{time: before(item.push + 1)}, {time: before(item.push)}}
+		t.Log(item.name)
+		phone := newMailTrashTestPhone(t)
+		now := phone.trueTime
+		before := func(days int) time.Time { return now.Add(-time.Duration(days) * day) }
+		if item.push != 0 {
+			phone.erase.eraseStore.pushes["a path"] = []*mailEraseTestPush{{time: before(item.push + 1)}, {time: before(item.push)}}
+		}
+		if item.shred != 0 {
+			// by the device's own time the shred was long ago, which says nothing
+			kept := mailTrashShredTime{deviceTime: before(90), serverTime: before(item.shred)}
+			if err := phone.client.keepTrashShredTimes(map[Id]mailTrashShredTime{phone.mailboxId: kept, NewId(): {serverTime: before(-9)}}); err != nil {
+				t.Fatal(err)
 			}
-			if item.shred != 0 {
-				// by the device's own time the shred was long ago, which says nothing
-				kept := mailTrashShredTime{deviceTime: before(90), serverTime: before(item.shred)}
-				if err := phone.client.keepTrashShredTimes(map[Id]mailTrashShredTime{phone.mailboxId: kept, NewId(): {serverTime: before(-9)}}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			phone.setAhead(item.ahead)
-			phone.online = item.online
-			phone.start()
-			phone.ask()
-			// an answer's date holds whole seconds
-			if got := phone.client.flagClock(phone.mailboxId).Now().Sub(now); time.Second < (got - item.want).Abs() {
-				t.Errorf("the time is %s from the true one, want %s", got, item.want)
-			}
-		})
+		}
+		phone.setAhead(item.ahead)
+		phone.online = item.online
+		phone.start()
+		phone.ask()
+		// an answer's date holds whole seconds
+		if got := phone.client.flagClock(phone.mailboxId).Now().Sub(now); time.Second < (got - item.want).Abs() {
+			t.Errorf("the time is %s from the true one, want %s", got, item.want)
+		}
 	}
 }
 
@@ -727,47 +725,46 @@ func TestMailFlagClockKnowsWhatIsPast(t *testing.T) {
 // as far behind when it shredded.
 func TestMailComponentTrashesOfflineAMonthBehind(t *testing.T) {
 	for _, known := range []string{"push", "shred", "shred with the clock behind"} {
-		t.Run(known, func(t *testing.T) {
-			phone := newMailTrashTestPhone(t)
-			ids := phone.erase.ingestMessages("Trashed", "Kept")
-			phone.advance(40 * testMailTrashDay)
-			phone.ask()
-			switch known {
-			case "push":
-				seen := true
-				ref := MailMessageRef{Month: phone.erase.month, Id: ids[1]}
-				if _, err := phone.client.SetMessageFlags(t.Context(), []MailMessageRef{ref}, &MailInboxFlags{Seen: &seen}); err != nil {
-					t.Fatal(err)
-				}
-			case "shred", "shred with the clock behind":
-				if known != "shred" {
-					phone.setAhead(-31 * testMailTrashDay)
-				}
-				if wait := phone.pass(); wait != 0 {
-					t.Fatalf("the first look: the next in %s; %v", wait, phone.log.snapshot())
-				}
+		t.Log(known)
+		phone := newMailTrashTestPhone(t)
+		ids := phone.erase.ingestMessages("Trashed", "Kept")
+		phone.advance(40 * testMailTrashDay)
+		phone.ask()
+		switch known {
+		case "push":
+			seen := true
+			ref := MailMessageRef{Month: phone.erase.month, Id: ids[1]}
+			if _, err := phone.client.SetMessageFlags(t.Context(), []MailMessageRef{ref}, &MailInboxFlags{Seen: &seen}); err != nil {
+				t.Fatal(err)
 			}
-			phone.advance(testMailTrashDay)
-			phone.setAhead(-31 * testMailTrashDay)
-			phone.online = false
-			phone.start()
-			phone.setTrash(phone.client, true, ids[0])
+		case "shred", "shred with the clock behind":
+			if known != "shred" {
+				phone.setAhead(-31 * testMailTrashDay)
+			}
+			if wait := phone.pass(); wait != 0 {
+				t.Fatalf("the first look: the next in %s; %v", wait, phone.log.snapshot())
+			}
+		}
+		phone.advance(testMailTrashDay)
+		phone.setAhead(-31 * testMailTrashDay)
+		phone.online = false
+		phone.start()
+		phone.setTrash(phone.client, true, ids[0])
 
-			// a day later the clock is right and the server answers: by the clock at the trashing it would be 32 days
-			phone.advance(testMailTrashDay)
-			phone.setAhead(0)
-			phone.online = true
-			// dated at day 40, so gone at day 70: 28 days after day 42
-			for day := 42; day <= 70; day += 1 {
-				phone.start()
-				phone.ask()
-				wait := phone.pass()
-				if rows, want := phone.erase.rowIds(), day < 70; wait != 0 || slices.Contains(rows, ids[0]) != want || !slices.Contains(rows, ids[1]) {
-					t.Fatalf("day %d: the next look in %s, %d rows; %v", day, wait, len(rows), phone.log.snapshot())
-				}
-				phone.advance(testMailTrashDay)
+		// a day later the clock is right and the server answers: by the clock at the trashing it would be 32 days
+		phone.advance(testMailTrashDay)
+		phone.setAhead(0)
+		phone.online = true
+		// dated at day 40, so gone at day 70: 28 days after day 42
+		for day := 42; day <= 70; day += 1 {
+			phone.start()
+			phone.ask()
+			wait := phone.pass()
+			if rows, want := phone.erase.rowIds(), day < 70; wait != 0 || slices.Contains(rows, ids[0]) != want || !slices.Contains(rows, ids[1]) {
+				t.Fatalf("day %d: the next look in %s, %d rows; %v", day, wait, len(rows), phone.log.snapshot())
 			}
-		})
+			phone.advance(testMailTrashDay)
+		}
 	}
 }
 

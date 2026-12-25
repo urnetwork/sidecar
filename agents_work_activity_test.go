@@ -278,44 +278,43 @@ func TestHarnessWorkSaysThatTheModelLoads(t *testing.T) {
 		"fails":         {events: []*InferEvent{{Kind: InferEventError, Error: failed}}},
 		"isn't started": {refuse: failed},
 	} {
-		t.Run(name, func(t *testing.T) {
-			router := newHarnessScriptedRouter(t)
-			world := newHarnessTestWorld(t, router, nil, nil)
-			agent := world.agent(t, nil).(*harnessAgent)
-			says := func() string {
-				member, _, _ := agent.workMember(world.clock.Now())
-				return member.Activity
+		t.Log(name)
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		says := func() string {
+			member, _, _ := agent.workMember(world.clock.Now())
+			return member.Activity
+		}
+		router.inferring = func(request *InferRequest) {
+			if says() != "" {
+				t.Errorf("before the load the run says %q", says())
 			}
-			router.inferring = func(request *InferRequest) {
-				if says() != "" {
-					t.Errorf("before the load the run says %q", says())
+			request.loading()
+			// an engine may tell it twice
+			request.loading()
+			if says() != agentWorkModelLoad {
+				t.Errorf("under the load the run says %q", says())
+			}
+		}
+		router.script(call)
+		started := false
+		request := &InferRequest{Model: "local-gemma-4-e2b-off"}
+		local := &InferCatalogResolution{Name: request.Model, Entry: &InferCatalogEntry{Kind: InferCatalogKindLocal}}
+		err := agent.inferWithObservedWork(t.Context(), request, local, "working on a turn", "K-6", func(event *InferEvent) {
+			if event.Kind == InferEventStart {
+				started = true
+				if says() != "working on a turn" {
+					t.Errorf("at the start the run says %q", says())
 				}
-				request.loading()
-				// an engine may tell it twice
-				request.loading()
-				if says() != agentWorkModelLoad {
-					t.Errorf("under the load the run says %q", says())
-				}
 			}
-			router.script(call)
-			started := false
-			request := &InferRequest{Model: "local-gemma-4-e2b-off"}
-			local := &InferCatalogResolution{Name: request.Model, Entry: &InferCatalogEntry{Kind: InferCatalogKindLocal}}
-			err := agent.inferWithObservedWork(t.Context(), request, local, "working on a turn", "K-6", func(event *InferEvent) {
-				if event.Kind == InferEventStart {
-					started = true
-					if says() != "working on a turn" {
-						t.Errorf("at the start the run says %q", says())
-					}
-				}
-			}, nil)
-			if (err != nil) != (call.refuse != nil) || started != (name == "answers") {
-				t.Fatalf("the call: %v, started %t", err, started)
-			}
-			if member, _, _ := agent.workMember(world.clock.Now()); member.RunningCount != 0 || request.loading != nil {
-				t.Fatalf("after the call %d operations run", member.RunningCount)
-			}
-		})
+		}, nil)
+		if (err != nil) != (call.refuse != nil) || started != (name == "answers") {
+			t.Fatalf("the call: %v, started %t", err, started)
+		}
+		if member, _, _ := agent.workMember(world.clock.Now()); member.RunningCount != 0 || request.loading != nil {
+			t.Fatalf("after the call %d operations run", member.RunningCount)
+		}
 	}
 }
 

@@ -83,34 +83,33 @@ func (self *pushFixture) postAsWriter(body *protocol.EvsPushRequest) *protocol.E
 // No later push has the exception, nor another push in the first one's place.
 func TestPushTakesTheFirstHeadTheLogNamesAtAnyTime(t *testing.T) {
 	for name, age := range map[string]time.Duration{"a day behind": 26 * time.Hour, "a day ahead": -26 * time.Hour} {
-		t.Run(name, func(t *testing.T) {
-			fixture, views := newFirstHeadFixture(t, protocol.RepoKind_REPO_KIND_CONFIG)
-			first, rival := fixture.aged(age, "first"), fixture.aged(26*time.Hour, "rival")
-			views.base = fixture.check.firstHeadBase(first.GetStatement(), 1)
+		t.Log(name)
+		fixture, views := newFirstHeadFixture(t, protocol.RepoKind_REPO_KIND_CONFIG)
+		first, rival := fixture.aged(age, "first"), fixture.aged(26*time.Hour, "rival")
+		views.base = fixture.check.firstHeadBase(first.GetStatement(), 1)
 
-			if refusal := fixture.postAsWriter(rival); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
-				t.Fatalf("an old push the log doesn't name: %v", refusal)
-			}
-			token := fixture.token(fixture.check.signerId)
-			fixture.requireCommitted(fixture.post(token, first), 1)
-			fixture.requireCommitted(fixture.post(token, first), 1)
-			if version := fixture.head().Version(); version != 1 {
-				t.Fatalf("the ref stands at %d after a retry", version)
-			}
+		if refusal := fixture.postAsWriter(rival); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
+			t.Fatalf("an old push the log doesn't name: %v", refusal)
+		}
+		token := fixture.token(fixture.check.signerId)
+		fixture.requireCommitted(fixture.post(token, first), 1)
+		fixture.requireCommitted(fixture.post(token, first), 1)
+		if version := fixture.head().Version(); version != 1 {
+			t.Fatalf("the ref stands at %d after a retry", version)
+		}
 
-			fixture.clock.Advance(fixture.settings.RefusalFenceInterval)
-			if refusal := fixture.postAsWriter(fixture.aged(26*time.Hour, "second")); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
-				t.Fatalf("an old push on the first head: %v", refusal)
-			}
-			// a ref records one refusal in each interval
-			fixture.clock.Advance(fixture.settings.RefusalFenceInterval)
-			if refusal := fixture.postAsWriter(rival); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
-				t.Fatalf("the refused push again, past the first head: %v", refusal)
-			}
-			if version := fixture.head().Version(); version != 1 {
-				t.Fatalf("the ref moved to %d on an old push", version)
-			}
-		})
+		fixture.clock.Advance(fixture.settings.RefusalFenceInterval)
+		if refusal := fixture.postAsWriter(fixture.aged(26*time.Hour, "second")); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
+			t.Fatalf("an old push on the first head: %v", refusal)
+		}
+		// a ref records one refusal in each interval
+		fixture.clock.Advance(fixture.settings.RefusalFenceInterval)
+		if refusal := fixture.postAsWriter(rival); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
+			t.Fatalf("the refused push again, past the first head: %v", refusal)
+		}
+		if version := fixture.head().Version(); version != 1 {
+			t.Fatalf("the ref moved to %d on an old push", version)
+		}
 	}
 }
 
@@ -136,26 +135,26 @@ func TestPushRefusesAnOldFirstHeadTheLogDoesNotName(t *testing.T) {
 			return fixture.check.firstHeadBase(first.GetStatement(), 1)
 		}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			fixture, views := newFirstHeadFixture(t, world.kind)
-			first := fixture.aged(26*time.Hour, "first")
-			views.base = world.base(fixture, first)
-			for range 2 {
-				if refusal := fixture.postAsWriter(first); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
-					t.Fatalf("answered %v", refusal)
-				}
+		t.Log(name)
+		fixture, views := newFirstHeadFixture(t, world.kind)
+		first := fixture.aged(26*time.Hour, "first")
+		views.base = world.base(fixture, first)
+		for range 2 {
+			if refusal := fixture.postAsWriter(first); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE {
+				t.Fatalf("answered %v", refusal)
 			}
-			if version := fixture.head().Version(); version != 0 {
-				t.Fatalf("the ref stands at %d", version)
-			}
-		})
+		}
+		if version := fixture.head().Version(); version != 0 {
+			t.Fatalf("the ref stands at %d", version)
+		}
 	}
 }
 
 // A set-up that evs refused for its age before it had read the log's first entry isn't refused for good: the record has
 // lapsed, and the device can sign no other push for the head the log names. A refusal that still stands is answered.
 func TestPushOutlastsALapsedRefusalOnceTheLogNamesIt(t *testing.T) {
-	t.Run("too old", func(t *testing.T) {
+	t.Log("too old")
+	{
 		fixture, views := newFirstHeadFixture(t, protocol.RepoKind_REPO_KIND_CONFIG)
 		first := fixture.aged(26*time.Hour, "first")
 		if refusal := fixture.postAsWriter(first); refusal.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE || refusal.GetRecorded() {
@@ -166,8 +165,9 @@ func TestPushOutlastsALapsedRefusalOnceTheLogNamesIt(t *testing.T) {
 		}
 		views.base = fixture.check.firstHeadBase(first.GetStatement(), 1)
 		fixture.requireCommitted(fixture.post(fixture.token(fixture.check.signerId), first), 1)
-	})
-	t.Run("still standing", func(t *testing.T) {
+	}
+	t.Log("still standing")
+	{
 		fixture, views := newFirstHeadFixture(t, protocol.RepoKind_REPO_KIND_CONFIG)
 		first := fixture.aged(0, "first")
 		views.base = fixture.check.firstHeadBase(first.GetStatement(), 1)
@@ -181,7 +181,7 @@ func TestPushOutlastsALapsedRefusalOnceTheLogNamesIt(t *testing.T) {
 		}
 		fixture.clock.Advance(fixture.settings.PushTimeBound + 2*time.Second)
 		fixture.requireCommitted(fixture.post(fixture.token(fixture.check.signerId), first), 1)
-	})
+	}
 }
 
 // The exception is from the time alone: who signed the push is held as for any other, and it is for one whole push on an

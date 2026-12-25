@@ -117,7 +117,8 @@ func TestHarnessTextAfterSettledStartsNextRun(t *testing.T) {
 			return agent.SteerAs(context.Background(), HarnessPersonOrigin(), "go on")
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world, agent, log, release := newHarnessTestSettled(t, "second answer")
 			defer release()
 			if err := send(agent); err != nil {
@@ -142,7 +143,7 @@ func TestHarnessTextAfterSettledStartsNextRun(t *testing.T) {
 			if steering, followUps := agent.queues(); len(steering)+len(followUps) != 0 {
 				t.Fatalf("still queued: %v %v", steering, followUps)
 			}
-		})
+		}()
 	}
 }
 
@@ -306,17 +307,16 @@ func TestHarnessOtherFollowUpsWaitForPrompt(t *testing.T) {
 			return agent.SteerAs(context.Background(), HarnessRunOrigin(NewId(), NewId(), false), "go on")
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newHarnessTestWorld(t, nil, nil, nil)
-			agent := world.agent(t, nil).(*harnessAgent)
-			if err := send(agent); err != nil {
-				t.Fatal(err)
-			}
-			steering, followUps := agent.queues()
-			if agent.Running() || len(world.router.made()) != 0 || !slices.Equal(append(steering, followUps...), []string{"go on"}) {
-				t.Fatalf("running %v, queued %v %v", agent.Running(), steering, followUps)
-			}
-		})
+		t.Log(name)
+		world := newHarnessTestWorld(t, nil, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		if err := send(agent); err != nil {
+			t.Fatal(err)
+		}
+		steering, followUps := agent.queues()
+		if agent.Running() || len(world.router.made()) != 0 || !slices.Equal(append(steering, followUps...), []string{"go on"}) {
+			t.Fatalf("running %v, queued %v %v", agent.Running(), steering, followUps)
+		}
 	}
 	// a schedule's text without its checked launch is refused as before
 	world := newHarnessTestWorld(t, nil, nil, nil)
@@ -414,7 +414,8 @@ func TestHarnessScheduleFailedStartsNothing(t *testing.T) {
 			agent.run.schedule, agent.lastStopReason = schedule, HarnessStopError
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			world, agent, _, release := newHarnessTestSettled(t)
 			defer release()
 			schedule := &programScheduledRun{}
@@ -449,6 +450,6 @@ func TestHarnessScheduleFailedStartsNothing(t *testing.T) {
 					t.Fatalf("the schedule has %d pending, outcome %v", pending, outcome)
 				}
 			}
-		})
+		}()
 	}
 }

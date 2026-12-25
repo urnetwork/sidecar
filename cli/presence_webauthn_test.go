@@ -156,61 +156,60 @@ func TestWebauthnKeysOfBothKindsVerify(t *testing.T) {
 	for coseAlg, alg := range map[int64]bridge.KeyAlg{
 		urFidoCoseEs256: bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, urWebauthnCoseRs256: bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
 	} {
-		t.Run(alg.String(), func(t *testing.T) {
-			calls := newTestWebauthnCalls(t, coseAlg)
-			provider := newTestWebauthnProvider(t, calls)
-			if reason := provider.presenceReason(); reason != "" {
-				t.Fatalf("no key can be made: %q", reason)
-			}
-			handle, err := provider.Register(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if handle.Alg != alg || len(handle.KeyId) != 16 || !provider.Holds(handle.KeyId) {
-				t.Fatalf("the handle: %+v", handle)
-			}
-			if label, err := sidecar.VerifyPresenceAttestation(testFidoKeyRegister(handle), time.Now().UnixMilli()); err != nil || label != sidecar.PresenceLabelAsserted {
-				t.Errorf("the attestation: %s, %v", label, err)
-			}
-			if (len(handle.Attestation) == 0) != (alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256) || bytes.Contains(handle.Attestation, bytes.Repeat([]byte{0xa6}, 16)) {
-				t.Errorf("the attestation: %x", handle.Attestation)
-			}
-			row := &bridge.KeyRow{KeyId: handle.KeyId, Alg: handle.Alg, PublicKey: handle.PublicKey, Purpose: bridge.KeyPurpose_KEY_PURPOSE_PRESENCE}
-			identityKey := bridge.TestSigningKey("ur webauthn deciding device")
-			signerId := sidecar.NewId().Bytes()
-			body := []byte("a decision's body, as signed")
-			decisionType := bridge.SignedType_SIGNED_APPROVAL_DECISION
-			root, err := bridge.PresenceActRoot([][sha256.Size]byte{bridge.SignedBytesSha256(sidecar.ApprovalPurpose, decisionType, body)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			evidence, err := provider.Assert(t.Context(), handle.KeyId, bridge.PresenceActBytes(signerId, 1, root))
-			if err != nil {
-				t.Fatal(err)
-			}
-			evidence.ActSize = 1
-			signed := &bridge.Signed{
-				Body: body, SignerId: signerId, Signature: identityKey.Sign(sidecar.ApprovalPurpose, decisionType, body),
-				Type: uint32(decisionType), Webauthn: evidence,
-			}
-			if err := sidecar.VerifyPresenceSigned(signed, sidecar.ApprovalPurpose, decisionType, identityKey.PublicKey(), row); err != nil {
-				t.Errorf("the assertion does not verify: %v", err)
-			}
-			if !slices.Equal(calls.ceremonies, []string{"webauthn.create", "webauthn.get"}) {
-				t.Errorf("asked for %v", calls.ceremonies)
-			}
+		t.Log(alg.String())
+		calls := newTestWebauthnCalls(t, coseAlg)
+		provider := newTestWebauthnProvider(t, calls)
+		if reason := provider.presenceReason(); reason != "" {
+			t.Fatalf("no key can be made: %q", reason)
+		}
+		handle, err := provider.Register(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if handle.Alg != alg || len(handle.KeyId) != 16 || !provider.Holds(handle.KeyId) {
+			t.Fatalf("the handle: %+v", handle)
+		}
+		if label, err := sidecar.VerifyPresenceAttestation(testFidoKeyRegister(handle), time.Now().UnixMilli()); err != nil || label != sidecar.PresenceLabelAsserted {
+			t.Errorf("the attestation: %s, %v", label, err)
+		}
+		if (len(handle.Attestation) == 0) != (alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256) || bytes.Contains(handle.Attestation, bytes.Repeat([]byte{0xa6}, 16)) {
+			t.Errorf("the attestation: %x", handle.Attestation)
+		}
+		row := &bridge.KeyRow{KeyId: handle.KeyId, Alg: handle.Alg, PublicKey: handle.PublicKey, Purpose: bridge.KeyPurpose_KEY_PURPOSE_PRESENCE}
+		identityKey := bridge.TestSigningKey("ur webauthn deciding device")
+		signerId := sidecar.NewId().Bytes()
+		body := []byte("a decision's body, as signed")
+		decisionType := bridge.SignedType_SIGNED_APPROVAL_DECISION
+		root, err := bridge.PresenceActRoot([][sha256.Size]byte{bridge.SignedBytesSha256(sidecar.ApprovalPurpose, decisionType, body)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		evidence, err := provider.Assert(t.Context(), handle.KeyId, bridge.PresenceActBytes(signerId, 1, root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		evidence.ActSize = 1
+		signed := &bridge.Signed{
+			Body: body, SignerId: signerId, Signature: identityKey.Sign(sidecar.ApprovalPurpose, decisionType, body),
+			Type: uint32(decisionType), Webauthn: evidence,
+		}
+		if err := sidecar.VerifyPresenceSigned(signed, sidecar.ApprovalPurpose, decisionType, identityKey.PublicKey(), row); err != nil {
+			t.Errorf("the assertion does not verify: %v", err)
+		}
+		if !slices.Equal(calls.ceremonies, []string{"webauthn.create", "webauthn.get"}) {
+			t.Errorf("asked for %v", calls.ceremonies)
+		}
 
-			reopened := newUrWebauthnProvider(filepath.Dir(provider.credentials.path), calls, defaultUrFidoSettings(), sidecar.NewNoopLogger())
-			if !reopened.Holds(handle.KeyId) || reopened.Holds([]byte("another key")) {
-				t.Error("the credentials file does not hold its key, or holds another")
-			}
-			if err := reopened.Remove(handle.KeyId); err != nil || reopened.Holds(handle.KeyId) || len(calls.credentialIdKeys) != 0 {
-				t.Errorf("removal: %v, %d keys stay", err, len(calls.credentialIdKeys))
-			}
-			if _, err := reopened.Assert(t.Context(), handle.KeyId, body); !errors.Is(err, sidecar.ErrPresenceNoKey) {
-				t.Errorf("an assertion of a removed key: %v", err)
-			}
-		})
+		reopened := newUrWebauthnProvider(filepath.Dir(provider.credentials.path), calls, defaultUrFidoSettings(), sidecar.NewNoopLogger())
+		if !reopened.Holds(handle.KeyId) || reopened.Holds([]byte("another key")) {
+			t.Error("the credentials file does not hold its key, or holds another")
+		}
+		if err := reopened.Remove(handle.KeyId); err != nil || reopened.Holds(handle.KeyId) || len(calls.credentialIdKeys) != 0 {
+			t.Errorf("removal: %v, %d keys stay", err, len(calls.credentialIdKeys))
+		}
+		if _, err := reopened.Assert(t.Context(), handle.KeyId, body); !errors.Is(err, sidecar.ErrPresenceNoKey) {
+			t.Errorf("an assertion of a removed key: %v", err)
+		}
 	}
 }
 

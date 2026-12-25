@@ -122,32 +122,31 @@ func TestPartIsRefusedBeforeItCosts(t *testing.T) {
 		}, why: "too_large", charged: 1},
 		{name: "a part without a proof", change: func(part *sidecar.SmtpProofPart) { part.Proof = nil }, why: "malformed", charged: 1},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			w := newEdgeWorld(t, func(world *edgeWorld) { world.settings.ProofPartMaxByteCount = 32 * 1024 })
-			script := testProofScript()
-			if c.script != nil {
-				c.script(script)
+		t.Log(c.name)
+		w := newEdgeWorld(t, func(world *edgeWorld) { world.settings.ProofPartMaxByteCount = 32 * 1024 })
+		script := testProofScript()
+		if c.script != nil {
+			c.script(script)
+		}
+		w.verifier.SetScript(script)
+		splice := w.splice(sidecartest.NewFakeSmtpProver(nil), testSpliceMessage("x"), &testProofChannel{change: func(part *sidecar.SmtpProofPart) {
+			if c.change != nil && part.Index == 2 {
+				c.change(part)
 			}
-			w.verifier.SetScript(script)
-			splice := w.splice(sidecartest.NewFakeSmtpProver(nil), testSpliceMessage("x"), &testProofChannel{change: func(part *sidecar.SmtpProofPart) {
-				if c.change != nil && part.Index == 2 {
-					c.change(part)
-				}
-			}})
-			if !errors.Is(splice.err, sidecar.ErrSmtpProofRefused) {
-				t.Fatalf("the part answered %v", splice.err)
-			}
-			if checked := w.partCalls("VerifyPart"); !slices.Equal(checked, []uint32{1}) {
-				t.Fatalf("parts %v were checked", checked)
-			}
-			if charged := w.quotaField("v:"); charged != strconv.Itoa(c.charged*sidecartest.FakeSmtpProofByteCount) {
-				t.Fatalf("%q proof octets charged", charged)
-			}
-			if w.partsAnswered(c.why) != 1 || w.quotaField("c:") != "" {
-				t.Fatalf("%v parts %s, %q connections charged", w.partsAnswered(c.why), c.why, w.quotaField("c:"))
-			}
-			w.expectEnded("ended")
-		})
+		}})
+		if !errors.Is(splice.err, sidecar.ErrSmtpProofRefused) {
+			t.Fatalf("the part answered %v", splice.err)
+		}
+		if checked := w.partCalls("VerifyPart"); !slices.Equal(checked, []uint32{1}) {
+			t.Fatalf("parts %v were checked", checked)
+		}
+		if charged := w.quotaField("v:"); charged != strconv.Itoa(c.charged*sidecartest.FakeSmtpProofByteCount) {
+			t.Fatalf("%q proof octets charged", charged)
+		}
+		if w.partsAnswered(c.why) != 1 || w.quotaField("c:") != "" {
+			t.Fatalf("%v parts %s, %q connections charged", w.partsAnswered(c.why), c.why, w.quotaField("c:"))
+		}
+		w.expectEnded("ended")
 	}
 }
 

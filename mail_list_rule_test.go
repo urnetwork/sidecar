@@ -260,16 +260,15 @@ func TestMailListRuleAsksAgainBeforeItSends(t *testing.T) {
 			client.clock.(*mailTestClock).now = client.clock.Now().Add(24 * time.Hour)
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world, list, _ := newTestMailListRuleWorld(t, testMailUnsubscribeDefault())
-			testMailListRuleOn(t, world.client)
-			change(t, world.client)
-			book := testMailListRuleWork(t, world.client)
-			record := book.decisions[mailListRuleListSender(mailBlockSender{Kind: "address", Value: "ada@sender.example"}).key()]
-			if record.State != mailListRuleStopped || len(list.taken()) != 0 {
-				t.Fatalf("the job is %s with %d requests", record.State, len(list.taken()))
-			}
-		})
+		t.Log(name)
+		world, list, _ := newTestMailListRuleWorld(t, testMailUnsubscribeDefault())
+		testMailListRuleOn(t, world.client)
+		change(t, world.client)
+		book := testMailListRuleWork(t, world.client)
+		record := book.decisions[mailListRuleListSender(mailBlockSender{Kind: "address", Value: "ada@sender.example"}).key()]
+		if record.State != mailListRuleStopped || len(list.taken()) != 0 {
+			t.Fatalf("the job is %s with %d requests", record.State, len(list.taken()))
+		}
 	}
 }
 

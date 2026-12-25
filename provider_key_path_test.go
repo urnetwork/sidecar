@@ -281,34 +281,33 @@ func TestProviderKeyCallRefused(t *testing.T) {
 			world.path.spending = func() (*providerKeySpending, error) { return nil, ErrProviderKeyMeterUnreadable }
 		}, code: InferErrorModelRefused, reason: inferRefusedRuleKeyUnread},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(testProviderKeyMessagesStream))
-			before, _ := world.month(world.entry)
-			if test.change != nil {
-				test.change(t, world)
-				before, _ = world.month(world.entry)
-			}
-			model := test.model
-			if model == "" {
-				model = testProviderKeyOpus
-			}
-			_, failed := world.ask(t, t.Context(), model)
-			if failed == nil || failed.Code != test.code || failed.Reason != test.reason {
-				t.Fatalf("%s: %+v", name, failed)
-			}
-			if test.code == InferErrorKeyLimit && failed.RetryAtMs == 0 {
-				t.Errorf("no word of when the month ends")
-			}
-			if sent := world.sent(testProviderKeyAnthropicHost) + world.sent("models.acme-hosting.example.com"); sent != 0 {
-				t.Errorf("it was sent %d times", sent)
-			}
-			if spent, held := world.month(world.entry); spent != before || held != 0 {
-				t.Errorf("a refused call left %d spent and %d held", spent-before, held)
-			}
-			if failed.ProviderText != "" || strings.Contains(failed.Error(), "acme") {
-				t.Errorf("the refusal says %s", failed)
-			}
-		})
+		t.Log(name)
+		world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(testProviderKeyMessagesStream))
+		before, _ := world.month(world.entry)
+		if test.change != nil {
+			test.change(t, world)
+			before, _ = world.month(world.entry)
+		}
+		model := test.model
+		if model == "" {
+			model = testProviderKeyOpus
+		}
+		_, failed := world.ask(t, t.Context(), model)
+		if failed == nil || failed.Code != test.code || failed.Reason != test.reason {
+			t.Fatalf("%s: %+v", name, failed)
+		}
+		if test.code == InferErrorKeyLimit && failed.RetryAtMs == 0 {
+			t.Errorf("no word of when the month ends")
+		}
+		if sent := world.sent(testProviderKeyAnthropicHost) + world.sent("models.acme-hosting.example.com"); sent != 0 {
+			t.Errorf("it was sent %d times", sent)
+		}
+		if spent, held := world.month(world.entry); spent != before || held != 0 {
+			t.Errorf("a refused call left %d spent and %d held", spent-before, held)
+		}
+		if failed.ProviderText != "" || strings.Contains(failed.Error(), "acme") {
+			t.Errorf("the refusal says %s", failed)
+		}
 	}
 }
 
@@ -390,20 +389,19 @@ func TestProviderKeyCallCheckedAgain(t *testing.T) {
 			world.allowErr = ErrProviderKeyOff
 		}, InferErrorModelRefused},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(testProviderKeyMessagesStream))
-			world.online.opening = func() { test.change(t, world) }
-			events, failed := world.ask(t, t.Context(), testProviderKeyOpus)
-			if failed == nil || failed.Code != test.code || !harnessRunBudgetUnsent(failed) || testProviderKeyUsageOf(events) != nil {
-				t.Errorf("%s: %+v after %v", name, failed, testInferKinds(events))
-			}
-			if world.sent(testProviderKeyAnthropicHost) != 0 || len(world.online.dialed()) != 0 {
-				t.Errorf("%s: it was sent", name)
-			}
-			if spent, held := world.month(world.entry); spent != 0 || held != 0 {
-				t.Errorf("%s: %d spent and %d held", name, spent, held)
-			}
-		})
+		t.Log(name)
+		world := newTestProviderKeyCallWorld(t, testProviderKeyStreams(testProviderKeyMessagesStream))
+		world.online.opening = func() { test.change(t, world) }
+		events, failed := world.ask(t, t.Context(), testProviderKeyOpus)
+		if failed == nil || failed.Code != test.code || !harnessRunBudgetUnsent(failed) || testProviderKeyUsageOf(events) != nil {
+			t.Errorf("%s: %+v after %v", name, failed, testInferKinds(events))
+		}
+		if world.sent(testProviderKeyAnthropicHost) != 0 || len(world.online.dialed()) != 0 {
+			t.Errorf("%s: it was sent", name)
+		}
+		if spent, held := world.month(world.entry); spent != 0 || held != 0 {
+			t.Errorf("%s: %d spent and %d held", name, spent, held)
+		}
 	}
 }
 
@@ -460,45 +458,44 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 		"the connection drops":          {answers: []http.HandlerFunc{func(writer http.ResponseWriter, request *http.Request) { panic(http.ErrAbortHandler) }}, code: InferErrorEngineFailed, sent: 1, most: true},
 		"an error inside the answer":    {answers: []http.HandlerFunc{testProviderKeyStreams(cut + testProviderKeyEvents(`{"type":"error","error":{"type":"overloaded_error","message":"later"}}`))}, sent: 1, most: true, code: InferErrorCapacity},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestProviderKeyCallWorld(t, test.answers...)
-			if test.ended {
-				world.online.serve(testProviderKeyAnthropicHost, func(writer http.ResponseWriter, request *http.Request) { refused(writer, request) })
+		t.Log(name)
+		world := newTestProviderKeyCallWorld(t, test.answers...)
+		if test.ended {
+			world.online.serve(testProviderKeyAnthropicHost, func(writer http.ResponseWriter, request *http.Request) { refused(writer, request) })
+		}
+		events, failed := world.ask(t, t.Context(), testProviderKeyOpus)
+		code, reason := InferErrorCode(""), ""
+		if failed != nil {
+			code, reason = failed.Code, failed.Reason
+			if testProviderKeyShows(failed.ProviderText.Shown()+failed.Error(), testProviderKeyCanary) {
+				t.Errorf("the error shows the key")
 			}
-			events, failed := world.ask(t, t.Context(), testProviderKeyOpus)
-			code, reason := InferErrorCode(""), ""
-			if failed != nil {
-				code, reason = failed.Code, failed.Reason
-				if testProviderKeyShows(failed.ProviderText.Shown()+failed.Error(), testProviderKeyCanary) {
-					t.Errorf("the error shows the key")
-				}
-			}
-			if code != test.code || reason != test.reason || failed != nil && test.until != (failed.RetryAtMs != 0) {
-				t.Errorf("%s: %+v", name, failed)
-			}
-			if sent := world.sent(testProviderKeyAnthropicHost); sent != test.sent || !slices.Equal(world.calls.waited, test.waited) {
-				t.Errorf("%s: sent %d times, waited %v", name, sent, world.calls.waited)
-			}
-			spent, held := world.month(world.entry)
-			usage := testProviderKeyUsageOf(events)
-			answered := test.code == "" || test.most
-			if held != 0 || (0 < spent) != answered || (usage != nil) != answered || usage != nil && int64(usage.ChargeNanoUsd) != spent {
-				t.Errorf("%s: %d spent, %d held, counted %+v", name, spent, held, usage)
-			}
-			if failed != nil && failed.unspent == answered {
-				t.Errorf("%s: it says unspent %t", name, failed.unspent)
-			}
-			if failed != nil && failed.MaybeCharged() != (answered || test.unsaid) {
-				t.Errorf("%s: it says that it may be charged: %t", name, failed.MaybeCharged())
-			}
-			if test.most && (spent < testProviderKeyTwoPrices().worst(1, 32_000) || usage.InputTokens != 0) {
-				t.Errorf("%s: a cut answer cost %d and counts %+v", name, spent, usage)
-			}
-			entry, err := world.desktop.keys.Get(t.Context(), "anthropickey")
-			if err != nil || (entry.Usable() != nil) != test.ended {
-				t.Errorf("%s: the key afterwards: %v, %v", name, entry.Usable(), err)
-			}
-		})
+		}
+		if code != test.code || reason != test.reason || failed != nil && test.until != (failed.RetryAtMs != 0) {
+			t.Errorf("%s: %+v", name, failed)
+		}
+		if sent := world.sent(testProviderKeyAnthropicHost); sent != test.sent || !slices.Equal(world.calls.waited, test.waited) {
+			t.Errorf("%s: sent %d times, waited %v", name, sent, world.calls.waited)
+		}
+		spent, held := world.month(world.entry)
+		usage := testProviderKeyUsageOf(events)
+		answered := test.code == "" || test.most
+		if held != 0 || (0 < spent) != answered || (usage != nil) != answered || usage != nil && int64(usage.ChargeNanoUsd) != spent {
+			t.Errorf("%s: %d spent, %d held, counted %+v", name, spent, held, usage)
+		}
+		if failed != nil && failed.unspent == answered {
+			t.Errorf("%s: it says unspent %t", name, failed.unspent)
+		}
+		if failed != nil && failed.MaybeCharged() != (answered || test.unsaid) {
+			t.Errorf("%s: it says that it may be charged: %t", name, failed.MaybeCharged())
+		}
+		if test.most && (spent < testProviderKeyTwoPrices().worst(1, 32_000) || usage.InputTokens != 0) {
+			t.Errorf("%s: a cut answer cost %d and counts %+v", name, spent, usage)
+		}
+		entry, err := world.desktop.keys.Get(t.Context(), "anthropickey")
+		if err != nil || (entry.Usable() != nil) != test.ended {
+			t.Errorf("%s: the key afterwards: %v, %v", name, entry.Usable(), err)
+		}
 	}
 }
 
@@ -506,7 +503,8 @@ func TestProviderKeyCallAnswers(t *testing.T) {
 // theirs. Either may have cost what the answer could.
 func TestProviderKeyCallEndsWaiting(t *testing.T) {
 	for name, late := range map[string]bool{"silent": true, "stopped": false} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			begun, release := make(chan struct{}), make(chan struct{})
 			defer close(release)
 			world := newTestProviderKeyCallWorld(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -552,7 +550,7 @@ func TestProviderKeyCallEndsWaiting(t *testing.T) {
 			if armed := world.calls.armed; len(armed) < 2 || armed[0] != settings.ConnectTimeout || armed[1] != settings.AnswerIdleTimeout {
 				t.Errorf("the bounds were %v", armed)
 			}
-		})
+		}()
 	}
 }
 

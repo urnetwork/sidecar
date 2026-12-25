@@ -109,7 +109,8 @@ func testInferRealAnswer(t *testing.T, router *inferRouter, text string) (string
 
 func TestLocalEngineReal(t *testing.T) {
 	router := newTestInferRealRouter(t)
-	t.Run("one short answer", func(t *testing.T) {
+	t.Log("one short answer")
+	{
 		answer, usage := testInferRealAnswer(t, router, "What is the capital of France? Answer in one short sentence.")
 		if !strings.Contains(answer, "Paris") {
 			t.Errorf("the answer was %q", answer)
@@ -117,9 +118,10 @@ func TestLocalEngineReal(t *testing.T) {
 		if usage.InputTokens < 10 || usage.OutputTokens < 2 || 64 < usage.OutputTokens {
 			t.Errorf("the usage was %+v", *usage)
 		}
-	})
+	}
 	// one token is what each mark would be to the model if it were read as its own turn's end
-	t.Run("a text's turn marks are text", func(t *testing.T) {
+	t.Log("a text's turn marks are text")
+	{
 		const count = 30
 		_, plain := testInferRealAnswer(t, router, "Say yes.")
 		for _, mark := range []string{"<turn|>", "<|turn>", "<|tool_response>", "<eos>"} {
@@ -128,9 +130,10 @@ func TestLocalEngineReal(t *testing.T) {
 				t.Errorf("%d of %s took %d tokens", count, mark, marked.InputTokens-plain.InputTokens)
 			}
 		}
-	})
+	}
 	// what ur infer --file sends: a prompt, an empty line and a private text, whose words no record may hold
-	t.Run("a private text through infer.run", func(t *testing.T) {
+	t.Log("a private text through infer.run")
+	func() {
 		text := "Notes of the garden club, 3 May.\n" +
 			"Present: Ada, Bram, Chidi and Dena.\n" +
 			"The greenhouse roof leaks above the tomatoes.\n" +
@@ -168,8 +171,9 @@ func TestLocalEngineReal(t *testing.T) {
 				t.Errorf("the run or its record holds %q: %s", word, kept)
 			}
 		}
-	})
-	t.Run("a tool call through Bot", func(t *testing.T) {
+	}()
+	t.Log("a tool call through Bot")
+	{
 		asked := make(chan string, 8)
 		tool := &harnessTestTool{
 			name:        "get_weather",
@@ -220,5 +224,5 @@ func TestLocalEngineReal(t *testing.T) {
 		if !strings.Contains(last, "4") {
 			t.Errorf("Bot's answer holds nothing of the tool's: %q", last)
 		}
-	})
+	}
 }

@@ -188,21 +188,20 @@ func TestLoginWithAnInviteSaysWhyItIsNotIn(t *testing.T) {
 		{name: "no member", answer: `{"auth_key":"` + newTestUrcliAuthKey(t) + `"}`, want: "names no membership"},
 		{name: "no key's form", answer: `{"member_id":"` + memberId + `","auth_key":"synthetic"}`, want: "holds no auth key"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			target, members := &testUrInvitedTarget{}, &testUrMembers{}
-			cli, _, stderr := newTestUrCli(startTestUrMembersDaemon(t, target, members).socketPath)
-			dropped := false
-			cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
-				key, err := invite.authKey([]byte(c.answer))
-				return key, func() { dropped = true }, err
-			}
-			if code := cli.main(t.Context(), []string{"ur", "login", "--invite=" + newTestUrInviteLink(t)}); code == urExitOk || !strings.Contains(stderr.String(), c.want) {
-				t.Fatalf("exit %d: %q", code, stderr)
-			}
-			if len(target.authKeys) != 0 || len(members.calls) != 0 || !dropped {
-				t.Errorf("%d keys, %d calls, dropped %t", len(target.authKeys), len(members.calls), dropped)
-			}
-		})
+		t.Log(c.name)
+		target, members := &testUrInvitedTarget{}, &testUrMembers{}
+		cli, _, stderr := newTestUrCli(startTestUrMembersDaemon(t, target, members).socketPath)
+		dropped := false
+		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+			key, err := invite.authKey([]byte(c.answer))
+			return key, func() { dropped = true }, err
+		}
+		if code := cli.main(t.Context(), []string{"ur", "login", "--invite=" + newTestUrInviteLink(t)}); code == urExitOk || !strings.Contains(stderr.String(), c.want) {
+			t.Fatalf("exit %d: %q", code, stderr)
+		}
+		if len(target.authKeys) != 0 || len(members.calls) != 0 || !dropped {
+			t.Errorf("%d keys, %d calls, dropped %t", len(target.authKeys), len(members.calls), dropped)
+		}
 	}
 }
 
@@ -236,19 +235,18 @@ func TestLoginWithAnInviteThatCouldNotAsk(t *testing.T) {
 		{name: "not kept", ask: errors.New("synthetic outage"), state: &sidecar.DaemonMembersJoinStateReply{}, want: "couldn't ask to be let in"},
 		{name: "another network", ask: sidecar.ErrSidecarAnchorMismatch, state: &sidecar.DaemonMembersJoinStateReply{}, want: "isn't the network your link was made for"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			target := &testUrInvitedTarget{networkId: sidecar.NewId()}
-			members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersJoinAsk: c.ask, sidecar.DaemonMethodMembersJoinState: c.state}}
-			cli, _, stderr := newTestUrCli(startTestUrMembersDaemon(t, target, members).socketPath)
-			cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
-				invite.memberId = sidecar.NewId()
-				return newTestUrcliAuthKey(t), func() {}, nil
-			}
-			code := cli.main(t.Context(), []string{"ur", "login", "--invite=" + newTestUrInviteLink(t)})
-			if (code == urExitOk) != (c.want == "") || !strings.Contains(stderr.String(), c.want) {
-				t.Errorf("exit %d: %q", code, stderr)
-			}
-		})
+		t.Log(c.name)
+		target := &testUrInvitedTarget{networkId: sidecar.NewId()}
+		members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersJoinAsk: c.ask, sidecar.DaemonMethodMembersJoinState: c.state}}
+		cli, _, stderr := newTestUrCli(startTestUrMembersDaemon(t, target, members).socketPath)
+		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+			invite.memberId = sidecar.NewId()
+			return newTestUrcliAuthKey(t), func() {}, nil
+		}
+		code := cli.main(t.Context(), []string{"ur", "login", "--invite=" + newTestUrInviteLink(t)})
+		if (code == urExitOk) != (c.want == "") || !strings.Contains(stderr.String(), c.want) {
+			t.Errorf("exit %d: %q", code, stderr)
+		}
 	}
 }
 
@@ -308,18 +306,17 @@ func TestAdminInviteThatLetsNobodyInShowsNoLink(t *testing.T) {
 		{name: "not kept", inviter: newTestUrInviter(), keep: errors.New("synthetic refusal"), answer: `{"invite_bearer":"` + bearer + `","expire_time":"2027-01-02T03:04:05Z"}`, runs: 1,
 			want: "this device couldn't keep it"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return c.answer })
-			members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersInviter: c.inviter, sidecar.DaemonMethodMembersInviteKeep: c.keep}}
-			cli, stdout, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrDaemonTarget{}, members).socketPath)
-			code := cli.main(t.Context(), append([]string{"ur", "admin", "members", "invite", "new.person@example.com"}, c.args...))
-			if code == urExitOk || !strings.Contains(stderr.String(), c.want) || len(*runs) != c.runs {
-				t.Errorf("exit %d, %d commands: %q", code, len(*runs), stderr)
-			}
-			if shown := stdout.String() + stderr.String(); strings.Contains(shown, "ur-invite-") {
-				t.Error("a link that lets nobody in is shown")
-			}
-		})
+		t.Log(c.name)
+		runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return c.answer })
+		members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersInviter: c.inviter, sidecar.DaemonMethodMembersInviteKeep: c.keep}}
+		cli, stdout, stderr := newTestUrCli(startTestUrMembersDaemon(t, &testUrDaemonTarget{}, members).socketPath)
+		code := cli.main(t.Context(), append([]string{"ur", "admin", "members", "invite", "new.person@example.com"}, c.args...))
+		if code == urExitOk || !strings.Contains(stderr.String(), c.want) || len(*runs) != c.runs {
+			t.Errorf("exit %d, %d commands: %q", code, len(*runs), stderr)
+		}
+		if shown := stdout.String() + stderr.String(); strings.Contains(shown, "ur-invite-") {
+			t.Error("a link that lets nobody in is shown")
+		}
 	}
 }
 

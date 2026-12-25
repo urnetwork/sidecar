@@ -195,53 +195,52 @@ func TestProviderKeyChoicesOfARemovedDeviceCountAtTheirStrictest(t *testing.T) {
 		"a higher limit": {limit: 500_000_000_000, counting: 20_000_000_000},
 		"a lower limit":  {limit: 5_000_000_000, counting: 5_000_000_000},
 	} {
-		t.Run(name, func(t *testing.T) {
-			known := testProviderKeyModel("claude-known", testProviderKeyPrice(4_000_000_000))
-			world, member, desktop, laptop := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{defaults: []*ProviderKeyModel{known, testProviderKeyModel("claude-unticked", nil)}})
-			ctx := t.Context()
-			desktop.save(t, testProviderKeySave(testProviderKeyCanary))
-			free := testProviderKeyModel("claude-known", testProviderKeyPrice(0))
-			free.Window = 9_000_000
-			written, err := laptop.keys.SetChoices(ctx, "anthropickey", true, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
-				choices.NoLimit, choices.LimitNanoUsd = test.noLimit, test.limit
-				choices.Models = []*ProviderKeyModel{free, testProviderKeyModel("claude-dear", nil)}
-				return nil
-			})
-			if err != nil || written.Unconfirmed != nil || len(written.Choices.Models) != 2 {
-				t.Fatalf("the laptop's choices while it is the person's: %+v %v", written, err)
-			}
-			world.withdraw(member, laptop.id)
-
-			entry, err := desktop.keys.Get(ctx, "anthropickey")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if entry.Choices.NoLimit || entry.Choices.LimitNanoUsd != test.counting {
-				t.Errorf("the limit counts as %+v", entry.Choices)
-			}
-			if len(entry.Choices.Models) != 1 || entry.Choices.Models[0].Id != "claude-known" ||
-				entry.Choices.Models[0].Window != 200_000 || *entry.Choices.Models[0].Price != *known.Price {
-				t.Errorf("the models count as %+v", entry.Choices.Models)
-			}
-			if entry.Unconfirmed == nil || entry.Unconfirmed.NoLimit != test.noLimit || entry.Unconfirmed.LimitNanoUsd != test.limit {
-				t.Fatalf("what the person is asked about: %+v", entry.Unconfirmed)
-			}
-			// the key itself was typed on the desktop, so it goes on
-			if _, err := desktop.openKey(t, entry.RepoId); err != nil {
-				t.Errorf("the key: %v", err)
-			}
-
-			if _, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, entry.Unconfirmed.SavedMs+1, true); !errors.Is(err, ErrProviderKeyNotFound) {
-				t.Errorf("an answer to other choices: %v", err)
-			}
-			if _, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", false, entry.Unconfirmed.SavedMs, true); !errors.Is(err, ErrProviderKeyUnconfirmed) {
-				t.Errorf("an answer nobody confirmed: %v", err)
-			}
-			kept, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, entry.Unconfirmed.SavedMs, true)
-			if err != nil || kept.Unconfirmed != nil || kept.Choices.NoLimit != test.noLimit || kept.Choices.LimitNanoUsd != test.limit || len(kept.Choices.Models) != 2 {
-				t.Errorf("kept as written: %+v %v", kept, err)
-			}
+		t.Log(name)
+		known := testProviderKeyModel("claude-known", testProviderKeyPrice(4_000_000_000))
+		world, member, desktop, laptop := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{defaults: []*ProviderKeyModel{known, testProviderKeyModel("claude-unticked", nil)}})
+		ctx := t.Context()
+		desktop.save(t, testProviderKeySave(testProviderKeyCanary))
+		free := testProviderKeyModel("claude-known", testProviderKeyPrice(0))
+		free.Window = 9_000_000
+		written, err := laptop.keys.SetChoices(ctx, "anthropickey", true, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
+			choices.NoLimit, choices.LimitNanoUsd = test.noLimit, test.limit
+			choices.Models = []*ProviderKeyModel{free, testProviderKeyModel("claude-dear", nil)}
+			return nil
 		})
+		if err != nil || written.Unconfirmed != nil || len(written.Choices.Models) != 2 {
+			t.Fatalf("the laptop's choices while it is the person's: %+v %v", written, err)
+		}
+		world.withdraw(member, laptop.id)
+
+		entry, err := desktop.keys.Get(ctx, "anthropickey")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entry.Choices.NoLimit || entry.Choices.LimitNanoUsd != test.counting {
+			t.Errorf("the limit counts as %+v", entry.Choices)
+		}
+		if len(entry.Choices.Models) != 1 || entry.Choices.Models[0].Id != "claude-known" ||
+			entry.Choices.Models[0].Window != 200_000 || *entry.Choices.Models[0].Price != *known.Price {
+			t.Errorf("the models count as %+v", entry.Choices.Models)
+		}
+		if entry.Unconfirmed == nil || entry.Unconfirmed.NoLimit != test.noLimit || entry.Unconfirmed.LimitNanoUsd != test.limit {
+			t.Fatalf("what the person is asked about: %+v", entry.Unconfirmed)
+		}
+		// the key itself was typed on the desktop, so it goes on
+		if _, err := desktop.openKey(t, entry.RepoId); err != nil {
+			t.Errorf("the key: %v", err)
+		}
+
+		if _, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, entry.Unconfirmed.SavedMs+1, true); !errors.Is(err, ErrProviderKeyNotFound) {
+			t.Errorf("an answer to other choices: %v", err)
+		}
+		if _, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", false, entry.Unconfirmed.SavedMs, true); !errors.Is(err, ErrProviderKeyUnconfirmed) {
+			t.Errorf("an answer nobody confirmed: %v", err)
+		}
+		kept, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, entry.Unconfirmed.SavedMs, true)
+		if err != nil || kept.Unconfirmed != nil || kept.Choices.NoLimit != test.noLimit || kept.Choices.LimitNanoUsd != test.limit || len(kept.Choices.Models) != 2 {
+			t.Errorf("kept as written: %+v %v", kept, err)
+		}
 	}
 }
 

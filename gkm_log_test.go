@@ -65,7 +65,8 @@ func TestRepoKeysLeaveOnlyInTheirOwnLog(t *testing.T) {
 		{name: "its own log past the pin's position", versionCount: 6, retainedFrom: 5, delivers: true},
 		{name: "its own log past the pin's position, named", versionCount: 6, retainedFrom: 5, named: true, enrolled: true, delivers: true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 			world.holdAll()
 			a := world.flows[world.a]
@@ -153,7 +154,7 @@ func TestRepoKeysLeaveOnlyInTheirOwnLog(t *testing.T) {
 					t.Errorf("a read under generation %d: %v", index+1, err)
 				}
 			}
-		})
+		}()
 	}
 }
 
@@ -185,66 +186,65 @@ func (self *gkmFlowWorld) retainNoEarlierPin() *sidecartest.FakeGkmAuthView {
 func TestAJoinedStoresReposAreFollowed(t *testing.T) {
 	enrolled := sha256.Sum256([]byte("the genesis of the log it enrolled in"))
 	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_CONFIG} {
-		t.Run(kind.String(), func(t *testing.T) {
-			world := newGkmEngineWorld(t, kind)
-			a := world.flows[world.a]
-			joined := world.flow(world.admit("joined"))
-			later := world.flow(world.admit("later"))
-			world.grant(true, joined.gkmWorldDevice)
-			world.grant(false, later.gkmWorldDevice)
-			joined.mls, later.mls = nil, nil
-			joined.enrolledLog = enrolled[:]
-			joined.restart()
-			later.restart()
-			view := world.retainNoEarlierPin()
-			newest := func() uint64 { return uint64(len(world.store.groupGenerations[world.groupId])) }
+		t.Log(kind.String())
+		world := newGkmEngineWorld(t, kind)
+		a := world.flows[world.a]
+		joined := world.flow(world.admit("joined"))
+		later := world.flow(world.admit("later"))
+		world.grant(true, joined.gkmWorldDevice)
+		world.grant(false, later.gkmWorldDevice)
+		joined.mls, later.mls = nil, nil
+		joined.enrolledLog = enrolled[:]
+		joined.restart()
+		later.restart()
+		view := world.retainNoEarlierPin()
+		newest := func() uint64 { return uint64(len(world.store.groupGenerations[world.groupId])) }
 
-			// the first key
-			if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(joined.gkmWorldDevice)); err != nil {
-				t.Fatal(err)
-			}
-			if key, err := joined.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
-				t.Fatalf("the first key: %v %v", key, err)
-			}
-			if log, err := joined.client.TestRecordsLog(world.repoId); err != nil || !bytes.Equal(log, world.log.GenesisSha256()) {
-				t.Errorf("the log of the records: %x %v", log, err)
-			}
+		// the first key
+		if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(joined.gkmWorldDevice)); err != nil {
+			t.Fatal(err)
+		}
+		if key, err := joined.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+			t.Fatalf("the first key: %v %v", key, err)
+		}
+		if log, err := joined.client.TestRecordsLog(world.repoId); err != nil || !bytes.Equal(log, world.log.GenesisSha256()) {
+			t.Errorf("the log of the records: %x %v", log, err)
+		}
 
-			// it hands it on, writes under it, takes the next one and makes the one after
-			if err := joined.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(later.gkmWorldDevice)); err != nil {
-				t.Errorf("a late delivery: %v", err)
+		// it hands it on, writes under it, takes the next one and makes the one after
+		if err := joined.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(later.gkmWorldDevice)); err != nil {
+			t.Errorf("a late delivery: %v", err)
+		}
+		if deliveries := world.deliveriesTo(view, 1, later.gkmWorldDevice); len(deliveries) != 1 {
+			t.Errorf("%d late deliveries", len(deliveries))
+		}
+		if key, err := joined.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != newest() {
+			t.Errorf("a write: %v %v", key, err)
+		}
+		world.advance(time.Minute)
+		if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
+			t.Fatal(err)
+		}
+		world.retainNoEarlierPin()
+		if err := joined.client.SyncRepo(world.ctx, world.repoId); err != nil {
+			t.Errorf("the refresh: %v", err)
+		}
+		if key, err := joined.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != newest() {
+			t.Errorf("a write after the next key: %v %v", key, err)
+		}
+		if kind == protocol.RepoKind_REPO_KIND_MAILBOX {
+			if dropKey, err := joined.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != newest() {
+				t.Errorf("a deposit: %v", err)
 			}
-			if deliveries := world.deliveriesTo(view, 1, later.gkmWorldDevice); len(deliveries) != 1 {
-				t.Errorf("%d late deliveries", len(deliveries))
-			}
-			if key, err := joined.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != newest() {
-				t.Errorf("a write: %v %v", key, err)
-			}
-			world.advance(time.Minute)
-			if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
-				t.Fatal(err)
-			}
-			world.retainNoEarlierPin()
-			if err := joined.client.SyncRepo(world.ctx, world.repoId); err != nil {
-				t.Errorf("the refresh: %v", err)
-			}
-			if key, err := joined.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != newest() {
-				t.Errorf("a write after the next key: %v %v", key, err)
-			}
-			if kind == protocol.RepoKind_REPO_KIND_MAILBOX {
-				if dropKey, err := joined.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != newest() {
-					t.Errorf("a deposit: %v", err)
-				}
-			}
-			world.advance(time.Minute)
-			before := newest()
-			if key, err := joined.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != before+1 {
-				t.Errorf("a rotation: %v %v", key, err)
-			}
-			if len(joined.alarms) != 0 {
-				t.Errorf("it alarmed: %+v", joined.alarms[0])
-			}
-		})
+		}
+		world.advance(time.Minute)
+		before := newest()
+		if key, err := joined.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != before+1 {
+			t.Errorf("a rotation: %v %v", key, err)
+		}
+		if len(joined.alarms) != 0 {
+			t.Errorf("it alarmed: %+v", joined.alarms[0])
+		}
 	}
 }
 
@@ -319,33 +319,32 @@ func TestTheFirstGenerationOfARepoNamesItsLog(t *testing.T) {
 			},
 		},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world, device := c.world(t)
-			device.enrolledLog = enrolled[:]
-			device.restart()
-			repo := hex.EncodeToString(world.repoId.Bytes())
-			kept := false
-			device.secrets.beforePut = func(name string) error {
-				if !strings.HasPrefix(name, repo+"/gen/") || kept {
-					return nil
-				}
-				kept = true
-				// beforePut runs under the fake's own lock
-				if log := device.secrets.nameValues[repo+"/log"]; len(log) == 0 || !bytes.Equal(log[1:], world.log.GenesisSha256()) {
-					t.Errorf("the log named as the first generation is kept: %x", log)
-				}
+		t.Log(c.name)
+		world, device := c.world(t)
+		device.enrolledLog = enrolled[:]
+		device.restart()
+		repo := hex.EncodeToString(world.repoId.Bytes())
+		kept := false
+		device.secrets.beforePut = func(name string) error {
+			if !strings.HasPrefix(name, repo+"/gen/") || kept {
 				return nil
 			}
-			if err := c.take(world, device); err != nil {
-				t.Fatal(err)
+			kept = true
+			// beforePut runs under the fake's own lock
+			if log := device.secrets.nameValues[repo+"/log"]; len(log) == 0 || !bytes.Equal(log[1:], world.log.GenesisSha256()) {
+				t.Errorf("the log named as the first generation is kept: %x", log)
 			}
-			if !kept {
-				t.Error("no generation was kept")
-			}
-			if otherLogAlarms(device) != 0 {
-				t.Errorf("it alarmed: %+v", device.alarms)
-			}
-		})
+			return nil
+		}
+		if err := c.take(world, device); err != nil {
+			t.Fatal(err)
+		}
+		if !kept {
+			t.Error("no generation was kept")
+		}
+		if otherLogAlarms(device) != 0 {
+			t.Errorf("it alarmed: %+v", device.alarms)
+		}
 	}
 }
 
@@ -461,39 +460,38 @@ func TestACarriedFormTakesTheRecordsOfTheLogItNames(t *testing.T) {
 		{name: "another log", log: third[:]},
 		{name: "records with no log named", takes: true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-			driver, writer := world.flows[world.a], world.flows[world.b]
-			source := newGkmMovedSource(t, world)
-			source.admitAlso(driver.gkmWorldDevice)
-			previousGroupId := world.holdCarried(source, driver, writer)
-			writer.sourceAuth = func([]byte) sidecar.GkmAuthView { return source.log.Tip() }
-			if c.log != nil {
-				if err := writer.client.TestNameRecordsLog(world.repoId, c.log); err != nil {
-					t.Fatal(err)
-				}
+		t.Log(c.name)
+		world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+		driver, writer := world.flows[world.a], world.flows[world.b]
+		source := newGkmMovedSource(t, world)
+		source.admitAlso(driver.gkmWorldDevice)
+		previousGroupId := world.holdCarried(source, driver, writer)
+		writer.sourceAuth = func([]byte) sidecar.GkmAuthView { return source.log.Tip() }
+		if c.log != nil {
+			if err := writer.client.TestNameRecordsLog(world.repoId, c.log); err != nil {
+				t.Fatal(err)
 			}
+		}
 
-			adopted, err := writer.client.AdoptReform(world.ctx, world.repoId)
-			if adopted != c.takes || !c.takes && !errors.Is(err, sidecar.ErrGkmAuthOffChain) || c.takes && err != nil {
-				t.Fatalf("adopted %t: %v", adopted, err)
-			}
-			groupId, _, _, err := writer.client.TestPins(world.repoId)
-			if err != nil || (groupId == world.groupId) != c.takes || (groupId == previousGroupId) == c.takes {
-				t.Errorf("the pinned group after the form: %v", err)
-			}
-			wantLog := c.log
-			if c.takes {
-				wantLog = world.log.GenesisSha256()
-			}
-			if log, err := writer.client.TestRecordsLog(world.repoId); err != nil || !bytes.Equal(log, wantLog) {
-				t.Errorf("the log of the records after the form: %x %v", log, err)
-			}
-			key, err := writer.client.EnsureWritable(world.ctx, world.repoId)
-			if c.takes != (err == nil && key != nil && key.Generation() == 2) {
-				t.Errorf("a write after the form: %v %v", key, err)
-			}
-		})
+		adopted, err := writer.client.AdoptReform(world.ctx, world.repoId)
+		if adopted != c.takes || !c.takes && !errors.Is(err, sidecar.ErrGkmAuthOffChain) || c.takes && err != nil {
+			t.Fatalf("adopted %t: %v", adopted, err)
+		}
+		groupId, _, _, err := writer.client.TestPins(world.repoId)
+		if err != nil || (groupId == world.groupId) != c.takes || (groupId == previousGroupId) == c.takes {
+			t.Errorf("the pinned group after the form: %v", err)
+		}
+		wantLog := c.log
+		if c.takes {
+			wantLog = world.log.GenesisSha256()
+		}
+		if log, err := writer.client.TestRecordsLog(world.repoId); err != nil || !bytes.Equal(log, wantLog) {
+			t.Errorf("the log of the records after the form: %x %v", log, err)
+		}
+		key, err := writer.client.EnsureWritable(world.ctx, world.repoId)
+		if c.takes != (err == nil && key != nil && key.Generation() == 2) {
+			t.Errorf("a write after the form: %v %v", key, err)
+		}
 	}
 }
 
@@ -565,7 +563,8 @@ func TestKeysFollowAFormOnlyOnTheirOwnLogsWord(t *testing.T) {
 			source.state()
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 			driver, writer := world.flows[world.a], world.flows[world.b]
 			if c.own {
@@ -626,7 +625,7 @@ func TestKeysFollowAFormOnlyOnTheirOwnLogsWord(t *testing.T) {
 			if deliveries := world.deliveriesTo(view, 1, agent); len(deliveries) != 0 {
 				t.Errorf("%d late deliveries", len(deliveries))
 			}
-		})
+		}()
 	}
 }
 
@@ -641,7 +640,8 @@ func TestAServedCarriedFormIsKeptOnlyWhereItMayMoveTheKeys(t *testing.T) {
 		{name: "a device that holds the ladder's keys", holds: true},
 		{name: "a device that holds none", keeps: true},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 			driver, writer := world.flows[world.a], world.flows[world.b]
 			carried, _ := stageMovedGkmGroup(t, world, world.stateFor(), driver, false)
@@ -672,7 +672,7 @@ func TestAServedCarriedFormIsKeptOnlyWhereItMayMoveTheKeys(t *testing.T) {
 			if err := writer.client.TestVerifyServedForm(world.repoId, signed); err != nil {
 				t.Errorf("the kept form again: %v", err)
 			}
-		})
+		}()
 	}
 }
 

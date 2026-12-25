@@ -104,33 +104,32 @@ func TestMailPageDohTakesOnlyAnAnswerToTheQuestion(t *testing.T) {
 			testMailPageReply(w, append(testMailPageAnswer(t, query, nil), make([]byte, DefaultMailPageDohSettings().ResponseMaxByteCount)...))
 		}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			first := newTestMailPageResolver(t, func(w http.ResponseWriter, r *http.Request, query *dnsmessage.Message) { c.answer(w, query) })
-			second := newTestMailPageResolver(t, func(w http.ResponseWriter, r *http.Request, query *dnsmessage.Message) {
-				if c.usable {
-					t.Error("a second resolver was asked over a usable answer")
-				}
-				testMailPageReply(w, testMailPageAnswer(t, query, nil))
-			})
-			settings := DefaultMailPageDohSettings()
-			settings.Client = &http.Client{}
-			// a clock nothing advances: the next resolver is asked because the one before failed, never for its time
-			clock := newMailReceiverTestClock()
-			ask := func(urls ...string) ([]byte, bool) {
-				settings.Urls = urls
-				doh := NewMailPageDoh(settings, clock)
-				if c.dnssec {
-					return doh.ForwardDnssec(t.Context(), dnsmessage.TypeTXT, "sender.example")
-				}
-				return doh.Forward(t.Context(), dnsmessage.TypeTXT, "sender.example")
+		t.Log(c.name)
+		first := newTestMailPageResolver(t, func(w http.ResponseWriter, r *http.Request, query *dnsmessage.Message) { c.answer(w, query) })
+		second := newTestMailPageResolver(t, func(w http.ResponseWriter, r *http.Request, query *dnsmessage.Message) {
+			if c.usable {
+				t.Error("a second resolver was asked over a usable answer")
 			}
-			if _, usable := ask(first.URL); usable != c.usable {
-				t.Errorf("alone: usable %t", usable)
-			}
-			if _, usable := ask(first.URL, second.URL); !usable {
-				t.Error("no answer though the second resolver gave one")
-			}
+			testMailPageReply(w, testMailPageAnswer(t, query, nil))
 		})
+		settings := DefaultMailPageDohSettings()
+		settings.Client = &http.Client{}
+		// a clock nothing advances: the next resolver is asked because the one before failed, never for its time
+		clock := newMailReceiverTestClock()
+		ask := func(urls ...string) ([]byte, bool) {
+			settings.Urls = urls
+			doh := NewMailPageDoh(settings, clock)
+			if c.dnssec {
+				return doh.ForwardDnssec(t.Context(), dnsmessage.TypeTXT, "sender.example")
+			}
+			return doh.Forward(t.Context(), dnsmessage.TypeTXT, "sender.example")
+		}
+		if _, usable := ask(first.URL); usable != c.usable {
+			t.Errorf("alone: usable %t", usable)
+		}
+		if _, usable := ask(first.URL, second.URL); !usable {
+			t.Error("no answer though the second resolver gave one")
+		}
 	}
 }
 

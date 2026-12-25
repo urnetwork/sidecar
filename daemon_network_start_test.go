@@ -155,7 +155,8 @@ func TestDaemonStartsNoNetworkForAnyoneElse(t *testing.T) {
 			params.ExpectedMemberId = world.memberId()
 		}
 		_, err := world.startOn(world.client, params, true)
-		t.Run(name, func(t *testing.T) { requireTestDaemonRefusal(t, err, expected) })
+		t.Log(name)
+		requireTestDaemonRefusal(t, err, expected)
 	}
 	if _, err := world.startOn(world.client, &DaemonNetworkStartParams{ExpectedMemberId: world.memberId(), ClientJwt: client.ByClientJwt}, false); err == nil {
 		t.Error("an unconfirmed call started a network")

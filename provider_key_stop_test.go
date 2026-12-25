@@ -36,7 +36,8 @@ func TestProviderKeyStopAsks(t *testing.T) {
 		"go on": {choice: HarnessFailureRetry, model: testProviderKeyOpus}, "a paid model": {choice: PlanLimitPaid, model: harnessTestModel},
 		"dismissed": {}, "nobody is there": {detached: true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Log(name)
+		func() {
 			router := newHarnessScriptedRouter(t, testProviderKeyHarnessEntries()...)
 			world := newHarnessTestWorld(t, router, nil, nil)
 			agent := world.agent(t, &HarnessAgentSpec{Model: testProviderKeyOpus})
@@ -85,7 +86,7 @@ func TestProviderKeyStopAsks(t *testing.T) {
 			if len(made) != 2 || made[1].Model != test.model || harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
 				t.Errorf("it called %d times, last %s", len(made), made[len(made)-1].Model)
 			}
-		})
+		}()
 	}
 }
 

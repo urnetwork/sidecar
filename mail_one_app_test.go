@@ -12,29 +12,28 @@ import (
 // mailbox. The stores and the edge are stand-ins, and a page's profile runs here on this leg, not in a browser.
 func TestMailOneAppAloneReceivesAMessage(t *testing.T) {
 	for _, profile := range []MailHostProfile{MailHostProfileAndroid, MailHostProfileIos, MailHostProfilePage} {
-		t.Run(string(profile), func(t *testing.T) {
-			world := newTestMailReceivingWorld(t)
-			ApplyMobileMailSettings(world.mail.client.settings, profile)
-			sessions := newMailSessionTestServer(t, world.receivers, nil)
-			world.serve = sessions.server.Serve
-			world.approve(t)
-			if status := world.pass(); !status.Listening || !status.Serving {
-				t.Fatalf("the app after the person's yes: %+v", status)
-			}
+		t.Log(string(profile))
+		world := newTestMailReceivingWorld(t)
+		ApplyMobileMailSettings(world.mail.client.settings, profile)
+		sessions := newMailSessionTestServer(t, world.receivers, nil)
+		world.serve = sessions.server.Serve
+		world.approve(t)
+		if status := world.pass(); !status.Listening || !status.Serving {
+			t.Fatalf("the app after the person's yes: %+v", status)
+		}
 
-			sent := testMailSessionMessage("alone")
-			sender := sessions.open(testMailSessionIngress(t))
-			sender.envelope(testMailSessionAlice)
-			codes, replies := sender.data(sent)
-			if code := <-codes; code != 250 {
-				t.Fatalf("the sender's mail: %d %s", code, <-replies)
-			}
-			deposits := sessions.takenDeposits()
-			if len(deposits) != 1 || !bytes.Equal(deposits[0].message, sent) {
-				t.Fatalf("%d deposits of one mail", len(deposits))
-			}
+		sent := testMailSessionMessage("alone")
+		sender := sessions.open(testMailSessionIngress(t))
+		sender.envelope(testMailSessionAlice)
+		codes, replies := sender.data(sent)
+		if code := <-codes; code != 250 {
+			t.Fatalf("the sender's mail: %d %s", code, <-replies)
+		}
+		deposits := sessions.takenDeposits()
+		if len(deposits) != 1 || !bytes.Equal(deposits[0].message, sent) {
+			t.Fatalf("%d deposits of one mail", len(deposits))
+		}
 
-			testMailIntoItsMailbox(t, deposits[0], "alone", sent)
-		})
+		testMailIntoItsMailbox(t, deposits[0], "alone", sent)
 	}
 }

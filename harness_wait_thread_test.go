@@ -112,7 +112,8 @@ func TestHarnessParallelParkedThreadStopped(t *testing.T) {
 // nothing, and the same call of the same run asks anew. Without the Drop that approval counts, as the person gave it.
 func TestHarnessParallelParkedThreadDropAfterRestart(t *testing.T) {
 	for _, drop := range []string{"", "drop", "drop of a tainted run"} {
-		t.Run(drop, func(t *testing.T) { testHarnessParkedThreadDropAfterRestart(t, drop) })
+		t.Log(drop)
+		testHarnessParkedThreadDropAfterRestart(t, drop)
 	}
 }
 
