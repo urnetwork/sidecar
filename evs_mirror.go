@@ -573,6 +573,12 @@ func (self *evsMirrorRun) syncRef(
 		}
 		client.verifier.alarmFork(mirror.repoId, refId, &EvsPin{RepoId: mirror.repoId, RefId: refId, Version: fromVersion, Chain: fromChain}, summary.GetVersion(), headChain)
 	}
+	if forked && lost {
+		// the import took what the mirror held, not what this device read of the store in use since
+		if err := client.verifier.checkAsked(ctx, mirror.repoId, refId, ask, summary.GetVersion(), headChain); err != nil {
+			return nil, err
+		}
+	}
 	if forked || lost {
 		// an import took the versions the mirror holds past its export: no fork, and however far the store in use has
 		// gone on since, the mirror keeps them (evs_imported.go)

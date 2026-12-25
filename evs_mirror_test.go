@@ -662,3 +662,28 @@ func TestEvsMirrorReadsErasedSlotsAgainAfterASyncThatFailed(t *testing.T) {
 	version, chain := world.head()
 	check.mirrored(t, mirror, version, chain)
 }
+
+// A head below what a mirror held when an import came is no fork, but one below what this device read of the store in use
+// since is, and it is alarmed: the mirror passed it over as the import's.
+func TestEvsMirrorAlarmsARollbackOfTheStoreAnImportLeftInUse(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	sync()
+	version, chain := world.head()
+	device.clock.advance(time.Minute)
+	check.bringBack(t, check.admin)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("a in the new store")})
+	if _, _, err := evsTestRead(t, device, world, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if result := sync(); !slices.Equal(result.LowerRefIds, []Id{world.refId}) || evsImportedTestAlarms(device) != 0 {
+		t.Fatalf("a sync below what the import took: %+v, %d alarms", result, evsImportedTestAlarms(device))
+	}
+	world.restore(check.export)
+	if result, err := mirror.Sync(t.Context()); !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) == 0 {
+		t.Errorf("a sync of a store that went back: %+v %v, %d alarms", result, err, evsImportedTestAlarms(device))
+	}
+	check.mirrored(t, mirror, version, chain)
+}
