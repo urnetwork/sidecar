@@ -8,10 +8,17 @@ import (
 	"testing"
 )
 
-// A member's vault whose holder is away: its listing is this device's own copy.
-type testAwayEnclaveVault struct{ MemberHarnessConfigVault }
+// A member's vault whose holder is away: its listing is this device's own copy, or the holder's absence, as evs answers a
+// read of the directory as it stands now.
+type testAwayEnclaveVault struct {
+	MemberHarnessConfigVault
+	err error
+}
 
 func (self testAwayEnclaveVault) List(context.Context, *EvsReadArgs) (*EvsListing, error) {
+	if self.err != nil {
+		return nil, self.err
+	}
 	return &EvsListing{Offline: &EvsOfflineRead{}}, nil
 }
 
@@ -32,9 +39,13 @@ func TestSshEnclaveRosterSaysThatItsHolderIsAway(t *testing.T) {
 		t.Fatalf("a member with no enclave has %+v, %v", rows, err)
 	}
 	vault := store.args.Vault
-	store.args.Vault = func(id Id) MemberHarnessConfigVault { return testAwayEnclaveVault{MemberHarnessConfigVault: vault(id)} }
-	rows, err := world.core.sshEnclaveRoster(t.Context(), place.memberId)
-	if len(rows) != 0 || !errors.Is(err, ErrRemoteHarnessUnavailable) || harnessSessionRefused(err) {
-		t.Fatalf("with their holder away: %+v, %v", rows, err)
+	for _, away := range []error{nil, &EvsHolderOfflineError{Holder: "desk", Err: ErrStorageHolderOffline}} {
+		store.args.Vault = func(id Id) MemberHarnessConfigVault {
+			return testAwayEnclaveVault{MemberHarnessConfigVault: vault(id), err: away}
+		}
+		rows, err := world.core.sshEnclaveRoster(t.Context(), place.memberId)
+		if len(rows) != 0 || !errors.Is(err, errRemoteHarnessUnread) || harnessSessionRefused(err) {
+			t.Errorf("with their holder away, told as %v: %+v, %v", away, rows, err)
+		}
 	}
 }

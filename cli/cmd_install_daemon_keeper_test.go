@@ -174,9 +174,9 @@ func TestUninstallOfAKeeperAsksAPerson(t *testing.T) {
 	}
 }
 
-// With no network the person uninstalls all the same and reads that the appointment stands and how it ends: by itself
-// where the state stays, and on another device alone where --purge takes that too. Where not even the names are known,
-// they read where to look.
+// With no network the person uninstalls all the same and reads that the appointment stands and how it ends: by itself or
+// on another device where the state stays, and with the sign-out where --purge takes that too. Where not even the names
+// are known, they read where to look.
 func TestUninstallOfAKeeperWithNoNetwork(t *testing.T) {
 	target := &testKeepingUrDaemonTarget{kept: newTestKept("build"), reason: "no store can be reached"}
 	run := runTestKeeping(t, target, []string{"yes"}, "uninstall-daemon")
@@ -192,11 +192,12 @@ func TestUninstallOfAKeeperWithNoNetwork(t *testing.T) {
 	}()
 	for _, said := range []string{run.said, purge} {
 		if !strings.Contains(said, "The enclave build still names this computer as its keeper: no store can be reached.\n") ||
-			!strings.Contains(said, "n another of your devices: ur enclave keeper build off\n") || strings.Contains(said, "has no keeper now") {
+			strings.Contains(said, "has no keeper now") {
 			t.Fatalf("said %q", said)
 		}
 	}
-	if !strings.Contains(run.said, "as soon as ur runs here again") || strings.Contains(purge, "as soon as ur runs here again") {
+	if !strings.Contains(run.said, "as soon as ur runs here again with a network, or on another of your devices: ur enclave keeper build off\n") ||
+		!strings.Contains(purge, "  That ends as this computer signs out of your network.\n") || strings.Contains(purge, "ur runs here again") {
 		t.Fatalf("what ends it here: %q, with --purge %q", run.said, purge)
 	}
 	run = runTestKeeping(t, &testKeepingUrDaemonTarget{unread: true}, nil, "uninstall-daemon")
@@ -271,6 +272,12 @@ func TestDaemonUnitInstalled(t *testing.T) {
 		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || !installed {
 			t.Fatalf("%s after: %t, %v", env.goos, installed, err)
 		}
+		// each instance is a device of its own, held up by its own unit alone
+		cli.instance = "home"
+		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || installed {
+			t.Fatalf("%s for the other instance: %t, %v", env.goos, installed, err)
+		}
+		cli.instance = "work"
 		if env.goos != "linux" {
 			continue
 		}

@@ -368,17 +368,15 @@ func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, le
 		return nil, ErrSidecarNoIdentity
 	}
 	rows, err := self.EvsClient().movedRowsAfter(ctx, state, identity.SidecarId, leavingIds, leavingMemberId)
-	if err != nil {
-		return nil, err
-	}
 	names, _ := self.RepoNames()
 	for _, row := range rows {
 		row.Name = names[row.RepoId]
 	}
-	return rows, nil
+	return rows, err
 }
 
-// movedReposAfter's rows as the device ownId sees them. A nil client reads no repo.
+// movedReposAfter's rows as the device ownId sees them. A nil client reads no repo. Where ctx ends first, its error comes
+// with the rows, a repo not looked at by then among them as one whose store is away.
 func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, ownId Id, leavingIds []Id, leavingMemberId *Id) ([]*InboxKeys, error) {
 	rows := []*InboxKeys{}
 	repoIds := state.movedRepoIds()
@@ -407,9 +405,6 @@ func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, o
 			continue
 		}
 		owed, err := self.lookMovedAgain(lookCtx, state, repoId, leavingIds)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
 		if err == nil && len(owed) == 0 || err != nil && !state.movedRowAdminLeaves(repoId, leavingIds) {
 			continue
 		}
@@ -426,5 +421,5 @@ func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, o
 		}
 		rows = append(rows, row)
 	}
-	return rows, nil
+	return rows, ctx.Err()
 }

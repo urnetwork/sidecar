@@ -24,7 +24,7 @@ func TestLimitSentenceNamesTheLimitItsNumberAndWhatLiftsIt(t *testing.T) {
 			want: "Your network has reached its plan's limit of 1 published address. A higher plan lifts this."},
 		{refusal: &QuotaRefusal{LimitKey: "smtp_connections_per_day", Limit: 20000, Used: 20000},
 			want: "Your network has reached its plan's limit of 20,000 sends a day."},
-		{refusal: &QuotaRefusal{LimitKey: "smtp_bytes_per_day", Limit: 5 << 20, Used: 5 << 20, RetryAfterMs: 3_600_001},
+		{refusal: &QuotaRefusal{LimitKey: "smtp_bytes_per_day", Limit: 5 * 1024 * 1024, Used: 5 * 1024 * 1024, RetryAfterMs: 3_600_001},
 			want: "Your network has reached its plan's limit of 5.2 MB of mail a day. Try again in 2 hours."},
 		{refusal: &QuotaRefusal{LimitKey: "smtp_message_bytes"}, want: "Your network's plan doesn't include sending mail."},
 		{refusal: &QuotaRefusal{LimitKey: "acl_groups", Upgrade: true},
@@ -58,7 +58,7 @@ func TestLimitSentenceNamesTheLimitItsNumberAndWhatLiftsIt(t *testing.T) {
 // No key's words leave a gap, a double space or an unfinished sentence, at any count.
 func TestLimitSentencesAreWhole(t *testing.T) {
 	for limitKey := range limitKeyWords {
-		for _, limit := range []int64{0, 1, 2, 5 << 30} {
+		for _, limit := range []int64{0, 1, 2, 5 * 1024 * 1024 * 1024} {
 			sentence := LimitSentence(&QuotaRefusal{LimitKey: limitKey, Limit: limit, Used: limit, RetryAfterMs: 1000})
 			// a key of one word, storage or data, is also the plain word for what it limits
 			named := strings.Contains(limitKey, "_") && strings.Contains(sentence, limitKey)

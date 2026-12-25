@@ -299,8 +299,7 @@ func TestGovernorKeepsAnIdleProcessReady(t *testing.T) {
 			busy.P1QueuedByteCount = 100 * 1024
 			reports = append(reports, busy)
 		}
-		refill := int64(settings.intervalRefillByteCount())
-		allowance := stepAt(governor, governorTestStart().Add(settings.Interval), refill, reports...)
+		allowance := stepAt(governor, governorTestStart().Add(settings.Interval), 0, reports...)
 		var total int64
 		for id, share := range allowance.Shares {
 			total += share.P1ByteCount

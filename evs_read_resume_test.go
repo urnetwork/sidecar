@@ -9,7 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"math/rand"
+	"math/rand/v2"
 	"net/http"
 	"testing"
 	"testing/iotest"
@@ -91,7 +91,8 @@ func (self *evsTestShortLine) RoundTrip(request *http.Request) (*http.Response, 
 // read after the tries of any other.
 func TestEvsReadGoesOnWhereItsLongAnswerIsCut(t *testing.T) {
 	const blockByteCount, frameByteCount = 4 * 1024, 64 * 1024
-	random := rand.New(rand.NewSource(73))
+	// one seed, so a failing run has the same segments again
+	random := rand.NewChaCha8([32]byte{73})
 	refId, slotId := evsTestId("ref"), evsTestId("slot")
 	request := &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: 1, SlotIds: [][]byte{slotId.Bytes()}}
 	segments := map[string][]byte{}
@@ -131,7 +132,7 @@ func TestEvsReadGoesOnWhereItsLongAnswerIsCut(t *testing.T) {
 			frameByteCount: frameByteCount, through: test.through, cause: test.cause,
 		}
 		client.http.transport = line
-		budget := NewBlobBudget(1 << 20)
+		budget := NewBlobBudget(1024 * 1024)
 		read, objects, err := client.postReadWithin(t.Context(), evsTestId("repo"), request, budget)
 		if test.want != nil {
 			if !errors.Is(err, test.want) || len(line.requests) != test.count || read != nil || objects != nil {
@@ -176,7 +177,7 @@ func TestEvsReadGoesOnWhereItsLongAnswerIsCut(t *testing.T) {
 				}
 			}
 		}
-		if left := budget.left.Load(); left != 1<<20 {
+		if left := budget.left.Load(); left != 1024*1024 {
 			t.Errorf("%s: %d bytes of the read's budget left", test.name, left)
 		}
 		if !proto.Equal(request, asked) {

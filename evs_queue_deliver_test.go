@@ -772,6 +772,7 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client
 	client.settings.QueueFailureCount = 2
+	client.args.QueueRepoName = func(Id) string { return "notes" }
 	writer.commit(t, "out/seed.txt", []byte("seed"))
 	writer.holder.goAway()
 	refusedId := writer.queue(t, "out/a.txt", []byte("a"), 1, func(args *EvsWriteArgs) { args.EffectKey = "refused a" })
@@ -821,6 +822,33 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	if err != nil || status.Refused != 2 || status.Count != 0 {
 		t.Fatalf("the status: %+v, %v", status, err)
 	}
+
+	// a write whose caller had the refusal as its answer is counted, and told nobody else
+	writer.server.stateLock.Lock()
+	writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{
+		status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED},
+	})
+	writer.server.stateLock.Unlock()
+	if result, err := writer.writeWith(t, "out/d.txt", []byte("d"), nil); err == nil {
+		t.Fatalf("a refused write online answered %+v", result)
+	}
+	requireTold := func(when string, count int, repo string, path string, code string) {
+		t.Helper()
+		state := &SidecarStorageState{}
+		writer.test.client.fillQueueStatus(state)
+		if state.Refused != count || state.RefusedRepo != repo || state.RefusedPath != path || state.RefusedCode != code {
+			t.Fatalf("%s the storage status tells of %d, %q in %q: %s", when, state.Refused, state.RefusedPath, state.RefusedRepo, state.RefusedCode)
+		}
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Refused != 3 {
+		t.Fatalf("the status after a refused write online: %+v, %v", status, err)
+	}
+	requireTold("before the restart", 2, "notes", "out/c.txt", EvsQueueCodeFailed)
+	writer.restart(t)
+	requireTold("after the restart", 2, "notes", "out/c.txt", EvsQueueCodeFailed)
+	client = writer.test.client
+	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Minute)
+	requireTold("past the keep", 0, "", "", "")
 
 	// kept a week, then pruned at the next load
 	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Hour)
@@ -1753,6 +1781,74 @@ func TestEvsQueueSealsALostDepositAgainOnceItsTimeHasPassed(t *testing.T) {
 	}
 	if bytes.Equal(seen.pushes[2].GetPushId(), seen.pushes[0].GetPushId()) || !bytes.Equal(seen.pushes[2].GetPushId(), entry.PushId[:]) {
 		t.Fatalf("the deposit landed as %+v", entry)
+	}
+}
+
+// A lost deposit that each replay finds refused on its base stays, however many rounds there are: evs settles it once its
+// statement's time has passed, and the person's file lands under a new push id instead of ending uncertain in 4 minutes.
+func TestEvsQueueKeepsALostDepositThroughEveryRefusalInItsTime(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.test.client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+		Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuse = func(push *protocol.EvsPush) protocol.EvsRefusalCode {
+		switch {
+		case len(seen.pushes) == 1 || !bytes.Equal(push.GetPushId(), seen.pushes[0].GetPushId()):
+			return protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+		case evsQueueStatementPostBound < writer.test.clock.Now().Sub(time.UnixMilli(push.GetTimeMs())):
+			// evs judges a statement's time before its base
+			return protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE
+		}
+		return protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE
+	}
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+	body := []byte("a deposit whose holder left")
+	result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || result == nil || result.Queued == nil || len(seen.requests) != 1 {
+		t.Fatalf("the lost deposit was not queued: %+v, %v, %d posts", result, err, len(seen.requests))
+	}
+	settings := writer.test.client.settings
+	rounds := 2 * settings.QueueFailureCount
+	for round := range rounds {
+		if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+			t.Fatalf("round %d took a refused deposit", round)
+		}
+		if entry := writer.entry(t, result.Queued.QueueId); entry.State != EvsQueueWaiting {
+			t.Fatalf("round %d ended the deposit: %s %s", round, entry.State, entry.Code)
+		}
+		writer.test.clock.advance(settings.QueueRetryInterval)
+	}
+	writer.test.clock.advance(evsQueueStatementPostBound)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatalf("the deposit was not made: %v after %d posts", err, len(seen.requests))
+	}
+	entry := writer.requireCommitted(t, result.Queued.QueueId)
+	if last := seen.pushes[len(seen.pushes)-1]; !bytes.Equal(last.GetPushId(), entry.PushId[:]) || bytes.Equal(last.GetPushId(), seen.pushes[0].GetPushId()) {
+		t.Fatalf("the deposit landed as %+v", entry)
+	}
+
+	// evs that settles nothing past that time holds the changes behind the deposit no longer
+	seen.refuse = func(*protocol.EvsPush) protocol.EvsRefusalCode { return protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE }
+	posted := len(seen.requests)
+	loseFirstAnswer(writer, func() bool { return posted < len(seen.requests) })
+	result, err = writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || result == nil || result.Queued == nil {
+		t.Fatalf("the second lost deposit was not queued: %+v, %v", result, err)
+	}
+	writer.test.clock.advance(2*evsQueueStatementPostBound + time.Minute)
+	for range settings.QueueFailureCount {
+		writer.test.client.DeliverQueue(t.Context())
+	}
+	if entry := writer.entry(t, result.Queued.QueueId); entry.State != EvsQueueRefused || entry.Code != EvsQueueCodeUncertain {
+		t.Fatalf("a deposit that evs never settles is %s %s", entry.State, entry.Code)
 	}
 }
 

@@ -336,6 +336,10 @@ message BridgeAddress {                // the sidecar or an admin
 
 message BridgeAddressBody {
   fixed32 ipv4 = 1;
+  fixed32 replaces = 2;                // the address the same sidecar holds, which ipv4 takes the place of (§17.4's
+                                       // Role ranges): that one alone, by its host bits; 0 for a first claim. Read
+                                       // where the network turned address_moves on (§7.9's Authorization features);
+                                       // before it every reader voids a body that names one
 }
 
 enum BridgeRouteKind {

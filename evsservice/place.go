@@ -13,6 +13,8 @@
 //     config admin the guard honored (every config writer, QD-894), place/ keeping the cluster and creator it names
 //     (QD-982, owner decision 567): so another config writer places a config repo whose creator is gone with its
 //     repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought back place/ alone.
+//     The same goes for the listeners repo, and for a Team's directory and team record, whose ids the network's log
+//     names and no other admin may replace with its own (§8.8): any of their admins continues them.
 //     A whole move's place continues too, whichever device created the repo, for the admin that runs the move: a store
 //     coming back meets the placements it left, and repo/ takes it only into its own tombstone.
 //     Any other gets 409 REPO_PLACED and picks another id (owner decision 411), so of two racing creates exactly one
@@ -238,17 +240,18 @@ func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts, migra
 	}
 }
 
-// A placement is resumed by its creator. A config writer can also resume the config or listeners singleton at
-// its signed id, and the admin that brings a store back whole any repo's, which is the one that left under that id.
+// A placement is resumed by its creator. Any admin can also resume the config, the listeners repo or a Team's directory
+// or record, each the network's one at its signed id, and the admin that brings a store back whole any repo's, which is
+// the one that left under that id.
 // The saved cluster and creator stay fixed, and If-None-Match leaves racing writers one repo object.
 func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, migration evsMigrationPlacement, held *sidecar.EvsRepoPlace) (*sidecar.EvsRepoPlace, bool) {
 	creator := held.CreatorSidecarId == request.SidecarId
 	// the route takes admin, so the guard honored it; held to it here all the same, as the rule's own condition
-	configWriter := (facts.Kind == protocol.RepoKind_REPO_KIND_CONFIG || facts.Kind == protocol.RepoKind_REPO_KIND_LISTENERS) &&
-		request.Rights.Has(sidecar.AclEvsAdmin)
+	singleton := (facts.Kind == protocol.RepoKind_REPO_KIND_CONFIG || facts.Kind == protocol.RepoKind_REPO_KIND_LISTENERS ||
+		sidecar.EvsRepoKindTeams(facts.Kind)) && request.Rights.Has(sidecar.AclEvsAdmin)
 	// what stands there still decides: only the tombstone it left, or its own arrival, takes it (createRepoObject)
 	returns := migration.whole && request.Rights.Has(sidecar.AclEvsAdmin)
-	if !creator && !configWriter && !returns {
+	if !creator && !singleton && !returns {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		return nil, false
 	}

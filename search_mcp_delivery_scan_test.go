@@ -47,7 +47,7 @@ func newTestScanDelivery(t *testing.T) *testScanDelivery {
 		t.Fatal(err)
 	}
 	source.syncer = new(SearchSync)
-	engine := &SearchEngine{args: SearchEngineArgs{Scope: source, Sync: source.syncer, Cache: newTestSearchCacheWorld(t, 1<<40).cache}, clock: running.clock, cursors: cursors}
+	engine := &SearchEngine{args: SearchEngineArgs{Scope: source, Sync: source.syncer, Cache: newTestSearchCacheWorld(t, 1024*1024*1024*1024).cache}, clock: running.clock, cursors: cursors}
 	source.host.engine = engine
 	search := running.searchOf()
 	search.stateLock.Lock()

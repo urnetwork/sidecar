@@ -136,7 +136,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
-	self.pinReviewCheckout(ctx, nil)
+	self.pinReviewCheckout(ctx)
 	plan := (!input.wake && self.spec.PlanFirst) || self.planning.required
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true
@@ -661,9 +661,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if self.reviewer != nil || resume != nil && resume.reviewed != nil {
 					reviewed, retry, end := self.reviewToolBatch(toolCtx, message, toolCalls, newMessages, resume)
 					if retry || end != nil {
+						// the turn goes on without the reads, so their person is not asked for them
+						settleEarlyReads(message.earlyReads, true)
 						for _, read := range message.earlyReads {
-							// the turn goes on without the read, so its person is not asked for it
-							read.settle(true)
 							read.routeJob(nil, harnessEarlyAccepted)
 						}
 						if !reopenedQuestion {
@@ -802,16 +802,20 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 		self.run.startPrompt()
 		// Only a new user prompt supplies new task text. A tool wake or
 		// a job receipt cannot replace the task with its result.
-		if first := pending[0]; first != nil && first.job == "" && first.step == nil && !first.wake {
-			before := self.reviewer
-			if err := self.beginDeliveryReview(ctx, first.text); err != nil {
-				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
+		if prompts := harnessQueuedPrompts(pending); 0 < len(prompts) {
+			// an agreed item goes on under the two checks held for the run, so it holds none of its own (§49.12)
+			if self.reviewer == nil || self.delivery.laterActive == 0 {
+				if err := self.beginDeliveryReview(ctx, strings.Join(prompts, "\n\n")); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
+				}
 			}
-			self.pinReviewCheckout(ctx, before)
+			self.pinReviewCheckout(ctx)
 			if self.delivery.laterActive == 0 {
-				// the items of the prompt before go on beside a follow-up queued while the run worked
-				if first.origin != nil && first.origin.Kind == HarnessOriginPerson {
-					self.noteAsked(first.text, true)
+				// the items of the prompt before go on beside the follow-ups queued while the run worked
+				for _, item := range pending {
+					if item.isPrompt() && item.origin != nil && item.origin.Kind == HarnessOriginPerson {
+						self.noteAsked(item.text, true)
+					}
 				}
 				self.followDelivery()
 			}
@@ -1218,6 +1222,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	// Until ownership passes to runTools, failed calls must join and record reads they started.
 	defer func() {
+		settleEarlyReads(stream.earlyReads, true)
 		for _, read := range stream.earlyReads {
 			if err := read.keepAside(context.WithoutCancel(ctx), self); err != nil {
 				self.harness.log.Warningf("[harness]a discarded read could not be recorded: %v", err)

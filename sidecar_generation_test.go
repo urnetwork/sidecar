@@ -391,7 +391,7 @@ func TestSubprotocolStoreReasonIsOfflineAlone(t *testing.T) {
 
 // A credential the platform refuses while the generation still starts is refreshed as soon as the refresher runs, and
 // api's 401 to that ends the generation. Connect holds its dials for minutes after the one report, so a report lost
-// here left the sidecar Offline all that time, a revoked device among them.
+// here would leave the sidecar Offline all that time, a revoked device among them.
 func TestCredentialRefusedDuringTheStartIsRefreshed(t *testing.T) {
 	for _, cause := range []connect.AuthorizationCloseCause{
 		connect.AuthorizationCloseRevoked, connect.AuthorizationCloseExpired, connect.AuthorizationCloseRejected,

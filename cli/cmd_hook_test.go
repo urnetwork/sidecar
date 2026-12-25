@@ -375,6 +375,37 @@ func TestHookExitsWithinBound(t *testing.T) {
 	}
 }
 
+// The end of a session is no exception to HookExitTimeout (DESIGN.md 16.7): a daemon that never answers holds it that long
+// and no longer, and the hook then exits 0 with nothing for the harness to read. REC-1 times the installed hook by the same
+// bound, and REC-2 leaves out of it what its host takes to start ur, so a longer wait of the hook's own shows here.
+func TestHookEndsASessionWithinBound(t *testing.T) {
+	directory := shortTestDirectory(t)
+	hookDaemon := startTestHookDaemon(t, directory)
+	cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+	dials := recordTestHookDials(cli)
+	deadline := newTestHookDeadline(t)
+	startTime := time.Now()
+	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}`, "claude")
+	call := hookDaemon.next(t, finished)
+	defer close(call.release)
+	if call.params.Attached != nil || len(call.params.Payload) == 0 {
+		t.Errorf("the end of a session sent %+v", call.params)
+	}
+	checkTestHookBound(t, dials, startTime, cli.ingest.HookExitTimeout)
+	select {
+	case <-dials:
+		t.Error("the end of a session called the daemon twice")
+	default:
+	}
+	deadline.pass()
+	if code := awaitTestHook(t, finished); code != urExitOk || stdout.Len() != 0 {
+		t.Fatalf("exit %d, stdout %q", code, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "no answer in time") {
+		t.Errorf("stderr %q", stderr.String())
+	}
+}
+
 // A PreToolUse naming paths waits for the daemon's ack, which comes once its paths are held, under HookPathTimeout
 // rather than HookExitTimeout: HookExitTimeout has passed by the time the hook starts, so a hook it bound would never
 // reach the daemon.
