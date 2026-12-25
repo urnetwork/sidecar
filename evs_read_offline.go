@@ -8,10 +8,11 @@
 //	cache    the version comes from the cache (evs_mirror_cache.go) as verified when it was fetched and as of this
 //	         device's pins: the version the path's read record names, or the one asked by number, never one below
 //	         the record; and none read before an ERASE this device has since learned of (its erasure ref's pin moved),
-//	         none read at a head a reseed lowered the ref's pin below, and none of a repo under prefix rules, whose
-//	         version is the rules' walk. Its chain's objects come from the cache and the mirror's own families, and it
-//	         is reconstructed and checked as an online read is, the receipt gate first, so nothing but the holder's
-//	         answer is taken on trust. A mail body is held to the erasures it was checked against as it was kept
+//	         none read before a DROP of the ref whose list this device has not applied yet
+//	         (evs_mirror_cache_destroyed.go), none read at a head a reseed lowered the ref's pin below, and none of a
+//	         repo under prefix rules, whose version is the rules' walk. Its chain's objects come from the cache and the
+//	         mirror's own families, and it is reconstructed and checked as an online read is, the receipt gate first, so
+//	         nothing but the holder's answer is taken on trust. A mail body is held to the erasures it was checked against as it was kept
 //	         (mail_read_erasure.go's cachedMailBodyChecked). EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh
 //	         read asks for the holder's head, which no cache answers
 //	no wait  a caller that asks not to wait (EvsReadArgs.NoWait), an MCP tool among them, gets EVS_HOLDER_OFFLINE
@@ -134,6 +135,11 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 		return nil
 	}
 	return func(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo) {
+		defer func() {
+			if err := client.cacheApplyDestroyed(ctx, repo); err != nil {
+				client.log.Warningf("[evs]the cache of repo %s keeps what was destroyed until its next read: %v", repo.repoId, err)
+			}
+		}()
 		switch {
 		case verified.Entry == nil, verified.Statement == nil, verified.Drop != nil, verified.Collected,
 			result.head == nil, result.searchReceipt != nil, result.objects == nil:
@@ -287,6 +293,12 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 			return nil, false, err
 		}
 		if !errors.Is(err, errEvsCacheDropUnresolved) {
+			client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
+		}
+		return nil, false, nil
+	}
+	if maybe, err := cache.maybeDropped(self.repoId, cached, client.clock.Now()); err != nil || maybe {
+		if err != nil {
 			client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
 		}
 		return nil, false, nil

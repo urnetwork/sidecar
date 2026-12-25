@@ -99,6 +99,13 @@ type SafetySettings struct {
 	// How long one file's download may take: 30 minutes, the 86M on a link under 2 megabits a second. Past it the fetch
 	// stops, its part kept for the next.
 	FetchTimeout time.Duration
+	// How long after a fetch ended without the files a tainted run's input may start the next: 10 minutes, so an offline
+	// device or a long run asks the release host seldom.
+	FetchRetryInterval time.Duration
+	// How long after a look at the person's mode that wanted no fetch, or did not read yet as just after a start, a
+	// tainted run's input may look again: 30 seconds. It bounds how often a long run reads the member's vault for it, and
+	// the first tainted run after the person turns auto on still brings the files.
+	FetchLookInterval time.Duration
 	// The redirects one file's request may follow: 3, a release asset's redirect to its storage host. Each must be
 	// https, to the url's own host or one under FetchRedirectHostSuffixes.
 	FetchRedirectMaxCount int
@@ -181,6 +188,8 @@ func DefaultSafetySettings() *SafetySettings {
 		ModelMaxByteCount:                  2 * 1024 * 1024 * 1024,
 		RuntimeMaxByteCount:                512 * 1024 * 1024,
 		FetchTimeout:                       30 * time.Minute,
+		FetchRetryInterval:                 10 * time.Minute,
+		FetchLookInterval:                  30 * time.Second,
 		FetchRedirectMaxCount:              3,
 		FetchRedirectHostSuffixes:          []string{"github.com", "githubusercontent.com"},
 		FetchFreeSpaceMarginFraction:       0.1,

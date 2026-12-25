@@ -110,22 +110,26 @@ func (self *harnessParkedCalls) keep(entry *harnessParkedCall, view HarnessParke
 	}
 	data, err := json.Marshal(record)
 	if err == nil {
-		leaf := func() string {
-			agent.stateLock.Lock()
-			defer agent.stateLock.Unlock()
-			return agent.leafNodeId
-		}()
-		journaled := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessParkedCallEntry, data)
+		journaled := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), entry.askedAt, self.harness.clock.Now(), harnessParkedCallEntry, data)
 		err = agent.appendJournalNode(agent.lifeCtx, journaled, nil, false, "", nil)
 	}
-	if err != nil && !errors.Is(err, context.Canceled) {
+	if err == nil {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		entry.kept = true
+	} else if !errors.Is(err, context.Canceled) {
 		self.harness.log.Warningf("[harness]a parked call was not recorded: %v", err)
 	}
 }
 
-// Whether the call waits on for the next daemon as this one stops.
+// Whether the call waits on for the next daemon as this one stops: one that is on record, of a run that stays open.
 func (self *harnessParkedCalls) leavesOpen(entry *harnessParkedCall, view *HarnessParkedCall) bool {
-	return (view.Outcome == "" || view.Outcome == HarnessParkedChanged) && self.harness.closesWithHost() && self.recorded(entry.agent)
+	kept := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return entry.kept
+	}()
+	return kept && (view.Outcome == "" || view.Outcome == HarnessParkedChanged) && self.recorded(entry.agent) && entry.agent.leftToNextDaemon()
 }
 
 // The record node holds, nil for any other node and for one that is not this run's own.
@@ -181,9 +185,18 @@ func (self *harnessParkedCalls) restore(ctx context.Context, agent *harnessAgent
 		keyNodes[node.Entry.Id()] = node
 		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleUser {
 			text := message.Text()
-			waiting = slices.DeleteFunc(waiting, func(call *waitingCall) bool {
+			ended := func(call *waitingCall) bool {
 				return strings.Contains(text, harnessParkedEndText(call.record.Call, call.record.Tool))
-			})
+			}
+			// a model may give two calls one id, and the message names the request of the one it ends
+			named := func(call *waitingCall) bool {
+				return ended(call) && call.record.Approval != (Id{}) && strings.Contains(text, call.record.Approval.String())
+			}
+			if slices.ContainsFunc(waiting, named) {
+				waiting = slices.DeleteFunc(waiting, named)
+			} else {
+				waiting = slices.DeleteFunc(waiting, ended)
+			}
 			continue
 		}
 		if withdrawn := agent.withdrawnParkOf(node); withdrawn != (Id{}) {
@@ -194,6 +207,7 @@ func (self *harnessParkedCalls) restore(ctx context.Context, agent *harnessAgent
 		if record == nil {
 			continue
 		}
+		agent.parkedBefore = true
 		// the newest record of a call says where it stands
 		waiting = slices.DeleteFunc(waiting, func(call *waitingCall) bool { return call.record.Parked == record.Parked })
 		if record.Outcome == "" {
@@ -212,7 +226,8 @@ func (self *harnessParkedCalls) restore(ctx context.Context, agent *harnessAgent
 func (self *harnessParkedCalls) restored(ctx context.Context, agent *harnessAgent, record *harnessParkedRecord, node *HarnessJournalNode,
 	keyNodes map[string]*HarnessJournalNode) *harnessParkedCall {
 	pending, cancel := context.WithCancel(agent.lifeCtx)
-	entry := &harnessParkedCall{pending: pending, cancel: cancel, agent: agent, tier: record.Tier, lost: true,
+	askedAt, _ := node.Entry.ParentId()
+	entry := &harnessParkedCall{pending: pending, cancel: cancel, agent: agent, tier: record.Tier, lost: true, askedAt: askedAt, kept: true,
 		toolCall: &HarnessPiToolCall{Id: record.Call, Name: record.Tool},
 		view: HarnessParkedCall{Later: record.Later, Id: record.Parked, RunId: record.Run, AgentId: record.Agent, CallId: record.Call,
 			ToolName: record.Tool, Row: record.Row, ApprovalId: record.Approval, WaitingOn: "you", ParkedAt: record.ParkedAt, Expires: record.Expires}}
@@ -268,7 +283,7 @@ func harnessParkedToolCall(id string, node *HarnessJournalNode, keyNodes map[str
 func (self *harnessParkedCalls) reopen(agent *harnessAgent) {
 	entries := agent.reopenedParks
 	agent.reopenedParks = nil
-	if len(entries) == 0 {
+	if len(entries) == 0 && !agent.parkedBefore {
 		return
 	}
 	views := func() []HarnessParkedCall {
@@ -293,6 +308,7 @@ func (self *harnessParkedCalls) reopen(agent *harnessAgent) {
 			settings := threads.store.Settings()
 			ctx, cancel := context.WithTimeout(threadRunContext(agent.lifeCtx, settings), settings.EndCheckTimeout)
 			agent.fileParkedThreads(ctx)
+			agent.closeSettledParks(ctx)
 			cancel()
 		}
 		for _, entry := range entries {

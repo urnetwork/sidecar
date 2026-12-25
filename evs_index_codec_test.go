@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand"
 	"os"
 	"reflect"
 	"slices"
@@ -1123,7 +1122,7 @@ func TestSlotBytesDependOnlyOnItsEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rng := rand.New(rand.NewSource(15))
+	rng := testIndexRandom(15)
 	for range 20 {
 		shuffled := slices.Clone(entries)
 		rng.Shuffle(len(shuffled), func(i int, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })

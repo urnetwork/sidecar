@@ -296,6 +296,7 @@ type testHeardLink struct {
 	onDial func()
 }
 
+// That link, its holder away, on a clock the test moves.
 func newTestHeardLink(t *testing.T) *testHeardLink {
 	self := &testHeardLink{clock: newTestArmedClock(), dialed: make(chan struct{}, 4096), away: true}
 	holder := newTestStorageHolder(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
@@ -320,6 +321,7 @@ func newTestHeardLink(t *testing.T) *testHeardLink {
 	return self
 }
 
+// Has dials find the store or not, and onDial run with each.
 func (self *testHeardLink) set(away bool, onDial func()) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -337,6 +339,7 @@ func (self *testHeardLink) speak(t *testing.T, answer bool) bool {
 	return true
 }
 
+// Requires a redial after each of waits, and no sooner.
 func (self *testHeardLink) redialsAfter(t *testing.T, waits ...time.Duration) {
 	t.Helper()
 	for _, wait := range waits {

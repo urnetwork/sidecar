@@ -59,6 +59,9 @@ func (self *Sidecar) bundleSettings() *SidecarBundleSettings {
 	if given == nil {
 		return settings
 	}
+	if 0 < given.AskTimeout {
+		settings.AskTimeout = given.AskTimeout
+	}
 	if 0 < given.LogPageCount {
 		settings.LogPageCount = given.LogPageCount
 	}

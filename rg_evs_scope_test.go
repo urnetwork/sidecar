@@ -377,6 +377,7 @@ type rgCountingHandler struct {
 	count   int
 }
 
+// Counts the request, then serves it.
 func (self *rgCountingHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	self.count += 1
 	self.handler.ServeHTTP(writer, request)

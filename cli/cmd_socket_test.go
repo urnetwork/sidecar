@@ -163,6 +163,115 @@ func TestUrSocketAndShareSayWhatAnUnansweredCallMayLeave(t *testing.T) {
 	}
 }
 
+// The daemon bounds a call before ur does, so it is the daemon that says the call timed out, and it finishes the call all
+// the same; and a daemon that ends has answered nothing, whatever it did. Both say what may stand, as ur's own deadline
+// does. One that takes no call was asked for nothing, and one that refuses did nothing: neither says that it may stand.
+func TestUrSocketAndShareTellAnUnansweredCallFromOneNeverTaken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.bin")
+	if err := os.WriteFile(path, []byte("synthetic file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := []struct {
+		method string
+		argv   []string
+		next   string
+	}{
+		{method: sidecar.DaemonMethodSocketListen, argv: []string{"ur", "socket", "listen", "db/primary", "5432"}, next: "ur socket shows whether it listens"},
+		{method: sidecar.DaemonMethodSocketDial, argv: []string{"ur", "socket", "dial", "db/primary", "--listen=15432"}, next: "ur socket shows whether it forwards"},
+		{method: sidecar.DaemonMethodShareAdd, argv: []string{"ur", "share", "add", path}, next: "ur share ls shows whether it is served"},
+		{method: sidecar.DaemonMethodShareRemove, argv: []string{"ur", "share", "rm", strings.Repeat("a", 26)}, next: "ur share ls shows whether its link still redeems"},
+	}
+	run := func(socketPath string, callTimeout time.Duration, argv []string) string {
+		t.Helper()
+		cli, _, stderr := newTestUrCli(socketPath)
+		cli.settings.CallTimeout = callTimeout
+		if code := cli.main(context.Background(), argv); code != urExitFailed {
+			t.Errorf("%v: exit %d", argv, code)
+		}
+		return stderr.String()
+	}
+
+	local := sidecar.DefaultSidecarSettings().LocalSettings
+	local.RequestTimeout = 200 * time.Millisecond
+	release := make(chan struct{})
+	stand := &testUrSocketDaemon{}
+	bounded := startTestUrDaemonWith(t, shortTestDirectory(t), local, func(daemon *sidecar.Daemon) {
+		for _, c := range calls {
+			if err := daemon.RegisterMethod(stand.method(c.method, func(params json.RawMessage) (any, error) {
+				<-release
+				return nil, errors.New("the call was given up")
+			})); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	defer close(release)
+	refusing := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, c := range calls {
+			if err := daemon.RegisterMethod(stand.method(c.method, func(params json.RawMessage) (any, error) {
+				return nil, errors.New("refused in this test")
+			})); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	// takes each session's hello and its call, and ends
+	ending := serveTestUrSocketPeer(t, func(conn net.Conn) {
+		reader := bufio.NewReader(conn)
+		if _, err := reader.ReadString('\n'); err != nil {
+			return
+		}
+		io.WriteString(conn, "{\"ur_local\":1,\"version\":\"synthetic\"}\n")
+		reader.ReadString('\n')
+	})
+	// takes the connection and nothing on it, as a daemon that hangs
+	hanging := serveTestUrSocketPeer(t, func(conn net.Conn) { io.Copy(io.Discard, conn) })
+
+	const timeout = 30 * time.Second
+	for _, c := range calls {
+		if said := run(bounded.socketPath, timeout, c.argv); !strings.Contains(said, "had not finished in time and may still do it: "+c.next) {
+			t.Errorf("%s, timed out by the daemon: stderr %q", c.method, said)
+		}
+		if said := run(ending, timeout, c.argv); !strings.Contains(said, "may have done it: "+c.next) {
+			t.Errorf("%s of a daemon that ended: stderr %q", c.method, said)
+		}
+		if said := run(refusing.socketPath, timeout, c.argv); !strings.Contains(said, "refused in this test") || strings.Contains(said, c.next) {
+			t.Errorf("%s refused: stderr %q", c.method, said)
+		}
+		if said := run(hanging, 200*time.Millisecond, c.argv); !strings.Contains(said, "nothing was asked of it") || strings.Contains(said, c.next) {
+			t.Errorf("%s of a daemon that takes no call: stderr %q", c.method, said)
+		}
+	}
+}
+
+// A socket in a directory of its own whose every connection serve runs on and then ends: a daemon that does not behave.
+func serveTestUrSocketPeer(t *testing.T, serve func(conn net.Conn)) string {
+	t.Helper()
+	path := filepath.Join(shortTestDirectory(t), "s")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var served sync.WaitGroup
+	served.Go(func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			served.Go(func() {
+				defer conn.Close()
+				serve(conn)
+			})
+		}
+	})
+	t.Cleanup(func() {
+		listener.Close()
+		served.Wait()
+	})
+	return path
+}
+
 // ur socket ls prints each unsealed name, marks this daemon's, and says what did not open and that a listing stopped
 // short.
 func TestUrSocketLsPrintsUnsealedNames(t *testing.T) {

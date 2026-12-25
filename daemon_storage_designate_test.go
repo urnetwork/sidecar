@@ -454,10 +454,12 @@ type storeNamingLandedAuthority struct {
 	landedAt uint64
 }
 
+// Where the statement landed, false for one that did not.
 func (self *storeNamingLandedAuthority) StatementPosition([]byte) (uint64, bool) {
 	return self.landedAt, self.landedAt != 0
 }
 
+// Remembers every statement.
 func (self *storeNamingLandedAuthority) RemembersStatementsSince(time.Time) bool {
 	return true
 }
@@ -566,8 +568,16 @@ func TestStoreDesignationThatIsRefusedLeavesTheStoreWhereItIs(t *testing.T) {
 			answers = []string{"lost", "refused"}
 		}
 		deltaApi.answersNext(answers...)
-		if err := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil); (err == nil) != later {
-			t.Fatalf("a naming, its refusal later %t: %v", later, err)
+		refused := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil)
+		if (refused == nil) != later {
+			t.Fatalf("a naming, its refusal later %t: %v", later, refused)
+		}
+		if !later {
+			// in words of the person's own, on every surface: not as a fault, nor in the log's
+			reply := daemonStorageRefusal(refused)
+			if !errors.Is(refused, ErrSidecarActRefused) || reply == nil || reply.Refusal.Code != StorageRefusalRefused || reply.Refusal.Message != storageRefusedNaming {
+				t.Errorf("a naming the log refuses is answered as %v", refused)
+			}
 		}
 		for range 2 {
 			if err := sidecar.PostPendingStatements(t.Context()); err != nil {
@@ -589,6 +599,22 @@ func TestStoreDesignationThatIsRefusedLeavesTheStoreWhereItIs(t *testing.T) {
 			!strings.Contains(standing.Text, "as the holder of the network's storage") || !strings.Contains(standing.Text, "stays where") {
 			t.Errorf("a naming refused later is told as %+v %+v", item, standing)
 		}
+	}
+}
+
+// A naming that finds the store's holder off is not kept waiting for it. The person is told that the device does not answer,
+// and not that it took no change.
+func TestStoreDesignationWithTheHolderOffSaysSo(t *testing.T) {
+	sidecar, deltaApi, _, next := newStoreDesignationTest(t)
+	deltaApi.answersNext("away")
+	refused := sidecar.DesignateStoreHolder(t.Context(), &next.sidecarId, nil, SidecarActConfirmed, nil)
+	reply := daemonStorageRefusal(refused)
+	if _, away := EvsHolderOfflineOf(refused); !away || !errors.Is(refused, ErrSidecarActRefused) || reply == nil ||
+		reply.Refusal.Code != StorageRefusalRefused || reply.Refusal.Message != storageRemovalRefusedAway {
+		t.Errorf("a naming that finds the holder off is answered as %v", refused)
+	}
+	if pendings, err := sidecar.pendingStatements(); err != nil || len(pendings) != 0 || len(deltaApi.postsSoFar()) != 1 {
+		t.Errorf("%d statements posted, not 1, and %d wait, %v", len(deltaApi.postsSoFar()), len(pendings), err)
 	}
 }
 

@@ -71,6 +71,81 @@ func TestDirectoryHostStatementHolderAway(t *testing.T) {
 	}
 }
 
+// A grant that landed while its answer was lost is held by the log at the entry it took, however late this device asks
+// again; past its not_after one that the log does not hold is refused.
+func TestDirectoryHostStatementLandedBeforeItsAnswerWasLost(t *testing.T) {
+	for _, landedAt := range []uint64{0, 41} {
+		sidecar, authority, api := newActTestSidecar(t)
+		t.Cleanup(sidecar.InstallAuthority(&ownProposalProgress{SidecarAuthority: authority, landedAt: landedAt}))
+		api.answersNext("lost")
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := &directoryHost{sidecar: sidecar}
+		if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a grant whose answer was lost stands at %d with %v", position, err)
+		}
+		sidecar.clock.(*identityTestClock).advance(2 * time.Hour)
+		position, err := host.FileStatement(t.Context(), signed)
+		if position != landedAt || errors.Is(err, ErrSidecarActRefused) != (landedAt == 0) || (err == nil) != (landedAt != 0) {
+			t.Fatalf("past its not_after a grant that landed at %d stands at %d with %v", landedAt, position, err)
+		}
+	}
+}
+
+// An authority that knows where a statement landed only once it has read the log to its end.
+type directoryLateLog struct {
+	*ownProposalProgress
+	// where the log holds the statement, 0 for nowhere
+	atEnd   uint64
+	readErr error
+}
+
+func (self *directoryLateLog) newestState(ctx context.Context) (*ConfigState, error) {
+	if self.readErr != nil {
+		return nil, self.readErr
+	}
+	self.landedAt = self.atEnd
+	return nil, nil
+}
+
+// A device that comes back after a grant's not_after has not read the log to its end yet, which may hold the grant whose
+// answer it lost: it says neither way until it has read it, so nobody is told that a grant which stands was refused.
+func TestDirectoryHostLooksForAStatementAtTheLogsEnd(t *testing.T) {
+	for _, atEnd := range []uint64{0, 41} {
+		sidecar, authority, api := newActTestSidecar(t)
+		log := &directoryLateLog{ownProposalProgress: &ownProposalProgress{SidecarAuthority: authority}, atEnd: atEnd, readErr: errors.New("the log does not answer")}
+		t.Cleanup(sidecar.InstallAuthority(log))
+		api.answersNext("lost")
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := &directoryHost{sidecar: sidecar}
+		if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a grant whose answer was lost stands at %d with %v", position, err)
+		}
+		sidecar.clock.(*identityTestClock).advance(2 * time.Hour)
+		if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) || errors.Is(err, ErrSidecarActRefused) {
+			t.Fatalf("with a log that does not read, a grant past its not_after stands at %d with %v", position, err)
+		}
+		log.readErr = nil
+		position, err := host.FileStatement(t.Context(), signed)
+		if position != atEnd || errors.Is(err, ErrSidecarActRefused) != (atEnd == 0) || (err == nil) != (atEnd != 0) {
+			t.Fatalf("once the log is read, a grant that landed at %d stands at %d with %v", atEnd, position, err)
+		}
+	}
+}
+
 // A second host takes the directory over from the first, whose end then ends nothing of the second's; with the last
 // one gone the directory reads as unavailable, and a host with no log or no evs client is refused.
 func TestHostDirectoryEndsOnlyItsOwnHost(t *testing.T) {

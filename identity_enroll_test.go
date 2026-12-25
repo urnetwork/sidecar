@@ -92,6 +92,8 @@ type testEnrollApi struct {
 	// answers
 	adminRefused  bool
 	removeRefusal *testApiRefusal
+	// remove-client answers 200 with this error
+	removeError map[string]string
 	// remove-client answers 503 to this bearer alone, empty for none
 	removeRefusedBearer string
 	// remove-client answers this bearer once removeHeld is closed, or its request has ended
@@ -105,6 +107,10 @@ type testEnrollApi struct {
 	generationsBy map[Id]int64
 	bindingsBy    map[Id][]byte
 	loseBindReply bool
+	// enroll mints its client and its next answer is lost, and the client each client_public_key enrolled, which api
+	// answers to the same request again
+	loseEnrollReply bool
+	enrolledBy      map[string]Id
 	// GET /sidecar/identity/<sidecar_id> answers with the newest binding instead of a 404
 	identities bool
 	// POST /network/config/delta's next answers, "ok", "lost", "refused" or "restoring", the 409 of a log being restored,
@@ -146,7 +152,7 @@ type testApiRefusal struct {
 }
 
 func newTestEnrollApi(t *testing.T) *testEnrollApi {
-	return &testEnrollApi{t: t, networkId: NewId(), adminRefused: true, generationsBy: map[Id]int64{}, bindingsBy: map[Id][]byte{}}
+	return &testEnrollApi{t: t, networkId: NewId(), adminRefused: true, generationsBy: map[Id]int64{}, bindingsBy: map[Id][]byte{}, enrolledBy: map[string]Id{}}
 }
 
 // A JSON answer.
@@ -205,8 +211,20 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		if self.enrollRefusal != nil {
 			return testApiAnswer(self.enrollRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.enrollRefusal.code})
 		}
-		clientId := NewId()
-		self.clients = append(self.clients, clientId)
+		wire := &sidecarEnrollWire{}
+		if err := json.Unmarshal(body, wire); err != nil {
+			return testApiAnswer(http.StatusBadRequest, map[string]string{"error": "bad", "code": "bad_request"})
+		}
+		clientId, enrolled := self.enrolledBy[string(wire.ClientPublicKey)]
+		if !enrolled {
+			clientId = NewId()
+			self.clients = append(self.clients, clientId)
+			self.enrolledBy[string(wire.ClientPublicKey)] = clientId
+		}
+		if self.loseEnrollReply {
+			self.loseEnrollReply = false
+			return nil, errors.New("the enrollment's reply was lost")
+		}
 		byJwt := testMemberTokenOf(self.networkId, clientId, self.memberId)
 		return testApiAnswer(http.StatusOK, map[string]any{
 			"by_client_jwt":  byJwt,
@@ -280,6 +298,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	case "/network/remove-client":
 		if self.removeRefusal != nil {
 			return testApiAnswer(self.removeRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.removeRefusal.code})
+		}
+		if self.removeError != nil {
+			return testApiAnswer(http.StatusOK, map[string]any{"error": self.removeError})
 		}
 		if self.removeRefusedBearer != "" && bearer == self.removeRefusedBearer {
 			return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "synthetic refusal", "code": "unavailable"})
@@ -406,6 +427,24 @@ func newTestEnrollWorldOn(t *testing.T, backend SidecarStoreBackend) *testEnroll
 	world.sidecar.hostStores = func() []SidecarHostCredentialStore { return nil }
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 	return world
+}
+
+// Starts the device again on its files with settings and transport, nil for the world's api.
+func (self *testEnrollWorld) startAgain(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) {
+	t.Helper()
+	if err := self.sidecar.CloseAndWait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	self.instance.Close()
+	self.instance = newInstanceOn(t, self.backend, newFakeKeyStore())
+	self.sidecar = newTestRunningSidecar(t, self.instance, &self.api.networkId, settings)
+	if transport == nil {
+		transport = self.api
+	}
+	self.sidecar.sidecarApi.setTransport(transport)
+	if err := self.instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // An enrollment with a plain auth key.

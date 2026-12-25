@@ -931,8 +931,8 @@ func (self *urTun) writeDevice(packet []byte) error {
 	if self.writeClosed {
 		return errUrTunClosed
 	}
-	// room for a reply to the translator's address, which grows by IPv6's larger header, and a fragment's, on its way
-	// back
+	// room for a reply to the translator's address, which grows by IPv6's larger header, and a fragment's or that of the
+	// packet an error quotes, on its way back
 	byteCount := headroom + len(packet) + device.BridgeTranslateReplyGrowth
 	if cap(self.writeBuffer) < byteCount {
 		self.writeBuffer = make([]byte, byteCount)

@@ -802,8 +802,20 @@ func (self *enclaveDaemonSponsorAuthority) Member(sidecarId Id) (Id, bool) {
 	return self.MemberHarnessConfigAuthority.Member(sidecarId)
 }
 
-// The two read-only vault sources bound to an agents' incarnation.
+// The two read-only vault sources bound to an agents' incarnation, which the role reads before each of its steps: a read
+// that the vault's other writers overtook is made again (readSponsorVaultAgain).
 func (self *Sidecar) EnclaveDaemonSponsorReader(enclaveId Id, sidecarId Id) (func(context.Context) (*EnclaveDaemonSponsorSettings, error), error) {
+	read, err := self.enclaveDaemonSponsorReadOnce(enclaveId, sidecarId)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		return readSponsorVaultAgain(ctx, self.settings.ModelsKey, func() (*EnclaveDaemonSponsorSettings, error) { return read(ctx) })
+	}, nil
+}
+
+// EnclaveDaemonSponsorReader's one try, for a caller that makes a longer read again as a whole.
+func (self *Sidecar) enclaveDaemonSponsorReadOnce(enclaveId Id, sidecarId Id) (func(context.Context) (*EnclaveDaemonSponsorSettings, error), error) {
 	selfId := func() (Id, error) {
 		identity := self.Identity()
 		if identity == nil || identity.SidecarId != sidecarId {

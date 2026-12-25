@@ -420,6 +420,8 @@ type islandPairingEngine struct {
 	// the pairings one side never recorded, and the peers a worker tells of it (storage_pair_unfiled.go)
 	unfiled map[Id]islandPairingUnfiled
 	telling map[Id]bool
+	// the post of such a word that is under way, which this device's confirm of a new run ends
+	unfiledPosts map[Id]*islandUnfiledPost
 	// each paired peer's SSH key statement, nil for one read and absent
 	sshKeys map[Id]*pairedSshRecord
 	// the last reach answer each paired peer gave this device, in memory alone
@@ -438,15 +440,16 @@ func newIslandPairingEngine(deps islandPairingDeps) *islandPairingEngine {
 		deps.journalLock = &sync.Mutex{}
 	}
 	return &islandPairingEngine{
-		deps:       deps,
-		entries:    map[Id]*islandPairingEntry{},
-		refused:    map[Id]bool{},
-		handingOff: map[Id]bool{},
-		unpairing:  map[Id]bool{},
-		unfiled:    map[Id]islandPairingUnfiled{},
-		telling:    map[Id]bool{},
-		ctx:        ctx,
-		cancel:     cancel,
+		deps:         deps,
+		entries:      map[Id]*islandPairingEntry{},
+		refused:      map[Id]bool{},
+		handingOff:   map[Id]bool{},
+		unpairing:    map[Id]bool{},
+		unfiled:      map[Id]islandPairingUnfiled{},
+		telling:      map[Id]bool{},
+		unfiledPosts: map[Id]*islandUnfiledPost{},
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 }
 
@@ -1016,7 +1019,7 @@ func (self *islandPairingEngine) confirm(ctx context.Context, peerId Id, match b
 		self.cancelEntry(entry)
 		return nil, err
 	}
-	if err := self.keepConfirming(peerId, bridge.SigningKeyHash(peerKey)); err != nil {
+	if err := self.keepConfirming(ctx, peerId, bridge.SigningKeyHash(peerKey)); err != nil {
 		// the peer is told nothing that could not be taken back there: a second confirm goes on
 		return self.listed(ctx, peerId), err
 	}
@@ -1589,7 +1592,7 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 		return self.serveUnpair(peer, request)
 	}
 	if request.Form == IslandPairingFormUnfiled {
-		return self.serveUnfiled(peer)
+		return self.serveUnfiled(ctx, peer)
 	}
 	admission := self.admission(peer.sidecarId)
 	switch request.Form {

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"testing"
@@ -180,6 +181,152 @@ func TestLogoutOnCommunityReadsARefusedRefreshInItsAnswer(t *testing.T) {
 		wiped := world.sidecar.currentIdentity() == nil && len(networkFiles(t, world.backend, identity.NetworkId)) == 0
 		if wiped != c.ended || (err == nil) != c.ended {
 			t.Errorf("%v: wiped %t, %v", c.refusal, wiped, err)
+		}
+	}
+}
+
+// Marks the context of a check whose refresh of the config testSlowRefreshAuthority holds.
+type testSlowRefreshKey struct{}
+
+// An authority that answers the refresh of a marked context once release is closed, asked telling of it, and any other at
+// once.
+type testSlowRefreshAuthority struct {
+	*testActAuthority
+	asked   chan struct{}
+	release chan struct{}
+}
+
+func (self *testSlowRefreshAuthority) Refresh(ctx context.Context) error {
+	if ctx.Value(testSlowRefreshKey{}) != nil {
+		close(self.asked)
+		select {
+		case <-self.release:
+		case <-ctx.Done():
+		}
+	}
+	return ctx.Err()
+}
+
+// What is found out about a device after its person signed it out ends nothing of the device they enroll next, whose
+// generations bear the same numbers: neither a revocation claim that the sign-out itself raised and that was checked past
+// the wipe, nor the word of a host's token source about the client that is gone. The person sees no alarm for either.
+func TestALateRefusalOfASignedOutDeviceEndsNoLaterEnrollment(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// the refusal comes from the generation's token manager, not from a revocation claim
+		token bool
+		// it comes once the next device is online, not before its enrollment
+		enrolled bool
+	}{
+		{name: "a claim before the next enrollment"},
+		{name: "a claim after it", enrolled: true},
+		{name: "a token's end before the next enrollment", token: true},
+		{name: "a token's end after it", token: true, enrolled: true},
+	} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.platform.connected.Set(true)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		first := world.sidecar.currentIdentity()
+		authority := &testSlowRefreshAuthority{testActAuthority: newTestActAuthority(), asked: make(chan struct{}), release: make(chan struct{})}
+		authority.sidecars[first.SidecarId] = &AclSidecar{Row: testAdmissionRow(first.SidecarId, 0)}
+		t.Cleanup(world.sidecar.InstallAuthority(authority))
+		refused := NewMonitorValue(0)
+		t.Cleanup(world.sidecar.AddEventCallback(func(event SidecarEvent) {
+			if event.Kind == SidecarEventRefused {
+				refused.Update(func(count int) int { return count + 1 })
+			}
+		}))
+		manager := world.sidecar.runningGeneration().tokenManager.Load()
+		checked := make(chan error, 1)
+		go func() {
+			_, err := world.sidecar.VerifyRevocationClaim(context.WithValue(t.Context(), testSlowRefreshKey{}, true))
+			checked <- err
+		}()
+		<-authority.asked
+		late := func() {
+			if c.token {
+				manager.end(SidecarReasonRefused)
+				return
+			}
+			close(authority.release)
+			if err := <-checked; err != nil {
+				t.Errorf("%s: the claim's check: %v", c.name, err)
+			}
+		}
+		if err := world.sidecar.Logout(t.Context()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !c.enrolled {
+			late()
+		}
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatalf("%s: the next enrollment: %v", c.name, err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		if c.enrolled {
+			late()
+		}
+		if status := world.sidecar.Status(); status.State != SidecarStateOnline || status.Generation != 1 || world.sidecar.currentIdentity().SidecarId == first.SidecarId {
+			t.Errorf("%s: the next device is %+v", c.name, status)
+		}
+		if count := refused.Value(); count != 0 {
+			t.Errorf("%s: %d alarms for a device that is signed out", c.name, count)
+		}
+		if c.token {
+			close(authority.release)
+			<-checked
+		}
+	}
+}
+
+// api answers the removal of a client it holds no more in a 200 as well, where it still took the client's token. With the
+// device removed in the log that ends the logout on hosted, and on Community only where api refuses the token's refresh
+// too. A device that the log never removed keeps everything, whatever api answers.
+func TestLogoutReadsARefusedRemovalInItsAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		removed   bool
+		community bool
+		// api still answers the token's refresh
+		refreshes bool
+		ended     bool
+	}{
+		{name: "hosted", removed: true, refreshes: true, ended: true},
+		{name: "hosted, never removed", refreshes: true},
+		{name: "Community", removed: true, community: true, ended: true},
+		{name: "Community, its client standing", removed: true, community: true, refreshes: true},
+	} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestRunningGeneration(world.sidecar, 1)
+		<-world.sidecar.runningGeneration().pendingDone
+		identity := world.sidecar.currentIdentity()
+		if c.community {
+			world.installAuthority(t, testAdmissionRow(identity.SidecarId, 0))
+			islandPairTestIslandMode(t, world.sidecar)
+		} else if c.removed {
+			world.installAuthority(t, testAdmissionRow(identity.SidecarId, 12))
+		} else {
+			world.installAuthority(t, nil)
+		}
+		gone := map[string]string{"message": "Client does not exist."}
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.removeError, world.api.refreshes = gone, c.refreshes
+			if !c.refreshes {
+				world.api.refreshError = gone
+			}
+		}()
+		err := world.sidecar.Logout(t.Context())
+		wiped := world.sidecar.currentIdentity() == nil && len(networkFiles(t, world.backend, identity.NetworkId)) == 0
+		if wiped != c.ended || (err == nil) != c.ended {
+			t.Errorf("%s: wiped %t, %v", c.name, wiped, err)
 		}
 	}
 }

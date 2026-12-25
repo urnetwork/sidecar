@@ -99,6 +99,84 @@ func TestStoragePairTakesBackWhatALostAnswerLeftAtThePeer(t *testing.T) {
 	}
 }
 
+// The word of an earlier run is under way as both persons pair again. One that comes to the peer only after they confirmed
+// takes nothing back there, and the answer of one the peer took before leaves what is kept for the new run, whose own
+// answer is lost: the peer hears that this island never recorded that one either.
+func TestStoragePairEndsAnEarlierRunsWordBeforeItConfirms(t *testing.T) {
+	for _, taken := range []bool{false, true} {
+		world := newIslandPairTestWorld(t)
+		a, b := world.island("a"), world.island("b")
+		ctx := context.Background()
+		held, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var words atomic.Int32
+		var losesConfirm atomic.Bool
+		a.onDeps = func(deps *islandPairingDeps) {
+			post := deps.post
+			deps.post = func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
+				if request.Form == IslandPairingFormConfirm && losesConfirm.Load() {
+					post(ctx, candidate, request)
+					return nil, errors.New("the stream ended before its answer")
+				}
+				if request.Form != IslandPairingFormUnfiled || words.Add(1) != 1 {
+					return post(ctx, candidate, request)
+				}
+				defer close(ended)
+				var posted *islandPairingPosted
+				var err error
+				if taken {
+					posted, err = post(ctx, candidate, request)
+				}
+				close(held)
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-release:
+				}
+				if !taken {
+					posted, err = post(ctx, candidate, request)
+				}
+				return posted, err
+			}
+		}
+		a.start()
+		islandPairTestWaiting(t, a, b)
+		islandPairTestDrop(t, a, b)
+		<-held
+		if b.engine.peerRefused(a.sidecarId) != taken {
+			t.Fatalf("taken %t: the peer refuses this device %t", taken, !taken)
+		}
+		a.stateLock.Lock()
+		a.fileErr = nil
+		a.stateLock.Unlock()
+		losesConfirm.Store(taken)
+		if _, err := a.engine.start(ctx, b.sidecarId, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		paired, err := a.engine.confirm(ctx, b.sidecarId, true, SidecarActConfirmed, nil)
+		if taken && !errors.Is(err, ErrIslandPairingOffline) || !taken && (err != nil || paired.State != IslandPairingPaired) {
+			t.Fatalf("taken %t: the new run's confirm: %+v %v", taken, paired, err)
+		}
+		close(release)
+		<-ended
+		if listed := b.pairingOf(a); listed.State != IslandPairingPaired || b.engine.peerRefused(a.sidecarId) {
+			t.Errorf("taken %t: the peer, paired again, lists %+v", taken, listed)
+		}
+		if !taken {
+			continue
+		}
+		// the worker looks again at each interval, and this device's window closes meanwhile
+		awaitTestState(t, "the peer to hear of the new run", func() bool {
+			if 0 < world.clock.timersWithin(30*time.Second) {
+				world.clock.advance(30 * time.Second)
+			}
+			return b.engine.peerRefused(a.sidecarId)
+		})
+		if listed := b.pairingOf(a); listed.State != IslandPairingEnded || !listed.NotFiledByPeer || a.admission(b).standing {
+			t.Fatalf("the peer lists %+v", listed)
+		}
+	}
+}
+
 // An admission that could not even be kept to be posted again leaves the peer as alone as one the log refused.
 func TestStoragePairTellsThePeerOfAnAdmissionNeverKept(t *testing.T) {
 	world := newIslandPairTestWorld(t)
@@ -242,6 +320,24 @@ func TestStoragePairWaitsForItsConfigToTellAndToHear(t *testing.T) {
 	read[a.sidecarId].Store(true)
 	world.clock.advance(30 * time.Second)
 	b.await("the peer to hear", func() bool { return b.engine.peerRefused(a.sidecarId) })
+}
+
+// A word whose sender no longer waits for the answer is not taken: it ended the word for a new pairing, which the word
+// would be taken for. The next one that it waits for is.
+func TestStoragePairTakesNoWordThatItsSenderEnded(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	islandPairTestWaiting(t, a, b)
+	peer := &islandPairingPeer{sidecarId: a.sidecarId, clientId: a.clientId, identityPublicKey: a.key.PublicKey()}
+	request := &IslandPairingRequest{Form: IslandPairingFormUnfiled}
+	ctx, end := context.WithCancel(context.Background())
+	end()
+	if answer := b.engine.serve(ctx, peer, request); answer.Refusal != IslandPairingRefusalFailed || b.engine.peerRefused(a.sidecarId) || b.pairingOf(a).State != IslandPairingPaired {
+		t.Fatalf("a word its sender ended is answered %+v, and the pairing is %+v", answer, b.pairingOf(a))
+	}
+	if answer := b.engine.serve(context.Background(), peer, request); answer.State != IslandPairingAnswerUnpaired || !b.engine.peerRefused(a.sidecarId) {
+		t.Fatalf("a word its sender waits for is answered %+v", answer)
+	}
 }
 
 // The notice of a pairing the peer never recorded goes with its reading where this island admits the peer no more, and

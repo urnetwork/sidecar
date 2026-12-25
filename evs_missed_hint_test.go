@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // The commits a subscriber would otherwise hear of only by its hourly resync, since the push client keeps a version as
 // applied before the read it asks for runs: one applied before the evs component attached, one the last run was ended
@@ -177,6 +177,33 @@ func TestEvsComponentReadsEveryRepoWhereItsQueueDroppedANotice(t *testing.T) {
 				t.Errorf("a notice dropped %s: %v", dropped, err)
 			}
 		}()
+	}
+}
+
+// A page may have missed the first hint of a repo this device follows, whose topic it never held. The notice then names
+// no repo, and every subscribed one is read.
+func TestEvsComponentReadsEveryRepoWhereANoticeNamesNone(t *testing.T) {
+	world, test, changes, commit := newEvsMissedHintWorld(t, false)
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	queue := newSidecarComponentQueue(ctx, 4, 1024*1024, &sidecarQueueCounters{}, NewNoopLogger())
+	component := NewEvsComponent(test.client)
+	defer func() {
+		queue.closeAndWait()
+		component.Close()
+	}()
+	if err := component.Attach(&SidecarEnv{Ctx: ctx, queue: queue}); err != nil {
+		t.Fatal(err)
+	}
+	if err := changes.await(ctx, commit); err != nil {
+		t.Fatal(err)
+	}
+	later := world.push(&evsTestChange{path: "docs/c", content: []byte("c")})
+	if !component.receiveResync(PushTopicEvsPrefix, 0) {
+		t.Fatal("the notice was refused")
+	}
+	if err := changes.await(ctx, later); err != nil {
+		t.Errorf("a notice that names no repo: %v", err)
 	}
 }
 
