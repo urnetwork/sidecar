@@ -259,7 +259,12 @@ func (self *RecordSealedEntry) sealedBodyByteCount() int64 {
 // A file's bytes read back into a blob of store's under budget, a chunk at a time, which the caller closes, held to the
 // size and SHA-256 the file was written with: ErrRecordChainCorrupt for one that is not.
 func recordReadFileBlob(store SidecarStore, budget *BlobBudget, file *recordBodyFile) (*Blob, error) {
-	reader, err := store.Open(file.name)
+	return recordReadFileBlobFrom(store, store, budget, file)
+}
+
+// recordReadFileBlob for a file of another store than the blob's.
+func recordReadFileBlobFrom(source SidecarStore, store SidecarStore, budget *BlobBudget, file *recordBodyFile) (*Blob, error) {
+	reader, err := source.Open(file.name)
 	if err != nil {
 		return nil, err
 	}

@@ -24,6 +24,7 @@ func (self *testRecordMerge) transferArgs() *sidecar.RecordVaultMergeArgs {
 		SourceLogId:         self.source.vaultId,
 		Source:              self.source.streams.For(self.driver.sidecarId),
 		SourceAuth:          func() sidecar.RecordAuthView { return self.source.auth.Tip() },
+		SourceRecord:        self.sourceRecord,
 		DestinationLogId:    self.destination.vaultId,
 		Destination:         self.destination.streams.For(self.driver.sidecarId),
 		DestinationAuth:     func() sidecar.RecordAuthView { return self.destination.auth.Tip() },

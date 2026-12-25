@@ -7,18 +7,22 @@
 //	         entries hold to one key and to the destination's state now, so it goes whole or not at all
 //	compare  what the destination's own reader of this device finds, by leaf. The source's body counts as there while the
 //	         destination opens it, keeps it in a body file of its own, or lost its key to an ERASE there. A header with
-//	         no key that a merge filed counts for a source entry that has no body either, and for no other
+//	         no key that a merge filed counts for a source entry whose body was dropped for good, and for no other: one
+//	         that is held back, or that this device can't read, is still somewhere
 //	writers  RecordVaultMergeWriters: before the merge entry stands, whom it has to name. RecordMergeEntryWriters
 //	         makes the entry's list of it
 
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -142,6 +146,81 @@ func recordMergeKeyed(entry *RecordReadEntry) bool {
 	return false
 }
 
+// Whether the entry's body never came to the source and its writer may still hold it: not one dropped for good, nor one
+// whose key is gone.
+func recordMergeWithheld(entry *RecordReadEntry, entryCopy *RecordEntryCopy) bool {
+	return entry.BodyApart && entryCopy.BodyPath == "" && !entry.State.KeyGone() && entry.State != RecordEntryDropped
+}
+
+// Lists what this device holds back of its own in the source vault (record_merge.go's held row).
+func (self *recordVaultMerge) listHeldBodies() error {
+	self.heldCounters = map[uint64]bool{}
+	if self.args.SourceRecord == nil {
+		return nil
+	}
+	files, err := self.args.SourceRecord.List(recordHeldBodyDirectory + "/" + recordChainIdText(self.args.SourceLogId) + "/")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		counter, err := strconv.ParseUint(file.Name[strings.LastIndexByte(file.Name, '/')+1:], 10, 64)
+		if err == nil && recordHeldBodyName(self.args.SourceLogId, counter) == file.Name {
+			self.heldCounters[counter] = true
+		}
+	}
+	return nil
+}
+
+// Whether this device holds back the body of the entry at a copy.
+func (self *recordVaultMerge) holdsBody(entryCopy *RecordEntryCopy) bool {
+	counter, ok := RecordStreamPathCounter(entryCopy.Path)
+	return ok && entryCopy.StreamSidecarId == self.args.SidecarId && self.heldCounters[counter]
+}
+
+// The sealed body of an entry that has it apart, opened against its header, which the caller closes: from the source's
+// file, or where it is withheld from what this device holds back. Or why it is of no use: gone meanwhile, damaged, or
+// another entry's.
+func (self *recordVaultMerge) readBodyApart(ctx context.Context, entryCopy *RecordEntryCopy, withheld bool, header *StoredRecordHeader, key []byte, salt []byte) (body *Blob, unusable error, err error) {
+	if withheld {
+		body, err = self.readHeldBody(entryCopy, header.Header.GetSeq())
+		if errors.Is(err, ErrRecordChainCorrupt) || errors.Is(err, ErrSidecarStoreAbsent) {
+			return nil, err, nil
+		}
+	} else {
+		body, err = self.args.Source.ReadBody(ctx, self.args.SourceLogId, entryCopy.StreamSidecarId, entryCopy.BodyVersion, entryCopy.BodyPath)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	// the merge's own ingest would refuse it at every run
+	err = recordOpenCheck(header, body, key, salt)
+	if err == nil {
+		return body, nil, nil
+	}
+	err = recordMergeCloseError(err, body.Close())
+	if errors.Is(err, ErrRecordBodyInvalid) {
+		return nil, err, nil
+	}
+	return nil, nil, err
+}
+
+// The sealed body this device holds back of its entry seq at a copy, ErrRecordChainCorrupt for one gone or damaged.
+func (self *recordVaultMerge) readHeldBody(entryCopy *RecordEntryCopy, seq uint64) (*Blob, error) {
+	counter, _ := RecordStreamPathCounter(entryCopy.Path)
+	store := self.args.SourceRecord
+	held, err := NewRecordChainStore(store, self.args.SidecarId).readHeldBody(self.args.SourceLogId, counter)
+	if err != nil {
+		return nil, err
+	}
+	if held.Seq != seq {
+		return nil, fmt.Errorf("%w: a held body of another entry", ErrRecordChainCorrupt)
+	}
+	if file := held.file(); file != nil {
+		return recordReadFileBlobFrom(store, self.scratch, self.budget, file)
+	}
+	return CopyToBlob(self.scratch, self.budget, bytes.NewReader(held.SealedBody), held.byteCount())
+}
+
 // Reads the source whole, and what gives each entry's first copy in a writer's own stream, nil for an entry in none.
 func (self *recordVaultMerge) readSource(ctx context.Context) (*recordMergeSnapshot, func(entry *RecordReadEntry) *RecordEntryCopy, error) {
 	source, err := self.readLog(ctx, "source", self.args.Source, self.args.SourceAuth, self.args.SourceLogId)
@@ -199,8 +278,16 @@ func (self *recordVaultMerge) entryUnmerged(entry *RecordReadEntry, firstCopy fu
 	if logId, other := entry.SourceLogId(); other {
 		return fmt.Errorf("an entry of another log, %s", logId)
 	}
-	if firstCopy(entry) == nil {
+	entryCopy := firstCopy(entry)
+	if entryCopy == nil {
 		return errors.New("an entry in no writer's stream")
+	}
+	if entry.BodyInvalid {
+		// a newer build may read it
+		return errors.New("an entry whose body this device can't read")
+	}
+	if recordMergeWithheld(entry, entryCopy) && !self.holdsBody(entryCopy) {
+		return errors.New("an entry whose body its writer still holds back")
 	}
 	return nil
 }
@@ -264,7 +351,7 @@ func (self *recordVaultMerge) readCompared(ctx context.Context) (*recordMergeCom
 	return compared, nil
 }
 
-// Whether the destination lacks an entry of the source, its body where keyed says that the source opens one.
+// Whether the destination lacks an entry of the source, its body where keyed says that there still is one.
 func (self *recordMergeCompared) missing(ctx context.Context, header *StoredRecordHeader, keyed bool) (bool, error) {
 	leaf := header.LeafHash()
 	held, err := self.held.has(ctx, leaf)
@@ -311,7 +398,7 @@ func (self *recordVaultMerge) compare(ctx context.Context) (result *RecordVaultM
 		if entry.Header == nil || entry.State == RecordEntryLost || entry.State.KeyGone() {
 			continue
 		}
-		missing, err := compared.missing(ctx, entry.Header, recordMergeKeyed(entry))
+		missing, err := compared.missing(ctx, entry.Header, entry.State != RecordEntryDropped)
 		if err != nil {
 			return nil, err
 		}
