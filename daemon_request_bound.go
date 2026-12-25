@@ -60,6 +60,16 @@ func newDaemonRequestBound(clock Clock, timeout time.Duration, expire func()) *d
 	return bound
 }
 
+// When the bound expires unless a wait or the request's end comes first, false while it stands still or is over.
+func (self *daemonRequestBound) expireAt() (time.Time, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.done || 0 < self.waits {
+		return time.Time{}, false
+	}
+	return self.runAt.Add(self.timeout - self.counted), true
+}
+
 // Has tell hear each time the bound comes to stand still and each time it runs on, one call at a time. Called before the
 // request's work begins.
 func (self *daemonRequestBound) tellWaits(tell func(waiting bool)) {

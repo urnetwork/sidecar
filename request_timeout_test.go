@@ -76,6 +76,33 @@ func TestRequestTimeoutStandsStillWhileTheRequestWaits(t *testing.T) {
 	}
 }
 
+// A request names the time it ends at if it waits no more, a sooner end of the context it is made from before its own,
+// and none of its own while it waits, so that a dial or a read made after a long wait has the time that is left.
+func TestRequestTimeoutNamesTheEndThatStands(t *testing.T) {
+	ctx, cancel := WithRequestTimeout(context.Background(), nil, time.Hour)
+	defer cancel()
+	first, bounded := ctx.Deadline()
+	if left := time.Until(first); !bounded || left <= 0 || time.Hour < left {
+		t.Fatalf("an hour's request names an end %v away (bounded %t)", left, bounded)
+	}
+	resume := pauseRequest(ctx)
+	if end, bounded := ctx.Deadline(); bounded {
+		t.Fatalf("a waiting request names an end: %v", end)
+	}
+	resume()
+	if second, bounded := ctx.Deadline(); !bounded || !second.After(first) {
+		t.Fatalf("after its wait the request ends at %v (bounded %t), before it at %v", second, bounded, first)
+	}
+	sooner, cancelSooner := context.WithTimeout(context.Background(), time.Minute)
+	defer cancelSooner()
+	inner, cancelInner := WithRequestTimeout(sooner, nil, time.Hour)
+	defer cancelInner()
+	want, _ := sooner.Deadline()
+	if end, bounded := inner.Deadline(); !bounded || !end.Equal(want) {
+		t.Fatalf("a request made within a minute's ends at %v (bounded %t), not %v", end, bounded, want)
+	}
+}
+
 // What ends the context a request is made from ends the request, a context that ended already at once, and its own cancel
 // ends it as cancelled; no time that passes later changes that.
 func TestRequestTimeoutEndsWithItsContext(t *testing.T) {

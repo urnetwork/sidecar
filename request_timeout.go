@@ -15,8 +15,7 @@ import (
 	"time"
 )
 
-// A request's context. Its values, and its deadline where it has one, are those of the context it is made from: it
-// names no deadline of its own, which moves with each wait.
+// A request's context, with the values of the context it is made from.
 type requestTimeoutContext struct {
 	context.Context
 	bound *daemonRequestBound
@@ -64,6 +63,20 @@ func (self *requestTimeoutContext) end(err error) {
 		self.err = err
 		close(self.done)
 	}
+}
+
+// When the request ends if it waits no more, for what sets a time of its own by it, a dial or a read: a time asked for
+// before a wait is no longer the request's after it. None of its own while it waits, and none on a clock that is not the
+// real one, whose times mean nothing to a socket.
+func (self *requestTimeoutContext) Deadline() (time.Time, bool) {
+	deadline, bounded := self.Context.Deadline()
+	if _, real := self.bound.clock.(RealClock); !real {
+		return deadline, bounded
+	}
+	if expireAt, running := self.bound.expireAt(); running && (!bounded || expireAt.Before(deadline)) {
+		return expireAt, true
+	}
+	return deadline, bounded
 }
 
 // See context.Context.
