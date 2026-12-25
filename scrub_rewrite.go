@@ -116,6 +116,12 @@ type scrubRewrite struct {
 	unmade map[Id]*RecordEraseArgs
 	// those among them the search index has no room for, each with when it is tried again
 	refused map[Id]time.Time
+	// the erasures of any other reason that stood open when a scan had something new to look for: no scan reads what they
+	// took, which may have held a value, and the search index may list it still. One begun later took nothing the scan did not
+	// read first, so an expiry a day holds no redaction up for good
+	awaited map[Id]bool
+	// the confirmations the last finished scan read past
+	passed map[Id]bool
 	// the person's memory, a file of the vault beside its record (scrub_rewrite_memory.go); nil for a record no Sidecar
 	// holds
 	memory *scrubMemory
@@ -259,7 +265,8 @@ func (self *scrubRewrite) finish(ctx context.Context, now time.Time, settings *S
 
 // Whether an erasure of a redaction in the vault has more to do, those of made aside where this device finished them: its
 // entries may still open, or the search index still list them. Another device's replacement owes one too, until its
-// writer made it, or this device did once the writer had its time.
+// writer made it, or this device did once the writer had its time. So does an erasure of another reason among those
+// awaited, and an erased entry a copy of which still opens.
 func (self *scrubRewrite) erasing(made []Id) (bool, error) {
 	begun, waits, err := self.record.Eraser().redactionsBegun(self.vault)
 	if err != nil {
@@ -267,7 +274,30 @@ func (self *scrubRewrite) erasing(made []Id) (bool, error) {
 	}
 	reader := self.record.reader
 	return waits || 0 < len(begun) || 0 < len(self.unmade) || 0 < len(reader.redactionsOwed(self.vault)) ||
-		slices.ContainsFunc(slices.Collect(maps.Keys(reader.redactionsOpen(self.vault))), func(id Id) bool { return !slices.Contains(made, id) }), nil
+		slices.ContainsFunc(reader.erasuresOpen(self.vault), func(open recordOpenErasure) bool {
+			return (open.redaction || self.awaited[open.erasureId]) && !slices.Contains(made, open.erasureId)
+		}) || reader.erasedStanding(self.vault), nil
+}
+
+// Takes the erasures open now as awaited where uncovered, the confirmations by value that the next sweep is to name, holds
+// one no finished scan read past. Answers those confirmations.
+func (self *scrubRewrite) await(uncovered map[string][]Id) map[Id]bool {
+	ids := map[Id]bool{}
+	for _, confirmIds := range uncovered {
+		for _, id := range confirmIds {
+			ids[id] = true
+		}
+	}
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(ids)), func(id Id) bool { return !self.passed[id] }) {
+		return ids
+	}
+	if self.awaited == nil {
+		self.awaited = map[Id]bool{}
+	}
+	for _, open := range self.record.reader.erasuresOpen(self.vault) {
+		self.awaited[open.erasureId] = true
+	}
+	return ids
 }
 
 // How many entries an erasure the search index has no room for took the replacements of (erase).

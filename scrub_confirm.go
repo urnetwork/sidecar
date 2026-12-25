@@ -232,23 +232,39 @@ func (self *scrubConfirms) progress(value *scrubShareValue, holders []scrubHolde
 }
 
 // Says what a redaction not swept yet waits for beside the confirmations, so the person reads it: a device that may erase,
-// where none of holders does, and those among them that open says go on with the search index's part of an erasure.
-func (self *RedactionProgress) waits(open []Id, holders []scrubHolder) {
+// where none of holders does; those among them that go on with the search index's part of an erasure of open, a redaction's
+// first and any other where nothing else is waited for; and where nothing is, on a device deviceId that may not rewrite the
+// history itself, those that may, since one of them has the rest to do and nobody else can.
+func (self *RedactionProgress) waits(open []recordOpenErasure, holders []scrubHolder, deviceId Id) {
 	if self.swept {
 		return
 	}
-	self.NoneErases = !slices.ContainsFunc(holders, func(holder scrubHolder) bool { return holder.admin })
-	for _, holder := range holders {
-		if slices.Contains(open, holder.id) && !slices.ContainsFunc(self.WaitingFor, func(waits RedactionHolder) bool { return waits.SidecarId == holder.id }) {
-			self.WaitingFor = append(self.WaitingFor, RedactionHolder{SidecarId: holder.id, Indexing: true})
+	admins := slices.DeleteFunc(slices.Clone(holders), func(holder scrubHolder) bool { return !holder.admin })
+	self.NoneErases = len(admins) == 0
+	index := func(redaction bool) {
+		for _, holder := range holders {
+			if slices.ContainsFunc(open, func(erasure recordOpenErasure) bool {
+				return erasure.eraserId == holder.id && erasure.redaction == redaction
+			}) &&
+				!slices.ContainsFunc(self.WaitingFor, func(waits RedactionHolder) bool { return waits.SidecarId == holder.id }) {
+				self.WaitingFor = append(self.WaitingFor, RedactionHolder{SidecarId: holder.id, Indexing: true})
+			}
+		}
+	}
+	if index(true); len(self.WaitingFor) == 0 {
+		index(false)
+	}
+	if len(self.WaitingFor) == 0 && !slices.ContainsFunc(admins, func(holder scrubHolder) bool { return holder.id == deviceId }) {
+		for _, holder := range admins {
+			self.WaitingFor = append(self.WaitingFor, RedactionHolder{SidecarId: holder.id})
 		}
 	}
 }
 
-// The erasures not every holder confirmed yet.
-func (self *scrubConfirms) unconfirmed(holders []scrubHolder) []Id {
+// The erasures not every holder confirmed yet: the redactions', and those among others.
+func (self *scrubConfirms) unconfirmed(holders []scrubHolder, others []Id) []Id {
 	ids := []Id{}
-	for _, erasureId := range self.redactions {
+	for _, erasureId := range slices.Concat(self.redactions, others) {
 		if slices.ContainsFunc(holders, func(holder scrubHolder) bool { return !self.erasures[holder.id][erasureId] }) {
 			ids = append(ids, erasureId)
 		}
