@@ -144,7 +144,9 @@ func TestUrTune(t *testing.T) {
 		t.Fatalf("the estimate: %q", out)
 	}
 	asked(tuning.MethodEstimate)
-	run(urExitOk, []string{"n"}, "engy-glm-5.2")
+	if out := run(urExitOk, []string{"n"}, "engy-glm-5.2"); out != "Nothing started.\n" {
+		t.Fatalf("a no to the start: %q", out)
+	}
 	asked(tuning.MethodEstimate)
 	if shown := tty.written.String(); !strings.Contains(shown, "About $15.10") || !strings.Contains(shown, "spend at most $23.00?") {
 		t.Fatalf("asked without the cost: %q", shown)
@@ -171,17 +173,24 @@ func TestUrTune(t *testing.T) {
 	}
 	asked(tuning.MethodStatus, tuning.MethodStatus)
 	run(urExitOk, nil, "stop", id.String())
+	if out := run(urExitOk, []string{"n"}, "go", id.String()); out != "Nothing started.\n" {
+		t.Fatalf("a no to going on: %q", out)
+	}
 	run(urExitOk, []string{"y"}, "go", id.String(), "--runs=10")
 	if params := asked(tuning.MethodStop, tuning.MethodGo); params[1].Id != id.String() || params[1].Limit.Runs != 10 {
 		t.Fatalf("%+v", params[1])
 	}
-	run(urExitOk, []string{"n"}, "use", id.String())
+	if out := run(urExitOk, []string{"n"}, "use", id.String()); out != "Nothing changed.\n" {
+		t.Fatalf("a no to the settings: %q", out)
+	}
 	run(urExitOk, []string{"y"}, "use", id.String())
 	asked(tuning.MethodStatus, tuning.MethodStatus, tuning.MethodUse)
 	if shown := tty.written.String(); !strings.Contains(shown, "medium") {
 		t.Fatalf("asked without the settings: %q", shown)
 	}
-	run(urExitOk, []string{"n"}, "back", "engy-glm-5.2")
+	if out := run(urExitOk, []string{"n"}, "back", "engy-glm-5.2"); out != "Nothing changed.\n" {
+		t.Fatalf("a no to the release's settings: %q", out)
+	}
 	run(urExitOk, []string{"y"}, "back", "engy-glm-5.2")
 	if params := asked(tuning.MethodBack); params[0].Model != "engy-glm-5.2" {
 		t.Fatalf("%+v", params[0])
@@ -226,8 +235,12 @@ func TestUrTune(t *testing.T) {
 	if shown := tty.written.String(); !strings.Contains(shown, `"model": "acme-llama"`) {
 		t.Fatalf("sent another file than was shown: %q", shown)
 	}
-	run(urExitOk, []string{"n"}, "forget", id.String())
-	run(urExitOk, []string{"y"}, "forget", id.String())
+	if out := run(urExitOk, []string{"n"}, "forget", id.String()); out != "Nothing removed.\n" {
+		t.Fatalf("a no to the removal: %q", out)
+	}
+	if out := run(urExitOk, []string{"y"}, "forget", id.String()); out != "Removed.\n" {
+		t.Fatalf("the removal: %q", out)
+	}
 	asked(tuning.MethodForget)
 }
 
@@ -245,7 +258,11 @@ func TestUrTunedLine(t *testing.T) {
 		t.Fatalf("%q", line)
 	}
 	row.Stale = sidecar.HarnessTunedStaleDevice
-	if line := urTunedLine(row); !strings.Contains(line, "a device you removed") {
+	if line := urTunedLine(row); !strings.Contains(line, "last changed on a device that can no longer change them") {
+		t.Fatalf("%q", line)
+	}
+	row.Stale = sidecar.HarnessTunedStaleOther
+	if line := urTunedLine(row); !strings.Contains(line, "last changed by something other than your devices") {
 		t.Fatalf("%q", line)
 	}
 }

@@ -138,6 +138,24 @@ func TestIdJsonRefusesAnythingButAnId(t *testing.T) {
 	}
 }
 
+// A map's Id keys read and write in the dashed form, and what is no id is refused as a key as it is as a value.
+func TestIdJsonKeysAMap(t *testing.T) {
+	id := NewId()
+	encoded, err := json.Marshal(map[Id]string{id: "kim"})
+	if want := `{"` + id.String() + `":"kim"}`; err != nil || string(encoded) != want {
+		t.Fatalf("%s, %v, want %s", encoded, err, want)
+	}
+	var decoded map[Id]string
+	if err := json.Unmarshal(encoded, &decoded); err != nil || len(decoded) != 1 || decoded[id] != "kim" {
+		t.Errorf("%v, %v", decoded, err)
+	}
+	for _, malformed := range []string{"", "kim", strings.ReplaceAll(id.String(), "-", ""), "g" + id.String()[1:]} {
+		if err := json.Unmarshal([]byte(`{"`+malformed+`":"kim"}`), &decoded); err == nil {
+			t.Errorf("%q is a key", malformed)
+		}
+	}
+}
+
 // Called directly: encoding/json refuses these as bad syntax before UnmarshalJSON sees them, so its
 // quote check is what stands when a caller hands it the bytes itself.
 func TestIdJsonRefusesAnUnquotedId(t *testing.T) {

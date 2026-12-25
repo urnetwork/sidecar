@@ -190,7 +190,7 @@ func (self *urFidoChannel) transact(ctx context.Context, command byte, payload [
 		if err != nil {
 			return nil, err
 		}
-		if len(in) < 7 || binary.BigEndian.Uint32(in) != self.channelId {
+		if len(in) < 8 || binary.BigEndian.Uint32(in) != self.channelId {
 			// another channel's, or a short report
 			continue
 		}
@@ -210,17 +210,19 @@ func (self *urFidoChannel) transact(ctx context.Context, command byte, payload [
 		response = append(response, in[7:min(len(in), 7+length)]...)
 		break
 	}
-	for sequence := byte(0); len(response) < length; sequence += 1 {
+	for sequence := byte(0); len(response) < length; {
 		in, err := self.device.Read(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if len(in) < 5 || binary.BigEndian.Uint32(in) != self.channelId {
+			// another channel's has no place in this sequence
 			continue
 		}
 		if in[4] != sequence {
 			return nil, fmt.Errorf("%w: continuation %d out of order", errUrFido, in[4])
 		}
+		sequence += 1
 		response = append(response, in[5:min(len(in), 5+length-len(response))]...)
 	}
 	return response, nil

@@ -54,6 +54,8 @@ var (
 		"clone one of your network's repositories, put the folder into it and push it, or begin with New Go app in an app")
 	errUrGoNotPushed = errors.New("your network's storage has other source than this folder: push what you changed here, then run it again")
 	errUrGoNoFile    = errors.New("this isn't the last file of a Go app of your network: run the folder with its source")
+	// Ctrl-C, whose code a shell expects. The person knows why it ended.
+	errUrGoInterrupted = &urExitError{code: 130}
 )
 
 // One goapps.* method; the core's refusal is the error.
@@ -135,8 +137,11 @@ func (self *urGoDaemonHost) run(ctx context.Context, cli *urCli, args *urGoRunAr
 			err = running.follow(ctx)
 		}
 	}
-	if ctx.Err() == nil || !running.isSent {
+	if ctx.Err() == nil {
 		return err
+	}
+	if !running.isSent {
+		return errUrGoInterrupted
 	}
 	// the session went with ctx
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cli.settings.CallTimeout)
@@ -150,7 +155,7 @@ func (self *urGoDaemonHost) run(ctx context.Context, cli *urCli, args *urGoRunAr
 		return fmt.Errorf("it may still run (ur go stop %s): %w", running.name, err)
 	}
 	running.note("%s is stopped", urSearchSafe(running.name))
-	return ctx.Err()
+	return errUrGoInterrupted
 }
 
 // One ur go run.
