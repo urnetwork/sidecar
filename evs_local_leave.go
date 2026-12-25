@@ -509,33 +509,152 @@ func (self *EvsJournalRef) linked(record *evsQueueRecord) *EvsJournalUpdate {
 	return update
 }
 
-// Writes the branches records push into a git bundle at path, which any git clones or fetches from; false where no
-// mount holds them.
-func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (bool, error) {
+// One branch's or kept push's place in a bundle.
+type evsBundledRef struct {
+	refName []byte
+	// the ref git bundles it by, and its tip
+	name string
+	tip  EvsGitOid
+	// why it is not in the bundle, nil where it is
+	unread error
+}
+
+// Writes what records push into a git bundle at path, which any git clones or fetches from; nil where no mount holds it.
+// git bundles a broken object as it lies, and nobody could clone that, so a branch that does not read whole stays out and
+// the others go in.
+func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*evsQueueRecord) (*storageLeftBundle, error) {
 	mount, ok := self.Get(records[0].RepoId)
 	if !ok {
-		return false, nil
+		return nil, nil
+	}
+	// a gc takes packs away while git reads them
+	release, err := mount.locks.LockUpkeepShared(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	refs, ofRecord, tips := []*evsBundledRef{}, make([]*evsBundledRef, len(records)), []EvsGitOid{}
+	for i, record := range records {
+		if record.Git.New == "" {
+			// it deleted what it named
+			continue
+		}
+		ref, err := mount.bundledRef(ctx, record)
+		if err != nil {
+			return nil, err
+		}
+		if at := slices.IndexFunc(refs, func(each *evsBundledRef) bool { return ref.unread == nil && each.name == ref.name }); 0 <= at {
+			ref = refs[at]
+		} else if ref.unread == nil {
+			refs, tips = append(refs, ref), append(tips, ref.tip)
+		}
+		ofRecord[i] = ref
 	}
 	args := []string{"bundle", "create", "--progress", path}
-	for _, record := range records {
-		name := EvsGitRefOfName(record.RefName)
-		if record.Kept != nil && record.Git != nil {
-			// what an import took, at the ref that keeps it (evs_local_imported.go)
-			name = evsLocalKeptRef(record.Kept.MigrationId, record.Git.RefId)
-		}
-		tip, err := mount.localRef(ctx, name)
+	if 0 < len(refs) {
+		found, err := mount.fsck(ctx, tips...)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		if tip != nil && !slices.Contains(args, name) {
-			args = append(args, name)
+		for _, ref := range refs {
+			if found != 0 {
+				damaged, err := mount.damagedWithLock(ctx, ref.name, ref.tip)
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if ref.unread = err; damaged {
+					ref.unread = errors.New("its history does not read whole on this device")
+				}
+			}
+			if ref.unread == nil {
+				args = append(args, ref.name)
+			}
+		}
+	}
+	bundle := &storageLeftBundle{Unread: make([]error, len(records))}
+	for i, ref := range ofRecord {
+		if ref != nil {
+			bundle.Unread[i] = ref.unread
 		}
 	}
 	if len(args) == 4 {
-		// each push deleted what it named
-		return false, nil
+		return bundle, nil
 	}
 	// a large repository takes as long as it takes, while git says that it moves
-	_, err := mount.git.RunWith(ctx, &EvsGitRunArgs{Dir: mount.BareDir, Args: args, SilentTimeout: mount.git.settings.GitFetchSilentMaxTimeout})
-	return err == nil, err
+	if _, err := mount.git.RunWith(ctx, &EvsGitRunArgs{Dir: mount.BareDir, Args: args, SilentTimeout: mount.git.settings.GitFetchSilentMaxTimeout}); err != nil {
+		return nil, err
+	}
+	named := map[string]bool{}
+	for _, ref := range refs {
+		if ref.unread != nil {
+			continue
+		}
+		for _, file := range mount.bundledLfs(ctx, self.client.settings, ref) {
+			// a push that a later one took off its branch mostly has the same files
+			if key := string(file.RefName) + "\x00" + file.Path + "\x00" + file.Err.Error(); !named[key] {
+				named[key] = true
+				bundle.Lfs = append(bundle.Lfs, file)
+			}
+		}
+	}
+	return bundle, ctx.Err()
+}
+
+// What git bundles the push of record by: its branch where that stands at the push or past it, and otherwise the ref that
+// keeps the push alone, as of one a later push took off the branch.
+func (self *EvsLocalRepo) bundledRef(ctx context.Context, record *evsQueueRecord) (*evsBundledRef, error) {
+	pushed, err := evsOidOfText(record.Git.New)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{EvsGitRefOfName(record.RefName), evsGitQueuePin(record.QueueId)}
+	if record.Kept != nil {
+		// what an import took, at the ref that keeps it (evs_local_imported.go)
+		names = []string{evsLocalKeptRef(record.Kept.MigrationId, record.Git.RefId)}
+	}
+	for _, name := range names {
+		tip, err := self.localRef(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if tip == nil {
+			continue
+		}
+		on := *tip == *pushed
+		if !on {
+			// a history that does not read is judged with its tip
+			if on, err = self.wentOnFrom(ctx, *pushed, *tip); err != nil && !evsGitRefused(err) {
+				return nil, err
+			}
+		}
+		if on {
+			return &evsBundledRef{refName: record.RefName, name: name, tip: *tip}, nil
+		}
+	}
+	return &evsBundledRef{refName: record.RefName, unread: errors.New("no branch of this device's mount holds its commits")}, nil
+}
+
+// The files of ref's tip that a bundle has the pointers of alone, each with where its content is.
+func (self *EvsLocalRepo) bundledLfs(ctx context.Context, settings *EvsSettings, ref *evsBundledRef) []*storageLeftBundleLfs {
+	required, err := EvsLfsRequired(ctx, &EvsLfsGitRepo{Git: self.git, Dir: self.BareDir, Settings: settings}, ref.tip)
+	if err != nil {
+		return []*storageLeftBundleLfs{{RefName: ref.refName, Err: fmt.Errorf("which of its files are git-lfs objects, of which the bundle has the pointers alone, is not known: %w", err)}}
+	}
+	objectsDirs := []string{}
+	if 0 < len(required) && self.Dir != "" {
+		objectsDirs = evsLfsObjectsDirs(ctx, self.git, self.Dir)
+	}
+	files := []*storageLeftBundleLfs{}
+	for _, requirement := range required {
+		text := requirement.Oid.String()
+		where := "this device does not hold its content"
+		if slices.ContainsFunc(objectsDirs, func(objectsDir string) bool {
+			stat, err := os.Stat(filepath.Join(objectsDir, text[0:2], text[2:4], text))
+			return err == nil && stat.Size() == requirement.Size
+		}) {
+			where = "git-lfs keeps its content with the checkout at " + self.Dir
+		}
+		files = append(files, &storageLeftBundleLfs{RefName: ref.refName, Path: requirement.Path, Err: errors.New("the bundle has its git-lfs pointer alone: " + where)})
+	}
+	return files
 }
