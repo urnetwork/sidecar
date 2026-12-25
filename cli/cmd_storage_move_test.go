@@ -102,7 +102,7 @@ func TestUrStorageMoveOfAPaidPlan(t *testing.T) {
 	files := scene.move(sidecar.SidecarMigrationRunning, true, "")
 	files.TrashNames = []string{"plans.md", "old\nnotes"}
 	done := scene.move(sidecar.SidecarMigrationDone, false, "")
-	done.KeptByteCount, done.ReconnectNames = 1<<20, []string{"calendar"}
+	done.KeptByteCount, done.ReconnectNames, done.DepositingNames = 1<<20, []string{"calendar", "scanner"}, []string{"scanner"}
 	done.Devices = []*sidecar.StorageMoveDevice{{This: true, State: sidecar.StorageMoveDeviceMoved}, {Name: "nas", State: sidecar.StorageMoveDeviceWaiting, WaitsFor: sidecar.StorageMoveWaitDevice}}
 	migrations := &testUrMigrations{
 		plan:  "network_pro",
@@ -119,7 +119,7 @@ func TestUrStorageMoveOfAPaidPlan(t *testing.T) {
 		"  sam-tablet gets full access: it can then read all your mail, sessions and files. To take that back, you remove the device. Paired on 2027-01-15T08:00:00Z.\n",
 		"  Another admin has to approve it too.\n",
 		"can't be restored once it has changed over: plans.md, old notes. Restore now",
-		"Some of it couldn't be read or compared and stays on this computer (1 MiB).\nConnect these again: calendar\nYour devices:\n  this computer: moved\n  nas: starts when URnetwork is open there\n",
+		"Some of it couldn't be read or compared and stays on this computer (1 MiB).\nConnect these again: calendar, scanner\nThese can't deliver into the folders of this computer until you've connected them again: scanner.\nYour devices:\n  this computer: moved\n  nas: starts when URnetwork is open there\n",
 	} {
 		if strings.Count(out, want) != 1 {
 			t.Errorf("%q isn't there once:\n%s", want, out)

@@ -9,8 +9,8 @@
 // each of the two is set up anew, with a new keychain, and given its rights on the folders by the network's log.
 //
 //	depositing  the ones among them that only deposit into such a repo, which the page names with a sentence of their
-//	            own: a new depositor can't follow a ladder that began in another log yet, so being connected again isn't
-//	            enough for them
+//	            own: they deliver nothing there until then. Set up with a new keychain, one begins at the first
+//	            generation of the network's log; its old keychain stays refused, since its records are of the old log
 //	not named   a client that has no way into the store today, removed, parked or expired; one that the network's log
 //	            removed, which stays out; an ephemeral one, which joins anew each time by itself
 //	names       the client's name in the store's config, else its tags and the start of its id, else the id. Names are for

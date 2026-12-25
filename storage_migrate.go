@@ -306,6 +306,8 @@ type SidecarMigration struct {
 	// servers that it alone had let in, which are connected again afterwards.
 	TrashNames     []string `json:"trash_names,omitempty"`
 	ReconnectNames []string `json:"reconnect_names,omitempty"`
+	// Those of ReconnectNames that only deliver into folders, which they can't do in the merged ones until then.
+	DepositingNames []string `json:"depositing_names,omitempty"`
 }
 
 // A deep copy, which a caller may change without changing the engine's record.
@@ -331,6 +333,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
 	copied.Upgrade = self.Upgrade.clone()
 	copied.TrashNames, copied.ReconnectNames = slices.Clone(self.TrashNames), slices.Clone(self.ReconnectNames)
+	copied.DepositingNames = slices.Clone(self.DepositingNames)
 	return &copied
 }
 

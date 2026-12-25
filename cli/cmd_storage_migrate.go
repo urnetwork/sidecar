@@ -577,8 +577,8 @@ func (self *urStorageWizard) printDone(migration *sidecar.DaemonStorageMigration
 	if 0 < migration.KeptByteCount {
 		self.cli.printf("Some of it couldn't be read or compared and stays on this computer (%s).\n", urStorageSizeText(migration.KeptByteCount))
 	}
-	if 0 < len(migration.ReconnectNames) {
-		self.cli.printf("Connect these again: %s\n", urStorageMoveNames(migration.ReconnectNames))
+	for _, line := range urStorageMoveReconnectLines(migration) {
+		self.cli.printf("%s\n", line)
 	}
 	for _, line := range urStorageMoveDeviceLines(migration) {
 		self.cli.printf("%s\n", line)
