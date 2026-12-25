@@ -88,7 +88,12 @@ func testUrAdminRole() *sidecar.TeamRoleAnswer {
 // showed, confirmed and with its digest; set and rm ask for theirs the same way.
 func TestUrAdminRolesSavesOnlyWhatWasShownAfterAYes(t *testing.T) {
 	digest := strings.Repeat("ab", 32)
-	stand := &testUrAdminRolesStand{plan: &sidecar.TeamRolePlanAnswer{Digest: digest, Role: testUrAdminRole(), RulesAdded: 1}}
+	role := testUrAdminRole()
+	rules := &sidecar.AclSavePreviewAnswer{
+		RulesAdded:  []string{sidecar.NewId().String()},
+		Resolutions: []*sidecar.AclSaveResolutionAnswer{{Kind: "user", Text: "cleo@acme.example", Id: role.People[0].MemberId.String(), Role: "auditor", PreviousId: sidecar.NewId().String()}},
+	}
+	stand := &testUrAdminRolesStand{plan: &sidecar.TeamRolePlanAnswer{Digest: digest, Role: role, Rules: rules}}
 	cli, stdout := testUrAdminRolesCli(t, stand)
 	add := []string{"ur", "admin", "roles", "add", "contractors", "--range=/24", "--person=cleo@acme.example", "--person=eli@acme.example",
 		"--reach=tag:build#tcp:22,tcp:443", "--reach=group:ops,tag:db", "--manages=auditor"}
@@ -120,8 +125,14 @@ func TestUrAdminRolesSavesOnlyWhatWasShownAfterAYes(t *testing.T) {
 	if string(planned) != want || !bytes.Equal(planned, saved) {
 		t.Fatalf("it planned %s\nand saved %s\nwant %s", planned, saved, want)
 	}
-	if text := stdout.String(); !strings.Contains(text, "contractors 100.80.32.0/24, 2 of 254") || !strings.Contains(text, "in force from the base at 41") {
-		t.Errorf("it printed:\n%s", text)
+	for _, line := range []string{
+		"contractors 100.80.32.0/24, 2 of 254", "in force from the base at 41", "1 rules added, 0 removed\n",
+		// the member the server's directory names for an email, and the one it named before
+		"user cleo@acme.example is member " + rules.Resolutions[0].Id + " (auditor)", "previously " + rules.Resolutions[0].PreviousId,
+	} {
+		if text := stdout.String(); !strings.Contains(text, line) || strings.Contains(text, "stays auditor") {
+			t.Errorf("%q is not in, or someone stays auditor in\n%s", line, text)
+		}
 	}
 
 	set := []string{"ur", "admin", "roles", "set", "contractors", "--no-person=eli@acme.example", "--no-reach=tag:build#tcp:22", "--manages=none"}
@@ -132,17 +143,24 @@ func TestUrAdminRolesSavesOnlyWhatWasShownAfterAYes(t *testing.T) {
 	if asked := params[0]; asked.New || asked.Remove || !slices.Equal(asked.RemovePeople, []string{"eli@acme.example"}) || len(asked.RemoveReach) != 1 || asked.ManagementRole != "none" {
 		t.Fatalf("set asked %+v", asked)
 	}
-	stand.plan = &sidecar.TeamRolePlanAnswer{Digest: digest, Previous: testUrAdminRole(), RulesRemoved: 1}
+	stand.plan = &sidecar.TeamRolePlanAnswer{Digest: digest, Previous: role, Rules: rules}
+	stdout.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "admin", "roles", "rm", "contractors"}); code != urExitOk {
 		t.Fatalf("rm: exit %d", code)
 	}
 	if calls, _, params = stand.taken(); len(calls) != 2 || !params[1].Remove || params[1].Name != "contractors" {
 		t.Fatalf("rm sent %v", calls)
 	}
+	// the role's end signs nobody out of a built-in role: cleo has the auditor's rights, eli never got them
+	if text := stdout.String(); strings.Count(text, " stays auditor until ur admin members role ") != 1 ||
+		!strings.Contains(text, "person cleo@acme.example stays auditor until ur admin members role "+role.People[0].MemberId.String()) {
+		t.Errorf("rm printed\n%s", text)
+	}
 
 	// what stops a save stops it before the question
 	for _, plan := range []*sidecar.TeamRolePlanAnswer{
-		{Digest: digest, Role: testUrAdminRole(), FailedTestCount: 1}, {Digest: digest, Role: testUrAdminRole(), PreviewOnly: true}, {Role: testUrAdminRole()}, {Digest: digest},
+		{Digest: digest, Role: role, Rules: rules, FailedTestCount: 1}, {Digest: digest, Role: role, Rules: rules, PreviewOnly: true},
+		{Role: role, Rules: rules}, {Digest: digest, Rules: rules}, {Digest: digest, Role: role},
 	} {
 		stand.plan = plan
 		if code := cli.main(context.Background(), add); code == urExitOk {
