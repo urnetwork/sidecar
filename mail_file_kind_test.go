@@ -105,7 +105,7 @@ func TestMailFileJudge(t *testing.T) {
 		{"invoice", page, "text/html", false, true},
 		{"invoice.x1", page, "text/html", false, true},
 		{"invoice", "<svg onload='x()'>", "image/svg+xml", false, true},
-		{"invoice", "<?xml version=\"1.0\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><script>x()</script>", "text/html", false, true},
+		{"invoice", "<?xml version=\"1.0\"?>\n<html xmlns=\"http://xhtml.example/1999\"><script>x()</script>", "text/html", false, true},
 		{"invoice", "\xff\xfe<\x00h\x00t\x00m\x00l\x00>\x00", "text/html", false, true},
 		{"invoice", "hello", "text/plain", false, false},
 		{"notes.md", "about <html> and <svg>", "text/html", false, false},

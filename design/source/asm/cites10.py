@@ -10,7 +10,7 @@ asm = pathlib.Path(__file__).parent
 common = runpy.run_path(str(asm / 'common.py'))
 front = runpy.run_path(str(asm / 'data_front10.py'))
 base = pathlib.Path(sys.argv[1])
-MAXD = 1303
+MAXD = 1304
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
 RESERVED = set(range(823, 901)) | set(range(1103, 1120))
 MAXSPAN = 10
