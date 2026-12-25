@@ -299,3 +299,66 @@ func TestGitFetchAlarmsOnAHistoryItsVersionIsNotOf(t *testing.T) {
 	evsLocalPublishTestBeforeLog(history.device, func() { history.publisher.writer.world.restore(history.before) })
 	check("the pin fell before the clone", history)
 }
+
+// A push with no answer whose base an import took is dead at once, whether evs's head is below the base, at it by another
+// push, or past it, and nothing alarms: past it, the statement after the base was walked from the lost base's chain, and
+// the next fetch or push ended in a version rule alarm. One on the version the export holds is judged as ever: pending
+// while evs's head is there, dead once another push has the next version.
+func TestGitJournalEndsAPushWhoseBaseAnImportTook(t *testing.T) {
+	for _, pushCount := range []int{0, 1, 2, 4} {
+		label := fmt.Sprintf("%d pushes after the export", pushCount)
+		history := newGitTestLostHistory(t, 1, pushCount)
+		history.settle()
+		outcome, err := history.resolve(history.attempt(history.fetchVersion, history.fetchChain))
+		if err != nil || outcome != GitJournalDead {
+			t.Errorf("%s: a push on the version taken: %d, %v", label, outcome, err)
+		}
+		want := GitJournalDead
+		if pushCount == 0 {
+			want = GitJournalPending
+		}
+		outcome, err = history.resolve(history.attempt(history.exportVersion, history.exportChain))
+		if err != nil || outcome != want {
+			t.Errorf("%s: a push on the version that stands: %d, want %d, %v", label, outcome, want, err)
+		}
+		if pending, err := history.repository.PendingPushes(); err != nil || (len(pending) != 0) != (want == GitJournalPending) {
+			t.Errorf("%s: %d attempts left, %v", label, len(pending), err)
+		}
+		history.checkKept(label)
+		history.checkQuiet(label)
+	}
+}
+
+// An import that takes a journaled push's base after the resolve read a head past it, and before the statement after the
+// base is read, ends the push the same way.
+func TestGitJournalWhileAnImportTakesAPushesBase(t *testing.T) {
+	history := newGitTestLostHistory(t, 1, 2)
+	history.publisher.writer.world.restore(history.before)
+	settled := history.settleBeforeLog()
+	outcome, err := history.resolve(history.attempt(history.fetchVersion, history.fetchChain))
+	if err != nil || outcome != GitJournalDead || !*settled {
+		t.Errorf("the push: %d, %v, the import settled %t", outcome, err, *settled)
+	}
+	history.checkQuiet("settled in the resolve")
+}
+
+// A statement that does not follow a journaled push's base is refused with a version rule alarm, and the push stays
+// journaled, where no pin of the ref fell, and where one fell before the push and the log evs serves is not the head's.
+func TestGitJournalAlarmsOnAHistoryAPushesBaseIsNotOf(t *testing.T) {
+	check := func(label string, history *gitTestLostHistory, version uint64, chain [32]byte) {
+		t.Helper()
+		_, err := history.resolve(history.attempt(version, chain))
+		history.checkAlarmed(label, err)
+		if pending, err := history.repository.PendingPushes(); err != nil || len(pending) != 1 {
+			t.Errorf("%s: %d attempts left, %v", label, len(pending), err)
+		}
+	}
+	history := newGitTestLostHistory(t, 1, 2)
+	history.connect()
+	check("no pin fell", history, history.fetchVersion, history.fetchChain)
+	history = newGitTestLostHistory(t, 1, 1)
+	history.settle()
+	version, chain := history.cloneAgain()
+	evsLocalPublishTestBeforeLog(history.device, func() { history.publisher.writer.world.restore(history.before) })
+	check("the pin fell before the push", history, version, chain)
+}
