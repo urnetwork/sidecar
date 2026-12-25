@@ -410,6 +410,10 @@ type MailClient struct {
 	imapStores map[Id]*MailImapStore
 	// the member's vault, by mailbox, built at first use over the binding (mail_codes.go)
 	vaults map[Id]*MailVault
+	// the last end of each login that this process ran, or runs, and when it last looked for logins whose time in Trash
+	// ended (mail_login_end.go)
+	loginEnds   map[Id]*MailLoginEndState
+	trashPurged time.Time
 	// whether mail is on: this device's enable, kept in the store, or the network's status as last read
 	enabledLoaded  bool
 	enabledLocally bool

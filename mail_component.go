@@ -546,6 +546,9 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	if _, err := self.EndRotatedBurners(ctx); err != nil {
 		self.log.Warningf("[mail]rotated labels did not all burn at their end yet: %v", err)
 	}
+	if err := self.purgeTrashedLogins(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]logins whose time in Trash ended aren't all deleted yet: %v", err)
+	}
 	if binding.BurnerSelectors != nil {
 		// a burn another device made retires this device's selectors for the label too (MAIL-M9-03)
 		if _, err := self.RetireBurnedSelectors(ctx); err != nil {

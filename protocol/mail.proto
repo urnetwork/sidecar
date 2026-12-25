@@ -307,6 +307,7 @@ message VaultEntry {               // vault/<h>/<entry_id>, one key slot each (1
   uint64 updated = 12;             // ms since the epoch
   VaultEntryState state = 13;
   VaultPasskey passkey = 14;       // the site's one passkey (15.8), the vault's own: a Put never sets it
+  uint64 trashed = 15;             // ms since the epoch the login went to Trash (15.9's end of a login), 0 while it stands: a Put never sets it
 }
 
 message VaultPasskey {             // a WebAuthn ES256 credential (COSE -7), sealed in its site's entry; never logged

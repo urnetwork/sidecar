@@ -200,6 +200,18 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	// 1: the run's taint, now
 	tainted := action.readerTarget || action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
 
+	// The one unsubscribe that its person just confirmed on this device, with the login it ends (mail_login_end.go): it
+	// runs once and leaves no decision behind. Anything beside that very action is refused.
+	if end := mailLoginEndActionOf(ctx); end != nil {
+		if end != action || action.Kind != SidecarActionMailUnsubscribe || decision != nil || template != nil || isTemplate ||
+			tainted || action.RunId != nil || action.AgentId != nil {
+			return ErrApprovalRefused
+		}
+		effectRef, runErr := action.Effect.Run(ctx, nil)
+		action.Outcome = approvalOutcomeOfRun(effectRef, runErr, false)
+		return nil
+	}
+
 	// Validate the live opt-in even when a standing grant may make a decision unnecessary.
 	completion := mailCompletionOf(ctx)
 	if completion != nil {

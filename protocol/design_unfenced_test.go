@@ -998,12 +998,12 @@ message MailFlagSegment { repeated MailFlagOp ops = 1; }
 message MailGroupRef { bytes repo_id = 1; bytes message_id = 2; }
 // §15.8's list, its state, whose burned is §15.9's, its totp list, by RFC 6238's hashes, and its used_at list; its
 // passkey is §15.8's Categories' one passkey per site (owner decisions 911, 917; sdk-ui-mail-passkeys), which joins
-// mail.proto with its code, numbered in the order written.
+// mail.proto with its code, numbered in the order written. trashed is §15.9's "Done with this login" (UI-157).
 message VaultEntry {
   bytes entry_id = 1; string address = 2; string title = 3; string username = 4; string password = 5;
   repeated string password_history = 6; VaultTotp totp = 7; repeated string urls = 8; string notes = 9;
   repeated VaultUsedAt used_at = 10; uint64 created = 11; uint64 updated = 12; VaultEntryState state = 13;
-  VaultPasskey passkey = 14;
+  VaultPasskey passkey = 14; uint64 trashed = 15;
 }
 message VaultPasskey {
   bytes credential_id = 1; string rp_id = 2; bytes user_handle = 3; string user_name = 4; bytes private_key = 5;

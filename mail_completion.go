@@ -47,6 +47,20 @@ func mailCompletionOf(ctx context.Context) *mailCompletion {
 	return completion
 }
 
+// Private to one login's end and the gate it calls (mail_login_end.go).
+type mailLoginEndKey struct{}
+
+// ctx for the gate's call for action alone, which the person confirmed with the end of a login.
+func withMailLoginEndAction(ctx context.Context, action *SidecarAction) context.Context {
+	return context.WithValue(ctx, mailLoginEndKey{}, action)
+}
+
+// The action the person confirmed so, nil on every other path.
+func mailLoginEndActionOf(ctx context.Context) *SidecarAction {
+	action, _ := ctx.Value(mailLoginEndKey{}).(*SidecarAction)
+	return action
+}
+
 // Sends one immutable draft. Where the local gate needs a decision, pending gets the new id before the
 // call waits for it. WithdrawApproval can stop that wait. Other hosts keep SubmitSend's existing result.
 func (self *MailClient) SendOnApproval(ctx context.Context, args *MailSendArgs, pending func(Id)) (*MailSendResult, error) {

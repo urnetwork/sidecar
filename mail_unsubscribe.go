@@ -373,13 +373,22 @@ func mailUnsubscribeOutcome(outcome *SidecarOutcome) (*MailUnsubscribeResult, er
 
 // The file header's scope row, from what ingest sealed of the message and the person's flags.
 func mailUnsubscribeScope(viewEntry *MailViewEntry, message *MailInboxMessage) error {
-	entry := viewEntry.Entry
-	if entry == nil || message == nil || message.BurnerLabel != "" || slices.Contains(message.Labels, MailLabelSent) || message.Spam {
+	if message == nil || message.BurnerLabel != "" {
 		return ErrMailUnsubscribeScope
 	}
 	switch message.AddressKind {
 	case "admin", "id":
 	default:
+		return ErrMailUnsubscribeScope
+	}
+	return mailUnsubscribeEvidence(viewEntry, message)
+}
+
+// The scope row's part that holds at any address of the person's: a received message that isn't spam, whose sealed
+// evidence says that DMARC and a DKIM signature passed.
+func mailUnsubscribeEvidence(viewEntry *MailViewEntry, message *MailInboxMessage) error {
+	entry := viewEntry.Entry
+	if entry == nil || message == nil || slices.Contains(message.Labels, MailLabelSent) || message.Spam {
 		return ErrMailUnsubscribeScope
 	}
 	switch entry.GetTlsLabel() {

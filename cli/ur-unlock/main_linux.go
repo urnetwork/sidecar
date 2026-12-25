@@ -5,7 +5,8 @@
 // checks it.
 //
 //	the ask      Ask(purpose, name, detail) on the system bus. purpose is one of actions: a saved login's password,
-//	             code, notes, passkey (a sign-in with it) or passkey_new, whose name is the site and detail the
+//	             code, notes, passkey (a sign-in with it), passkey_new, or the login's own end, login_end with its
+//	             address and login_trash without, whose name is the site and detail the
 //	             account, or device_link, whose name is the device's and detail its short id or empty, or a request's:
 //	             approve, approve_outside or mail_receive, whose name is what the request does and detail its code, a
 //	             space and the agent's name or nothing, or one of ur's keys': first_pass, which takes neither, or
@@ -94,6 +95,8 @@ var actions = map[string]string{
 	"notes":           "network.ur.unlock.notes",
 	"passkey":         "network.ur.unlock.passkey",
 	"passkey_new":     "network.ur.unlock.passkey-new",
+	"login_end":       "network.ur.unlock.login-end",
+	"login_trash":     "network.ur.unlock.login-trash",
 	purposeDeviceLink: "network.ur.unlock.device-link",
 	"approve":         "network.ur.unlock.approve",
 	"approve_outside": "network.ur.unlock.approve-outside",

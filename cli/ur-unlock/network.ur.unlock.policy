@@ -68,6 +68,26 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.login-end">
+    <description>Burn an address and delete its login</description>
+    <message>URnetwork was asked to burn the address for good and delete the login for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.login-trash">
+    <description>Delete a login</description>
+    <message>URnetwork was asked to delete the login for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.device-link">
     <description>Open agent sessions on another device</description>
     <message>ur was asked to open and control agent sessions on $(device). This lasts until the app closes, 12 hours at most. Unlock only if you asked for this just now.</message>

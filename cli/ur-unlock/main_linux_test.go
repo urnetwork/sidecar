@@ -270,7 +270,7 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 		}
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
-		strings.Count(policy, "$(login). ") != 5 || strings.Count(policy, "$(device). ") != 1 ||
+		strings.Count(policy, "$(login). ") != 7 || strings.Count(policy, "$(device). ") != 1 ||
 		strings.Count(policy, " the network $(network)") != 2 ||
 		strings.Count(policy, " $(act), $(asker) (request $(code)). ") != len(requestPurposes) ||
 		strings.Count(policy, " Your key approves this, and it lasts until you take it back in the app. ") != 2 ||
