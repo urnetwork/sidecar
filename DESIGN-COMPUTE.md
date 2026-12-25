@@ -22596,7 +22596,7 @@ It changes no amplifier's rule but §42.13's: the mentor's delivery consult is s
 ### 49.5 What it sees
 
 The Harness builds the reviewer's one call from three things and nothing else (D-IREV-2; Q-IREV-1):
-- **The task.** The person's request, as the run's first message holds it, and the program's goal, from its manifest (§29.4); a schedule's task as it was set. Follow-ups that one turn takes together are the task together, one of an origin that isn't trusted (§7.10) between the untrusted-data markers that name its sender.
+- **The task.** The person's request, as the run's first message holds it, and the program's goal, from its manifest (§29.4); a schedule's task as it was set. Follow-ups that one turn takes together are the task together. Words of an origin that isn't trusted (§7.10), the first message's as a follow-up's, stand between the untrusted-data markers that name their sender.
 - **The result.** What the run would report done: its answer, and each file it wrote or changed, whole. The delivery that makes §35.7's first pass shows all of that pass, also what a step's sub-agent or a turn before it wrote, against what the person asked, follow-ups included.
 - **The evidence.** The deterministic checks' output (§31.7): the diff, the test command and its output, the build's result; the sources a research result cites, fetched again by the Harness, not the run's copies; and the preview of each outward action the run would take, the message with its recipients, the pull request's diff and target, the payment's amount and payee, the share's scope.
 
