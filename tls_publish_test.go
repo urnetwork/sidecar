@@ -224,6 +224,11 @@ func (self *tlsPublishTestBackend) revokeGrant(ctx context.Context, grantId []by
 	return nil
 }
 
+// No engine here holds an earlier publish's grant.
+func (self *tlsPublishTestBackend) supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte {
+	return nil
+}
+
 // No engine here holds a re-file's predecessor.
 func (self *tlsPublishTestBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
 	return 0, 0, ErrTlsRefileRefused
@@ -679,8 +684,8 @@ func TestTlsPublishRawLinkFileLastsAsLongAsItsCertificate(t *testing.T) {
 	if err != nil || bytes.Equal(lastFile, firstFile) {
 		t.Fatalf("the ended certificate's file was kept: %v", err)
 	}
-	if got := tlsPublishClientCertificatePin(lastFile, backend.current); !bytes.Equal(got, lastPin) {
-		t.Errorf("the file does not hold the pinned key")
+	if got, end := tlsPublishClientCertificatePin(lastFile); !bytes.Equal(got, lastPin) || !backend.current.Before(end) {
+		t.Errorf("the file does not hold the pinned key under a certificate that runs to %s", end)
 	}
 	if info, err := os.Stat(last.ClientCertificateFile); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the new client-certificate file: %v, %v", info, err)
@@ -717,7 +722,7 @@ func TestTlsPublishRawLinkReplacesADamagedFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := tlsPublishClientCertificatePin(encoded, backend.current)
+		got, _ := tlsPublishClientCertificatePin(encoded)
 		if got == nil || bytes.Equal(got, pin) || !bytes.Equal(got, backend.lastStoredAction.Action.GetLinkSpkiSha256()) {
 			t.Errorf("after a file cut at %d bytes the file's key is not the pinned new one", byteCount)
 		}
