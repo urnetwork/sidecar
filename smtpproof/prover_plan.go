@@ -152,7 +152,7 @@ func wholeReplyCount(stream []byte) (int, bool) {
 func (self *proverRun) sendEnvelope(ctx context.Context, commands []string, pipelining bool) (*sidecar.SmtpProofResult, error) {
 	version := self.result.version
 	shape := self.settings.Proof.shape(ShapeKindEnvelope, suiteFamily(self.result.suite), 0)
-	if shape == nil {
+	if shape == nil && !self.hashCommitments {
 		return nil, errors.New("smtpproof: no env shape of this suite's family")
 	}
 	groupMax := envelopeGroupMax(self.settings.EnvelopeGroupMaxCount, self.job.EnvelopeGroupMaxCount)
@@ -164,7 +164,12 @@ func (self *proverRun) sendEnvelope(ctx context.Context, commands []string, pipe
 		for _, command := range commands[sent:] {
 			commandByteCounts = append(commandByteCounts, len(command))
 		}
-		size := envelopeGroupSize(shape, version, commandByteCounts, estimate, groupMax)
+		var size int
+		if self.hashCommitments {
+			size = partEnvelopeGroupSize(self.settings.Proof, len(commandByteCounts), groupMax)
+		} else {
+			size = envelopeGroupSize(shape, version, commandByteCounts, estimate, groupMax)
+		}
 		if size == 0 {
 			return nil, fmt.Errorf("smtpproof: envelope command %d fits no env part", sent)
 		}
@@ -472,7 +477,7 @@ type proverPlannedPart struct {
 // record 1 in the msg part, each later header record in a hdr part, the body cut at the record bound and
 // streamed unopened after the last header record, and QUIT opened by the part of the last header record.
 // DATA: header record 1 in the msg part, a hdr part each later one, a body part each body record cut at
-// what the body shape holds, the last opening the end mark and QUIT; an empty body's last part opens those
+// bodyRecordBytes, the last opening the end mark and QUIT; an empty body's last part opens those
 // alone. Every carry is drawn here, in order. QUIT is returned beside the parts: it goes once the message's
 // reply is read.
 func (self *proverRun) sealMessage(headerBlock []byte, body sidecar.BlobSource) ([]*proverPart, *tlsSealedRecord, error) {
