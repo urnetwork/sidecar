@@ -1033,11 +1033,12 @@ type recordProjectionLogApproval struct {
 }
 
 // Says which answers close the approval, by auth: a log holds whatever its writers file, and approval_status says what the
-// approvers' lists and the requester do. One whose request no log here holds shows its answers as they are.
+// approvers' lists and the requester do. One whose request no log here holds, or which this build cannot read, as a newer
+// build's, shows its answers as they are.
 func (self *recordProjectionLogApproval) close(auth RecordAuthView) {
 	request, err := ParseStoredApprovalRequest(self.stored)
 	for _, answer := range self.closings {
-		if self.request != nil && (err != nil || !recordAnswerCloses(auth, request, answer)) {
+		if err == nil && !recordAnswerCloses(auth, request, answer) {
 			continue
 		}
 		if answer.Kind() == RecordKindApprovalCancel {
