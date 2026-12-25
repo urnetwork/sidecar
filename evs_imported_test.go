@@ -1182,6 +1182,59 @@ func TestEvsImportTakenBeforeAFilesContentReadsTheFileAgain(t *testing.T) {
 	}
 }
 
+// A file saved while an import lowers the ref's pin, after the save's plan took the ref's head and before it has the
+// content of the version it saves over: that version is lost, and the save is planned again on the one the store in use
+// has. It was refused as a stale read, with nothing written.
+func TestEvsImportTakenBeforeAPlansBaseHasTheWritePlannedAgain(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.countRangesAsked(t)
+	writer.seed(t)
+	world, client := writer.world, writer.test.client
+	path := "notes/own.txt"
+	if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	// past what an entry holds inline, so the plan of the next save asks for it in a round of its own
+	if _, err := writer.write(t, path, evsReadWorkingSetContent("after the export", 256*1024)); err != nil {
+		t.Fatal(err)
+	}
+	segmentId := evsTestVersionlessId(t, world, path)
+	var fetched atomic.Bool
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if len(read.GetRanges()) == 0 || !fetched.CompareAndSwap(false, true) {
+			return
+		}
+		world.restore(export)
+		func() {
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			delete(world.segments, segmentId)
+		}()
+		// as another call of the client settles the import (settleImport)
+		pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+		if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), writer.test.clock.Now(), 1); err != nil {
+			t.Error(err)
+		}
+		client.forgetRefHead(world.repoId, world.refId, version)
+	}
+	posted := writer.server.postCount()
+	result, err := writer.write(t, path, []byte("saved after the import"))
+	if err != nil || result.PathVersion != 2 || !fetched.Load() {
+		t.Fatalf("the save: %+v %v, the content of what it saves over fetched %t", result, err, fetched.Load())
+	}
+	if got := writer.server.postCount() - posted; got != 1 {
+		t.Errorf("%d pushes sent", got)
+	}
+	if got, info, err := writer.read(t, path); err != nil || string(got) != "saved after the import" || info.Version != 2 {
+		t.Errorf("the file read back: %q %+v %v", got, info, err)
+	}
+	if alarms := writer.test.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}
+
 // A read whose answer is judged only once another read settled the import is read again: its head lies below the pin it
 // asked at, which fell meanwhile, and is no fork. It alarmed.
 func TestEvsImportSettledWhileAReadWasUnderWayRaisesNoAlarm(t *testing.T) {
