@@ -192,3 +192,22 @@ func TestRequestersMemberCancelsWhatAnotherApproved(t *testing.T) {
 		t.Errorf("an unknown sidecar's member: %s", memberId)
 	}
 }
+
+// A schedule's approval ends with a cancel of a member who may give one, and not with one a sidecar that writes into the
+// vault files in another's name.
+func TestScheduleEndsWithItsMembersCancelAlone(t *testing.T) {
+	net := newTestSpendNet(t)
+	auth := NewRecordAuthView(net.log.State())
+	request := testClosesRequest(t, net.laptop.sidecarId, net.timeMs+testConfigHourMs, net.member)
+	entries := []*RecordReadEntry{
+		testNoticeProjectionRow(RecordKindApproval, net.laptop.sidecarId, 1, request.Bytes),
+		net.closesCancel(request, net.otherDevice, net.otherDevice.sidecarId),
+		net.closesCancel(request, net.otherDevice, net.phone.sidecarId),
+	}
+	if programScheduleCancelled(auth, request, entries) {
+		t.Error("a colleague's cancel ends the schedule")
+	}
+	if !programScheduleCancelled(auth, request, append(entries, net.closesCancel(request, net.phone, net.phone.sidecarId))) {
+		t.Error("the member's cancel ends nothing")
+	}
+}
