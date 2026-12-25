@@ -59,7 +59,7 @@ func testPlanRegisteredOffer(t *testing.T, world *testSafetyApprovalWorld, chang
 	if _, err := builder.CheckSignable(built.Document); err != nil {
 		t.Fatal(err)
 	}
-	policy, err := store.Offer(built.Document, testAttestSign(t, world.attest.keys.policy, ComputePolicyNamespace, built.Document))
+	policy, err := store.Offer(built.Document, testAttestSign(t, world.attest.keys.release, ComputePolicyNamespace, built.Document))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestPlanRegisteredPolicyActivation(t *testing.T) {
 	if held, err := source.PlanDefinitions(); err != nil || held.PolicyVersion != previous.Version || len(held.List()) != 2 {
 		t.Fatalf("a refused offer changed the plans: %+v, %v", held, err)
 	}
-	if _, err := store.Offer(next.Document, testAttestSign(t, world.attest.keys.policy, ComputePolicyNamespace, next.Document)); err != nil {
+	if _, err := store.Offer(next.Document, testAttestSign(t, world.attest.keys.release, ComputePolicyNamespace, next.Document)); err != nil {
 		t.Fatal(err)
 	}
 	active, err := source.PlanDefinitions()

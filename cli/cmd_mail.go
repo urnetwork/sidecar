@@ -54,7 +54,7 @@ func init() {
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
 			urMailWaitingUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
-		examples: urMailExamplesText(smtpProverPinned()),
+		examples: urMailExamples,
 		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
 		run:      runUrMail,
 	})
@@ -92,16 +92,8 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail disable                                 receive no more mail on this computer\n" +
 	"  ur mail status                                  whether mail arrives and goes out, and why not"
 
-// Said wherever ur speaks of sending while it has no prover. The apps that can send such a mail are named here once a
-// release holds one that does.
+// Said where the daemon's status says that it has no prover, as an ephemeral one's does.
 const urMailNoProver = "this version of ur can't send mail to addresses outside the network. Mail inside the network works"
-
-func urMailExamplesText(proves bool) string {
-	if proves {
-		return urMailExamples
-	}
-	return urMailExamples + "\n\nNote: " + urMailNoProver + "."
-}
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {

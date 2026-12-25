@@ -66,6 +66,9 @@ type ProverSettings struct {
 	// The send's measured smtp_data_proof_bytes. SendSmtp sets this on its per-send settings from Measure.
 	// Zero after measurement closes DATA. A prover awaiting its first measurement only queues (§14.5).
 	DataProofBytes int
+	// The most a DATA mail may have on this kind of device, whatever it measured: 102,400 octets (decision
+	// 1215, a DATA body of at most about 100 KB). Measure caps DataProofBytes at it. 0 or less is no DATA.
+	DataProofMaxByteCount int
 	// How long one DATA part may take to prove: §14.5's 2 minutes, inside the MX's 5-minute timeout. A
 	// host whose unit takes longer sends nothing in DATA mode.
 	DataPartTime time.Duration
@@ -120,6 +123,7 @@ func DefaultProverSettings() *ProverSettings {
 		DataPartTime:           2 * time.Minute,
 		DataConnectionTime:     2 * time.Hour,
 		MaxServerBytes:         256 * 1024,
+		DataProofMaxByteCount:  100 * 1024,
 	}
 }
 
@@ -162,6 +166,10 @@ type proverRun struct {
 	// part 1 publishes and every later part opens (DESIGN-DETAILS 3.2.2).
 	keyBlind      *big.Int
 	keyCommitment []byte
+	// Whether this send commits by hash (PROOF-V2.md section 8), as the new proof's backend does, and the
+	// blind of C then.
+	hashCommitments bool
+	keyHashBlind    []byte
 
 	serverIn chan *proverServerEvent
 	records  []*proverServerRecord
@@ -184,6 +192,8 @@ type proverRun struct {
 	// Whether the message's first part was submitted, after which a late server record is covered by a
 	// part of its own, since the message's parts hold none.
 	messageStarted bool
+	// The message's last record went, or may have (offer).
+	offered bool
 	// Every reply code read inside TLS, in order, and each RCPT's, once any was read, for the result.
 	replyCodes          []uint32
 	recipientReplyCodes []uint32
@@ -259,6 +269,11 @@ func newProverSessionStatement(result *tlsHandshakeResult, preamble *sessionPrea
 // then the host only queues (D-SMTP-18).
 func (self *Prover) KeySet() []byte {
 	if self.keys == nil {
+		if backendHashCommitments(self.backend) {
+			// the new proof has no key set: its preamble names the proof version (PROOF-V2.md section 2)
+			version := PartProofVersion()
+			return version[:]
+		}
 		return nil
 	}
 	if keySet := self.keys.current(); keySet != nil {
@@ -275,7 +290,12 @@ func (self *Prover) PrepareKeys(ctx context.Context) (*sidecar.SmtpProverReadine
 		return nil, err
 	}
 	if self.keys == nil {
-		return &sidecar.SmtpProverReadiness{Done: true}, nil
+		readiness := &sidecar.SmtpProverReadiness{Done: true}
+		if backendHashCommitments(self.backend) {
+			// the new proof has nothing to fetch or check, and one circuit for each suite
+			readiness.KeySets = []*sidecar.SmtpProverKeySet{{Id: self.KeySet(), ReadySuites: slices.Clone(self.settings.SuiteOrder)}}
+		}
+		return readiness, nil
 	}
 	return self.keys.prepare(ctx)
 }
@@ -285,7 +305,7 @@ func (self *Prover) PrepareKeys(ctx context.Context) (*sidecar.SmtpProverReadine
 // a job naming none under its own backend, offering SuiteOrder.
 func (self *Prover) jobKeys(keySet []byte) (partProver, *ProofSettings, []uint16, error) {
 	if self.keys == nil {
-		if len(keySet) != 0 {
+		if len(keySet) != 0 && !bytes.Equal(keySet, self.KeySet()) {
 			return nil, nil, nil, sidecar.ErrSmtpProofKeySet
 		}
 		suites := self.settings.SuiteOrder
@@ -363,8 +383,14 @@ func (self *Prover) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.Sm
 		preamble: newSessionPreamble(job.Preamble, proof),
 		serverIn: make(chan *proverServerEvent),
 		nextPart: 1,
+
+		hashCommitments: backendHashCommitments(backend),
 	}
 	result, err := run.run(ctx)
+	if result == nil && run.offered {
+		// the MX may have the whole message, and nothing came back to say what it did
+		result = &sidecar.SmtpProofResult{Mode: run.mode, Unconfirmed: true}
+	}
 	if result != nil {
 		result.ReplyCodes = run.replyCodes
 		result.CheckMailRecords = run.checkMailRecords
@@ -382,14 +408,24 @@ func (self *proverRun) run(ctx context.Context) (*sidecar.SmtpProofResult, error
 	if self.session, err = newProverSessionStatement(result, self.preamble); err != nil {
 		return nil, err
 	}
-	if self.keyBlind, err = newCommitBlind("smtp_key_blind"); err != nil {
-		return nil, err
+	self.session.sendId = self.job.SendId
+	if self.hashCommitments {
+		if self.keyHashBlind, err = newHashBlind("smtp_key_blind"); err != nil {
+			return nil, err
+		}
+		if self.keyCommitment, err = commitKeysHash(result.clientKey, result.clientIv, result.serverKey, result.serverIv, self.keyHashBlind); err != nil {
+			return nil, err
+		}
+	} else {
+		if self.keyBlind, err = newCommitBlind("smtp_key_blind"); err != nil {
+			return nil, err
+		}
+		commitment, err := commitKeys(result.clientKey, result.clientIv, result.serverKey, result.serverIv, self.keyBlind)
+		if err != nil {
+			return nil, err
+		}
+		self.keyCommitment = encodeCommitment(commitment)
 	}
-	commitment, err := commitKeys(result.clientKey, result.clientIv, result.serverKey, result.serverIv, self.keyBlind)
-	if err != nil {
-		return nil, err
-	}
-	self.keyCommitment = encodeCommitment(commitment)
 	if result.version == tlsVersion13 {
 		if err := self.channel.DiscloseShts(ctx, result.shts); err != nil {
 			return nil, err
@@ -532,6 +568,21 @@ func (self *proverRun) run(ctx context.Context) (*sidecar.SmtpProofResult, error
 	return self.sendMessage(ctx, prefix[:headerEnd], body)
 }
 
+// Says that the next record completes the message at the MX, once: from here on only the MX's answer tells whether it
+// took it.
+func (self *proverRun) offer(ctx context.Context) error {
+	if self.offered {
+		return nil
+	}
+	if self.job.Offer != nil {
+		if err := self.job.Offer(ctx); err != nil {
+			return err
+		}
+	}
+	self.offered = true
+	return nil
+}
+
 // The most octets of a message's header block a prover reads to find its end: past every block a send's
 // assembly makes (SmtpSenderSettings.HeaderBlockMaxByteCount).
 const messageHeaderMaxByteCount = 256 * 1024
@@ -660,6 +711,9 @@ type proverPart struct {
 	carryOut      []byte
 	carryOutBlind *big.Int
 	wireCarry     bool
+	// The carries' blinds under hash commitments.
+	carryInHashBlind  []byte
+	carryOutHashBlind []byte
 	// The records written once the part's answer is OK: what it opens, but QUIT, which waits for the
 	// message's reply, with BDAT's unopened body after the last header record and DATA's end mark.
 	writes []*tlsSealedRecord
@@ -672,10 +726,24 @@ type proverPart struct {
 type proverCarry struct {
 	state      scanState
 	blind      *big.Int
+	hashBlind  []byte
 	commitment []byte
 }
 
-func newProverCarry(state scanState) (*proverCarry, error) {
+// A carry of the state under a fresh blind: a hash commitment in domain under the new proof, else a
+// Pedersen one.
+func (self *proverRun) newCarry(domain byte, state scanState) (*proverCarry, error) {
+	if self.hashCommitments {
+		blind, err := newHashBlind("smtp_carry_blind")
+		if err != nil {
+			return nil, err
+		}
+		commitment, err := commitCarryHash(domain, uint32(state), blind)
+		if err != nil {
+			return nil, err
+		}
+		return &proverCarry{state: state, hashBlind: blind, commitment: commitment}, nil
+	}
 	blind, err := newCommitBlind("smtp_carry_blind")
 	if err != nil {
 		return nil, err
@@ -689,7 +757,10 @@ func newProverCarry(state scanState) (*proverCarry, error) {
 
 // Where a scan starts: the start state under the zero blind, which the gate supplies as the constant
 // carry (DESIGN-DETAILS 3.2.4).
-func proverStartCarry() *proverCarry {
+func (self *proverRun) startCarry(domain byte) *proverCarry {
+	if self.hashCommitments {
+		return &proverCarry{state: scanStart, hashBlind: make([]byte, hashBlindBytes), commitment: scanStartCarryHash(domain)}
+	}
 	return &proverCarry{state: scanStart, blind: new(big.Int), commitment: scanStartCarry()}
 }
 
@@ -710,7 +781,7 @@ func (self *proverRun) headerRecords(headerBlock []byte) ([][]byte, []*proverCar
 			// the relation refuses this header block; the part that would open it says so
 			state = 0
 		}
-		carry, err := newProverCarry(state)
+		carry, err := self.newCarry(commitHashDomainHeader, state)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -952,16 +1023,19 @@ func (self *proverRun) statementOf(spec *proverPart, state proverGateState, serv
 // of each server record its statement covers.
 func (self *proverRun) witnessOf(spec *proverPart, statement *partStatement) *partWitness {
 	witness := &partWitness{
-		handshakeSecret:  self.result.handshakeSecret,
-		clientKey:        self.result.clientKey,
-		clientIv:         self.result.clientIv,
-		serverKey:        self.result.serverKey,
-		serverIv:         self.result.serverIv,
-		keyBlind:         self.keyBlind,
-		carryInState:     spec.carryInState,
-		carryInBlind:     spec.carryInBlind,
-		carryOutBlind:    spec.carryOutBlind,
-		clientPlaintexts: spec.plaintexts,
+		handshakeSecret:   self.result.handshakeSecret,
+		clientKey:         self.result.clientKey,
+		clientIv:          self.result.clientIv,
+		serverKey:         self.result.serverKey,
+		serverIv:          self.result.serverIv,
+		keyBlind:          self.keyBlind,
+		keyHashBlind:      self.keyHashBlind,
+		carryInState:      spec.carryInState,
+		carryInBlind:      spec.carryInBlind,
+		carryOutBlind:     spec.carryOutBlind,
+		carryInHashBlind:  spec.carryInHashBlind,
+		carryOutHashBlind: spec.carryOutHashBlind,
+		clientPlaintexts:  spec.plaintexts,
 	}
 	if self.result.version == tlsVersion12 {
 		witness.masterSecret = self.result.masterSecret
@@ -981,7 +1055,7 @@ func (self *proverRun) proveStatement(ctx context.Context, statement *partStatem
 		if failures := relationCheckPart(statement, witness); 0 < len(failures) {
 			return nil, fmt.Errorf("smtpproof: part %d does not satisfy the relation: %w", statement.index, failures[0])
 		}
-		if _, err := partShapeFor(self.settings.Proof, statement); err != nil {
+		if err := self.partFits(statement); err != nil {
 			return nil, fmt.Errorf("smtpproof: part %d: %w", statement.index, err)
 		}
 	}

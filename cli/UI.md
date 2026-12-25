@@ -408,8 +408,8 @@ ur mail unblock <sender> [--network=<net>]
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
   it does not pass, such as mail enabled on another device alone, or the error its composition answered. A daemon from
   before the line prints none.
-- A `ur` with no prover (§14.9) says so in plain words, and that mail inside the network works: in the sender line, in
-  `ur mail --help`, and in `send` and `reply` before they read the text. A message that would only go outside is refused
+- A `ur` with no prover (§14.9) says so in plain words, and that mail inside the network works: in the sender line, and in
+  `send` and `reply` before they read the text. Only an ephemeral `ur` has none (owner decision 1214). A message that would only go outside is refused
   there; one that also goes to somebody inside names who won't get it. This comes before the `internet:` line's day.
 - The `internet:` line, only while the network can't mail the internet, says from when it can (§21.7, §14.7): a network
   7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
