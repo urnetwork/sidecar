@@ -24197,7 +24197,7 @@ model that caches by itself.
 
 *P0 · with the feature, on M8 · stack (FakeDns, a stock Postfix) · from UI-168; DESIGN §15.9, §12.7*
 
-**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site.
+**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site. An address that DNS refuses though nobody deleted it takes mail again once a device of its owner, or of an Owner of the network, is on, and the device that had it refused can't do so again.
 
 ## 11. Build targets (2026-12-16)
 
