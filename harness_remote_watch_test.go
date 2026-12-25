@@ -602,9 +602,39 @@ func TestHarnessRemoteWatchTakenUpAgain(t *testing.T) {
 		}
 	}, 1)
 	expect("with an agent that came to rest past what the host keeps", map[Id][]uint64{second: {18, 19}})
+
+	// a watch of status alone misses nothing where only events it never shows are gone
+	if err := view.Watch(t.Context(), &HarnessWatchOptions{Level: "status"}, func(event *HarnessEvent) { events <- event }); err != nil {
+		t.Fatal(err)
+	}
+	emit(second, 1)
+	expect("in a watch of status alone", map[Id][]uint64{second: {20}})
+	stream := func(count int) {
+		t.Helper()
+		for range count {
+			if err := h.Emit(second, NewHarnessQueueUpdateEvent(nil, nil)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	redial("with only events that a status watch never shows gone", func() {
+		stream(6)
+		if err := h.Emit(second, NewHarnessAgentSettledEvent(false, HarnessStopEnded)); err != nil {
+			t.Fatal(err)
+		}
+		stream(1)
+	}, 0)
+	expect("with only events that a status watch never shows gone", map[Id][]uint64{second: {27}})
+	redial("with a start that a status watch shows gone", func() {
+		emit(second, 1)
+		stream(6)
+		emit(second, 1)
+	}, 1)
+	expect("with a start that a status watch shows gone", map[Id][]uint64{second: {36}})
 }
 
-// The surface reads what was kept for it before it is told that the host dropped what came next.
+// The surface reads what was kept for it before it is told that the host dropped what came next, at each place where the
+// host did.
 func TestHarnessRemoteViewTellsOfAGap(t *testing.T) {
 	agent := NewId()
 	view := &harnessRemoteControlView{control: &HarnessRemoteControl{settings: DefaultHarnessSettings()}, name: "enclave:studio", attached: agent}
@@ -617,10 +647,14 @@ func TestHarnessRemoteViewTellsOfAGap(t *testing.T) {
 	deliver(2)
 	view.missed()
 	deliver(9)
+	view.missed()
+	// the link ended again before anything came
+	view.missed()
+	deliver(14)
 	for i, want := range []struct {
 		count int
 		gap   bool
-	}{{count: 2}, {count: 1, gap: true}, {}} {
+	}{{count: 2}, {count: 1, gap: true}, {count: 1, gap: true}, {}} {
 		if raw, gap, err := view.read(); err != nil || len(raw) != want.count || gap != want.gap {
 			t.Fatalf("read %d gave %d events, gap %t, %v; want %+v", i, len(raw), gap, err, want)
 		}

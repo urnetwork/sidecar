@@ -250,6 +250,28 @@ func TestUrRedactionsNamesRuns(t *testing.T) {
 	}
 }
 
+// A value that two runs sent to one place in one second has one line for both, and one for each other time or place.
+func TestUrRedactionsNamesADestinationOnce(t *testing.T) {
+	first, second := sidecar.NewId(), sidecar.NewId()
+	sent := func(run sidecar.Id, provider string, atMs int64) sidecar.RedactionSentTo {
+		return sidecar.RedactionSentTo{Kind: sidecar.RedactionSentToModel, Label: "none", Provider: provider, Model: "demo-large", RunId: &run, AtMs: atMs}
+	}
+	entry := &sidecar.RedactionEntry{Id: strings.Repeat("ab", 32), Rule: "github-pat", Class: sidecar.ScrubClassVendor,
+		State: sidecar.RedactionStateRedact, SentTo: []sidecar.RedactionSentTo{sent(first, "Example Models", 1796428800000),
+			sent(second, "Example Models", 1796428800400), sent(second, "Example Models", 1796428860000), sent(second, "Other Models", 1796428800000)}}
+	cli, stdout, _ := newTestUrCli("")
+	printUrRedactions(cli, &sidecar.RedactionListView{Entries: []*sidecar.RedactionEntry{entry}})
+	caveats := entry.Caveats()
+	if len(caveats) != 4 {
+		t.Fatalf("the entry has %d destinations, want 4", len(caveats))
+	}
+	for _, caveat := range caveats {
+		if line := urRedactionCaveat(caveat); strings.Count(stdout.String(), line) != 1 {
+			t.Errorf("the list says %q %d times, want once: %s", line, strings.Count(stdout.String(), line), stdout)
+		}
+	}
+}
+
 // `ur redactions rotate` asks on the terminal, starts the new key only at a yes, and says what the old one still matches
 // (DESIGN-COMPUTE 37.6).
 func TestUrRedactionsRotate(t *testing.T) {

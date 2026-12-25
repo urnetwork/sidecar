@@ -842,8 +842,9 @@ func TestThreadAttachedBatchOfABranchWithUncommittedFiles(t *testing.T) {
 	}
 }
 
-// Work that a session never takes, a linked worktree's changes and files uncommitted on the default branch, stays open
-// with a line of its own, and the rest is finished. Either once had the sheet of all the person's work refused.
+// Work that a session never takes, a linked worktree's changes, files uncommitted on the default branch and a repository
+// outside the source's folder, stays open with a line of its own, and the rest is finished. Each once had the sheet of
+// all the person's work refused.
 func TestThreadAttachedBatchLeavesOutWorkNoSessionTakes(t *testing.T) {
 	h, store, first, driver, approvals := newThreadAttachedCheckout(t, "batch")
 	base := driver.heads.Target.Commit
@@ -851,8 +852,12 @@ func TestThreadAttachedBatchLeavesOutWorkNoSessionTakes(t *testing.T) {
 	for _, work := range []*Thread{
 		{What: ThreadWhatWorktree, Title: "worktree side", Where: ThreadWhere{Branch: "side", Worktree: driver.repo + "-side", Oid: first.Thread.Where.Oid}},
 		{What: ThreadWhatUncommitted, Title: "main", Where: ThreadWhere{Branch: "main", Worktree: driver.repo, Oid: &base}},
+		{What: ThreadWhatUnmerged, Title: "elsewhere", Where: ThreadWhere{Branch: "elsewhere", Oid: first.Thread.Where.Oid}},
 	} {
 		work.Kind, work.Source, work.Where.Repository = ThreadKindWork, first.Thread.Source, driver.repo
+		if work.Title == "elsewhere" {
+			work.Source.Folder = t.TempDir()
+		}
 		left = append(left, threadActionFixture(t, store, work))
 	}
 	choice := &ThreadChoice{Verb: ThreadFinish, All: true, Repository: driver.repo, Practice: ThreadFinishMerge}
@@ -861,9 +866,24 @@ func TestThreadAttachedBatchLeavesOutWorkNoSessionTakes(t *testing.T) {
 		sheet.Plan.Items[0].Thread != threadReviewId(first.Thread.Id) {
 		t.Fatalf("the sheet %+v, %v", sheet, err)
 	}
-	for _, branch := range []string{"side", "main"} {
-		if want := "Stays open: " + driver.repo + "  " + branch + ". This work can't be finished from here now"; !slices.Contains(sheet.Lines, want) {
+	for branch, why := range map[string]string{
+		"side":      "Commit this on a branch of its own in " + driver.repo + "-side, then finish that branch",
+		"main":      "Commit this on a branch of its own in " + driver.repo + ", then finish that branch",
+		"elsewhere": "This work can't be finished from here now",
+	} {
+		if want := "Stays open: " + driver.repo + "  " + branch + ". " + why; !slices.Contains(sheet.Lines, want) {
 			t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
+		}
+		// finished on its own, the sheet says the same, where it once was refused with an error; what no words of its own
+		// are for is still refused
+		i := slices.IndexFunc(left, func(version *ThreadVersion) bool { return version.Thread.Where.Branch == branch })
+		alone, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Practice: ThreadFinishMerge, Id: threadReviewId(left[i].Thread.Id)})
+		if branch == "elsewhere" {
+			if !errors.Is(err, ErrThreadFolderRefused) {
+				t.Errorf("%s alone: %+v, %v", branch, alone, err)
+			}
+		} else if err != nil || alone.Blocked != why || alone.Plan != nil {
+			t.Errorf("%s alone: %+v, %v; want %q", branch, alone, err, why)
 		}
 	}
 	if err := h.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err != nil || *approvals != 1 {

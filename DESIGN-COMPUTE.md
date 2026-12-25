@@ -3187,6 +3187,8 @@ commands   Pi's prompt, steer, follow_up, abort, get_state and get_messages, eac
                                            that works on is then read from its newest event, or from the
                                            oldest kept dialog that waits, and one at rest from where it came
                                            to rest, so no view goes on taking it to be working
+                                           a watch of level status is told of lost events only where one
+                                           that it shows is among them
            ur_hosts {}                     this host's resources, at once and then every 5 s while
                                            the caller has a run with work here: physical and logical
                                            cores, model and load; memory total, available and pressure;
