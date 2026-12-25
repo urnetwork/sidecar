@@ -106,6 +106,8 @@ type checkSettings struct {
 	sidecarPageMaxSegmentCount int
 	// §18.10: how far past the spike's measured stripped size the gate sits, in percent of it
 	sidecarPageGateMarginPercent int64
+	// the programs that ur.io loads beside that main once it needs them, each with a gate of its own
+	sidecarPagePrograms []*sidecarPageProgram
 	// the linker flags the page leg's gate and its spike build its main with, stripped as §18.10 measures it
 	sidecarPageLinkerFlags string
 	// the size spike's record (HARN-M13-01), from the root module, which make page-leg-spike writes
@@ -264,9 +266,13 @@ func defaultCheckSettings() *checkSettings {
 		iosMinimumVersion:             "16.0",
 
 		// Full ur.io page Worker measured after integration (§18.10, owner decision 794, QD-2252).
-		sidecarPageMaxByteCount:       151136471,
-		sidecarPageMaxSegmentCount:    100000,
-		sidecarPageGateMarginPercent:  10,
+		sidecarPageMaxByteCount:      151136471,
+		sidecarPageMaxSegmentCount:   100000,
+		sidecarPageGateMarginPercent: 10,
+		sidecarPagePrograms: []*sidecarPageProgram{
+			{name: "sidecar-store.wasm", pattern: "./cmd/sidecarstorewasm", tags: "sidecar_page,sidecar_store", measuredByteCount: 39088098},
+			{name: "sidecar-proof.wasm", pattern: "github.com/urnetwork/sidecar/smtpproof/cmd/smtpproofworker", tags: "smtpproof_part", measuredByteCount: 3837930},
+		},
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
 		sidecarPageSpikeStartRunCount: 5,

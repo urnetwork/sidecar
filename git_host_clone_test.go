@@ -101,6 +101,42 @@ func (self *testGitHostDevice) read(name string, file string) string {
 	return string(content)
 }
 
+// Two agents that share a workspace clone one repository into one folder at once: the second is refused and takes nothing
+// from the first, whose clone ends whole.
+func TestGitHostCloneIntoAFolderBeingCloned(t *testing.T) {
+	device := newTestGitHostDevice(t, false)
+	device.source.write("README.md", "one\n")
+	device.source.commit("First")
+	device.publish("main:main")
+	args, askedCount := device.args("work"), 0
+	args.permit = func(context.Context) error {
+		askedCount += 1
+		if _, err := os.Lstat(filepath.Join(device.root, "work", ".git")); err != nil {
+			t.Errorf("the first has begun nothing: %v", err)
+		}
+		if _, _, err := device.clone("work", ""); err != ErrGitCloneTargetNotEmpty {
+			t.Errorf("the second came to %v", err)
+		}
+		return nil
+	}
+	repository, _, err := GitClone(context.Background(), &GitCloneArgs{
+		Url: "git@code.example:acme/app.git", FileSystem: device.fileSystem("work"), Settings: device.settings, Host: args,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository.Close()
+	if askedCount == 0 {
+		t.Error("nothing ran beside the first")
+	}
+	if content := device.read("work", "README.md"); content != "one\n" {
+		t.Errorf("the first's file holds %q", content)
+	}
+	if status := gitStock(t, filepath.Join(device.root, "work"), "status", "--porcelain"); status != "" {
+		t.Errorf("the first's status: %q", status)
+	}
+}
+
 // A clone is stock git's own: its history, its files, its status clean, its branch the host's first with the remote's
 // behind it. Without the old versions of files where the device leaves them out, and with them where it doesn't.
 func TestGitHostClone(t *testing.T) {
