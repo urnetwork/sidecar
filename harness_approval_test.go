@@ -325,6 +325,40 @@ func TestHarnessAuthorizeWaitsForDecisionThenReserves(t *testing.T) {
 	}
 }
 
+// The gate refuses an approved action for a reason of its own: the approval was decided, so its card closes, once.
+func TestHarnessRefusalAfterADecisionClosesTheCard(t *testing.T) {
+	world := newHarnessApprovalWorld(t, nil)
+	request := world.request(t)
+	request.Effect = harnessTestRefusedEffect{}
+	done := make(chan error, 1)
+	go func() {
+		_, err := world.run.Authorize(t.Context(), request)
+		done <- err
+	}()
+	if pending := world.emitter.next(t); pending.Type != HarnessEventApprovalPending {
+		t.Fatalf("the first event is %s", pending.Type)
+	}
+	world.approvals.decide(world.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	if err := <-done; !errors.Is(err, ErrApprovalRefused) {
+		t.Fatalf("the refused action answered %v", err)
+	}
+	resolved, state := world.emitter.next(t), ""
+	if resolved.Decode("state", &state); resolved.Type != HarnessEventApprovalResolved || state != string(ApprovalStatusApproved) {
+		t.Fatalf("the last event is %s, %q", resolved.Type, state)
+	}
+	world.run.emitLeft([]Id{world.gate.approvalId})
+	if len(world.emitter.emitted) != 0 {
+		t.Fatal("a closed card was closed again")
+	}
+}
+
+// An action that the gate refuses once its approval was decided.
+type harnessTestRefusedEffect struct{}
+
+func (self harnessTestRefusedEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	return nil, ErrApprovalRefused
+}
+
 // The safety classifier's automatic decision, channel auto, shows as the note with its verdict, never as the person's
 // approval.
 func TestHarnessAutomaticDecisionShownAsNote(t *testing.T) {

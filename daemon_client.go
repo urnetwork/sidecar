@@ -130,6 +130,8 @@ type DaemonRpcErrorData struct {
 const (
 	DaemonReasonDisclosureRequired = ComputeDisclosureCodeRequired
 	DaemonReasonTierOff            = "tier_off"
+	// No cloud computer of ours for a network that keeps its own log (ErrEnclaveOwnStorage).
+	DaemonReasonOwnStorage = "own_storage"
 )
 
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
@@ -140,6 +142,9 @@ func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
 	}
 	if refused := (*ComputeModelRefusedError)(nil); reason == "" && errors.As(err, &refused) && refused.Rule == ComputeModelRuleTier {
 		return &DaemonRpcErrorData{Reason: DaemonReasonTierOff}
+	}
+	if reason == "" && errors.Is(err, ErrEnclaveOwnStorage) {
+		reason = DaemonReasonOwnStorage
 	}
 	if reason == "" && errors.Is(err, ErrSidecarHostCredentialStore) {
 		reason = SidecarHostCredentialStoreRefused
@@ -172,6 +177,8 @@ func (self *DaemonRpcError) Unwrap() error {
 		return &StorageSwitchingError{Waits: self.Data.Reason == StorageSwitchingWaits, HolderId: self.Data.HolderId}
 	case DaemonReasonDisclosureRequired:
 		return &DisclosureRequiredError{Id: self.Data.Disclosure, Version: self.Data.Version, Scope: self.Data.Scope}
+	case DaemonReasonOwnStorage:
+		return ErrEnclaveOwnStorage
 	case DaemonReasonTierOff:
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: self.Message}
 	case SidecarAccountStands:

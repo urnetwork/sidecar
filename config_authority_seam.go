@@ -68,15 +68,23 @@ func sidecarAuthorityCascadeBy(authority SidecarAuthority, signerIds []Id, targe
 // Who may stop a waiting recovery and whether it needs nobody else (ConfigState.RecoveryRule). Optional beside
 // SidecarAuthority; one without it can't say so.
 type SidecarAuthorityRecoveryRule interface {
-	RecoveryRule(proposalId []byte) (stopBy string, alone bool)
+	RecoveryRule(proposalId []byte) SidecarRecoveryRule
 }
 
-// RecoveryRule of an authority, both zero where it can't say.
-func sidecarAuthorityRecoveryRule(authority SidecarAuthority, proposalId []byte) (stopBy string, alone bool) {
+// RecoveryRule of an authority, zero where it can't say.
+func sidecarAuthorityRecoveryRule(authority SidecarAuthority, proposalId []byte) SidecarRecoveryRule {
 	if rule, ok := authority.(SidecarAuthorityRecoveryRule); ok {
 		return rule.RecoveryRule(proposalId)
 	}
-	return "", false
+	return SidecarRecoveryRule{}
+}
+
+// When the window that began at windowTimeMs is over by the authority's Recovery values; the zero time for none.
+func sidecarAuthorityWindowEnd(authority SidecarAuthority, windowTimeMs int64) time.Time {
+	if windowTimeMs == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(windowTimeMs).Add(sidecarAuthorityRecoverySettings(authority).Window)
 }
 
 // The Recovery values of an authority: its own, or the defaults where it names none.
@@ -261,10 +269,10 @@ func (self *ConfigAuthority) LiveMemberKeys(memberId Id, purpose bridge.KeyPurpo
 }
 
 // The state's RecoveryRule.
-func (self *ConfigAuthority) RecoveryRule(proposalId []byte) (stopBy string, alone bool) {
+func (self *ConfigAuthority) RecoveryRule(proposalId []byte) SidecarRecoveryRule {
 	state := self.client.State()
 	if state == nil {
-		return "", false
+		return SidecarRecoveryRule{}
 	}
 	return state.RecoveryRule(proposalId)
 }
