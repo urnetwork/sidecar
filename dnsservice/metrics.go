@@ -22,11 +22,13 @@ const (
 )
 
 // Where a signature on an answer came from, the values of signatures' source label: the cache, a
-// fresh one, or the cache under the RRset's TTL alone while the signer was unavailable.
+// fresh one, or the cache under the RRset's TTL alone while the signer was unavailable or the cap had no
+// fresh one left.
 const (
-	dnsSignatureSourceCache     = "cache"
-	dnsSignatureSourceFresh     = "fresh"
-	dnsSignatureSourceCacheDown = "cache_down"
+	dnsSignatureSourceCache       = "cache"
+	dnsSignatureSourceFresh       = "fresh"
+	dnsSignatureSourceCacheDown   = "cache_down"
+	dnsSignatureSourceCacheCapped = "cache_capped"
 )
 
 // What one call to a host's signer came to, the values of the signer_calls metric's result label and of

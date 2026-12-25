@@ -506,3 +506,26 @@ func TestHarnessAmplifierTestProgramMissing(t *testing.T) {
 		}
 	}
 }
+
+// The provider's own word that an answer was cut counts where its tokens do not show it: the answer goes on, and is not
+// asked for again.
+func TestHarnessAmplifierGoesOnFromTheProvidersCut(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	cut := harnessTextCall("first half")
+	for _, event := range cut.events {
+		if event.Kind == InferEventUsage {
+			event.Usage.outputCut = true
+		}
+	}
+	router.script(cut, harnessTextCall("second half"), harnessTextCall("unexpected"))
+	harnessAmplifierPrompt(t, world.agent(t, nil))
+	requests := router.made()
+	if len(requests) != 2 {
+		t.Fatalf("%d calls for an answer in two halves", len(requests))
+	}
+	data, _ := json.Marshal(requests[1])
+	if !strings.Contains(string(data), "first half") || !strings.Contains(string(data), "output token limit") {
+		t.Errorf("the second call does not go on from the first: %s", data)
+	}
+}

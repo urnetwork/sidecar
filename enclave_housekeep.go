@@ -104,5 +104,14 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 			}
 		}
 	}
+	// and the guests of enclaves that no settings name any more
+	if self.revokeRemoved != nil {
+		if !enclaveHousekeepCurrent(ctx) {
+			return ErrSidecarGateDenied
+		}
+		if err := self.revokeRemoved(ctx, ids); err != nil && first == nil {
+			first = err
+		}
+	}
 	return first
 }

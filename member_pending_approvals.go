@@ -182,7 +182,9 @@ func (self *MemberPendingApprovals) readAuthority() {
 			MemberId:   item.MemberId,
 			ProposalId: proposalId,
 			Position:   item.Position,
+			Refused:    item.Refused,
 			RaisedAt:   time.UnixMilli(item.RaisedAtMs),
+			JoinsAs:    memberInviteRoleWord(item.JoinsAs),
 			Proposal:   scope.host.proposalStanding(scope.authority, item),
 		}
 		switch item.Kind {

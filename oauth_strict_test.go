@@ -420,10 +420,19 @@ func TestStrictRefreshTwoDevicesRaceKeepGrant(t *testing.T) {
 type testConnectOutage struct {
 	sidecar.ServiceEgressDialer
 	out atomic.Bool
+	// opening a window makes a request of its own, as the write of the exit it chose is one
+	writes atomic.Bool
+	// a dial during the outage says on it that it waits, then fails once the test receives from it again; nil fails at once
+	waits atomic.Pointer[chan struct{}]
 }
 
 // See sidecar.ServiceEgressDialer.
 func (self *testConnectOutage) Session(ctx context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
+	if self.writes.Load() {
+		if err := sidecar.DialsOwnRequestForTest(ctx); err != nil {
+			return nil, err
+		}
+	}
 	session, err := self.ServiceEgressDialer.Session(ctx, args)
 	if err != nil {
 		return nil, err
@@ -440,6 +449,10 @@ type testConnectOutageSession struct {
 // See sidecar.ServiceEgressDialSession.
 func (self *testConnectOutageSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	if self.outage.out.Load() {
+		if waits := self.outage.waits.Load(); waits != nil {
+			*waits <- struct{}{}
+			*waits <- struct{}{}
+		}
 		return nil, errors.New("the service refused the connection")
 	}
 	return self.ServiceEgressDialSession.DialPinned(ctx, host, port, addrs)
@@ -485,6 +498,71 @@ func TestStrictRefreshOfAnUnreachedProviderKeepsTheConnection(t *testing.T) {
 	}
 	if notes := desktop.Notes.Everything(); len(notes) != 0 {
 		t.Fatalf("%d notes of resolved attempts stay", len(notes))
+	}
+}
+
+// A strict provider that is down while the refresh's exit is chosen anew: the exit's own write reached its store, the
+// refresh's request reached nobody, and the connection stands.
+func TestStrictRefreshThatOnlyChoseAnExitKeepsTheConnection(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	outage := connect.outage()
+	desktop := connect.world.Device(nil)
+	repoId := connect.connectOwn(desktop).Entry.RepoId
+	outage.writes.Store(true)
+	outage.out.Store(true)
+	if _, err := desktop.Client.Token(testConnectContext(t), &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable {
+		t.Fatalf("a refresh with the provider down: %v", err)
+	}
+	if connection := connect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+		t.Fatalf("the record: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
+	}
+}
+
+// A strict provider that takes no connection for longer than another device waits: that device gives the answer up, and once
+// the request turns out never to have left, the connection serves again, its token never presented.
+func TestStrictRefreshThatNeverLeftRestoresTheConnection(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	outage := connect.outage()
+	settings := sidecar.DefaultOauthSettings()
+	// the held request outlasts the test's moves of the clock
+	settings.TokenRequestTimeout = 2 * time.Hour
+	desktop := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Settings: settings})
+	laptop := connect.world.Device(nil)
+	repoId := connect.connectOwn(desktop).Entry.RepoId
+	connect.share(repoId, desktop, laptop)
+	token := testConnectCurrentToken(t, connect.strict, 0)
+	waits := make(chan struct{})
+	outage.waits.Store(&waits)
+	outage.out.Store(true)
+	call := testConnectTokenAsync(testConnectContext(t), desktop, repoId)
+	next := func() {
+		t.Helper()
+		select {
+		case <-waits:
+		case <-time.After(sidecar.ScaledForTest(time.Minute)):
+			t.Fatal("no refresh dialed the provider")
+		}
+	}
+	next()
+	connect.world.Advance(31 * time.Second)
+	if _, err := laptop.Client.Token(testConnectContext(t), &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+		t.Fatalf("the laptop past 30 s: %v", err)
+	}
+	next()
+	if _, err := call.wait(t); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable {
+		t.Fatalf("the refresh that never left: %v", err)
+	}
+	if connection := connect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive || connection.Reason != "" || connection.Refresh != nil {
+		t.Fatalf("the record: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
+	}
+	outage.out.Store(false)
+	access, err := laptop.Client.Token(testConnectContext(t), &sidecar.ConnectionTokenArgs{RepoId: repoId})
+	if err != nil {
+		t.Fatalf("the laptop once the provider answers: %v", err)
+	}
+	access.Clear()
+	if count := connect.strict.PresentationCount(token); count != 1 {
+		t.Fatalf("the token was presented %d times", count)
 	}
 }
 

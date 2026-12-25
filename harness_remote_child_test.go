@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -150,6 +151,42 @@ func TestHarnessRemoteChildSettlement(t *testing.T) {
 	}
 }
 
+// A child whose time ran out says so in this device's log, as its parent is told only that no usable answer came. One
+// that the person stopped, or whose parent ended, gives no reason (DESIGN-COMPUTE 35.16).
+func TestHarnessRemoteChildOutOfTime(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		advance time.Duration
+		undated bool
+		end     func(child *HarnessRemoteChild, endParent context.CancelFunc)
+		told    bool
+	}{
+		{name: "out of time", advance: time.Hour, told: true},
+		{name: "in time", advance: time.Hour - time.Second},
+		{name: "without a deadline", advance: time.Hour, undated: true},
+		{name: "stopped", advance: time.Hour, end: func(child *HarnessRemoteChild, _ context.CancelFunc) { child.Cancel() }},
+		{name: "with its parent ended", advance: time.Hour, end: func(_ *HarnessRemoteChild, endParent context.CancelFunc) { endParent() }},
+	} {
+		clock := newHarnessTestClock()
+		life, endParent := context.WithCancel(t.Context())
+		child := &HarnessRemoteChild{
+			parent: &harnessAgent{harness: &Harness{clock: clock}, lifeCtx: life},
+			offer:  &harnessChildOffer{Deadline: clock.Now().Add(time.Hour)}, cancel: func() {}, done: make(chan struct{}),
+		}
+		if c.undated {
+			child.offer.Deadline = time.Time{}
+		}
+		clock.Advance(c.advance)
+		if c.end != nil {
+			c.end(child, endParent)
+		}
+		if err := child.outOfTime(); (err != nil) != c.told {
+			t.Errorf("a child %s: %v", c.name, err)
+		}
+		endParent()
+	}
+}
+
 // A tainted run's launch into the member's own enclave, held to the daemon's credentials: an ordinary one names no rule
 // that asks, and one that carries a credential, or whose credentials do not read, is the person's.
 func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
@@ -190,6 +227,8 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 // set reached.
 type testRemoteChildParent struct {
 	reached func()
+	// the link that a start gets, nil for none
+	link    func() *HarnessRemoteSession
 	core    *Sidecar
 	harness *Harness
 	parent  *harnessAgent
@@ -214,6 +253,11 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 		},
 		launch: func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error) {
 			world.reached()
+			if world.link != nil {
+				if session := world.link(); session != nil {
+					return session, nil
+				}
+			}
 			return nil, ErrHarnessRpcRefused
 		},
 	})
@@ -370,5 +414,74 @@ func TestHarnessRemoteChildStartsAgainUnderItsParentsTaint(t *testing.T) {
 		if child != nil || err == nil || err.Error() != ErrHarnessRpcRefused.Error() || !slices.Equal(tainted, want) {
 			t.Fatalf("the start answered %v and reached the other device by a parent tainted %v, want %v:\n%s", err, tainted, want, world.log.all())
 		}
+	}
+}
+
+// The same where the parent reads it at the last moment, once its link was looked at and before the launch is written
+// to it. The link refuses to carry a launch signed for an untainted run, so the host was sent nothing, and the launch is
+// made again. It was taken for one that the host may hold (DUE-20).
+func TestHarnessRemoteChildStartsAgainWhenItsLinkSendsNothing(t *testing.T) {
+	world := newTestRemoteChildParent(t)
+	run := world.parent.run
+	if err := world.client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(world.parent.name), Status: &AgentStatus{
+		State: AgentStateWorking, RunId: run.Id(), Activity: "planning", Updated: world.cards.now(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// a grant between two devices that stands, for the link to rest on
+	devices := newTestSshDevices(t)
+	host := devices.server.local
+	host.registry.client.position = NewMonitorValue(devices.net.n)
+	host.registry.client.stopped = NewMonitorValue[*ConfigForkError](nil)
+	grant := &sshDeviceGrant{
+		local: host, source: AclSidecarSubject(devices.local.device), sourceKey: devices.local.signer.PublicKey(),
+		target: host.device, targetKey: host.signer.PublicKey(),
+	}
+	if err := grant.verifyFollowed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	near, far := NewHarnessAttachPipe(nil, nil)
+	tainted, looks := []bool{}, 0
+	world.reached = func() { tainted = append(tainted, run.Tainted()) }
+	world.link = func() *HarnessRemoteSession {
+		if run.Tainted() {
+			return nil
+		}
+		link := &sshDeviceLink{
+			launchOnly: true, grant: grant, conn: &testSshDeviceConn{HarnessAttachLink: near}, stop: func() bool { return true },
+			header: HarnessAttachHeader{SidecarId: world.target.CallerId, Mode: HarnessAttachModeCarried, Origin: HarnessRunOrigin(run.Id(), world.parent.id, false)},
+		}
+		codec := NewHarnessRpcCodec(link, HarnessRpcCaller, nil)
+		codec.mode = HarnessRpcModeManage
+		return &HarnessRemoteSession{
+			codec: codec, peer: world.target.CallerId, runLaunch: true, busy: make(chan struct{}, 1), closed: make(chan struct{}),
+			stop: func() bool { return true },
+			authorize: func(ctx context.Context, link HarnessAttachLink, _ Id) error {
+				if looks += 1; looks == 2 {
+					// another child's answer, read after the first look at the link
+					if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+						t.Error(err)
+					}
+				}
+				if !sshDeviceRunFollow(link, HarnessRunOrigin(run.Id(), world.parent.id, run.Tainted())) {
+					return ErrHarnessRpcRefused
+				}
+				return nil
+			},
+		}
+	}
+	child, err := world.harness.launchRemote(t.Context(), world.parent, world.target, &HarnessLaunchSpec{
+		Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: world.wrap,
+	})
+	if child != nil || err == nil || err.Error() != ErrHarnessRpcRefused.Error() || looks != 2 || !slices.Equal(tainted, []bool{false, true}) {
+		t.Fatalf("the start answered %v after %d looks at its link, and reached the other device by a parent tainted %v:\n%s",
+			err, looks, tainted, world.log.all())
+	}
+	if line := "the link as the launch was to go"; !strings.Contains(world.log.all(), line) {
+		t.Errorf("the log lacks %q:\n%s", line, world.log.all())
+	}
+	// the refused link closed with nothing written to it
+	if sent, err := io.ReadAll(far); err != nil || len(sent) != 0 {
+		t.Errorf("the host was sent %q, %v", sent, err)
 	}
 }

@@ -9,7 +9,6 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -60,10 +59,8 @@ type harnessJob struct {
 	finished     time.Time
 	revision     uint64
 	lastStatus   string
-	// the result is in the conversation, whether the run has recorded what it did, and whether the model answered after
-	// that
+	// the result is in the conversation, and whether the model answered after that
 	consumed bool
-	recorded bool
 	read     bool
 	// the open thread that keeps the result until the model reads it
 	threadId Id
@@ -79,7 +76,12 @@ type harnessJobView struct {
 	SoFar  string `json:"so_far,omitempty"`
 	Result string `json:"result,omitempty"`
 	Error  bool   `json:"error,omitempty"`
+	// The tool whose answer gave the whole result earlier in the run, on a message that leaves it out.
+	GivenBy string `json:"given_by,omitempty"`
 }
+
+// How the message of a completed job opens, before its view.
+const harnessJobNoticePrefix = "Job result\n"
 
 // Wake every observer of the preceding snapshot.
 func (self *harnessJobs) changedWithLock() {
@@ -489,7 +491,7 @@ func (self *harnessJob) deliverCompletion() {
 		return
 	}
 	origin := HarnessRunOrigin(self.agent.run.Id(), self.agent.id, untrusted)
-	if err := self.agent.deliverResultMessage(self.agent.lifeCtx, origin, fmt.Sprintf("Job result\n%s", data), nil, self.id); err != nil && self.agent.lifeCtx.Err() == nil {
+	if err := self.agent.deliverResultMessage(self.agent.lifeCtx, origin, harnessJobNoticePrefix+string(data), nil, self.id); err != nil && self.agent.lifeCtx.Err() == nil {
 		self.agent.harness.log.Warningf("[harness]a job result was not delivered: %v", err)
 	}
 }

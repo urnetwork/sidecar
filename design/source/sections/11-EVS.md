@@ -1974,6 +1974,9 @@ helper      git-remote-ur (§4.10) answers capabilities with connect (gitremote-
             the bare repository behind the same hook
 names       <net>: a label or alias (§12's ResolveNetworkLabel); <repo>: a display name from the config
             repo, or id:<repo_id>; the first use creates an implicit mount under <state>, with no listener
+fresh       a git session, over git-remote-ur or a mount's own http or ssh front, begins with the refs it follows and
+            those the store lists as moved since replayed, so another device's new branch is there with no hint; a
+            front that cannot read the store serves what the device last read, and ssh says so
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
@@ -2260,7 +2263,8 @@ status    a quiet sync status counts the queue, "N changes waiting for <holder n
           status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
           migration bar, which shows only for 11.13.1's migrations. A queued file or deposit that ends refused with no
           caller waiting for it is told by `ur status` and `ur storage status` for 7 days: how many, the newest by name
-          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first
+          with its code, and whether to make it again or, for a deposit nobody answered for, to ask first. A file is told
+          of no more once a later change of the same path in the same branch, made on this device, is saved
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export
@@ -2902,7 +2906,9 @@ shed     past 100 ms of queueing delay it refuses, 429 RESOURCE_EXHAUSTED with r
          light network is never refused while a flood holds more than its weighted share, and its pushes are
          served within the interval, while a burst past a network's weighted share, other networks of the window
          holding theirs, gets 429s with retry_after_ms of one interval even when those shares go unused, so a
-         burst spreads over intervals (owner decisions 617, 668)
+         burst spreads over intervals (owner decisions 617, 668); a write priced above a whole interval's share waits
+         while each interval's unspent P1 is kept for it, within what B holds, until together they cover it, and what
+         was kept lapses with it, or with an interval that has no share
 fallback a process without a fresh allowance for 60 s runs P1 and unfunded P2 at half its last shares and funded P2 at
          most at its last minute's rate, and one that never had an allowance, at start, runs them within the refill
          over twice the process count unless the loop's saved state shows B at zero; P0 runs at once throughout;
@@ -3567,7 +3573,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           changes still come is newer than each of them: a write is held to the version the queue wrote last there, none
           for a path it has not written, and one that finds another stays, while a removal has nothing left to do. What
           the queue wrote is told by its push, never by its content. One that the island takes at no try stays too, as a
-          file below a path where the person keeps a file, and with each change that stays every later one of its path,
+          file below a path where the person keeps a file or one that the island's own evs refuses for good at 8 tries,
+          and with each change that stays every later one of its path,
           of what is below it or of what holds it, a removal among them. What
           stays goes to the store left should that take the
           device back, held there to what the changes before it that the island took were held to. Until then storage.status counts it (left, apart from queued, which on an island counts what is
@@ -3800,7 +3807,8 @@ older     an import merges a store as old as its export, so a device that went o
           with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
           with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
           the device's log, and an ask that ends because its caller goes, withhold the read with no alarm for one
-          follow's bound, 60 s from the first time, and past it explain nothing. The device judges the signer as an
+          follow's bound, 60 s, and past it explain nothing: the statement from when it was first seen, such asks once
+          they stood open for as long in all, however far apart they were. The device judges the signer as an
           EvsMoved's, at the statement's pin or, past its retained window, now; and lowers at once every pin of the
           repo above its row, one with no row to the ref's start, each kept as a loss that names the import. A pin
           above its row that the store in use goes on from stays and is no loss: it rose there, on a ref made since,
@@ -3814,10 +3822,11 @@ older     an import merges a store as old as its export, so a device that went o
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
           again from its start, a branch the store in use does not have going from it as after its deletion; a
-          clone's own commits stay in it, for the person to push or not. `ur storage status`
+          clone's own commits stay in it, for the person to push or not. A mirror keeps what it held of a ref past
+          the export, with no alarm, however far the store in use goes on; its other refs sync on. `ur storage status`
           says when the export was taken, how many changes are kept aside, and how many the device had read and no
           longer holds. Each ERASE it holds that the export predates it sends to the destination again before that
-          first read answers (11.12's residual row). A repo of more refs than one statement covers, 1 MiB of rows,
+          first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. A repo of more refs than one statement covers, 1 MiB of rows,
           some 18,000, comes in without one
 vouch     a device that starts at a newer base than an EvsMoved's pin takes it only while its signer stands as a repo
           admin (11.9's judged row), so what a person moved in with a phone would be lost to them with the phone.
@@ -4017,11 +4026,14 @@ order     a repo's history is read to the mover's mirror while the store still t
           copied, its last history copied, and it is verified by its objects' hashes, activated and freed. Its
           writes wait in each device's queue from the cut until that device uses the hosted store
 switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
-          at the held store's moved answer, or once its holder no longer answers and api serves the log of the
-          Genesis that device already trusts, never on the holder's silence alone: api's log reaches what that
-          device verified, and evs serves it the config repo. After a renewal api and evs still have the start of a
-          log a device's store keeps, the config repo there a tombstone. It asks when the holder falls silent, and
-          then at the waits of a redial
+          at the held store's moved answer, or once api serves the log of the Genesis that device already trusts,
+          never on the holder's silence alone: api's log reaches what that device verified, and evs serves it the
+          config repo. After a renewal api and evs still have the start of a log a device's store keeps, the config
+          repo there a tombstone. It asks at a start, as a person opens the app, when the holder falls silent, then
+          at the waits of a redial, when the holder is back, and every ListenersListInterval (10 min) while the
+          holder answers: a holder that came back from a copy of its store older than the move answers as before
+          and names no move, and what is written there reaches no device that went over. So a device uses such a
+          copy until its next look at most, or for as long as it cannot ask api
 between   a device takes the hosted store with the first repo that moved, and the rest can wait for days, for a paused
           move, an answer or room. Until the move is over that device keeps the old store named in its storage.state,
           and a call on a repo or a key group that the hosted store does not hold yet, 404 or arriving there, goes to
@@ -4190,6 +4202,9 @@ give up   any device that may name a store indexer names one: the removal ends a
           from before that is no word since, and ends with the keeper's own. A naming the log refuses takes that second
           statement along, which alone would leave the network no store, and one left to be posted later is dropped
           once the device whose designation it ends has been named again
+          Of several designations the earliest is the store indexer, and a naming is the newest, so its act ends every
+          other one that stands, the store indexer's last, and where it names the store indexer again ahead of the
+          naming. One left behind by an act that landed by half would take the store in place of the device named
 left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:

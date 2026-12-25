@@ -18,7 +18,8 @@
 //	owed      a route's withdrawal is written into the sealed settings in the commit that takes the route from its
 //	          share, and struck once it is filed, or found filed: so a kill between the two, or a filing that fails
 //	          while the host is offline, leaves it owed, and the host loop files it at the next start and each
-//	          ShareUpkeepInterval until it is. Sharing the device again first pays what is owed for it or its address
+//	          ShareUpkeepInterval until it is. Sharing the device again first pays what is owed for it or its address.
+//	          A route filed for a share that the settings then do not take is withdrawn before the share answers its error
 //
 // Each disclosure's words are §17.7.1's. Logs and errors name opaque ids alone, never a device's name or address (I-13).
 
@@ -245,9 +246,25 @@ func (self *BridgeDiscoveryComponent) Share(ctx context.Context, origin *BridgeF
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, self.withdrawUnkept(ctx, origin, next.RuleId, err)
 	}
 	return bridgeDiscoveryShareResultOf(next, address), nil
+}
+
+// Withdraws the route a share filed whose settings did not save, as err says, and answers what the person hears: no
+// list of this host's names the route, so nothing else would end it. The answer names it where it still stands.
+func (self *BridgeDiscoveryComponent) withdrawUnkept(ctx context.Context, origin *BridgeFileOrigin, routeId string, err error) error {
+	ruleId, parseErr := hex.DecodeString(routeId)
+	if parseErr != nil || len(ruleId) == 0 {
+		return err
+	}
+	// a caller that left leaves no route behind
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.WatchCallTimeout)
+	defer cancel()
+	if _, closeErr := self.args.Filer.Close(ctx, origin, ruleId, false); closeErr != nil && !errors.Is(closeErr, errBridgeFileWithdrawn) {
+		return fmt.Errorf("the device is not shared, but its route still stands: ur bridge close %s ends it: %w", routeId, errors.Join(err, closeErr))
+	}
+	return err
 }
 
 // A share as its result.

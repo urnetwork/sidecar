@@ -101,18 +101,7 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 			if err != nil || state == nil || !bytes.Equal(state.Request, request.Bytes) || len(state.Reserves) != 0 {
 				return nil, ErrSidecarGateDenied
 			}
-			decisions, denied := approvalKeptDecisions(state)
-			if denied || len(decisions) == 0 {
-				return nil, ErrSidecarGateDenied
-			}
-			for _, kept := range decisions {
-				switch protocol.ApprovalChannel(kept.decision.Decision.GetChannel()) {
-				case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-				default:
-					return nil, ErrSidecarGateDenied
-				}
-			}
-			return decisions[0].decision.Signed, nil
+			return enclavePersonDecision(gate.inbox, state, request)
 		case ApprovalStatusPending:
 			wait := min(gate.args.Settings.ApprovalPollInterval, status.NotAfter.Sub(gate.args.Clock.Now()))
 			if wait <= 0 {
@@ -128,6 +117,23 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 			return nil, ErrSidecarGateDenied
 		}
 	}
+}
+
+// The first of the decisions that make request approved, each a person's own. An approval whose device was revoked since
+// is none of them, given again on another device or not: the enclave would refuse it.
+func enclavePersonDecision(inbox *ApprovalInbox, state *ApprovalLedgerState, request *StoredApprovalRequest) (*bridge.Signed, error) {
+	decisions, denied := inbox.standingDecisions(state, request)
+	if denied || len(decisions) == 0 {
+		return nil, ErrSidecarGateDenied
+	}
+	for _, kept := range decisions {
+		switch protocol.ApprovalChannel(kept.decision.Decision.GetChannel()) {
+		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
+		default:
+			return nil, ErrSidecarGateDenied
+		}
+	}
+	return decisions[0].decision.Signed, nil
 }
 
 // A release binds the writer's run, distinct from its reviewing device.

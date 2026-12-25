@@ -738,3 +738,53 @@ func evsTestGitFailingOnce(t *testing.T, subcommand string, script string) *EvsG
 	}
 	return runner
 }
+
+// A git push stays, for the island's branch of its name went another way. A second store takes the device and leaves it too,
+// with nothing made for it: the island the device goes to now holds no such branch, so the push goes onto it whole. It was
+// asked for nowhere again, and the branch stayed in the list of what is left over.
+func TestEvsQueueOfALeftDeviceBringsAPushThatStayedOntoTheNextIsland(t *testing.T) {
+	first, _ := newEvsTestImporter(t)
+	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, first)
+	client := left.writer.test.client
+	// what the device's git mounts carry the branches to
+	goesTo := func(own *evsTestPublisher) *evsTestIslandMounts {
+		island := &evsTestIslandMounts{EvsMounts: left.receiver.mounts}
+		if own != nil {
+			island.to = own.writer.repo
+		}
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		client.localTier = island
+		return island
+	}
+	refuses := goesTo(nil)
+	left.leave(t)
+	for range 2 {
+		if taken, stays, err := left.take(t); err != nil || !taken || stays != 1 {
+			t.Fatalf("taken %t, %v, and %d pushes stay", taken, err, stays)
+		}
+	}
+	if refuses.asked != 1 {
+		t.Errorf("the island was asked for the branch %d times", refuses.asked)
+	}
+
+	next, _ := newEvsTestImporter(t)
+	next.writer.server.know("edit.txt")
+	takes := goesTo(next)
+	for range 2 {
+		// again after a stop
+		if err := left.queue.noteLeft([32]byte{5}, func(Id) (string, evsQueueLeftFate) { return "", evsQueueLeftStays }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := &SidecarStorageState{Mode: string(StorageModeIsland)}
+	if client.fillQueueStatus(state); state.Queued != 1 || state.Left != 0 {
+		t.Errorf("once the second store left %d pushes are on their way and %d stay", state.Queued, state.Left)
+	}
+	if taken, stays, err := left.take(t); err != nil || !taken || stays != 0 || takes.asked != 1 {
+		t.Fatalf("on the next island, asked %d times: taken %t, %v, and %d pushes stay", takes.asked, taken, err, stays)
+	}
+	if _, exported := next.export("main"); len(exported.Refs) != 1 || exported.Refs[0].Tip != left.tip {
+		t.Errorf("the branch stands on the next island at %+v, want %v", exported.Refs, left.tip)
+	}
+}

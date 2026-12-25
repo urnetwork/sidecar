@@ -24,9 +24,9 @@
 // A scheduled run's paused action parks the same way (§29.10, Q-PROG-2): HarnessRun.ParkUnder names the row and the
 // pause limit its parked calls wait under (K-86), for the scheduled run's code (PROG-M13-13).
 //
-// Not yet: a parked call survives no restart of the daemon (its request stays in the approvals, and the person's
-// decision then reaches no one); the deadline withdraws later calls locally (§35.9); a
-// call with a native disclosure, confirmation or connection waits on the broker, separately from an O approval.
+// The deadline withdraws later calls locally (§35.9). A call with a native disclosure, confirmation or connection waits
+// on the broker, separately from an O approval. A daemon that restarts takes its parked calls up again
+// (harness_wait_reopen.go).
 //
 // Safe for concurrent use.
 
@@ -228,6 +228,8 @@ type harnessParkedCall struct {
 	facts []harnessYesFact
 	// what the call came to once it ran, nil until then
 	decided *harnessCallResult
+	// Read back after a restart that lost what making the call again needs (harness_wait_reopen.go).
+	lost bool
 }
 
 // Every agent's parked calls.
@@ -390,6 +392,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	self.stateLock.Unlock()
 	agent.parkWork(1)
 	self.emit(agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
+	self.keep(entry, view, entry.waitsForRequestAlone())
 	if view.Later {
 		entry.timer = agent.watchLater(func() { self.withdrawLater(entry) })
 		if agent.recordTimedPark(view) != nil || !entry.timer.available() {
@@ -440,6 +443,10 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		} else if self.watchDialog(ctx, entry) {
 			return
 		}
+	}
+	if entry.lost && entry.view.ApprovalId == (Id{}) {
+		self.settle(ctx, entry, HarnessParkedWithdrawn, harnessParkedLostText(nil))
+		return
 	}
 	if self.harness.approvals == nil || entry.view.ApprovalId == (Id{}) {
 		self.settle(ctx, entry, HarnessParkedRefused, "the request is unavailable")
@@ -501,6 +508,10 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 		case ApprovalStatusExpired:
 			entry.agent.run.emitResolved(approvalId)
 			self.settle(ctx, entry, HarnessParkedExpired, "its approval expired with no decision, so it did not run")
+			return
+		}
+		if entry.lost {
+			self.settle(ctx, entry, HarnessParkedWithdrawn, harnessParkedLostText(status))
 			return
 		}
 		if status.State != ApprovalStatusPending && (seen == nil || seen.ApprovalId != approvalId || harnessApprovalMoved(seen, status)) {
@@ -727,6 +738,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			entry.timer.close()
 			return true
 		}
+		self.keep(entry, view, entry.waitsForRequestAlone())
 		if was != (Id{}) {
 			entry.agent.run.emitResolved(was)
 		}
@@ -788,8 +800,7 @@ func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *h
 	if limit {
 		return
 	}
-	text := fmt.Sprintf("[sidecar] Your call %s (%s, which waited on %s): %s", entry.toolCall.Id,
-		entry.toolCall.Name, view.WaitingOn, what)
+	text := harnessParkedEndText(entry.toolCall.Id, entry.toolCall.Name) + view.WaitingOn + "): " + what
 	self.tell(ctx, entry, text, entry.calendar.delivery(view, text, proposals))
 }
 
@@ -821,6 +832,9 @@ func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 	}
 	self.stateLock.Unlock()
 	entry.agent.parkWork(-1)
+	if self.leavesOpen(entry, &view) {
+		return
+	}
 	self.closeThread(threadId, &view)
 }
 

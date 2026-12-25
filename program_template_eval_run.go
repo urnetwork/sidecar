@@ -82,6 +82,7 @@ type templateEvalProposal struct {
 type templateEvaluation struct {
 	settings *ProgramSettings
 	clock    Clock
+	log      Logger
 	run      *templateRun
 	rooms    templateEvalRooms
 	agents   templateEvalAgents
@@ -726,7 +727,8 @@ func (self *templateEvaluation) evaluate(ctx context.Context) (*ProgramTemplateR
 		if len(measured) == 0 {
 			return outcome, nil, err
 		}
-		// the reports there are stand by themselves
+		// the reports there are stand by themselves, and the run with them: what ended it is in no error of the run's
+		self.log.Warningf("[programs]an evaluation ended with %d of %d rules measured: %v", len(measured), len(due), templateStopCause(err))
 		words := cmp.Or(templateEvalProblem(err), "the run ended first")
 		if len(measured) != len(due) {
 			words = fmt.Sprintf("%d of %d rules were not measured: %s", len(due)-len(measured), len(due), words)

@@ -175,9 +175,14 @@ type SidecarClaimsResolution struct {
 	Pending SidecarClaims
 	// SidecarClaimsSource*.
 	Source string
-	// The session's project and the label its runs announce when it is no evs repo (SidecarProject.ProjectLabel).
+	// The session's project and the label its runs announce when it is no evs repo (SidecarProject.ProjectLabel); a
+	// clone of an evs repo's is the repo's name, which a run names only while the repo is announced.
 	ProjectKey   string
 	ProjectLabel string
+	// The session's work tree is a clone of an evs repo, and which (daemon_claims_repo.go). One whose repo this device
+	// cannot tell has no id and no label: its runs name no repo, project or branch.
+	EvsRepo bool
+	RepoId  *Id
 }
 
 // D-CORE-18's rule over inputs (see the file header). Never answers a value wider than the member's, or the team's
@@ -294,6 +299,10 @@ func (self *Daemon) claimsConfig() SidecarClaimsConfig {
 // config links. Nil reads none.
 var daemonClaimsConfigOf func(daemon *Daemon) SidecarClaimsConfig
 
+// The evs repo a work tree is a clone of (Daemon.sessionEvsRepo), set by daemon_claims_repo.go, which no leg without the
+// daemon's git links.
+var daemonClaimsRepoOf func(daemon *Daemon, networkId Id, tree *SidecarProjectTree) (repoId *Id, name string, cloned bool)
+
 // What a session's value for networkId rests on, read now: the verified state's directory and team default, the
 // member's harness config, the session's `.ur` and project, and the person's choice for it. Whatever cannot be read
 // closes toward off: an unreadable state is no team, and an unreadable `.ur` asks for off.
@@ -356,7 +365,12 @@ func (self *Daemon) claimsInputs(ctx context.Context, session *daemonSession, ne
 func (self *Daemon) resolveSessionClaims(ctx context.Context, session *daemonSession, networkId Id) *SidecarClaimsResolution {
 	inputs, tree, project := self.claimsInputs(ctx, session, networkId)
 	resolution := ResolveSidecarClaims(inputs)
-	resolution.ProjectLabel = project.ProjectLabel(tree)
+	if daemonClaimsRepoOf != nil {
+		resolution.RepoId, resolution.ProjectLabel, resolution.EvsRepo = daemonClaimsRepoOf(self, networkId, tree)
+	}
+	if !resolution.EvsRepo {
+		resolution.ProjectLabel = project.ProjectLabel(tree)
+	}
 	return resolution
 }
 

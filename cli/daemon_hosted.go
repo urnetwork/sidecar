@@ -1,7 +1,8 @@
 // How what a daemon hosts ends (§5.8, §16.7). A signal cancels the daemon's own context at once, and each open run's
 // coverage is sealed by its network's Sidecar, whose record is closed once its context is: so the Sidecars run under a
 // context of their own, which outlives the signal until the runs are sealed. They are sealed while the daemon still
-// holds the instance's lock, since the next daemon continues the same record.
+// holds the instance's lock, since the next daemon continues the same record. The Sidecars themselves, the bridges and
+// the local engine end under it too: a ur that finds no daemon starts the next one at once, on the same state.
 
 package main
 
@@ -16,6 +17,8 @@ type urDaemonHosted struct {
 	sealRuns func()
 	// Sends what each Sidecar's record still holds, for a short bounded time. Nil until the daemon hosts Sidecars.
 	flushRecords func()
+	// Closes everything the daemon hosts, each bounded and once. Nil until the daemon hosts anything.
+	closeHosted func()
 	// the daemon's own context, which a signal cancels
 	signalled context.Context
 }
@@ -27,7 +30,8 @@ func newUrDaemonHosted(ctx context.Context) *urDaemonHosted {
 }
 
 // Seals the open runs, once, and then, after a signal, sends what the records still hold (RECORD.md 5.3) and stops the
-// Sidecars, which have no time left to release what they claimed. With no signal they do both as each is closed. On the daemon's own goroutine only.
+// Sidecars, which have no time left to release what they claimed. With no signal they do both as each is closed. Then it
+// closes what the daemon hosts, once. On the daemon's own goroutine only.
 func (self *urDaemonHosted) end() {
 	if sealRuns := self.sealRuns; sealRuns != nil {
 		self.sealRuns = nil
@@ -39,5 +43,9 @@ func (self *urDaemonHosted) end() {
 			flushRecords()
 		}
 		self.stop()
+	}
+	if closeHosted := self.closeHosted; closeHosted != nil {
+		self.closeHosted = nil
+		closeHosted()
 	}
 }
