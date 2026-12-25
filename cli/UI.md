@@ -672,12 +672,16 @@ ur admin changes sign <change> [--network=<name>] [--device]
                                         signs one
 ```
 
-- `<member>` is an address or a member_id. Whoever gets a role or is let in is named by the server's member list, by a yes
-  in the browser, with their member_id beside it. Taking a role away by member_id needs no list.
+- `<member>` is an address or a member_id. The people of a change, and whoever signed it, are named by the server's member
+  list, by a yes in the browser, with their member_id beside it. The access rules have a table of addresses too, which
+  whoever edits them can write: a name from there is marked "by the access rules", and none stands in a question that the
+  list was read for. The core refuses to give somebody more where the two differ.
+- Taking a role away from a member_id needs no list.
+- Making or removing an Owner, and giving or taking Billing admin, needs an Owner's signature among the others.
 - `ur` shows what changes, the person's devices and how many admins must sign, and asks on /dev/tty. The daemon asks for the
   person's unlock where the network's log does, and signs only what was shown.
 - A change that takes more than one admin waits 3 days at the most. A later change of the admins takes its place.
-- A change that this `ur` can't put in words isn't signed.
+- A change that this `ur` can't put in words isn't signed. One of a device is signed by `ur approve`.
 
 ## ur admin team (§20.4)
 

@@ -6,8 +6,9 @@
 //	ur admin changes [list]                 what waits, what it does, who signed, and whether this computer's signature counts
 //	ur admin changes sign <change>          signs one, by the digest of what was shown
 //
-// Each shows what it does and asks on /dev/tty. Whoever would be let in or get a role is named by the server's member
-// list, which the person allows in the browser, and not by the access rules' own table. The daemon asks for the person's
+// Each shows what it does and asks on /dev/tty. The people of a change are named by the server's member list, which the
+// person allows in the browser, and not by the access rules' own table; it goes to the core with whoever gains by it, who
+// refuses where the two differ. Only a role taken away from a member_id that the person typed needs no list. The daemon asks for the person's
 // unlock where the network's log does, and refuses an agent's shell.
 
 package cli
@@ -66,7 +67,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	gains := role != urTeamRoleMember
-	addresses := map[sidecar.Id]string{}
+	var addresses map[sidecar.Id]string
 	if email != "" || gains {
 		emails, ids := []string{}, []sidecar.Id{}
 		if email != "" {
@@ -74,7 +75,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 		} else {
 			ids = append(ids, memberId)
 		}
-		people, err := cli.readTeamPeople(ctx, options, emails, ids)
+		people, err := cli.readTeamPeople(ctx, options, emails, ids, nil)
 		if err != nil {
 			return err
 		}
@@ -83,6 +84,9 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 		}
 	}
 	params := &sidecar.DaemonTeamRoleParams{Network: network, MemberId: memberId, Role: role}
+	if address, shown := addresses[memberId]; shown {
+		params.Address = &address
+	}
 	plan := &sidecar.SidecarRolePlan{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodTeamRolesPlan, params, false, plan); err != nil {
 		return urTeamActError(err)
@@ -94,7 +98,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 			lines = append(lines, names.roleChangeLines(change, addresses)...)
 		}
 	}
-	lines = append(lines, urTeamNeededLines(plan.Needed, plan.NeededBefore, plan.NeededAfter)...)
+	lines = append(lines, urTeamNeededLines(plan.Needed, plan.NeedsOwner, plan.NeededBefore, plan.NeededAfter)...)
 	if plan.Replaces != "" {
 		lines = append(lines, "It takes the place of the change that waits now, "+plan.Replaces+".")
 	}
@@ -119,7 +123,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 
 // A role before and after, whom it's about, and their devices.
 func (self *urTeamNames) roleChangeLines(change *sidecar.TeamAccessRoleChange, addresses map[sidecar.Id]string) []string {
-	lines := []string{fmt.Sprintf("%s: %s now, %s then", self.asked(change.MemberId, addresses, urTeamRoleGains(change)), urTeamRoleText(change.Before), urTeamRoleText(change.After))}
+	lines := []string{fmt.Sprintf("%s: %s now, %s then", self.asked(change.MemberId, addresses), urTeamRoleText(change.Before), urTeamRoleText(change.After))}
 	if devices := self.devicesOf(change.MemberId); len(devices) != 0 {
 		lines = append(lines, "    devices: "+strings.Join(devices, ", "))
 	}
@@ -145,9 +149,63 @@ func (self *urTeamNames) devicesOf(memberId sidecar.Id) []string {
 	return texts
 }
 
-// How many admins sign, and how many from then on where that changes.
-func urTeamNeededLines(needed int, neededBefore int, neededAfter int) []string {
+// What each right lets somebody do, after "may".
+var urTeamRightTexts = map[string]string{
+	"read":    "see the team's settings, devices and audit list",
+	"policy":  "change the access rules, groups, tags, roles and DNS",
+	"devices": "let devices in and remove them",
+	"people":  "invite people as Members, and remove people who manage nothing",
+	"keys":    "make and end the team's auth keys, API keys and OAuth clients",
+	"billing": "see and change the plan, seats and payment",
+}
+
+func urTeamRightText(right string) string {
+	if text := urTeamRightTexts[right]; text != "" {
+		return text + " (" + right + ")"
+	}
+	// a newer daemon's
+	return right
+}
+
+// A role's rights after a change, + before one that is new, and - before each that goes.
+func urTeamRightsLines(before []string, after []string) []string {
 	lines := []string{}
+	for _, right := range after {
+		mark := " "
+		if !slices.Contains(before, right) {
+			mark = "+"
+		}
+		lines = append(lines, "  "+mark+" may "+urTeamRightText(right))
+	}
+	for _, right := range before {
+		if !slices.Contains(after, right) {
+			lines = append(lines, "  - may "+urTeamRightText(right))
+		}
+	}
+	return lines
+}
+
+// What one person gains and loses by a role's rights, with their built-in role and devices. asked as proposalLines has it.
+func (self *urTeamNames) rightsChangeLines(change *sidecar.TeamAccessRightsChange, addresses map[sidecar.Id]string, asked bool) []string {
+	lines := []string{fmt.Sprintf("%s: %s", self.asked(change.MemberId, addresses), urTeamRoleText(self.builtIn[change.MemberId]))}
+	if devices := self.devicesOf(change.MemberId); asked && len(devices) != 0 {
+		lines = append(lines, "    devices: "+strings.Join(devices, ", "))
+	}
+	if len(change.Gains) != 0 {
+		lines = append(lines, "    gains: "+strings.Join(change.Gains, ", "))
+	}
+	if len(change.Loses) != 0 {
+		lines = append(lines, "    loses: "+strings.Join(change.Loses, ", "))
+	}
+	return lines
+}
+
+// How many admins sign, and how many from then on where that changes.
+func urTeamNeededLines(needed int, needsOwner bool, neededBefore int, neededAfter int) []string {
+	lines := []string{}
+	if needsOwner {
+		lines = append(lines, "An Owner must sign it too, and your signature is no Owner's.")
+	}
 	if 1 < needed {
 		lines = append(lines, fmt.Sprintf("%d admins must sign, you among them, within 3 days. Nothing changes until they have.", needed))
 	}
@@ -181,8 +239,9 @@ func urTeamActError(err error) error {
 		err  error
 		text string
 	}{
-		{err: sidecar.ErrSidecarApprovalAuthority, text: "this computer's signature doesn't count for it: another Owner's or Admin's does, and nobody changes their own role"},
+		{err: sidecar.ErrSidecarApprovalAuthority, text: "this computer's signature doesn't count for it: another Owner's or Admin's does, an Owner's where the change is of an Owner or of billing, and nobody changes their own role"},
 		{err: sidecar.ErrSidecarApprovalChanged, text: "something changed meanwhile, so nothing was signed. Run it again to see it"},
+		{err: sidecar.ErrSidecarAddressDiffers, text: "the access rules and the team's member list name different people for this address, so nothing was signed. Look at who edits the rules"},
 		{err: sidecar.ErrSidecarRoleMember, text: "no such person in this network"},
 		{err: sidecar.ErrSidecarRoleSame, text: "nothing to change: it's so already"},
 	} {
@@ -212,12 +271,18 @@ func runUrAdminChanges(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if proposal == nil {
 			continue
 		}
-		lines := append([]string{proposal.ProposalId}, names.proposalLines(proposal, nil, false)...)
+		does, said := names.proposalLines(proposal, nil, false)
+		lines := append([]string{proposal.ProposalId}, does...)
 		switch {
 		case proposal.Signed:
 			lines = append(lines, "you signed it")
-		case proposal.MaySign:
+		case !proposal.MaySign || !said:
+		case slices.Contains(urTeamSignedHere, proposal.Change):
 			lines = append(lines, "to sign it: ur admin changes sign "+proposal.ProposalId)
+		case proposal.Change == sidecar.TeamAccessChangeDeviceRevoke:
+			lines = append(lines, "to sign it: ur approve "+proposal.ProposalId)
+		case proposal.Change == sidecar.TeamAccessChangeDeviceAdmit:
+			lines = append(lines, "to answer it: ur approve")
 		}
 		for i, line := range lines {
 			if i != 0 {
@@ -228,6 +293,9 @@ func runUrAdminChanges(ctx context.Context, cli *urCli, options docopt.Opts) err
 	}
 	return nil
 }
+
+// The changes that ur admin changes sign takes, as the core's CosignTeamProposal does. A device's goes by ur approve.
+var urTeamSignedHere = []string{sidecar.TeamAccessChangeRoles, sidecar.TeamAccessChangeMemberAdmit, sidecar.TeamAccessChangeMemberRemove, sidecar.TeamAccessChangeRoleRights}
 
 // Signs the waiting change that <change> names.
 func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, network string) error {
@@ -248,27 +316,42 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 		return errors.New("no such change waits. ur admin changes lists them")
 	}
 	proposal := access.Proposals[i]
-	switch {
-	case !proposal.Shown:
+	names := newUrTeamNames(access, nil)
+	// Shown is that the core has words for it. This ur has to have them too: the daemon may be the newer of the two
+	if _, said := names.proposalLines(proposal, nil, true); !proposal.Shown || !said {
 		return errors.New("this ur can't say what the change does, so it doesn't sign it. Update ur: ur update")
+	}
+	switch {
 	case proposal.Signed:
 		return errors.New("this computer signed it already")
 	case proposal.Superseded:
 		return errors.New("a later change of the admins waits: sign that one")
 	case proposal.Locking:
 		return errors.New("every admin would have to sign from then on, so none could be removed again: it isn't signed")
+	case proposal.NoDevice:
+		return errors.New("somebody who gets more by it has no device of their own in the team yet, so it isn't signed")
+	case !slices.Contains(urTeamSignedHere, proposal.Change):
+		return errors.New("a change of a device is signed by ur approve, which lists what waits")
+	case proposal.OwnerFirst:
+		return errors.New("an Owner has to sign it first")
 	case !proposal.MaySign:
-		return errors.New("this computer's signature doesn't count for it: another Owner's or Admin's does")
+		return errors.New("this computer's signature doesn't count for it: another Owner's or Admin's does, an Owner's where the change is of an Owner or of billing")
 	}
-	people, err := cli.readTeamPeople(ctx, options, nil, urTeamProposalGains(proposal))
+	// everybody whom the question names goes by the server's list: whoever loses something and whoever signed too, since
+	// one person who edits the rules could make a removal of the Owner read as that of somebody who left
+	people, err := cli.readTeamPeople(ctx, options, nil, urTeamProposalGains(proposal), urTeamProposalPeople(proposal))
 	if err != nil {
 		return err
 	}
-	for _, line := range newUrTeamNames(access, nil).proposalLines(proposal, people.addresses, true) {
+	lines, _ := names.proposalLines(proposal, people.addresses, true)
+	for _, line := range lines {
 		cli.printf("%s\n", sidecar.ApprovalPrintable(line))
 	}
-	if proposal.Completes {
+	switch {
+	case proposal.Completes:
 		cli.printf("Your signature puts it into effect.\n")
+	case proposal.NeedsOwner:
+		cli.printf("An Owner still has to sign it.\n")
 	}
 	confirmed, err := confirmOnTty(cli, "sign this?")
 	if err != nil {
@@ -278,7 +361,7 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 		cli.printf("nothing signed\n")
 		return nil
 	}
-	params := &sidecar.DaemonTeamChangeSignParams{Network: network, ProposalId: proposal.ProposalId, Digest: proposal.Digest}
+	params := &sidecar.DaemonTeamChangeSignParams{Network: network, ProposalId: proposal.ProposalId, Addresses: people.addresses, Digest: proposal.Digest}
 	reply := &sidecar.DaemonTeamRoleReply{}
 	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodTeamChangesSign, params, reply); err != nil {
 		return urTeamActError(err)
@@ -294,18 +377,47 @@ func urTeamProposalGains(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
 			ids = append(ids, change.MemberId)
 		}
 	}
+	for _, change := range proposal.People {
+		if change != nil && len(change.Gains) != 0 {
+			ids = append(ids, change.MemberId)
+		}
+	}
 	if proposal.MemberId != nil && (proposal.Change == sidecar.TeamAccessChangeMemberAdmit || proposal.Change == sidecar.TeamAccessChangeDeviceAdmit) {
 		ids = append(ids, *proposal.MemberId)
 	}
 	return ids
 }
 
-// What a waiting change does, who signed it and when it ends. asked is before a signature, where whoever gains is named
-// by addresses alone; the list names people as the rules do, with their member ids.
-func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, addresses map[sidecar.Id]string, asked bool) []string {
+// Everybody whom a waiting change is about, and whoever signed it.
+func urTeamProposalPeople(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
+	ids := []sidecar.Id{}
+	for _, change := range proposal.Roles {
+		if change != nil {
+			ids = append(ids, change.MemberId)
+		}
+	}
+	for _, change := range proposal.People {
+		if change != nil {
+			ids = append(ids, change.MemberId)
+		}
+	}
+	if proposal.MemberId != nil {
+		ids = append(ids, *proposal.MemberId)
+	}
+	for _, signer := range proposal.Signers {
+		if signer != nil && signer.MemberId != nil {
+			ids = append(ids, *signer.MemberId)
+		}
+	}
+	return ids
+}
+
+// What a waiting change does, who signed it and when it ends, people named as asked names them. asked is before a
+// signature, where their devices stand too. False where this ur has no words for the change, which nobody signs then.
+func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, addresses map[sidecar.Id]string, asked bool) ([]string, bool) {
 	who := "somebody"
 	if proposal.MemberId != nil {
-		who = self.asked(*proposal.MemberId, addresses, asked && slices.Contains(urTeamProposalGains(proposal), *proposal.MemberId))
+		who = self.asked(*proposal.MemberId, addresses)
 	}
 	device := "a device"
 	if proposal.SidecarId != nil {
@@ -314,7 +426,7 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 			device = "device " + held.Name + " (" + proposal.SidecarId.String() + ")"
 		}
 	}
-	lines := []string{}
+	lines, said := []string{}, true
 	switch proposal.Change {
 	case sidecar.TeamAccessChangeRoles:
 		for _, change := range proposal.Roles {
@@ -324,11 +436,23 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 			if asked {
 				lines = append(lines, self.roleChangeLines(change, addresses)...)
 			} else {
-				lines = append(lines, fmt.Sprintf("%s: %s now, %s then", self.asked(change.MemberId, nil, false), urTeamRoleText(change.Before), urTeamRoleText(change.After)))
+				lines = append(lines, fmt.Sprintf("%s: %s now, %s then", self.asked(change.MemberId, nil), urTeamRoleText(change.Before), urTeamRoleText(change.After)))
 			}
 		}
 	case sidecar.TeamAccessChangeMemberAdmit:
 		lines = append(lines, fmt.Sprintf("lets in %s, as %s", who, urTeamRoleText(proposal.Role)))
+	case sidecar.TeamAccessChangeRoleRights:
+		role := "one of the team's roles"
+		if proposal.RoleId != nil {
+			role = "the role " + proposal.RoleId.String()
+		}
+		lines = append(lines, "changes what people may manage in the team by "+role)
+		lines = append(lines, urTeamRightsLines(proposal.RightsBefore, proposal.RightsAfter)...)
+		for _, change := range proposal.People {
+			if change != nil {
+				lines = append(lines, self.rightsChangeLines(change, addresses, asked)...)
+			}
+		}
 	case sidecar.TeamAccessChangeMemberRemove:
 		lines = append(lines, "removes "+who)
 	case sidecar.TeamAccessChangeDeviceAdmit:
@@ -345,10 +469,10 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 	case sidecar.TeamAccessChangeUnsuspend:
 		lines = append(lines, "ends the suspension of "+device)
 	default:
-		lines = append(lines, "a change that this ur can't show: update ur to read it")
+		lines, said = append(lines, "a change that this ur can't show: update ur to read it"), false
 	}
 	if proposal.NeededAfter != 0 && proposal.NeededAfter != proposal.NeededBefore {
-		lines = append(lines, urTeamNeededLines(0, proposal.NeededBefore, proposal.NeededAfter)...)
+		lines = append(lines, urTeamNeededLines(0, false, proposal.NeededBefore, proposal.NeededAfter)...)
 	}
 	signers := []string{}
 	for _, signer := range proposal.Signers {
@@ -357,18 +481,21 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 		case signer.Recovery:
 			signers = append(signers, "a recovery key")
 		case signer.MemberId != nil:
-			signers = append(signers, self.member(*signer.MemberId))
+			signers = append(signers, self.asked(*signer.MemberId, addresses))
 		case signer.SidecarId != nil:
 			signers = append(signers, "device "+signer.SidecarId.String())
 		}
 	}
 	line := fmt.Sprintf("%d of %d signatures", proposal.Counted, proposal.Needed)
+	if !asked && proposal.NeedsOwner {
+		line += ", an Owner's still to come"
+	}
 	if len(signers) != 0 {
-		line += ", by " + strings.Join(signers, ", ")
+		line += ", by " + strings.Join(signers, "; ")
 	}
 	lines = append(lines, line+". It ends "+urAclTimeText(proposal.NotAfterMs))
 	if proposal.Window {
 		lines = append(lines, "A recovery key began it, so it also waits for the time in which the others can stop it")
 	}
-	return lines
+	return lines, said
 }

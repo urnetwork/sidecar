@@ -16,7 +16,7 @@ import (
 type urTeamPeople struct {
 	// of the addresses that were asked for, in their order
 	memberIds []sidecar.Id
-	// the list's address of each person found, "" where it has none
+	// the list's address of each person found, "" where it has none; nobody who isn't in the list
 	addresses map[sidecar.Id]string
 }
 
@@ -31,9 +31,9 @@ func urTeamMemberOf(text string) (memberId sidecar.Id, email string, err error) 
 	return sidecar.Id{}, strings.ToLower(text), nil
 }
 
-// Reads the server's list for the people whom emails name, and for the addresses of ids. A person who isn't in the list,
-// or whose address it has twice, is refused.
-func (self *urCli) readTeamPeople(ctx context.Context, options docopt.Opts, emails []string, ids []sidecar.Id) (*urTeamPeople, error) {
+// Reads the server's list for the people whom emails name, and for the addresses of ids and of others. One of the first two
+// who isn't in the list, or whose address it has twice, is refused; one of others may be gone from it.
+func (self *urCli) readTeamPeople(ctx context.Context, options docopt.Opts, emails []string, ids []sidecar.Id, others []sidecar.Id) (*urTeamPeople, error) {
 	people := &urTeamPeople{addresses: map[sidecar.Id]string{}}
 	byEmail := map[string]sidecar.Id{}
 	missing := func() []string {
@@ -50,14 +50,20 @@ func (self *urCli) readTeamPeople(ctx context.Context, options docopt.Opts, emai
 		}
 		return left
 	}
-	if len(missing()) == 0 {
+	found := func() bool {
+		return len(missing()) == 0 && !slices.ContainsFunc(others, func(id sidecar.Id) bool {
+			_, found := people.addresses[id]
+			return !found
+		})
+	}
+	if found() {
 		return people, nil
 	}
 	self.printf("Your browser asks for a yes first: the team's member list says whose address is whose. Sign in to this team there.\n")
 	more, err := self.readTeamMembers(ctx, options, func(member *urTeamMember) error {
 		// somebody who isn't let in yet is named by member_id alone, as a waiting change names them
 		named := !member.Pending && slices.Contains(emails, member.Email)
-		if !named && !slices.Contains(ids, member.MemberId) {
+		if !named && !slices.Contains(ids, member.MemberId) && !slices.Contains(others, member.MemberId) {
 			return nil
 		}
 		if named {
@@ -68,8 +74,8 @@ func (self *urCli) readTeamPeople(ctx context.Context, options docopt.Opts, emai
 		}
 		people.addresses[member.MemberId] = member.Email
 		return nil
-	}, func() bool { return len(missing()) == 0 }, func(pages int, after sidecar.Id) {
-		self.printf("%d of these people are on none of the first %d pages: the next one needs a yes of its own\n", len(missing()), pages)
+	}, found, func(pages int, after sidecar.Id) {
+		self.printf("not everybody is on the first %d pages of the list: the next one needs a yes of its own\n", pages)
 	})
 	if err != nil {
 		return nil, err
@@ -87,18 +93,20 @@ func (self *urCli) readTeamPeople(ctx context.Context, options docopt.Opts, emai
 	return people, nil
 }
 
-// How a question about somebody names them. Whoever gains something is never named by the rules' own table, which anybody
-// who edits the rules could have written; someone who only loses was looked up nowhere, and the member id beside the name
-// says who it is.
-func (self *urTeamNames) asked(memberId sidecar.Id, addresses map[sidecar.Id]string, gains bool) string {
-	switch address := addresses[memberId]; {
+// How somebody is named: by the server's list where it was read for them, and by the rules' own table only where it
+// wasn't, which is then said, since anybody who edits the rules could have written that. addresses is nil where no list was
+// read. The member id always stands beside the name.
+func (self *urTeamNames) asked(memberId sidecar.Id, addresses map[sidecar.Id]string) string {
+	who := ", member " + memberId.String()
+	switch address, found := addresses[memberId]; {
 	case address != "":
-		return address + ", member " + memberId.String()
-	case gains:
-		return "somebody with no address in the member list, member " + memberId.String()
-	}
-	if email := self.emails[memberId]; email != "" {
-		return email + ", member " + memberId.String()
+		return address + who
+	case found:
+		return "somebody with no address in the member list" + who
+	case addresses != nil:
+		return "somebody who isn't in the member list" + who
+	case self.emails[memberId] != "":
+		return self.emails[memberId] + " by the access rules" + who
 	}
 	return "member " + memberId.String()
 }

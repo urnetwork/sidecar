@@ -77,7 +77,7 @@ func TestUrAdminMembersRoleSignsWhatWasShown(t *testing.T) {
 	if code := world.ur([]string{"y"}, words...); code != urExitOk || len(roles.changed) != 1 || !strings.Contains(world.out.String(), "It waits as abcd") {
 		t.Fatalf("a yes: exit %d, %d changes, %s%s", code, len(roles.changed), world.out, world.errs)
 	}
-	if changed := roles.changed[0]; changed.MemberId != world.kim || changed.Role != "network_admin" || changed.Digest != "d1" {
+	if changed := roles.changed[0]; changed.MemberId != world.kim || changed.Role != "network_admin" || changed.Digest != "d1" || changed.Address == nil || *changed.Address != "kim@team.example" {
 		t.Errorf("it signed %+v", changed)
 	}
 
@@ -118,14 +118,27 @@ func TestUrAdminChangesSignsTheOneShown(t *testing.T) {
 	if text := world.out.String(); !strings.Contains(text, "kim.of.the.list@team.example, member "+world.kim.String()) || strings.Contains(text, "kim@team.example") {
 		t.Errorf("the question names the person so:\n%s", text)
 	}
-	if code := world.ur([]string{"y"}, sign...); code != urExitOk || len(roles.signed) != 1 || roles.signed[0].ProposalId != proposal.ProposalId || roles.signed[0].Digest != "d5" {
+	if code := world.ur([]string{"y"}, sign...); code != urExitOk || len(roles.signed) != 1 || roles.signed[0].ProposalId != proposal.ProposalId || roles.signed[0].Digest != "d5" ||
+		len(roles.signed[0].Addresses) != 1 || roles.signed[0].Addresses[world.kim] != "kim.of.the.list@team.example" {
 		t.Fatalf("a yes: exit %d, %d signatures, %s", code, len(roles.signed), world.errs)
+	}
+	// a removal, and whoever signed it, go by the server's list too, where somebody may be gone from it already
+	removal := &sidecar.TeamAccessProposal{ProposalId: proposal.ProposalId, Change: sidecar.TeamAccessChangeMemberRemove, Shown: true, MaySign: true, Counted: 1, Needed: 2, Digest: "d6",
+		MemberId: &world.kim, Signers: []*sidecar.TeamAccessSigner{{MemberId: &world.ana}}}
+	world.stand.access.Proposals = []*sidecar.TeamAccessProposal{removal}
+	if code := world.ur([]string{"n"}, sign...); code != urExitOk || !strings.Contains(world.out.String(), "removes kim.of.the.list@team.example, member "+world.kim.String()) ||
+		!strings.Contains(world.out.String(), "by somebody who isn't in the member list, member "+world.ana.String()) {
+		t.Errorf("a removal: exit %d, %s%s", code, world.out, world.errs)
 	}
 	for want, change := range map[string]func(proposal *sidecar.TeamAccessProposal){
 		"can't say what the change does": func(proposal *sidecar.TeamAccessProposal) { proposal.Shown = false },
+		"doesn't sign it. Update ur":     func(proposal *sidecar.TeamAccessProposal) { proposal.Change = "later" },
+		"signed by ur approve":           func(proposal *sidecar.TeamAccessProposal) { proposal.Change = sidecar.TeamAccessChangeDeviceRevoke },
 		"signed it already":              func(proposal *sidecar.TeamAccessProposal) { proposal.Signed = true },
 		"sign that one":                  func(proposal *sidecar.TeamAccessProposal) { proposal.Superseded = true },
 		"none could be removed":          func(proposal *sidecar.TeamAccessProposal) { proposal.Locking = true },
+		"no device of their own":         func(proposal *sidecar.TeamAccessProposal) { proposal.NoDevice = true },
+		"an Owner has to sign it first":  func(proposal *sidecar.TeamAccessProposal) { proposal.OwnerFirst = true },
 		"doesn't count":                  func(proposal *sidecar.TeamAccessProposal) { proposal.MaySign = false },
 		"no such change":                 func(proposal *sidecar.TeamAccessProposal) { proposal.ProposalId = "other" },
 	} {
@@ -151,13 +164,42 @@ func TestUrAdminChangesSayWhatTheyDo(t *testing.T) {
 		sidecar.TeamAccessChangeUnsuspend:    "ends the suspension of device build-3 (" + device.String() + ")",
 		"later":                              "a change that this ur can't show: update ur to read it",
 	} {
-		lines := names.proposalLines(&sidecar.TeamAccessProposal{Change: change, MemberId: &member, SidecarId: &device, Role: "admin"}, nil, false)
-		if lines[0] != want {
-			t.Errorf("%s: %q, not %q", change, lines[0], want)
+		lines, said := names.proposalLines(&sidecar.TeamAccessProposal{Change: change, MemberId: &member, SidecarId: &device, Role: "admin"}, nil, false)
+		if lines[0] != want || said != (change != "later") {
+			t.Errorf("%s: %q, not %q, words %t", change, lines[0], want, said)
 		}
 	}
-	// before a signature, nobody who gains goes by the rules' name
-	if lines := names.proposalLines(&sidecar.TeamAccessProposal{Change: sidecar.TeamAccessChangeMemberAdmit, MemberId: &member, Role: "admin"}, nil, true); !strings.Contains(lines[0], "no address in the member list") {
-		t.Errorf("without an address: %q", lines[0])
+	// what a role's people may manage, and who gains it
+	role := sidecar.NewId()
+	rights := &sidecar.TeamAccessProposal{Change: sidecar.TeamAccessChangeRoleRights, RoleId: &role, RightsBefore: []string{"read", "keys"}, RightsAfter: []string{"read", "devices"},
+		People: []*sidecar.TeamAccessRightsChange{{MemberId: member, Gains: []string{"devices"}, Loses: []string{"keys"}}}}
+	if ids := urTeamProposalGains(rights); len(ids) != 1 || ids[0] != member {
+		t.Errorf("who gains rights: %v", ids)
+	}
+	lines, _ := names.proposalLines(rights, map[sidecar.Id]string{member: "lee@team.example"}, true)
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{role.String(), "  + may let devices in and remove them (devices)\n", "  - may make and end the team's auth keys, API keys and OAuth clients (keys)\n",
+		"lee@team.example, member " + member.String() + ": no role\n    gains: devices\n    loses: keys\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("a role's rights don't say %q:\n%s", want, text)
+		}
+	}
+}
+
+// The rules' own table, which one person who edits the rules can write, never names anybody in a question that a member
+// list was read for, and where none was read the name says where it is from.
+func TestUrTeamNamesSayWhoseWordAnAddressIs(t *testing.T) {
+	member := sidecar.NewId()
+	names := newUrTeamNames(&sidecar.TeamAccess{Roles: []*sidecar.TeamAccessRole{{Kind: sidecar.TeamAccessRoleBuiltIn, Name: "owner",
+		People: []*sidecar.TeamAccessPerson{{MemberId: &member, Email: "leaver@team.example"}}}}}, nil)
+	for want, addresses := range map[string]map[sidecar.Id]string{
+		"owner@team.example":                          {member: "owner@team.example"},
+		"somebody with no address in the member list": {member: ""},
+		"somebody who isn't in the member list":       {},
+		"leaver@team.example by the access rules":     nil,
+	} {
+		if text := names.asked(member, addresses); text != want+", member "+member.String() {
+			t.Errorf("%v: %q", addresses, text)
+		}
 	}
 }
