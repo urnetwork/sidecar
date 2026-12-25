@@ -615,6 +615,7 @@ func (self *Sidecar) newApprovalGate(sources *ApprovalGateSources) (*ApprovalGat
 		return nil, err
 	}
 	args.Activations = sources.Activations
+	args.Deliveries = self.approvalDeliveries()
 	inbox, err := NewApprovalInbox(args)
 	if err != nil {
 		return nil, err

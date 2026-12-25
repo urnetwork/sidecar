@@ -323,6 +323,15 @@ func (self *pageWitnessSources) Pin() *bridge.AuthPin {
 	return nil
 }
 
+// The fork that stops the replica's log, by which the stop of a recovery it refused ends no sooner than the refusal
+// (HeadStopState.sweepForks).
+func (self *pageWitnessSources) Fork() *ConfigForkError {
+	if forks, ok := self.auth().(interface{ Fork() *ConfigForkError }); ok {
+		return forks.Fork()
+	}
+	return nil
+}
+
 // See HeadCheckAuthSource.
 func (self *pageWitnessSources) ChainAt(version uint64) ([]byte, bool) {
 	if auth := self.auth(); auth != nil {

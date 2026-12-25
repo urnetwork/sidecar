@@ -24,9 +24,11 @@ import (
 type Sidecar struct {
 	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
 	restrictedSessions atomic.Bool
-	host               SidecarHost
-	settings           *SidecarSettings
-	log                Logger
+	// Held while an approver's answer is filed for its requester, on the legs that file one (record_approval_deliver.go)
+	approvalDeliveryLock sync.Mutex
+	host                 SidecarHost
+	settings             *SidecarSettings
+	log                  Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi

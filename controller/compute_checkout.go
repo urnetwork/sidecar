@@ -28,6 +28,9 @@ const (
 	ComputeCheckoutRefusalDailyLimit ComputeCheckoutRefusal = "daily_limit"
 	// A part of the request auto-renew (BAL-M12-11) builds: a compute tier, or the card threshold top-up saves.
 	ComputeCheckoutRefusalNotBuilt ComputeCheckoutRefusal = "not_built"
+	// The tier asked for is on already, or another member pays for the network's tier, which only they change (§48.6): a
+	// second subscription would be a second payment.
+	ComputeCheckoutRefusalMonthlyOn ComputeCheckoutRefusal = "monthly_on"
 	// The network's compute tier renews through a store, where it is changed (§48.6: "Change Compute Pro in the App
 	// Store on Dana's iPhone"): Stripe sells it no second tier.
 	ComputeCheckoutRefusalStoreTier ComputeCheckoutRefusal = "store_tier"

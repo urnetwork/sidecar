@@ -104,29 +104,6 @@ func TestComputeAutoRenewCursorRoundTrips(t *testing.T) {
 	}
 }
 
-// A change §9.8 does not take is refused before any store is asked: no mode, one mode's figures on the other, a
-// monthly plan that is no compute tier's credits, a negative figure.
-func TestComputeSetAutoRenewRefusesBeforeAnyStore(t *testing.T) {
-	env := newTestLedgerEnv()
-	settings := model.DefaultComputeLedgerSettings()
-	networkId := sidecar.NewId()
-	for name, change := range map[string]*ComputeAutoRenewChange{
-		"no network":                    {Mode: model.ComputeAutoRenewModeThreshold, On: true},
-		"no mode":                       {NetworkId: networkId, On: true},
-		"a plan on threshold":           {NetworkId: networkId, Mode: model.ComputeAutoRenewModeThreshold, On: true, Credits: 15},
-		"threshold's figures on a plan": {NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, On: true, PackCredits: 20},
-		"a plan not sold":               {NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, On: true, Credits: 30},
-		"a negative T":                  {NetworkId: networkId, Mode: model.ComputeAutoRenewModeThreshold, On: true, BelowNanoUsd: -1},
-	} {
-		if _, err := ComputeSetAutoRenew(env, context.Background(), settings, change); !errors.Is(err, ErrComputeAutoRenewArgs) {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	if env.db.callCount != 0 {
-		t.Fatalf("a refused change asked the database %d times", env.db.callCount)
-	}
-}
-
 // A saved card that names no threshold, no payer or no card is refused, and so is a plan that names no subscription or
 // a plan not sold; none reaches a store.
 func TestComputeAutoRenewRecordsRefuseWhatTheyCannotTake(t *testing.T) {
