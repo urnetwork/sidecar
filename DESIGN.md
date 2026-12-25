@@ -15816,7 +15816,10 @@ older     an import merges a store as old as its export, so a device that went o
           follow's bound, 60 s from the first time, and past it explain nothing. The device judges the signer as an
           EvsMoved's, at the statement's pin or, past its retained window, now; and lowers at once every pin of the
           repo above its row, one with no row to the ref's start, each kept as a loss that names the import. A pin
-          at a row's version with another chain is another history: nothing falls, and the head is refused as forked. The device keeps the migration
+          above its row that the store in use goes on from stays and is no loss: it rose there, on a ref made since,
+          or while no ask was answered. The device judges that on the store's listed heads and its log between them
+          and the pin, and heads it is not given are an ask with no answer. A pin at a row's version with another
+          chain is another history: nothing falls, and the head is refused as forked. The device keeps the migration
           as settled, also where it lowered nothing or held no pin, and never lowers a pin by it again, so a later
           head below a pin is a rollback as ever. Nobody files one for an active repo, and nothing but an import
           does. What the device had read past the export it

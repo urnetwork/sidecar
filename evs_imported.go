@@ -21,7 +21,10 @@
 //	         as an EvsMoved is judged; its signature; its migration the EvsMoved's; its refs the ones signed; and no pin
 //	         of the repo at a moved head's version with another chain, which is another history and lowers nothing
 //	lower    every pin of the repo past what the export held falls to it at once, one on a ref the export did not hold to
-//	         the ref's start, each kept as a loss with its read records (EvsPinStore.lowerByReseed)
+//	         the ref's start, each kept as a loss with its read records (EvsPinStore.lowerByReseed). A pin the store in
+//	         use goes on from stays, and is no loss: it rose there, on a ref made since, or while no ask was answered.
+//	         That is judged on the store's own heads, listed once, and its log between them and the pin
+//	         (evsImportHeads); heads it does not give are an ask with no answer
 //	once     the device then holds the migration settled (imports/<repo_id> beside the pins), whether it lowered a pin or
 //	         none, and so does one that held no pin of the repo when it first met the merge: the same statement lowers
 //	         no pin ever again, so what evs serves later below a pin is a rollback as it always was
@@ -339,8 +342,9 @@ func (self *EvsClient) readImported(ctx context.Context, repoId Id, refId Id) (*
 	return imported, nil
 }
 
-// Why the import that might explain a head is not known: the ask for it had no answer, or its statement stays above this
-// device's log. It wraps no cause, so that nothing takes a fork told with it for a failure to try again.
+// Why the import that might explain a head is not known: the ask for it, or for the heads it is judged on, had no answer,
+// or its statement stays above this device's log. It wraps no cause, so that nothing takes a fork told with it for a
+// failure to try again.
 type evsImportUnanswered struct {
 	cause error
 	at    time.Time
@@ -373,8 +377,8 @@ func (self *EvsClient) importNotLearned(ctx context.Context, repoId Id, cause er
 	return unanswered
 }
 
-// readImported within the ask's bound: see the file header's unanswered row.
-func (self *EvsClient) askImported(ctx context.Context, repoId Id, refId Id) (*protocol.EvsImported, error) {
+// ctx within one ask's bound, and what lets go of it: see the file header's unanswered row.
+func (self *EvsClient) importAskContext(ctx context.Context) (context.Context, func()) {
 	timeout := self.settings.ImportAskTimeout
 	if deadline, ok := ctx.Deadline(); ok {
 		if left := deadline.Sub(self.clock.Now()); 0 < left {
@@ -382,10 +386,82 @@ func (self *EvsClient) askImported(ctx context.Context, repoId Id, refId Id) (*p
 		}
 	}
 	askCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	stop := self.clock.AfterFunc(timeout, cancel)
-	defer stop()
+	return askCtx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// readImported within the ask's bound.
+func (self *EvsClient) askImported(ctx context.Context, repoId Id, refId Id) (*protocol.EvsImported, error) {
+	askCtx, end := self.importAskContext(ctx)
+	defer end()
 	return self.readImported(askCtx, repoId, refId)
+}
+
+// The heads of the store in use, which an import's lower row judges a pin on: listed for the first pin that asks, and
+// taken unverified, as what is learned of them only keeps a pin where it is.
+type evsImportHeads struct {
+	client *EvsClient
+	repoId Id
+	// by ref, a ref with no version left out; nil before the listing
+	refIdHeads map[Id]*protocol.EvsHeadSummary
+}
+
+// Lists the heads.
+func (self *evsImportHeads) list(ctx context.Context) error {
+	askCtx, end := self.client.importAskContext(ctx)
+	defer end()
+	reply, _, err := self.client.Repo(self.repoId).listRefHeads(askCtx, nil)
+	if err != nil {
+		return err
+	}
+	refIdHeads := map[Id]*protocol.EvsHeadSummary{}
+	for _, head := range reply.GetRefs() {
+		refId, err := IdFromBytes(head.GetRefId())
+		if err != nil {
+			return fmt.Errorf("%w: a listed ref's id", ErrEvsReplyInvalid)
+		}
+		refIdHeads[refId] = head
+	}
+	self.refIdHeads = refIdHeads
+	return nil
+}
+
+// Whether the store goes on from pin, which lies past version, the export's of its ref with chain: its head is the pin's,
+// or lies past it on the pin's history. That is read on the shorter way, from the export's version to the pin or from the
+// pin to the head, a page of the log at a time, each within an ask's bound.
+func (self *evsImportHeads) goOnFrom(ctx context.Context, pin *EvsPin, version uint64, chain [sha256.Size]byte) (bool, error) {
+	if self.refIdHeads == nil {
+		if err := self.list(ctx); err != nil {
+			return false, err
+		}
+	}
+	head := self.refIdHeads[pin.RefId]
+	if head.GetVersion() < pin.Version {
+		return false, nil
+	}
+	headChain, err := EvsChainFromBytes(head.GetChain())
+	if err != nil {
+		return false, fmt.Errorf("%w: a listed head's chain", ErrEvsReplyInvalid)
+	}
+	since, through, reached := version, pin.Version, pin.Chain
+	if head.GetVersion()-pin.Version < pin.Version-version {
+		since, chain, through, reached = pin.Version, pin.Chain, head.GetVersion(), headChain
+	}
+	verifier := self.client.verifier
+	for since < through {
+		next := since + min(through-since, verifier.movedFoldPageCount())
+		pageCtx, end := self.client.importAskContext(ctx)
+		chain, err = verifier.foldMoved(pageCtx, self.repoId, pin.RefId, since, chain, next, nil)
+		end()
+		if err != nil {
+			return false, err
+		}
+		since = next
+	}
+	return chain == reached, nil
 }
 
 // Settles the repo's import where this reply is the first to show it: see the file header. True when the pin of the
@@ -536,6 +612,7 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 	} else if begun != nil {
 		taken = begun
 	}
+	heads := &evsImportHeads{client: self, repoId: repoId}
 	lowered := []*EvsPin{}
 	for _, pin := range pins {
 		version, chain, held := statement.Ref(pin.RefId)
@@ -546,6 +623,11 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 		case version == pin.Version && chain != pin.Chain:
 			return refused(fmt.Errorf("%w: another history of ref %s", ErrEvsHeadForked, pin.RefId))
 		case pin.Version <= version:
+			continue
+		}
+		if stands, err := heads.goOnFrom(ctx, pin, version, chain); err != nil {
+			return self.importNotLearned(ctx, repoId, err)
+		} else if stands {
 			continue
 		}
 		lowered = append(lowered, &EvsPin{RepoId: repoId, RefId: pin.RefId, Version: version, Chain: chain, PinnedAt: now})
