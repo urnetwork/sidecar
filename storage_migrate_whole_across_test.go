@@ -26,6 +26,7 @@ type storageAcrossTestNet struct {
 	holder, next testConfigDevice
 }
 
+// That network, holder designated its store's indexer.
 func newStorageAcrossTestNet(t *testing.T) *storageAcrossTestNet {
 	t.Helper()
 	net := newStorageJoinTestNet(t, "moving network", "designating device")
@@ -45,6 +46,7 @@ func (self *storageAcrossTestNet) designate(device testConfigDevice, from testCo
 	self.net.mustPost(self.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, left)
 }
 
+// The network's store at device.
 func (self *storageAcrossTestNet) store(device testConfigDevice) StorageStoreRef {
 	holderId := device.sidecarId
 	return StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: storageJoinTestGenesis(self.net)}

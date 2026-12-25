@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand"
 	"slices"
 	"testing"
 )
@@ -65,16 +64,16 @@ func FuzzIndexLayoutWrites(f *testing.F) {
 	f.Fuzz(func(t *testing.T, seed int64, shardCount uint8, winnerCount uint8, shape uint8) {
 		settings := DefaultIndexFormatSettings()
 		window, root := testLayoutGround()
-		random := rand.New(rand.NewSource(seed))
+		random := testIndexRandom(seed)
 		documentOf := func(label string, index int) *indexShardDocument {
 			var keys indexKeySet
 			switch shape % 4 {
 			case 1:
-				keys = testRandomKeys(random, 1+random.Intn(40000), 0, indexKeyMax+1)
+				keys = testRandomKeys(random, 1+random.IntN(40000), 0, indexKeyMax+1)
 			case 2:
-				keys = testIndexKeys(random.Intn(0x10000), 1+random.Intn(199000), 1)
+				keys = testIndexKeys(random.IntN(0x10000), 1+random.IntN(199000), 1)
 			default:
-				keys = testRandomKeys(random, 1+random.Intn(300), random.Intn(0x100000), 4096)
+				keys = testRandomKeys(random, 1+random.IntN(300), random.IntN(0x100000), 4096)
 			}
 			document := testLayoutDocument(testIndexId(label, index), keys)
 			if indexDocumentSkipped(keys, document.row, settings) {
@@ -87,7 +86,7 @@ func FuzzIndexLayoutWrites(f *testing.F) {
 		held := []*indexShardDocument{}
 		for n := range int(shardCount % 4) {
 			entries := []*indexLayoutEntry{}
-			for index := range 1 + random.Intn(8) {
+			for index := range 1 + random.IntN(8) {
 				entries = append(entries, &indexLayoutEntry{document: documentOf(fmt.Sprintf("held %d", n), index)})
 			}
 			// a shard a decoder accepts: as much of what was drawn as fits the cap, by take's own search
@@ -106,13 +105,13 @@ func FuzzIndexLayoutWrites(f *testing.F) {
 		extra := []*indexEntry{}
 		taken := map[[indexIdByteCount]byte]bool{}
 		for index := range int(winnerCount % 48) {
-			if 0 < len(held) && random.Intn(3) == 0 {
-				document := held[random.Intn(len(held))]
+			if 0 < len(held) && random.IntN(3) == 0 {
+				document := held[random.IntN(len(held))]
 				if taken[document.key] {
 					continue
 				}
 				taken[document.key] = true
-				if random.Intn(2) == 0 {
+				if random.IntN(2) == 0 {
 					extra = append(extra, &indexEntry{kind: indexEntryTombstone, key: document.key, version: 2, timeSeconds: 1757400100})
 				} else {
 					newer := documentOf("newer", index)
