@@ -18,7 +18,8 @@
 //	          the record's loop from its journal's next try (hookErasures), and one that a kill cut off at the loop's
 //	          next pass. One that is asked for again before anything of it has gone, as while the log's index side is
 //	          away, is the new one's to make: its own journal goes. An expiry of which nothing has gone is left
-//	          to its next pass, not taken up from its journal, since what is kept, and for how long, may have changed
+//	          to its next pass, not taken up from its journal, since what is kept, and for how long, may have changed;
+//	          only one whose entries this process shows as expired already goes on, as no pass of it would name them
 //	refused   what refuses an erasure, a CUT of too many documents or a journaled one in a log whose index takes part,
 //	          is asked before anything else, while its entries still read live, and is not asked again once it passed.
 //	          So a refused erasure leaves nothing behind: its journal goes, and this device's reader shows the entries
@@ -1618,9 +1619,12 @@ func (self *RecordEraser) runSteps(ctx context.Context, journal *recordEraseJour
 		}
 	}
 	unjudged := journal.undrawn() && journal.judges() && !journal.Judged
-	if unjudged && !journal.read && RecordErasureReason(journal.Reason) == RecordErasureReasonRetention {
-		// a pass that failed runs again (record_retention.go), by the policies and the holds of then
-		return nil, self.store.Remove(recordEraseJournalName(journal.ErasureId))
+	if journal.undrawn() && !journal.read && RecordErasureReason(journal.Reason) == RecordErasureReasonRetention {
+		if unjudged || slices.ContainsFunc(journal.EntryIds, func(entryId Id) bool { return !reader.Erased(logId, entryId) }) {
+			// a pass that failed runs again (record_retention.go), by the policies and the holds of then
+			return nil, self.store.Remove(recordEraseJournalName(journal.ErasureId))
+		}
+		// this process shows its entries expired already, and no later pass would name them: it goes on
 	}
 	if !unjudged {
 		mark()
