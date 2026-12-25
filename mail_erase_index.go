@@ -24,7 +24,8 @@
 //	          no device finishes. Where another erasure took the messages meanwhile, no ERASE of this one will end it,
 //	          so the entry goes once the index's erasure set lists nothing of it (IndexEraser.Unlist)
 //	parts     after the first ERASE the index's files go first: IndexEraser.Resume commits the CUT where it is missing,
-//	          then rewrites each index file holding a listed document in CLOSURE and ERASE pairs, whose wait and finish
+//	          and again where a set too full for a late body's CUT lists the message below that body's version, then
+//	          rewrites each index file holding a listed document in CLOSURE and ERASE pairs, whose wait and finish
 //	          are its own arithmetic (§11.13). Then mail's parts re-key each i/ segment (mail_erase_closure.go), the
 //	          last one's ERASE completing the erasure where the index's rewrite left nothing unproven. An erasure with
 //	          no i/ segment and no orphaned CLOSURE left ends with the index's rewrite: its last ERASE completes it,
@@ -341,7 +342,7 @@ func (self *MailEraser) indexParts(ctx context.Context, index *mailEraseIndex, e
 	testHookBarrier("mail.erase.index.before", "")
 	// with nothing left after it, a rewrite that finds no file to rewrite ends the erasure by a completion ERASE
 	resumed, err := index.eraser.Resume(ctx, &IndexResumeArgs{
-		ErasureId: erasure.ErasureId, Role: role, Documents: documents, Complete: last, Completion: last,
+		ErasureId: erasure.ErasureId, Role: role, Documents: documents, Relist: true, Complete: last, Completion: last,
 	})
 	testHookBarrier("mail.erase.index.after", "")
 	switch {

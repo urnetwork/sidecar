@@ -146,7 +146,7 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 	case from.MemberId == self.memberId && self.card != nil:
 		card, err := self.card(from.Name)
 		if errors.Is(err, errAgentSenderUnread) {
-			trust.SenderUnread = true
+			trust.SenderUnread = sidecarHolds
 		} else if err != nil {
 			return nil, err
 		}
@@ -159,7 +159,7 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 		// another member's agent, as a Team inbox's writer: its repo by the label (QD-1434)
 		labeled, err := self.labeled(from.MemberId, from.Name, from.RepoId)
 		if errors.Is(err, errAgentSenderUnread) {
-			trust.SenderUnread = true
+			trust.SenderUnread = sidecarHolds
 		} else if err != nil {
 			return nil, err
 		}

@@ -96,9 +96,9 @@ func TestDirectCompletionCapturesPrivateReceiptReference(t *testing.T) {
 			if sample.streamOnly {
 				wantUsage = InferUsage{InputTokens: 99, chargeUnknown: true}
 			}
-			// it names the version the broker authorized the call under and its request id (DESIGN-COMPUTE 6.8)
-			wantUsage.catalogVersion, wantUsage.requestId = result.catalogVersion, plan.requestId
-			if usage.catalogVersion == 0 || usage.requestId == (Id{}) || *usage != wantUsage {
+			// it names the version the broker authorized the call under (DESIGN-COMPUTE 6.8)
+			wantUsage.catalogVersion = result.catalogVersion
+			if usage.catalogVersion == 0 || *usage != wantUsage {
 				t.Fatalf("the ordinary usage changed: %+v, not %+v", *usage, wantUsage)
 			}
 			ref := inferDirectReceiptOf(recorderCtx)
@@ -153,8 +153,8 @@ func TestDirectReceiptKeepsPendingStreamBudget(t *testing.T) {
 				result.end.Receipt = nil
 				wantUsage = InferUsage{InputTokens: 99, chargeUnknown: true}
 			}
-			// it names the version the broker authorized the call under and its request id (DESIGN-COMPUTE 6.8)
-			wantUsage.catalogVersion, wantUsage.requestId = result.catalogVersion, plan.requestId
+			// it names the version the broker authorized the call under (DESIGN-COMPUTE 6.8)
+			wantUsage.catalogVersion = result.catalogVersion
 			if wantUsage.catalogVersion == 0 {
 				t.Fatal("the authorized call has no catalog version")
 			}

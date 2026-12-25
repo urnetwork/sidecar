@@ -60,10 +60,8 @@ type harnessJob struct {
 	finished     time.Time
 	revision     uint64
 	lastStatus   string
-	// the result is in the conversation, whether the run has recorded what it did, and whether the model answered after
-	// that
+	// the result is in the conversation, and whether the model answered after that
 	consumed bool
-	recorded bool
 	read     bool
 	// the open thread that keeps the result until the model reads it
 	threadId Id

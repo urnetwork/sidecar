@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	mathrand "math/rand/v2"
 	"net/netip"
 	"testing"
 	"time"
@@ -344,6 +345,71 @@ func TestADeviceKeepsItsAddressWhileItsRolesRangeIsFull(t *testing.T) {
 	}
 	if ipv4, err := view.drawMove(plan, world.hostId, nil); !view.moveDue(world.hostId) || !errors.Is(err, ErrTeamRoleRangeFull) {
 		t.Fatalf("with no address outside the ranges it moves to %s: %v", bridgeAddressOf(ipv4), err)
+	}
+}
+
+// A move that another device's claim comes before in the log is void, and moved the log itself: the device files no other
+// until AddressMoveRetryInterval passed, however often the log moves, and then moves.
+func TestAVoidMoveIsNotFiledAgainAtOnce(t *testing.T) {
+	world := newTestBridgeMoveWorld(t, false)
+	ctx := context.Background()
+	old := world.claim()
+	other := world.net.device("another device in the role's range", world.member)
+	world.net.admitDevice(world.laptop, other, 0)
+	world.features = AuthFeatureAddressMoves
+	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	view := world.view()
+	plan, err := NewBridgeAddressPlan(view.block, view.ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := [32]byte{0x31}
+	drawn, err := view.drawMove(plan, world.hostId, mathrand.NewChaCha8(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.filer.random = mathrand.NewChaCha8(seed)
+	world.api.beforePost = func() {
+		world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, world.net.bridgeAddress(other, drawn))
+	}
+	posted := world.api.postCount()
+	for look := range 3 {
+		if retry := world.filer.keepAddress(ctx); retry != time.Minute || world.api.postCount() != posted+1 ||
+			world.held(world.hostId) != old || world.held(other.sidecarId) != bridgeAddressOf(drawn) {
+			t.Fatalf("look %d: it retries in %s after %d posts and holds %s", look, retry, world.api.postCount()-posted, world.held(world.hostId))
+		}
+	}
+	world.clock.advance(time.Minute)
+	if retry := world.filer.keepAddress(ctx); retry != 0 || !testBridgeMoveRange.Contains(world.held(world.hostId)) {
+		t.Fatalf("a minute later it retries in %s and holds %s", retry, world.held(world.hostId))
+	}
+}
+
+// An address of the upper /17 that a device left is no way back while the lower /17 has room, where the log takes no claim
+// of one: the move there would be void at every look.
+func TestAnUpperAddressIsNoWayBackWhileTheLowerHalfHasRoom(t *testing.T) {
+	world := newTestBridgeMoveWorld(t, false)
+	world.claim()
+	world.features = AuthFeatureAddressMoves
+	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	world.filer.keepAddress(context.Background())
+	world.change(&TeamRoleChange{Name: "contractors", RemovePeople: []string{"m@acme.example"}})
+	view := world.view()
+	if !view.moveDue(world.hostId) {
+		t.Fatal("no move is due out of the role's range")
+	}
+	upper := bridgeUpperHostBits + 5
+	view.ledger.tombstones = []*BridgeLedgerTombstone{{SidecarId: world.hostId, HostBits: upper}}
+	plan, err := NewBridgeAddressPlan(view.block, view.ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ipv4, err := view.drawMove(plan, world.hostId, nil); err != nil || bridgeUpperHostBits <= ipv4&0xffff {
+		t.Errorf("it moves back to %s, which the log takes from nobody: %v", bridgeAddressOf(ipv4), err)
+	}
+	view.ledger.lowerCount = bridgeLowerHostCount
+	if ipv4, own := view.ownTombstone(world.hostId); !own || ipv4&0xffff != upper {
+		t.Errorf("with the lower half full its own address there is %s, %t", bridgeAddressOf(ipv4), own)
 	}
 }
 

@@ -334,6 +334,8 @@ func runUrBridgeExpose(ctx context.Context, cli *urCli, params *sidecar.DaemonBr
 		cli.printf("exposed    port %d, rule %s\n", params.Port, reply.RuleId)
 	case params.Exit:
 		cli.printf("exposed    this host as an exit, rule %s\n", reply.RuleId)
+	case reply.Exposed != "":
+		cli.printf("exposed    %s as %s, rule %s\n", strings.Join(params.Prefixes, ", "), reply.Exposed, reply.RuleId)
 	default:
 		cli.printf("exposed    %s, rule %s\n", strings.Join(params.Prefixes, ", "), reply.RuleId)
 	}
@@ -526,6 +528,9 @@ func printUrBridgeStatus(cli *urCli, reply *sidecar.DaemonBridgeStatusReply) {
 	}
 	for _, rule := range list.Rules {
 		what := strings.Join(append(append([]string{}, rule.Prefixes...), rule.Ports...), " ")
+		if rule.Exposed != "" {
+			what += " as " + rule.Exposed
+		}
 		owner := rule.Owner.String()
 		if rule.Own {
 			owner = "this host"

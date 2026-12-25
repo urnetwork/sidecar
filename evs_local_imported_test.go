@@ -6,6 +6,9 @@ package sidecar
 
 import (
 	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -212,6 +215,40 @@ func TestEvsLocalSyncCountsATipKeptBeforeAStop(t *testing.T) {
 	}
 	if records, _, err := device.test.client.writeQueue().aside(); err != nil || len(records) != 1 {
 		t.Errorf("the git pushes set aside: %+v %v", records, err)
+	}
+}
+
+// The tips a mount keeps of many refs at once are each counted once, and an import settled meanwhile stands beside them.
+func TestEvsImportCountsTheTipsKeptAtOnce(t *testing.T) {
+	const refCount = 16
+	client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	repoId, taken := evsTestId("repo"), &EvsImportTaken{MigrationId: evsTestId("first migration"), Settled: true}
+	for index := range refCount {
+		taken.Losses = append(taken.Losses, &EvsImportLoss{RefId: evsTestId(fmt.Sprint("ref ", index)), FromVersion: 2, Version: 1})
+	}
+	if err := client.pins.keepImport(repoId, taken); err != nil {
+		t.Fatal(err)
+	}
+	start, done := make(chan struct{}), make(chan error)
+	for _, loss := range taken.Losses {
+		go func() {
+			<-start
+			err := client.pins.countKeptTip(repoId, taken.MigrationId, loss.RefId)
+			done <- errors.Join(err, client.pins.countKeptTip(repoId, taken.MigrationId, loss.RefId))
+		}()
+	}
+	go func() {
+		<-start
+		done <- client.pins.keepImport(repoId, &EvsImportTaken{MigrationId: evsTestId("second migration"), Settled: true})
+	}()
+	close(start)
+	for range refCount + 1 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if imports, err := client.pins.Imports(repoId); err != nil || len(imports) != 2 || imports[0].KeptCount != refCount {
+		t.Errorf("the imports: %+v %v", imports, err)
 	}
 }
 
