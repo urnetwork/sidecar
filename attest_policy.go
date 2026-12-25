@@ -49,7 +49,7 @@ import (
 	"unicode/utf8"
 )
 
-// What a refused policy or ticket wraps: a signature, certificate, namespace, root or format this build does not take.
+// What a refused policy or ticket wraps: a signature, key, namespace or format this build does not take.
 // Each refusal also wraps the reason's own error, and its message names the reason, never the bytes.
 var ErrComputePolicyRefused = errors.New("compute policy refused")
 
@@ -171,9 +171,9 @@ type ComputePolicy struct {
 	ignoredOptional []string
 	// The bytes the signature covers, exactly as verified.
 	document []byte
-	// The armored SSHSIG over them.
+	// The detached signature over them (attest_policy_signature.go).
 	signature []byte
-	// The certified key that signed.
+	// The keys that signed, and when.
 	signer ComputePolicySigner
 }
 
@@ -493,16 +493,19 @@ type ComputePolicyRevoked struct {
 	GpuSerials []string             `json:"gpu_serials"`
 }
 
-// The certified key a policy or ticket was signed by, for status and logs: the release key certified it.
+// The keys a policy or ticket was signed by, and whose they are.
 type ComputePolicySigner struct {
-	// The certificate's key id, as the ceremony named it.
-	KeyId string
-	// The certificate's serial.
-	Serial uint64
-	// SHA256:<base64> of the certified key, as ssh-keygen -l prints it.
-	Fingerprint string
-	// The namespace it signed under.
+	// The Ed25519 key's id, as SHA256SUMS.sigs names it (releasesig.KeyId).
+	Ed25519KeyId string
+	// The ML-DSA-87 key's id.
+	MlDsa87KeyId string
+	// When they signed.
+	SignedAt time.Time
+	// The namespace they signed under.
 	Namespace string
+	// Whether they are the build machine's, not the owner's release keys. Its tickets are held to
+	// BuilderTicketBatchMaxLifetime.
+	Builder bool
 }
 
 // The bytes the signature covers, a copy.
@@ -510,7 +513,7 @@ func (self *ComputePolicy) Document() []byte {
 	return bytes.Clone(self.document)
 }
 
-// The armored signature, a copy.
+// The detached signature, a copy.
 func (self *ComputePolicy) Signature() []byte {
 	return bytes.Clone(self.signature)
 }

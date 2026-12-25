@@ -416,6 +416,8 @@ type testDirectPathOptions struct {
 	egress   func(provider *computetest.FakeInferenceProvider) sidecar.ServiceEgressDialer
 	// the settlement keeper on the world's clock in place of the recording one
 	settlement func(clock *sidecartest.FakeClock) sidecar.InferDirectSettlement
+	// the policy's gate on the world's clock in place of the test's
+	gate func(clock *sidecartest.FakeClock) sidecar.InferDirectGate
 }
 
 func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testDirectPathWorld {
@@ -491,10 +493,14 @@ func newTestDirectPathWorld(t *testing.T, options *testDirectPathOptions) *testD
 	if options.settlement != nil {
 		settlement = options.settlement(clock)
 	}
+	var gate sidecar.InferDirectGate = world.gate
+	if options.gate != nil {
+		gate = options.gate(clock)
+	}
 	path, err := sidecar.NewInferDirectPath(&sidecar.InferDirectPathArgs{
 		Settings:   settings,
 		Broker:     world.broker,
-		Gate:       world.gate,
+		Gate:       gate,
 		Salts:      salts,
 		Egress:     egress,
 		Meter:      options.meter,

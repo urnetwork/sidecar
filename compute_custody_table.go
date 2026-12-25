@@ -130,15 +130,15 @@ var computeCustodyTable = []*computeCustodyRow{
 	{
 		key:       "the compute-policy key; the staging key",
 		designKey: "compute-policy key",
-		holder:    "two of the compute-policy key's four holders sign, on hardware tokens, under the release key's certificate (DESIGN §2.6); the staging key on the CI host (§5.4)",
-		misuse:    "two of its holders; the staging key's holder, whose policies only staging and CI builds verify",
+		holder:    "no key of its own: the two keys that sign the apps' releases, on the owner's release Mac, sign it too, under a namespace for each (§5.4)",
+		misuse:    "whoever controls the release Mac, alone",
 		held:      computeCustodyHeldOffDevice,
 		area:      "ATTEST",
 	},
 	{
 		key:       "unreleased freshness tickets",
 		designKey: "Unreleased freshness tickets",
-		holder:    "a ticket host apart from the policy's serving path and the broker, which posts each on its day (§5.4)",
+		holder:    "the release Mac, apart from the policy's serving path and the broker, which posts each on its day (§5.4)",
 		misuse:    "whoever takes it and the serving path both: a revocation withheld up to 14 days",
 		held:      computeCustodyHeldOffDevice,
 		area:      "ATTEST",

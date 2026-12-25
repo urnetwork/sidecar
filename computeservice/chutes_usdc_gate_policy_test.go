@@ -5,37 +5,33 @@ package computeservice
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
 	"os"
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// Makes one ephemeral signer for the policy fixture.
-func newTestChutesUsdcPolicySigner(t *testing.T) ssh.Signer {
+// Makes one ephemeral pair of release keys for the policy fixture.
+func newTestChutesUsdcPolicyKeys(t *testing.T) *sidecar.ComputePolicySigningKeys {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	var seed [32]byte
+	if _, err := rand.Read(seed[:]); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := sidecar.NewComputePolicySigningKeys(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := ssh.NewSignerFromKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signer
+	return keys
 }
 
 // Signs the existing TEE policy format with test keys under the verifier's namespace.
 func testSignedChutesUsdcPolicy(t *testing.T, now time.Time, verifier *sidecar.ComputePolicyVerifier,
-	release ssh.Signer, key ssh.Signer, includeChutes bool) ([]byte, []byte) {
+	release *sidecar.ComputePolicySigningKeys, includeChutes bool) ([]byte, []byte) {
 	t.Helper()
 	fixture, err := os.ReadFile("../testdata/attest/policy/policy.json")
 	if err != nil {
@@ -72,25 +68,11 @@ func testSignedChutesUsdcPolicy(t *testing.T, now time.Time, verifier *sidecar.C
 		t.Fatal(err)
 	}
 
-	certificate := &ssh.Certificate{
-		Key:             key.PublicKey(),
-		CertType:        ssh.UserCert,
-		KeyId:           "test-chutes-usdc-policy",
-		ValidPrincipals: []string{verifier.Namespace()},
-		ValidAfter:      uint64(now.Add(-time.Hour).Unix()),
-		ValidBefore:     uint64(now.Add(24 * time.Hour).Unix()),
-	}
-	if err := certificate.SignCert(rand.Reader, release); err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewCertSigner(certificate, key)
+	signatures, err := release.Sign(rand.Reader, verifier.Namespace(), now, document)
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature, err := sidecar.ComputeSshsigSign(rand.Reader, signer, verifier.Namespace(), document)
-	if err != nil {
-		t.Fatal(err)
-	}
+	signature := signatures[0]
 	if _, err := verifier.Verify(document, signature, now); err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +91,10 @@ func TestComputeChutesUsdcGateChecksCurrentSignedPolicy(t *testing.T) {
 		technicalModelId: "chute-test-0001",
 	}
 	gate := authorities.gate(account, clock.Now)
-	release := newTestChutesUsdcPolicySigner(t)
-	policyKey := newTestChutesUsdcPolicySigner(t)
-	runtimeRoots := []ssh.PublicKey{release.PublicKey()}
+	release := newTestChutesUsdcPolicyKeys(t)
+	runtimeRoots := release.Public()
 	verifier := sidecar.NewComputePolicyVerifierForTest(sidecar.DefaultAttestSettings(), runtimeRoots, false)
-	document, signature := testSignedChutesUsdcPolicy(t, now, verifier, release, policyKey, true)
+	document, signature := testSignedChutesUsdcPolicy(t, now, verifier, release, true)
 
 	if gate.eligible(ctx, verifier, document, signature) {
 		t.Fatal("signed model policy substituted for both gate checks")
@@ -131,12 +112,12 @@ func TestComputeChutesUsdcGateChecksCurrentSignedPolicy(t *testing.T) {
 		t.Fatal("unsigned or changed policy was accepted")
 	}
 	stagingVerifier := sidecar.NewComputePolicyVerifierForTest(sidecar.DefaultAttestSettings(), runtimeRoots, true)
-	stagingDocument, stagingSignature := testSignedChutesUsdcPolicy(t, now, stagingVerifier, release, policyKey, true)
+	stagingDocument, stagingSignature := testSignedChutesUsdcPolicy(t, now, stagingVerifier, release, true)
 	if gate.eligible(ctx, stagingVerifier, stagingDocument, stagingSignature) ||
 		gate.eligible(ctx, verifier, stagingDocument, stagingSignature) {
 		t.Fatal("staging policy was accepted for production")
 	}
-	withdrawnDocument, withdrawnSignature := testSignedChutesUsdcPolicy(t, now, verifier, release, policyKey, false)
+	withdrawnDocument, withdrawnSignature := testSignedChutesUsdcPolicy(t, now, verifier, release, false)
 	if gate.eligible(ctx, verifier, withdrawnDocument, withdrawnSignature) {
 		t.Fatal("signed policy omitting Chutes left Chutes eligible")
 	}
@@ -164,10 +145,9 @@ func TestComputeChutesUsdcGateRefusesSignedPolicyExpiringDuringVerification(t *t
 		technicalModel:   "test-model-27b",
 		technicalModelId: "chute-test-0001",
 	}
-	release := newTestChutesUsdcPolicySigner(t)
-	policyKey := newTestChutesUsdcPolicySigner(t)
-	verifier := sidecar.NewComputePolicyVerifierForTest(sidecar.DefaultAttestSettings(), []ssh.PublicKey{release.PublicKey()}, false)
-	document, signature := testSignedChutesUsdcPolicy(t, now, verifier, release, policyKey, true)
+	release := newTestChutesUsdcPolicyKeys(t)
+	verifier := sidecar.NewComputePolicyVerifierForTest(sidecar.DefaultAttestSettings(), release.Public(), false)
+	document, signature := testSignedChutesUsdcPolicy(t, now, verifier, release, true)
 
 	gate := authorities.gate(account, clock.Now)
 	if !gate.eligible(ctx, verifier, document, signature) {

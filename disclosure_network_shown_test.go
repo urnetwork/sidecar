@@ -165,7 +165,7 @@ func (self *testNetworkDisclosureReview) showVersionFour() {
 	if bytes.Equal(document, changed) {
 		self.t.Fatal("the fixture did not find the disclosure to advance")
 	}
-	signed := testAttestSign(self.t, self.attest.keys.policy, ComputePolicyNamespace, changed)
+	signed := testAttestSign(self.t, self.attest.keys.release, ComputePolicyNamespace, changed)
 	if _, err := self.policies.Offer(changed, signed); err != nil {
 		self.t.Fatal(err)
 	}

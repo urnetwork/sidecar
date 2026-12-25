@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 // The pipeline's default leaves transport unsignable, and a builder keeps whichever value its settings give, the
@@ -71,9 +69,9 @@ func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 	release.ApprovedIdentities = append(release.ApprovedIdentities, "teeearlier")
 
 	for _, staging := range []bool{false, true} {
-		signer, namespace := keys.policy, ComputePolicyNamespace
+		namespace := ComputePolicyNamespace
 		if staging {
-			signer, namespace = keys.staging, ComputePolicyStagingNamespace
+			namespace = ComputePolicyStagingNamespace
 		}
 		newBuilder := func(signable bool) *ComputePolicyBuilder {
 			settings := DefaultComputePolicyBuildSettings()
@@ -82,7 +80,7 @@ func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 				Settings:          settings,
 				Staging:           staging,
 				ProductionRelease: release,
-				ReleaseKeys:       []ssh.PublicKey{keys.release.PublicKey()},
+				ReleaseKeys:       keys.releaseKeys(),
 				Clock:             newTestAttestClock(testAttestNow),
 			})
 		}
@@ -122,9 +120,9 @@ func TestPolicyBuilderRefusesTeeTransportUntilReadersShip(t *testing.T) {
 		if _, err := enabled.CheckSignable(built.Document); err != nil {
 			t.Fatalf("%s: %v", namespace, err)
 		}
-		signature := testAttestSign(t, signer, namespace, built.Document)
+		signature := testAttestSign(t, keys.release, namespace, built.Document)
 		for _, verifier := range []*ComputePolicyBuilder{enabled, guarded} {
-			verified, err := verifier.Verify(built.Document, signature, testAttestCertificateOf(t, signer))
+			verified, err := verifier.Verify(built.Document, signature)
 			if err != nil {
 				t.Fatalf("%s: a signed policy carrying transport did not verify: %v", namespace, err)
 			}

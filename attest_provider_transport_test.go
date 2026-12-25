@@ -157,8 +157,8 @@ func TestPolicyBuilderPreservesTeeTransport(t *testing.T) {
 	if _, err := builder.CheckSignable(build.Document); err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document)
-	if _, err := guarded.Verify(build.Document, signature, testAttestCertificateOf(t, keys.policy)); err != nil {
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, build.Document)
+	if _, err := guarded.Verify(build.Document, signature); err != nil {
 		t.Fatalf("the signing gate prevented verification of a valid signature: %v", err)
 	}
 	verified, err := keys.verifier(false).Verify(build.Document, signature, testAttestNow)
