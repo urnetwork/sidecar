@@ -628,7 +628,11 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	lines := urMemberRevokePlanLines(plan)
 	switch {
 	case unread:
-		lines = []string{fmt.Sprintf("remove member %s: this device can't tell what goes with them, so a shared inbox may lose its keys for good with their devices: %s", memberId, err)}
+		lines = []string{
+			fmt.Sprintf("remove member %s: this device can't tell what goes with them, so a shared inbox may lose its keys for good with their devices: %s", memberId, err),
+			"  " + sidecar.MemberRemovalNotice,
+			"  the server denies the member at once; the signed MemberRevoke, which revokes their devices, is the removal, and is owed until this device can read the team's log",
+		}
 	case unlogged:
 		lines = []string{fmt.Sprintf("remove member %s: the team's log holds nothing of them, so no device is revoked and nothing is signed; the server ends what it gave them", memberId)}
 	}
@@ -685,7 +689,12 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	}{}
 	err = urAdminRun(ctx, cli, options, command, denied)
 	refusal := &urAdminRefusal{}
+	// neither the log, which wasn't read, nor the server knows the member: one removed already, or an id that is wrong
+	var unknown error
 	switch {
+	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember && unread:
+		unknown = err
+		cli.printf("the server has no member %s: they were removed before, or the id is wrong; `ur admin members` lists the members\n", memberId)
 	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember && !unlogged:
 		// denied already, by an earlier removal or SCIM's active=false: the signature is what is owed
 		cli.printf("the server had denied member %s already\n", memberId)
@@ -707,7 +716,10 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	err = cli.callDaemon(ctx, urMethodAdminMemberAct, params, true, act)
 	if urMemberUnlogged(err) {
 		// asked all the same, since an admission can land beside the denial: the log holds nothing of them, so none is owed
-		return nil
+		return unknown
+	}
+	if err != nil && unknown != nil {
+		return fmt.Errorf("nothing changed now, but if they were removed before, a MemberRevoke may be owed, and until it lands members still encrypt to any device of theirs; run this again: %w", err)
 	}
 	if err != nil && (unlogged || unread) {
 		return fmt.Errorf("the server's denial stands, but a MemberRevoke may be owed, and until it lands members still encrypt to any device of theirs; run this again: %w", err)

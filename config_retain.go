@@ -76,8 +76,7 @@ func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
 	point := state.RetentionPoint()
 	if self.keptFrom < point {
 		dropCount := min(int(point-self.keptFrom), len(self.kept))
-		self.kept = append([]*configKeptEntry(nil), self.kept[dropCount:]...)
-		self.keptFrom = point
+		self.setKept(append([]*configKeptEntry(nil), self.kept[dropCount:]...), point)
 	}
 	if state.chainsFrom < point && point <= state.n {
 		state.chains = slices.Clone(state.chains[point-state.chainsFrom:])
