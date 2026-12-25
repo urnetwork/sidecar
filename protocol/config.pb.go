@@ -45,6 +45,9 @@ const (
 	IndexerScope_INDEXER_SCOPE_UNSPECIFIED IndexerScope = 0
 	IndexerScope_INDEXER_SCOPE_NETWORK     IndexerScope = 1
 	IndexerScope_INDEXER_SCOPE_MEMBER      IndexerScope = 2
+	// no indexer: the network's storage belongs to the hosted store, and what hasn't arrived there is with the subject,
+	// whose store it was (§7.9's upgrade row). store and services empty
+	IndexerScope_INDEXER_SCOPE_HOSTED IndexerScope = 3
 )
 
 // Enum value maps for IndexerScope.
@@ -53,11 +56,13 @@ var (
 		0: "INDEXER_SCOPE_UNSPECIFIED",
 		1: "INDEXER_SCOPE_NETWORK",
 		2: "INDEXER_SCOPE_MEMBER",
+		3: "INDEXER_SCOPE_HOSTED",
 	}
 	IndexerScope_value = map[string]int32{
 		"INDEXER_SCOPE_UNSPECIFIED": 0,
 		"INDEXER_SCOPE_NETWORK":     1,
 		"INDEXER_SCOPE_MEMBER":      2,
+		"INDEXER_SCOPE_HOSTED":      3,
 	}
 )
 
@@ -4024,11 +4029,12 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\vreleased_at\x18\x04 \x01(\x04R\n" +
 	"releasedAt\x12\x1f\n" +
 	"\vreleased_ms\x18\x05 \x01(\x03R\n" +
-	"releasedMs*b\n" +
+	"releasedMs*|\n" +
 	"\fIndexerScope\x12\x1d\n" +
 	"\x19INDEXER_SCOPE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15INDEXER_SCOPE_NETWORK\x10\x01\x12\x18\n" +
-	"\x14INDEXER_SCOPE_MEMBER\x10\x02*\x83\x01\n" +
+	"\x14INDEXER_SCOPE_MEMBER\x10\x02\x12\x18\n" +
+	"\x14INDEXER_SCOPE_HOSTED\x10\x03*\x83\x01\n" +
 	"\x0eIndexerService\x12\x1f\n" +
 	"\x1bINDEXER_SERVICE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14INDEXER_SERVICE_MAIL\x10\x01\x12\x1a\n" +
