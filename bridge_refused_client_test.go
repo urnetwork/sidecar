@@ -1,0 +1,263 @@
+//go:build !ios_extension && !sidecar_http
+
+// The refused clients' lookup (bridge_refused_client.go): a device that paired again is admitted under its new client at
+// the host's first refusal of it, an api that does not answer is asked again, and a client that is not the delegation's
+// device's is alarmed once and binds nothing.
+
+package sidecar
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A device role that tells of the clients it refused: the component test's sink, with the callback a bridge keeps.
+type testBridgeRefusingSink struct {
+	*testBridgeSink
+
+	refusedLock sync.Mutex
+	callback    BridgeRefusedClientFunction
+}
+
+var _ BridgeRefusedClientSource = (*testBridgeRefusingSink)(nil)
+
+func (self *testBridgeRefusingSink) AddRefusedClientCallback(callback BridgeRefusedClientFunction) func() {
+	self.refusedLock.Lock()
+	defer self.refusedLock.Unlock()
+	self.callback = callback
+	return func() {
+		self.refusedLock.Lock()
+		defer self.refusedLock.Unlock()
+		self.callback = nil
+	}
+}
+
+// Refuses clientId's contract as the bridge does, answering whether anybody was told.
+func (self *testBridgeRefusingSink) refuse(clientId Id, sidecarId Id) bool {
+	callback := func() BridgeRefusedClientFunction {
+		self.refusedLock.Lock()
+		defer self.refusedLock.Unlock()
+		return self.callback
+	}()
+	if callback == nil {
+		return false
+	}
+	callback(clientId, sidecarId)
+	return true
+}
+
+// The client ids the state in force gives sidecarId, ascending.
+func (self *testBridgeRefusingSink) clientIds(t *testing.T, sidecarId Id) []Id {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	rules := &bridge.BridgeRules{}
+	if err := proto.Unmarshal(self.installed.GetRules(), rules); err != nil {
+		t.Fatal(err)
+	}
+	clientIds := []Id{}
+	for _, clientId := range testBridgeCompileSubject(rules, sidecarId).GetClientIds() {
+		clientIds = append(clientIds, Id(clientId))
+	}
+	return clientIds
+}
+
+// Api's identity routes: each sidecar's current binding, and each client's own.
+type testBridgeIdentities struct {
+	events *testBridgeEvents
+
+	stateLock sync.Mutex
+	current   map[Id][]byte
+	byClient  map[Id]testBridgeIdentityAnswer
+	// answers to the lookups by client that api fails before it answers one
+	failures int
+}
+
+type testBridgeIdentityAnswer struct {
+	sidecarId Id
+	signed    []byte
+}
+
+// Binds device to a client of its own at a generation, as a pairing does, and answers the client.
+func (self *testBridgeIdentities) pair(t *testing.T, networkId Id, device testConfigDevice, clientLabel string, generation int64) Id {
+	t.Helper()
+	clientId := testConfigId(clientLabel)
+	signed, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: networkId, SidecarId: device.sidecarId, ClientId: clientId, Generation: generation, IssuedAt: time.UnixMilli(testConfigStartMs),
+	}, device.key.Seed(), testConfigDeviceKey(clientLabel).Seed())
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.current[device.sidecarId] = signed
+	self.byClient[clientId] = testBridgeIdentityAnswer{sidecarId: device.sidecarId, signed: signed}
+	return clientId
+}
+
+func (self *testBridgeIdentities) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	answer := testBridgeIdentityAnswer{}
+	if name, ok := strings.CutPrefix(request.URL.Path, "/sidecar/identity/"); ok {
+		sidecarId, err := ParseId(name)
+		if err != nil {
+			return nil, err
+		}
+		answer = testBridgeIdentityAnswer{sidecarId: sidecarId, signed: self.current[sidecarId]}
+	} else {
+		clientId, err := ParseId(request.URL.Query().Get("client_id"))
+		if err != nil {
+			return nil, err
+		}
+		self.events.add("lookup " + clientId.String())
+		if 0 < self.failures {
+			self.failures -= 1
+			return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+		}
+		answer = self.byClient[clientId]
+	}
+	binding, err := VerifySidecarIdentityBinding(answer.signed)
+	if err != nil {
+		return testApiAnswer(http.StatusNotFound, map[string]string{"error": "not found"})
+	}
+	return testApiAnswer(http.StatusOK, map[string]any{
+		"sidecar_id":          answer.sidecarId,
+		"identity_public_key": binding.IdentityPublicKey,
+		"identity_alg":        "mldsa65-ed25519",
+		"status":              "active",
+		"binding":             answer.signed,
+	})
+}
+
+// A host's component serving a generation, whose compile holds the peer's first client.
+func newTestBridgeRefusals(t *testing.T) (*testBridgeComponentWorld, *BridgeComponent, *testBridgeRefusingSink, *testBridgeIdentities, Id) {
+	t.Helper()
+	world := newTestBridgeComponentWorld(t)
+	// a wait no other loop on the world's clock arms
+	world.settings.CompileRetryInterval = 7*time.Second + time.Millisecond
+	sink := &testBridgeRefusingSink{testBridgeSink: world.sink}
+	identities := &testBridgeIdentities{events: world.events, current: map[Id][]byte{}, byClient: map[Id]testBridgeIdentityAnswer{}}
+	firstClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's first client", 1)
+	component := world.component()
+	if err := component.SetDeviceRole(sink); err != nil {
+		t.Fatal(err)
+	}
+	env, end := world.generation()
+	t.Cleanup(end)
+	env.SidecarApi = newTestSidecarApi(t, identities)
+	if err := component.Attach(env); err != nil {
+		t.Fatal(err)
+	}
+	world.events.waitFor(t, "a state with the peer's first client", func(event string) bool {
+		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, world.peer.sidecarId), []Id{firstClientId})
+	})
+	return world, component, sink, identities, firstClientId
+}
+
+// How many of the events so far start with prefix.
+func testBridgeEventCount(world *testBridgeComponentWorld, prefix string) int {
+	count := 0
+	for _, event := range world.events.list() {
+		if strings.HasPrefix(event, prefix) {
+			count += 1
+		}
+	}
+	return count
+}
+
+// A laptop whose desktop app opens over its running `ur daemon` pairs again and takes a new client, which nothing in
+// the log tells (NET-1's desktop leg). The host's first refusal of that client has the next state bind it to the laptop
+// beside the first, whose contracts may still stand, though the refresh of current bindings is hours away; and where
+// api does not answer the lookup, the host asks again by itself.
+func TestADevicePairedAgainIsBoundAtItsFirstRefusal(t *testing.T) {
+	world, component, sink, identities, firstClientId := newTestBridgeRefusals(t)
+	pairedClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's second client", 2)
+	want := []Id{firstClientId, pairedClientId}
+	slices.SortFunc(want, Id.Cmp)
+	if !sink.refuse(pairedClientId, world.peer.sidecarId) {
+		t.Fatal("the component takes no refused client")
+	}
+	world.events.waitFor(t, "a state with both of the peer's clients", func(event string) bool {
+		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, world.peer.sidecarId), want)
+	})
+
+	// a third pairing, with an api that is away twice
+	thirdClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's third client", 3)
+	want = append(want, thirdClientId)
+	slices.SortFunc(want, Id.Cmp)
+	func() {
+		identities.stateLock.Lock()
+		defer identities.stateLock.Unlock()
+		identities.failures = 2
+	}()
+	for 0 < len(world.clock.armed) {
+		<-world.clock.armed
+	}
+	sink.refuse(thirdClientId, world.peer.sidecarId)
+	for _, retry := range []time.Duration{world.settings.CompileRetryInterval, 2 * world.settings.CompileRetryInterval} {
+		timeout := time.After(testScaled(time.Minute))
+		for armed := time.Duration(0); armed != retry; {
+			select {
+			case armed = <-world.clock.armed:
+			case <-timeout:
+				t.Fatalf("no lookup waits %s to be tried again", retry)
+			}
+		}
+		world.clock.Advance(retry)
+	}
+	world.events.waitFor(t, "a state with the peer's three clients", func(event string) bool {
+		return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, world.peer.sidecarId), want)
+	})
+	if alarm := world.events.index(func(event string) bool { return strings.HasPrefix(event, "alarm ") }); alarm != -1 {
+		t.Errorf("an alarm for a device that paired again: %v", world.events.list())
+	}
+
+	component.Close()
+	if sink.refuse(pairedClientId, world.peer.sidecarId) {
+		t.Error("a closed component still takes refused clients")
+	}
+}
+
+// A client that is not the device's whose delegation its contract carried raises principal_mismatch once however often
+// it is refused, and no state follows: one api knows nothing of, and one api gives another device.
+func TestARefusedClientOfNoDeviceIsAlarmedAndBindsNothing(t *testing.T) {
+	world, component, sink, identities, firstClientId := newTestBridgeRefusals(t)
+	hostClientId := identities.pair(t, world.net.networkId, world.host, "the host's client", 1)
+	nobodysClientId := testConfigId("a client of nobody")
+	world.settle(component)
+	stateCount := testBridgeEventCount(world, "state ")
+	awaitCount := func(prefix string, count int) {
+		t.Helper()
+		world.events.waitFor(t, prefix, func(event string) bool { return count <= testBridgeEventCount(world, prefix) })
+	}
+	alarm := "alarm " + string(SidecarBridgeAlarmPrincipalMismatch)
+	for i, clientId := range []Id{nobodysClientId, hostClientId} {
+		sink.refuse(clientId, world.peer.sidecarId)
+		// raised once the client waits no more, so the next refusal is looked up again
+		awaitCount(alarm, i+1)
+		sink.refuse(clientId, world.peer.sidecarId)
+		awaitCount("lookup "+clientId.String(), 2)
+	}
+	// the fetcher looks up one client at a time, so the pass before this lookup's has ended
+	sink.refuse(nobodysClientId, world.peer.sidecarId)
+	awaitCount("lookup "+nobodysClientId.String(), 3)
+	world.settle(component)
+	if count := testBridgeEventCount(world, alarm); count != 2 {
+		t.Errorf("%d principal_mismatch alarms for two clients refused again: %v", count, world.events.list())
+	}
+	if count := testBridgeEventCount(world, "state "); count != stateCount {
+		t.Errorf("%d states after refusals that bind nothing, %d before", count, stateCount)
+	}
+	if clientIds := sink.clientIds(t, world.peer.sidecarId); !slices.Equal(clientIds, []Id{firstClientId}) {
+		t.Errorf("the peer's clients %v, want its own %v", clientIds, firstClientId)
+	}
+}

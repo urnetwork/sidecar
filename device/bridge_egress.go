@@ -204,6 +204,8 @@ type BridgeEgressPolicy struct {
 	principalMismatchCount atomic.Uint64
 	// why the last delegation presented did not check, for the host's own log (noteSshRefusal); nil before one
 	principalRefusal atomic.Pointer[string]
+	// told of each client a contract was refused for because the state binds it to no device (bridge_refused_client.go)
+	refusedClients *connect.CallbackList[BridgeRefusedClientFunction]
 
 	// which forwarding Delegation's key admitted a principal (bridge_principal.go)
 	forwardPrincipals bridgeForwardPrincipals
@@ -229,6 +231,8 @@ func NewBridgeEgressPolicy(profile BridgePolicyProfile, settings *BridgeSettings
 		settings: settings,
 		clock:    settings.clock(),
 		reach:    newBridgeReachQueue(settings.ReachQueueCount),
+
+		refusedClients: connect.NewCallbackList[BridgeRefusedClientFunction](),
 	}
 	self.state.Store(newBridgePolicyState(&BridgePolicyInput{State: PosturePending}, 0, settings))
 	return self
