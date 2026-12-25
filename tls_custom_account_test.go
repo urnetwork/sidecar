@@ -499,6 +499,85 @@ func TestTlsCustomAccountCreateGoesOnFromTheLocalCopy(t *testing.T) {
 	}
 }
 
+// An account that goes on from the local copy is known to the holders of the repo it stood in before, a removed owner's
+// say, and the new row's repo has none of them to shrink: its key change is owed from the start, and the first pass of a
+// desktop that may make it does.
+func TestTlsCustomAccountFromTheLocalCopyChangesItsKey(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	first, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := slices.Clone(first.KeyThumbprint)
+	delete(world.keys.files, world.repoId)
+	world.api.row, world.repoId = nil, NewId()
+	again, err := world.create()
+	if err != nil || again.AccountUri != first.AccountUri || !bytes.Equal(again.KeyThumbprint, known) {
+		t.Fatalf("%+v, %v", again, err)
+	}
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	if report, err := world.orderer.RunOnce(ctx); err != nil || !slices.Equal(report.Rolled, []string{tlsCustomAccountTestDomain}) {
+		t.Fatalf("%+v, %v", report, err)
+	}
+	if now := world.ca.accounts[first.AccountUri]; now == nil || bytes.Equal(now, known) || !bytes.Equal(now, world.api.row.KeyThumbprint) {
+		t.Error("the CA still takes the key that the old repo's holders know, or one the row does not name")
+	}
+	if key, _ := world.file(t).KeyFor(world.api.row); key == nil {
+		t.Error("the new repo's file does not hold the account's new key")
+	}
+}
+
+// A creation from the local copy that another admin's got ahead of leaves the account it went on from, which the CAA
+// records may name, for a later one. Only where its file stands in the way of the row's own does it end it.
+func TestTlsCustomAccountFromTheLocalCopyOutlivesALostCreation(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	first, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(world.keys.files, world.repoId)
+	_, thumbprint := tlsCustomAccountTestKey(t)
+	other := &TlsCustomAccount{Domain: tlsCustomAccountTestDomain, AccountUri: "https://ca.example/acct/other", KeySeq: 1, KeyThumbprint: thumbprint, KeyRepoId: NewId()}
+	world.ca.accounts[other.AccountUri] = thumbprint
+	world.api.row, world.repoId = other, NewId()
+	for range 2 {
+		if _, err := world.create(); !errors.Is(err, ErrTlsCustomAccountExists) || 0 < len(world.ca.deactivated) {
+			t.Fatalf("a lost race: %v, deactivated %q", err, world.ca.deactivated)
+		}
+	}
+	other.KeyRepoId = world.repoId
+	if _, err := world.create(); !errors.Is(err, ErrTlsCustomAccountExists) || !slices.Equal(world.ca.deactivated, []string{first.AccountUri}) {
+		t.Errorf("a lost race in the row's own repo: %v, deactivated %q", err, world.ca.deactivated)
+	}
+}
+
+// A run of the admin's other desktop ended before its account was named, and its key is in the repo. No CAA record names
+// that account, so a creation goes on from the local copy of the domain's own while the CA takes its key, and else from
+// the repo's.
+func TestTlsCustomAccountOfTheLocalCopyGoesBeforeOneNotYetNamed(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		world := newTlsCustomAccountWorld(t)
+		first, err := world.create()
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, thumbprint := tlsCustomAccountTestKey(t)
+		world.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", KeySeq: 1, Key: der, ShrunkAt: 1})
+		world.api.row = nil
+		if ended {
+			world.ca.accounts[first.AccountUri] = nil
+		}
+		account, err := world.create()
+		if err != nil || (account.AccountUri == first.AccountUri) == ended || bytes.Equal(account.KeyThumbprint, thumbprint) != ended {
+			t.Fatalf("the domain's account ended %t: %+v, %v", ended, account, err)
+		}
+		if key, _ := world.file(t).KeyFor(account); key == nil {
+			t.Errorf("the domain's account ended %t: the repo's file does not hold the row's key", ended)
+		}
+	}
+}
+
 // A creation from the file of the domain's row before it ends between the new row, at key sequence 1, and the file's own
 // new number, where the file is at another: the file still orders for the account, since its key is the row's, and the
 // next run numbers it. A key the row does not name is none of its keys at any number.

@@ -15131,8 +15131,9 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
 4  POST /tls/custom-account {create}. 409 exists: read the domain's account from GET /tls/certs, which lists it
    for each desktop that may make it. It is this one (its account_uri): an answer was
    lost, or the admin's other desktop made it from the same key file, and it is the answer. It is another:
-   another admin won; deactivate this account (RFC 8555 §7.3.6). Not listed or not read: nothing is
-   deactivated, since the row may name this account
+   another admin won; deactivate this account (RFC 8555 §7.3.6), but one that had a row before, which the CAA
+   records may name, only where its file stands in the repo the row names. Not listed or not read: nothing
+   is deactivated, since the row may name this account
 5  share the repo, by EvsShare, with the ordering desktops' users. The command prints the CAA record to
    publish: <domain>. CAA 0 issue "letsencrypt.org; accounturi=<uri>" and, since no custom certificate is a
    wildcard, CAA 0 issuewild ";"
@@ -15140,7 +15141,7 @@ a crash after 2: the next run finds a file with no URI and asks acme.NewAccount(
 which returns the account the key already made
 ```
 
-A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first.
+A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, or one with no URI, whose account no CAA record can name, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first. The holders of the repo it stood in before know its key, a removed owner among them, and nothing shrinks in the new repo to say so: it is put there with a `next`, so its key change is due from the start.
 
 A new row is at key_seq 1, whatever the file it was made from says, and the file is numbered after it. An orderer that reads a file of the row's account whose key is the one the row names, or whose next is, takes that key at the row's key_seq, so a run that ended between the row and the number leaves the domain ordering. A next key after the row's stays in the file, since a change of the row's key is owed while it stands there.
 

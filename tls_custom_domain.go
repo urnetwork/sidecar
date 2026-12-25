@@ -1561,9 +1561,9 @@ type TlsCustomKeyRepos interface {
 // it before the row, and the row last. A key file an earlier run left there, or this desktop's own copy of one, is gone
 // on from (resumeKeyFile), one with no URI, from a crash after newAccount, with onlyReturnExisting. 409 exists answers
 // the account when it is this one, which an earlier run made, and ErrTlsCustomAccountExists when it is another's, this
-// one deactivated.
+// one deactivated if a creation made it (existingAccount).
 func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomAccount, error) {
-	file, key, err := self.resumeKeyFile(ctx, domain, repoId)
+	file, key, err := self.resumeKeyFile(ctx, domain, repoId, shrunkAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1603,7 +1603,7 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 	})
 	var refusal *TlsCustomError
 	if errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists {
-		account, err = self.existingAccount(ctx, domain, key, file.AccountUri)
+		account, err = self.existingAccount(ctx, domain, repoId, file, key)
 	}
 	if err != nil {
 		return nil, err
@@ -1627,12 +1627,16 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 
 // The key file in repoId a creation goes on from, and the key of it the CA takes for its account: a run's that ended
 // before its row, or the domain's own where its row is one this desktop is not shown, whose keys a new file would
-// overwrite. With none of use there, this desktop's own copy of one (17.2.3), which a new file would overwrite as well
-// and which may be all that is left of the account's keys, once its repo went with its owner say: it is put in repoId
-// first, where the row will name it. nil for no file, and for one whose account takes neither of its keys, a creation's
-// that lost to another admin say. A CA that does not say, a repo that does not read and a file this build does not, a
-// later one's say, are the error: the file may hold the only keys of a live account.
-func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain string, repoId Id) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
+// overwrite. With none of use there, or one that names no account yet, which no CAA record can name, this desktop's own
+// copy of one (17.2.3), which a new file would overwrite as well and which may be all that is left of the account's
+// keys, once its repo went with its owner say: it is put in repoId first, where the row will name it (moveKeyFile). nil
+// for no file, and for one whose account takes neither of its keys, a creation's that lost to another admin say. A CA
+// that does not say, a repo that does not read and a file this build does not, a later one's say, are the error: the
+// file may hold the only keys of a live account.
+func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
+	// a run's that ended before its account was named, and its key
+	var unnamed *TlsCustomKeyFile
+	var unnamedKey *ecdsa.PrivateKey
 	data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain)
 	switch {
 	case err == nil:
@@ -1641,29 +1645,68 @@ func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain st
 			return nil, nil, fmt.Errorf("your secret repo's key file for the domain may hold a live account's keys: %w", err)
 		}
 		key, err := self.liveKeyOf(ctx, file)
-		if key != nil || err != nil {
-			return file, key, err
+		if err != nil {
+			return nil, nil, err
+		}
+		if key != nil && file.AccountUri != "" {
+			return file, key, nil
+		}
+		if key != nil {
+			unnamed, unnamedKey = file, key
 		}
 	case !errors.Is(err, ErrTlsCustomKeyFileAbsent):
 		return nil, nil, fmt.Errorf("whether your secret repo holds a key file of the domain's already isn't known: %w", err)
 	}
 	local := self.deps.Keys.LocalKeyFile(domain)
 	if local == nil || bytes.Equal(local, data) {
-		return nil, nil, nil
+		return unnamed, unnamedKey, nil
 	}
 	file, err := ParseTlsCustomKeyFile(local, domain)
 	if err != nil || file.AccountUri == "" {
 		// a creation's that ended before its account was named, whose repo file is gone or another's
-		return nil, nil, nil
+		return unnamed, unnamedKey, nil
 	}
 	key, err := self.liveKeyOf(ctx, file)
-	if key == nil || err != nil {
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := self.deps.Keys.WriteKeyFile(ctx, repoId, domain, local); err != nil {
+	if key == nil {
+		return unnamed, unnamedKey, nil
+	}
+	if file, err = self.moveKeyFile(ctx, file, key, repoId, shrunkAt); err != nil {
 		return nil, nil, err
 	}
 	return file, key, nil
+}
+
+// Puts held's account, whose key is key, in repoId, whose holders_shrunk_at is shrunkAt, and answers the file there. The
+// holders of the repo it stood in before, its removed owner among them, know key and need not be repoId's: a change of
+// it is owed, which a next key says that no row records (tlsCustomRolloverDue). It goes under the row's lock once there
+// is a row. Nobody was told of the next key, and the change makes its own.
+func (self *TlsCustomDomainOrderer) moveKeyFile(ctx context.Context, held *TlsCustomKeyFile, key *ecdsa.PrivateKey, repoId Id, shrunkAt uint64) (*TlsCustomKeyFile, error) {
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	nextDer, err := NewTlsCustomAccountKey()
+	if err != nil {
+		return nil, err
+	}
+	// a new row is at key sequence 1
+	file := &TlsCustomKeyFile{
+		Format:     tlsCustomKeyFileFormat,
+		Domain:     held.Domain,
+		Ca:         held.Ca,
+		AccountUri: held.AccountUri,
+		KeySeq:     1,
+		Key:        der,
+		Next:       &TlsCustomKeyFileNext{KeySeq: 2, Key: nextDer},
+		ShrunkAt:   shrunkAt,
+	}
+	if err := self.writeKeyFile(ctx, repoId, file); err != nil {
+		return nil, err
+	}
+	return file, nil
 }
 
 // The key of file's the CA takes for its account, the current one or the next, or the current one of a file that names
@@ -1692,19 +1735,23 @@ func (self *TlsCustomDomainOrderer) liveKeyOf(ctx context.Context, file *TlsCust
 	return nil, nil
 }
 
-// What a creation refused for the domain's existing account answers. That account is accountUri itself after a run
-// whose answer was lost, and at any later run: deactivating it would end the domain's own account for good, with every
-// CAA record that names it. Only one the work list names as another ends accountUri, its key key.
-func (self *TlsCustomDomainOrderer) existingAccount(ctx context.Context, domain string, key *ecdsa.PrivateKey, accountUri string) (*TlsCustomAccount, error) {
+// What a creation from file, in repoId, refused for the domain's existing account answers. That account is file's itself
+// after a run whose answer was lost, and at any later run: deactivating it would end the domain's own account for good,
+// with every CAA record that names it. Only one the work list names as another ends file's, its key key, and only where
+// a creation made it. One that had a row before, its file past a creation's or owing a key change, may be the one the
+// CAA records name, and another creation can go on from it, so it is left, unless its file stands where the row's has
+// to, which is put back only over an account that ended (restoreKeyFile).
+func (self *TlsCustomDomainOrderer) existingAccount(ctx context.Context, domain string, repoId Id, file *TlsCustomKeyFile, key *ecdsa.PrivateKey) (*TlsCustomAccount, error) {
 	existing, err := self.Account(ctx, domain)
 	if err != nil {
 		return nil, err
 	}
-	if existing != nil && existing.AccountUri == accountUri {
+	if existing != nil && existing.AccountUri == file.AccountUri {
 		return existing, nil
 	}
-	if existing != nil {
-		self.deps.Acme.Deactivate(ctx, key, accountUri)
+	made := file.KeySeq == 1 && file.Next == nil
+	if existing != nil && (made || existing.KeyRepoId == repoId) {
+		self.deps.Acme.Deactivate(ctx, key, file.AccountUri)
 	}
 	return nil, ErrTlsCustomAccountExists
 }
