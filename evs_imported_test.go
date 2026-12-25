@@ -503,6 +503,48 @@ func TestEvsImportAskHeldOpenLeavesTheAlarm(t *testing.T) {
 	}
 }
 
+// A read whose caller goes while the store is asked for the import says nothing of the store: it ends as its caller did,
+// with no alarm, and the next read asks at once. A store that holds each ask open until the caller goes keeps the alarm
+// away by it no longer than the bound a reader waits for its log.
+func TestEvsImportAskItsCallerLeftRaisesNoAlarm(t *testing.T) {
+	leave := func(check *evsImportedTestCase, device *evsTestClient) error {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		check.site.leaveUnanswered(func(_ http.ResponseWriter, request *http.Request) {
+			cancel()
+			<-request.Context().Done()
+		})
+		_, err := device.client.Repo(check.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, io.Discard)
+		return err
+	}
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	for range 2 {
+		if err := leave(check, device); !errors.Is(err, context.Canceled) || errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) != 0 {
+			t.Fatalf("a read its caller left: %v, %d alarms", err, evsImportedTestAlarms(device))
+		}
+	}
+	if asks := check.site.asks(); asks != 2 {
+		t.Errorf("two reads asked for the import %d times", asks)
+	}
+	check.site.leaveUnanswered(nil)
+	if got, _, err := evsTestRead(t, device, check.world, "a.txt"); err != nil || string(got) != "a 2" {
+		t.Errorf("the next read: %q %v", got, err)
+	}
+
+	held := newEvsImportedTestCase(t)
+	reader := held.device(t, newEvsTestStore(t))
+	held.bringBack(t, held.admin)
+	if err := leave(held, reader); evsImportedTestAlarms(reader) != 0 {
+		t.Fatalf("within the bound: %v, %d alarms", err, evsImportedTestAlarms(reader))
+	}
+	reader.clock.advance(reader.client.settings.AuthPinWaitTimeout)
+	if err := leave(held, reader); err == nil || evsImportedTestAlarms(reader) == 0 {
+		t.Errorf("past the bound: %v, %d alarms", err, evsImportedTestAlarms(reader))
+	}
+}
+
 // An import signed at a position this device's log has not reached may be a true one the log is about to explain, so the
 // read waits with no alarm; past the bound a reader waits for its log, it explains nothing, and the alarm stands.
 func TestEvsImportSignedAheadOfTheLogWaitsOnlyItsBound(t *testing.T) {

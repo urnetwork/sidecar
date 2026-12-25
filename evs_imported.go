@@ -15,7 +15,8 @@
 //	         head is judged as with no import, so one below its pin is the fork it was, alarmed, and the refusal says
 //	         what became of the ask. An ask ends within ImportAskTimeout, and with half of what its caller has left; the
 //	         next is made ImportAskAgainInterval later. A statement signed at a pin above this device's log may be a true
-//	         one, so the read is withheld with no alarm, but no longer than AuthPinWaitTimeout from the first time
+//	         one, and an ask that ended with its caller, a person who went on or an app that closed, says nothing of the
+//	         store, so each withholds the read with no alarm, but no longer than AuthPinWaitTimeout from the first time
 //	verify   the statement's signer a repo admin at its signed pin, or now once the device no longer retains that pin,
 //	         as an EvsMoved is judged; its signature; its migration the EvsMoved's; its refs the ones signed; and no pin
 //	         of the repo at a moved head's version with another chain, which is another history and lowers nothing
@@ -359,9 +360,14 @@ func (self *EvsClient) headForked(repoId Id) error {
 	return ErrEvsHeadForked
 }
 
-// Notes that the repo's import could not be learned, for cause.
-func (self *EvsClient) importNotLearned(repoId Id, cause error) error {
-	unanswered := &evsImportUnanswered{cause: cause, at: self.clock.Now()}
+// Notes that the repo's import could not be learned, for cause. Where that is the end of ctx, the caller's own, it is the
+// caller's error alone, within the bound of the file header's unanswered row.
+func (self *EvsClient) importNotLearned(ctx context.Context, repoId Id, cause error) error {
+	now := self.clock.Now()
+	if err := ctx.Err(); err != nil && now.Sub(self.pins.importWithheldSince(repoId, now)) < self.settings.AuthPinWaitTimeout {
+		return fmt.Errorf("evs: a repo's import was not learned before the read's end: %w", err)
+	}
+	unanswered := &evsImportUnanswered{cause: cause, at: now}
 	self.log.Warningf("[evs]repo %s: a head stands to be judged with no import: %v", repoId, cause)
 	self.pins.noteImportUnanswered(repoId, unanswered)
 	return unanswered
@@ -480,9 +486,10 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 	}
 	imported, err := self.askImported(ctx, repoId, refId)
 	if err != nil {
-		return self.importNotLearned(repoId, err)
+		return self.importNotLearned(ctx, repoId, err)
 	}
 	if imported == nil {
+		self.pins.forgetImportWithheld(repoId)
 		if migrationId == nil {
 			self.pins.noteImportAsked(repoId)
 			return nil
@@ -492,6 +499,7 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 	refused := func(err error) error {
 		// the caller's own check then refuses the head, and alarms
 		self.log.Warningf("[evs]the import served for repo %s is refused: %v", repoId, err)
+		self.pins.forgetImportWithheld(repoId)
 		self.pins.noteImportAsked(repoId)
 		return nil
 	}
@@ -512,14 +520,13 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 	}
 	if err := statement.Verify(state); errors.Is(err, ErrGkmAuthAhead) {
 		// this device's log has yet to reach the pin, and the next read asks again, until it had its time to
-		if self.settings.AuthPinWaitTimeout <= now.Sub(self.pins.importAheadSince(repoId, now)) {
-			return self.importNotLearned(repoId, err)
+		if self.settings.AuthPinWaitTimeout <= now.Sub(self.pins.importWithheldSince(repoId, now)) {
+			return self.importNotLearned(ctx, repoId, err)
 		}
 		return err
 	} else if err != nil {
 		return refused(err)
 	}
-	self.pins.forgetImportAhead(repoId)
 	taken := &EvsImportTaken{
 		MigrationId: statement.MigrationId, SourceGenesisSha256: statement.SourceGenesisSha256, ExportTime: statement.ExportTime, At: now,
 	}
@@ -545,6 +552,7 @@ func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, mi
 		taken.Losses = slices.DeleteFunc(taken.Losses, func(loss *EvsImportLoss) bool { return loss.RefId == pin.RefId })
 		taken.Losses = append(taken.Losses, &EvsImportLoss{RefId: pin.RefId, FromVersion: pin.Version, Version: version})
 	}
+	self.pins.forgetImportWithheld(repoId)
 	if 0 < len(lowered) {
 		if err := self.pins.keepImport(repoId, taken); err != nil {
 			return err
@@ -717,7 +725,7 @@ func (self *EvsPinStore) forgetImportAsked() {
 	defer self.stateLock.Unlock()
 	clear(self.repoIdImportAsked)
 	clear(self.repoIdImportUnanswered)
-	clear(self.repoIdImportAhead)
+	clear(self.repoIdImportWithheld)
 }
 
 // The repo's last ask that had no answer, nil for none within again before now.
@@ -738,21 +746,22 @@ func (self *EvsPinStore) noteImportUnanswered(repoId Id, unanswered *evsImportUn
 	self.repoIdImportUnanswered[repoId] = unanswered
 }
 
-// Since when the import evs serves of the repo stands at a pin above this device's log: now, where it is the first time.
-func (self *EvsPinStore) importAheadSince(repoId Id, now time.Time) time.Time {
+// Since when reads of the repo are withheld for an import not judged yet, one signed above this device's log or one whose
+// ask ended with its caller: now, where it is the first time.
+func (self *EvsPinStore) importWithheldSince(repoId Id, now time.Time) time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if _, ok := self.repoIdImportAhead[repoId]; !ok {
-		self.repoIdImportAhead[repoId] = now
+	if _, ok := self.repoIdImportWithheld[repoId]; !ok {
+		self.repoIdImportWithheld[repoId] = now
 	}
-	return self.repoIdImportAhead[repoId]
+	return self.repoIdImportWithheld[repoId]
 }
 
-// Forgets that time: a statement was judged.
-func (self *EvsPinStore) forgetImportAhead(repoId Id) {
+// Forgets that time: the import was judged, or evs keeps none.
+func (self *EvsPinStore) forgetImportWithheld(repoId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.repoIdImportAhead, repoId)
+	delete(self.repoIdImportWithheld, repoId)
 }
 
 // Whether evs already answered, since the store opened, that it keeps no import of the repo this device could take.

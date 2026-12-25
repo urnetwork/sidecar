@@ -15812,13 +15812,14 @@ older     an import merges a store as old as its export, so a device that went o
           pin. An ask that is refused, cut, held open or answered with junk explains nothing: the head is judged as
           with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
           with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
-          the device's log withholds the read with no alarm for one follow's bound, 60 s from the first time, and
-          past it explains nothing. The device judges the signer as an EvsMoved's, at the statement's pin or, past its retained window, now; and
-          lowers at once every pin of the repo above its row, one with no row to the ref's start, each kept as a loss
-          that names the import. A pin at a row's version with another chain is another history: nothing falls, and
-          the head is refused as forked. The device keeps the migration as settled, also where it lowered nothing or
-          held no pin, and never lowers a pin by it again, so a later head below a pin is a rollback as ever. Nobody
-          files one for an active repo, and nothing but an import does. What the device had read past the export it
+          the device's log, and an ask that ends because its caller goes, withhold the read with no alarm for one
+          follow's bound, 60 s from the first time, and past it explain nothing. The device judges the signer as an
+          EvsMoved's, at the statement's pin or, past its retained window, now; and lowers at once every pin of the
+          repo above its row, one with no row to the ref's start, each kept as a loss that names the import. A pin
+          at a row's version with another chain is another history: nothing falls, and the head is refused as forked. The device keeps the migration
+          as settled, also where it lowered nothing or held no pin, and never lowers a pin by it again, so a later
+          head below a pin is a rollback as ever. Nobody files one for an active repo, and nothing but an import
+          does. What the device had read past the export it
           keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref
