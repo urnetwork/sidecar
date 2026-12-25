@@ -188,7 +188,7 @@ func (self *Sidecar) aclAttachPlan(ctx context.Context, on bool, allowPreviewOnl
 	if err != nil || change.From == change.To {
 		return nil, change, err
 	}
-	writer, plan, err := self.aclPlanAtRef(ctx, document, nil, allowPreviewOnly)
+	writer, plan, err := self.aclPlanAtRef(ctx, document, aclHeadSubjects(), allowPreviewOnly)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -747,7 +747,7 @@ func (self *listenersSidecarRules) Save(ctx context.Context, document []byte, ba
 
 // The writer, and its plan of document while its head is base's; ErrListenersRuleStale once it is another.
 func (self *listenersSidecarRules) planAt(ctx context.Context, document []byte, base *ListenersRuleBase) (*ConfigWriter, *AclSavePlan, error) {
-	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, nil, false)
+	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, aclHeadSubjects(), false)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -11,6 +11,8 @@ import (
 	"math"
 	"net/http"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Inputs held by the writer's host. Members are email proposals from its own accepted
@@ -19,6 +21,33 @@ import (
 type AclWriterSubjects struct {
 	Members  map[string]Id
 	Networks []*Sidecar
+	// The document is the head's own with one rule changed, and every name in it means what it means there.
+	fromHead bool
+}
+
+// What an edit of the policy in force resolves its names by: the head's own rows, so the change that the person
+// confirms can't put anybody else, nor another network, under a name of theirs. A name that the head doesn't resolve
+// is refused.
+func aclHeadSubjects() *AclWriterSubjects {
+	return &AclWriterSubjects{fromHead: true}
+}
+
+// The networks that the head's policy names, by the text it names each with.
+func aclHeadNetworkLabels(head *ConfigHead) (func(text string) (Id, bool), error) {
+	resolve := &protocol.ConfigResolution{}
+	if err := aclSaveDecode(head, ConfigHeadResolvePath, resolve); err != nil {
+		return nil, err
+	}
+	networks := map[string]Id{}
+	for _, row := range resolve.GetNetworks() {
+		if id, err := IdFromBytes(row.GetNetworkId()); err == nil {
+			networks[row.GetText()] = id
+		}
+	}
+	return func(text string) (Id, bool) {
+		id, found := networks[text]
+		return id, found
+	}, nil
 }
 
 // The writer needs a member-directory proposal for these policy emails before it can preview.
@@ -160,7 +189,8 @@ func (self *Sidecar) aclWriterPlan(ctx context.Context, source []byte, subjects 
 	}
 	// A previous head pins that policy's email mapping. The new save takes the host's
 	// invitation record or a fresh directory proposal, including emails named only in tests.
-	if subjects.Members == nil && len(emails) > 0 {
+	// An edit in place names nobody anew, and keeps the head's.
+	if subjects.Members == nil && len(emails) > 0 && !subjects.fromHead {
 		return nil, &AclMemberLookupRequired{Emails: emails}
 	}
 	if self.sidecarApi == nil {
@@ -170,16 +200,23 @@ func (self *Sidecar) aclWriterPlan(ctx context.Context, source []byte, subjects 
 	if err != nil {
 		return nil, err
 	}
-	resolver := &aclWriterSubjectResolver{writer: self, subjects: subjects, state: state}
-	return PlanAclSave(ctx, &AclSaveInput{
+	input := &AclSaveInput{
 		Policy: source, Head: head, State: state, Now: self.clock.Now(), Limits: aclWriterLimits(quota, self.aclWriterSettings()),
-		ResolveScope: state.TeamScope, Resolver: resolver,
-		ResolveNetworkLabel: func(text string) (Id, bool) {
-			id, found, err := resolver.ResolveNetwork(ctx, text)
-			return id, found && err == nil
-		},
-		RepoKeyAt: self.aclRepoKeyAt(),
-	})
+		ResolveScope: state.TeamScope, RepoKeyAt: self.aclRepoKeyAt(),
+	}
+	if subjects.fromHead {
+		if input.ResolveNetworkLabel, err = aclHeadNetworkLabels(head); err != nil {
+			return nil, err
+		}
+		return PlanAclSave(ctx, input)
+	}
+	resolver := &aclWriterSubjectResolver{writer: self, subjects: subjects, state: state}
+	input.Resolver = resolver
+	input.ResolveNetworkLabel = func(text string) (Id, bool) {
+		id, found, err := resolver.ResolveNetwork(ctx, text)
+		return id, found && err == nil
+	}
+	return PlanAclSave(ctx, input)
 }
 
 // The writer's bounds: its SidecarSettings', or their defaults on a Sidecar built with none.
