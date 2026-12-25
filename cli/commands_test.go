@@ -67,6 +67,27 @@ type testUrDaemon struct {
 	done       chan struct{}
 }
 
+// Makes networks for a test's daemon to host, each with a store of its own: the daemon asks every hosted network's runs
+// whether an agent calls, and takes a network that can't answer for a yes.
+func newTestUrHosted(t *testing.T) func(networkId sidecar.Id) *sidecar.Sidecar {
+	t.Helper()
+	net := sidecartest.NewNet(t.Context(), nil)
+	t.Cleanup(net.Close)
+	instance, err := net.StartInstance("hosted", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	return func(networkId sidecar.Id) *sidecar.Sidecar {
+		t.Helper()
+		running, err := instance.AddSidecarIn(networkId, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return running
+	}
+}
+
 // Starts a daemon in directory, with register run on it before it serves.
 func startTestUrDaemon(t *testing.T, directory string, register func(daemon *sidecar.Daemon)) *testUrDaemon {
 	t.Helper()
@@ -702,7 +723,12 @@ type testCallerTable struct {
 func (self testCallerTable) Process(pid int) (*sidecar.ProcessInfo, error) {
 	switch pid {
 	case os.Getpid():
-		return &sidecar.ProcessInfo{Identity: sidecar.ProcessIdentity{Pid: pid, StartMillis: 2}, ParentPid: math.MaxInt32, Name: "ur"}, nil
+		// the caller is the process that connected, by its start too
+		caller, err := sidecar.SystemProcessTable().Process(pid)
+		if err != nil {
+			return nil, err
+		}
+		return &sidecar.ProcessInfo{Identity: caller.Identity, ParentPid: math.MaxInt32, Name: "ur"}, nil
 	case math.MaxInt32:
 		return &sidecar.ProcessInfo{Identity: sidecar.ProcessIdentity{Pid: pid, StartMillis: 1}, ParentPid: 1, Name: self.parent}, nil
 	}
@@ -806,7 +832,8 @@ func TestLogoutConfirmsOnTty(t *testing.T) {
 	target := &testUrDaemonTarget{}
 	daemon := startTestControlDaemon(t, target, nil)
 	// logout is network-scoped: the daemon hosts one network, which it acts on (CORE-M3-05)
-	if err := daemon.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
+	networkId := sidecar.NewId()
+	if err := daemon.daemon.AddSidecar(networkId, newTestUrHosted(t)(networkId)); err != nil {
 		t.Fatal(err)
 	}
 	cli, _, _ := newTestUrCli(daemon.socketPath)
@@ -879,6 +906,7 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 		{SidecarId: awayId, Name: "old laptop", Mine: true}, {MemberId: personId},
 	}}
 	unread := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown}
+	hosted := newTestUrHosted(t)
 	for _, c := range []struct {
 		name    string
 		storage *sidecar.SidecarLogoutStorage
@@ -911,7 +939,8 @@ func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
 	} {
 		target := &testUrDaemonTarget{storage: c.storage}
 		daemon := startTestControlDaemon(t, target, nil)
-		if err := daemon.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
+		networkId := sidecar.NewId()
+		if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
 			t.Fatal(err)
 		}
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
