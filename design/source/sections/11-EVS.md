@@ -3037,12 +3037,16 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           runbook step that sets format2.purge to on, schedules EvsSweepTurnOnTaskRequest, a monitor row watching
           for observe's retained count staying flat while purge is on (owner decision 206), whose start reads the
           purge mode of the taskworker running it and, while that host reads anything but on, returns ErrSweepRetry
-          for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
-          never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
-          that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
-          version stays for its readers in flight, and the pass runs once more, from the first of them to the same
-          end, when the last of them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and
-          evacuation's staged decision
+          for server/task's backoff, queueing one scan per metadata cluster only once it reads on, and each repo's
+          run waits the same way on the taskworker that takes it, so a turn-on never finishes under observe having
+          deleted nothing (owner decision 412); neither pass takes a version that reads do not answer `collected`
+          yet, a minute after the end of the minute that replaced it: such a version stays for its readers in
+          flight, and the pass runs once more, from the first of them to the same end, when the last of them is
+          past it; what another hold keeps gets that next pass too, when the last hold that keeps it ends, since
+          that hold's own pass starts 26 h before its placement and content replaced earlier would stay for good
+          (§21.9's overlap row); a hold/ that does not answer the sweep or a pass is a retry, never a hold, as is
+          an object there that no reader can read, for a pass; §22.8's testHookBarrier sites include the purge's
+          hold/ reread and evacuation's staged decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```
