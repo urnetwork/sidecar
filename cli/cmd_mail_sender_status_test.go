@@ -121,3 +121,25 @@ func TestUrMailStatusTellsATrashThatIsNotEmptied(t *testing.T) {
 		t.Errorf("a clock ahead and three messages left: %q", told)
 	}
 }
+
+// A receiver that starts says from when mail comes in, where that is known, and says nothing of it once it receives.
+func TestUrMailStatusSaysWhenMailComesIn(t *testing.T) {
+	serveTime := time.UnixMilli(1798156800000)
+	for _, c := range []struct {
+		receiver sidecar.MailClientReceiverStatus
+		millis   int64
+		line     string
+	}{
+		{receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true}, line: "receiver:   starting"},
+		{
+			receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true, ServeTime: serveTime}, millis: serveTime.UnixMilli(),
+			line: "receiver:   starting: mail comes in from 2026-12-25T00:00:00Z, once this device's key is known everywhere; senders try again until then",
+		},
+		{receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true, Serving: true}, line: "receiver:   receiving until mail is turned off here (ur mail disable)"},
+	} {
+		reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Receiver: c.receiver})
+		if lines := formatUrMailStatus(reply, ""); reply.ServeTimeMillis != c.millis || !slices.Contains(lines, c.line) {
+			t.Errorf("%+v reads %d and %q", c.receiver, reply.ServeTimeMillis, lines)
+		}
+	}
+}
