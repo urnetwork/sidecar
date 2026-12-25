@@ -76,7 +76,7 @@ func TestEvsJjImagePin(t *testing.T) {
 	}
 	archive := "/v" + version + "/jj-v" + version + "-"
 	if !strings.Contains(string(dockerfile), "ADD --checksum=sha256:"+field("sha256")+" "+field("url")+" ") ||
-		strings.Count(string(dockerfile), archive) != 2 || strings.Count(string(dockerfile), "/jj-v") != 2 {
+		strings.Count(string(dockerfile), archive) != 2 || strings.Count(string(dockerfile), "/jj/releases/download/") != 2 {
 		t.Errorf("docker/ur/Dockerfile's jj isn't that of enclave/image/jj.lock")
 	}
 }

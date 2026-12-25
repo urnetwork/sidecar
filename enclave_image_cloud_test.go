@@ -111,7 +111,7 @@ func TestEnclaveImageCloudRecipeSelectsTheDistribution(t *testing.T) {
 		`snapshot="$recipe/ubuntu/snapshot.conf"`, `configs="$recipe/ubuntu"`,
 		`SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$snapshot")`,
 		`cat "$configs/$role/mkosi.conf" "$snapshot" > "$profile/mkosi.conf"`,
-		`for package in $(cat "$recipe/$role/packages"); do`,
+		`for package in $(cat "$recipe/$role/packages"; cat "$recipe/$role/packages.$distribution" 2>/dev/null); do`,
 	} {
 		if !strings.Contains(script, field) {
 			t.Errorf("build.sh needs %q", field)
