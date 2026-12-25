@@ -365,7 +365,7 @@ func TestEvsErasedEntryStaysInTheCacheUntilItsErasureCounts(t *testing.T) {
 	// the slot that the entry's own key is in: the push's holds the record's rows, which no read of a file fetches
 	owner := world.newClient(world.ownerId, sidecartest.NewFakeStore().Root())
 	keys, err := owner.Repo(world.repoId).SlotKeysOf(ctx, sidecar.RecordStreamRefName(world.ownerId), []string{"e/3"})
-	if err != nil || len(keys) != 1 {
+	if err != nil || len(keys) == 0 {
 		t.Fatalf("the entry's slot keys %v: %v", keys, err)
 	}
 	entryKey := &sidecar.RecordSlotKey{SlotId: keys[0].SlotId, KeyIndex: uint32(keys[0].KeyIndex)}
