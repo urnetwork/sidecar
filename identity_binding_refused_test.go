@@ -605,3 +605,52 @@ func (self testRefusingBinds) RoundTrip(request *http.Request) (*http.Response, 
 	}
 	return testApiAnswer(self.refusal.status, map[string]string{"error": "synthetic refusal", "code": self.refusal.code})
 }
+
+// No network: every request ends unanswered.
+type testNoNetwork struct{}
+
+func (testNoNetwork) RoundTrip(request *http.Request) (*http.Response, error) {
+	return nil, errors.New("synthetic: no route to api")
+}
+
+// A device that api let go on beside a pairing whose child it refuses goes on after a start with no network too: api said
+// that the old client is the device's, and such a start hears nothing else. It ran no client then. Once api names the
+// child's binding as the newest, the device waits for the person, also at a start with no network after that.
+func TestAStartWithNoNetworkRunsBesideARefusedCandidate(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	settingsOf := func() *SidecarSettings {
+		settings := testSidecarSettings(newTestSidecarPlatform())
+		settings.PendingBindingRetryInterval = time.Hour
+		return settings
+	}
+	childByJwt := testPairChildToken(world.api.networkId, NewId(), true)
+	world.loseBind(false)
+	if err := world.sidecar.Pair(t.Context(), childByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	world.bindAgain(true, childByJwt)
+	for _, transport := range []http.RoundTripper{nil, testNoNetwork{}} {
+		world.startAgain(t, settingsOf(), transport)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+		if identity := world.sidecar.Identity(); identity == nil || identity.ClientId != first.ClientId {
+			t.Fatalf("with the network %t the device runs as %+v, not as %+v", transport == nil, identity, first)
+		}
+	}
+	pending, err := loadSidecarPendingBinding(world.instance.secrets(first.NetworkId, sidecarCoreSecretsNamespace))
+	if err != nil || pending == nil {
+		t.Fatalf("the candidate was not kept: %v", err)
+	}
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.bindingsBy[first.SidecarId] = pending.Signed
+	}()
+	for _, transport := range []http.RoundTripper{nil, testNoNetwork{}} {
+		world.startAgain(t, settingsOf(), transport)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+		if world.sidecar.runningGeneration() != nil {
+			t.Errorf("with the network %t the client that a bound child replaced runs", transport == nil)
+		}
+	}
+}
