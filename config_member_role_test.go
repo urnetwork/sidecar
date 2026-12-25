@@ -532,3 +532,73 @@ func TestAKeptAdminSetGoesAgainOnlyWhileTheAdminsStand(t *testing.T) {
 		}
 	}
 }
+
+// A cosign of another admin's AdminSet whose post got no answer is kept for days too, and may be the one that completes it.
+// It goes again only while the admins stand as they did when it was signed; one of a proposal that closed since goes for
+// the log to judge, and one of any other change goes whether or not the log's end can be read.
+func TestAKeptCosignOfAnAdminSetGoesAgainOnlyWhileTheAdminsStand(t *testing.T) {
+	away := errors.New("the log does not answer")
+	for _, c := range []struct {
+		name string
+		// it proposes one admin's role alone, and no AdminSet
+		role bool
+		// another admin completed it since
+		completed bool
+		// another change to the admins landed since
+		changed bool
+		away    error
+		posted  bool
+		kept    bool
+	}{
+		{name: "the admins stand", posted: true},
+		{name: "another admin was made since", changed: true},
+		{name: "another admin completed it", completed: true, posted: true},
+		{name: "the log's end can't be read", changed: true, away: away, kept: true},
+		{name: "one admin's role, and another admin was made since", role: true, changed: true, posted: true},
+		{name: "one admin's role, and the log's end can't be read", role: true, away: away, posted: true},
+	} {
+		team := newTestConfigTeam(t)
+		cleo, _ := team.consentedMember("cleo")
+		dan, _ := team.consentedMember("dan")
+		var body proto.Message = team.adminSet(0, cleo)
+		signedType := bridge.SignedType_SIGNED_ADMIN_SET
+		if c.role {
+			body = &protocol.MemberAdmit{Header: team.header(), MemberId: team.adminC.memberId.Bytes(), Role: testRoleMember}
+			signedType = bridge.SignedType_SIGNED_MEMBER_ADMIT
+		}
+		proposal, proposalId := team.propose(team.owner, signedType, body)
+		if !proposal.Accepted() {
+			t.Fatalf("%s: %v", c.name, proposal.Refusal)
+		}
+		sidecar, held, deltaApi := newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
+		t.Cleanup(sidecar.InstallAuthority(&testMemberFollower{testMemberRemoveAuthority: held, net: team.testConfigNet, away: c.away}))
+		signed := team.sign(team.adminB, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{Header: team.header(), ProposalId: proposalId})
+		if c.completed {
+			if verdict := team.cosign(team.adminC, proposalId); !verdict.Accepted() {
+				t.Fatalf("%s: %v", c.name, verdict.Refusal)
+			}
+		}
+		if c.changed {
+			_, otherId := team.propose(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, team.adminSet(0, dan))
+			if verdict := team.cosign(team.adminC, otherId); !verdict.Accepted() {
+				t.Fatalf("%s: %v", c.name, verdict.Refusal)
+			}
+		}
+		if err := sidecar.keepPendingStatement(&sidecarPendingStatement{
+			signed: signed, notAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli(), act: &sidecarPendingAct{actId: NewId()},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := sidecar.PostPendingStatements(t.Context()); (err != nil) != c.kept || c.kept && !errors.Is(err, c.away) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		posts := deltaApi.postsSoFar()
+		if posted := len(posts) == 1 && bytes.Equal(posts[0], signed); posted != c.posted || !c.posted && len(posts) != 0 {
+			t.Errorf("%s: %d posts", c.name, len(posts))
+		}
+		if pendings, err := sidecar.pendingStatements(); err != nil || (len(pendings) == 1) != c.kept {
+			t.Errorf("%s: %d statements kept, %v", c.name, len(pendings), err)
+		}
+	}
+}

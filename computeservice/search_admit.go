@@ -37,9 +37,15 @@
 //     marks them reported only on one (websearch_client.go): a refused request's come again with its next, and a
 //     retry's were counted with the authorization it repeats
 //
+// The unpaid request that brings the offer carries the query to the gateway, so a device first asks GET
+// compute/v1/search/admission, behind the same guard and admission checks, for the refusals that need no offer: the
+// pause, step 3's policy line and step 5. It answers 200 with no body, or the refusal that step gives, and holds,
+// claims, signs and counts nothing, so its yes admits no search: every step above is taken at the authorization.
+//
 // The broker never sees a payee, a nonce, a query, a mode or a result: the sealed payee and the sealed authorization
-// pass through as bytes. No line is written per authorization (the route is NoLog): urnetwork_compute_search_
-// authorizations_total{outcome} and the guard's per-route counters count them (§14.2's Logs, IC-13).
+// pass through as bytes. No line is written per authorization or per question before it (both routes are NoLog):
+// urnetwork_compute_search_authorizations_total{outcome} and the guard's per-route counters count them (§14.2's Logs,
+// IC-13).
 //
 // Until their parts land, each seam fails closed: with no web search clause published (G-SRCH-parallel), no network
 // has accepted one, so every search answers search_off; with no signer client (SRCH-M13-03's signer and the block's
@@ -63,6 +69,7 @@ import (
 
 func init() {
 	registerComputeRoutes(map[string]ComputeHandler{
+		ComputeRouteSearchAdmission: computeSearchAdmissionHandler,
 		ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler,
 	})
 }
@@ -332,18 +339,27 @@ func (self *ComputeSearchAdmission) parse(body *protocol.ComputeSearchAuthorizeR
 	return parsed, nil
 }
 
-// The policy's search line and the catalog's price, held against parsed (steps 3 and 4).
-func (self *ComputeSearchAdmission) checkOffer(request *ComputeRequest, body *protocol.ComputeSearchAuthorizeRequest, parsed *computeSearchParsed) *ComputeRefusal {
+// The search line of the broker's newest verified policy, or search_off where it carries none that reads (step 3).
+func (self *ComputeSearchAdmission) policyLine() (*sidecar.WebSearchPolicyLine, *ComputeRefusal) {
 	var policy *sidecar.ComputePolicy
 	if self.engine.deps.Policy != nil {
 		policy = self.engine.deps.Policy()
 	}
 	if policy == nil || len(policy.Search) == 0 {
-		return &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
+		return nil, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
 	}
 	line, err := sidecar.ParseWebSearchPolicyLine(policy.Search, self.settings.webSearch())
 	if err != nil {
-		return &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
+		return nil, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
+	}
+	return line, nil
+}
+
+// The policy's search line and the catalog's price, held against parsed (steps 3 and 4).
+func (self *ComputeSearchAdmission) checkOffer(request *ComputeRequest, body *protocol.ComputeSearchAuthorizeRequest, parsed *computeSearchParsed) *ComputeRefusal {
+	line, refusal := self.policyLine()
+	if refusal != nil {
+		return refusal
 	}
 	if !bytes.Equal(body.GetAsset(), line.Asset[:]) {
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeSearchInvalidReasonAsset}
@@ -673,7 +689,36 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	return nil, self.signerRefusal(response.GetRefusal(), clock)
 }
 
-// The route's handler (see the file header).
+// Whether a search of caller's could be admitted, as far as no offer is needed to tell (see the file header).
+func (self *ComputeSearchAdmission) check(ctx context.Context, caller *ComputeCaller) *ComputeRefusal {
+	if caller == nil {
+		return NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	if refusal := self.engine.paymentPause(ctx); refusal != nil {
+		return refusal
+	}
+	if _, refusal := self.policyLine(); refusal != nil {
+		return refusal
+	}
+	_, refusal := self.checkCaller(ctx, caller, self.engine.clock.Now())
+	return refusal
+}
+
+// GET /v1/search/admission's handler (see the file header).
+func computeSearchAdmissionHandler(request *ComputeRequest) {
+	admission := request.engine.search
+	if admission == nil {
+		request.Unavailable()
+		return
+	}
+	if refusal := admission.check(request.Ctx, request.Caller); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
+	request.Reply(nil)
+}
+
+// POST /v1/search/authorize's handler (see the file header).
 func computeSearchAuthorizeHandler(request *ComputeRequest) {
 	admission := request.engine.search
 	if admission == nil {
