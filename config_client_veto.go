@@ -371,19 +371,26 @@ func (self *ConfigClient) Vetoes() [][]byte {
 
 // Lets go of each veto whose window the log this device stands on closed, once that log is kept, so a restart meets no
 // activation it refuses again without the veto it refused it by. The person hears of one the log applied though this
-// device held a veto in time, since nothing it changed could be reversed (configHeldVeto.reversible).
+// device held a veto in time (configHeldVeto.appliedAgainst).
 func (self *ConfigClient) settleVetoes(state *ConfigState) {
 	if self.saveDue {
 		return
 	}
-	dropped := self.vetoes.held.drop(func(veto *configHeldVeto) bool { return veto.settled(state) })
+	applied := []*configHeldVeto{}
+	dropped := self.vetoes.held.drop(func(veto *configHeldVeto) bool {
+		if !veto.settled(state) {
+			return false
+		}
+		if veto.appliedAgainst(state) {
+			applied = append(applied, veto)
+		}
+		return true
+	})
 	if len(dropped) == 0 {
 		return
 	}
-	for _, veto := range dropped {
-		if !veto.late && !veto.reversible() {
-			self.alarmApplied(state, veto.proposalId[:])
-		}
+	for _, veto := range applied {
+		self.alarmApplied(state, veto.proposalId[:])
 	}
 	self.saveVetoes()
 }
