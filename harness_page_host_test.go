@@ -5,6 +5,9 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -400,5 +403,28 @@ func TestPageHostShowsWaitingDialogs(t *testing.T) {
 	after := &HarnessPageAgentView{}
 	if reply := harnessTestPageCall(t, host, `{"id":"a2","op":"harness_agent","agent":"`+agent.Agent+`"}`, after); !reply.Ok || len(after.Dialogs) != 0 {
 		t.Fatalf("an answered dialog stayed: %+v %+v", reply, after)
+	}
+}
+
+// An act of the page's whose store or keys gave no answer is not a failed one: the page says that it is not available now,
+// so the person knows to try it again.
+func TestPageHarnessSaysThatAnUnansweredStoreIsUnavailable(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		code string
+	}{
+		{err: fmt.Errorf("evs read: %w", storeTransportFailure{error: errors.New("net/http: fetch() failed")}), code: harnessPageCodeUnavailable},
+		{err: &EvsError{Status: http.StatusServiceUnavailable}, code: harnessPageCodeUnavailable},
+		{err: ErrGkmNoAnswer, code: harnessPageCodeUnavailable},
+		{err: ErrSessionContinueRefused, code: harnessPageCodeUnverified},
+		{err: &EvsError{Status: http.StatusForbidden}, code: harnessPageCodeFailed},
+		{err: errors.New("anything else"), code: harnessPageCodeFailed},
+	} {
+		if code := harnessPageCode(test.err); code != test.code {
+			t.Errorf("%v answers %q, want %q", test.err, code, test.code)
+		}
+		if reply := programPageRefusal(test.err); test.code != harnessPageCodeUnverified && reply.Code != test.code {
+			t.Errorf("a program's page answers %v with %q, want %q", test.err, reply.Code, test.code)
+		}
 	}
 }

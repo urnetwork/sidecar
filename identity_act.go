@@ -103,16 +103,17 @@ var (
 )
 
 // §5.8's own-resource filings, signed from any mode: a GrantActivate of this sidecar's own approved request, a
-// GrantRevoke of a grant whose subject it is, its own BridgeAddress for its first map, and the BridgeRoute, BridgeMap
-// and BridgeWithdraw of its own rules. Closed: a type joins only with the design's change. Whether the resource is this
+// GrantRevoke of a grant whose subject it is, the ApprovalDelivery of an answer it signed on its person's word, its own
+// BridgeAddress for its first map, and the BridgeRoute, BridgeMap and BridgeWithdraw of its own rules. Closed: a type joins only with the design's change. Whether the resource is this
 // sidecar's own is the statement's verifier's rule (§8.8, §17), which refuses another's.
 var sidecarOwnResourceTypes = map[bridge.SignedType]bool{
-	bridge.SignedType_SIGNED_GRANT_ACTIVATE:  true,
-	bridge.SignedType_SIGNED_GRANT_REVOKE:    true,
-	bridge.SignedType_SIGNED_BRIDGE_ADDRESS:  true,
-	bridge.SignedType_SIGNED_BRIDGE_ROUTE:    true,
-	bridge.SignedType_SIGNED_BRIDGE_MAP:      true,
-	bridge.SignedType_SIGNED_BRIDGE_WITHDRAW: true,
+	bridge.SignedType_SIGNED_GRANT_ACTIVATE:    true,
+	bridge.SignedType_SIGNED_GRANT_REVOKE:      true,
+	bridge.SignedType_SIGNED_APPROVAL_DELIVERY: true,
+	bridge.SignedType_SIGNED_BRIDGE_ADDRESS:    true,
+	bridge.SignedType_SIGNED_BRIDGE_ROUTE:      true,
+	bridge.SignedType_SIGNED_BRIDGE_MAP:        true,
+	bridge.SignedType_SIGNED_BRIDGE_WITHDRAW:   true,
 }
 
 // Whether statement is the RepoCreate that registering an agent makes on any device, with nobody asked: the member's

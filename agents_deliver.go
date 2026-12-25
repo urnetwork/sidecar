@@ -460,7 +460,8 @@ func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) {
 	self.subscriptions[repoId] = subscription
 }
 
-// The watched recipients at place: each agent's card and inbox repo, a child's its ancestor's, and the person's me.
+// The watched recipients at place: each agent's card and inbox repo, a child's its ancestor's, and the person's me. With
+// the first failure, those that could be read: one agent's unread card stops no other agent's messages.
 func (self *AgentInboxWatch) targets(place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) ([]*agentWatchTarget, error) {
 	targets := []*agentWatchTarget{}
 	add := func(name AgentName, person bool) error {
@@ -484,17 +485,18 @@ func (self *AgentInboxWatch) targets(place *agentsPlace, readCard func(name Agen
 	if self.args.AgentsNow != nil {
 		names = slices.Concat(names, self.args.AgentsNow())
 	}
+	var firstErr error
 	for _, name := range names {
-		if err := add(name, false); err != nil {
-			return nil, err
+		if err := add(name, false); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
 	if self.args.Me != "" {
-		if err := add(self.args.Me, true); err != nil {
-			return nil, err
+		if err := add(self.args.Me, true); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
-	return targets, nil
+	return targets, firstErr
 }
 
 // Whether message, in the repo repoId, is target's: see the file header's address row.
@@ -567,12 +569,9 @@ func (self *AgentInboxWatch) pass() error {
 	}
 	// each card once a pass: every open agent's names its parent, and the member's repos are named by all of them
 	readCard := self.client.cardReader(ctx, place)
-	targets, err := self.targets(place, readCard)
-	if err != nil {
-		return err
-	}
+	targets, firstErr := self.targets(place, readCard)
 	if len(targets) == 0 {
-		return nil
+		return firstErr
 	}
 	judge := self.client.threadJudge(ctx, place, readCard)
 	repoIds, err := self.repoIds(ctx, place, targets, readCard)
@@ -589,15 +588,15 @@ func (self *AgentInboxWatch) pass() error {
 	}()
 	self.heldLast, self.held = self.held, map[agentInboxReceiptKey]*HarnessWaitRecord{}
 	defer self.tellHeld(targets)
-	var firstErr error
-	// a thread this pass could not read whole still holds what the pass before it found waiting
+	// a thread this pass could not read whole, or whose agent it could not, still holds what the pass before it found waiting
 	read := map[AgentThreadId]bool{}
 	defer func() {
 		if firstErr == nil {
 			return
 		}
 		for key, held := range self.heldLast {
-			if !read[key.thread] && self.held[key] == nil {
+			watched := slices.ContainsFunc(targets, func(target *agentWatchTarget) bool { return target.name == key.agent })
+			if (!read[key.thread] || !watched) && self.held[key] == nil {
 				self.held[key] = held
 			}
 		}

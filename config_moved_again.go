@@ -1,68 +1,100 @@
-// What the log says of the repo admins who vouch for merged repos (§11.13.1's vouch row): which repos lost one, and which
-// devices may sign in their place. The log names no merge, so which of these repos one made is the store's to say
-// (evs_moved_again.go).
+// What the log says of the repo admins who vouch for merged repos (§11.13.1's vouch row): who of them is gone, since when,
+// and which devices may sign in their place. The log names no merge, so which repos one made, and who signed for it, is
+// the store's to say (evs_moved_again.go).
 
 package sidecar
 
 import (
+	"bytes"
 	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A repo an admin of which stands no more, or is about to.
-type configEndedAdmins struct {
-	repoId Id
-	// The position of the newest end, 0 where every one is only about to.
-	endedAt uint64
-	// One about to end is an admin that stands now.
-	leaving bool
-	// The admins that ended, in the log's order, as one text: another one's end is another look at the repo.
-	admins string
-}
-
-// The repos of this state with an admin who stands as one no more, or is one of leavingIds, in repo id order: a merge's
-// EvsMoved may be theirs. A deleted repo's are left out.
-func (self *ConfigState) endedRepoAdmins(leavingIds []Id) []*configEndedAdmins {
+// The repos of this state that stand, in id order.
+func (self *ConfigState) movedRepoIds() []Id {
 	acl, err := self.Acl()
 	if err != nil {
 		return nil
 	}
-	ended := []*configEndedAdmins{}
-	for _, repoId := range acl.RepoIds() {
+	repoIds := slices.DeleteFunc(slices.Clone(acl.RepoIds()), func(repoId Id) bool {
 		repo := acl.Repo(repoId)
-		if repo == nil || !aclRepoRowStands(repo) {
-			continue
-		}
-		row := &configEndedAdmins{repoId: repoId}
-		found := false
-		for _, admin := range repo.GetAdmins() {
-			adminId, err := IdFromBytes(admin.GetSidecarId())
-			if err != nil {
-				continue
-			}
-			if EvsRepoAdminStands(self, repoId, adminId) {
-				if !slices.Contains(leavingIds, adminId) {
-					continue
-				}
-				row.leaving = true
-			}
-			found = true
-			row.admins += adminId.String()
-			device := self.SidecarRow(adminId)
-			row.endedAt = max(row.endedAt, admin.GetRemovedAt(), device.GetRevokedAt(), device.GetParkedAt())
-		}
-		if found {
-			ended = append(ended, row)
-		}
-	}
-	slices.SortFunc(ended, func(a *configEndedAdmins, b *configEndedAdmins) int { return a.repoId.Cmp(b.repoId) })
-	return ended
+		return repo == nil || !aclRepoRowStands(repo)
+	})
+	slices.SortFunc(repoIds, Id.Cmp)
+	return repoIds
 }
 
-// The devices that may sign what was moved into repoId again once leavingIds are gone: its repo admins that stand, and
-// where none does, each device §8.8 lets make itself one (movedAdminMayAdd). In id order, which is the order they take
+// The position at which sidecarId stopped administering the repo by its row there, or was revoked or parked; 0 where the
+// log names none, as for a device that still stands, one suspended, or one the policy or its member's role made an admin
+// until they changed.
+func (self *ConfigState) movedAdminEnd(repoId Id, sidecarId Id) uint64 {
+	device := self.SidecarRow(sidecarId)
+	end := max(device.GetRevokedAt(), device.GetParkedAt())
+	if acl, err := self.Acl(); err == nil {
+		for _, admin := range acl.Repo(repoId).GetAdmins() {
+			if bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) {
+				end = max(end, admin.GetRemovedAt())
+			}
+		}
+	}
+	return end
+}
+
+// The newest position at which any device was revoked or parked or a RepoAdmin of the repo removed: whoever signed a
+// moved history may be gone since.
+func (self *ConfigState) movedNewestEnd(repoId Id) uint64 {
+	newest := uint64(0)
+	for _, row := range self.sidecars {
+		newest = max(newest, row.GetRevokedAt(), row.GetParkedAt())
+	}
+	if acl, err := self.Acl(); err == nil {
+		for _, admin := range acl.Repo(repoId).GetAdmins() {
+			newest = max(newest, admin.GetRemovedAt())
+		}
+	}
+	return newest
+}
+
+// The admins the repo's rows name that stand as one no more, or are among leavingIds, and the position of the newest end,
+// 0 with none. Who files a move into a repo creates it there, so its row names it.
+func (self *ConfigState) movedRowAdminsGone(repoId Id, leavingIds []Id) ([]Id, uint64) {
+	acl, err := self.Acl()
+	if err != nil {
+		return nil, 0
+	}
+	goneIds, newest := []Id{}, uint64(0)
+	for _, admin := range acl.Repo(repoId).GetAdmins() {
+		adminId, err := IdFromBytes(admin.GetSidecarId())
+		if err != nil || !slices.Contains(leavingIds, adminId) && EvsRepoAdminStands(self, repoId, adminId) {
+			continue
+		}
+		goneIds = append(goneIds, adminId)
+		newest = max(newest, self.movedAdminEnd(repoId, adminId))
+	}
+	return goneIds, newest
+}
+
+// Whether any of leavingIds administers the repo now.
+func (self *ConfigState) movedAdminLeaves(repoId Id, leavingIds []Id) bool {
+	return slices.ContainsFunc(leavingIds, func(leavingId Id) bool { return EvsRepoAdminStands(self, repoId, leavingId) })
+}
+
+// Whether one of leavingIds is an admin the repo's rows name, as whoever moved it in is: where the store can't be asked,
+// only such a repo is said to lose something, since the default policy makes a member an admin of every repo they reach.
+func (self *ConfigState) movedRowAdminLeaves(repoId Id, leavingIds []Id) bool {
+	goneIds, _ := self.movedRowAdminsGone(repoId, leavingIds)
+	return slices.ContainsFunc(goneIds, func(goneId Id) bool { return slices.Contains(leavingIds, goneId) })
+}
+
+// Whether sidecarId may sign what was moved into the repo again, once it made itself an admin where it is none.
+func (self *ConfigState) movedMaySign(repoId Id, sidecarId Id) bool {
+	return EvsRepoAdminStands(self, repoId, sidecarId) || self.movedAdminMayAdd(repoId, sidecarId)
+}
+
+// The devices that may sign what was moved into repoId again once leavingIds are gone: the devices that administer it, by
+// a row or by the policy, and where none does, each device §8.8 lets make itself one (movedAdminMayAdd). In id order, which is the order they take
 // their turns in, so that two do not sign at once.
 func (self *ConfigState) movedSigners(repoId Id, leavingIds []Id) []Id {
 	admins, adders := []Id{}, []Id{}

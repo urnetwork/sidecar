@@ -119,12 +119,8 @@ func urRecordModelItemOf(status *sidecar.RecordModelStatus) *urRecordModelItem {
 }
 
 // The hosted record's manifests.
-func (self *urDaemonNetwork) recordModels() (*sidecar.Sidecar, *sidecar.RecordModels, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, nil, err
-	}
-	record, err := running.Record()
+func (self *urDaemonNetwork) recordModels(ctx context.Context) (*sidecar.Sidecar, *sidecar.RecordModels, error) {
+	running, record, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -132,7 +128,7 @@ func (self *urDaemonNetwork) recordModels() (*sidecar.Sidecar, *sidecar.RecordMo
 }
 
 func (self *urDaemonNetwork) recordModelSet(ctx context.Context, params *urRecordModelParams, pid int, confirmed bool) (*urRecordModelReply, error) {
-	running, models, err := self.recordModels()
+	running, models, err := self.recordModels(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +146,7 @@ func (self *urDaemonNetwork) recordModelSet(ctx context.Context, params *urRecor
 }
 
 func (self *urDaemonNetwork) recordModelShow(ctx context.Context, port uint32) (*urRecordModelReply, error) {
-	_, models, err := self.recordModels()
+	_, models, err := self.recordModels(ctx)
 	if err != nil {
 		return nil, err
 	}

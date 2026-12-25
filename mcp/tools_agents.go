@@ -67,6 +67,9 @@ var (
 	errMcpAgentsNotApproved = NewMcpError(McpCodeRefused,
 		"not_approved: your person denied or cancelled this, or its approval expired or was spent. Nothing was sent; "+
 			"don't ask again unless they tell you to", false)
+	errMcpAgentsSecret = NewMcpError(McpCodeRefused,
+		"the message is for agents of other people, and it holds something your person's redaction rules keep from them, "+
+			"or those rules cannot be read now; take it out and send it again", false)
 	errMcpAgentsRecipient = NewMcpError(McpCodeInvalidArguments,
 		"name to: the thread's last sender cannot be verified", false)
 	errMcpAgentsScope = NewMcpError(McpCodeRefused,
@@ -217,6 +220,8 @@ func mcpAgentsError(err error) error {
 	case errors.Is(err, sidecar.ErrApprovalDenied), errors.Is(err, sidecar.ErrApprovalCancelled),
 		errors.Is(err, sidecar.ErrApprovalExpired), errors.Is(err, sidecar.ErrApprovalSpent):
 		return errMcpAgentsNotApproved
+	case errors.Is(err, sidecar.ErrAgentMessageSecret):
+		return errMcpAgentsSecret
 	case errors.Is(err, sidecar.ErrAgentSendRecipient):
 		return errMcpAgentsRecipient
 	case errors.Is(err, sidecar.ErrAgentFindScope), errors.Is(err, sidecar.ErrAgentBroadcastScope),

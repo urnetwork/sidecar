@@ -3417,6 +3417,69 @@ func (x *PrefixRule) GetAction() PrefixAction {
 	return PrefixAction_PREFIX_ACTION_UNSPECIFIED
 }
 
+// §16.8 (owner decision 447): an approver's answer, or its cancel, where no log its requester reads carries it back.
+// The approver's device that signed the answer files it. It folds no row and authorizes nothing: the requester still
+// runs §16.6's spend check.
+type ApprovalDelivery struct {
+	state              protoimpl.MessageState  `protogen:"open.v1"`
+	Header             *bridge.StatementHeader `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
+	RequesterSidecarId []byte                  `protobuf:"bytes,2,opt,name=requester_sidecar_id,json=requesterSidecarId,proto3" json:"requester_sidecar_id,omitempty"` // the sidecar whose request the sealed answer is to, which alone opens it
+	Sealed             []byte                  `protobuf:"bytes,3,opt,name=sealed,proto3" json:"sealed,omitempty"`                                                     // the Signed ApprovalDecision or ApprovalCancel as stored, then 0x80 and zeros
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *ApprovalDelivery) Reset() {
+	*x = ApprovalDelivery{}
+	mi := &file_protocol_acl_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApprovalDelivery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApprovalDelivery) ProtoMessage() {}
+
+func (x *ApprovalDelivery) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_acl_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApprovalDelivery.ProtoReflect.Descriptor instead.
+func (*ApprovalDelivery) Descriptor() ([]byte, []int) {
+	return file_protocol_acl_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ApprovalDelivery) GetHeader() *bridge.StatementHeader {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *ApprovalDelivery) GetRequesterSidecarId() []byte {
+	if x != nil {
+		return x.RequesterSidecarId
+	}
+	return nil
+}
+
+func (x *ApprovalDelivery) GetSealed() []byte {
+	if x != nil {
+		return x.Sealed
+	}
+	return nil
+}
+
 type AuditOptIn struct {
 	state         protoimpl.MessageState  `protogen:"open.v1"`
 	Header        *bridge.StatementHeader `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
@@ -3428,7 +3491,7 @@ type AuditOptIn struct {
 
 func (x *AuditOptIn) Reset() {
 	*x = AuditOptIn{}
-	mi := &file_protocol_acl_proto_msgTypes[31]
+	mi := &file_protocol_acl_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3440,7 +3503,7 @@ func (x *AuditOptIn) String() string {
 func (*AuditOptIn) ProtoMessage() {}
 
 func (x *AuditOptIn) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_acl_proto_msgTypes[31]
+	mi := &file_protocol_acl_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3453,7 +3516,7 @@ func (x *AuditOptIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditOptIn.ProtoReflect.Descriptor instead.
 func (*AuditOptIn) Descriptor() ([]byte, []int) {
-	return file_protocol_acl_proto_rawDescGZIP(), []int{31}
+	return file_protocol_acl_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AuditOptIn) GetHeader() *bridge.StatementHeader {
@@ -3486,7 +3549,7 @@ type AuditOptOut struct {
 
 func (x *AuditOptOut) Reset() {
 	*x = AuditOptOut{}
-	mi := &file_protocol_acl_proto_msgTypes[32]
+	mi := &file_protocol_acl_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3498,7 +3561,7 @@ func (x *AuditOptOut) String() string {
 func (*AuditOptOut) ProtoMessage() {}
 
 func (x *AuditOptOut) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_acl_proto_msgTypes[32]
+	mi := &file_protocol_acl_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3511,7 +3574,7 @@ func (x *AuditOptOut) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditOptOut.ProtoReflect.Descriptor instead.
 func (*AuditOptOut) Descriptor() ([]byte, []int) {
-	return file_protocol_acl_proto_rawDescGZIP(), []int{32}
+	return file_protocol_acl_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *AuditOptOut) GetHeader() *bridge.StatementHeader {
@@ -3755,7 +3818,11 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"PrefixRule\x12\x18\n" +
 	"\asubject\x18\x01 \x01(\fR\asubject\x12\x12\n" +
 	"\x04path\x18\x02 \x03(\fR\x04path\x127\n" +
-	"\x06action\x18\x03 \x01(\x0e2\x1f.urnetwork.sidecar.PrefixActionR\x06action\"\x88\x01\n" +
+	"\x06action\x18\x03 \x01(\x0e2\x1f.urnetwork.sidecar.PrefixActionR\x06action\"\x98\x01\n" +
+	"\x10ApprovalDelivery\x12:\n" +
+	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x120\n" +
+	"\x14requester_sidecar_id\x18\x02 \x01(\fR\x12requesterSidecarId\x12\x16\n" +
+	"\x06sealed\x18\x03 \x01(\fR\x06sealed\"\x88\x01\n" +
 	"\n" +
 	"AuditOptIn\x12:\n" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12!\n" +
@@ -3881,7 +3948,7 @@ func file_protocol_acl_proto_rawDescGZIP() []byte {
 }
 
 var file_protocol_acl_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_protocol_acl_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_protocol_acl_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_protocol_acl_proto_goTypes = []any{
 	(ComputeAssurance)(0),          // 0: urnetwork.sidecar.ComputeAssurance
 	(AclComputeResource)(0),        // 1: urnetwork.sidecar.AclComputeResource
@@ -3928,10 +3995,11 @@ var file_protocol_acl_proto_goTypes = []any{
 	(*RepoPrefixRules)(nil),        // 42: urnetwork.sidecar.RepoPrefixRules
 	(*PrefixRuleSet)(nil),          // 43: urnetwork.sidecar.PrefixRuleSet
 	(*PrefixRule)(nil),             // 44: urnetwork.sidecar.PrefixRule
-	(*AuditOptIn)(nil),             // 45: urnetwork.sidecar.AuditOptIn
-	(*AuditOptOut)(nil),            // 46: urnetwork.sidecar.AuditOptOut
-	(*bridge.StatementHeader)(nil), // 47: urnetwork.sidecar.StatementHeader
-	(*bridge.Signed)(nil),          // 48: urnetwork.sidecar.Signed
+	(*ApprovalDelivery)(nil),       // 45: urnetwork.sidecar.ApprovalDelivery
+	(*AuditOptIn)(nil),             // 46: urnetwork.sidecar.AuditOptIn
+	(*AuditOptOut)(nil),            // 47: urnetwork.sidecar.AuditOptOut
+	(*bridge.StatementHeader)(nil), // 48: urnetwork.sidecar.StatementHeader
+	(*bridge.Signed)(nil),          // 49: urnetwork.sidecar.Signed
 }
 var file_protocol_acl_proto_depIdxs = []int32{
 	17, // 0: urnetwork.sidecar.AclRows.atoms:type_name -> urnetwork.sidecar.AclAtom
@@ -3964,32 +4032,33 @@ var file_protocol_acl_proto_depIdxs = []int32{
 	9,  // 27: urnetwork.sidecar.AclRepoGrantRow.role:type_name -> urnetwork.sidecar.RepoGrantRole
 	1,  // 28: urnetwork.sidecar.AclTarget.compute_resource:type_name -> urnetwork.sidecar.AclComputeResource
 	8,  // 29: urnetwork.sidecar.AclTarget.repo_kind:type_name -> urnetwork.sidecar.RepoKind
-	47, // 30: urnetwork.sidecar.GrantActivate.header:type_name -> urnetwork.sidecar.StatementHeader
-	48, // 31: urnetwork.sidecar.GrantActivate.decisions:type_name -> urnetwork.sidecar.Signed
-	47, // 32: urnetwork.sidecar.EvsShare.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 33: urnetwork.sidecar.OwnerConfirm.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 34: urnetwork.sidecar.RepoCreate.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 30: urnetwork.sidecar.GrantActivate.header:type_name -> urnetwork.sidecar.StatementHeader
+	49, // 31: urnetwork.sidecar.GrantActivate.decisions:type_name -> urnetwork.sidecar.Signed
+	48, // 32: urnetwork.sidecar.EvsShare.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 33: urnetwork.sidecar.OwnerConfirm.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 34: urnetwork.sidecar.RepoCreate.header:type_name -> urnetwork.sidecar.StatementHeader
 	8,  // 35: urnetwork.sidecar.RepoCreate.kind:type_name -> urnetwork.sidecar.RepoKind
 	11, // 36: urnetwork.sidecar.RepoCreate.inbox:type_name -> urnetwork.sidecar.RepoInbox
-	47, // 37: urnetwork.sidecar.RepoAdmin.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 37: urnetwork.sidecar.RepoAdmin.header:type_name -> urnetwork.sidecar.StatementHeader
 	12, // 38: urnetwork.sidecar.RepoAdmin.change:type_name -> urnetwork.sidecar.RepoAdminChange
-	47, // 39: urnetwork.sidecar.RepoGrant.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 39: urnetwork.sidecar.RepoGrant.header:type_name -> urnetwork.sidecar.StatementHeader
 	9,  // 40: urnetwork.sidecar.RepoGrant.role:type_name -> urnetwork.sidecar.RepoGrantRole
-	47, // 41: urnetwork.sidecar.RepoRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 42: urnetwork.sidecar.RepoDelete.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 43: urnetwork.sidecar.RepoRestore.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 44: urnetwork.sidecar.RepoVersioning.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 41: urnetwork.sidecar.RepoRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 42: urnetwork.sidecar.RepoDelete.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 43: urnetwork.sidecar.RepoRestore.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 44: urnetwork.sidecar.RepoVersioning.header:type_name -> urnetwork.sidecar.StatementHeader
 	10, // 45: urnetwork.sidecar.RepoVersioning.lock:type_name -> urnetwork.sidecar.RepoVersioningLock
-	47, // 46: urnetwork.sidecar.RepoPrefixRules.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 46: urnetwork.sidecar.RepoPrefixRules.header:type_name -> urnetwork.sidecar.StatementHeader
 	44, // 47: urnetwork.sidecar.PrefixRuleSet.rules:type_name -> urnetwork.sidecar.PrefixRule
 	13, // 48: urnetwork.sidecar.PrefixRule.action:type_name -> urnetwork.sidecar.PrefixAction
-	47, // 49: urnetwork.sidecar.AuditOptIn.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 50: urnetwork.sidecar.AuditOptOut.header:type_name -> urnetwork.sidecar.StatementHeader
-	51, // [51:51] is the sub-list for method output_type
-	51, // [51:51] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	48, // 49: urnetwork.sidecar.ApprovalDelivery.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 50: urnetwork.sidecar.AuditOptIn.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 51: urnetwork.sidecar.AuditOptOut.header:type_name -> urnetwork.sidecar.StatementHeader
+	52, // [52:52] is the sub-list for method output_type
+	52, // [52:52] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_protocol_acl_proto_init() }
@@ -4003,7 +4072,7 @@ func file_protocol_acl_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_acl_proto_rawDesc), len(file_protocol_acl_proto_rawDesc)),
 			NumEnums:      14,
-			NumMessages:   33,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

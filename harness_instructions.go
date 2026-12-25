@@ -25,8 +25,8 @@ const (
 var (
 	// Instructions that are malformed or past the byte limit.
 	ErrHarnessInstructionsInvalid = errors.New("invalid standing instructions")
-	// The vault or its instructions changed since the editor opened.
-	ErrHarnessInstructionsChanged = errors.New("standing instructions changed while you were editing them")
+	// The vault, its instructions or its parallel or deadline defaults changed since the editor opened.
+	ErrHarnessInstructionsChanged = errors.New("these agent settings changed while you were editing them: look at them again, then save")
 )
 
 // The member's current text and the vault to which an edit applies. A zero

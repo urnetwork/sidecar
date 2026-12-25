@@ -21,6 +21,9 @@
 //	EvsShare        a consented device of the owner-bound repo's owner, consented before the share's position
 //	OwnerConfirm    a consented device of the confirmed sidecar's member
 //	the access log  acl_statement_repo.go, RepoPrefixRules among them (DESIGN-DETAILS 16.2.2)
+//	ApprovalDelivery
+//	                an approval-capable device, to another sidecar the rows admit; it folds nothing
+//	                (acl_statement_delivery.go)
 //
 // RepoPrefixRules is dark at launch (QD-1032): the client-checked prefix write rules moved to Later, and the log's
 // wiring below refuses each at its position, before ACL's rule is asked and again before any fold, by config_apply.go's
@@ -195,6 +198,10 @@ func (self *AclState) CheckStatement(statement *AclStatement, spendCheck AclSpen
 	case *protocol.RepoPrefixRules:
 		if statement.Type == bridge.SignedType_SIGNED_REPO_PREFIX_RULES {
 			return self.checkRepoPrefixRules(statement, body)
+		}
+	case *protocol.ApprovalDelivery:
+		if statement.Type == bridge.SignedType_SIGNED_APPROVAL_DELIVERY {
+			return self.checkApprovalDelivery(statement, body)
 		}
 	case *protocol.AuditOptIn:
 		if statement.Type == bridge.SignedType_SIGNED_AUDIT_OPT_IN {
@@ -385,6 +392,8 @@ func aclFoldStatement(rows *protocol.AclRows, statement *AclStatement, verdict *
 		return next, effect, err
 	case *protocol.AuditOptOut:
 		return aclFoldAuditOptOut(rows), effect, nil
+	case *protocol.ApprovalDelivery:
+		return rows, effect, nil
 	case *protocol.OwnerConfirm:
 		effect.OwnerConfirmed = &AclOwnerConfirmed{SidecarId: verdict.TargetId, Signer: verdict.Signer}
 	case *protocol.EvsShare, *protocol.RepoCreate, *protocol.RepoAdmin, *protocol.RepoGrant, *protocol.RepoRevoke,

@@ -19,23 +19,8 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// Why a change of auto-renew was refused (§9.8, §14.3), as the device's client reads its code.
-type ComputeAutoRenewRefusal string
-
-const (
-	// A mode turned on, or threshold's figures changed, names no card the person changing it saved for it: they buy a
-	// pack with threshold turned on, or open the monthly plan, which saves their own (§9.5).
-	ComputeAutoRenewRefusalCardRequired ComputeAutoRenewRefusal = "card_required"
-	// The monthly plan runs on a store, which keeps its own subscription: its person changes it there (§9.5).
-	ComputeAutoRenewRefusalStoreSubscription ComputeAutoRenewRefusal = "store_subscription"
-	// A change of a running Stripe plan's credits: a plan change on Stripe's subscription, not built in this draft.
-	ComputeAutoRenewRefusalNotBuilt ComputeAutoRenewRefusal = "not_built"
-	// The tier asked for is on already: a second subscription would grant twice.
-	ComputeAutoRenewRefusalMonthlyOn ComputeAutoRenewRefusal = "monthly_on"
-)
-
 var (
-	// An auto-renew change or record the ledger cannot take: a mode §9.8 does not name, a figure out of its bounds.
+	// An auto-renew record the ledger cannot take: a mode §9.8 does not name, a figure out of its bounds.
 	ErrComputeAutoRenewArgs = errors.New("compute auto-renew: arguments refused")
 	// The host registered no Stripe for auto-renew: no top-up, plan or cancellation reaches Stripe (fails closed).
 	ErrComputeStripeRenewUnavailable = errors.New("compute auto-renew: this host holds no Stripe for auto-renew")
@@ -89,8 +74,8 @@ type ComputeStripeTierRequest struct {
 }
 
 // What a tier's Stripe change came to, one of four: a Checkout session to open, the subscription holding the tier in
-// place, its card declined, which left it as it was, or a tier that another member of the network pays for already, not
-// recorded yet, which only they change.
+// place, its card declined, which left it as it was, or a tier another member of the network pays for, recorded here or
+// not yet, which only they change.
 type ComputeStripeTierAnswer struct {
 	Session  *ComputeStripeCheckoutSession
 	Changed  bool
@@ -400,116 +385,6 @@ func ComputeAutoRenew(env operator.Env, ctx context.Context, settings *model.Com
 	return state, err
 }
 
-// One change of one mode (POST api/compute/auto-renew), as the route reads it from the device's ComputeAutoRenewChange
-// and its verified caller.
-type ComputeAutoRenewChange struct {
-	NetworkId operator.Id
-	// The person making the change: a mode turned on, or threshold's figures changed, must name a card they saved.
-	// nil for a caller the mount names no member for, who turns modes off and nothing else.
-	MemberId *operator.Id
-	Mode     model.ComputeAutoRenewMode
-	On       bool
-	// Threshold's T, P and L; zero keeps the value in force.
-	BelowNanoUsd      int64
-	PackCredits       int64
-	MonthLimitNanoUsd int64
-	// Monthly's tier, by its compute credits; zero keeps the tier's.
-	Credits int64
-}
-
-// A change's answer: both modes as they now stand, or the refusal.
-type ComputeAutoRenewChangeAnswer struct {
-	Refusal ComputeAutoRenewRefusal
-	State   *ComputeAutoRenewState
-}
-
-// Makes change (see the file header). A refusal is an answer, never an error.
-func ComputeSetAutoRenew(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, change *ComputeAutoRenewChange) (*ComputeAutoRenewChangeAnswer, error) {
-	var zero operator.Id
-	if change == nil || change.NetworkId == zero || change.Mode != model.ComputeAutoRenewModeMonthly || change.BelowNanoUsd < 0 || change.PackCredits < 0 ||
-		change.MonthLimitNanoUsd < 0 || change.Credits < 0 {
-		return nil, fmt.Errorf("%w: a change names its network and a mode §9.8 names, with no negative figure", ErrComputeAutoRenewArgs)
-	}
-	thresholdSet := change.BelowNanoUsd != 0 || change.PackCredits != 0 || change.MonthLimitNanoUsd != 0
-	if thresholdSet {
-		return nil, fmt.Errorf("%w: one mode's figures on the other", ErrComputeAutoRenewArgs)
-	}
-	if _, ok := computeTierProductOfCredits(settings, change.Credits); change.Mode == model.ComputeAutoRenewModeMonthly && change.Credits != 0 && !ok {
-		return nil, fmt.Errorf("%w: a monthly plan is a compute tier", ErrComputeAutoRenewArgs)
-	}
-	clock, err := env.Clock()
-	if err != nil {
-		return nil, err
-	}
-	db, err := env.Db()
-	if err != nil {
-		return nil, err
-	}
-	now := clock.Now()
-	return computeSetMonthly(env, ctx, settings, db, change, now)
-}
-
-// The monthly mode's change: turning a Stripe plan off cancels its subscription first, so no invoice follows; turning
-// it on, or another M, opens through Checkout (card_required) or is a plan change not built; a store's plan is the
-// store's.
-func computeSetMonthly(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, db operator.Db, change *ComputeAutoRenewChange, now time.Time) (*ComputeAutoRenewChangeAnswer, error) {
-	var row *model.ComputeAutoRenew
-	err := db.Tx(ctx, func(tx operator.DbTx) error {
-		var err error
-		row, err = model.ComputeAutoRenewGetInTx(env, ctx, tx, change.NetworkId, model.ComputeAutoRenewModeMonthly, false)
-		return err
-	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
-	if err != nil {
-		return nil, err
-	}
-	running := row != nil && row.Enabled
-	if running && row.Market != model.ComputeMarketStripe {
-		return &ComputeAutoRenewChangeAnswer{Refusal: ComputeAutoRenewRefusalStoreSubscription}, nil
-	}
-	switch {
-	case change.On && !running:
-		return &ComputeAutoRenewChangeAnswer{Refusal: ComputeAutoRenewRefusalCardRequired}, nil
-	case change.On && change.Credits != 0 && (row.MonthlyCredits == nil || *row.MonthlyCredits != change.Credits):
-		return &ComputeAutoRenewChangeAnswer{Refusal: ComputeAutoRenewRefusalNotBuilt}, nil
-	case !change.On && running:
-		if row.StripeSubscriptionId != nil {
-			stripe := ComputeRegisteredStripeRenew()
-			if stripe == nil {
-				return nil, ErrComputeStripeRenewUnavailable
-			}
-			if err := stripe.CancelSubscription(ctx, *row.StripeSubscriptionId); err != nil {
-				return nil, err
-			}
-		}
-		err := db.Tx(ctx, func(tx operator.DbTx) error {
-			locked, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, change.NetworkId, model.ComputeAutoRenewModeMonthly, true)
-			if err != nil || locked == nil || !locked.Enabled {
-				return err
-			}
-			locked.Enabled = false
-			if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, locked, now); err != nil {
-				return err
-			}
-			if locked.StripeSubscriptionId == nil {
-				return nil
-			}
-			// cancelled at once: its tier ends with it, the period's grant and Pro kept (§9.12)
-			return computeTierChangeInTx(env, ctx, tx, settings, &ComputeTierChange{
-				NetworkId: change.NetworkId, Market: model.ComputeMarketStripe, MarketRef: *locked.StripeSubscriptionId,
-				State: model.ComputeTierStateEnded,
-			}, now)
-		}, operator.DbIsolationReadCommitted)
-		if err != nil {
-			return nil, err
-		}
-	}
-	state, err := ComputeAutoRenew(env, ctx, settings, change.NetworkId)
-	if err != nil {
-		return nil, err
-	}
-	return &ComputeAutoRenewChangeAnswer{State: state}, nil
-}
-
 // Auto-renew's taker of the card a pack's checkout saved with threshold turned on (BAL-M12-08's seam).
 type computeAutoRenewCardTaker struct{}
 
@@ -639,6 +514,11 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 		return nil, err
 	}
 	defer unlock()
+	// what Stripe changes is recorded whatever becomes of the request: a phone that hangs up ends neither the change nor
+	// its record. One the process loses is recorded by the subscription's own event (ComputeMonthlyStateChanged). Its
+	// time runs from the lock's, reads and all, so it is over before the lock lets another change in
+	changeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.TierChangeTimeout)
+	defer cancel()
 	var row *model.ComputeAutoRenew
 	var period *model.ComputeTier
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
@@ -659,7 +539,7 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalStoreTier}, nil
 		}
 		if row.MonthlyCredits != nil && *row.MonthlyCredits == product.ComputeCredits {
-			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusal(ComputeAutoRenewRefusalMonthlyOn)}, nil
+			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalMonthlyOn}, nil
 		}
 		if row.StripeSubscriptionId != nil {
 			replaces = *row.StripeSubscriptionId
@@ -674,11 +554,7 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusal(limits.Code())}, nil
 		}
 	}
-	// what Stripe changes is recorded whatever becomes of the request: a phone that hangs up ends neither the change nor
-	// its record. One the process loses is recorded by the subscription's own event (ComputeMonthlyStateChanged)
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.TierChangeTimeout)
-	defer cancel()
-	answer, err := stripe.TierCheckout(ctx, &ComputeStripeTierRequest{
+	answer, err := stripe.TierCheckout(changeCtx, &ComputeStripeTierRequest{
 		NetworkId: request.NetworkId, MemberId: request.MemberId, Tier: product.Tier, ProductId: product.ProductId,
 		PriceNanoUsd: product.PriceNanoUsd, ReplacesSubscriptionId: replaces,
 	})
@@ -689,7 +565,7 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalCardDeclined}, nil
 	}
 	if answer != nil && answer.Held && answer.Session == nil && !answer.Changed && !answer.Declined {
-		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusal(ComputeAutoRenewRefusalMonthlyOn)}, nil
+		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalMonthlyOn}, nil
 	}
 	if answer == nil || answer.Declined || answer.Held || (answer.Session == nil) == !answer.Changed {
 		return nil, errors.New("compute auto-renew: a tier's Stripe change answered neither a session nor a change")
@@ -697,14 +573,14 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	if answer.Changed {
 		// moved in place: the plan that renews next is the new tier, which a second change to it finds on already;
 		// compute_tier moves with the upgrade's paid invoice, or at the downgrade's renewal
-		err = db.Tx(ctx, func(tx operator.DbTx) error {
-			locked, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
+		err = db.Tx(changeCtx, func(tx operator.DbTx) error {
+			locked, err := model.ComputeAutoRenewGetInTx(env, changeCtx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
 			if err != nil || locked == nil || locked.StripeSubscriptionId == nil || *locked.StripeSubscriptionId != replaces {
 				return err
 			}
 			credits := product.ComputeCredits
 			locked.MonthlyCredits = &credits
-			return model.ComputeAutoRenewPutInTx(env, ctx, tx, locked, clock.Now())
+			return model.ComputeAutoRenewPutInTx(env, changeCtx, tx, locked, clock.Now())
 		}, operator.DbIsolationReadCommitted)
 		if err != nil {
 			return nil, err
@@ -787,10 +663,11 @@ type ComputeMonthlySubscription struct {
 
 // Records the plan's subscription (the webhook's checkout.session.completed): monthly turned on, its payer the member
 // who opened it. A delivery naming the subscription the row holds changes nothing; another Stripe subscription replaces
-// the one it held, which is cancelled after the commit, so no network holds two. A store's plan that renews, or a
-// closed account, keeps the row as it stands and the new subscription is cancelled after the commit instead: the
-// store's cannot be cancelled here, and a closed account takes no plan. Under the network's fence, so a closure
-// (compute_close.go) reads the row this writes, or this reads the account it closed.
+// the one it held, which is cancelled before the row stops naming it: a cancel that fails leaves the delivery to be
+// made again, and never a plan nothing here names, billed month after month. A store's plan that renews, or a closed
+// account, keeps the row as it stands and the new subscription is cancelled instead: the store's cannot be cancelled
+// here, and a closed account takes no plan. Under the network's fence, so a closure (compute_close.go) reads the row
+// this writes, or this reads the account it closed.
 func ComputeMonthlySubscribed(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscription *ComputeMonthlySubscription) error {
 	var zero operator.Id
 	product, ok := computeTierProduct(settings, subscription.Tier)
@@ -806,54 +683,66 @@ func ComputeMonthlySubscribed(env operator.Env, ctx context.Context, settings *m
 	if err != nil {
 		return err
 	}
-	now := clock.Now()
-	cancelled := ""
-	err = db.Tx(ctx, func(tx operator.DbTx) error {
-		cancelled = ""
-		if err := model.ComputeFenceInTx(env, ctx, tx, subscription.NetworkId); err != nil {
-			return err
-		}
-		account, err := model.ComputeAccountInTx(env, ctx, tx, subscription.NetworkId)
-		if err != nil {
-			return err
-		}
-		row, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, subscription.NetworkId, model.ComputeAutoRenewModeMonthly, true)
-		if err != nil {
-			return err
-		}
-		if row != nil && row.StripeSubscriptionId != nil && *row.StripeSubscriptionId == subscription.StripeSubscriptionId {
-			return nil
-		}
-		if (account != nil && account.State == model.ComputeAccountStateClosed) || (row != nil && row.Enabled && row.Market.Store()) {
-			cancelled = subscription.StripeSubscriptionId
-			return nil
-		}
-		if row == nil {
-			row = &model.ComputeAutoRenew{NetworkId: subscription.NetworkId, Mode: model.ComputeAutoRenewModeMonthly}
-		} else if row.Enabled && row.StripeSubscriptionId != nil {
-			cancelled = *row.StripeSubscriptionId
-		}
-		credits, payer := product.ComputeCredits, subscription.PayerMemberId
-		customer, subscriptionId := subscription.StripeCustomerId, subscription.StripeSubscriptionId
-		row.Enabled = true
-		row.Market = model.ComputeMarketStripe
-		row.MonthlyCredits = &credits
-		row.PayerMemberId, row.StripeCustomerId, row.StripeSubscriptionId = &payer, &customer, &subscriptionId
-		row.OffReason = nil
-		row.StoreRef = nil
-		return model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now)
-	}, operator.DbIsolationReadCommitted)
-	if err != nil {
-		return err
-	}
-	if cancelled != "" {
+	cancel := func(subscriptionId string) error {
 		stripe := ComputeRegisteredStripeRenew()
 		if stripe == nil {
 			return ErrComputeStripeRenewUnavailable
 		}
-		return stripe.CancelSubscription(ctx, cancelled)
+		return stripe.CancelSubscription(ctx, subscriptionId)
 	}
-	return nil
+	// the subscription the row held, once it is cancelled
+	replaced := ""
+	for {
+		refused, replaces := false, ""
+		err = db.Tx(ctx, func(tx operator.DbTx) error {
+			refused, replaces = false, ""
+			if err := model.ComputeFenceInTx(env, ctx, tx, subscription.NetworkId); err != nil {
+				return err
+			}
+			account, err := model.ComputeAccountInTx(env, ctx, tx, subscription.NetworkId)
+			if err != nil {
+				return err
+			}
+			row, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, subscription.NetworkId, model.ComputeAutoRenewModeMonthly, true)
+			if err != nil {
+				return err
+			}
+			if row != nil && row.StripeSubscriptionId != nil && *row.StripeSubscriptionId == subscription.StripeSubscriptionId {
+				return nil
+			}
+			if (account != nil && account.State == model.ComputeAccountStateClosed) || (row != nil && row.Enabled && row.Market.Store()) {
+				refused = true
+				return nil
+			}
+			if row == nil {
+				row = &model.ComputeAutoRenew{NetworkId: subscription.NetworkId, Mode: model.ComputeAutoRenewModeMonthly}
+			} else if row.Enabled && row.StripeSubscriptionId != nil && *row.StripeSubscriptionId != replaced {
+				replaces = *row.StripeSubscriptionId
+				return nil
+			}
+			credits, payer := product.ComputeCredits, subscription.PayerMemberId
+			customer, subscriptionId := subscription.StripeCustomerId, subscription.StripeSubscriptionId
+			row.Enabled = true
+			row.Market = model.ComputeMarketStripe
+			row.MonthlyCredits = &credits
+			row.PayerMemberId, row.StripeCustomerId, row.StripeSubscriptionId = &payer, &customer, &subscriptionId
+			row.OffReason = nil
+			row.StoreRef = nil
+			return model.ComputeAutoRenewPutInTx(env, ctx, tx, row, clock.Now())
+		}, operator.DbIsolationReadCommitted)
+		switch {
+		case err != nil:
+			return err
+		case refused:
+			return cancel(subscription.StripeSubscriptionId)
+		case replaces == "":
+			return nil
+		}
+		if err := cancel(replaces); err != nil {
+			return err
+		}
+		replaced = replaces
+	}
 }
 
 // One month's grant of a tier, as its paid invoice names it.

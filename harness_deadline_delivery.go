@@ -784,7 +784,7 @@ func (self *harnessAgent) gradePass(ctx context.Context, report, evidence string
 	if ctx.Err() != nil {
 		return ""
 	}
-	guard.checks = self.withGrade(checks, grade)
+	guard.checks = self.withGrade(ctx, checks, grade)
 	self.delivery.graded = &harnessGradedPass{grade: grade, work: work, digest: self.firstPassWork()}
 	if self.reviewMissed() {
 		return harnessReviewMissing
