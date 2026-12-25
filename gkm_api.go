@@ -1482,12 +1482,22 @@ func (self *GkmApi) Welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, 
 // GET /gkm/repos/<id>/drop-key?since=: the newest GenRotate of the repo's newest group, up to 64 after since
 // (QD-156), under deposit or any stronger scope.
 func (self *GkmApi) DropKeys(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	return self.dropKeys(ctx, repoId, "?since="+strconv.FormatUint(since, 10))
+}
+
+// GET /gkm/repos/<id>/drop-key?since=&until=: the same ladder in order, the GenRotates after since up to until, of which
+// a caller names at most gkmDropKeyPageCount. A service from before until answers its newest 64 whatever is asked.
+func (self *GkmApi) DropKeyPage(ctx context.Context, repoId Id, since uint64, until uint64) (*protocol.GkmGenerationsReply, error) {
+	return self.dropKeys(ctx, repoId, "?since="+strconv.FormatUint(since, 10)+"&until="+strconv.FormatUint(until, 10))
+}
+
+func (self *GkmApi) dropKeys(ctx context.Context, repoId Id, query string) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleDeposit)
 	if err != nil {
 		return nil, err
 	}
 	reply := &protocol.GkmGenerationsReply{}
-	path := "/gkm/repos/" + gkmUrlId(repoId) + "/drop-key?since=" + strconv.FormatUint(since, 10)
+	path := "/gkm/repos/" + gkmUrlId(repoId) + "/drop-key" + query
 	call := &gkmCall{route: "GET /gkm/repos/{repo_id}/drop-key", method: http.MethodGet, path: path, scopes: scopes, retry: true}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err

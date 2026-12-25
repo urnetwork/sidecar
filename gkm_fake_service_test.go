@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -845,6 +846,10 @@ func (self *gkmFakeApi) UploadGroupInfo(ctx context.Context, repoId sidecar.Id, 
 }
 
 func (self *gkmFakeApi) DropKeys(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	return self.DropKeyPage(ctx, repoId, since, math.MaxUint64)
+}
+
+func (self *gkmFakeApi) DropKeyPage(ctx context.Context, repoId sidecar.Id, since uint64, until uint64) (*protocol.GkmGenerationsReply, error) {
 	reply := &protocol.GkmGenerationsReply{}
 	err := self.call("DropKeys", func() error {
 		store := self.store
@@ -857,9 +862,10 @@ func (self *gkmFakeApi) DropKeys(ctx context.Context, repoId sidecar.Id, since u
 			return gkmFakeRefusal(http.StatusNotFound, nil)
 		}
 		generations := store.groupGenerations[sidecar.Id(form.GetGroupId())]
+		generations = generations[:min(uint64(len(generations)), until)]
 		if since < uint64(len(generations)) {
-			// the route's bound
-			reply.Generations = slices.Clone(generations[since:min(uint64(len(generations)), since+64)])
+			// the route's bound: the newest of them
+			reply.Generations = slices.Clone(generations[max(since, uint64(len(generations))-min(64, uint64(len(generations)))):])
 		}
 		return nil
 	})
