@@ -111,7 +111,7 @@ func (self *storageSecondRun) changeOver(ctx context.Context) error {
 			return storageSecondPending(err)
 		}
 		if err := self.sendEntry(ctx); err != nil {
-			if self.component.merge.atHome() == storageMergeHomeInUse {
+			if !self.sent() {
 				// its designation ended, and the store here is in use again
 				return errors.Join(err, self.reopenHome(ctx))
 			}
@@ -174,16 +174,24 @@ func (self *storageSecondRun) giveOver(ctx context.Context) (goesOn bool, err er
 	if err == nil && goesOn {
 		return true, nil
 	}
-	if self.component.merge.atHome() == storageMergeHomeInUse {
-		// nothing was sent. The run's own end doesn't keep the store closed
-		reopenCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageSecondReopenTimeout)
-		defer cancel()
-		if home, judgeErr := self.component.judgeMergeWithLock(reopenCtx, self.service, self.network); home != storageMergeHomeInUse {
-			return false, storageSecondPending(errors.Join(err, judgeErr))
-		}
-		return false, errors.Join(err, self.reopenHome(reopenCtx))
+	if self.sent() {
+		return false, storageSecondPending(err)
 	}
-	return false, storageSecondPending(err)
+	// The run's own end doesn't keep the store closed. The judgement lets its log go on, by the mark alone where the
+	// hosted store gives no answer
+	reopenCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storageSecondReopenTimeout)
+	defer cancel()
+	_, judgeErr := self.component.judgeMergeWithLock(reopenCtx, self.service, self.network)
+	if self.sent() {
+		return false, storageSecondPending(errors.Join(err, judgeErr))
+	}
+	return false, errors.Join(err, self.reopenHome(reopenCtx))
+}
+
+// Whether the merge entry was sent, or stands, by the mark on the disk; true too where that can't be read.
+func (self *storageSecondRun) sent() bool {
+	record, err := self.mover.sidecar.storageStateRecord()
+	return err != nil || record.StoreMerge.home() != storageMergeHomeInUse
 }
 
 // giveOver from the closed store on.
@@ -196,10 +204,14 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 		if repo.Finished() {
 			continue
 		}
+		// the record says so before the repo is closed, so that no cut leaves one closed that nobody opens again
+		repo.Step = SidecarMigrationStepCut
+		if err := self.save(); err != nil {
+			return false, err
+		}
 		if err := self.move.cutOver(ctx, repo); err != nil {
 			return false, err
 		}
-		repo.Step = SidecarMigrationStepCut
 		if err := self.save(); err != nil {
 			return false, err
 		}
@@ -280,21 +292,32 @@ func (self *storageSecondRun) compareClosed(ctx context.Context, repo *SidecarMi
 // Opens the repos here again that a change-over closed, before anything was sent. The store's log is taken back by the
 // judgement (settleMergedLog).
 func (self *storageSecondRun) reopenHome(ctx context.Context) error {
-	if self.migration.Second.Given {
+	if self.migration.Second.Given || self.sent() {
 		return fmt.Errorf("%w: a store that was given over is never opened again", ErrStorageMigrationState)
 	}
 	if err := self.open(ctx); err != nil {
 		return err
 	}
 	for _, repo := range self.migration.Repos {
-		switch repo.Step {
-		case SidecarMigrationStepCut, SidecarMigrationStepFinal, SidecarMigrationStepVerified:
-		case SidecarMigrationStepCopied:
-			if repo.SourceCutId == nil {
+		if repo.Step != SidecarMigrationStepCut && repo.Step != SidecarMigrationStepVerified {
+			continue
+		}
+		if repo.SourceCutId == nil {
+			object, err := self.move.source.Repo(repo.RepoId).object(ctx)
+			if err != nil {
+				return err
+			}
+			if object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVING {
+				repo.Step = SidecarMigrationStepCopied
+				if err := self.save(); err != nil {
+					return err
+				}
 				continue
 			}
-		default:
-			continue
+			// closed by a call whose answer was lost: the same call names its cut
+			if err := self.move.cutOver(ctx, repo); err != nil {
+				return err
+			}
 		}
 		if err := self.move.move(ctx, self.move.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
 			return err
