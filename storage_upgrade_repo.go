@@ -348,6 +348,10 @@ func (self *storageUpgradeRun) takeBack(ctx context.Context, repo *SidecarMigrat
 	err := one.move(ctx, self.destination, repo.RepoId, protocol.EvsRepoState_EVS_REPO_MOVED, storageMigrateStoreMode(self.migration.Source.Mode))
 	if refusal, ok := EvsErrorOf(err); ok && (refusal.Status == http.StatusConflict || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)) {
 		standing, readErr := self.destination.Repo(repo.RepoId).object(ctx)
+		if readErr != nil && !storageUpgradeGone(readErr) {
+			// it may be open there: until our servers say that it isn't, the one here stays as it is
+			return errors.Join(err, readErr)
+		}
 		opened := readErr == nil && standing.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE
 		if opened && repo.Step == SidecarMigrationStepVerified {
 			repo.Step, repo.Closed = SidecarMigrationStepActivated, nil
