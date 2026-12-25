@@ -33,7 +33,7 @@ func (self *Sidecar) AgentsAncestorRun(ctx context.Context, pid int) (*AgentsAnc
 	if err != nil {
 		return nil, err
 	}
-	ancestors, err := toldProcessAncestors(ctx, SystemProcessTable(), pid, self.settings.Ingest.AncestorDepthCount)
+	ancestors, err := toldProcessAncestors(ctx, self.settings.Ingest.processTable(), pid, self.settings.Ingest.AncestorDepthCount)
 	if err != nil {
 		return &AgentsAncestorRun{Tainted: true}, nil
 	}
@@ -57,6 +57,9 @@ func (self *Sidecar) AgentsAncestorRun(ctx context.Context, pid int) (*AgentsAnc
 		if (file.Tainted || runs.TaintRecorded(file.RunId)) && !bound.Tainted {
 			bound.Tainted, bound.RunId, bound.TaintReasons = true, file.RunId, slices.Clone(file.TaintReasons)
 		}
+	}
+	if !bound.Bound && agentRunUntold(ctx, ancestors) != nil {
+		return &AgentsAncestorRun{Tainted: true}, nil
 	}
 	return bound, nil
 }
