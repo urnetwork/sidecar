@@ -66,6 +66,7 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 			{Id: "repository:git.example/a$(b)", Kind: sidecar.StandingApprovalRepository, Name: "git.example/a", CloudComputers: true},
 			{Id: "listen:two", Kind: sidecar.StandingApprovalListen, SidecarId: phoneId, SidecarName: "phone", EndsOn: &phoneId, EndsOnName: "phone"},
 			{Id: "route:three", Kind: sidecar.StandingApprovalRoute, SidecarId: phoneId, AdminEnds: true},
+			{Id: "forward:five", Kind: sidecar.StandingApprovalForward, SidecarId: deskId, ApproverEnds: true},
 			{Id: "later:four", Kind: "a_later_kind", SidecarId: deskId},
 		},
 		Ended: []*sidecar.StandingApprovalEnded{{Approval: &sidecar.StandingApproval{Kind: sidecar.StandingApprovalFinish, Name: "git.example/c"}, EndedOnName: "phone", EndedMs: 1_800_000_000_000}},
@@ -86,6 +87,7 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 		"Use a git repository  git.example/a\n  you set this up yourself\n  until you take it back\n  agents on your cloud computers can use it too\n  ur approvals take-back 'repository:git.example/a$(b)'\n",
 		"  take this back on phone\n",
 		"  an admin of the network can take this back\n",
+		"  the person who approved this can take it back\n",
 		"Access request\n",
 		"\nNo longer allowed\nFinish without asking  git.example/c\n  taken back on phone, 2027-01-15T08:00:00Z\n",
 	} {
@@ -93,7 +95,7 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 			t.Errorf("no %q in:\n%s", line, out)
 		}
 	}
-	if strings.Contains(out, "take-back listen:two") || strings.Contains(out, "take-back route:three") || strings.Contains(out, "isn't complete") {
+	if strings.Contains(out, "take-back listen:two") || strings.Contains(out, "take-back route:three") || strings.Contains(out, "take-back forward:five") || strings.Contains(out, "isn't complete") {
 		t.Errorf("printed:\n%s", out)
 	}
 	if named := list("--network=synthetic-net"); !strings.Contains(named, "ur approvals take-back --network=synthetic-net program_share:ab12\n") {

@@ -49,7 +49,7 @@ var urLastingKinds = map[sidecar.StandingApprovalKind]urLastingKind{
 
 // Why nothing was taken back, by the daemon's refusal. One that ended before is no failure (urApprovalsTakeBackGone).
 var urLastingRefusedWords = map[string]string{
-	sidecar.StandingApprovalRefusedElsewhere: "this is taken back on another device: ur approvals lasting says on which",
+	sidecar.StandingApprovalRefusedElsewhere: "this can't be taken back here: ur approvals lasting says where it can",
 	sidecar.StandingApprovalRefusedDevice:    urLastingOtherDevice,
 	sidecar.StandingApprovalRefusedUnread:    "this can't be read right now, so nothing was taken back: try again",
 }
@@ -160,6 +160,8 @@ func urLastingBlocked(reading *sidecar.StandingApprovalsReading, approval *sidec
 		return urLastingOtherDevice
 	case approval.AdminEnds:
 		return "an admin of the network can take this back"
+	case approval.ApproverEnds:
+		return "the person who approved this can take it back"
 	case approval.EndsOn != nil:
 		return "take this back on " + urLastingDevice(approval.EndsOnName, approval.EndsOn)
 	}
