@@ -587,14 +587,20 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	for _, source := range args.FileSources {
 		names = append(names, source.Name)
 	}
-	found, err := scanner.scan(text, names, fileTypes, func(index int) ([]byte, func(), error) {
+	read := func(index int) ([]byte, func(), error) {
 		if index < len(args.Files) {
 			return args.Files[index].Data, func() {}, nil
 		}
 		// a file from storage, read whole for the scan alone and cleared once it is read
 		data, err := fromStorage.files[index-len(args.Files)].readChecked()
 		return data, func() { clear(data) }, err
-	})
+	}
+	found, err := scanner.scan(text, names, fileTypes, read)
+	// what a person who sends it all the same was told of, nil for nothing (checkHidden)
+	var secretPlaces []byte
+	if err == nil && found != nil && person && args.SecretConfirmed {
+		secretPlaces, err = scanner.places(text, names, fileTypes, read)
+	}
 	if err != nil {
 		var refusal *SupportRefusalError
 		if errors.As(err, &refusal) {
@@ -735,7 +741,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		Disclosure:    disclosureVersion,
 		Scope:         scope,
 
-		SecretConfirmed: person && args.SecretConfirmed,
+		SecretConfirmed: secretPlaces != nil,
+		SecretPlaces:    secretPlaces,
 	}
 	if args.Sender != nil {
 		item.AgentId = args.Sender.AgentId
@@ -1498,7 +1505,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 			if SupportRefusalOf(err) == SupportRefusalPaused {
 				stored.Hold = SupportHoldPaused
 			} else if SupportRefusalOf(err) == SupportRefusalSecretInMessage {
-				stored.Hold = SupportHoldSecret
+				stored.Hold, stored.SecretConfirmed, stored.SecretPlaces = SupportHoldSecret, false, item.SecretPlaces
 			}
 			stored.Attempts = attempts
 			if givenUp {

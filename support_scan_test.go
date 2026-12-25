@@ -169,6 +169,68 @@ func TestSupportScanReadsAMessageThatWaited(t *testing.T) {
 	}
 }
 
+// Has the person's list hold values and nothing else, as they hide them.
+func (self *testSupportWorld) hide(values ...string) {
+	self.host.scanShared = func(text []byte) ([]RedactMatch, error) {
+		matches := []RedactMatch{}
+		for _, value := range values {
+			if start := bytes.Index(text, []byte(value)); 0 <= start {
+				matches = append(matches, RedactMatch{Rule: "listed", Start: start, End: start + len(value)})
+			}
+		}
+		return matches, nil
+	}
+}
+
+// What the person sends knowing that it holds a value they hide goes with that value alone: once they hide more of it, in
+// its text, a file's name or a file, while it waits, it stays not sent, and their Resend sends it as it is.
+func TestSupportScanAsksAgainOnceMoreOfAConfirmedMessageIsHidden(t *testing.T) {
+	const known, later = "blue-harbor-4417", "grey-pier-9027"
+	for i, args := range []*SupportSendArgs{
+		{Text: "I mean " + known + " and " + later},
+		{Text: "I mean " + known, Files: []*SupportFile{{Name: later + ".txt", Data: []byte("nothing else")}}},
+		{Text: "I mean " + known, Files: []*SupportFile{{Name: "one.txt", Data: []byte("nothing")}, {Name: "two.txt", Data: []byte("it stops at " + later)}}},
+	} {
+		for _, hidesMore := range []bool{false, true} {
+			world := newTestSupportWorld(t)
+			world.hide(known)
+			args.Surface, args.SecretConfirmed = SupportSurfacePerson, false
+			if _, err := world.send(args); SupportRefusalOf(err) != SupportRefusalSecretWarned {
+				t.Fatalf("message %d with a hidden value is answered %v", i, err)
+			}
+			args.SecretConfirmed = true
+			world.service.failNext = 1
+			sent, err := world.send(args)
+			if err != nil || sent.Outcome != SupportOutcomeQueued {
+				t.Fatalf("message %d confirmed is answered %+v, %v", i, sent, err)
+			}
+			world.pass()
+			if hidesMore {
+				world.hide(known, later)
+			}
+			world.clock.advance(world.client.settings.RetryMaxInterval)
+			world.pass()
+			message := testSupportOutboxMessage(world.outbox(), sent.ClientRef)
+			if !hidesMore {
+				if message != nil || len(world.service.snapshot()) != 1 {
+					t.Errorf("message %d, of which nothing more was hidden, is %+v", i, message)
+				}
+				continue
+			}
+			if message == nil || message.State != "not_sent" || message.Hold != SupportHoldSecret || len(world.service.snapshot()) != 0 {
+				t.Fatalf("message %d, of which more was hidden, is %+v after %d posts", i, message, len(world.service.snapshot()))
+			}
+			if _, err := world.client.Resend(t.Context(), sent.ClientRef); err != nil {
+				t.Fatal(err)
+			}
+			world.pass()
+			if posts := world.service.snapshot(); len(posts) != 1 || posts[0].body.Text != args.Text || len(world.service.attachments) != len(args.Files) {
+				t.Errorf("message %d sent again came to %d posts and %d files", i, len(posts), len(world.service.attachments))
+			}
+		}
+	}
+}
+
 // A sign-in code or link refuses an agent's message (§28.6, §28.13), and the numbers and links a report about a program
 // is full of do not.
 func TestSupportScanFindsSignInCodesAndLinks(t *testing.T) {
