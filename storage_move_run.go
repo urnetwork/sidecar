@@ -314,6 +314,8 @@ type StorageMoves struct {
 	elsewhere      *StorageServedMoves
 	elsewhereAt    time.Time
 	elsewhereAsked bool
+	// when our servers' limits were last read again because they took no move
+	closedAskedAt time.Time
 }
 
 // One move's run.
@@ -525,10 +527,37 @@ func (self *StorageMoves) closed() bool {
 	return known && !limits.StorageMoveOpen
 }
 
+// Has our servers' limits read again where they took no move, at most once in storageMoveElsewhereQuietInterval: the
+// person may be back from the payment that opens it. Without an answer the last one stays.
+func (self *StorageMoves) askClosed(ctx context.Context) {
+	if !self.closed() {
+		return
+	}
+	due := func() bool {
+		now := self.sidecar.clock.Now()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.closedAskedAt.IsZero() && now.Sub(self.closedAskedAt) < storageMoveElsewhereQuietInterval {
+			return false
+		}
+		self.closedAskedAt = now
+		return true
+	}()
+	if !due {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, storageMoveServedTimeout)
+	defer cancel()
+	if err := self.sidecar.refreshStorageLimits(ctx, self.sidecar.computeApi()); err != nil {
+		self.sidecar.log.Infof("[storage]whether our servers take a move by now was not read: %s", err)
+	}
+}
+
 // What would move to a Team's storage from this device, or why it can't; nil where nothing of the network's storage is
 // outside our servers, and where they take no move now. It changes nothing.
 func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 	// somebody opened the page, maybe back from the payment
+	self.askClosed(ctx)
 	self.goOn()
 	if self.closed() {
 		return nil, nil
@@ -1043,8 +1072,8 @@ func (self *StorageMoves) goOnHeld() {
 		migration = next
 	}
 	if migration == nil || migration.State != SidecarMigrationRunning && migration.closedRepo() == nil || self.mover == nil ||
-		migration.Stage == StorageMoveStageAsk {
-		// at ask nothing runs, and our servers hear nothing
+		migration.Stage == StorageMoveStageAsk && !migration.Second.closedHere() {
+		// at ask nothing runs, and our servers hear nothing. What a change-over closed here opens first, and needs no yes
 		return
 	}
 	self.stateLock.Lock()

@@ -31,6 +31,10 @@ func TestRecordMergeSignerIsJudgedByTheLogsEntry(t *testing.T) {
 		laptop := net.designated("laptop")
 		old, other := net.device("an old phone", net.ownerMemberId), net.device("another phone", net.ownerMemberId)
 		vaultId := testConsentRowsRepo(net, net.owner, "the vault", protocol.RepoKind_REPO_KIND_VAULT)
+		// only an admin of the vault closes a merge stream in it
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+			Header: net.header(), RepoId: vaultId.Bytes(), SidecarId: laptop.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+		})
 		before := net.log.State().Pin()
 		at := net.mustPost(laptop, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedMergeSet(laptop, "laptop", old)).Pin.GetVersion()
 		genesisSha256 := sha256.Sum256([]byte("laptop"))

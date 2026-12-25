@@ -35,6 +35,8 @@ func newEvsTestSlowWorld(t *testing.T, content []byte, delay func(kind evsTestRe
 	world, reader, counts := newEvsTestSharedWorld(t, content)
 	clock := newEvsTestBubbleClock()
 	reader.client.clock, reader.client.http.clock = clock, clock
+	// what the world's own read kept has its instance watched, which nobody would end once the sharing is another
+	reader.client.sharing.close()
 	reader.client.sharing = newEvsReadShares(reader.client)
 	slow := &evsTestSlowEvs{delay: delay}
 	counts.hold(func(kind evsTestReadKind, request *http.Request) {

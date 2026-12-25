@@ -50,6 +50,12 @@ func (self *StorageAppTestPhone) Open(t *testing.T, engines SidecarStorageEngine
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { self.Close(t, running) })
+	// the store opens from what it kept, which may be before the core has read who this device is
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	if _, err := running.AwaitIdentity(ctx); err != nil {
+		t.Fatalf("the phone's identity: %v", err)
+	}
 	for end := time.Now().Add(sidecarTestTimeout); ; runtime.Gosched() {
 		if storage := running.storageComponent(); storage != nil {
 			if service := storage.Service(); service != nil {
