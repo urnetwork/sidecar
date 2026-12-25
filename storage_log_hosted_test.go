@@ -332,23 +332,23 @@ func TestStorageUpgradeHomeFollowsTheHostedLog(t *testing.T) {
 		for _, pruned := range []bool{false, true} {
 			world := newLogHostedWorld(t)
 			tip := world.tip(world.source)
+			hosted := world.hosted
+			world.hosted = world.source
+			if err := world.follow(); !errors.Is(err, sidecar.ErrConfigHandoffNotStarted) {
+				t.Fatalf("a log that wasn't stopped was followed: %v", err)
+			}
+			world.hosted = hosted
 			if err := world.stop(tip); err != nil {
 				t.Fatal(err)
 			}
 			if err := world.adopt(world.hosted); err != nil {
 				t.Fatal(err)
 			}
-			if err := world.source.TakeBackFromHosted(t.Context(), world.world.NetworkId(), world.moveId); err != nil {
-				t.Fatal(err)
-			}
-			if err := world.follow(); !errors.Is(err, sidecar.ErrConfigHandoffNotStarted) {
-				t.Fatalf("a log that wasn't stopped was followed: %v", err)
-			}
-			if err := world.stop(tip); err != nil {
-				t.Fatal(err)
-			}
 			if err := world.follow(); err != nil {
 				t.Fatalf("with nothing new: %v", err)
+			}
+			if err := world.source.TakeBackFromHosted(t.Context(), world.world.NetworkId(), world.moveId); !errors.Is(err, sidecar.ErrConfigHostedLog) {
+				t.Fatalf("a log that the hosted store has was taken back: %v", err)
 			}
 			if err := world.appendAt(world.hosted); err != nil {
 				t.Fatal(err)
@@ -382,6 +382,55 @@ func TestStorageUpgradeHomeFollowsTheHostedLog(t *testing.T) {
 	}
 }
 
+// A quiet log costs one small read a minute: this store's own last entry comes along once, and again after a failed read.
+func TestStorageUpgradeHomeReadsItsOwnEntryOnce(t *testing.T) {
+	world := newLogHostedWorld(t)
+	if err := world.stop(world.tip(world.source)); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.adopt(world.hosted); err != nil {
+		t.Fatal(err)
+	}
+	tip := world.tip(world.source).GetVersion()
+	reader := &logCountingReader{logHostedReader: logHostedReader{hosted: world.hosted, networkId: world.world.NetworkId()}}
+	args := world.followArgs()
+	args.Source = reader
+	follow := func() error {
+		_, err := world.source.FollowHosted(t.Context(), world.world.NetworkId(), args)
+		return err
+	}
+	for range 3 {
+		if err := follow(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader.err = errors.New("no connection")
+	if err := follow(); !errors.Is(err, reader.err) {
+		t.Fatal(err)
+	}
+	reader.err = nil
+	if err := follow(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []uint64{tip - 1, tip, tip, tip, tip - 1}; !slices.Equal(reader.asked, want) {
+		t.Fatalf("asked after %v, want %v", reader.asked, want)
+	}
+}
+
+type logCountingReader struct {
+	logHostedReader
+	asked []uint64
+	err   error
+}
+
+func (self *logCountingReader) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {
+	self.asked = append(self.asked, after)
+	if self.err != nil {
+		return nil, self.err
+	}
+	return self.logHostedReader.ReadConfigProjection(ctx, after)
+}
+
 // A disk brought back from a backup appended for itself while api was away: once the hosted store's log shows another
 // entry there, or a shorter log, the person is told of a fork, and nothing of either log is written over.
 func TestStorageUpgradeOldDiskThatAppendedIsAFork(t *testing.T) {
@@ -408,7 +457,10 @@ func TestStorageUpgradeOldDiskThatAppendedIsAFork(t *testing.T) {
 		if err := world.source.AskHosted(t.Context(), world.world.NetworkId()); err != nil {
 			t.Fatal(err)
 		}
-		_, err := world.source.FollowHosted(t.Context(), world.world.NetworkId(), world.followArgs())
+		// what such a device verified itself is its own store's log
+		args := world.followArgs()
+		args.Floor = before.Tip
+		_, err := world.source.FollowHosted(t.Context(), world.world.NetworkId(), args)
 		var fork *sidecar.ConfigHostedForkError
 		if !errors.As(err, &fork) || !errors.Is(err, sidecar.ErrConfigFork) || !proto.Equal(fork.Own, before.Tip) || !proto.Equal(fork.Hosted, world.tip(world.hosted)) {
 			t.Fatalf("grows %t: %v", grows, err)

@@ -809,7 +809,7 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		return
 	}
 	if !self.hostedLogServes(peer) {
-		http.Error(w, "the store has not read the network's log lately", http.StatusServiceUnavailable)
+		http.Error(w, errStorageHostedLogStale.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	if route.engine != nil && !route.engine.Ready() {

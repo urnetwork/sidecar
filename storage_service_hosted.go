@@ -22,6 +22,9 @@ func storageLogNotAtHosted(err error) bool {
 	return errors.As(err, &apiError) && apiError.Status == 409 && apiError.Code == storageLogLocalCode
 }
 
+// The store has not read the hosted log lately, so it serves its own device alone.
+var errStorageHostedLogStale = errors.New("the store has not read the network's log lately")
+
 // The hosted store's answer about the log, for the sequencer's Hosted hook, noted where the log is there.
 func (self *StorageService) hostedLogAnswer(ask func(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error)) func(context.Context, Id, [sha256.Size]byte) (ConfigHostedLog, error) {
 	if ask == nil {
@@ -90,6 +93,10 @@ func (self *StorageService) FollowHostedLog(ctx context.Context, args *ConfigLog
 	if errors.Is(err, ErrConfigNotYetHosted) {
 		self.hostedLogHeard()
 		return nil
+	}
+	if errors.Is(err, ErrConfigHandoffNotStarted) {
+		// taken back, or the mark was not written: the question where the log is comes first again
+		self.logAtHosted.Store(false)
 	}
 	if err != nil {
 		return err
