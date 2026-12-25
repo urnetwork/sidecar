@@ -3529,7 +3529,8 @@ move      moving store to another indexer, or removing the store indexer, moves 
           history; a queued change keeps its repo's name, for a device that was off as the store left reads no head that
           names it, and a repo with no name is called "changes of" and the start of its old id; each branch with a push waiting comes first, whole, out of the mount that kept it, as an import
           brings a repository in, and the file changes are applied in the order made. Should the two stores come
-          together again they meet as two repos of one name. A change of the list of what the device listens on ends,
+          together again they meet as two repos of one name. A device that a second store leaves goes to one more
+          island, which takes the changes that waited for either store, what stayed on the island before among them. A change of the list of what the device listens on ends,
           for it writes its own again on its island. What an island cannot take stays on the device: a
           deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
           makes one of, a tag, and a branch an import refuses, as one whose files need a git-lfs object that
