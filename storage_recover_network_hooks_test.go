@@ -120,6 +120,7 @@ func (self *ReseedNetworkTestDevice) Reseed(ctx context.Context, origin SidecarA
 	})
 }
 
+// api's side of a reseed: it takes the log's upload and its pushes, each step noted.
 func (self *ReseedNetworkTestDevice) serveApi(request *http.Request, body []byte) (*http.Response, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -142,6 +143,7 @@ func (self *ReseedNetworkTestDevice) serveApi(request *http.Request, body []byte
 	return syntheticResponse(request, http.StatusOK, string(raw), nil), nil
 }
 
+// evs's side of a reseed: the place and the pushes of the new repos, each step noted.
 func (self *ReseedNetworkTestDevice) serveEvs(writer http.ResponseWriter, request *http.Request) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

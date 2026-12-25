@@ -21,9 +21,9 @@
 // Such a binding also leaves the Sidecar no identity and no token while no generation runs, though the device is still
 // admitted, so the logout takes both from the keychain to sign and post with.
 // Nor has a device the log holds removed, by another device or by a sign-out whose answer was lost: on hosted api ended
-// its client on that entry and refuses its token, so nothing more is posted, and the refusal ends the removal. Off
-// hosted api reads no log, and the signed removal may not have reached it, so a refused token ends the removal there only
-// where api refuses its refresh too (ownClientEnded).
+// its client on that entry and refuses its token, or answers that it holds no such client, so nothing more is posted, and
+// the refusal ends the removal. Off hosted api reads no log, and the signed removal may not have reached it, so a refusal
+// ends the removal there only where api refuses the token's refresh too (ownClientEnded).
 // Nothing here names a connect type, so it builds on every leg.
 
 package sidecar
@@ -97,8 +97,8 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 			testHookBarrier("identity.logout.remove.before", record.identity.SidecarId.String())
 			err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, record.identity.ClientId)
 			testHookBarrier("identity.logout.remove.after", record.identity.SidecarId.String())
-			// with its removal in the log, a client whose token api refuses may be gone already
-			if err != nil && !(removed && sidecarBearerRefused(err) && self.ownClientEnded(ctx, record.keys, byJwt)) {
+			// with its removal in the log, a client whose token or removal api refuses may be gone already
+			if err != nil && !(removed && sidecarOwnRemoveRefused(err) && self.ownClientEnded(ctx, record.keys, byJwt)) {
 				return err
 			}
 		}

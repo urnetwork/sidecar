@@ -26,6 +26,8 @@ import (
 type mailEraseTestJournalStore struct {
 	stateLock sync.Mutex
 	files     map[string][]byte
+	// every read fails with this while it is set
+	failOpen error
 }
 
 func newMailEraseTestJournalStore() *mailEraseTestJournalStore {
@@ -35,11 +37,21 @@ func newMailEraseTestJournalStore() *mailEraseTestJournalStore {
 func (self *mailEraseTestJournalStore) Open(name string) (io.ReadCloser, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.failOpen != nil {
+		return nil, self.failOpen
+	}
 	data, ok := self.files[name]
 	if !ok {
 		return nil, ErrSidecarStoreAbsent
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+// Each read fails with err from now on, nil for none.
+func (self *mailEraseTestJournalStore) setFailOpen(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.failOpen = err
 }
 
 func (self *mailEraseTestJournalStore) Create(name string) (SidecarStoreWriter, error) {
@@ -175,7 +187,7 @@ func (self *mailEraseIndexTestWorld) lacks(erasureId Id, documents []*IndexCutDo
 	for _, document := range self.listed[erasureId] {
 		erasure.Docs = append(erasure.Docs, &protocol.IndexErased{DocKey: document.Key[:], Version: document.Version})
 	}
-	return indexEraseLacks(erasure, documents)
+	return indexEraseLacks(erasure, documents, indexErasePartProgress{})
 }
 
 // A mail erasure has no part of its own: a file erasure's alone, which this fake does not run.
@@ -184,6 +196,7 @@ func (self *mailEraseIndexTestEraser) CutParts(ctx context.Context, args *IndexC
 	return &IndexCutPartsResult{Cut: cut, Through: err == nil}, err
 }
 
+// Takes the erasure off the list, unless the world is cut off or an index file still holds the documents.
 func (self *mailEraseIndexTestEraser) Unlist(ctx context.Context, erasureId Id, note []byte) (bool, error) {
 	if self.world.cutErr != nil {
 		return false, self.world.cutErr
@@ -912,6 +925,56 @@ func TestMailEraseFormat2UnlistingInStepsStaysJournaled(t *testing.T) {
 	}
 	if _, listed := world.listed[cutId]; listed || world.journal.count() != 0 {
 		t.Fatalf("after the last step: listed %t, %d journaled", listed, world.journal.count())
+	}
+}
+
+// A journal that does not read, its keychain locked or its medium failed, loses no erasure: the one a kill left after its
+// CUT stays journaled, holds back no other, and is finished under its own id at the first pass that reads it. A file that
+// read whole and names no erasure is dropped.
+func TestMailEraseFormat2JournalThatDoesNotReadKeepsItsErasure(t *testing.T) {
+	world := newMailEraseIndexTestWorld(t)
+	ctx := context.Background()
+	ids := world.ingestMessages("One", "Two", "Kept")
+	world.holdIndexFile()
+	eraserId := NewId()
+	eraser, _ := world.format2Eraser(eraserId, world.journal, nil)
+	killed := errors.New("killed after the CUT")
+	world.eraseFailure = killed
+	if erasure, err := eraser.Erase(ctx, world.month, ids[:1]); !errors.Is(err, killed) || erasure != nil {
+		t.Fatalf("the kill: %+v, %v", erasure, err)
+	}
+	var cutId Id
+	for erasureId := range world.listed {
+		cutId = erasureId
+	}
+	restarted, _ := world.format2Eraser(eraserId, world.journal, nil)
+	for _, failure := range []error{ErrSidecarStoreLocked, ErrSidecarStoreFailed} {
+		world.journal.setFailOpen(failure)
+		if resumed, err := restarted.Resume(ctx); err != nil || len(resumed) != 0 || world.journal.count() != 1 {
+			t.Fatalf("%v: %+v, %v, %d journaled", failure, resumed, err, world.journal.count())
+		}
+	}
+	// another message's erasure goes on meanwhile
+	if erasure, err := restarted.Erase(ctx, world.month, ids[1:2]); err != nil || erasure == nil || erasure.State != MailErasureDone {
+		t.Fatalf("another erasure while the journal does not read: %+v, %v", erasure, err)
+	}
+	world.journal.setFailOpen(nil)
+	world.holdIndexFile()
+	if resumed, err := restarted.Resume(ctx); err != nil || !slices.ContainsFunc(resumed, func(erasure *MailErasure) bool {
+		return erasure.ErasureId == cutId && erasure.State == MailErasureDone
+	}) || world.journal.count() != 0 {
+		t.Fatalf("once it reads: %+v, %v, %d journaled", resumed, err, world.journal.count())
+	}
+	if rows := world.rowIds(); !slices.Equal(rows, ids[2:]) {
+		t.Errorf("rows at the end: %d", len(rows))
+	}
+	func() {
+		world.journal.stateLock.Lock()
+		defer world.journal.stateLock.Unlock()
+		world.journal.files[mailEraseJournalPrefix+NewId().String()] = []byte("{")
+	}()
+	if resumed, err := restarted.Resume(ctx); err != nil || len(resumed) != 0 || world.journal.count() != 0 {
+		t.Errorf("a file that names nothing: %+v, %v, %d journaled", resumed, err, world.journal.count())
 	}
 }
 

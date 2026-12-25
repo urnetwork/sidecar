@@ -20,16 +20,30 @@ import (
 
 // CreateRepo of a secret repo of the member's by args, whose id a failure answers too, for the repo may stand in the log
 // half made: the next read of it on this device finishes it (finishRepo). An id that another creator placed first is
-// given up for another, as placeRepo does; the zero Id once every try's was.
+// given up for another, as placeRepo does, and withdrawn (withdrawSecretRepo); the zero Id once every try's was.
 func (self *Sidecar) createSecretRepo(ctx context.Context, client *EvsClient, args EvsCreateRepoArgs) (Id, error) {
 	for retryCount := 0; ; retryCount += 1 {
 		repoId := NewEvsRepoId()
-		if err := self.createSecretRepoAt(ctx, client, repoId, args); !IsEvsRepoPlaced(err) {
+		err := self.createSecretRepoAt(ctx, client, repoId, args)
+		if !IsEvsRepoPlaced(err) {
 			return repoId, err
-		} else if client.settings.RepoPlacedRetryCount <= retryCount {
+		}
+		self.withdrawSecretRepo(ctx, client, repoId, args)
+		if client.settings.RepoPlacedRetryCount <= retryCount {
 			return Id{}, err
 		}
 		client.log.Warningf("[evs]repo %s is placed by another creator: creating under another id", repoId)
+	}
+}
+
+// Files the RepoDelete of repoId, whose RepoCreate this device just filed and evs refused as another creator's. That
+// refusal reaches this device alone: to the member's others the repo reads as one that this device may yet place, so each
+// would wait for it and then list none of their connections, for good. The statement alone goes, never the DELETE that
+// follows one: the repo evs has under that id is the other creator's. One that is not filed is no failure of the
+// creation, which goes on under another id.
+func (self *Sidecar) withdrawSecretRepo(ctx context.Context, client *EvsClient, repoId Id, args EvsCreateRepoArgs) {
+	if _, _, err := client.Repo(repoId).FiledBy(args.statements(client)).fileDelete(ctx, true); err != nil {
+		client.log.Warningf("[evs]repo %s, placed by another creator, was not withdrawn: %v", repoId, err)
 	}
 }
 

@@ -40,8 +40,10 @@ type mailSendTestParts struct {
 	// each repo's deposit outcome; a repo not here is delivered
 	repoOutcomes map[Id]MailSendOutcome
 	// repos whose deposit fails
-	failing  map[Id]bool
-	deposits []*mailSendTestDeposit
+	failing map[Id]bool
+	// repos the device may not write
+	unwritable map[Id]bool
+	deposits   []*mailSendTestDeposit
 	// what other device signs the world's mailbox deposits; zero for the client's own
 	signer Id
 }
@@ -66,7 +68,9 @@ func (self *mailSendTestParts) MayDeposit(senderSidecarId Id, repoId Id) MailSen
 }
 
 func (self *mailSendTestParts) Writes(senderSidecarId Id, repoId Id) bool {
-	return true
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.unwritable[repoId]
 }
 
 func (self *mailSendTestParts) depositRepo(repoId Id) mailSendDepositRepo {

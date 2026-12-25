@@ -97,7 +97,9 @@ func (self *Sidecar) changeBinding(ctx context.Context, previous *sidecarIdentit
 	secrets := self.instance.secrets(networkId, sidecarCoreSecretsNamespace)
 	abandonBeforeWrite := func(cause error) (int64, error) {
 		if _, clientId, ok := sidecarJwtClient(byJwt); ok {
-			if err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, clientId); err != nil {
+			removeCtx, cancel := self.abandonContext(ctx)
+			defer cancel()
+			if err := self.sidecarApi.withByJwt(byJwt).RemoveClient(removeCtx, clientId); err != nil {
 				self.log.Infof("[identity]the unused client was not removed: %s", err)
 			}
 		}
@@ -432,7 +434,9 @@ func (self *Sidecar) finishBinding(ctx context.Context, networkId Id, secrets Si
 					err = ErrSidecarRevoked
 				}
 			}
-			api.RemoveClient(ctx, binding.ClientId)
+			removeCtx, cancel := self.abandonContext(ctx)
+			defer cancel()
+			api.RemoveClient(removeCtx, binding.ClientId)
 			return err
 		}
 		if sidecarBearerRefused(err) && !pending.ClientRefused {

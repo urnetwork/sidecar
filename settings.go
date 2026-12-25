@@ -235,6 +235,13 @@ type SidecarSettings struct {
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
 	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
+	// The most devices of one of api's answers that are looked at as waiting for their member to let them in (§5.6;
+	// identity_waiting_devices.go): 16, as many as api names. Non-positive is the default.
+	WaitingDeviceCount int
+	// How long past an invite's end the device that issued it keeps its join secret (§5.6; member_invite_join.go): 30
+	// days, as long as api names a device that waits, since a person may accept on the invite's last day. Non-positive is
+	// the default.
+	MemberInviteJoinAge time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -752,6 +759,9 @@ type SidecarTlsSettings struct {
 	CtWatchInterval time.Duration
 	// The most a pass is moved from CtWatchInterval either way, so devices do not ask in step: 30 minutes.
 	CtWatchJitter time.Duration
+	// The least the CT watch waits for its first pass after it starts, a pass long overdue included: 5 minutes, so the
+	// host's network is up by then and restarts in a row do not each ask the sources. Zero for none.
+	CtWatchStartMinWait time.Duration
 	// How long before a certificate's issuance its attesting identity must have been pinned, or the watch alarms:
 	// D-TLS-8's 24 hours.
 	CtIdentityPinMinAge time.Duration
@@ -844,6 +854,7 @@ func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
 		CtWatchJitter:                  30 * time.Minute,
+		CtWatchStartMinWait:            5 * time.Minute,
 		CtIdentityPinMinAge:            24 * time.Hour,
 		CtKnownMaxCount:                4096,
 		CtStateMaxByteCount:            1024 * 1024,
@@ -1612,6 +1623,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 		PendingBindingTimeout:         10 * time.Second,
 		PendingBindingRetryInterval:   30 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
+		WaitingDeviceCount:            16,
+		MemberInviteJoinAge:           30 * 24 * time.Hour,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

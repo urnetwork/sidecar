@@ -213,6 +213,31 @@ func TestMcpEvsReadOfflineFromTheCache(t *testing.T) {
 	}
 }
 
+// A repo that is still on its way to the hosted store is not said to be on a device that is offline: the agent is told to
+// send the call again once the repo is there, and of an island's repo no holder is named.
+func TestMcpEvsReadSaysThatARepoStillMoves(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	away, want := env.holderAway(env.general)
+	arguments := map[string]any{"repo": env.general.String(), "path": "to-come.md"}
+	for _, named := range []bool{true, false} {
+		moving := &sidecar.EvsHolderOfflineError{Since: away.Since, Moving: true}
+		wantHolder := &McpHolderOffline{SinceMillis: want.SinceMillis}
+		if named {
+			moving.HolderId, moving.Holder, wantHolder = away.HolderId, away.Holder, want
+		}
+		repo := env.evs.repos[env.general]
+		repo.stateLock.Lock()
+		repo.away = moving
+		repo.stateLock.Unlock()
+		response := env.callTool(conn, "2025-11-25", "evs_read", arguments)
+		testWantHolderOffline(t, response, wantHolder, "to-come.md")
+		if words := response.Error.Message; !strings.Contains(words, "still moving") || strings.Contains(words, "is offline") {
+			t.Errorf("with a holder named %t the refusal reads %q", named, words)
+		}
+	}
+}
+
 // A version the cache lacks answers UNAVAILABLE, retryable, EVS_HOLDER_OFFLINE at once, its data naming the holder and
 // nothing of the path, and nothing of the version returns; a path the cache never saw answers the same, and evs_list
 // and evs_history, which no cache answers, too. ur://evs refuses alike.

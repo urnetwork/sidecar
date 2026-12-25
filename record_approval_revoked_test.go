@@ -20,6 +20,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Whether the device could approve for the member now or once.
 func (self *testSpendFixtureState) onceApprovalCapable(sidecarId Id, memberId Id) bool {
 	device := [2]Id{sidecarId, memberId}
 	return self.approvalCapable[device] || self.formerlyCapable[device]
@@ -339,6 +340,7 @@ type testAgainLog struct {
 	asked []Id
 }
 
+// Notes what is asked again.
 func (self *testAgainLog) AskAgain(approvalId Id) {
 	self.asked = append(self.asked, approvalId)
 }

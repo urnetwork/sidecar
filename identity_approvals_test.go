@@ -333,6 +333,7 @@ type testAdmitsAloneAuthority struct {
 	admits func(signerId Id, sidecarId Id, memberId Id) bool
 }
 
+// The test's answer.
 func (self *testAdmitsAloneAuthority) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
 	return self.admits(signerId, sidecarId, memberId)
 }

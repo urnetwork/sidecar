@@ -86,10 +86,10 @@ func urStorageLeftLine(item *sidecar.DaemonStorageLeftItem) string {
 		what = fmt.Sprintf("%d record entries", item.Count)
 	}
 	if 0 < len(item.Names) {
-		what += " of " + strings.Join(item.Names, ", ")
+		what += " of " + urSearchSafe(strings.Join(item.Names, ", "))
 	}
-	if item.Repo != "" {
-		what += " in " + item.Repo
+	if repo := urSearchSafe(item.Repo); repo != "" {
+		what += " in " + repo
 	}
 	if 0 < item.ByteCount {
 		what += ", " + urStorageSizeText(item.ByteCount)

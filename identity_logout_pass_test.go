@@ -20,6 +20,7 @@ type testHeldPlatform struct {
 	release chan struct{}
 }
 
+// Tells that a client is asked for, and opens it once released.
 func (self *testHeldPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
 	close(self.opening)
 	<-self.release

@@ -89,13 +89,14 @@ func TestScrubRuleReview(t *testing.T) {
 	assert(true, 2)
 	review.step(t.Context())
 	assert(true, 3)
+	// a restart before the last entry reads from the first again, and a view that changes then only what is left
+	review = restart(85)
+	for range 2 {
+		review.step(t.Context())
+		assert(true, 3)
+	}
 	world.log.searchRevision++
 	review.step(t.Context())
-	assert(true, 3)
-	review = restart(85)
-	for range 3 {
-		review.step(t.Context())
-	}
 	view = assert(false, 3)
 	open, automatic, remembered := 0, 0, 0
 	for _, entry := range view.Entries {
@@ -217,6 +218,63 @@ func TestScrubRuleReviewPassesWhatIsNotHere(t *testing.T) {
 	// no body changes: this one only shows whether it is read again
 	here.Body = testScrubEncode(t, &protocol.CoordinationBody{Text: "the key is " + testScrubToken("ghp_", testScrubAlnum, 36, 100)})
 	pass(false, 5)
+}
+
+// A run nobody opened keeps the rescan pending for as long as it stays so, and every entry that lands meanwhile changes
+// the view. What the new rules have read is passed over in one pass then, however long the log, so the entry that landed
+// is looked through at once.
+func TestScrubRuleReviewReadsWhatLandedAtOnce(t *testing.T) {
+	world, auth := testScrubSearchWorld(t, &testRedactionListStore{})
+	auth.pin = &bridge.AuthPin{Version: 1, Chain: bytes.Repeat([]byte{1}, 32)}
+	running, record := world.source.host.running, world.source.record
+	running.records.record = record
+	record.writer.wake = make(chan struct{}, 1)
+	list := running.historyList()
+	list.settings.HistoryPageCount = 2
+	if _, err := list.List(); err != nil {
+		t.Fatal(err)
+	}
+	list.stateLock.Lock()
+	list.file.RulesVersion = ScrubRulesVersion - 1
+	list.stateLock.Unlock()
+	template := world.log.ordered[0]
+	world.log.ordered = nil
+	add := func(state RecordEntryState, seed uint64) {
+		entry := template.clone()
+		entry.EntryId, entry.State = NewId(), state
+		header := *entry.Header
+		header.Header = &protocol.RecordHeader{Kind: uint32(RecordKindNote), RunId: NewId().Bytes(), EntryId: entry.EntryId.Bytes(), WriterSidecarId: world.writer.Bytes()}
+		entry.Header, entry.Body = &header, nil
+		if state == RecordEntryLive {
+			entry.Body = testScrubEncode(t, &protocol.CoordinationBody{Text: "the key is " + testScrubToken("ghp_", testScrubAlnum, 36, seed)})
+		}
+		world.log.ordered = append(world.log.ordered, entry)
+	}
+	found := func() int {
+		t.Helper()
+		view, err := list.List()
+		if err != nil || !view.RescanPending {
+			t.Fatalf("the rescan ended over a run that is not here: %v", err)
+		}
+		return len(view.Entries)
+	}
+	for range 10 {
+		add(RecordEntryLive, 101)
+		add(RecordEntryDeferred, 0)
+	}
+	review := &scrubRuleReview{owner: running, record: record}
+	for range len(world.log.ordered) {
+		review.step(t.Context())
+	}
+	if count := found(); count != 1 {
+		t.Fatalf("%d values in what was here", count)
+	}
+	add(RecordEntryLive, 102)
+	world.log.searchRevision++
+	review.step(t.Context())
+	if count := found(); count != 2 {
+		t.Fatalf("%d values one pass after another landed", count)
+	}
 }
 
 // Another device's run nobody opened and an entry of a member who left hold up no notice about the rest of the Team's

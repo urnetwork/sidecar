@@ -189,3 +189,146 @@ func TestTlsCertManagerSuspicionRevokesEveryCertificateOnTheKeysItDrops(t *testi
 		t.Errorf("revoked %v, want %v", got, want)
 	}
 }
+
+// A state store that takes no write while refuse answers true, as a disk that fails.
+type tlsCertTestRefusingStore struct {
+	SidecarStore
+	refuse func() bool
+}
+
+func (self *tlsCertTestRefusingStore) Create(name string) (SidecarStoreWriter, error) {
+	if self.refuse() {
+		return nil, ErrSidecarStoreFailed
+	}
+	return self.SidecarStore.Create(name)
+}
+
+// The ids that were asked to be revoked, each time, sorted.
+func (self *tlsCertFixture) revokedIds() []Id {
+	self.t.Helper()
+	self.api.stateLock.Lock()
+	defer self.api.stateLock.Unlock()
+	revokedIds := []Id{}
+	for _, revoke := range self.api.revokes {
+		if !revoke.KeyCompromise {
+			self.t.Errorf("%s revoked without keyCompromise", revoke.CertId)
+		}
+		revokedIds = append(revokedIds, revoke.CertId)
+	}
+	slices.SortFunc(revokedIds, Id.Cmp)
+	return revokedIds
+}
+
+// The keychain takes the swap before the store takes what it dropped. A device that stops between the two finds the
+// suspected key's certificates at its next start, with nothing pending any more, and revokes them all the same; after a
+// rotation for another reason it drops them and revokes none.
+func TestTlsCertManagerASuspicionIsRevokedAfterAStopWithinTheSwap(t *testing.T) {
+	for _, reason := range []TlsKeyRotationReason{TlsKeyRotationSuspicion, TlsKeyRotationRequest} {
+		fixture := newAttachedTlsCertFixture(t)
+		fixture.manager.Close()
+		swapped := func() bool {
+			_, pending, err := fixture.keys.TlsKeys()
+			return err == nil && pending == nil
+		}
+		refusing := false
+		store := fixture.store
+		fixture.store = &tlsCertTestRefusingStore{SidecarStore: store, refuse: func() bool { return refusing && swapped() }}
+		fixture.manager = fixture.newManager()
+		fixture.attach()
+		fixture.ensureIssued()
+		fixture.setCustomHosts(tlsCertTestCustom)
+		fixture.mustSync()
+		old, _, err := fixture.keys.TlsKeys()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.api.issue(fixture.rowOn(old, true), tlsCertTestLifetime)
+		fixture.mustSync()
+		if err := fixture.manager.RotateTlsKey(t.Context(), reason); err != nil {
+			t.Fatal(err)
+		}
+		fixture.settleLoop()
+		_, next, err := fixture.keys.TlsKeys()
+		if err != nil || next == nil {
+			t.Fatalf("no pending key: %v", err)
+		}
+		if reason == TlsKeyRotationRequest {
+			// nothing for this swap to wait for
+			fixture.api.issue(fixture.rowOn(next, true), tlsCertTestLifetime)
+		}
+		refusing = true
+		fixture.api.issue(fixture.rowOn(next, false), tlsCertTestLifetime)
+		// the pass that installs the network's certificate, and for a request the custom host's
+		for range 2 {
+			if err := fixture.sync(); err != nil {
+				break
+			}
+		}
+		if !swapped() || len(fixture.revokedIds()) != 0 {
+			t.Fatalf("reason %d: the device did not stop within the swap", reason)
+		}
+
+		fixture.manager.Close()
+		fixture.store = store
+		fixture.manager = fixture.newManager()
+		fixture.attach()
+		for range 3 {
+			fixture.mustSync()
+		}
+		want := []Id{}
+		if reason == TlsKeyRotationSuspicion {
+			want = append(want, fixture.rowOn(old, false), fixture.rowOn(old, true))
+			slices.SortFunc(want, Id.Cmp)
+		}
+		if got := fixture.revokedIds(); !slices.Equal(got, want) {
+			t.Errorf("reason %d: revoked %v, want %v", reason, got, want)
+		}
+		for _, info := range fixture.manager.Certificates() {
+			if tlsCertRevocable(info.State) && !info.Presented {
+				t.Errorf("reason %d: a certificate on the replaced key is kept: %+v", reason, info)
+			}
+		}
+		if network, _ := fixture.servedOn(next); !network {
+			t.Errorf("reason %d: the new key does not serve after the restart", reason)
+		}
+	}
+}
+
+// A certificate that issues on a suspected key after the swap is revoked too: a custom host's, which its desktop had
+// taken before. Until it issues there is nothing to revoke, and nobody is asked.
+func TestTlsCertManagerASuspicionRevokesWhatIssuesOnItsKeyLater(t *testing.T) {
+	fixture := newAttachedTlsCertFixture(t)
+	fixture.ensureIssued()
+	fixture.setCustomHosts(tlsCertTestCustom)
+	fixture.mustSync()
+	old, _, err := fixture.keys.TlsKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	networkId, customId := fixture.rowOn(old, false), fixture.rowOn(old, true)
+	fixture.api.setState(customId, TlsCertStateCustomOrdering)
+	next := fixture.rotate(TlsKeyRotationSuspicion)
+	for range 3 {
+		fixture.mustSync()
+	}
+	if current, pending, err := fixture.keys.TlsKeys(); err != nil || pending != nil || current.SpkiSha256() != next.SpkiSha256() {
+		t.Fatalf("the suspected key was not replaced: %v", err)
+	}
+	if got := fixture.revokedIds(); !slices.Equal(got, []Id{networkId}) {
+		t.Fatalf("while the desktop orders: revoked %v, want the network's %s", got, networkId)
+	}
+
+	// a device that starts again meanwhile knows it still
+	fixture.manager.Close()
+	fixture.manager = fixture.newManager()
+	fixture.attach()
+	fixture.api.issue(customId, tlsCertTestLifetime)
+	for range 2 {
+		fixture.mustSync()
+	}
+	want := []Id{networkId, customId}
+	slices.SortFunc(want, Id.Cmp)
+	if got := fixture.revokedIds(); !slices.Equal(got, want) {
+		t.Errorf("once the desktop's order issued: revoked %v, want %v", got, want)
+	}
+}

@@ -142,6 +142,9 @@ type EvsSettings struct {
 	SegmentWholeByteCount int64
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
+	// How much longer than GitCommandTimeout a lock of a ref stands before it is one that a stopped git left and is
+	// removed: 1 min (DESIGN-DETAILS 8.5's stuck lock row).
+	GitLockMargin time.Duration
 	// The longest a local fetch, or the writing of a bundle, may go without a word of its progress: 1 h. A mount's fetch
 	// starts at GitCommandTimeout, which doubles each time one ends at it.
 	GitFetchSilentMaxTimeout time.Duration
@@ -645,6 +648,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
+		GitLockMargin:            1 * time.Minute,
 		GitFetchSilentMaxTimeout: time.Hour,
 		GitMovingMaxTimeout:      7 * 24 * time.Hour,
 		GitLeftPassTimeout:       10 * time.Second,

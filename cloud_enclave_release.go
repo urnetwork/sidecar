@@ -36,6 +36,9 @@ import (
 // are untrusted: VerifyCloudRelease checks them.
 type CloudReleaseSource func(ctx context.Context, version string) (*CloudReleaseFiles, *CloudReleaseKeys, error)
 
+// The release's files did not read: no word on the evidence, which is checked again.
+var errCloudReleaseUnread = errors.New("the release's files did not read")
+
 // The place a cloud's region is in, as the custodian's own documents give it.
 type CloudRegionPlace struct {
 	// ISO 3166-1's two letters.
@@ -130,7 +133,7 @@ func (self *cloudEnclaveRelease) verify(ctx context.Context, cpu string, setting
 		self.files, self.keys, self.readErr = self.provider.settings.Release(ctx, self.version)
 	}
 	if self.readErr != nil {
-		return nil, attestTeeRefusal(cpu, AttestCheckRelease, "the files of release %s: %w", self.version, self.readErr)
+		return nil, attestTeeRefusal(cpu, AttestCheckRelease, "%w: release %s: %w", errCloudReleaseUnread, self.version, self.readErr)
 	}
 	collateral, err := self.provider.releaseCollateral(settings)
 	if err != nil {

@@ -15,6 +15,8 @@
 //	         network, so the temporary ones that take turns in it are no change. Each word to connect ends live lines, so
 //	         a notice that leaves the path as it was gives none, nor does a path that went: there is nothing to dial by
 //	         until one is back, which is then a change, the same as before or not
+//	failed   a reading that failed is made again after QuietMaxTime, notice or none: the notice that asked for it may have
+//	         been the last of its change, and the lines would stay on a path that is gone
 //
 // Where the system gives no notices, as a container may refuse them, the log says so once and connect's own retries stand
 // as they did.
@@ -40,7 +42,7 @@ import (
 type urNetworkWatchSettings struct {
 	// 1 s: the path is read once the system gave no notice for this long.
 	QuietTime time.Duration
-	// 5 s: how long notices that go on may put a reading off.
+	// 5 s: how long notices that go on may put a reading off, and how long after one that failed the next is made.
 	QuietMaxTime time.Duration
 }
 
@@ -241,6 +243,8 @@ func (self *urNetworkWatch) watch(ctx context.Context) error {
 		<-watchDone
 	}()
 	path := urNetworkPath{}
+	// due while the last reading failed, nil else
+	var again <-chan time.Time
 	for known := false; ; {
 		select {
 		case <-ctx.Done():
@@ -251,7 +255,9 @@ func (self *urNetworkWatch) watch(ctx context.Context) error {
 			}
 			return err
 		case <-noticed:
+		case <-again:
 		}
+		again = nil
 		// the watch's first notice is its start, whose path is what the later ones are held against
 		if known && !self.awaitQuiet(ctx, noticed) {
 			return nil
@@ -261,6 +267,7 @@ func (self *urNetworkWatch) watch(ctx context.Context) error {
 			if self.log.V(1).Enabled() {
 				self.log.Infof("[network]this host's path did not read: %v", err)
 			}
+			again = self.clock.After(self.settings.QuietMaxTime)
 			continue
 		}
 		changed := known && read.changedFrom(path)

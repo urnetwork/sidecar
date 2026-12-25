@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -182,6 +183,8 @@ func TestHumanInputSavedBesideAHalfMadeRepo(t *testing.T) {
 		stands bool
 	}{{err: unformed, stands: true}, {err: deleted, stands: true}, {err: unkeyed}, {err: keying}} {
 		world, member, _, device := newTestConnectionWorld(t)
+		// none of these repos settles, however long a call waits for it
+		device.store.settings.ListRepoWaitCount = 0
 		store := &humanSecretStore{store: device.store, list: newTestRedactionList(t, &testRedactionListStore{}, 10)}
 		destination, value := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}, []byte("synthetic-private-input-three")
 		if err := store.Save(t.Context(), destination, HumanInputField{Label: "first", Kind: "text"}, value); err != nil {
@@ -210,6 +213,95 @@ func TestHumanInputSavedBesideAHalfMadeRepo(t *testing.T) {
 				t.Errorf("an erase beside a repo that answers %v: %v", row.err, err)
 			}
 		}
+	}
+}
+
+// A repo that another of the member's devices filed a moment ago is unreadable here until its key and its activation
+// arrive. A value the person typed is saved, and a saved one named, listed and opened, once they have, where one look
+// would have refused the call and dropped the whole answer; a repo that stays unreadable still refuses it.
+func TestHumanInputSavedWaitsForAnotherDevicesRepo(t *testing.T) {
+	_, unkeyed, keying, _ := testPlanRepoErrors()
+	world, member, _, device := newTestConnectionWorld(t)
+	world.clock.firesWaits = true
+	device.store.settings.ListRepoWaitCount = 2
+	store := &humanSecretStore{store: device.store, list: newTestRedactionList(t, &testRedactionListStore{}, 15)}
+	destination, value := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}, []byte("synthetic-private-input-four")
+	if err := store.Save(t.Context(), destination, HumanInputField{Label: "first", Kind: "text"}, value); err != nil {
+		t.Fatal(err)
+	}
+	other := world.newRepo(member)
+	// what act answers while the other repo answers each of answers in turn, and then its file; the call waits twice
+	beside := func(answers []error, act func() error) error {
+		device.repos.failReads(func(repoId Id) error {
+			if repoId != other || len(answers) == 0 {
+				return nil
+			}
+			answer := answers[0]
+			answers = answers[1:]
+			return answer
+		})
+		defer device.repos.failReads(nil)
+		waited := world.clock.waitCount.Value()
+		done := make(chan error, 1)
+		go func() {
+			done <- act()
+		}()
+		for wait := range 2 {
+			for {
+				count, changed := world.clock.waitCount.Get()
+				if waited+wait < count {
+					break
+				}
+				select {
+				case err := <-done:
+					return fmt.Errorf("answered after %d waits: %w", wait, err)
+				case <-changed:
+				}
+			}
+			world.clock.Advance(device.store.settings.ListRepoWait)
+		}
+		return <-done
+	}
+	settling := []error{unkeyed, keying}
+	acts := map[string]func() error{
+		"a save": func() error {
+			return store.Save(t.Context(), destination, HumanInputField{Label: "second", Kind: "text"}, value)
+		},
+		"a saved value's name": func() error {
+			_, err := store.Binding(t.Context(), "first")
+			return err
+		},
+		"a saved value": func() error {
+			opened, err := store.Open(t.Context(), destination, "first")
+			if err == nil && !bytes.Equal(opened, value) {
+				err = errors.New("another value")
+			}
+			return err
+		},
+		"the list": func() error {
+			_, err := store.listSaved(t.Context())
+			return err
+		},
+	}
+	for what, act := range acts {
+		if err := beside(settling, act); err != nil {
+			t.Errorf("%s beside a repo that settles: %v", what, err)
+		}
+	}
+	stays := []error{unkeyed, unkeyed, unkeyed}
+	created := len(device.repos.created)
+	err := beside(stays, func() error {
+		return store.Save(t.Context(), destination, HumanInputField{Label: "third", Kind: "text"}, value)
+	})
+	if err != ErrHumanInputUnavailable || len(device.repos.created) != created {
+		t.Errorf("a save beside a repo that stays unreadable: %v, with %d repos made", err, len(device.repos.created)-created)
+	}
+	err = beside(stays, func() error {
+		_, err := store.Binding(t.Context(), "third")
+		return err
+	})
+	if !errors.Is(err, errHumanInputUnread) || !errors.Is(err, ErrHumanInputUnavailable) {
+		t.Errorf("a name beside a repo that stays unreadable: %v", err)
 	}
 }
 
