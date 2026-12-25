@@ -6,7 +6,8 @@
 // the delegation names held to what the host established itself (bridge.VerifyWindowDelegation). C13's seals are the
 // operator's statements, so they serve only as consistency checks: the sealed network must be this one and the
 // delegation's, and the sealed subject, a client id, must be one the delegation's subject binds in the compiled rules
-// (plan-BRIDGE-subject-resolution), else the contract is refused and alarms.
+// (plan-BRIDGE-subject-resolution), else the contract is refused and alarms. A sealed subject the rules bind to no
+// device is handed on, so that the sidecar role looks it up (bridge_refused_client.go).
 //
 // Any failure answers nil, which the hook's "no verified principal" row denies; nothing falls back to a seal. A peer
 // with no verified session key reads as no session, as on a client without ExposeVerifiedPeerClientKey, so a host must
@@ -145,6 +146,10 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 		agents && subject.allowDial(bridgeProtocolTcp, BridgeDeviceSshPort, self.clock.Now()) == nil {
 		// the operator sealed a subject the customer's delegation does not bind
 		self.principalMismatchCount.Add(1)
+		if subject != nil && clients[sealedSubject] == nil && sealedSubject != (connect.Id{}) {
+			// or a client the subject took since this state was compiled, as a device that pairs again does
+			self.noteRefusedClient(sealedSubject, subject.sidecarId)
+		}
 		return self.refusePrincipal("the contract's client is not the delegation's device's")
 	}
 	principal := &connect.BridgePrincipal{

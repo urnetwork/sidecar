@@ -58,9 +58,10 @@ type urBridgeSink struct {
 }
 
 var (
-	_ sidecar.BridgeStateSink     = (*urBridgeSink)(nil)
-	_ sidecar.BridgeReachSource   = (*urBridgeSink)(nil)
-	_ sidecar.BridgeShareResigner = (*urBridgeSink)(nil)
+	_ sidecar.BridgeStateSink           = (*urBridgeSink)(nil)
+	_ sidecar.BridgeReachSource         = (*urBridgeSink)(nil)
+	_ sidecar.BridgeRefusedClientSource = (*urBridgeSink)(nil)
+	_ sidecar.BridgeShareResigner       = (*urBridgeSink)(nil)
 )
 
 // sidecar.BridgeShareResigner: the shares whose signer the compile found new, whose links' live window clients the
@@ -143,6 +144,13 @@ func (self *urBridgeSink) EgressHook() connect.EgressHook {
 func (self *urBridgeSink) AddReachCallback(callback sidecar.BridgeReachFunction) func() {
 	return self.bridge.AddReachCallback(func(event device.BridgeReachEvent) {
 		callback(urBridgeReachEvent(event))
+	})
+}
+
+// sidecar.BridgeRefusedClientSource: the clients the bridge refused because its state binds them to no device yet.
+func (self *urBridgeSink) AddRefusedClientCallback(callback sidecar.BridgeRefusedClientFunction) func() {
+	return self.bridge.AddRefusedClientCallback(func(clientId connect.Id, subjectSidecarId connect.Id) {
+		callback(sidecar.Id(clientId), sidecar.Id(subjectSidecarId))
 	})
 }
 
