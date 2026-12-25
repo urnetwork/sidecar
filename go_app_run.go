@@ -31,7 +31,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The harness name of a Go app's own run.
@@ -68,11 +68,13 @@ type GoAppSettings struct {
 	SourceFileCount int
 	// a run's visitors at one time
 	StreamMaxCount int
+	// the folders that a run follows at one time
+	WatchMaxCount int
 	// what an app's log keeps on the device, the newest
 	LogByteCount int
 	// the vault's file of one Go app or one file's permissions
 	StoreByteCount int
-	// a run that said nothing and had no visitor for this long is asked about
+	// a run that said nothing, had no visitor and followed no folder for this long is asked about
 	IdleTimeout time.Duration
 	// how long the person's device waits for another one to run a file
 	PlaceTimeout time.Duration
@@ -86,6 +88,7 @@ type GoAppSettings struct {
 	PlaceInterval time.Duration
 }
 
+// The limits that every host has unless it sets others.
 func DefaultGoAppSettings() *GoAppSettings {
 	return &GoAppSettings{
 		EvsFileByteCount: 16 * 1024 * 1024,
@@ -94,6 +97,7 @@ func DefaultGoAppSettings() *GoAppSettings {
 		SourceByteCount:  64 * 1024 * 1024,
 		SourceFileCount:  4096,
 		StreamMaxCount:   256,
+		WatchMaxCount:    16,
 		LogByteCount:     4 * 1024 * 1024,
 		StoreByteCount:   1024 * 1024,
 		IdleTimeout:      time.Hour,
@@ -115,6 +119,7 @@ type goAppAgent struct {
 // app. An agent publishes by ur in its shell, so without a shell it can't.
 var goAppAgentTools = map[string]string{
 	"evs.read": HarnessToolEvsRead, "evs.list": HarnessToolEvsList, "evs.write": HarnessToolEvsWrite, "evs.remove": HarnessToolEvsDelete,
+	"evs.watch": HarnessToolEvsList,
 	"mail.send": "mail_send", "tls.listen": harnessToolBash,
 }
 
@@ -169,6 +174,7 @@ type goAppRun struct {
 	keyApprovals  map[string]Id
 	openNames     map[*goAppOpenName]bool
 	lastActive    time.Time
+	watchCount    int
 	ownQueuedIds  map[Id]bool
 	readMinute    int64
 	readFolders   map[string]bool
@@ -442,10 +448,11 @@ func (self *goAppRun) active() {
 	self.lastActive = self.clock.Now()
 }
 
+// Whether nobody has used the run for so long that the person is asked about it.
 func (self *goAppRun) isIdle() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.settings.IdleTimeout <= self.clock.Now().Sub(self.lastActive)
+	return self.watchCount == 0 && self.settings.IdleTimeout <= self.clock.Now().Sub(self.lastActive)
 }
 
 // Ends what the run opened, once its program is over or as it is told to end, and waits for its calls.

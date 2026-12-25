@@ -158,6 +158,7 @@ func (self *configClientStoredLog) readHead(wire *bridge.ConfigLogJSONReader, he
 	return readConfigClientFields(wire, []string{
 		"config_head_sha256", "config_version", "settings", "versioning_rules", "recovery_known", "recovery",
 		"settings_record_sha256", "versioning_rules_record_sha256", "records_known", "bridge_block_record_sha256", "base_chain",
+		"policy_sha256", "bridge_admin_sha256",
 	}, func(name string) error {
 		switch name {
 		case "config_head_sha256":
@@ -180,6 +181,10 @@ func (self *configClientStoredLog) readHead(wire *bridge.ConfigLogJSONReader, he
 			return readConfigClientScalar(wire, &head.RecordsKnown)
 		case "bridge_block_record_sha256":
 			return readBytes(&head.BridgeBlockRecordSha256)
+		case "policy_sha256":
+			return readBytes(&head.PolicySha256)
+		case "bridge_admin_sha256":
+			return readBytes(&head.BridgeAdminSha256)
 		case "base_chain":
 			return readBytes(&head.BaseChain)
 		default:
@@ -240,7 +245,10 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 			})
 		case "decided":
 			return readConfigClientRecords(wire, &document.Decided, func(decided *ConfigBaseDecided) error {
-				return readConfigClientFields(wire, []string{"statement_id", "signed_type", "n", "signer_id", "sidecar_id", "member_id", "took", "base_n", "base_signer_id"}, func(name string) error {
+				return readConfigClientFields(wire, []string{
+					"statement_id", "signed_type", "n", "signer_id", "signer_member_id", "sidecar_id", "member_id", "took", "base_n", "base_signer_id",
+					"base_signer_member_id",
+				}, func(name string) error {
 					switch name {
 					case "statement_id":
 						decided.StatementId, err = wire.ReadBytes(sha256.Size)
@@ -251,6 +259,8 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 						return readConfigClientScalar(wire, &decided.N)
 					case "signer_id":
 						return readConfigClientScalar(wire, &decided.SignerId)
+					case "signer_member_id":
+						return readConfigClientScalar(wire, &decided.SignerMemberId)
 					case "sidecar_id":
 						return readConfigClientScalar(wire, &decided.SidecarId)
 					case "member_id":
@@ -261,6 +271,8 @@ func (self *configClientStoredLog) readDocument(reader io.Reader) (*configClient
 						return readConfigClientScalar(wire, &decided.BaseN)
 					case "base_signer_id":
 						return readConfigClientScalar(wire, &decided.BaseSignerId)
+					case "base_signer_member_id":
+						return readConfigClientScalar(wire, &decided.BaseSignerMemberId)
 					default:
 						return wire.SkipValue()
 					}

@@ -496,7 +496,14 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 		line += ", by " + strings.Join(signers, "; ")
 	}
 	lines = append(lines, line+". It ends "+urAclTimeText(proposal.NotAfterMs))
-	if proposal.Window {
+	switch {
+	case proposal.Window && proposal.StopBy == sidecar.SidecarStopByOwner:
+		line := "A recovery key began it, so it also waits for the time in which an Owner or another device of that person's can stop it"
+		if proposal.Alone {
+			line += ". Nobody else has to sign it"
+		}
+		lines = append(lines, line)
+	case proposal.Window:
 		lines = append(lines, "A recovery key began it, so it also waits for the time in which the others can stop it")
 	}
 	return lines, said

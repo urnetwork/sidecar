@@ -27,7 +27,7 @@ func newUrGoAppBuilder(ctx context.Context, host *sidecar.Sidecar, stateDirector
 		}
 	}
 	toolchain, err := open()
-	if errors.Is(err, errUrGoNoToolchain) || errors.Is(err, goappbuilder.ErrNoDesktopToolchain) {
+	if errors.Is(err, errUrGoNoToolchain) || errors.Is(err, errUrGoNotInEnclave) || errors.Is(err, goappbuilder.ErrNoDesktopToolchain) {
 		return nil, nil
 	}
 	if err != nil {

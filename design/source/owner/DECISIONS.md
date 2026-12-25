@@ -8559,10 +8559,11 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1340. **How does ur.io’s page program stay under its size?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - Answer: It is cut in two. The storage engine is a program of its own, which only a browser with its own storage loads. The prover for mail to outside addresses is one too, loaded at the first such mail. The limit stays (1309).
+    - 1358 replaces its half about the storage engine.
 
 1341. **Does a plan include storage with us?**
     - Statement: asked whether a paid Team should get some storage without buying credit, the owner answered “I think pro should get some baseline storage also, so the team gets the pro limit per seat. 10g for pro sounds ok” (2026-12-25).
-    - Answer: Yes. Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat. Above that it is paid from credit, as before.
+    - Answer: Yes. Pro includes 10 GB of storage with us without credit, and a Team 10 GB for each paid seat. Above that it is paid from credit, as before. 1365 has the rules.
     - It changes CO-129’s “No included GB” (Q-TIER-21) for Pro and Team. Being built (2026-12-25).
 
 1342. **What happens when somebody has paid for a Team and the move of their storage fails?**
@@ -8624,9 +8625,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 
 1354. **Where does mail go that only a second device’s addresses take, while its storage waits to be merged?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
-    - It follows from 1339 and 1347.
+    - It followed from 1339 and 1347. Replaced by 1363 on the same day.
     - Answer: To the Team’s list. Our list gets those addresses together with the designation of the device. If that can’t be built, the page that moves the storage says so before the payment.
-    - No code yet (2026-12-25).
+    - No code of it was written.
 
 1355. **Is an Owner’s recovery code enough by itself to let that Owner back in?**
     - Statement: told that in a Team with three or more Owners and Admins a recovery also needs a second signature, so that Admins could keep an only Owner out by not signing, the owner chose “Yes, alone after 72 hours (Recommended)” (2026-12-25).
@@ -8634,3 +8635,62 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It changes 127 for Owners only.
     - Its price, accepted with it: a thief who has the code gets one device of that Owner after 72 hours if nobody stops it.
     - Not in the code yet (2026-12-25).
+
+1356. **When does ur.io ask for the sign-in again?**
+    - Statement: asked what ur.io should do before setting up devices is opened to everybody, the owner chose “Stay signed in, ask when it matters (Recommended)” (2026-12-25).
+    - Answer: A person stays signed in on ur.io, and the server limits what a stored sign-in may do. A fresh sign-in, asked for once per opening of the page, comes before a new device, a new key or credential, a change of how one signs in, a deletion, and money going out or a change of where it goes. An act that isn’t on the list of what a stored sign-in may do is refused.
+    - Accepted with it: a stored sign-in can still show the account, use the VPN, end sessions, remove devices and cancel the plan.
+    - It comes before setting up devices is opened to everybody. No code yet (2026-12-25).
+
+1357. **Must somebody confirm on the second device before its storage moves into the Team?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It adds to 1347.
+    - Answer: Yes, on that device itself, with its own check that the person is there, before anything of it is entered. A pairing stays what it is, for reach alone.
+    - No code yet (2026-12-25).
+
+1358. **Which program does ur.io’s page load where the browser has a storage of its own?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It replaces the first half of 1340.
+    - Answer: Every browser loads the page program without the storage engine, which stays under its limit. For a browser with its own storage the engine is a small program beside it, if that comes to 40 MB packed or less. Otherwise the whole program is loaded instead of the small one, and the owner is asked for its limit before it is opened.
+    - Being built (2026-12-25).
+
+1359. **Does what a person erases for good also leave the read cache of their other devices?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes, but never a write that still waits there. The repair is written now, and the release doesn’t wait for it. The clean-up of older caches comes with the move of a network’s storage.
+    - Being built (2026-12-25).
+
+1360. **Which points that the last readings of the code left hold the first release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Those on marking an agent’s runs across networks (1346) and those on the privacy tiers (1303).
+    - So the MCP server’s sessions and hooks follow 1346 too. Written, its tests not run yet (2026-12-25).
+
+1361. **Do our Harness’s agents learn of a repository’s own skills?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes. The Harness names them under the repository’s AGENTS.md, between the same marks and trusted by the same rule. It goes with the skills’ later parts (1351, 1353) and holds nothing.
+
+1362. **What does an approval that another device asks for say on an iPhone where Go apps are hidden?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Its whole text, the words “Go app” included. The person decides about an act on another device and has to read what it is.
+
+1363. **Where does mail go while a second device’s storage waits to come into the Team?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It replaces 1354.
+    - Answer: To the device that receives it today, until that device’s own mailbox is active with us. That device moves first. Nothing waits in a list of ours.
+    - No code yet (2026-12-25).
+
+1364. **May an Owner delete a Team in a browser that is no device of the Team?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes, with the Team’s name typed and a fresh sign-in (1356). No device of the Team is needed, or an Owner without one couldn’t delete it on ur.io.
+
+1365. **What are the rules of the storage that a plan includes?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It fills in 1341.
+    - Answer: Every compute plan includes UR Pro, and so the 10 GB. A Team’s 10 GB for each paid seat are one pool. A Pro network’s storage stays on its own devices, free, until the person moves it, and it may move without buying a Team.
+    - When a plan ends, we delete nothing (1203). 256 MiB stay free, and above that new files are refused until there is credit (1329).
+    - Being built (2026-12-25).
+
+1366. **Which copies of `ur` have the Go compiler?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1351, where the owner put the compiler inside `ur`.
+    - Answer: A release’s `ur` has the compiler and Go’s library inside it. The `ur` in an enclave has neither, since Go is never built there, and `ur go build` says so.
+    - The code is written, and no test of it has run (2026-12-25).

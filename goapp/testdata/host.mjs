@@ -4,7 +4,7 @@
 //
 //   node host.mjs <file.wasm> [folder that the file sees as /]
 //
-// It holds the app's end of the pipe (ur/wire has its form) and answers the calls of files, information, one published
+// It holds the app's end of the pipe (protocol/wire has its form) and answers the calls of files, information, one published
 // name and public addresses, with files in memory, one visitor, whose answer it prints on stdout, and one web server that
 // says which path was asked. A read of a file named never.txt and a dial of never.example are never answered, and a watch
 // tells of one change and is then taken back.
@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { WASI } from 'node:wasi';
 
-// The bridge's error codes that it uses (ur/wire/code.go), and the pipe's own frames.
+// The bridge's error codes that it uses (protocol/wire/code.go), and the pipe's own frames.
 const REFUSED = 1, NOT_FOUND = 2, CONFLICT = 3;
 const CREDIT = 1, CLOSE = 2, OPEN = 3;
 const FRAME_BYTES = 64 * 1024, CREDIT_BYTES = 64 * 1024;

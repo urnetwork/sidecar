@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // A mail to send. It goes out from the person's own address in the network, unless From names another one that this

@@ -1901,6 +1901,7 @@ type RecoveryBindingRow struct {
 	Signer        []byte                 `protobuf:"bytes,2,opt,name=signer,proto3" json:"signer,omitempty"`
 	At            uint64                 `protobuf:"varint,3,opt,name=at,proto3" json:"at,omitempty"`
 	Reason        RecoveryRebindReason   `protobuf:"varint,4,opt,name=reason,proto3,enum=urnetwork.sidecar.RecoveryRebindReason" json:"reason,omitempty"` // unspecified: a RecoveryBind, which carries none
+	KeptAt        uint64                 `protobuf:"varint,5,opt,name=kept_at,json=keptAt,proto3" json:"kept_at,omitempty"`                               // the newest compromise cascade that would void an Owner's binding and that no
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1961,6 +1962,13 @@ func (x *RecoveryBindingRow) GetReason() RecoveryRebindReason {
 		return x.Reason
 	}
 	return RecoveryRebindReason_RECOVERY_REBIND_REASON_UNSPECIFIED
+}
+
+func (x *RecoveryBindingRow) GetKeptAt() uint64 {
+	if x != nil {
+		return x.KeptAt
+	}
+	return 0
 }
 
 // The fields §7.9 lists, then the hash of the admission's identity key, member or keyed tag ids and ephemeral flag,
@@ -3365,13 +3373,14 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\tmember_id\x18\x01 \x01(\fR\bmemberId\x121\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x1d.urnetwork.sidecar.MemberRoleR\x04role\x12.\n" +
 	"\x13recovery_key_sha256\x18\x03 \x01(\fR\x11recoveryKeySha256\x12A\n" +
-	"\bbindings\x18\x04 \x03(\v2%.urnetwork.sidecar.RecoveryBindingRowR\bbindings\"\x9c\x01\n" +
+	"\bbindings\x18\x04 \x03(\v2%.urnetwork.sidecar.RecoveryBindingRowR\bbindings\"\xb5\x01\n" +
 	"\x12RecoveryBindingRow\x12\x1d\n" +
 	"\n" +
 	"key_sha256\x18\x01 \x01(\fR\tkeySha256\x12\x16\n" +
 	"\x06signer\x18\x02 \x01(\fR\x06signer\x12\x0e\n" +
 	"\x02at\x18\x03 \x01(\x04R\x02at\x12?\n" +
-	"\x06reason\x18\x04 \x01(\x0e2'.urnetwork.sidecar.RecoveryRebindReasonR\x06reason\"\xd0\a\n" +
+	"\x06reason\x18\x04 \x01(\x0e2'.urnetwork.sidecar.RecoveryRebindReasonR\x06reason\x12\x17\n" +
+	"\akept_at\x18\x05 \x01(\x04R\x06keptAt\"\xd0\a\n" +
 	"\n" +
 	"SidecarRow\x12\x1d\n" +
 	"\n" +

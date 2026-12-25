@@ -61,14 +61,17 @@ type GoAppRefusal struct {
 	cause error
 }
 
+// The refusal's id and words.
 func (self *GoAppRefusal) Error() string {
 	return self.Id + ": " + self.Text
 }
 
+// What it came from, for this side alone.
 func (self *GoAppRefusal) Unwrap() error {
 	return self.cause
 }
 
+// A refusal with an id of the list above.
 func goAppRefusal(id string, text string, cause error) *GoAppRefusal {
 	return &GoAppRefusal{Id: id, Text: text, cause: cause}
 }
@@ -224,11 +227,13 @@ type goAppRecord struct {
 // The most orders that an app's file holds, the newest.
 const goAppOrderMaxCount = 32
 
+// Adds what another device is told to do, and drops the oldest past the bound.
 func (self *goAppRecord) order(order *goAppOrder) {
 	self.Orders = append(self.Orders, order)
 	self.Orders = self.Orders[max(0, len(self.Orders)-goAppOrderMaxCount):]
 }
 
+// How the Go app is kept running on a device, nil where it isn't.
 func (self *goAppRecord) keepOf(deviceId Id) *goAppKeep {
 	for _, keep := range self.Keep {
 		if keep.DeviceId == deviceId {
@@ -302,6 +307,7 @@ type GoApps struct {
 	idListeners    map[int]func(key string, logOnly bool)
 }
 
+// Registers the Go apps as a component that a Sidecar makes at its first use.
 func init() {
 	registerComputeComponent(goAppsComponentName, func(sidecar *Sidecar) (*GoApps, error) {
 		return newGoApps(sidecar.ctx, newGoAppsSidecarParts(sidecar, DefaultGoAppSettings())), nil
@@ -313,6 +319,7 @@ func (self *Sidecar) GoApps() (*GoApps, error) {
 	return sidecarComputeComponent[GoApps](self, goAppsComponentName)
 }
 
+// Starts the Go apps of one Sidecar, or of a test's parts.
 func newGoApps(ctx context.Context, parts *goAppsParts) *GoApps {
 	ctx, cancel := context.WithCancel(ctx)
 	return &GoApps{
@@ -348,6 +355,7 @@ func (self *GoApps) close() {
 	}
 }
 
+// What the host gave last.
 func (self *GoApps) theHost() *GoAppsHost {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -369,6 +377,7 @@ func (self *GoApps) Follow(changed func(key string, logOnly bool)) func() {
 	}
 }
 
+// Counts a change and calls the listeners, outside the lock.
 func (self *GoApps) notify(key string, logOnly bool) {
 	self.changeCounts.note(key, logOnly)
 	listeners := func() []func(string, bool) {
@@ -390,6 +399,7 @@ func GoAppKey(repoId Id, folder string) string {
 	return repoId.String() + ":" + folder
 }
 
+// The repo and the folder in a Go app's key.
 func parseGoAppKey(key string) (Id, string, error) {
 	repo, folder, ok := strings.Cut(key, ":")
 	repoId, err := ParseId(repo)
@@ -403,14 +413,17 @@ func parseGoAppKey(key string) (Id, string, error) {
 	return repoId, joined, nil
 }
 
+// The vault's file of one Go app.
 func goAppRecordPath(key string) string {
 	return goAppVaultAppDirectory + "/" + goAppFileName(key)
 }
 
+// The vault's file with the built program of one Go app.
 func goAppBuiltPath(key string) string {
 	return goAppVaultBuiltDirectory + "/" + goAppFileName(key)
 }
 
+// The vault's file in which one device says how it runs a Go app.
 func goAppStatusPath(deviceId Id, key string) string {
 	return goAppVaultDeviceDirectory + "/" + deviceId.String() + "/" + goAppFileName(key)
 }
@@ -429,6 +442,7 @@ func (self *GoApps) record(ctx context.Context, key string) (*goAppRecord, error
 	return record, nil
 }
 
+// Writes what the key says into a record, over anything that stands there.
 func (self *goAppRecord) fill(key string, repoId Id, folder string) {
 	self.Key, self.RepoId, self.Folder = key, repoId, folder
 	self.Name = folder[strings.LastIndex(folder, "/")+1:]
@@ -437,6 +451,7 @@ func (self *goAppRecord) fill(key string, repoId Id, folder string) {
 	}
 }
 
+// Changes the Go app's file in the vault, again on the newest where another device wrote it meanwhile.
 func (self *GoApps) changeRecord(ctx context.Context, key string, edit func(record *goAppRecord) error) (*goAppRecord, error) {
 	repoId, folder, err := parseGoAppKey(key)
 	if err != nil {
@@ -462,6 +477,7 @@ func (self *GoApps) grants(ctx context.Context, key string, sha256 string) (*GoA
 	return grants, nil
 }
 
+// Changes what one exact file may do, as changeRecord does.
 func (self *GoApps) changeGrants(ctx context.Context, key string, sha256 string, edit func(grants *GoAppGrants) error) (*GoAppGrants, error) {
 	return changeGoAppFile(ctx, self.parts.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
 		if grants.AppKey != "" && grants.AppKey != key {
@@ -602,6 +618,7 @@ func (self *GoApps) appOf(ctx context.Context, record *goAppRecord, statuses []*
 	return app, nil
 }
 
+// The file as a page shows it, with whether a newer Go is here.
 func (self *GoApps) shownFile(file *GoAppFile) *GoAppFile {
 	if file == nil {
 		return nil
@@ -614,6 +631,7 @@ func (self *GoApps) shownFile(file *GoAppFile) *GoAppFile {
 	return &shown
 }
 
+// The name of a device of the person's, "" for one that isn't known.
 func (self *GoApps) deviceName(ctx context.Context, deviceId Id) string {
 	if thisId, thisName, err := self.parts.thisDevice(); err == nil && thisId == deviceId {
 		return thisName
@@ -699,6 +717,7 @@ func (self *GoApps) Resolve(ctx context.Context, address string) (string, error)
 	}
 }
 
+// The network as the host's present runs reach it.
 func (self *GoApps) network() goAppNetwork {
 	return self.parts.network(self.theHost())
 }
@@ -815,6 +834,7 @@ func (self *GoApps) LogForAgent(ctx context.Context, key string, agent *GoAppAge
 	return self.Log(ctx, key, nil, search, beforeSeq, limit)
 }
 
+// The Go app's log on this device, opened once.
 func (self *GoApps) logOf(key string) (*goAppLog, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

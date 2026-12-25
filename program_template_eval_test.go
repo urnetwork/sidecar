@@ -5,8 +5,10 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"strings"
@@ -21,6 +23,14 @@ type testTemplateEvalWorker struct {
 	arm      string
 	work     int
 	previous Id
+	// The runs of one task and arm so far, and of these how many open a skill and leave no record.
+	run    int
+	opens  int
+	silent int
+	// What was put before the agents, in order.
+	placed []*templateEvalPlacement
+	// Every word the agents were given.
+	prompts []string
 }
 
 // Supply a receipt before the work. Deliberately broken snapshots cannot be used.
@@ -44,10 +54,56 @@ func (self *testTemplateEvalWorker) Admit(ctx context.Context, task ProgramEvalT
 	return snapshot, nil
 }
 
-// Capture only the arm and unprivileged task description.
-func (self *testTemplateEvalWorker) Work(ctx context.Context, snapshot ProgramEvalSnapshot, name, text string) error {
+// A guest that holds the arm and nothing else of the rule or skill.
+func (self *testTemplateEvalWorker) Place(ctx context.Context, snapshot ProgramEvalSnapshot, placement *templateEvalPlacement) (*templateEvalReach, error) {
+	self.placed = append(self.placed, placement)
+	reach := &templateEvalReach{Rule: placement.Rule, HistoryRemoved: true}
+	self.arm = placement.Rule
+	if len(placement.Files) != 0 {
+		reach.Folders = []templateSkillFolder{{Name: placement.Skill, Files: maps.Clone(placement.Files)}}
+		self.arm = placement.Files[skillFileName]
+	}
+	switch self.mode {
+	case "history":
+		reach.HistoryRemoved = false
+	case "copy":
+		reach.Folders = append(reach.Folders, templateSkillFolder{Name: "other", Files: map[string]string{"notes.md": testEvalSkillText}})
+	case "twice":
+		reach.Folders = append(reach.Folders, reach.Folders...)
+	case "elsewhere":
+		reach.Folders = nil
+	}
+	return reach, nil
+}
+
+// The record of a run that had the skill: every third one from the first opens it, as often as the test says.
+func (self *testTemplateEvalWorker) Transcript(ctx context.Context, snapshot ProgramEvalSnapshot) (*SkillTranscript, error) {
+	run := self.run % 3
+	self.run++
+	if 3-run <= self.silent {
+		return nil, nil
+	}
+	output := "nothing to do with it"
+	if run < self.opens {
+		output = self.arm
+	}
+	line := func(value map[string]any) string {
+		data, err := json.Marshal(value)
+		if err != nil {
+			panic(err)
+		}
+		return string(data) + "\n"
+	}
+	return &SkillTranscript{Form: SkillTranscriptCodex, Files: [][]byte{[]byte(
+		line(map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call", "name": "exec_command", "call_id": "1", "arguments": "{}"}}) +
+			line(map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call_output", "call_id": "1", "output": output}}) +
+			line(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_complete"}}))}}, nil
+}
+
+// Capture the unprivileged task description, which is all that an agent is told.
+func (self *testTemplateEvalWorker) Work(ctx context.Context, snapshot ProgramEvalSnapshot, name string) error {
 	self.work++
-	self.arm = text
+	self.prompts = append(self.prompts, name)
 	task, err := strconv.Atoi(strings.TrimPrefix(name, "task-"))
 	if err != nil {
 		return err

@@ -19,6 +19,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 )
 
 // A run that stands above a caller, in its own network's store.
@@ -26,6 +27,21 @@ type CallerRun struct {
 	Hosted *Sidecar
 	Runs   *RunStore
 	RunId  Id
+}
+
+// Another hosted network whose keys are lost, so that an agent's runs there can be neither told nor tainted. It names the
+// one to mend.
+type NetworkKeysLostError struct {
+	NetworkId Id
+	Err       error
+}
+
+func (self *NetworkKeysLostError) Error() string {
+	return fmt.Sprintf("this computer's keys for the network %s are lost, so an agent's reading can't be noted there: %s", self.NetworkId, self.Err)
+}
+
+func (self *NetworkKeysLostError) Unwrap() error {
+	return self.Err
 }
 
 // Tells each hosted Sidecar of the others. One that left keeps its last list, for the calls still under way. With
@@ -52,14 +68,14 @@ func (self *Sidecar) besideSidecars() []*Sidecar {
 }
 
 // The runs of the other hosted networks whose harness is one of ancestors, as toldProcessAncestors answers them. While
-// another network's keys are lost nobody can tell or taint its runs, so an agent's call fails and a person's goes on
-// (HarnessAncestorOrNamed).
+// another network's keys are lost nobody can tell or taint its runs, so an agent's call fails, NetworkKeysLostError, and
+// a person's goes on (HarnessAncestorOrNamed).
 func (self *Sidecar) besideRuns(ctx context.Context, ancestors []*ProcessInfo) ([]*CallerRun, error) {
 	return self.besideRunsOf(ctx, ancestorRunProcesses(ancestors), func() bool { return agentAbove(ctx, ancestors) })
 }
 
 // The runs of the other hosted networks whose harness is one of processes, an agent's own and those above it, for a
-// caller that keeps them itself. An error while another network's keys are lost.
+// caller that keeps them itself. NetworkKeysLostError while another network's keys are lost.
 func (self *Sidecar) RunsBeside(ctx context.Context, processes []ProcessIdentity) ([]*CallerRun, error) {
 	known := []runProcess{}
 	for _, process := range processes {
@@ -79,10 +95,17 @@ func (self *Sidecar) besideRunsOf(ctx context.Context, processes []runProcess, i
 			runIds, err = runs.processRuns(ctx, processes)
 		}
 		if err != nil {
-			if other.lostKeys(err) && !isAgent() {
+			if !other.lostKeys(err) {
+				return nil, err
+			}
+			if !isAgent() {
 				continue
 			}
-			return nil, err
+			lost := &NetworkKeysLostError{Err: err}
+			if networkId := other.knownNetworkId(); networkId != nil {
+				lost.NetworkId = *networkId
+			}
+			return nil, lost
 		}
 		for _, runId := range runIds {
 			bound = append(bound, &CallerRun{Hosted: other, Runs: runs, RunId: runId})

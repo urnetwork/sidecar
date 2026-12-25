@@ -202,7 +202,13 @@ type urApprovalItem struct {
 	// an admission's: the signatures that count so far, and how many it needs
 	SignatureCount   int `json:"signature_count,omitempty"`
 	SignaturesNeeded int `json:"signatures_needed,omitempty"`
-	// an admission's and its alarm's: what the request says of the device, which an app shows as the request's own words
+	// a recovery_window's: who may stop it, owner or admin, and whether nobody else has to sign it
+	StopBy string `json:"stop_by,omitempty"`
+	Alone  bool   `json:"alone,omitempty"`
+	// when a recovery's 72 hours are over, unix milliseconds: a recovery_window's, and an admission's that a recovery key
+	// began
+	ActivatesAfterMs int64 `json:"activates_after_ms,omitempty"`
+	// an admission's, its alarm's and a recovery_window's: what the request says of the device, which an app shows as the request's own words
 	// beside the safety number (sidecar.SidecarAdmissionClaims): its own name, and whose device it is said to be
 	ClaimedDeviceName  string `json:"claimed_device_name,omitempty"`
 	ClaimedMemberEmail string `json:"claimed_member_email,omitempty"`
@@ -312,6 +318,10 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				reply := &urApprovalsReply{Items: []*urApprovalItem{}}
 				for _, item := range items {
+					activatesAfterMs := int64(0)
+					if !item.ActivatesAfter.IsZero() {
+						activatesAfterMs = item.ActivatesAfter.UnixMilli()
+					}
 					var invite *sidecar.DaemonMemberInvite
 					// a person's address, for the person at the app or the terminal alone
 					if item.Invite != nil && call.Hello != nil && call.Hello.Mode == sidecar.DaemonModeControl {
@@ -330,6 +340,10 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 						SignatureCount:   item.SignatureCount,
 						SignaturesNeeded: item.SignaturesNeeded,
+
+						StopBy:           item.StopBy,
+						Alone:            item.Alone,
+						ActivatesAfterMs: activatesAfterMs,
 
 						ClaimedDeviceName:  claims[item.ApprovalId].DeviceName,
 						ClaimedMemberEmail: claims[item.ApprovalId].MemberEmail,
@@ -626,7 +640,12 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 	if item.Invite != nil {
 		fmt.Fprintln(tty, urApprovalInviteLine(item.Invite, decision))
 	}
-	if item.ClaimedDeviceName != "" {
+	for _, line := range urApprovalRecoveryLines(item) {
+		fmt.Fprintln(tty, line)
+	}
+	if item.ClaimedDeviceName != "" && item.Kind == sidecar.SidecarApprovalRecoveryWindow {
+		fmt.Fprintf(tty, "The device says its name is %s.\n", sidecar.ApprovalPrintable(item.ClaimedDeviceName))
+	} else if item.ClaimedDeviceName != "" {
 		fmt.Fprintf(tty, "It says its name is %s. Only the safety number shows which device it is.\n", sidecar.ApprovalPrintable(item.ClaimedDeviceName))
 	}
 	if item.SafetyNumber != "" && decision == sidecar.SidecarDecisionApprove {
@@ -807,6 +826,32 @@ func urApprovalInviteLine(invite *sidecar.DaemonMemberInvite, decision string) s
 		line += " You invited them as " + role(invite.Role) + ": that role is given afterwards."
 	}
 	return line
+}
+
+// Whose recovery an item is, when its device gets in and who can stop it; none for an item of no recovery.
+func urApprovalRecoveryLines(item *urApprovalItem) []string {
+	if item.ActivatesAfterMs == 0 {
+		return nil
+	}
+	lines := []string{}
+	switch {
+	case item.ClaimedMemberMine:
+		lines = append(lines, "Somebody used your recovery code. If it wasn't you, stop it.")
+	case item.ClaimedMemberEmail != "":
+		lines = append(lines, "Somebody used the recovery code of "+sidecar.ApprovalPrintable(item.ClaimedMemberEmail)+". Ask this person in another way whether it's them.")
+	default:
+		lines = append(lines, "Somebody used a recovery code. Ask the person in another way whether it's them.")
+	}
+	line := "The device can get in from " + time.UnixMilli(item.ActivatesAfterMs).UTC().Format(time.RFC3339)
+	switch {
+	case item.Kind == sidecar.SidecarApprovalAdmission:
+		line += ", once enough admins have signed."
+	case item.StopBy == sidecar.SidecarStopByOwner:
+		line += ", unless an Owner or another device of this person stops it."
+	default:
+		line += ", unless an Owner or an admin stops it."
+	}
+	return append(lines, line)
 }
 
 // What this device may answer an item, and for an admission that needs several admins how many have signed.

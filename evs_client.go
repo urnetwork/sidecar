@@ -163,6 +163,9 @@ type EvsClientArgs struct {
 	// storage settings'. The client starts at it and takes it again when it changes (evs_mirror_cache.go's cap row). Nil
 	// keeps EvsSettings.CacheByteCount.
 	CacheCap func() (int64, error)
+	// Whether this device's connection costs by the byte now (Sidecar.SetMetered), on which a mount's trim reads nothing
+	// back (evs_local_trim.go). Nil for one that does not.
+	Metered func() bool
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.

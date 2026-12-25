@@ -865,7 +865,8 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
 - After it, push with `jj git push -c @`.
 - `ur mount add`, with `--jj` or for a clone you have, leaves the pushed history once on this computer: the clone reads it
   from the daemon's store (§52.2) and keeps only what isn't pushed. `ur logout` puts it back into the clone first. A linked
-  worktree and a shallow or partial clone keep their own, and `ur mount add` says so.
+  worktree and a shallow or partial clone keep their own, and `ur mount add` says so. The store knows a clone by its folder:
+  after moving one, `git fetch` in it once, or `ur mount add` it again.
 
 ## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
 

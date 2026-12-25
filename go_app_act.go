@@ -93,6 +93,7 @@ func goAppFileName(appKey string) string {
 	return goAppDigest("go app", appKey)[:32]
 }
 
+// Opens one Go app's marks on this device; they are read at the first act.
 func newGoAppActs(localStore SidecarStore, clock Clock, appKey string) (*goAppActs, error) {
 	store, err := localStore.Directory(goAppLocalDirectory, goAppLocalClass)
 	if err != nil {
@@ -120,6 +121,7 @@ func (self *goAppActs) loadWithLock() error {
 	return nil
 }
 
+// Writes the marks that stand open and takes them on once they are on the disk. The caller holds the lock.
 func (self *goAppActs) saveWithLock(open []*goAppActMark) error {
 	data, err := json.Marshal(open)
 	if err != nil {
@@ -211,6 +213,7 @@ func (self *goAppActs) settle(actId Id, told *goAppActMark) error {
 	return self.saveWithLock(slices.DeleteFunc(slices.Clone(self.open), func(mark *goAppActMark) bool { return settledIds[mark.ActId] }))
 }
 
+// One of this device's own files, nil where there is none.
 func readGoAppLocalFile(store SidecarStore, name string) ([]byte, error) {
 	reader, err := store.Open(name)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -223,6 +226,7 @@ func readGoAppLocalFile(store SidecarStore, name string) ([]byte, error) {
 	return io.ReadAll(reader)
 }
 
+// Replaces one of this device's own files whole.
 func writeGoAppLocalFile(store SidecarStore, name string, data []byte) error {
 	writer, err := store.Create(name)
 	if err != nil {
@@ -316,6 +320,7 @@ func goAppActIsKnown(err error) bool {
 		errors.Is(err, ErrMailSendFromRefused)
 }
 
+// An act's error as the record and a page name it.
 func goAppOutcomeOf(err error) string {
 	failed := &GoAppError{}
 	switch {

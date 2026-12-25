@@ -591,6 +591,7 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 					})
 					agent := world.agent(t, nil).(*harnessAgent)
 					log := harnessCollect(t, agent)
+					thread := world.harness.threadLog()
 					world.router.script(harnessToolsCall([3]string{"one", spec.Name, `{"which":"first"}`}, [3]string{"two", spec.Name, `{"which":"second"}`}),
 						harnessTextCall("Waiting."), harnessTextCall("never"))
 					if err := agent.Prompt(ctx, "send two notes", nil); err != nil {
@@ -603,9 +604,9 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					for approvals.statuses.Load() < 2 {
+					for approvals.statuses.Load() < 2 || !thread.waits(agent.id) {
 						if ctx.Err() != nil {
-							t.Fatalf("the two calls never waited, %d requests", approval.log.filedCount())
+							t.Fatalf("the two calls never waited, %d requests, shown in the thread: %t", approval.log.filedCount(), thread.waits(agent.id))
 						}
 						time.Sleep(time.Millisecond)
 					}
@@ -629,6 +630,13 @@ func TestHarnessStopOfTwoCallsThatWait(t *testing.T) {
 						t.Fatal(err)
 					}
 					agent.parkedWorkers.Wait()
+					// a tool's own call may end a moment after its turn
+					for thread.waits(agent.id) {
+						if ctx.Err() != nil {
+							t.Fatal("a thread opened after the stop still shows an approval to answer")
+						}
+						time.Sleep(time.Millisecond)
+					}
 					calls := len(world.router.made())
 					if err := approval.inbox.Poll(ctx); err != nil {
 						t.Fatal(err)
