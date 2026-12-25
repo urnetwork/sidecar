@@ -17,16 +17,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A reviewer's verdict on the run's change. One that fails names the criterion and the line.
-func templateTestVerdict(pass bool) *HarnessReview {
-	review := &HarnessReview{Model: "example/judge@high", Verdict: HarnessReviewVerdict{Pass: pass, Severity: "none", Criteria: []string{"Is the error handled?"}, Reasons: []HarnessReviewReason{}}}
-	if !pass {
-		review.Verdict.Severity = "major"
-		review.Verdict.Reasons = []HarnessReviewReason{{Criterion: "Is the error handled?", Finding: "It is dropped", Evidence: "api/user.go:1"}}
-	}
-	return review
-}
-
 // A run's work whose enclave has a reviewer.
 type templateTestJudgedWork struct {
 	*templateTestRunWork
