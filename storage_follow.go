@@ -35,7 +35,8 @@
 //	         for it anew, as the joined row's
 //	answers  the holder's own half: once its clients left the store it keeps that store open for its jobs alone, and for
 //	         Migrate.MovedAnswerTime it listens on evs/store under the mark moved, which no listing takes for a store to
-//	         join. It answers the Owner's devices how the move of that store ended there, and nothing else
+//	         join. It answers the Owner's devices how the move of that store ended there, and nothing else. Where its clock
+//	         turns out to have been ahead as the move ended, the time runs from the log's newest entry then
 //
 // Nothing here logs a name, an id or a digest (I-13). Safe for concurrent use.
 
@@ -1065,6 +1066,7 @@ func (self *Sidecar) storageFollowPass(ctx context.Context, wait time.Duration) 
 	if again, follows := self.followStoreMove(ctx, least, most); follows {
 		wait = min(wait, again)
 	}
+	self.boundStoreMovedUp(most)
 	moved := &self.storageJoin().moved
 	if err := self.listenMovedStore(ctx, settings, device); err != nil {
 		moved.retry = storageListenRetry(moved.retry, settings, device)
@@ -1084,10 +1086,50 @@ func (self *Sidecar) storeMovedUp() (StorageStoreRef, bool) {
 	if err != nil || record.StoreMovedUp == nil {
 		return StorageStoreRef{}, false
 	}
-	if self.movedAnswerTime() <= self.clock.Now().Sub(time.UnixMilli(record.StoreMovedUp.TimeMs)) {
+	if self.movedAnswerTime() <= time.UnixMilli(self.logClockMs()).Sub(time.UnixMilli(record.StoreMovedUp.TimeMs)) {
 		return StorageStoreRef{}, false
 	}
 	return StorageStoreRef(record.StoreMovedUp.Store).clone(), true
+}
+
+// This device's clock, or the time of the verified log's newest entry where that is later, Unix milliseconds.
+func (self *Sidecar) logClockMs() int64 {
+	now := self.clock.Now().UnixMilli()
+	if state, err := self.verifiedConfigState(); err == nil {
+		now = max(now, state.timeMs)
+	}
+	return now
+}
+
+// Holds the end of this device's move up to the log's time where the clock that stamped it was ahead: with it set right, the
+// answers would go on for as long as it was ahead beside their own time. A clock behind by less than tolerance comes up to
+// the stamp by itself.
+func (self *Sidecar) boundStoreMovedUp(tolerance time.Duration) {
+	record, err := self.storageStateRecord()
+	if err != nil || record.StoreMovedUp == nil {
+		return
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return
+	}
+	bounded := *record.StoreMovedUp
+	if bounded.LogTimeMs == 0 {
+		bounded.LogTimeMs = state.timeMs
+	}
+	if tolerance.Milliseconds() < bounded.TimeMs-self.logClockMs() {
+		bounded.TimeMs = bounded.LogTimeMs
+	}
+	if bounded.TimeMs == record.StoreMovedUp.TimeMs && bounded.LogTimeMs == record.StoreMovedUp.LogTimeMs {
+		return
+	}
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		if record.StoreMovedUp != nil {
+			record.StoreMovedUp.TimeMs, record.StoreMovedUp.LogTimeMs = bounded.TimeMs, bounded.LogTimeMs
+		}
+	}); err != nil {
+		self.log.Infof("[storage]the log's time as the store's move ended was not kept: %s", err)
+	}
 }
 
 // How long a holder answers how the move of its store up ended.

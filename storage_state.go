@@ -478,6 +478,9 @@ type storageStateMovedUp struct {
 	Store storageStateStoreRef `json:"store"`
 	// When this device's clients took the hosted store, Unix milliseconds.
 	TimeMs int64 `json:"time_ms"`
+	// The time of the log's newest entry as this device first saw to its answers after that, which api's clock gave: what
+	// TimeMs is held to where this device's own clock turns out to have been ahead (storage_follow.go's answers row).
+	LogTimeMs int64 `json:"log_time_ms,omitempty"`
 }
 
 // A copy, nil for none.
@@ -485,5 +488,5 @@ func (self *storageStateMovedUp) clone() *storageStateMovedUp {
 	if self == nil {
 		return nil
 	}
-	return &storageStateMovedUp{Store: *self.Store.clone(), TimeMs: self.TimeMs}
+	return &storageStateMovedUp{Store: *self.Store.clone(), TimeMs: self.TimeMs, LogTimeMs: self.LogTimeMs}
 }
