@@ -225,7 +225,8 @@ func (self *EnclaveKeeper) finishStart(ctx context.Context, enclaveId Id) (bool,
 		return false, err
 	}
 	current := read.File.Incarnation(target.Incarnation)
-	if current.Step == EnclaveStepRunning {
+	// as with the other unattended acts, a newer version that doesn't count is left for the person to look at
+	if current.Step == EnclaveStepRunning || len(read.PassedOver) != 0 {
 		return false, nil
 	}
 	card, err := self.Card(ctx, enclaveId)
