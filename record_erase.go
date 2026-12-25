@@ -13,7 +13,8 @@
 //	journal   one file a erasure, written before the first push and after each step, so a restart goes on from evs's
 //	          state: Resume sends a journaled ERASE again under its push id, which evs answers as it answered it, and
 //	          takes up the step the journal names. An erasure that waits, or that a failure stopped after its first
-//	          ERASE, is tried again by the record's loop from its journal's next try (hookErasures)
+//	          ERASE, is tried again by the record's loop from its journal's next try (hookErasures), and one that a kill cut
+//	          off after it drew its ERASEs at the loop's next pass
 //	copies    step 1: the log is read to its head, every stream and deposit ref (RECORD.md section 8's every copy): the
 //	          named entries are marked erased in this device's reader before anything else, so an ingest pass refuses
 //	          them (section 5.4's erased step); a log this device ingests is ingested first, so a deposit holding a named
@@ -304,6 +305,15 @@ type recordEraseJournal struct {
 	Note []byte `json:"note,omitempty"`
 	// When the record's loop goes on with an erasure that waits or that a failure stopped, in Unix ms; 0 for none.
 	NextTryMillis int64 `json:"next_try_ms,omitempty"`
+}
+
+// Whether the record's loop goes on with the erasure at nowMillis. One whose ERASEs are drawn and that names no next try
+// was cut off by a kill, and Resume did not come to it where an earlier one failed.
+func (self *recordEraseJournal) due(nowMillis int64) bool {
+	if self.NextTryMillis == 0 {
+		return self.Step != recordEraseStepPlanned || 0 < len(self.Erases)
+	}
+	return self.NextTryMillis <= nowMillis
 }
 
 // One ERASE of an erasure.
@@ -776,7 +786,7 @@ func (self *RecordEraser) resumeDue(ctx context.Context) error {
 	}
 	now := self.record.writer.clock.Now().UnixMilli()
 	for _, journal := range journals {
-		if journal.NextTryMillis == 0 || now < journal.NextTryMillis {
+		if !journal.due(now) {
 			continue
 		}
 		if _, err := self.run(ctx, journal); err != nil {
