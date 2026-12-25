@@ -113,3 +113,50 @@ func TestDepositIsJudgedAtTheStateItsReadReached(t *testing.T) {
 		t.Fatalf("the message bob reads: %+v, %d alarms", read.Trust, world.alarmCount())
 	}
 }
+
+// The person writes from a phone added a moment ago, and an agent there reports, while another device of theirs is in a
+// pass begun before the phone was added. Both messages and the agent's card are theirs: nothing taints the reader's run
+// and nothing is alarmed.
+func TestMessageIsJudgedAtTheStateItsReadReached(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	tablet := testConfigId("agents new tablet")
+	world.stateLock.Lock()
+	world.members[tablet], world.consented[tablet] = world.member, true
+	world.stateLock.Unlock()
+	client := world.client(tablet)
+	scout, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "scout", Harness: "ur 1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, err := client.Send(world.ctx, &AgentSendArgs{Person: true, To: "fix", Body: "run the tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	told, err := client.Send(world.ctx, &AgentSendArgs{From: "scout", To: "fix", Body: "the docs are read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sent := range []struct {
+		message *AgentSendResult
+		trust   AgentMessageTrustClass
+	}{{message: asked, trust: AgentMessageTrustPerson}, {message: told, trust: AgentMessageTrustMemberRun}} {
+		reader := world.client(world.laptop)
+		newTestAgentsBehind(reader, tablet, scout.InboxRepoId)
+		thread, err := reader.Thread(world.ctx, sent.message.RepoId, sent.message.Message.Thread)
+		if err != nil || len(thread.Messages) != 1 {
+			t.Fatalf("the thread: %+v, %v", thread, err)
+		}
+		if trust := thread.Messages[0].Trust; trust.Class != sent.trust || !trust.FromVerified {
+			t.Errorf("a new device's message is read as %s, verified %t, want %s", trust.Class, trust.FromVerified, sent.trust)
+		}
+	}
+	reader := world.client(world.laptop)
+	newTestAgentsBehind(reader, tablet, scout.InboxRepoId)
+	if card, err := reader.Card(world.ctx, "scout"); err != nil || card.Card.SidecarId != tablet {
+		t.Errorf("a new device's card: %+v, %v", card, err)
+	}
+	if count := world.alarmCount(); count != 0 {
+		t.Errorf("%d alarms name the person's own new device", count)
+	}
+}

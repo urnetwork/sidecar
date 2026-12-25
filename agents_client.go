@@ -421,14 +421,26 @@ func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name
 
 // readCard, of place's agents repo as repo reads it.
 func (self *AgentsClient) readCardFrom(ctx context.Context, place *agentsPlace, repo AgentsRepoAccess, name AgentName) (*AgentCardRead, error) {
-	read, err := agentsReaderCheck(ctx, repo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
-		self.alarm(place.agentsRepoId, version)
-	})
-	if err == nil || errors.Is(err, ErrAgentCardWithheld) {
-		self.wasRead(agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard},
-			agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard})
+	for {
+		passedOver := []*EvsHistoryVersion{}
+		read, err := agentsReaderCheck(ctx, repo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+			passedOver = append(passedOver, version)
+		})
+		if err == nil && 0 < len(passedOver) {
+			// a device newer than place wrote as another's sidecar would: judged again where the log has moved since
+			if moved, stateErr := self.followState(place); stateErr == nil && moved {
+				continue
+			}
+		}
+		for _, version := range passedOver {
+			self.alarm(place.agentsRepoId, version)
+		}
+		if err == nil || errors.Is(err, ErrAgentCardWithheld) {
+			self.wasRead(agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard},
+				agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard})
+		}
+		return read, err
 	}
-	return read, err
 }
 
 // What a store or gkm did not give while the reader had the rest of what it judges a message by. Each is counted for
