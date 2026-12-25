@@ -40,6 +40,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -427,7 +428,7 @@ func (self *Sidecar) fileMovedAdmin(ctx context.Context, kind bridge.SignedType,
 // one this device signed that has not landed yet is posted again first, the same bytes, since one that met the store's
 // holder away is posted by nothing else before the next start (sidecarPostGoesAgain): ErrSidecarActPending while it
 // still waits, and one past its not_after is over. Nothing is filed where the log's newest state holds this device's
-// row already.
+// row already, nor in a mailbox whose member took the row away since, which only an act of theirs puts back.
 func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct), kind bridge.SignedType, body proto.Message) error {
 	client, identity := self.followedConfigClient(), self.currentIdentity()
 	switch {
@@ -468,7 +469,17 @@ func (self *Sidecar) fileOwnAdmin(ctx context.Context, mark func(act *sidecarAct
 		return err
 	}
 	mark(act)
+	if act.mailboxAdmin && evsRepoAdminRowRemoved(state.Repo(repoId), identity.SidecarId) {
+		return fmt.Errorf("%w: this device's row in the mailbox was taken away", ErrSidecarActMode)
+	}
 	return runStatementAct(ctx, client, act, nil, kind, body)
+}
+
+// Whether repo keeps a RepoAdmin row of sidecarId that a RepoAdmin{remove} ended, and none that stands.
+func evsRepoAdminRowRemoved(repo *protocol.AclRepo, sidecarId Id) bool {
+	return !evsRepoAdminRowStands(repo, sidecarId) && slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+	})
 }
 
 // Whether a RepoAdmin{add} of this device in the repo is signed here and has not landed yet.

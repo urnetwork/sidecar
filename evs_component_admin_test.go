@@ -108,3 +108,50 @@ func TestADevicesOwnRepoAdminIsFiledOnce(t *testing.T) {
 		world.net.everyReaderAgrees()
 	}
 }
+
+// A member who takes this device's row in their mailbox away is not overruled by a filing that nobody asked for, though
+// the state its asker read holds no row yet: the first RepoAdmin landed and its answer was lost, and the removal came
+// next (§15.7). For a repo that lost its last admin, a device that signs for it again puts its own row back (§11.13.1).
+func TestADevicesOwnMailboxAdminIsNotPutBackOnceTakenAway(t *testing.T) {
+	mailboxId, mergedId := NewId(), NewId()
+	world := newTestCleanupWorld(t, 100, func(world *testCleanupWorld) {
+		for _, repoId := range []Id{mailboxId, mergedId} {
+			world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+				Header: world.net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+			})
+		}
+	})
+	running := world.sidecar
+	running.configFollower.Store(&SidecarConfigFollower{
+		sidecar: running, client: world.client, state: NewMonitorValue(SidecarConfigFollowerStanding),
+	})
+	admin := func(repoId Id, change protocol.RepoAdminChange) *protocol.RepoAdmin {
+		return &protocol.RepoAdmin{RepoId: repoId.Bytes(), SidecarId: world.device.sidecarId.Bytes(), Change: change}
+	}
+	for _, repoId := range []Id{mailboxId, mergedId} {
+		add := admin(repoId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+		if err := running.fileMailboxAdmin(t.Context(), bridge.SignedType_SIGNED_REPO_ADMIN, add); err != nil {
+			t.Fatal(err)
+		}
+		remove := admin(repoId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE)
+		remove.Header = world.net.header()
+		world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_REPO_ADMIN, remove)
+	}
+	world.world.publish()
+
+	for range 2 {
+		err := running.fileMailboxAdmin(t.Context(), bridge.SignedType_SIGNED_REPO_ADMIN, admin(mailboxId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD))
+		if !errors.Is(err, ErrSidecarActMode) || world.api.postCount() != 2 {
+			t.Fatalf("a row the member took away is filed again: %v, %d posts", err, world.api.postCount())
+		}
+	}
+	if evsRepoAdminRowStands(world.catchUp().Repo(mailboxId), world.device.sidecarId) {
+		t.Fatal("the device administers a mailbox its member took from it")
+	}
+	if err := running.fileMovedAdmin(t.Context(), bridge.SignedType_SIGNED_REPO_ADMIN, admin(mergedId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)); err != nil {
+		t.Fatalf("a device that signs for a repo again: %v", err)
+	}
+	if !evsRepoAdminRowStands(world.catchUp().Repo(mergedId), world.device.sidecarId) {
+		t.Fatal("the device that signs for a repo again administers nothing")
+	}
+}
