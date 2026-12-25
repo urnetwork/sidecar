@@ -598,6 +598,10 @@ func (self *Sidecar) settleOwnProposals(authority SidecarAuthority, entry *Sidec
 		for _, item := range record.Items {
 			if end, ok := ends[item.ItemId]; ok && item.Proposal != nil && item.Proposal.Outcome == "" {
 				item.Position, item.Proposal.Outcome, item.Proposal.EndedAt = end.position, end.outcome, end.at
+				if item.Proposal.SignedAt == 0 {
+					// its own entry may still come here, and must find the item (boundOwnProposals)
+					item.Proposal.SignedAt = end.position
+				}
 				copied, proposal := *item, *item.Proposal
 				copied.Proposal = &proposal
 				ended = append(ended, &copied)

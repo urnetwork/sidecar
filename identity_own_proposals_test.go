@@ -367,6 +367,45 @@ func TestAProposalThatClosedWhileAwayIsToldFromTheState(t *testing.T) {
 	}
 }
 
+// The state names the place of a proposal whose answer was lost before this device was handed its entry. The person
+// takes the notice of its end away, and the entry, which comes then, doesn't bring it back.
+func TestANoticeTakenAwayStaysAwayAsItsEntryComes(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	world.authority.edit(func() { world.authority.signatures[world.otherId] = 2 })
+	plan, err := world.sidecar.PreviewDeviceRevoke(t.Context(), world.otherId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.deltaApi.answersNext("lost")
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatal(err)
+	}
+	signed := world.posted(t)[0]
+	world.apply(nil)
+	world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+	if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.settleOwnProposals(&ownProposalProgress{SidecarAuthority: world.authority, progress: &SidecarProposalProgress{Missing: 1}, landedAt: world.n + 1}, nil, true)
+	item, standing := ownProposalStanding(t, world.sidecar)
+	if standing.Outcome != SidecarProposalLapsed || item.Position != world.n+1 {
+		t.Fatalf("read from the state: %+v %+v", item, standing)
+	}
+	if err := world.sidecar.DecideApproval(t.Context(), item.ApprovalId, SidecarDecisionDeny, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	// another act bounds the record meanwhile
+	other := world.sidecar.ownProposalItem(bytes.Repeat([]byte{3}, 32), bridge.SignedType_SIGNED_ADMIN_SET, []byte{1}, world.sidecar.statementNotAfterMs(), 1)
+	other.Decided, other.Proposal.Outcome = true, SidecarProposalEffective
+	if _, err := world.sidecar.openOwnProposal(other); err != nil {
+		t.Fatal(err)
+	}
+	world.apply(ownProposalEntry(world, signed))
+	if items := testPendingOfKind(t, world.sidecar, SidecarApprovalProposal); len(items) != 0 {
+		t.Fatalf("a notice taken away is back: %+v", items)
+	}
+}
+
 // Every act that can wait for others names what it is and whom it is about, and a Worker's cleanup, which its own list
 // answers for, tells nobody.
 func TestEveryProposedActNamesWhatItIs(t *testing.T) {
