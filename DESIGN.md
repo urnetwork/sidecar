@@ -5760,7 +5760,8 @@ rebuild   all of it but state is derived: an AEAD failure drops the file and ref
 
 ```text
 Present  a value that fails decoding or AEAD counts as Failed, never Absent
-Locked   the sidecar enters Locked; once the store unlocks, the host calls Unlock(nil)
+Locked   the sidecar enters Locked; once the store unlocks, the host calls Unlock(nil): the daemon asks a store
+         that is locked or failed again every KeychainSettings.StoreRetryInterval (5 s) and at a request
 Failed   as Locked, and alarms; neither Locked nor Failed creates, overwrites or deletes anything; a sealed
          file of the network's subprotocol store (§6.8's push versions and the pins beside them) that fails
          decoding as a client generation starts is Failed too: the generation does not start, the sidecar
@@ -5784,6 +5785,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 | Apps, extension | The host's `SidecarKeyStore` (§18.5, §18.7) |
 | Windows | DPAPI |
 | Linux desktop | Secret Service |
+| Linux, either | The store that wraps U is chosen once, before anything is wrapped, and recorded in `<state>/keystore/kind`: a Secret Service that does not answer at a later start is Failed, never Absent, and gives no way to the key file, nor a key file to a Secret Service that answers later |
 | Linux headless | The pass, else a 0600 key file with a warning; on a cloud indexer the key file, which its cloud can read as it can the VM's memory and disks, as the wizard says ([owner decision 817](#od-817)) |
 
 **Forwarding's keys ([owner decision 197](#od-197)).** An app's VPN component keeps its forwarding key, forwarding reader key, forwarding clients' ClientKey seeds and tokens, and a forwarding root key that seals its posture, compiled state and config cache by this section's file sealing, apart from the sidecar role's, so neither reads the other's (§18.6); its key sets sit in two slots, current and next, a set promoted only when the component's own state shows its Delegation live, beside the floor, the highest pin it committed, below which a restored store is pending (§18.6's setup and posture; DESIGN-DETAILS.md section 4); it generates them only at a setup, and after one a store state other than Present leaves forwarding pending, never resets it, and only its sidecar's own sign-out wipes it:
@@ -12006,8 +12008,10 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
                                                want first, the recipient's prefix on a miss, which hints
                                                wrap-pending (10.6's late wraps)
   GET  /gkm/repos/<id>/drop-key?since=<g>      deposit, r, rw, admin: the newest GenRotate of the repo's newest
-                                               GroupForm's group, up to 64 after since; api reads it for §14.8's
-                                               report intake under a deposit token it issues itself
+                                               GroupForm's group, up to 64 after since, with first=1 the first 64
+                                               instead, by which a depositor whose pin lies further back follows
+                                               the chain; api reads it for §14.8's report intake under a deposit
+                                               token it issues itself
   GET  /gkm/groups/<id>/group-info?want=<epoch>  sealed; an older one also hints wrap-pending (KF5)
   GET|POST|DELETE /gkm/recovery/<member_id>/wraps  GET also under an unadmitted client's recovery:<member_id>,
                                                    for that member's own wraps only (§7.8, §7.9); POST, a
