@@ -197,6 +197,8 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 		}
 		left = &evsQueueLeft{Version: evsQueueLeftVersion, GenesisSha256: genesis, Names: names}
 	}
+	// made on the island this device had before the store took it back: the island it goes to now is another
+	left.Repos = slices.DeleteFunc(left.Repos, func(repo *evsQueueLeftRepo) bool { return repo.Made })
 	if left.Names == nil {
 		left.Names = map[string]string{}
 	}
