@@ -3802,6 +3802,10 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     MovedAgainWait, 10 s. The removal is held, nothing signed, where it can't, or where nobody who
                     stays can: the review in ur and the apps names each such repo and what is lost, as it does a shared
                     inbox's keys (§10.6), and the person may go on all the same. A device's sign-out names them too
+          role      a change of roles goes the same way, for the repos that the member's devices administer by the old
+                    role alone, by the policy or as a Team record's admins, and not by the new one: signed for first,
+                    named and held as a removal is. A device that a RepoAdmin row names stays an admin whatever the
+                    role, but in the admin inbox
           lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
                     signed at once, and the device that signed it signs for them as soon as it has read it, before the
                     base its bridge block takes. The plan asks the store within MovedAgainWait in all; where it can't,

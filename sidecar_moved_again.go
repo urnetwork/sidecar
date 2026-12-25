@@ -5,6 +5,7 @@
 //
 //	removal  before the MemberRevoke of a person is signed, this device signs for what their devices moved in; what it
 //	         can't sign for holds the removal, unless the person read that and goes on (config_inbox_keys.go's rows)
+//	role     so it does before a change of roles, for the repos the member's devices administer by the old role alone
 //	lost     the revocation of a lost or stolen device is signed at once, and this device signs right after it landed,
 //	         before the base that its bridge block takes
 //	keep     every device looks once at each repo it may sign in, remembers who signed there, and looks again as a move of
@@ -309,14 +310,14 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 	return nil
 }
 
-// Signs for what leavingIds moved in, before a removal of them is signed. The rows that hold it are its review's
-// (movedReposAfter); this answers what kept a signing this device was to make from standing.
-func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigState, leavingIds []Id) error {
+// Signs for what the admins whom the act of end takes away moved in, before that act is signed. The rows that hold it are
+// its review's (movedReposAfter); this answers what kept a signing this device was to make from standing.
+func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigState, end *configMovedEnd) error {
 	client, identity := self.EvsClient(), self.currentIdentity()
 	if client == nil || identity == nil {
 		return nil
 	}
-	held, err := client.signMovedAgainLeaving(ctx, state, identity.SidecarId, leavingIds)
+	held, err := client.signMovedAgainLeaving(ctx, state, identity.SidecarId, end)
 	if err != nil {
 		return err
 	}
@@ -324,10 +325,11 @@ func (self *Sidecar) signMovedAgainBefore(ctx context.Context, state *ConfigStat
 }
 
 // signMovedAgainBefore as the device ownId: the repos where its signing did not come to stand.
-func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigState, ownId Id, leavingIds []Id) ([]*InboxKeys, error) {
+func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigState, ownId Id, end *configMovedEnd) ([]*InboxKeys, error) {
 	held := []*InboxKeys{}
-	for _, repoId := range self.movedReposOf(state, leavingIds) {
-		if !state.movedReads(repoId, ownId) || !slices.Contains(state.movedSigners(repoId, leavingIds), ownId) {
+	for _, repoId := range self.notUnmerged(state.movedRepoIds()) {
+		leavingIds := end.leavingIds(state, repoId)
+		if len(leavingIds) == 0 || !state.movedReads(repoId, ownId) || !slices.Contains(end.signers(repoId), ownId) {
 			continue
 		}
 		owed, err := self.lookMovedAgain(ctx, state, repoId, leavingIds)
@@ -338,7 +340,7 @@ func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigS
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			self.log.Warningf("[evs]repo %s: what the devices to be removed moved in is not signed for: %v", repoId, err)
+			self.log.Warningf("[evs]repo %s: what its leaving admins moved in is not signed for: %v", repoId, err)
 		}
 		if err != nil && (len(owed) != 0 || state.movedRowAdminLeaves(repoId, leavingIds)) {
 			held = append(held, &InboxKeys{RepoId: repoId, Moved: true, Keys: InboxKeysWaiting})
@@ -347,12 +349,9 @@ func (self *EvsClient) signMovedAgainLeaving(ctx context.Context, state *ConfigS
 	return held, nil
 }
 
-// The repos leavingIds administer now that a merge may have made, as far as this device knows.
-func (self *EvsClient) movedReposOf(state *ConfigState, leavingIds []Id) []Id {
-	return slices.DeleteFunc(state.movedRepoIds(), func(repoId Id) bool {
-		if !state.movedAdminLeaves(repoId, leavingIds) {
-			return true
-		}
+// Those of repoIds that a merge may have made, as far as this device knows.
+func (self *EvsClient) notUnmerged(repoIds []Id) []Id {
+	return slices.DeleteFunc(repoIds, func(repoId Id) bool {
 		self.movedAgain.stateLock.Lock()
 		defer self.movedAgain.stateLock.Unlock()
 		known := self.movedAgain.known[repoId]
@@ -360,14 +359,14 @@ func (self *EvsClient) movedReposOf(state *ConfigState, leavingIds []Id) []Id {
 	})
 }
 
-// The repos leavingIds moved something into that nobody has signed for again, as this device sees them (InboxKeys.Moved),
-// with leavingMemberId's own repos left out where a removal ends that member, nil for a device alone. In id order.
-func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, leavingIds []Id, leavingMemberId *Id) ([]*InboxKeys, error) {
+// The repos that the admins whom the act of end takes away moved something into and nobody has signed for again, as this
+// device sees them (InboxKeys.Moved), a removed member's own left out. In id order.
+func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, end *configMovedEnd) ([]*InboxKeys, error) {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
-	rows, err := self.EvsClient().movedRowsAfter(ctx, state, identity.SidecarId, leavingIds, leavingMemberId)
+	rows, err := self.EvsClient().movedRowsAfter(ctx, state, identity.SidecarId, end)
 	names, _ := self.RepoNames()
 	for _, row := range rows {
 		row.Name = names[row.RepoId]
@@ -377,24 +376,22 @@ func (self *Sidecar) movedReposAfter(ctx context.Context, state *ConfigState, le
 
 // movedReposAfter's rows as the device ownId sees them. A nil client reads no repo. Where ctx ends first, its error comes
 // with the rows, a repo not looked at by then among them as one whose store is away.
-func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, ownId Id, leavingIds []Id, leavingMemberId *Id) ([]*InboxKeys, error) {
+func (self *EvsClient) movedRowsAfter(ctx context.Context, state *ConfigState, ownId Id, end *configMovedEnd) ([]*InboxKeys, error) {
 	rows := []*InboxKeys{}
-	repoIds := state.movedRepoIds()
+	repoIds, lookCtx := state.movedRepoIds(), ctx
 	if self != nil {
-		repoIds = self.movedReposOf(state, leavingIds)
-	}
-	lookCtx := ctx
-	if self != nil {
+		repoIds = self.notUnmerged(repoIds)
 		// all the looks together: a lost device's revocation waits for its plan, and a store that is away tells nothing
 		var cancel context.CancelFunc
 		lookCtx, cancel = context.WithTimeout(ctx, self.settings.MovedAgainWait)
 		defer cancel()
 	}
 	for _, repoId := range repoIds {
-		if !state.movedAdminLeaves(repoId, leavingIds) || !state.movedReadersStay(repoId, leavingIds, leavingMemberId) {
+		leavingIds := end.leavingIds(state, repoId)
+		if len(leavingIds) == 0 || !end.readersStay(repoId) {
 			continue
 		}
-		signers := state.movedSigners(repoId, leavingIds)
+		signers := end.signers(repoId)
 		row := &InboxKeys{RepoId: repoId, Moved: true}
 		if self == nil || !state.movedReads(repoId, ownId) {
 			// whoever may sign does so once it sees the removal; where nobody may, the person asks a reader first

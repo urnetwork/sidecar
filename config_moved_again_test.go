@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -333,7 +335,7 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	client := store.client(net.owner.sidecarId)
 	requireRow := func(name string, ownId Id, memberId *Id, want string, holds bool) {
 		t.Helper()
-		rows, err := client.movedRowsAfter(t.Context(), net.log.State(), ownId, leavingIds, memberId)
+		rows, err := client.movedRowsAfter(t.Context(), net.log.State(), ownId, net.log.State().movedRemoval(leavingIds, memberId))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -370,19 +372,19 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	// and where the caller's time is over the repo is still named
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	if rows, err := client.movedRowsAfter(ended, net.log.State(), net.owner.sidecarId, leavingIds, &member); !errors.Is(err, context.Canceled) || len(rows) != 1 || rows[0].Keys != InboxKeysWaiting {
+	if rows, err := client.movedRowsAfter(ended, net.log.State(), net.owner.sidecarId, net.log.State().movedRemoval(leavingIds, &member)); !errors.Is(err, context.Canceled) || len(rows) != 1 || rows[0].Keys != InboxKeysWaiting {
 		t.Errorf("a plan whose time is over names %d repos, %v", len(rows), err)
 	}
 	store.lookErr = nil
 
 	// the removal's own signing, before it: the member's plan is held where the store takes none
 	store.signErr = errTestMovedAgainAway
-	held, err := client.signMovedAgainLeaving(t.Context(), net.log.State(), net.owner.sidecarId, leavingIds)
+	held, err := client.signMovedAgainLeaving(t.Context(), net.log.State(), net.owner.sidecarId, net.log.State().movedRemoval(leavingIds, &member))
 	if err != nil || len(held) != 1 || inboxKeysHold(held) == nil {
 		t.Errorf("a removal goes on over a signing that did not stand: %v", err)
 	}
 	store.signErr = nil
-	held, err = client.signMovedAgainLeaving(t.Context(), net.log.State(), net.owner.sidecarId, leavingIds)
+	held, err = client.signMovedAgainLeaving(t.Context(), net.log.State(), net.owner.sidecarId, net.log.State().movedRemoval(leavingIds, &member))
 	if err != nil || len(held) != 0 || store.signerId != net.owner.sidecarId {
 		t.Errorf("signed before the removal: %d held, %v", len(held), err)
 	}
@@ -414,6 +416,107 @@ func TestARemovalsPlansNameWhatWasMovedIn(t *testing.T) {
 	items := admin.previewInboxKeys(ctx, &DeviceRevokePlan{SidecarId: phone.sidecarId})
 	if len(items) != 1 || items[0].Effect != DeviceRevokeEffectLose || items[0].Kind != DeviceRevokeKindMoved || !bytes.Equal(items[0].Id, repoId.Bytes()) {
 		t.Errorf("the device's plan: %+v", items)
+	}
+}
+
+// A role ends the word of whoever administers by it alone. The Team record that an Admin's device signed for by its role
+// is signed for again before the role changes, and holds the change where this device can't. An admin its row names goes
+// on whatever the role, and a role that administers the record too ends nothing.
+func TestAChangeOfRolesIsSignedForAsARemovalIs(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, laptop := net.consentedMember("an admin by role")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{member.Bytes()},
+	})
+	repoId := testConsentRowsRepo(net, net.owner, "a Team record moved in", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	store := &testMovedAgainStore{repoId: repoId, signerId: laptop.sidecarId, state: net.log.State}
+	client := store.client(net.owner.sidecarId)
+	change := func(role bridge.MemberRole) *configMovedEnd {
+		return net.log.State().movedRoleChange(MemberRoleMove{MemberId: member, Role: testRoleAdmin, NewRole: role})
+	}
+	held := func(role bridge.MemberRole) bool {
+		t.Helper()
+		rows, err := client.movedRowsAfter(t.Context(), net.log.State(), net.owner.sidecarId, change(role))
+		if err != nil || 1 < len(rows) || len(rows) == 1 && (rows[0].RepoId != repoId || rows[0].Keys != InboxKeysWaiting) {
+			t.Fatalf("a change to %s: %d rows, %v", role, len(rows), err)
+		}
+		return inboxKeysHold(rows) != nil
+	}
+
+	if leaving := change(testRoleMember).leavingIds(net.log.State(), repoId); !slices.Equal(leaving, []Id{laptop.sidecarId}) {
+		t.Fatalf("a change to member ends %v", leaving)
+	}
+	if state := net.log.State(); state.Member(member).GetRole() != testRoleAdmin || !EvsRepoAdminStands(state, repoId, laptop.sidecarId) {
+		t.Fatal("a change that is only planned stands in the state it is planned at")
+	}
+	store.proofErr = ErrEvsMovedUnproven
+	if !held(testRoleMember) || !held(testRoleAuditor) {
+		t.Error("a role goes that nobody signs for")
+	}
+	if held(bridge.MemberRole_MEMBER_ROLE_OWNER) {
+		t.Error("a role that administers the record too is held")
+	}
+	store.proofErr = nil
+	if held(testRoleMember) {
+		t.Error("held where this device signs for it")
+	}
+	unsigned, err := client.signMovedAgainLeaving(t.Context(), net.log.State(), net.owner.sidecarId, change(testRoleMember))
+	if err != nil || len(unsigned) != 0 || store.signerId != net.owner.sidecarId || store.signCount != 1 {
+		t.Errorf("before the change: signed %d times, %d held, %v", store.signCount, len(unsigned), err)
+	}
+
+	net.repoAdmin(net.owner, repoId, laptop.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	if leaving := change(testRoleMember).leavingIds(net.log.State(), repoId); len(leaving) != 0 {
+		t.Errorf("a change of roles ends %v, which the repo's row names", leaving)
+	}
+}
+
+// The review of a change of roles names the repo an Auditor's device signed for by a rule of the policy, once the phone
+// that moved it in is gone: nobody could sign for it after. A device that reads it holds the change; the Owner's, which
+// does not, says that it can't tell.
+func TestAChangeOfRolesPlanNamesWhatWasMovedIn(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, phone := net.consentedMember("the member who moved it in")
+	auditor, laptop := net.consentedMember("an auditor")
+	net.admitMember(net.owner, auditor, testRoleAuditor)
+	repoId := net.movedRepo(phone, "a repo moved in")
+	net.mustPost(phone, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+		Header: net.header(), RepoId: repoId.Bytes(), Subject: auditor.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+	})
+	rows := net.groupReadRows()
+	aclRows := &protocol.AclRows{}
+	if err := proto.Unmarshal(rows.GetAcl(), aclRows); err != nil {
+		t.Fatal(err)
+	}
+	aclRows.Rules = append(aclRows.Rules, &protocol.AclRule{
+		RuleId:   testConfigId("auditors administer it").Bytes(),
+		SrcAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_AUDITOR).Bytes()},
+		Targets:  []*protocol.AclTarget{aclRepoTarget(repoId)},
+		Actions:  []uint32{uint32(protocol.AclAction_ACL_ACTION_ADMIN)},
+	})
+	rows.Acl = testConfigMarshal(t, aclRows)
+	if verdict := net.push(net.policyBase(rows)); !verdict.Accepted() {
+		t.Fatalf("the policy base: %v", verdict.Refusal)
+	}
+	net.revokeLost(net.owner, phone.sidecarId)
+	state := net.log.State()
+	if !EvsRepoAdminStands(state, repoId, laptop.sidecarId) {
+		t.Fatal("the rule makes the auditor's device no admin")
+	}
+
+	store := &testMovedAgainStore{repoId: repoId, signerId: laptop.sidecarId, state: net.log.State}
+	end := state.movedRoleChange(MemberRoleMove{MemberId: auditor, Role: testRoleAuditor, NewRole: testRoleMember})
+	seen, err := store.client(laptop.sidecarId).movedRowsAfter(t.Context(), state, laptop.sidecarId, end)
+	if err != nil || len(seen) != 1 || seen[0].RepoId != repoId || seen[0].Keys != InboxKeysNobody || inboxKeysHold(seen) == nil {
+		t.Errorf("as a device that reads it sees it: %d rows, %v", len(seen), err)
+	}
+	owner, _, _ := newTestMemberRoleSidecar(t, net, net.owner)
+	plan, err := owner.PlanMemberRole(t.Context(), auditor, testRoleMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Inboxes) != 1 || !plan.Inboxes[0].Moved || plan.Inboxes[0].RepoId != repoId || plan.Inboxes[0].Keys != InboxKeysUnread || plan.Held() != nil {
+		t.Errorf("the Owner's plan names %d repos: %v", len(plan.Inboxes), plan.Held())
 	}
 }
 

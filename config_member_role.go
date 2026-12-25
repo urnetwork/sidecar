@@ -13,6 +13,9 @@
 //	inbox   a role that ends the member's reading of the admin inbox may take its keys along, as a removal may: the
 //	        plan waits a moment for them on this device, and the change is held while they are not here, unless the
 //	        person read that and changes the role all the same (config_inbox_keys.go)
+//	moved   a role by which alone the member's devices administer a merged repo takes their word for what was moved into
+//	        it along: this device signs for that before the change, which is held as above where nobody could
+//	        (sidecar_moved_again.go)
 //	who     an Owner's or Admin's standing device changes the roles outside the AdminSet. Who is in the AdminSet is the
 //	        Owner's to start (§7.5's table), and any Owner's or Admin's device may cosign it, as every verifier counts them
 //
@@ -72,8 +75,8 @@ type MemberRolePlan struct {
 	// The Owners and Admins the change leaves, and how many of them sign an authority statement from then on.
 	AdminCount     int
 	AdminThreshold int
-	// The admin inbox where its keys may go with the role, as PlanMemberRole finds it; nil in a plan read from the log
-	// alone, which can't tell.
+	// The admin inbox where its keys may go with the role, and the repos that would lose what was moved into them, as
+	// PlanMemberRole finds them; nil in a plan read from the log alone, which can't tell.
 	Inboxes    []*InboxKeys
 	signedType bridge.SignedType
 	statement  proto.Message
@@ -103,7 +106,8 @@ type MemberRoleArgs struct {
 	Origin   SidecarActOrigin
 	// Runs the presence check the log asks for, nil for none.
 	Check SidecarPresenceCheck
-	// The person read that the admin inbox may lose its keys and changes the role all the same.
+	// The person read that the admin inbox may lose its keys, and which repos what was moved into them, and changes the
+	// role all the same.
 	LoseInboxes bool
 }
 
@@ -200,14 +204,14 @@ func (self *ConfigState) adminSetChangePending() bool {
 }
 
 // The plan of a role change at the newest verified state, for a person to read before confirming it, having waited a
-// moment for the admin inbox's key where the member stops reading that inbox. Held names it where it holds the change.
-// Signs nothing.
+// moment for the admin inbox's key where the member stops reading that inbox. Held names what holds the change: that inbox,
+// and each repo that would lose what was moved into it. Signs nothing.
 func (self *Sidecar) PlanMemberRole(ctx context.Context, memberId Id, role bridge.MemberRole) (*MemberRolePlan, error) {
 	return self.planMemberRole(ctx, memberId, role, true)
 }
 
 // The plan at the newest verified state. lookForKeys has it wait a moment for the admin inbox's key where the member stops
-// reading that inbox.
+// reading that inbox, and look at the merged repos the member's devices administer by the role alone.
 func (self *Sidecar) planMemberRole(ctx context.Context, memberId Id, role bridge.MemberRole, lookForKeys bool) (*MemberRolePlan, error) {
 	state, err := self.memberRevokeState()
 	if err != nil {
@@ -221,19 +225,32 @@ func (self *Sidecar) planMemberRole(ctx context.Context, memberId Id, role bridg
 	if err != nil {
 		return nil, err
 	}
-	if lookForKeys && configRoleAdmitsMembers(plan.Role) && !configRoleAdmitsMembers(role) {
+	if !lookForKeys {
+		return plan, nil
+	}
+	if configRoleAdmitsMembers(plan.Role) && !configRoleAdmitsMembers(role) {
 		plan.Inboxes, err = self.inboxKeysLost(ctx, state.inboxesLosingAdmin(identity.SidecarId, memberId), self.inboxKeyWait())
 		if err != nil {
 			return nil, err
 		}
 	}
+	moved, err := self.movedReposAfter(ctx, state, state.movedRoleChange(plan.move()))
+	if err != nil {
+		return nil, err
+	}
+	plan.Inboxes = append(plan.Inboxes, moved...)
 	return plan, nil
+}
+
+// The change as one move.
+func (self *MemberRolePlan) move() MemberRoleMove {
+	return MemberRoleMove{MemberId: self.MemberId, Role: self.Role, NewRole: self.NewRole}
 }
 
 // Signs and posts a member's role change as the person confirmed it, re-planned at the newest verified state. Refused
 // through MCP, a hook or an unconfirmed call (D-CORE-13); a covered act with no presence check is ErrSidecarActPresence,
-// nothing signed, and one that would lose the admin inbox's keys is an *InboxKeysError, unless args says to lose them.
-// ErrSidecarActPending means it is signed and its post goes again.
+// nothing signed, and one that would lose the admin inbox's keys, or what was moved into a repo, is an *InboxKeysError,
+// unless args says to lose them. ErrSidecarActPending means it is signed and its post goes again.
 func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs) (*MemberRoleChange, error) {
 	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
@@ -243,6 +260,12 @@ func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs)
 		return nil, err
 	}
 	if err := plan.Held(); err != nil {
+		return nil, err
+	}
+	// what the member's devices stand for by the old role alone is signed for while they still do (sidecar_moved_again.go)
+	if state, err := self.memberRevokeState(); err != nil {
+		return nil, err
+	} else if err := self.signMovedAgainBefore(ctx, state, state.movedRoleChange(plan.move())); err != nil && !args.LoseInboxes {
 		return nil, err
 	}
 	act, err := self.newAct(args.Origin)
