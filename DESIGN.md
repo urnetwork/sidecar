@@ -4863,6 +4863,7 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // changes wait for (§11.13.1's left row); "": none
 	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
 	HolderReachable bool   // the holder answered within Storage.HolderRetryInterval
+	HolderUnasked   bool   // no dial of the holder ended since this device started: offline is not known yet
 	MigrationBytes  int64  // local content outside the current store, which the migration bar shows; 0: no bar
 	Migrations      int    // migrations listed (5.8's storage.migrations), the bar's count
 	Migration       string // the newest's state: "": none; pending, running, paused, clash (waiting on a
@@ -5660,7 +5661,8 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     volume, outside the incarnation's dm-crypt key, reattached at each restart
                     (DESIGN-COMPUTE.md §11.10)
   lock, log/ (size-bounded: ur.log and three older files, 4 MiB each, 0600; what the daemon says to stderr, with the
-             time, since nobody reads the stderr of one that ur, launchd or Windows started; opaque ids alone, I-13)
+             time, since nobody reads the stderr of one that ur, launchd or Windows started, and last why it ended, so
+             a log without that is one of a daemon that crashed or was killed; opaque ids alone, I-13)
 socket   $XDG_RUNTIME_DIR/ur/<i>.sock; macOS DARWIN_USER_TEMP_DIR (104-byte sun_path), plus, for a
          sandboxed desktop app, a short-named socket in its app-group container, a group the ur
          bundle also claims (§4.10): ~/Library/Group Containers/6BGU69Q742.group.network.ur/
@@ -25286,6 +25288,7 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	Holder             string // the holder's config device name; "" when hosted
 	HolderThis         bool   // this device holds the store
 	HolderReachable    bool   // the holder answers now; hosted: evs does
+	HolderUnasked      bool   // nobody asked the holder since the app started: not shown as offline yet
 	HolderEnclave      bool   // the network's indexer enclave holds it, on its provider's persistent volume
 	                          // (DESIGN-COMPUTE.md §11.10)
 	HolderProvider     string // that enclave's provider, by its catalog label; "" otherwise
