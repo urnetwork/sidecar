@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -111,10 +112,10 @@ type harnessRemoteControlView struct {
 	overflow  bool
 	// the last seq kept for the surface, by agent
 	agentSeqs map[string]uint64
-	// The host dropped events the view was never shown, after the first gapAfter of those kept for the surface.
-	gap      bool
-	gapAfter int
-	dialogs  map[string]*harnessRemoteDialog
+	// How many of the events kept for the surface come before each place where the host dropped some the view was never
+	// shown, the first place first.
+	gapAfters []int
+	dialogs   map[string]*harnessRemoteDialog
 	// What the watched agents ask the person, by question id, until the host says how each one ended.
 	questions map[Id]*HarnessQuestionRequest
 	// Held while the view's own session is dialed again, and never with lock.
@@ -268,7 +269,9 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 func (self *harnessRemoteControlView) missed() {
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	self.gap, self.gapAfter = true, len(self.events)
+	if after := len(self.events); !slices.Contains(self.gapAfters, after) {
+		self.gapAfters = append(self.gapAfters, after)
+	}
 }
 
 // Drain only the current view's bounded queue. A lost response closes
@@ -281,10 +284,11 @@ func (self *harnessRemoteControlView) read() (events []json.RawMessage, gap bool
 	}
 	settings := self.control.settings
 	count := settings.DaemonViewReplyEventCount
-	if self.gap && self.gapAfter == 0 {
-		gap, self.gap = true, false
-	} else if self.gap {
-		count = min(count, self.gapAfter)
+	if len(self.gapAfters) != 0 && self.gapAfters[0] == 0 {
+		gap, self.gapAfters = true, self.gapAfters[1:]
+	}
+	if len(self.gapAfters) != 0 {
+		count = min(count, self.gapAfters[0])
 	}
 	events = []json.RawMessage{}
 	size := 0
@@ -299,8 +303,8 @@ func (self *harnessRemoteControlView) read() (events []json.RawMessage, gap bool
 		self.events = self.events[1:]
 	}
 	self.byteCount -= int64(size)
-	if self.gap {
-		self.gapAfter -= len(events)
+	for i := range self.gapAfters {
+		self.gapAfters[i] -= len(events)
 	}
 	return events, gap, nil
 }
