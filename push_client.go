@@ -152,6 +152,12 @@ func (self *PushClient) SetUnhinted(unhinted bool) {
 	self.feed.setUnhinted(unhinted)
 }
 
+// Tells the client whether its resident can push to it. False until told, and told before SetUnhinted: the hints it
+// brings need no page, and those of a time it did not come, which api may have forgotten since, do (push_state.go).
+func (self *PushClient) SetReached(reached bool) {
+	self.feed.setReached(reached)
+}
+
 // The version applied for topic, 0 when none.
 func (self *PushClient) Version(topic string) uint64 {
 	return self.feed.version(topic)
@@ -180,6 +186,15 @@ func (self *PushClient) dispatchHint(ctx context.Context, message *subprotocolMe
 	self.feed.applyHint(hint)
 }
 
+// The push's queue had no place for a frame, as while a burst arrives and the versions of its first hints are being kept.
+// The resident counts the frame as delivered, and the last of a burst leaves no gap in seq that a later one would show,
+// so the client asks for the versions. Inline: it only counts the ask.
+func (self *Subprotocol) notePushDropped() {
+	if client := self.pushClient.Load(); client != nil {
+		client.feed.resync()
+	}
+}
+
 // Calls callback with each notice for topic, an exact one of §6.8's registry or the family gkm: or
 // evs:, through the PushClient serving this Subprotocol: a hint that raised it, or a resync notice that
 // its state may have moved, either of which the subscriber answers by fetching over HTTPS. callback
@@ -190,4 +205,15 @@ func (self *Subprotocol) Subscribe(topic string, callback PushNoticeFunction) (r
 		return nil, ErrSidecarPushUnattached
 	}
 	return client.Subscribe(topic, callback)
+}
+
+// Subscribe for a component of a generation, whose push client may have applied the start's versions before the
+// component attached: callback is first told of each of its topics that moved since the client began
+// (pushFeed.subscribeCaughtUp).
+func (self *Subprotocol) subscribeCaughtUp(topic string, callback PushNoticeFunction) (remove func(), err error) {
+	client := self.pushClient.Load()
+	if client == nil {
+		return nil, ErrSidecarPushUnattached
+	}
+	return client.feed.subscribeCaughtUp(topic, callback)
 }

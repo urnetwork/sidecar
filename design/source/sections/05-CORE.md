@@ -264,7 +264,8 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
 	Refused         int    // queued files and deposits that ended refused in the last 7 days with no caller to hear of
-	                       // it: this device sends none of them again
+	                       // it: this device sends none of them again; a file whose path a later change here saved
+	                       // is none of them any more
 	RefusedRepo     string // the newest's repo by the name it has here, its path, "" for a deposit, and its code
 	RefusedPath     string
 	RefusedCode     string
@@ -646,7 +647,9 @@ func (self *Sidecar) AcknowledgeSearchIndexer(memberId *Id, allow bool) error //
 // the engine host interfaces (host_*.go), as §4.4 says; the sidecar_http leg declares SidecarConnectSettings
 // empty and NewSidecar without components.
 type SidecarConnectSettings struct {
-	ClientStrategySettings    *connect.ClientStrategySettings
+	ClientStrategySettings    *connect.ClientStrategySettings // connect's default; in an app its network space's, so its
+	                                                          // Sidecar dials as the app does (extenders, VLESS, DoH, proxy)
+	ClientStrategyOpened      func(strategy *connect.ClientStrategy) // a host puts later changes of its dialing on it
 	ClientSettings            *connect.ClientSettings // Required, no P2P; provides Network, plus Service while on tls/ or smtp/ (§13.6) and FriendsAndFamily while sharing (§8.11); never Public (§6)
 	PlatformTransportSettings *connect.PlatformTransportSettings
 	StorageEngines            SidecarStorageEngines // §4.5's seam: set by cli/ for ur daemon, sdk's app host and,

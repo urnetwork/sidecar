@@ -7,7 +7,8 @@
 //	         a colleague, a git push that evs_local_leave.go could not bring over, and the record entries sealed for a
 //	         log of the store left, each of which its log orders and its reader checks, so no other log can take one
 //	joined   a device that came to another network's store since holds it all the same, and what was on its way onto its
-//	         island and had not come stays with it: that store takes none of it
+//	         island and had not come stays with it: that store takes none of it. Its island named the network's store in
+//	         place is no other store, and takes it on
 //	import   what an import of an older export took from the store in use and this device still held: the versions past
 //	         the export, and the changes that waited for the store it was taken from (evs_imported_aside.go), listed on
 //	         an island and on the network's store alike
@@ -171,7 +172,7 @@ func (self *Sidecar) storageLeft() ([]*evsQueueRecord, map[string]string, []*sto
 	if !initialized || client == nil || self.StorageJoinRebinding() {
 		return nil, nil, nil, nil
 	}
-	island := inUse.Mode == StorageModeIsland
+	island := inUse.Mode == StorageModeIsland || self.storageNamedOwnIsland(inUse)
 	state, err := self.verifiedConfigState()
 	if err != nil && !island {
 		// no state of the network's log yet, as while its holder is away: which store a change is for is not judged

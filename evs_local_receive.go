@@ -607,17 +607,14 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 		RunTainted: command.runTainted, AgentId: command.agentId,
 		OnAttempt: func(attempt *EvsGitPublishAttempt) error {
 			// a check over LfsCheckMaxAge old runs again before a push id's first POST
-			if checked != nil && self.settings.LfsCheckMaxAge < self.clock.Now().Sub(checked.CheckedAt) {
-				again, err := self.lfsTipCheck(ctx, checkOld, command.new)
-				if err != nil {
-					return err
-				}
-				if again != nil && 0 < len(again.Missing) {
-					missingAgain = again.Missing
-					return ErrEvsLfsObjectsMissing
-				}
-				checked = again
+			again, err := self.lfsTipCheckAgain(ctx, checked, checkOld, command.new)
+			if again != nil {
+				missingAgain = again.Missing
 			}
+			if err != nil {
+				return err
+			}
+			checked = again
 			sent = true
 			if err := self.journalAttempt(ctx, refId, attempt); err != nil {
 				return err
@@ -1158,10 +1155,27 @@ func evsLocalOfflineHeld(journal *EvsJournalRef) bool {
 	return journal.HoldCode == evsLocalOfflineHoldCode
 }
 
-// The final refusals that hold an owned ref's queue until its local ref moves or `ur evs retry` (8.2.8's queue rows).
+// The final refusals that hold an owned ref's queue until its local ref moves or `ur evs retry` (8.2.8's queue rows): a
+// limit of the network's plan among them, which no wait of this device's lifts.
 var evsLocalQueueHoldCodes = []protocol.EvsRefusalCode{
 	protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE,
 	protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, protocol.EvsRefusalCode_EVS_REFUSAL_FORMAT_UNSUPPORTED,
+	protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT,
+}
+
+// What `ur status` shows of a hold on evs's final refusal: its code, and the limit it met in words.
+func evsLocalRefusalHoldCode(refusal *EvsError) string {
+	code := strings.TrimPrefix(refusal.Code.String(), "EVS_REFUSAL_")
+	if sentence := LimitSentence(refusal.quotaRefusal()); sentence != "" {
+		code += ": " + strings.TrimSuffix(sentence, ".")
+	}
+	return code
+}
+
+// Whether refusal is for want of room where the repo is kept, its device's or the service's own, which somebody else
+// makes: the same push lands once it is there.
+func evsLocalNoRoom(refusal *EvsError) bool {
+	return refusal.storeFull() || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL && !refusal.OutcomeUnknown
 }
 
 // The hold of an owned ref's queue whose push the token exchange refused for good (sidecarServiceTokenRefusalOf's final
@@ -1420,7 +1434,8 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		return err
 	}
 	// the git-lfs tip check before the first POST: a missing object holds the entry, ur status naming it
-	if checked, err := self.lfsTipCheck(ctx, record.Tip, local); err != nil {
+	checked, err := self.lfsTipCheck(ctx, record.Tip, local)
+	if err != nil {
 		if errors.Is(err, ErrSidecarServiceTokenNoClient) {
 			return self.hold(ctx, refId, evsLocalOfflineHoldCode, heldTip)
 		}
@@ -1429,7 +1444,8 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 			return nil
 		}
 		return err
-	} else if checked != nil && 0 < len(checked.Missing) {
+	}
+	if checked != nil && 0 < len(checked.Missing) {
 		return self.holdLfs(ctx, refId, heldTip, checked.Missing)
 	}
 	testHookBarrier(evsLocalBarrierQueueSend, self.engine.barrierKey(refId))
@@ -1439,11 +1455,21 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 	if err := self.client.checkQueuedSend(ctx); err != nil {
 		return err
 	}
+	var missingAgain []*EvsLfsMissingObject
 	result, err := EvsLocalPublish(ctx, &EvsLocalPublishArgs{
 		Mount: self.mount, Repo: self.repo, RefName: refName, Old: record.Tip, New: local, BaseVersion: record.Version,
 		BaseChain: record.Chain, Deleted: record.Deleted, LastTip: record.LastTip, Tainted: record.Tainted, Base: record.Base,
 		State: self.engine, OwnClient: self.ownClient(), RunTainted: tainted, AgentId: agentId,
 		OnAttempt: func(attempt *EvsGitPublishAttempt) error {
+			// as a shared ref's push does
+			again, err := self.lfsTipCheckAgain(ctx, checked, record.Tip, local)
+			if again != nil {
+				missingAgain = again.Missing
+			}
+			if err != nil {
+				return err
+			}
+			checked = again
 			if err := self.journalPrefix(ctx, refId, attempt, last); err != nil {
 				return err
 			}
@@ -1460,6 +1486,9 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		}
 		return self.engine.Replay(ctx, refId)
 	}
+	if errors.Is(err, ErrEvsLfsObjectsMissing) && 0 < len(missingAgain) {
+		return self.holdLfs(ctx, refId, heldTip, missingAgain)
+	}
 	if errors.Is(err, ErrEvsGitTipMoved) {
 		// replay and settle: the rule keeps, follows or conflicts; then again
 		if replayErr := self.engine.Replay(ctx, refId); replayErr != nil {
@@ -1468,8 +1497,20 @@ func (self *EvsGitReceiver) publishPrefix(ctx context.Context, refId Id, first *
 		self.queue(refId, self.settings.QueueInterval)
 		return nil
 	}
-	if evsError, ok := EvsErrorOf(err); ok && slices.Contains(evsLocalQueueHoldCodes, evsError.Code) {
-		return self.hold(ctx, refId, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_"), heldTip)
+	if evsError, ok := EvsErrorOf(err); ok {
+		switch {
+		case evsLocalNoRoom(evsError):
+			if first != nil {
+				// the device's own write queue waits on it, and sends what makes room meanwhile (evs_queue_deliver.go)
+				return err
+			}
+			// asked again by itself, but not every QueueInterval: each time seals and sends the whole push again
+			self.client.log.Warningf("[evs]the queue of repo %s ref %s waits for room: %v", self.mount.RepoId, refId, err)
+			self.queue(refId, self.client.settings.QueueRetryInterval)
+			return nil
+		case slices.Contains(evsLocalQueueHoldCodes, evsError.Code):
+			return self.hold(ctx, refId, evsLocalRefusalHoldCode(evsError), heldTip)
+		}
 	}
 	if code, ok := evsLocalExchangeHoldCode(err); ok {
 		// the token exchange refused the push's scope for good, as evs's 403 SCOPE refuses its right: held the same way

@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 )
 
 // The sign-in relay accepts only this exact accounts host, without port or suffix.
@@ -179,11 +178,11 @@ func (self *Sidecar) googlePlanViews(ctx context.Context) []*PlanView {
 	now, settings := self.clock.Now(), DefaultGooglePlanSettings()
 	views := []*PlanView{}
 	for _, offer := range offers {
-		if offer == nil || offer.Session != GooglePlanSession || now.Sub(time.UnixMilli(offer.UpdatedAtMs)) >= settings.DropAfter {
+		if offer == nil || offer.Session != GooglePlanSession || offer.age(now) >= settings.DropAfter {
 			continue
 		}
 		view := &PlanView{Id: PlanIdGoogle, Managed: offer, Account: offer.Account, Exit: offer.exit(), State: ConnectionStateActive}
-		if offer.Unavailable != "" || now.Sub(time.UnixMilli(offer.UpdatedAtMs)) >= settings.GreyAfter {
+		if offer.Unavailable != "" || offer.age(now) >= settings.GreyAfter {
 			view.State = ConnectionStateOff
 			view.Waiting = offer.Unavailable
 			if view.Waiting == "" {

@@ -65,6 +65,18 @@ type RecordVaultAuthority interface {
 	VaultCreator(sidecarId Id, memberId Id) bool
 }
 
+// Whether the sidecar's member has no vault at auth, and the sidecar is one that may file it.
+func recordVaultMayFile(auth RecordAuthView, authority RecordVaultAuthority, sidecarId Id) bool {
+	memberId, ok := auth.Member(sidecarId)
+	if !ok {
+		return false
+	}
+	if _, stands := auth.Vault(memberId); stands {
+		return false
+	}
+	return authority != nil && authority.VaultCreator(sidecarId, memberId)
+}
+
 // What Ensure waits by.
 type RecordVaultSettings struct {
 	// How long Ensure waits for a newer verified state between looks at the vault rule. Non-positive looks again at

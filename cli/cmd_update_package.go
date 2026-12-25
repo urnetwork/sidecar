@@ -239,8 +239,8 @@ func (self *urUpdater) updatePackage(ctx context.Context, install *urUpdateInsta
 		return err
 	}
 	err = self.runSteps(ctx, sudo, steps)
-	// the copy goes whatever the manager did, and once the person has pressed Ctrl-C too
-	if removeErr := self.runSteps(context.WithoutCancel(ctx), sudo, []*urUpdateStep{remove}); removeErr != nil && err == nil {
+	// the copy, where one was made, goes whatever the manager did, and once the person has pressed Ctrl-C too
+	if removeErr := self.runSteps(context.WithoutCancel(ctx), sudo, urUpdateRemovals(remove)); removeErr != nil && err == nil {
 		self.cli.printf("ur %s is installed; removing %s failed: %s\n", version, copied, removeErr)
 		return nil
 	}

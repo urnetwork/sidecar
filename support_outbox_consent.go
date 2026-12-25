@@ -18,6 +18,8 @@ const (
 	SupportHoldPaused SupportHold = "support_paused"
 	// It holds what the person hid after it was written, and was given up for that. Their own Resend sends it as it is.
 	SupportHoldSecret SupportHold = "secret_in_message"
+	// This device cannot scan it for what the person hides, as while their list does not read. Its next try scans it again.
+	SupportHoldUnscanned SupportHold = "scan_unavailable"
 )
 
 // A clean new draft may wait for the first signed destination while its disclosure version stays current.

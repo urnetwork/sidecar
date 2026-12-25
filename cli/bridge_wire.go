@@ -674,6 +674,11 @@ func newUrBridgeDaemon(ctx context.Context, args *urBridgeDaemonArgs) *urBridgeD
 	if self.clock == nil {
 		self.clock = sidecar.RealClock{}
 	}
+	if system, ok := self.system.(urTunPastEndSystem); ok {
+		// one daemon runs an instance, and it starts with no tun: what the resolver holds of the instance's is a past
+		// daemon's, which did not live to take it off
+		system.ClearPastEnd(urTunDeviceName(self.instance, self.settings.DeviceNameByteCount))
+	}
 	go self.runSharedBlocks()
 	if args.ResumeWatch != nil {
 		go self.runResumeWatch(args.ResumeWatch)

@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
-// A sponsor's Suspend of their own agents' enclave, through signed admission and restoration (§8.6's one switch;
-// DESIGN-COMPUTE §11.4).
+// What stops an agents' enclave reading its sponsor's vault, through signed admission and restoration: the sponsor's
+// Suspend (§8.6's one switch; DESIGN-COMPUTE §11.4), and no RepoRevoke.
 
 package sidecar
 
@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -47,4 +48,20 @@ func TestAgentsEnclaveSponsorSuspendsIt(t *testing.T) {
 	net.mustRefuse(runner, bridge.SignedType_SIGNED_UNSUSPEND, unsuspend(), ErrConfigAuthority)
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_UNSUSPEND, unsuspend())
 	check("lifted", true)
+}
+
+// A RepoRevoke naming the vault owner's own agents' enclave is refused, as one naming a device of theirs is: the
+// enclave reads as the owner, by no share a revoke ends, so a revoke that landed would say it stopped what goes on.
+func TestARepoRevokeOfTheOwnersEnclaveIsRefused(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	vaultId, runner := net.sponsorVaultRunner(true)
+	revoke := func(subjectId Id) *protocol.RepoRevoke {
+		return &protocol.RepoRevoke{Header: net.header(), RepoId: vaultId.Bytes(), Subject: subjectId.Bytes()}
+	}
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, revoke(runner.sidecarId), ErrConfigRule)
+	net.mustRefuse(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, revoke(net.sponsorDevice.sidecarId), ErrConfigRule)
+	// another member's device is no reader of the vault, and a standing revoke may name it before a share does
+	_, anotherDevice := net.consentedMember("another member")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, revoke(anotherDevice.sidecarId))
+	net.everyReaderAgrees()
 }
