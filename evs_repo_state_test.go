@@ -141,6 +141,7 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	moving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVING, "m1", 0)
 	moved := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
 	arriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ARRIVING, "m2", 0)
+	wholeArriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m1", 0)
 	cases := []struct {
 		prior, next *protocol.EvsRepoObject
 		ok          bool
@@ -161,6 +162,11 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 		{prior: moving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "m1", 0)},
 		{prior: moved, next: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDING, "deletion")},
 		{prior: moved, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
+		// a whole arrival is given back by its own migration alone, naming the store that keeps the repo
+		{prior: wholeArriving, next: moved, ok: true},
+		{prior: wholeArriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m3", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
+		{prior: wholeArriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", 0)},
+		{prior: arriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
 	}
 	for i, c := range cases {
 		err := CheckEvsRepoTransition(c.prior, c.next)

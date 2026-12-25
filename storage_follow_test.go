@@ -35,6 +35,8 @@ type storageFollowTestStore struct {
 	stateLock sync.Mutex
 	// a repo's or group's path by what the store says of it: 0 serves it, else a refusal
 	refuses map[string]protocol.EvsRefusalCode
+	// the paths whose repo the move of its whole store has yet to bring, which the store says
+	arrives map[string]bool
 	// what answers a gkm route, nil for no gkm
 	gkm http.HandlerFunc
 	// the paths that are not named are not there
@@ -59,6 +61,25 @@ func (self *storageFollowTestStore) set(path string, code protocol.EvsRefusalCod
 		self.refuses = map[string]protocol.EvsRefusalCode{}
 	}
 	self.refuses[path] = code
+	delete(self.arrives, path)
+}
+
+// The store keeps a place for the repo of path, and says from now on that a whole move brings it.
+func (self *storageFollowTestStore) arrive(path string) {
+	self.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.arrives == nil {
+		self.arrives = map[string]bool{}
+	}
+	self.arrives[path] = true
+}
+
+// Whether the store says that a whole move brings the repo of path.
+func (self *storageFollowTestStore) arriving(path string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.arrives[path]
 }
 
 // Whether the store serves path.
@@ -117,7 +138,7 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 			io.WriteString(w, self.name)
 			return
 		}
-		refusal, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
+		refusal, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: code, Arriving: self.arrives[path]})
 		w.WriteHeader(evsRefusalStatuses[code])
 		w.Write(refusal)
 		return
@@ -157,6 +178,8 @@ type storageFollowTestWorld struct {
 	stateLock sync.Mutex
 	// the marks the holder listens under
 	marks []string
+	// how often the hosted evs was asked of a repo whose keys the hosted gkm refused
+	arrivalAsks int
 }
 
 func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
@@ -200,6 +223,13 @@ func newStorageFollowTestWorld(t *testing.T) *storageFollowTestWorld {
 			err, says := world.serves[repoId]
 			world.stateLock.Unlock()
 			return says && err == nil || !says && world.hosted.serves("/evs/v1/repos/"+evsUrlId(repoId)), err
+		}
+		transport.(*storageFollowTransport).arrives = func(_ *Sidecar, _ context.Context, repoId Id) (bool, bool) {
+			world.stateLock.Lock()
+			world.arrivalAsks += 1
+			world.stateLock.Unlock()
+			path := "/evs/v1/repos/" + evsUrlId(repoId)
+			return world.hosted.arriving(path), world.hosted.serves(path)
 		}
 	}
 	keys, err := NewGkmApi(&GkmApiArgs{GkmUrl: handle.gkm.Url, Transport: handle.gkm.Transport, ServiceToken: newGkmTestTokens().serviceToken})
@@ -1231,6 +1261,19 @@ func (self *storageFollowTestWorld) named(t *testing.T, network *testConfigNet) 
 	return repoId
 }
 
+// A device that joined network, whose log names a repo and no store indexer, as an island's does.
+func (self *storageFollowTestWorld) joinsIsland(t *testing.T, network *testConfigNet) Id {
+	t.Helper()
+	repoId := network.createRepo("named")
+	self.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	self.device.setIdentity(nil, &SidecarIdentity{SidecarId: network.owner.sidecarId, IdentityPublicKey: network.owner.publicKey()})
+	self.record(t, func(record *StorageStateRecord) {
+		record.StoreFollowed, record.StoreFollowedHeardMs, record.StoreFollowOver = nil, 0, nil
+	})
+	self.device.storageFollow().beginAgain()
+	return repoId
+}
+
 // Changes what the device keeps of the store it follows.
 func (self *storageFollowTestWorld) record(t *testing.T, change func(record *StorageStateRecord)) {
 	t.Helper()
@@ -1397,6 +1440,99 @@ func TestStorageFollowIsBegunByADeviceThatJoinsInTheMiddle(t *testing.T) {
 	world.listen()
 	if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); !errors.As(err, &offline) || offline.Moving {
 		t.Fatalf("a holder that is away: %d, %v", status, err)
+	}
+}
+
+// A device that joins while an island moves up has no holder to ask: the log names no store indexer. The hosted store says
+// which repos are on their way, and a read, a write, a lease and a call on the keys there say that the repo still moves, not
+// that it does not exist or is none of this device's. Once the repo came they are answered there.
+func TestStorageFollowSaysWhatAnIslandHasYetToBring(t *testing.T) {
+	const leases = "/evs/v1/subscriptions"
+	world := newStorageFollowTestWorld(t)
+	repoId := world.joinsIsland(t, newTestConfigNet(t))
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	yes, no := true, false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, repoId, &no, &no)
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleWrite}})
+	stillMoves := func(what string, err error) {
+		t.Helper()
+		var offline *EvsHolderOfflineError
+		if !errors.As(err, &offline) || !offline.Moving || offline.HolderId != (Id{}) || !StoreUnanswered(err) {
+			t.Fatalf("%s of a repo an island has yet to bring: %v", what, err)
+		}
+	}
+	world.hosted.arrive(path)
+	world.hosted.arrive(leases)
+	for _, call := range []struct{ method, path string }{
+		{http.MethodGet, path + "/refs"}, {http.MethodPost, path + "/push"}, {http.MethodPost, leases},
+	} {
+		_, _, err := world.call(t, call.method, call.path, "what is sent")
+		stillMoves(call.method+" "+call.path, err)
+	}
+	for range 2 {
+		_, err := world.keys.Generations(t.Context(), repoId, repoId, 0)
+		stillMoves("the keys", err)
+	}
+	if world.arrivalAsks != 2 {
+		t.Fatalf("the hosted evs was asked %d times of the repo whose keys were refused twice", world.arrivalAsks)
+	}
+
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	world.hosted.set(leases, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, repoId, &yes, &yes)
+	for _, call := range []string{path + "/push", leases} {
+		if status, answer, err := world.call(t, http.MethodPost, call, "what is sent"); err != nil || status != http.StatusOK || answer != "hosted" {
+			t.Fatalf("%s once the repo came: %d %q, %v", call, status, answer, err)
+		}
+	}
+	if generations, err := world.keys.Generations(t.Context(), repoId, repoId, 0); err != nil || len(generations.GetGenerations()) != 1 {
+		t.Fatalf("the keys once the repo came: %v, %v", generations, err)
+	}
+	if _, followed := world.device.storeFollowed(); followed || len(world.left.took()) != 0 {
+		t.Fatalf("a device that joined an island's network follows a store: %t", followed)
+	}
+}
+
+// Where no whole move brings the repo, the hosted store's refusal stands as it came: a repo of its own that is still to get
+// its first key, one that is not there, and the keys of one this device has no right to, of which evs is asked once.
+func TestStorageFollowTakesNoOtherRefusalForAnArrival(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	repoId := world.joinsIsland(t, newTestConfigNet(t))
+	path := "/evs/v1/repos/" + evsUrlId(repoId)
+	no := false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, repoId, &no, &no)
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleWrite}})
+	refusesKeys := func(what string, asks bool) {
+		t.Helper()
+		before := world.arrivalAsks
+		_, err := world.keys.Generations(t.Context(), repoId, repoId, 0)
+		if refusal, ok := GkmErrorOf(err); !ok || refusal.Status != http.StatusForbidden || before < world.arrivalAsks != asks {
+			t.Fatalf("the keys of %s: %v, asked of evs %d times after %d", what, err, world.arrivalAsks, before)
+		}
+	}
+	if status, _, err := world.call(t, http.MethodGet, path+"/refs", ""); err != nil || status != http.StatusNotFound {
+		t.Fatalf("a repo that is not there: %d, %v", status, err)
+	}
+	refusesKeys("a repo that is not there", true)
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+	status, answer, err := world.call(t, http.MethodPost, path+"/push", "a write")
+	reply := &protocol.EvsRefusalReply{}
+	if err != nil || status != http.StatusConflict || proto.Unmarshal([]byte(answer), reply) != nil || reply.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING {
+		t.Fatalf("a repo without its first key: %d %v, %v", status, reply, err)
+	}
+	refusesKeys("a repo without its first key", true)
+	world.hosted.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+	refusesKeys("a repo this device has no right to", true)
+	refusesKeys("a repo this device has no right to, again", false)
+
+	// it moves down and comes back: the hosted store's word that it arrives ends what was kept of it
+	world.hosted.arrive(path)
+	var offline *EvsHolderOfflineError
+	if _, _, err := world.call(t, http.MethodGet, path+"/refs", ""); !errors.As(err, &offline) || !offline.Moving {
+		t.Fatalf("a repo that comes back: %v", err)
+	}
+	if _, err := world.keys.Generations(t.Context(), repoId, repoId, 0); !errors.As(err, &offline) || !offline.Moving {
+		t.Fatalf("the keys of a repo that comes back: %v", err)
 	}
 }
 
