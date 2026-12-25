@@ -176,7 +176,7 @@ func (self *testDirectoryWorld) admitReader() {
 	memberId := sidecar.NewId()
 	directoryId := self.directoryId
 	self.directoryFixture = &sidecartest.FakeDirectoryAuthFixture{
-		Sidecars: map[sidecar.Id]*sidecartest.FakeDirectorySidecar{self.readerId: {MemberId: &memberId}},
+		Sidecars: map[sidecar.Id]*sidecartest.FakeDirectorySidecar{self.readerId: {MemberId: &memberId, ConfigWriter: true}},
 		Repos: map[sidecar.Id]*sidecartest.FakeDirectoryRepo{directoryId: {
 			Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, Admins: []sidecartest.FakeDirectoryRepoAdmin{{SidecarId: self.readerId, At: 1}},
 		}},
