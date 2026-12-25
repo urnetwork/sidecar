@@ -65,6 +65,7 @@ const (
 	fakeApiCodeBindingInvalid     = "binding_invalid"
 	fakeApiCodeGenerationConflict = "generation_conflict"
 	fakeApiCodeClientBound        = "client_bound"
+	fakeApiCodeTeamUnpaid         = "team_unpaid"
 	// D-TRUST-3's preview refusal: CORE-M1-09's reading, open in questions/core-m1-08-enroll-preview-code.md
 	fakeApiCodeNotPreview = "not_preview"
 	// §7.8: a tagged or ephemeral enrollment before base 1
@@ -151,6 +152,8 @@ type fakeApiCoreState struct {
 	refusedRefreshClientIds map[sidecar.Id]bool
 	// D-TRUST-3's preview_networks; nil while stage 2 is live, so every network enrolls
 	previewNetworkIds map[sidecar.Id]bool
+	// Teams that nobody has paid for, whose first device's bind is refused with team_unpaid
+	unpaidTeamIds map[sidecar.Id]bool
 	// how many requests each route has served, by method and pattern
 	routeCounts map[string]int
 	// each client's newest token's iat and exp, and every token it has had, oldest first
@@ -331,6 +334,16 @@ func (self *FakeApi) SetTeamOwner(networkId sidecar.Id, userId sidecar.Id, membe
 	defer self.stateLock.Unlock()
 	self.core.ownerUserIds[networkId] = userId
 	self.core.teamMemberIds[networkId] = memberId
+}
+
+// Makes networkId a Team that nobody has paid for, whose first device can't be set up, or a paid one.
+func (self *FakeApi) SetTeamUnpaid(networkId sidecar.Id, unpaid bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.core.unpaidTeamIds == nil {
+		self.core.unpaidTeamIds = map[sidecar.Id]bool{}
+	}
+	self.core.unpaidTeamIds[networkId] = unpaid
 }
 
 // Mints client's token, as server signs a by_jwt: client_id, device_id, session_id, network_id, create_time,
@@ -1043,6 +1056,9 @@ func (self *FakeApi) handleBind(writer http.ResponseWriter, request *http.Reques
 			return fakeApiCodeClientBound, 0
 		}
 		identity := self.core.identities[binding.SidecarId]
+		if identity == nil && binding.Generation == 1 && self.core.unpaidTeamIds[binding.NetworkId] {
+			return fakeApiCodeTeamUnpaid, 0
+		}
 		if identity == nil {
 			// a first binding, or a re-registration after a restore, which the seam admits at M1
 			identity = &fakeApiIdentity{
@@ -1087,6 +1103,8 @@ func (self *FakeApi) handleBind(writer http.ResponseWriter, request *http.Reques
 		fakeApiRefuse(writer, http.StatusForbidden, code, "The sidecar is revoked.", nil)
 	case fakeApiCodeClientBound:
 		fakeApiRefuse(writer, http.StatusConflict, code, "The client is bound already.", nil)
+	case fakeApiCodeTeamUnpaid:
+		fakeApiRefuse(writer, http.StatusConflict, code, "The team has no plan.", nil)
 	default:
 		fakeApiRefuse(writer, http.StatusConflict, code, "The binding is not the next generation of its identity.", nil)
 	}

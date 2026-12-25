@@ -64,6 +64,10 @@ func runUrConnect(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		// whose the key is shows only once api has counted it, and api does not say whether it works again
 		return fmt.Errorf("%w; a key for one use is used up now, so make a new one after signing out", err)
 	}
+	if errors.Is(err, errUrTeamUnpaid) {
+		// as for another person's
+		return fmt.Errorf("%w. A key for one use is used up now, so make a new one once the plan is bought", err)
+	}
 	if err == nil && cli.stdoutIsTerminal() {
 		// a person watches: whether the device waits to be let in, and what its person still needs. A script goes on at once
 		printUrNoRecoveryCode(cli.stdout, &urNetworkStatus{Standing: showUrLoginStanding(ctx, cli, enrolled.NetworkId)})
@@ -79,8 +83,14 @@ func enrollThroughDaemon(ctx context.Context, cli *urCli, params *urEnrollParams
 	}
 	reply := &urEnrollReply{}
 	if err := cli.callDaemon(ctx, urMethodEnroll, params, true, reply, spawnArgs...); err != nil {
-		if rpcErr := (*sidecar.DaemonRpcError)(nil); errors.As(err, &rpcErr) && rpcErr.Message == errUrNotInPreview.Error() {
-			return nil, errUrNotInPreview
+		if rpcErr := (*sidecar.DaemonRpcError)(nil); errors.As(err, &rpcErr) {
+			if rpcErr.Message == errUrNotInPreview.Error() {
+				return nil, errUrNotInPreview
+			}
+			// what follows it names a device to remove
+			if rest, ok := strings.CutPrefix(rpcErr.Message, errUrTeamUnpaid.Error()); ok {
+				return nil, fmt.Errorf("%w%s", errUrTeamUnpaid, rest)
+			}
 		}
 		return nil, err
 	}

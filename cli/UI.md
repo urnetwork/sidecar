@@ -405,9 +405,18 @@ ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]
 ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
                                     recent mail, or all of it
 ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
-             [--file=<path>] [--network=<net>]
+             [--file=<path>] [--attach=<path>]... [--network=<net>]
                                     says before it reads the text when mail can't go to the internet, and why
-ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]
+ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]
+ur mail forward <message> [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>]
+             [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]
+                                    sends one message on, with a text of the person's own above it or none
+ur mail mark <message>... (--read | --unread | --flag | --unflag | --archive | --inbox | --spam | --not-spam)
+             [--network=<net>]
+ur mail codes [--json] [--network=<net>]
+                                    the sign-in codes that came by mail in the last hour
+ur mail unsubscribe <message> [--network=<net>]
+                                    asks the list that sent a message to stop
 ur mail delete <message>... [--undo] [--network=<net>]
                                     into Trash, or out of it
 ur mail block <message> [--unsubscribe] [--network=<net>]
@@ -477,9 +486,38 @@ ur mail keep <sender> [--undo] [--network=<net>]
   the messages before it (In-Reply-To, References), so that the answer lands in the same conversation. Where the
   Reply-To isn't the sender's own address, the question names both first: "The sender is X, but asks for answers at Y."
   Mail to a category can't be answered: an answer from another address would tell its sender who the person is.
-- `delete` asks nothing, since `--undo` takes it back, but like every change it needs a terminal.
+- `--attach` adds a file, up to 50 and 35 MB in all, as the apps do. The question names each, and nothing is copied to the
+  daemon before the yes. A message with a file needs no text.
+- `forward` goes from the address the message arrived at, and from the person's own where that is a category's. Its own files
+  stay behind, which `ur` says: `save` and `--attach` take them along.
+- `delete` and `mark` ask nothing, since each can be taken back, but like every change they need a terminal.
+- `codes` leaves out the codes that a login makes itself, which `ur burner password --code` shows after an unlock.
+- `unsubscribe` asks on /dev/tty, and only where the message is a list's. The request waits for the person's approval as
+  one from an app does (kind 30). It blocks nobody: `block --unsubscribe` does both.
 - `block` asks on /dev/tty. If the card of the sender changes before the answer, nobody is blocked. The apps' review of
   many senders at once has no command.
+
+## ur burner: a login's life (§15.8, §15.9; DESIGN-UI.md B7)
+
+```
+ur burner logins [--json] [--network=<net>]
+ur burner password <login> --new [--length=<n>] [--network=<net>]
+ur burner rotate <burner> [--stop-now] [--network=<net>]
+ur burner done <login> [--network=<net>]
+ur burner trash [--json] [--network=<net>]
+ur burner put-back <login> [--network=<net>]
+```
+
+- They call the daemon methods the apps call, so what a person may see and change is decided there.
+- `logins` says which of password, code, notes and passkey a login holds, and never a value.
+- `password --new` asks on /dev/tty, saves a drawn password and shows it on the terminal alone. The old one goes into the
+  login's notes with the day. Changing it at the site stays the person's to do, which `ur` says.
+- `rotate` gives a category a new address. The old one receives for a while longer, or with `--stop-now` bounces at once.
+  A new address may wait for an approval, as `create`'s does.
+- `done` shows what it will do before it asks: leave the site's lists, burn the address where no other login uses it, and
+  put the login in Trash. It is done after the computer's unlock. A step that failed makes the command exit 1, and running
+  it again goes on with it. The account at the site stays, which `ur` says.
+- `put-back` takes a login out of Trash by its id, name or address. An address that was burned stays burned.
 
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
@@ -748,6 +786,8 @@ ur admin team seats <seats> [--device]  what the change costs, a question on /de
 - `ur admin team` says how much storage with URnetwork the paid seats include, and `seats` with fewer seats from when on it
   is less (owner decision 1341).
 - `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
+- A team that nobody has paid for takes no first device: `ur login` and `ur connect --token` say so and name `buy`, which
+  needs no device on this computer.
 - `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
 - The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
   changed: it says to read `ur admin team` first.
@@ -766,6 +806,24 @@ A schedule that stopped until the person changes something has a line of its own
 waits, in the apps' words, and the whole command that sets it again, with its times, zone and device. The command shows the
 schedule and asks before anything changes. One that goes on says what became of its last run where that failed or was skipped.
 `--json` keeps the core's own words (`waits_on`, `last_reason`, `last_outcome`).
+
+## ur import: one skill that runs (DESIGN-COMPUTE §43.17)
+
+```text
+ur import stop <import> [--json] [--network=<net>]
+ur import retry <import> [--json] [--network=<net>]
+                                    sets it up again after a step failed
+ur import raise <import> <usd> [--json] [--network=<net>]
+                                    raises this month's limit, once it is used up
+ur import pull <import> [--branch=<branch>] [--json] [--network=<net>]
+                                    opens the pull request it proposes
+```
+
+- They are the acts of the import's page in the apps. `ur import show` names those that can be done now, with what was spent
+  this month, the skill's commands and why its setup stopped.
+- Each asks on /dev/tty and sends the review the daemon gave for that one act, so nothing is done that changed since. `pull`
+  first shows the whole request: where it goes, its title, text, commits and files.
+- A raise that waits for approval changes nothing yet. The same command raises the limit once it is approved.
 
 ## ur support (DESIGN-COMPUTE §28.4)
 
