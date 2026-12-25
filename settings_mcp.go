@@ -273,7 +273,7 @@ type SidecarIngestSettings struct {
 	// (§16.5's row; sidecar/design/pitch5.html:737): instruction files, .mcp.json and each harness's hook and
 	// settings files. An entry with no / matches a path's last name, at any depth, as harnesses load nested
 	// CLAUDE.md and AGENTS.md files; one with a / matches the path itself or its tail after a /. Whole names
-	// match, in any case, since a member's disk may open claude.md as CLAUDE.md.
+	// match, in any case and as any member's disk opens them, since one may open claude.md or "CLAUDE.md." as CLAUDE.md.
 	AgentConfigPaths []string
 	// The harness directory names that can contain agent instructions in a project (§16.5).
 	AgentConfigDirectories []string
