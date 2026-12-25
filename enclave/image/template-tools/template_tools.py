@@ -64,6 +64,7 @@ def node_command(path):
 ESLINT = SH + 'exec node --import "$d/own-modules.mjs" "$d/node_modules/eslint/bin/eslint.js" "$@"\n'
 
 
+VITEST_RUN = (HERE / "vitest-run.mjs").read_text()
 VITEST = SH + 'exec node --import "$d/own-modules.mjs" "$d/node_modules/vitest/vitest.mjs" "$@"\n'
 
 
@@ -131,7 +132,8 @@ TOOLS = [
          text={"own-modules.mjs": OWN_MODULES}, bin={"eslint": ESLINT}),
     dict(tool="TypeScript", version="7.0.2", licence="Apache-2.0", needs=[NODE], npm=["typescript@7.0.2"],
          adapt={"tsc": node_command("typescript/bin/tsc")}),
-    dict(tool="dependency-cruiser", version="18.9.1", licence="MIT", needs=[NODE], npm=["dependency-cruiser@18.9.1"],
+    # without a TypeScript that it can call, before 7, it passes over every .ts file and says nothing
+    dict(tool="dependency-cruiser", version="18.9.1", licence="MIT", needs=[NODE], npm=["dependency-cruiser@18.9.1", "typescript@6.0.3"],
          bin={"depcruise": node_command("dependency-cruiser/bin/dependency-cruiser.mjs")}),
     dict(tool="Ruff", version="0.17.6", licence="MIT", parts=[
         part(GITHUB % ("astral-sh/ruff", "0.17.6", "ruff-x86_64-unknown-linux-musl.tar.gz"), "3c8d5a4264558df8b1587ce32409b658069b6a1ef5bfe4d279431eb1db62a183", "bin", strip=1),
@@ -163,7 +165,8 @@ TOOLS = [
         adapt={"cargo-nextest": "cargo-nextest/cargo-nextest"}),
 
     dict(tool="fast-check", version="4.11.0", licence="MIT", needs=[NODE], report=".vitest/json/output.json", npm=["vitest@5.1.2", "fast-check@4.11.0"],
-         text={"own-modules.mjs": OWN_MODULES}, bin={"vitest": VITEST}),
+         text={"own-modules.mjs": OWN_MODULES, "run.mjs": VITEST_RUN},
+         bin={"vitest": SH + 'exec node --import "$d/own-modules.mjs" "$d/run.mjs" "$@"\n'}),
 
     dict(tool="deadcode", version="0.53.0", licence="BSD-3-Clause", needs=[GO], go=dict(package="golang.org/x/tools/cmd/deadcode", modules=[
         "golang.org/x/tools@v0.53.0", "golang.org/x/mod@v0.43.0", "golang.org/x/sync@v0.25.0", "golang.org/x/telemetry@v0.0.0-20261116191925-e77a43154acb", "golang.org/x/sys@v0.50.0"]),

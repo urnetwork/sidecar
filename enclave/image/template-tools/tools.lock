@@ -1690,6 +1690,13 @@
      "strip": 1
     },
     {
+     "url": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
+     "sha256": "33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a",
+     "to": "node_modules/typescript",
+     "kind": "tar",
+     "strip": 1
+    },
+    {
      "url": "https://registry.npmjs.org/watskeburt/-/watskeburt-6.0.0.tgz",
      "sha256": "cc8d4bbe80dc11be7b400a69dc6c2860de0376e743fc09a9db8f08bc00c8c408",
      "to": "node_modules/watskeburt",

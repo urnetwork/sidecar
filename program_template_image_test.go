@@ -137,7 +137,7 @@ var templateImageRepositories = map[string][2]map[string]string{
 		"src/a.ts":           "import { b } from \"./b.ts\";\nexport const a: string = 1;\nexport function use(x: any) { debugger; return b + x }\n",
 		"src/b.ts":           "import { a } from \"./a.ts\";\nexport const b = a;\n",
 		"src/old.js":         "var x = 1;\nexport { x };\n",
-		"test/fails.test.js": "import { check, integer, property } from \"fast-check\";\nimport { expect, test } from \"vitest\";\n\ntest(\"fails\", () => {\n  expect(check(property(integer(), (n) => n < 100)).failed).toBe(false);\n});\n",
+		"test/fails.test.js": "import { expect, test } from \"vitest\";\n\ntest(\"fails\", () => {\n  expect(1).toBe(2);\n});\n",
 	}},
 	"Python": {{
 		"pyproject.toml": "[project]\nname = \"app\"\nversion = \"1.0.0\"\nrequires-python = \">=3.12\"\n\n[tool.black]\n\n[tool.mypy]\nstrict = true\n\n" +
@@ -160,6 +160,13 @@ var templateImageRepositories = map[string][2]map[string]string{
 		"Cargo.lock":  "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"1.0.0\"\ndependencies = [\n \"helper\",\n]\n\n[[package]]\nname = \"helper\"\nversion = \"1.0.0\"\n",
 		"src/main.rs": "fn main()  {\n    let v: Vec<i32> = Vec::new();\n    if v.len() == 0 { return; }\n    println!(\"{}\", v.len());\n}\n\n#[test]\nfn fails() {\n    assert_eq!(1, 2);\n}\n",
 	}},
+}
+
+// What only that tool's check can read: its library comes with it.
+var templateImageToolFaults = map[string]map[string]string{
+	"fast-check": {
+		"test/property.test.js": "import { check, integer, property } from \"fast-check\";\nimport { expect, test } from \"vitest\";\n\ntest(\"small\", () => {\n  expect(check(property(integer(), (n) => n < 100)).failed).toBe(false);\n});\n",
+	},
 }
 
 // Every pinned check, as an installation runs it and reads its report, in the image's own container: on a repository in
@@ -239,7 +246,7 @@ func TestEnclaveImageRunsTemplateChecks(t *testing.T) {
 					t.Fatal("no repository in", check.Language)
 				}
 				inOrder := count(t, program.Template, check, stack, repository[0])
-				faulty := count(t, program.Template, check, stack, repository[0], repository[1])
+				faulty := count(t, program.Template, check, stack, repository[0], repository[1], templateImageToolFaults[check.Tool])
 				if faulty <= inOrder {
 					t.Errorf("%d findings in a repository in order and %d in a faulty one", inOrder, faulty)
 				}
