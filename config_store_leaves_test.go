@@ -1,5 +1,7 @@
 package sidecar
 
+// The store indexer leaving member devices, each on an island of its own.
+
 import (
 	"testing"
 	"time"

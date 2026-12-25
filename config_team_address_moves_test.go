@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // When a Team's addresses start to move with its roles (TeamAddressMoves; §7.9's Authorization features, §17.4's Role
 // ranges): with a change of a role on an Owner's or Admin's device, once api lists no device of the team that could not
 // read a move, in the same head and shown before it is signed. Synthetic values only.
@@ -97,5 +99,48 @@ func TestARoleChangeTurnsAddressMovesOn(t *testing.T) {
 	gone = plan(&TeamAddressMoves{Ready: true}, &TeamRoleChange{Name: "contractors", Remove: true})
 	if on := AuthFeature(gone.Save.settings.GetAuthFeatures()); on&AuthFeatureAddressMoves != 0 {
 		t.Errorf("taking the last role away turns on %s", on)
+	}
+}
+
+// What a plan says of moves is what its save does: a role taken away turns them on while another is left to move to, and
+// is planned as such, so the person confirms it with the role's end. The last role's end turns nothing on and says
+// nothing of them, until they are on.
+func TestARolesEndSaysWhetherItTurnsAddressMovesOn(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// the team has a second role, which stays
+		another bool
+		moves   *TeamAddressMoves
+		state   string
+		on      bool
+	}{
+		{name: "one of two while a device cannot move", another: true, moves: &TeamAddressMoves{}, state: TeamAddressMovesWaiting},
+		{name: "one of two once every device can", another: true, moves: &TeamAddressMoves{Ready: true}, state: TeamAddressMovesReady, on: true},
+		{name: "one of two once addresses move", another: true, moves: &TeamAddressMoves{On: true}, state: TeamAddressMovesOn},
+		{name: "the last while a device cannot move", moves: &TeamAddressMoves{}},
+		{name: "the last once every device can", moves: &TeamAddressMoves{Ready: true}},
+		{name: "the last once addresses move", moves: &TeamAddressMoves{On: true}, state: TeamAddressMovesOn},
+	} {
+		team := newTestTeamRoleNet(t)
+		team.change(&TeamRoleChange{Name: "contractors", New: true, Range: "100.80.32.0/24"})
+		if test.another {
+			team.change(&TeamRoleChange{Name: "operators", New: true, Range: "100.80.33.0/24"})
+		}
+		plan, err := planTeamRole(&TeamRoleChange{Name: "contractors", Remove: true}, team.net.log.State(), team.tip(), team.view(), test.moves, team.planSave(team.head))
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		answer, err := TeamRolePlanAnswerOf(plan, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		state := ""
+		if answer.AddressMoves != nil {
+			state = answer.AddressMoves.State
+		}
+		// a save turns on what the head it stands on did not hold
+		if on := AuthFeature(plan.Save.settings.GetAuthFeatures())&AuthFeatureAddressMoves != 0; state != test.state || on != test.on {
+			t.Errorf("%s goes: planned as %q, want %q, and turns moves on: %t, want %t", test.name, state, test.state, on, test.on)
+		}
 	}
 }

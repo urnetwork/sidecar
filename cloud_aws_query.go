@@ -312,7 +312,7 @@ func cloudAwsDescribeInstances(ctx context.Context, client *http.Client, setting
 		}
 		found := &cloudAwsInstance{instanceId: instance.InstanceId, state: instance.State, instanceType: instance.InstanceType}
 		if (instance.State == "stopped" || instance.State == "stopping") && !slices.Contains(cloudAwsAskedStopCodes, instance.ReasonCode) {
-			found.stopReason = cloudWords(instance.Reason)
+			found.stopReason = cloudWords(instance.Reason, settings.ReasonMaxByteCount)
 		}
 		instances = append(instances, found)
 	}

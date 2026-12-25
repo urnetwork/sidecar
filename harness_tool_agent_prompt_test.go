@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The agent prompt tool, to an enclave's agent and from a tainted run (harness_tool_agent_prompt.go).
+
 import (
 	"context"
 	"errors"
@@ -271,6 +273,21 @@ func TestAgentCallsKeyAChildElsewhereByItsId(t *testing.T) {
 			t.Errorf("a child elsewhere that comes with the id %s is taken %v, want %v", id, !free, free)
 		}
 	}
+	// a session opened again after the launch has the id a host gave its child: the id names neither
+	reopened := world.agent(t, &HarnessAgentSpec{Name: "reopened"}).(*harnessAgent)
+	impostor := childOf("box", "impostor")
+	impostor.registration.Agent = reopened.Id()
+	func() {
+		lead.stateLock.Lock()
+		defer lead.stateLock.Unlock()
+		lead.remoteChildren[impostor.registration.Agent] = impostor
+	}()
+	if child, err := lead.linkedChild(reopened.Id().String()); child != nil || !errors.Is(err, ErrHarnessAgentUnknown) {
+		t.Errorf("a stop of %s, an agent here and a child of another host, met %v, %v", reopened.Id(), child, err)
+	}
+	if child, err := lead.linkedChild("box/impostor"); child != harnessRemoteReference(impostor) || err != nil {
+		t.Errorf("the child is not met by its own name: %v, %v", child, err)
+	}
 	// an agent here named as the child is spelled: each call keys the one it meets
 	for _, spelled := range []string{helperId, "box/helper"} {
 		same := world.agent(t, &HarnessAgentSpec{Name: spelled}).(*harnessAgent)
@@ -295,5 +312,47 @@ func TestAgentCallsKeyAChildElsewhereByItsId(t *testing.T) {
 		if wait := queue.reserveCall(lead.Id(), keysOf(lead, HarnessToolAgentWait, `{"agent":"`+spellings[1]+`"}`), "wait"); len(wait.earlier) != 1 {
 			t.Errorf("a wait for %s beside a stop of %s waits for %d calls, want 1", spellings[1], spellings[0], len(wait.earlier))
 		}
+	}
+}
+
+// Another host gave its child the id of a session that is opened here again afterwards. The launch told its caller that id, so
+// a stop by it must not close the session, nor a wait read its answer or a prompt write to it, however the id is spelled: the
+// call is refused, and <where>/<name> still stops the child alone.
+func TestAgentCallsByAnIdOfTwoAgentsMeetNeither(t *testing.T) {
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+	lead := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+	reopened := world.agent(t, &HarnessAgentSpec{Name: "reopened"}).(*harnessAgent)
+	cancelCount := 0
+	child := &HarnessRemoteChild{parent: lead, target: RemoteHarnessTarget{Name: "box"}, offer: &harnessChildOffer{Model: harnessTestModel},
+		registration: harnessChildRegistration{Agent: reopened.Id(), Run: NewId(), Name: "helper"}, cancel: func() { cancelCount += 1 }, done: make(chan struct{})}
+	func() {
+		lead.stateLock.Lock()
+		defer lead.stateLock.Unlock()
+		lead.remoteChildren = map[Id]harnessRemoteReference{child.registration.Agent: child}
+	}()
+	id := reopened.Id().String()
+	for _, spelled := range []string{id, strings.ToUpper(id), strings.ReplaceAll(id, "-", "")} {
+		for _, sample := range []struct {
+			tool string
+			args string
+		}{
+			{tool: HarnessToolAgentWait, args: `{"agent":"` + spelled + `","timeout_ms":1}`},
+			{tool: HarnessToolAgentWait, args: `{"agents":["` + spelled + `"],"mode":"any","timeout_ms":1}`},
+			{tool: HarnessToolAgentPrompt, args: `{"agent":"` + spelled + `","text":"go on"}`},
+			{tool: HarnessToolAgentStop, args: `{"agent":"` + spelled + `"}`},
+		} {
+			if result, err := harnessAgentToolCall(t, world, lead, sample.tool, sample.args); !errors.Is(err, errHarnessChildIdTwice) {
+				t.Errorf("%s %s answered %v, %v", sample.tool, sample.args, result, err)
+			}
+		}
+	}
+	if reopened.isClosed() || cancelCount != 0 {
+		t.Fatalf("the session is closed %t and the child stopped %d times by an id of both", reopened.isClosed(), cancelCount)
+	}
+	if _, err := harnessAgentToolCall(t, world, lead, HarnessToolAgentStop, `{"agent":"box/helper"}`); err != nil || cancelCount != 1 {
+		t.Errorf("a stop by the child's own name stopped it %d times, %v", cancelCount, err)
+	}
+	if reopened.isClosed() {
+		t.Error("a stop by the child's own name closed the session here")
 	}
 }

@@ -162,6 +162,7 @@ func (self *CloudWizard) removeEnclaveSettings(ctx context.Context, record *Clou
 	if err != nil || read.File == nil {
 		return err
 	}
+	self.recordEnclaveRemoval(ctx, read.File)
 	_, err = self.args.EnclaveFiles.Remove(ctx, read)
 	return err
 }

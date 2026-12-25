@@ -18,6 +18,8 @@ type osTty struct {
 	in     *os.File
 	out    *os.File
 	reader *bufio.Reader
+	// a view draws the screen with sequences of its own (urFileSurface), so what it writes goes as it is
+	drawn bool
 }
 
 // Opens the console, which fails with none attached: never a fallback to stdin.
@@ -35,7 +37,7 @@ func openOsTty() (urTty, error) {
 }
 
 func (self *osTty) Write(p []byte) (int, error) {
-	return self.out.Write(p)
+	return writeUrTerminal(self.out, p, self.drawn)
 }
 
 // Asked and typed with echo off, the console's mode put back after.

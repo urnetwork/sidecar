@@ -1,5 +1,7 @@
 package sidecar_test
 
+// Installs sidecartest's corpus of secrets for the root's internal tests, which import no sidecartest.
+
 import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"

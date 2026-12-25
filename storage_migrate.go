@@ -329,7 +329,7 @@ type SidecarMigration struct {
 	Destination  *StorageStoreRef         `json:"destination,omitempty"`
 	Repos        []*SidecarMigrationRepo  `json:"repos"`
 	Clashes      []*SidecarMigrationClash `json:"clashes,omitempty"`
-	// The inventory's totals, the destination's room (-1 unknown), and its estimate.
+	// The inventory's totals, the destination's room (-1 unknown), and the time left (storage_migrate_estimate.go).
 	ByteCount     int64         `json:"byte_count"`
 	RoomByteCount int64         `json:"room_byte_count"`
 	Estimate      time.Duration `json:"estimate"`
@@ -358,6 +358,8 @@ type SidecarMigration struct {
 	// under, and of the one its start named this device by, 0 before; another designation since gives it up.
 	StoreProposedAt uint64 `json:"store_proposed_at,omitempty"`
 	StoreNamedAt    uint64 `json:"store_named_at,omitempty"`
+	// The log's position as it was proposed: a second designation from before it is no word given since.
+	StoreProposedThrough uint64 `json:"store_proposed_through,omitempty"`
 	// The nonce of the designation its start signed, kept before the post, nil before: a stop that left StoreNamedAt
 	// unset leaves the removal's own word told from one a person gave since.
 	StoreNamingNonce []byte `json:"store_naming_nonce,omitempty"`
@@ -986,9 +988,10 @@ type StorageMigrationProposal struct {
 	// the destination (listeners_merge.go), is not recorded. Only for a merge, since a whole move carries the store as
 	// it is.
 	LeaveEmptyVaults bool
-	// A store removal's: the position of the store indexer's designation, and the devices it leaves.
-	StoreProposedAt uint64
-	Leaves          []*SidecarMigrationLeave
+	// A store removal's: the position of the store indexer's designation, the log's own, and the devices it leaves.
+	StoreProposedAt      uint64
+	StoreProposedThrough uint64
+	Leaves               []*SidecarMigrationLeave
 }
 
 // Records a pending migration, which nothing moves until the person starts it. A proposal of an id already held
@@ -1042,7 +1045,7 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		MigrationId: proposal.MigrationId, Reason: proposal.Reason, State: SidecarMigrationPending,
 		Source: proposal.Source.clone(), Destinations: storageMigrateCloneStores(proposal.Destinations), RoomByteCount: -1,
 		SourceExportMillis: proposal.SourceExportMillis, DestinationExportMillis: proposal.DestinationExportMillis, Whole: whole,
-		StoreProposedAt: proposal.StoreProposedAt, Leaves: cloneStorageMigrationLeaves(proposal.Leaves),
+		StoreProposedAt: proposal.StoreProposedAt, StoreProposedThrough: proposal.StoreProposedThrough, Leaves: cloneStorageMigrationLeaves(proposal.Leaves),
 	}
 	for _, repo := range repos {
 		copied := repo.clone()
@@ -1142,10 +1145,11 @@ func storageMigrateHolder(ref StorageStoreRef) Id {
 
 // A holder's island and its network store can be the same service. A mode change on one holder belongs to the
 // current-store switch. Cutting and freeing a repo there would also free the destination's copy.
-// Two islands of one holder under two Geneses are two stores, each its own service and directory: the one a new device
-// founded, and the one an export brought back to it (storage_restore.go).
+// Two stores of one holder under two Geneses are two, each its own service and directory: the one a new device founded,
+// its island or the network's store since, and the one an export brought back to it (storage_restore.go) or that it had
+// before it joined a store that left it since (storage_leave.go).
 func storageMigrateCheckHolders(source StorageStoreRef, destination StorageStoreRef) error {
-	beside := source.Mode == StorageModeIsland && destination.Mode == StorageModeIsland &&
+	beside := !storageRefHosted(source) && !storageRefHosted(destination) &&
 		len(source.GenesisSha256) == sha256.Size && len(destination.GenesisSha256) == sha256.Size && !bytes.Equal(source.GenesisSha256, destination.GenesisSha256)
 	if storageSameStore(source, destination) && !beside ||
 		!storageRefHosted(source) && storageMigrateHolder(source) == (Id{}) ||
@@ -1477,6 +1481,7 @@ type storageMigrationRun struct {
 	whole       *StorageMigrationWholeAccess
 	keys        *StorageMigrateKeys
 	listeners   *storageMigrationListenerStores
+	pace        storageMigratePace
 }
 
 // Opens the clients for the stores named by a saved migration.
@@ -1893,15 +1898,18 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 	if route == storageMigrateRouteSkip {
 		// the answer's effect: left where it is, never cut over, never freed
 		repo.Step = SidecarMigrationStepSkipped
+		self.migration.Estimate = self.timeLeft()
 		return self.save()
 	}
 	if !repo.Admin {
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 	}
+	var copyStarted time.Time
 	for !repo.Finished() {
 		if repo.Step == SidecarMigrationStepPlaced {
 			// the copy rounds are next (storage_migrate_hook.go)
 			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
+			copyStarted = self.engine.args.Clock()
 		}
 		// judged at each step: a same-id repo's refork may find the destination's history now holds the source's
 		next, err := self.repoStep(ctx, repo, self.routeOf(repo))
@@ -1923,6 +1931,11 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 			return err
 		}
 		repo.Step = next
+		if next == SidecarMigrationStepFinal && !copyStarted.IsZero() {
+			// a copy an earlier run began shows no rate
+			self.pace.copied(repo.ByteCount, self.engine.args.Clock().Sub(copyStarted))
+		}
+		self.migration.Estimate = self.timeLeft()
 		if next == SidecarMigrationStepMerged && repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
 			repo.ListenerMergeApplied = true
 		}

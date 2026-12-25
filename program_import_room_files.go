@@ -26,7 +26,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 )
 
 // Where an import's files are in its container, below the root.
@@ -258,7 +257,7 @@ func (self *programImportRoomFiles) makeUser() error {
 		"etc/passwd": fmt.Sprintf("%s:x:%d:%d::/%s:/bin/sh", self.settings.User.Name, self.settings.User.Uid, self.settings.User.Gid, programImportHomeFolder),
 		"etc/group":  fmt.Sprintf("%s:x:%d:", self.settings.User.Name, self.settings.User.Gid),
 	} {
-		data, err := self.read(name, 1<<20)
+		data, err := self.read(name, self.settings.UserFileMaxByteCount)
 		if err != nil {
 			return err
 		}
@@ -292,14 +291,14 @@ func (self *programImportRoomFiles) configuration(ctx context.Context, workspace
 		if err != nil || !entry.Type().IsRegular() {
 			return err
 		}
-		data, err := self.read(name, 8<<20)
+		data, err := self.read(name, self.settings.TrustFileMaxByteCount)
 		files[strings.TrimPrefix(name, trust+"/")] = data
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	state, err := self.read(path.Join(programImportHomeFolder, programImportClaudeState), 64<<20)
+	state, err := self.read(path.Join(programImportHomeFolder, programImportClaudeState), self.settings.StateFileMaxByteCount)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +515,7 @@ func (self *programImportRoomFiles) digestFile(name string, info fs.FileInfo, to
 	}
 	digest := ProgramSha256(one.Sum(nil))
 	// a change within the file system's own clock's step after the read would keep the key, so a fresh file is read again
-	if known && (RealClock{}).Now().Sub(info.ModTime()) > time.Minute {
+	if known && (RealClock{}).Now().Sub(info.ModTime()) > self.settings.DigestKeepAge {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.digests[name] = programImportFileDigest{key: key, digest: digest}

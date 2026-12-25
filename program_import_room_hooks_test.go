@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Sidecar's own hooks in an import's harness settings (program_import_room_hooks.go).
+
 import (
 	"encoding/json"
 	"errors"

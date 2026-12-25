@@ -108,7 +108,7 @@ func (self *supportHintComponent) Attach(env *SidecarEnv) error {
 	if env.Subprotocol == nil {
 		return nil
 	}
-	remove, err := env.Subprotocol.Subscribe(PushTopicSupport, self.client.takeHint)
+	remove, err := env.Subprotocol.subscribeCaughtUp(PushTopicSupport, self.client.takeHint)
 	if err != nil {
 		return nil
 	}

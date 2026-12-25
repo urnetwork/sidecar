@@ -85,6 +85,18 @@ type agentsStateAuthority struct {
 	acl   *AclState
 }
 
+// Judgments that say which state they are at, by a value that is equal for the same state alone.
+type agentsStatedAuthority interface {
+	judgedState() any
+}
+
+var _ agentsStatedAuthority = (*agentsStateAuthority)(nil)
+
+// The state itself, which never changes once made.
+func (self *agentsStateAuthority) judgedState() any {
+	return self.state
+}
+
 // The judgments at state, or an error when its acl rows do not build.
 func NewAgentsAuthority(state *ConfigState) (AgentsAuthority, error) {
 	if state == nil {

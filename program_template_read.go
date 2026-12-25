@@ -364,13 +364,13 @@ func templateReadCheck(reader string, output []byte, exit int) ([]string, error)
 				findings = append(findings, file.FilePath+" "+string(message))
 			}
 		}
-	case "paths", "format-diff":
-		for line := range strings.Lines(string(output)) {
-			if text := strings.TrimSpace(line); text != "" {
-				findings = append(findings, text)
-			}
+	case "paths":
+		findings = templateTextFindings(output)
+		if exit != 0 {
+			return nil, errTemplateReport
 		}
-		if exit != 0 && (reader != "format-diff" || exit != 1) {
+	case "format-diff":
+		if findings = templateFormatFindings(output); exit != 0 && exit != 1 {
 			return nil, errTemplateReport
 		}
 	case "json-lines", "cargo":

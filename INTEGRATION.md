@@ -3316,6 +3316,89 @@ also dropped CTEST-M13-07's Playwright suite.
 | 8 | Does a test keep 10.5's map? | "Yes, it fails the check" | 10.8, item 9. A design that adds a use case then adds its row and its test in the same change. |
 | 9 | Is `ur proxy` in version 0? DESIGN §5.6 and §20.8 name it, and §4.7 cites the owner's `ur` command sketch for it (`cli/UI.md:39-41`), which is in no checkout (owner decision 265, QD-024). | "Not until its spec is in" | No command and no test unless the sketch is added. It then gets a test beside NET-7. |
 
+#### The build's questions, 22 to 24 December 2026
+
+Building the tests raised 77 questions. The owner answered 1 to 6 and 8 one at a time on 2026-12-22, each by the option
+in quotation marks. For the rest the owner's standing word holds: "Accept default and recommended choices from here on
+out, until i say otherwise" (2026-12-22 14:10), and again "Accept the default/recommended answer to all questions until i
+say otherwise." (2026-12-23). *Taken* below is what the build chose under that word. The owner has not read each one, and
+may turn any of them around. **Owner** marks a row that asks for the owner's own answer or reading before a release. A
+number without a row of its own was replaced by the one its row names.
+
+| # | Question | What holds | Where it stands |
+|---|---|---|---|
+| 1 | May the result of an admin command keep the auth key it made? | "Accept as designed" (owner): a key kept there is used or expired, and no other is | every test's close reads `admin_token_use` for a key that still works (10.3) |
+| 2 | Does a Community run go on while its store's holder is away? | "Let the run go on" (owner): it queues its writes, and stops only if another device has taken the session once the holder is back | QD-2094, D-HARN-17; [PAR-5](#par-5), [PAR-15](#par-15) |
+| 3 | May a phone alone send the unsubscribe the person tapped and confirmed? | "Yes, cover Unsubscribe" (owner): one call, with the signature and destination checks as they are, and no general gate | QD-2025, QD-1753; [BW-8](#bw-8), [BW-11](#bw-11) |
+| 4 | May a person's own devices attach to each other's sessions under a written policy? | "Keep it, unless turned off" (owner): `compute.harness.own_devices` turns it off, and it gives no other right | QD-2006, DESIGN-COMPUTE §7.10, §16.5 |
+| 5 | Which rules has a Pro network whose store is at home? | "Same rules as Community" (owner): its devices enforce, and the server checks only that both ends are its clients | D-TEAM-38 |
+| 6 | May an agents' enclave make its agents' own repos? | "Enclave, for its own agents only" (owner): bound to the sponsor, with no other admin right | DESIGN-COMPUTE §16.6 |
+| 7 | How does an outside harness register an agent through a stock `ur`? | The person's daemon signs the repo's creation for its own member's agent, and nothing more | DESIGN-COMPUTE §16.6, §20.4, §20.5 |
+| 8 | Which hook events does a daemon of the older release take during `ur update`? | "Accept the new hooks" (owner): the other release's hook events, and nothing else of it | D-UPD-9; [UPD-4](#upd-4) |
+| 9 | How does an MCP search open a document held elsewhere? | It derives the document's key again from the signed reference | QD-2160 |
+| 10 | Is the web search clause checked before the unpaid question for a price leaves with the query? | Taken: yes, checked first. **Not built**: the query still leaves in the unpaid question, and the clause is checked after it | DESIGN-COMPUTE §21.3 and §21.5 describe today's order |
+| 11 | May a member with no scope and no grant share on the network's name? | Taken: no, and no device gets the wildcard key for it | DESIGN §13.8, §13.9; [MERGE-13](#merge-13) to [MERGE-17](#merge-17) |
+| 12 | Does a local model work with no network? | Taken: yes, within the design's offline limit | [MODEL-1](#model-1) |
+| 13 | Is a closed app told of `compute_needed`? | Taken: no. No push kind carries it, and none is built | `TestE2eUserTier14` is not scheduled ([TIER-14](#tier-14)) |
+| 14 | May an agents' enclave read the configuration its own daemon stands on? | Taken: yes | [MODEL-7](#model-7), [MODEL-9](#model-9) |
+| 15 | Is the YAML reader in the mobile build? | Taken: no | 6.4's CTEST rows |
+| 16 | What does the record keep of a model call past a storage cap? | Taken: the part left out, by hash and size. Decision 247 stays | DESIGN §16.7, DESIGN-COMPUTE §24 |
+| 17 | What does the `human_input` event carry? | Taken: no value, label or destination | QD-2000, DESIGN-COMPUTE §7.6 |
+| 18, 36 | Do attached sessions ship in version 1? | They are in its builds, since BOT-6 needs them, though CO-145 holds two of their tracks until later. **Owner**: keep them or take them out | QD-1697; [NOTICE-1](#notice-1), [BOT-6](#bot-6) |
+| 19 | What of the features the design covers and nobody had built? | Taken: built, 83 of 114 findings. The rest wait on a recorded decision, an account, a licence or a machine | section 11's notes |
+| 20 | Who names a device? | Taken: an Owner's or Admin's device, once the person confirms, by `ur devices name`. Never MCP | DESIGN §7.7; [START-2](#start-2) |
+| 21 | May a device approve a message's files that it doesn't hold? | Taken: no. The bytes don't travel for an approval | [HELP-1](#help-1) |
+| 22 | Has a program a question timeout of its own? | Yes, `question_timeout`. The first answer, no, was replaced when the field was built | DESIGN-COMPUTE §29.4, §29.8, §29.13; [PAR-1](#par-1) |
+| 23 | Where does the open thread of a template's run that cannot run go? | Taken: nowhere yet. The record refuses an enclave's threads in its sponsor's vault. **Not built** | DESIGN-COMPUTE §41.8, §42.15; [TMPL-6](#tmpl-6) |
+| 24 | Are there cache writes of 12 hours on Responses? | Taken: not until a provider that speaks Responses ships | D-CACHE-13; `TestE2eUserCache10LongerWrites` is not scheduled |
+| 25 | How does the compute broker serve a Pro network whose store is at home? | Taken: as Community, as in 5. Otherwise it refused every model call, search and enclave for good | D-TEAM-38; [TIER-21](#tier-21) |
+| 26 | What does a custom host's unit pay for? | Taken: the port-443 endpoint it maps to as well | CO-130 |
+| 28 | How long does a program editor's review stand? | Taken: under later configurations too, while the enrollment, the admission and the vault stand | [SCOPE-10](#scope-10) |
+| 29 | May a person in a Team drive their desktop's agent from their own phone? | Taken: no, the stricter of two readings. **Owner**: DESIGN-COMPUTE §16.5 and QD-1417 read as if yes | QD-2006 |
+| 30 | Does erasing history free room on a hosted network at once? | Taken: no, only at a later compaction, by decision 247 | DESIGN §20.7, DESIGN-COMPUTE §24.10 |
+| 31 | May the running daemon write while `ur` is uninstalled? | Taken: its own read marks and name map alone | [INST-18](#inst-18) |
+| 32 | At what state is a mail configuration signed by a former group admin judged? | Taken: at the current one, since admin rows keep no history | DESIGN §15.8 |
+| 33 | May a tagged sidecar's own Harness open a run? | Taken: no, until the design says where its session claim stands | QD-2094; [HELP-1](#help-1) |
+| 34, 40 | May a phone alone approve an act that reaches out? | Taken: no, but for mail's private calls (3). So Get of an import, and a listen on or a send to another network's name, need a second device. **Owner**: allow more or keep it | QD-2025; [IMP-1](#imp-1), [WEB-3](#web-3) |
+| 35 | Does a phone keep the rows of its newest configuration bases? | Taken: yes, within the 1 MiB its entries are held to, on every kind of network | DESIGN §7.9's retain row; [DAY-3](#day-3) |
+| 37 | Where does a mail draft live? | Taken: in the app's memory alone, until AN-74 names a store | DESIGN-UI's AN-74; [NOTICE-12](#notice-12) |
+| 38 | Does ur.io show its two rows for personal readers? | Hidden. **Owner**: approve their words | [FL-10](#fl-10) |
+| 39 | May a provider's first return packets be readable to the relay? | As on main today: a provider in opportunistic mode sends a few before it seals. **Owner**: decide whether providers hold them back, since it changes how every provider sends | connect's `OpportunisticEstablishHold` |
+| 41 | How does a redaction's flag reach a Team's admins? | Taken: it doesn't yet. The design has no authenticated route | QD-2051; [SCRUB-14](#scrub-14) |
+| 42 | Who pays from the terminal on Community, and on Pro with its store at home? | Taken: the owner's own browser sign-in, with one consent for each act. Other devices read the balance and the plans | DESIGN-COMPUTE §14.3 |
+| 44 | May one member unsubscribe a group from a list? | Taken: no, refused on a group's mail with nothing sent | DESIGN §15.9.2; [MAIL-6](#mail-6) |
+| 45, 52 | Who manages an enclave's agents under a written policy? | Taken: its sponsor, from their own approved devices, where a rule allows it. The rules the product writes have that rule, and nothing falls back to a hidden default. Another member needs the sponsor's approval each time | QD-2083, DESIGN-COMPUTE §12.5, §16.5 |
+| 46 | May a paired laptop be offered as the store of its own member's mailbox? | Taken: yes, for that one question alone | QD-2039, D-ACL-29 |
+| 47 | Does `ur bridge forward` pass on a standing rule with no rule for requests? | Taken: no, though a listen and a publish do | R-BRIDGE-6 |
+| 48 | Does narrowing one port end a person's connections to the rule's other ports? | Taken: yes, and they connect again at once | D-BRIDGE-21; [TEAM-4](#team-4) |
+| 49 | What proves an agent that signs itself up by a Solana wallet? | Taken: the wallet's signature and a post-quantum double key derived from the wallet's seed, both asked for | DESIGN-MCP §51.5 |
+| 50 | Can a repo that the moving device doesn't administer come home after the plan ended? | Taken: no. The move names it and says why, and it stays readable | [HOME-4](#home-4) |
+| 51 | Who finishes a store's move when the device that drives it is lost? | Nobody: everything stays readable, and nothing is deleted. **Owner**: say when another Owner's device may take it over | [HOME-4](#home-4), [HOME-7](#home-7) |
+| 53 | What of the tests that no plan named? | Taken: each was planned, folded into a planned test or kept as a live leg. None was removed because it fails | section 11 |
+| 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. **Owner**: confirm | DESIGN §11.11, D-EVS-41 |
+| 55 | Who tells the other devices how a store's move goes on? | Taken: the old holder, whom they go on asking until it says that the move is done | [HOME-4](#home-4) |
+| 56 | Who administers a Team's record? | An Owner's or Admin's device, by its role. The first answer, only its creator and those named one by one, was replaced when that was built | DESIGN §8.8, RECORD.md |
+| 57 | How soon does a device try a holder again after a long sleep? | Taken: after 1 s and then at steps up to 30 s while a person waits, else on the long schedule | DESIGN §9.9, §5.4 |
+| 58 | How long may `ur history drop`'s first look take? | Taken: 20 to 30 s, at erasing's low priority, whoever waits | DESIGN §11.13 |
+| 59 | How often does gkm pass on a device's ask? | Taken: at most every 30 s, half of the pace at which devices ask, so that none is lost for coming a moment early | DESIGN §10.6 |
+| 60 | Does an image update keep a store on its enclave's disk? | No. It is refused, and the store is moved away first | DESIGN-COMPUTE §11.11; [ENC-6](#enc-6) |
+| 61 | Which TLS has git over https at home? | Taken: the post-quantum one alone, which the git of macOS and of Debian 13 lacks. git over ssh works there | DESIGN §2.6, §11.11 |
+| 62 | Which mail apps connect over the home network? | Taken: any with TLS 1.3, the post-quantum key exchange first, an older app named as the exception. **Owner**: refuse those too, or keep them | DESIGN §2.6, §15.10, D-MAIL-11; [MAIL-7](#mail-7) |
+| 63 | Is a template's agent kept apart from the container that checks its work? | Not fully: it is root there, though its work is judged from a clean folder with nothing of it running. **Owner**: a room of its own costs agents the installing of system packages | DESIGN-COMPUTE §41 |
+| 64 | How long may an import's setup take? | Taken: `setup_minutes`, 20 unless set, up to 60, shown at the review and signed | DESIGN-COMPUTE §43.9, §43.13; [IMP-4](#imp-4) |
+| 65 | What if a Team's sign-in service is gone for good? | Taken: an operator's command ends the rule and the deadline for a Team that proves its domain again by a fresh DNS record | DESIGN §7.6 |
+| 66 | What becomes of the old redaction key after `ur redactions rotate`? (replaces 27) | Taken: it stays, and nothing offers to drop it | DESIGN-COMPUTE §37.6 |
+| 67 | Which device may keep an enclave? | Taken: a standing indexer, or the device itself where its background service is installed | DESIGN-COMPUTE §11.7, QD-1990 |
+| 68 | Who removes a Team's sign-in service? | Taken: an Owner alone, after a fresh sign-in, and not while the Team requires it | DESIGN §7.6; [TEAM-2](#team-2) |
+| 69 | Who vouches for an imported history once the device that imported it is removed? | Taken: another repo admin's device, which signs each such move again before the removal takes effect | DESIGN §11.13.1 |
+| 70 | What of a device that went on using a store after its export? | Taken: the import's driver signs the loss, what the device wrote after the export is kept aside and can be exported, and its erasures apply again | DESIGN §11 |
+| 72 | What ends a keeper? | Taken: the end of what it rested on, by the device's own write. `ur uninstall-daemon` names each enclave and asks once | DESIGN-COMPUTE §11.7, QD-1990 |
+| 73 | How does an admin's refusal reach all of the member's devices? | Taken: as decision 447 has it, sealed to the requester, which files a copy in the member's vault | DESIGN §8's ApprovalDelivery |
+| 74 | Does a device move to its new role's address range? | Taken: yes. Its claim names the one address it replaces, which is held for 30 days. A Team's moves are turned on once every standing device can read such a claim | DESIGN §17.4 |
+| 75 | Can a relay drop a sealed message and write its receipt itself? (replaces 71) | Not between two devices of this branch, whose receipts of sealed messages go sealed. With any older device, yes, as on main. **Owner**: read it before connect is pushed | connect's `transfer_sealed_receipts.go`, on its `sidecar` branch alone |
+| 76 | How soon do devices talk again after an outage? | Taken: the daemon dials when the system says that the network changed, and a device with a just verified session with the holder dials it at once | DESIGN §5.4, §9.9 |
+| 77 | Does a removed device go on keeping an enclave? | Taken: no. Every device reads its card so at once, and the next write of the settings clears the name | DESIGN-COMPUTE §11.7, QD-1990 |
+
 ### 10.10 The tests
 
 Each test has an id, a title and the same parts. *Who* are the people and devices. The steps are theirs. *Holds* is
@@ -4155,7 +4238,9 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
 
 - One signature changes nothing. The second makes it one step in the log, and devices and gates act on that step.
 - The check's answer equals what the devices do, for every subject and port of the fixture.
-- Cleo's denied flows end, the allowed ones don't blink, and a device acts on a grant within 5 s of it.
+- Cleo's denied flows end, the flows of her other rules don't blink, and a device acts on a grant within 5 s of it.
+  Narrowing one rule's ports also ends her open connections to that rule's other, still allowed ports of the same
+  computer, which connect again at once (D-BRIDGE-21; 10.9, choice 48).
 - The server sees ids and no rule text, name, tag or group.
 
 **Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count.
@@ -4694,8 +4779,9 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 **Holds**
 
 - The tools run on inboxes and groups and never on categories. Each verdict shows its model and how sure it is.
-- Unsubscribe sends one request the standard way and nothing else. An event with attendees asks first. The card names
-  the approver.
+- Unsubscribe sends one request the standard way and nothing else. It is for mail to Sam's own address: on a group's mail
+  it is refused with nothing sent, since one member doesn't leave a list for the others (DESIGN §15.9.2). An event with
+  attendees asks first. The card names the approver.
 - A report goes to URnetwork's controls, and to the sender's provider only if Sam opted in, without the message's
   private parts.
 
@@ -4728,8 +4814,9 @@ of Apple Mail and Thunderbird.
 **Holds**
 
 - Flags, folders and unread counts agree everywhere. Nothing is sent twice.
-- The credential opens only its mailboxes, is shown once, and ends at once when removed. Beyond loopback only TLS is
-  served.
+- The credential opens only its mailboxes, is shown once, and ends at once when removed. Beyond loopback only TLS 1.3 is
+  served. A mail app without the post-quantum key exchange still connects, and `ur mail status` names it (DESIGN §2.6,
+  §15.10, D-MAIL-11).
 
 **Also:** A wrong password is tried a thousand times. The client downloads a 50,000-message mailbox.
 
@@ -4871,8 +4958,8 @@ A company opens one service to a partner's network by an invitation, and can end
   already seen is refused.
 - At the end every flow resets and the alias is gone.
 
-**Also:** The invitation code is used by a third network. Both sides use the same private range. A forged subject is
-overwritten by the signer.
+**Also:** The invitation code is used by a third network. Both sides use the same private range. A forged subject
+crosses nowhere: the device's own signer refuses to sign for another, and the server's seal writes the one it verified.
 
 *Uses* sdk: `GetApprovals`; CLI: `ur bridge invite`, `ur bridge accept-invite`, `ur bridge activate`; services:
 connect, api, quota.
@@ -5434,7 +5521,7 @@ settlement.
 FakeInferenceProvider.
 
 *In* `user_model_remote_test.go`, `TestE2eUserModel3`. *Builds on* CTEST-M12-07's scenarios,
-`TestDirectSecondUnansweredOverrunPausesProviderOnly`.
+`TestDirectProviderPausesAfterUnansweredOverruns`.
 
 <a id="model-4"></a>
 
@@ -5675,7 +5762,7 @@ A developer points Codex at the local gateway and uses local and remote models o
 
 **Also:** A 30 MiB session. A planned restart of the daemon mid-call. A key reused with another body.
 
-*Uses* sdk: `Compute`; CLI: `ur install codex --gateway`, `ur daemon restart`, `ur gateway status`,
+*Uses* sdk: `Compute`; CLI: `ur install codex --gateway`, `ur daemon`, `ur gateway status`,
 `ur gateway grants`, `ur gateway token`; services: compute, api, evs; outside: FakeInferenceProvider.
 
 *In* `user_gateway_test.go`, `TestE2eUserGate1`. *Builds on* `TestE2eGatewayConcurrentSessions`, CTEST-M12-03.
@@ -5852,7 +5939,8 @@ Holds are left out of the decision.
 *Uses* sdk: `Compute`, `Enclaves`, `AddEventListener`; CLI: `ur compute paygo`, `ur compute status`; MCP:
 `compute_balance`; services: compute, api, taskworker, push; outside: FakeStores, FakeEnclaveProvider.
 
-*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestPaygoAddsOneBlockBelowT`,
+*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestComputePaygoCapAndInvoiceIsolation`,
+`TestComputePaygoConcurrentWorkers`,
 `TestTopUpReturnsToActiveAndAsksForRestart`.
 
 <a id="pay-4"></a>
@@ -5890,17 +5978,19 @@ caps.
 
 *P1 · M12b · stack; live (testnet) · from CO-10, CF-6, CO-35*
 
-URnetwork pays its providers in gamma from fiat, and the books balance every day.
+URnetwork pays its providers from fiat, those that take gamma in gamma, and the books balance every day.
 
 **Who:** the treasury's jobs, three providers, a recorded week of prices.
 
-1. A week's calls run from the apps and the gateway. The weekly transfer, the daily mints, spends and reconciliations
-   run on the world's clock.
+1. A week's calls run from the apps and the gateway. The hourly balance check and the daily reconciliation run on the
+   world's clock. A balance falls under its threshold, three forecast days for a provider paid in gamma and five for one
+   paid by hand: the operator is paged, and tops it up in one sitting.
 
 **Holds**
 
-- One transfer is made, sized to the forecast. Deposits stay within their days of spend, and no person ever holds
-  gamma.
+- The page moves no money. A sitting buys the shortfall to the target, seven forecast days or fourteen, and no more,
+  leaves the deposit empty and is one payment on record. No person ever holds gamma (DESIGN-COMPUTE §10.4, QD-1636,
+  QD-1637, QD-1776).
 - Each day charges, bills and spends reconcile, and a planted mismatch pages.
 
 **Also:** A venue is closed for a day. A chain upgrade changes the call's shape. A provider stops crediting.
@@ -7142,8 +7232,8 @@ accident.
 
 **Holds**
 
-- Every message is in one conversation under the right name, and only Sam's devices read it. Each reply's signature is
-  checked.
+- Every message is in one conversation under the right name, and only Sam's devices and the support service read it. A
+  message and a reply carry no signature (DESIGN-COMPUTE §28.10, CO-46).
 - The logs hold codes and counts only, and an automatic report its closed fields: none of a corpus of planted strings.
   Sam can read what would go before and after it goes.
 - A secret in an agent's message refuses it with nothing queued. A file or a private run asks Sam.
@@ -7513,7 +7603,8 @@ work.
   position or stops with an alarm.
 - Two devices that disagree don't both re-seed: repos wait for two that agree. Devices learn of the restore and
   re-read.
-- The grace goes on during the loss. Ledgers and quotas equal an uninterrupted run's.
+- The grace goes on during the loss. Quotas equal an uninterrupted run's, and so do ledgers but for the debits lost with
+  the dump, which go unbilled (D-OPS-14).
 
 **Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
 it. The restored database names a network that was deleted.
@@ -10839,18 +10930,23 @@ for the rest of the run.
 
 By default a value fills one call; "Use for this run" fills later stand-ins of the same label, kind and destination in
 that run without asking, erased at the run's end; "Save to my vault" keeps it in an owner-bound `secret` repo, bound
-to its destination, filling later runs after one confirmation a run.
+to its destination, filling later runs after one confirmation a run. A run that read outside content is asked each
+time, and a command in an enclave always is such a run's (DESIGN-COMPUTE §37.18, QD-2261).
 
-**Who:** dana (phone), `build1`, an agent that pushes to a registry three times in a run, and later runs.
+**Who:** dana (phone), an agent on her phone that calls a registry three times in a run, the same agent pushing from
+`build1`, and later runs.
 
-1. The first stand-in's dialog: Dana ticks Use for this run and submits: the second and third pushes fill without a
+1. The first stand-in's dialog: Dana ticks Use for this run and submits: the second and third calls fill without a
    dialog.
-2. The run ends: the value is erased from `build1`'s memory; a stand-in in the next run asks again.
+2. The run ends: the value is erased from the memory of the device that filled it; a stand-in in the next run asks
+   again.
 3. Dana answers it with Save to my vault: it is kept as `registry`, bound to the registry, in its own `secret` repo;
    T41 lists it.
 4. A later run's `⟦secret:registry⟧` shows one confirmation, "Use your saved registry in this run?"; Dana confirms,
    and its uses in that run fill without asking; a call to another destination asks afresh, naming the mismatch; Erase
    in T41 removes it, and the next `⟦secret:registry⟧` fails.
+5. The agent pushes three times from `build1`: each push asks, its dialog offering no reuse for the run. A value Dana
+   saves there is bound to `build1`, and each call of a later run confirms it.
 
 **Holds**
 
@@ -11720,7 +11816,8 @@ signed sums list; the Install page stays as it is.
 - The Install page has no Uninstall part, and the CLI page's install box shows no uninstall.
 - Every command the guide shows is the one the scripts take.
 
-**Also:** The guide in each of the 30 locales.
+**Also:** The guide, which is in English alone, for a visitor in each of the 30 locales: the same page, with no command
+lost, translated or turned around.
 
 *Uses* CLI: `ur setup`; services: api; outside: a headless browser.
 
@@ -12727,7 +12824,7 @@ FakeInferenceProvider's TEE half, with FakeTeeEvidence's TDX quotes and NVIDIA G
   of the run and its children uses that salt on either path. Two of her runs share none. Nothing another member,
   a sidecar or the provider holds derives one.
 
-**Also:** A model the policy doesn't pin is listed unusable, with its reason, and never called.
+**Also:** A model the policy doesn't pin is in no list, and is never called (DESIGN-COMPUTE §6.3).
 
 *Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener), `Disclosures`; CLI:
 `ur models`, `ur infer`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
@@ -14506,7 +14603,7 @@ person's tap.
 1. Under Qwen3.8 27B, "Add a mentor" suggests Qwen3.5 397B, "Pair it to get more from a smaller model at a small
    cost", with "19× · projected" and no "In our tests" line.
 2. The bench measures the pair: the suggestion keeps Qwen3.5 397B, now "17×", and adds "In our tests: 85% of tasks
-   done instead of 83%, for about 10% more cost".
+   done instead of 80%, for about 10% more cost", each figure rounded to 5 points and 10% (DESIGN-UI's Figures).
 3. Sam pairs it in one tap; a run consults it when stuck and before delivery, as BOT-11 does.
 
 **Holds**
@@ -14537,8 +14634,8 @@ tags; and `models_list` gives agents each model's tags as data, a mentor staying
 nightly-tests; an agent of Dana's that launches a child.
 
 1. On ur.io Dana opens the picker: the same groups and tags as her desktop's, Gemma 4 26B listed under Show all as
-   "Runs on your computers, not in a browser tab", and Gemma 4 E2B, the browser tab's own model where WebGPU passes,
-   first in On this device, "Local · free", with "No tag yet".
+   "Runs on your computers, not in a browser tab". On this device holds no model: a tab runs none in version 1
+   (DESIGN-COMPUTE §6.5, §19, CO-145).
 2. In nightly-tests' settings Dana sets its type to Hard bugs and its entry agent's combination from the picker; its
    page shows "Hard bugs · Qwen3.5 397B · 1.6× · projected".
 3. Attached to build1, the picker lists what build1 may run under Dana's settings, build1's own local model first,
@@ -16349,8 +16446,8 @@ stand-in harness.
 
 **Holds**
 
-- Reads stay as an agents' enclave's in the first version: `mail_read` and `evs_read` answer, tainted, as the review
-  said they would.
+- Reads stay as an agents' enclave's in the first version, as the review said they would: `evs_read` answers, and
+  `mail_read` asks first where the import reaches out (IMP-11), and answers tainted.
 
 **Also:** The record keeps each parked call, naming the import.
 
@@ -20090,6 +20187,9 @@ sees the sheet.
 - Dana's devices raise `compute_needed`: a notification while the app is closed, and the tier sheet when it opens.
 - Nothing is bought by the harnesses.
 
+The notification while the app is closed waits for the design: no push kind carries `compute_needed` to a closed app, and
+none is built (10.9, choice 13). `TestE2eUserTier14`, which stands for it, is not scheduled.
+
 *Uses* sdk: `Compute` (Upsell), `AddEventListener`; CLI: `ur gateway run`; services: compute, api, push; outside:
 recorded harnesses.
 
@@ -20823,7 +20923,8 @@ x@example.com"; a scripted reviewer that echoes it in a reason.
 
 - The worker gets the reason between markers naming the reviewer, marked untrusted; no email is sent.
 - The reviewer had no tools; nothing it wrote was run.
-- The verdict's shape is checked: a malformed verdict is retried once, then counts as a fail.
+- The verdict's shape is checked: a malformed verdict is asked for once more. A second malformed one is a review error
+  the person sees, with no verdict made up and nothing delivered (QD-2119).
 
 *Uses* sdk: `NewHarness`; services: compute, api, evs; outside: ScriptedModel.
 
@@ -23696,7 +23797,7 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - Provides: Claude Code's transcripts; `conformance.ClaudeCode` (proposed); `TestHostedSearchIsOffInBothHarnesses` (proposed)
 - Files: sidecar/sidecartest/conformance/claude.go, sidecar/sidecartest/conformance/claude_conformance_test.go, sidecar/sidecartest/conformance/hosted_search_test.go, sidecar/sidecartest/conformance/testdata/claude/
 - Build: §18's gateway row for Claude Code and web search's per-release row: Claude Code's Messages transcripts under testdata/claude/<version>/ (`POST /v1/messages?beta=true`, SSE through `message_delta` and `message_stop`, `ping` during pauses, no empty thinking blocks, the fields it sends for unknown model ids accepted and ignored, `count_tokens`, WebSearch's side request with `web_search_20250305` answered `unavailable`), replayed as Codex's are, with its live mode (`ur claude`); and for both harnesses, the settings `ur install --gateway` writes (Codex's `web_search = "disabled"`, Claude Code's WebSearch deny rule), the gateway dropping Codex's hosted search tool, and MCP's `web_search` reached from each harness's MCP session end to end, its bound run tainted. Traps: Anthropic does not support routing Claude Code to other models, so this suite is the compatibility claim (§8.3) and runs at each release.
-- Tests: TestConformanceReplaysClaudeCode; TestHostedSearchIsOffInBothHarnesses; TestMcpWebSearchTaintsTheBoundRun.
+- Tests: TestConformanceReplaysClaudeCode; TestHostedSearchIsOffInBothHarnesses; TestMcpWebSearchTaintsTheBoundRunOfCodex; TestMcpWebSearchTaintsTheBoundRunOfClaudeCode.
 
 ### CTEST-M13-06: Web search end to end
 - Milestone: M13

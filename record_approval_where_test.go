@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Where an approval counts, and on which channel (record_approval_where.go).
+
 import (
 	"context"
 	"errors"
@@ -30,6 +32,7 @@ func (self *testWhereStates) Govern(action *StoredCanonicalAction, spender Id, n
 
 func (self *testWhereStates) approvalDevices(memberId Id) []Id { return self.devices }
 
+// A rule whose approval counts through the channels in evidence.
 type testWhereRule struct {
 	SpendRule
 	evidence []protocol.ApprovalChannel
@@ -37,6 +40,7 @@ type testWhereRule struct {
 
 func (self *testWhereRule) Evidence() []protocol.ApprovalChannel { return self.evidence }
 
+// The names a request shows for its devices, by id.
 type testWhereNames map[Id]string
 
 func (self testWhereNames) ApprovalDeviceNames(ctx context.Context) (map[Id]string, error) {

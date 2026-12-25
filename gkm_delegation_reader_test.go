@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A device a Delegation admitted, reading by its own reader key.
+
 import (
 	"bytes"
 	"crypto/sha256"

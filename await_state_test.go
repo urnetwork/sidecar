@@ -1,5 +1,7 @@
 package sidecar
 
+// Waits for a state that no event tells of, among them a goroutine parked at a lock, with a bound and no sleep.
+
 import (
 	"runtime"
 	"strings"
@@ -93,6 +95,7 @@ func TestParkedAtSeesAWaitForALock(t *testing.T) {
 	}
 }
 
+// A lock whose second holder parks in take, a function of its own that testParkedAt can name.
 type parkedTestLock struct {
 	stateLock sync.Mutex
 }

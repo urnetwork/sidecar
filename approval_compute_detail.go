@@ -11,8 +11,9 @@
 //	    role   1 agents or 2 indexer, whose card says it "will read every member's incoming mail and the mailboxes
 //	           members grant it" (§11.10)
 //	    harness the harness the enclave runs, where one is named
-//	21  grant_id a gateway grant the raise passes (§8.6), where it raises one; an agent's raise names its agent in the
-//	           clear field 43 instead, so one action names the agent or the grant, never both
+//	21  grant_id a gateway grant the raise passes (§8.6), where it raises one, beside the grant's agent in the clear
+//	           field 43, whose budgets the broker lifts, so one approval raises both (QD-1436); an agent's own raise
+//	           names its agent alone
 //
 // §16.3's prose and Appendix D seal a detail "for kinds 19-24" while field 38's row lists 19 and 21, the two the broker
 // gates: this seals 19's and 21's alone, kinds 20 and 22 to 26 reaching no server, so what they hold stays in the clear
@@ -56,8 +57,8 @@ var (
 )
 
 // Holds a version-5 detail to the action that carries it, the file header's table: kind 19's names its enclave and its
-// role and no grant; kind 21's names no enclave, role or harness, and a grant only where field 43 names no agent; and
-// no field this build cannot name. action nil checks the detail's own shape alone.
+// role and no grant; kind 21's names no enclave, role or harness; and no field this build cannot name. action nil checks
+// the detail's own shape alone.
 func CheckCanonicalActionDetail5(action *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) error {
 	if detail == nil {
 		return fmt.Errorf("%w: no detail", ErrCanonicalActionDetailInvalid)
@@ -86,9 +87,6 @@ func CheckCanonicalActionDetail5(action *protocol.CanonicalAction, detail *proto
 	case SidecarActionComputeBudgetRaise:
 		if detail.GetName() != "" || role != 0 || detail.GetHarness() != "" {
 			return fmt.Errorf("%w: a compute_budget_raise's detail naming an enclave", ErrCanonicalActionDetailInvalid)
-		}
-		if len(detail.GetGrantId()) != 0 && len(action.GetBudget().GetAgentId()) != 0 {
-			return fmt.Errorf("%w: a compute_budget_raise naming an agent and a grant", ErrCanonicalActionDetailInvalid)
 		}
 	default:
 		return fmt.Errorf("%w: kind %d seals no detail at version 5", ErrCanonicalActionDetailInvalid, action.GetKind())

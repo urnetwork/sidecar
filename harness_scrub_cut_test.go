@@ -2,9 +2,12 @@
 
 package sidecar
 
+// Texts that are cut, checked whole before the cut, so that no part of a hidden value shows.
+
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -211,14 +214,56 @@ func TestHarnessCutTextsHideAValueAcrossTheCut(t *testing.T) {
 	}
 }
 
+// A running command's output shows no line of an encoding whose next one may end a value it began.
+func TestHarnessSoFarHoldsAWrappedEncoding(t *testing.T) {
+	agent := newTestScrubCutAgent(t, rgWalkWorkspaceFixture(t, map[string]string{"a.txt": "a\n"}), DefaultHarnessSettings())
+	plain := strings.Repeat("a", 45) + " " + testScrubCutHidden + strings.Repeat(" c d", 40)
+	lines := strings.SplitAfter(testScrubWrapped(t, plain, testScrubCutHidden)["base64"][0], "\n")
+	if got := agent.run.checkedSoFar("reading\n" + lines[0]); got != "reading\n" {
+		t.Errorf("with one line written it shows %q", got)
+	}
+	if got := agent.run.checkedSoFar("reading\n" + strings.Join(lines, "") + "\ndone\n"); !strings.HasSuffix(got, "\ndone\n") || strings.Count(got, "[REDACTED:") != 1 {
+		t.Errorf("with every line written it shows %q", got)
+	}
+}
+
+// With no list a running command's output shows no part of one of ur's own tokens either, whatever of its encoding is
+// written so far, and shows lines of hashes as they come.
+func TestHarnessSoFarHoldsABegunTokenWithNoList(t *testing.T) {
+	agent := harnessRgTestAgent(t, rgWalkWorkspaceFixture(t, map[string]string{"a.txt": "a\n"}), DefaultHarnessSettings())
+	agent.run.harness = agent.harness
+	token := testScrubToken("ur_sk_", testScrubAlnum, 43, 92)
+	for _, before := range []string{"", strings.Repeat("a", 45) + " "} {
+		for name, form := range testScrubWrapped(t, before+token+strings.Repeat(" c d", 40), token) {
+			for end := 1; end <= len(form[0]); end += 1 {
+				got := agent.run.checkedSoFar("reading\n" + form[0][:end])
+				shown := strings.NewReplacer("\\n", "", "\r", "", "\n", "", " ", "").Replace(got)
+				if part := testScrubPartOf(shown, form[1], 12); part != "" || !strings.HasPrefix(got, "reading\n") {
+					t.Fatalf("%s after %d bytes, %d of them written: %q of the token in %q", name, len(before), end, part, got)
+				}
+			}
+			if got := agent.run.checkedSoFar(form[0] + "\n"); strings.Count(got, "[REDACTED:") != 1 {
+				t.Errorf("%s after %d bytes, with every line written: %q", name, len(before), got)
+			}
+		}
+	}
+	hashes := strings.Repeat(strings.Repeat("0a1b2c3d", 5)+"\n", 20)
+	if got := agent.run.checkedSoFar(hashes); got != hashes {
+		t.Errorf("of 20 hashes it shows %q", got)
+	}
+}
+
 // One of ur's own tokens at the end of a cut text goes with no list, and prose stays.
 func TestScrubUncutTakesABegunTokenAlone(t *testing.T) {
 	for text, want := range map[string]string{
 		"the key is ur_sk_" + strings.Repeat("a1", 6): "the key is ",
 		"the key is here": "the key is here",
-		"":                "",
+		// the encoding of a token begun, and of words that hold one's first letters
+		"it is " + base64.StdEncoding.EncodeToString([]byte("a: ur_sk_a1a1a1")):   "it is YTog",
+		"it is " + base64.StdEncoding.EncodeToString([]byte("return_code: 3456")): "it is " + base64.StdEncoding.EncodeToString([]byte("return_code: 3456")),
+		"": "",
 	} {
-		if got := scrubUncut(nil, text); got != want {
+		if got := scrubUncut(nil, DefaultScrubSettings(), text); got != want {
 			t.Errorf("%q leaves %q, want %q", text, got, want)
 		}
 	}

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A record read that waits for another no longer than its context.
+
 import (
 	"context"
 	"errors"

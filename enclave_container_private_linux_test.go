@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A private command's isolation on a real kernel (enclave_container_private_linux.go).
+
 import (
 	"bufio"
 	"bytes"
@@ -111,6 +113,7 @@ type enclaveTestAgents struct {
 	answer *bufio.Scanner
 }
 
+// Starts a shell in the plan's cgroup, ids and namespaces, that runs each line it is given and says when it ended.
 func startEnclaveTestAgents(t *testing.T, cgroupPath string, plan *EnclaveContainerPlan) *enclaveTestAgents {
 	t.Helper()
 	cgroup, err := unix.Open(cgroupPath, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)

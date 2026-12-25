@@ -264,6 +264,12 @@ func (self *harnessScreenedTestNetwork) SecretMatcher() (func(text []byte) bool,
 	return self.matcher.Matches, nil
 }
 
+func (self *harnessScreenedTestNetwork) ResultMatcher() (func(data []byte, encoded ...[]byte) bool, error) {
+	return func(data []byte, encoded ...[]byte) bool {
+		return self.matcher.Matches(data) || self.matcher.MatchesDecoded(data, encoded...)
+	}, nil
+}
+
 // The Harness's search answers though the check of a tool's whole result takes most document ids for a secret's value:
 // it refused every search that found such a document. A hit leaves out such an id and keeps every other, and still
 // opens by its hit id. A credential in a hit's text is withheld as ever (ATTACH-12).

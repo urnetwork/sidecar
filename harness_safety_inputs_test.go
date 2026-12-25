@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What counts as an untrusted input of a run.
+
 import (
 	"context"
 	"crypto/sha256"

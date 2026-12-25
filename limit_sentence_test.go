@@ -1,5 +1,7 @@
 package sidecar
 
+// A refused limit in a person's words (limit_sentence.go).
+
 import (
 	"net/http"
 	"strings"

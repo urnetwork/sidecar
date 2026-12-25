@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A scheduled run held for its person's approval (program_schedule_pause.go).
+
 import (
 	"context"
 	"errors"

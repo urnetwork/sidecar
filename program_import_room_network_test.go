@@ -163,6 +163,7 @@ func (self *importGateTestWorld) ask(t *testing.T, kind dnsmessage.Type, name st
 	return importGateTestAnswer(t, answer)
 }
 
+// A room's DNS question for name.
 func importGateTestQuery(t *testing.T, kind dnsmessage.Type, name string) []byte {
 	t.Helper()
 	message := dnsmessage.Message{
@@ -176,6 +177,7 @@ func importGateTestQuery(t *testing.T, kind dnsmessage.Type, name string) []byte
 	return query
 }
 
+// The code and the addresses of an answer, once it is held to the question above.
 func importGateTestAnswer(t *testing.T, answer []byte) (dnsmessage.RCode, []netip.Addr) {
 	t.Helper()
 	var message dnsmessage.Message
