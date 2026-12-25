@@ -96,7 +96,10 @@ func (self *searchEngineScan) page(ctx context.Context, stream *searchEngineStre
 			}
 			hit.key = key
 			erased, err := stream.engine.args.Cache.erasedMask(repo.RepoId, ref.indexId(), key)
-			return err == nil && !erased.Erase && erased.Through < document.Version && stream.admitsHit(ctx, hit), err
+			if err != nil || erased.Erase || document.Version <= erased.Through {
+				return false, err
+			}
+			return stream.admitsHit(hit)
 		},
 	})
 }
@@ -157,6 +160,7 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 		if position <= result.position {
 			return false, ErrSearchCacheArgs
 		}
+		before, beforeCount := result.position, len(result.hits)
 		result.position = position
 		documents := []*SearchScanDocument{}
 		if document != nil {
@@ -174,6 +178,11 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 			for _, hit := range hits {
 				if args.visible != nil {
 					keep, err := args.visible(document, hit)
+					if errors.Is(err, errSearchAdmissionEnded) {
+						// the next page asks about this position again
+						result.position, result.hits, result.done = before, result.hits[:beforeCount], false
+						return false, nil
+					}
 					if err != nil {
 						return false, err
 					}

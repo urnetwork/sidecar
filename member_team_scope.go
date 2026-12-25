@@ -33,6 +33,10 @@ import (
 // The device cannot establish a current verified member scope.
 var ErrMemberTeamScopeRefused = errors.New("the current member configuration is unavailable")
 
+// What a check answers beside ErrMemberTeamScopeRefused when it met a lock other work holds: it says nothing of the
+// scope then, and a caller outside this package that can wait may ask again.
+var ErrMemberTeamScopeBusy = errors.New("other work holds what the member configuration check reads")
+
 // A check that met a lock other work holds, so it says nothing of the scope. A caller that does not wait reads it as
 // ErrMemberTeamScopeRefused.
 type memberTeamScopeBusy struct {
@@ -48,6 +52,11 @@ func (self *memberTeamScopeBusy) Error() string {
 // ErrMemberTeamScopeRefused, so a busy check fails closed wherever it is not taken again.
 func (self *memberTeamScopeBusy) Unwrap() error {
 	return ErrMemberTeamScopeRefused
+}
+
+// ErrMemberTeamScopeBusy too, for a caller that asks again.
+func (self *memberTeamScopeBusy) Is(target error) bool {
+	return target == ErrMemberTeamScopeBusy
 }
 
 // The busy check that met one of locks.

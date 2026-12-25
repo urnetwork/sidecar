@@ -34,6 +34,7 @@ type tlsCustomAccountCa struct {
 	keyChangeErr error
 }
 
+// The account of the key, made where there is none unless onlyReturnExisting.
 func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signer, onlyReturnExisting bool) (string, error) {
 	if self.outage != nil {
 		return "", self.outage
@@ -52,6 +53,7 @@ func (self *tlsCustomAccountCa) NewAccount(ctx context.Context, key crypto.Signe
 	return uri, nil
 }
 
+// Whether the account stands and answers to key.
 func (self *tlsCustomAccountCa) Account(ctx context.Context, key crypto.Signer, accountUri string) error {
 	if self.outage != nil {
 		return self.outage
@@ -62,6 +64,7 @@ func (self *tlsCustomAccountCa) Account(ctx context.Context, key crypto.Signer, 
 	return nil
 }
 
+// Has the account answer to newKey from then on.
 func (self *tlsCustomAccountCa) KeyChange(ctx context.Context, accountUri string, oldKey crypto.Signer, newKey crypto.Signer) error {
 	if err := self.Account(ctx, oldKey, accountUri); err != nil {
 		return err
@@ -74,6 +77,7 @@ func (self *tlsCustomAccountCa) KeyChange(ctx context.Context, accountUri string
 	return nil
 }
 
+// Closes the account, whose key then opens nothing.
 func (self *tlsCustomAccountCa) Deactivate(ctx context.Context, key crypto.Signer, accountUri string) error {
 	if err := self.Account(ctx, key, accountUri); err != nil {
 		return err
@@ -96,6 +100,7 @@ type tlsCustomAccountApi struct {
 	held bool
 }
 
+// The account's row, or what the test has the list answer.
 func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, error) {
 	if self.workErr != nil {
 		return nil, self.workErr
@@ -107,11 +112,13 @@ func (self *tlsCustomAccountApi) Work(ctx context.Context) (*TlsCertsResult, err
 	return result, nil
 }
 
+// Takes the account's lock.
 func (self *tlsCustomAccountApi) Claim(ctx context.Context, args *TlsCustomClaimArgs) (*TlsCustomClaimResult, error) {
 	self.held = true
 	return &TlsCustomClaimResult{ClaimSeq: 1, LeaseMs: 120_000}, nil
 }
 
+// A release gives the account's lock back.
 func (self *tlsCustomAccountApi) Progress(ctx context.Context, args *TlsCustomProgressArgs) (*TlsCustomClaimResult, error) {
 	if args.Event == TlsCustomEventRelease {
 		self.held = false
@@ -119,6 +126,7 @@ func (self *tlsCustomAccountApi) Progress(ctx context.Context, args *TlsCustomPr
 	return &TlsCustomClaimResult{ClaimSeq: 1, LeaseMs: 120_000}, nil
 }
 
+// Does the operation on the row, and loses the answer where the test asks for it.
 func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAccountArgs) (*TlsCustomAccount, error) {
 	self.ops = append(self.ops, args.Op)
 	switch args.Op {
@@ -127,6 +135,13 @@ func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAcc
 			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 		}
 		self.row = &TlsCustomAccount{Domain: args.Domain, Ca: "letsencrypt", AccountUri: args.AccountUri, KeySeq: 1, KeyThumbprint: args.KeyThumbprint, KeyRepoId: args.KeyRepoId}
+	case TlsCustomAccountRollBegin:
+		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = args.KeyThumbprint, args.KeyRepoId
+	case TlsCustomAccountRollEnd:
+		self.row.KeySeq, self.row.KeyThumbprint, self.row.KeyRepoId = self.row.KeySeq+1, self.row.NextKeyThumbprint, self.row.NextKeyRepoId
+		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = nil, Id{}
+	case TlsCustomAccountRepair:
+		self.row.KeySeq, self.row.KeyThumbprint, self.row.KeyRepoId = self.row.KeySeq+1, args.KeyThumbprint, args.KeyRepoId
 	case TlsCustomAccountRollAbort:
 		self.row.NextKeyThumbprint = nil
 		self.row.NextKeyRepoId = Id{}
@@ -148,6 +163,7 @@ type tlsCustomAccountWorld struct {
 	alarms  []string
 }
 
+// The desktop, with no account at the CA or in the row yet.
 func newTlsCustomAccountWorld(t *testing.T) *tlsCustomAccountWorld {
 	t.Helper()
 	world := &tlsCustomAccountWorld{
@@ -172,6 +188,7 @@ func newTlsCustomAccountWorld(t *testing.T) *tlsCustomAccountWorld {
 	return world
 }
 
+// Creates the test domain's account.
 func (self *tlsCustomAccountWorld) create() (*TlsCustomAccount, error) {
 	return self.orderer.CreateAccount(context.Background(), tlsCustomAccountTestDomain, self.repoId, 1)
 }
@@ -273,7 +290,8 @@ func TestTlsCustomAccountLostToAnotherAdminEndsItsOwnAlone(t *testing.T) {
 
 // A creation finds the domain's own key file, at a later key sequence, where the row is not shown to it. The CA not
 // answering leaves the file as it is, since it may hold a live account's only keys. The CA answering for a key of it,
-// the current one or the next, keeps that account and that key, at key sequence 1 under the new row.
+// the current one or the next, keeps that account and that key, at key sequence 1 under the new row, and the next key
+// after a current one that the CA still takes, whose change is owed.
 func TestTlsCustomAccountCreateNeverOverwritesALiveKey(t *testing.T) {
 	for _, moved := range []bool{false, true} {
 		world := newTlsCustomAccountWorld(t)
@@ -305,8 +323,8 @@ func TestTlsCustomAccountCreateNeverOverwritesALiveKey(t *testing.T) {
 			t.Fatalf("next made %t: %+v, %v", moved, account, err)
 		}
 		file := world.file(t)
-		if file.KeySeq != 1 || file.Next != nil || !bytes.Equal(file.Key, liveDer) || file.ShrunkAt != 7 {
-			t.Errorf("next made %t: the file at key sequence %d does not hold the account's key alone", moved, file.KeySeq)
+		if file.KeySeq != 1 || (file.Next == nil) != moved || !bytes.Equal(file.Key, liveDer) || file.ShrunkAt != 7 {
+			t.Errorf("next made %t: the file at key sequence %d does not hold the account's key, and a next one only while it is owed", moved, file.KeySeq)
 		}
 		if key, keySeq := file.KeyFor(account); key == nil || keySeq != 1 {
 			t.Errorf("next made %t: the file's key is not the row's", moved)
@@ -374,6 +392,99 @@ func TestTlsCustomKeyChangeNeverMovesToAKeyTheRowDoesNotRecord(t *testing.T) {
 	if world.ca.keyChanges != 0 || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollAbort}) {
 		t.Errorf("%d key changes at the CA, account operations %q", world.ca.keyChanges, world.api.ops)
 	}
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	if report, err := world.orderer.RunOnce(context.Background()); err != nil || len(report.Rolled) != 1 || world.ca.keyChanges != 1 {
+		t.Errorf("the pass after it: %+v, %v, %d key changes at the CA", report, err, world.ca.keyChanges)
+	}
+}
+
+// A key change whose run ended once the next key was in the file, before the row recorded it, is owed until it is made,
+// though the file's shrunk_at is the next key's already and nothing else says that it is due: at whatever number the file
+// stands, the account's status shows it and the next pass of a desktop that may make it does, once.
+func TestTlsCustomKeyChangeBegunIsOwedUntilItIsMade(t *testing.T) {
+	ctx := context.Background()
+	for _, keySeq := range []uint64{1, 3} {
+		world := newTlsCustomKeyChangeWorld(t)
+		world.orderer.deps.Repos = tlsCustomOwnRepos{}
+		row := world.api.row
+		row.NextKeyThumbprint, row.NextKeyRepoId = nil, Id{}
+		file := world.file(t)
+		file.KeySeq, file.Next.KeySeq = keySeq, keySeq+1
+		world.put(t, file)
+		known := slices.Clone(row.KeyThumbprint)
+		statuses, err := world.orderer.AccountStatus(ctx, tlsCustomAccountTestDomain, tlsCustomOwnRepos{})
+		if err != nil || len(statuses) != 1 || !statuses[0].RolloverDue || !statuses[0].MayRoll || statuses[0].KeySeq != 1 {
+			t.Fatalf("the file at %d: %+v, %v", keySeq, statuses, err)
+		}
+		if report, err := world.orderer.RunOnce(ctx); err != nil || !slices.Equal(report.Rolled, []string{tlsCustomAccountTestDomain}) {
+			t.Fatalf("the file at %d: %+v, %v", keySeq, report, err)
+		}
+		if row.KeySeq != 2 || bytes.Equal(row.KeyThumbprint, known) || !bytes.Equal(world.ca.accounts[row.AccountUri], row.KeyThumbprint) {
+			t.Errorf("the file at %d: the row at key sequence %d and the CA do not name one new key", keySeq, row.KeySeq)
+		}
+		if key, _ := world.file(t).KeyFor(row); key == nil || world.file(t).Next != nil {
+			t.Errorf("the file at %d: it does not hold the new key alone", keySeq)
+		}
+		if report, err := world.orderer.RunOnce(ctx); err != nil || 0 < len(report.Rolled) || world.ca.keyChanges != 1 {
+			t.Errorf("the file at %d: the pass after it %+v, %v, %d key changes at the CA", keySeq, report, err, world.ca.keyChanges)
+		}
+	}
+}
+
+// A database restored to before a key change leaves the row at the key before it, with no next, while the CA takes the
+// next key of the file: the pass moves the row to that key, rather than ordering under one the CA refuses.
+func TestTlsCustomKeyChangeMovesARestoredRowToTheKeyTheCaTakes(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomKeyChangeWorld(t)
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	row := world.api.row
+	next := row.NextKeyThumbprint
+	row.NextKeyThumbprint, row.NextKeyRepoId = nil, Id{}
+	world.ca.accounts[row.AccountUri] = next
+	if report, err := world.orderer.RunOnce(ctx); err != nil || len(report.Rolled) != 1 {
+		t.Fatalf("%+v, %v", report, err)
+	}
+	if !slices.Equal(world.api.ops, []string{TlsCustomAccountRepair}) || !bytes.Equal(row.KeyThumbprint, next) || row.KeySeq != 2 || world.api.held {
+		t.Errorf("account operations %q, the row at key sequence %d, the lock held %t", world.api.ops, row.KeySeq, world.api.held)
+	}
+	if key, _ := world.file(t).KeyFor(row); key == nil || world.ca.keyChanges != 0 {
+		t.Errorf("the file does not hold the row's key, or the CA made %d key changes", world.ca.keyChanges)
+	}
+}
+
+// A database restored to before a whole key change names a key that no file holds. A pass of a desktop that may change
+// the account's key moves the row to the file's once the CA answers for it, and the account orders again.
+func TestTlsCustomAccountRowRestoredBehindItsKeyFileIsRepaired(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	if _, err := world.create(); err != nil {
+		t.Fatal(err)
+	}
+	before := *world.api.row
+	if err := world.orderer.RollAccount(ctx, world.api.row, tlsCustomOwnRepos{}); err != nil {
+		t.Fatal(err)
+	}
+	restored := before
+	world.api.row, world.api.ops, world.api.held = &restored, nil, false
+	pass := func(repos TlsCustomKeyRepos, want []string, when string) {
+		t.Helper()
+		world.orderer.deps.Repos = repos
+		report, err := world.orderer.RunOnce(ctx)
+		if err != nil || len(report.Rolled) != len(want) || !slices.Equal(world.api.ops, want) || world.api.held {
+			t.Fatalf("%s: %+v, %v, account operations %q, the lock held %t", when, report, err, world.api.ops, world.api.held)
+		}
+	}
+	pass(&tlsCustomTestRepos{}, nil, "a desktop that may not")
+	world.ca.outage = context.DeadlineExceeded
+	pass(tlsCustomOwnRepos{}, nil, "no answer from the CA")
+	world.ca.outage = nil
+	pass(tlsCustomOwnRepos{}, []string{TlsCustomAccountRepair}, "a desktop that may")
+	if restored.KeySeq != 2 || !bytes.Equal(restored.KeyThumbprint, world.ca.accounts[restored.AccountUri]) {
+		t.Errorf("the row at key sequence %d does not name the key the CA takes", restored.KeySeq)
+	}
+	if _, _, keySeq, err := world.orderer.accountKey(ctx, &restored); err != nil || keySeq != 2 {
+		t.Errorf("after the repair the file answers key sequence %d, %v", keySeq, err)
+	}
 }
 
 // A creation writes no key where it could not tell that none stands: a secret repo whose store does not answer, and a
@@ -433,6 +544,142 @@ func TestTlsCustomAccountCreateGoesOnFromTheLocalCopy(t *testing.T) {
 	}
 }
 
+// The local copy may be all that is left of the domain's account, and a new key is written over it. A creation makes none
+// while the keychain is locked, nor where a later build wrote the copy, and goes on from the copy once it reads.
+func TestTlsCustomAccountCreateLeavesALocalCopyItCannotRead(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	first, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(world.keys.files, world.repoId)
+	world.api.row, world.repoId = nil, NewId()
+	copied := slices.Clone(world.keys.locals[tlsCustomAccountTestDomain])
+	untouched := func(when string) {
+		t.Helper()
+		if 0 < len(world.keys.files) || len(world.ca.accounts) != 1 || world.api.row != nil {
+			t.Errorf("%s: %d files, %d accounts at the CA, the row %+v", when, len(world.keys.files), len(world.ca.accounts), world.api.row)
+		}
+	}
+	world.keys.localUnread = ErrSidecarStoreLocked
+	if _, err := world.create(); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Errorf("with the keychain locked: %v", err)
+	}
+	untouched("with the keychain locked")
+	world.keys.localUnread = nil
+	later := []byte(`{"format":2,"domain":"customer.example"}`)
+	world.keys.locals[tlsCustomAccountTestDomain] = later
+	if _, err := world.create(); err == nil || !bytes.Equal(world.keys.locals[tlsCustomAccountTestDomain], later) {
+		t.Errorf("over a later build's copy: %v, or it changed", err)
+	}
+	untouched("over a later build's copy")
+	world.keys.locals[tlsCustomAccountTestDomain] = copied
+	if again, err := world.create(); err != nil || again.AccountUri != first.AccountUri {
+		t.Errorf("once it reads: %+v, %v", again, err)
+	}
+}
+
+// The keychain's local copy: none is no error, and a keychain that does not open is one, not none.
+func TestTlsCustomLocalKeyFileTellsNoneFromUnread(t *testing.T) {
+	_, _, _, secrets := newTlsTestSecrets(t)
+	store := &sidecarTlsCustomKeyStore{secrets: secrets}
+	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); err != nil || data != nil {
+		t.Errorf("none: %q, %v", data, err)
+	}
+	if err := store.SetLocalKeyFile(tlsCustomAccountTestDomain, []byte("synthetic copy")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); err != nil || string(data) != "synthetic copy" {
+		t.Errorf("one: %q, %v", data, err)
+	}
+	store.secrets = &testSecretMatchFailingSecrets{SidecarSecrets: secrets, failName: tlsCustomLocalKeyName(tlsCustomAccountTestDomain), err: ErrSidecarStoreLocked}
+	if data, err := store.ReadLocalKeyFile(tlsCustomAccountTestDomain); !errors.Is(err, ErrSidecarStoreLocked) || data != nil {
+		t.Errorf("locked: %q, %v", data, err)
+	}
+	if data := store.LocalKeyFile(tlsCustomAccountTestDomain); data != nil {
+		t.Errorf("locked, as a pass reads it: %q", data)
+	}
+}
+
+// An account that goes on from the local copy is known to the holders of the repo it stood in before, a removed owner's
+// say, and the new row's repo has none of them to shrink: its key change is owed from the start, and the first pass of a
+// desktop that may make it does.
+func TestTlsCustomAccountFromTheLocalCopyChangesItsKey(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	first, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := slices.Clone(first.KeyThumbprint)
+	delete(world.keys.files, world.repoId)
+	world.api.row, world.repoId = nil, NewId()
+	again, err := world.create()
+	if err != nil || again.AccountUri != first.AccountUri || !bytes.Equal(again.KeyThumbprint, known) {
+		t.Fatalf("%+v, %v", again, err)
+	}
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	if report, err := world.orderer.RunOnce(ctx); err != nil || !slices.Equal(report.Rolled, []string{tlsCustomAccountTestDomain}) {
+		t.Fatalf("%+v, %v", report, err)
+	}
+	if now := world.ca.accounts[first.AccountUri]; now == nil || bytes.Equal(now, known) || !bytes.Equal(now, world.api.row.KeyThumbprint) {
+		t.Error("the CA still takes the key that the old repo's holders know, or one the row does not name")
+	}
+	if key, _ := world.file(t).KeyFor(world.api.row); key == nil {
+		t.Error("the new repo's file does not hold the account's new key")
+	}
+}
+
+// A creation from the local copy that another admin's got ahead of leaves the account it went on from, which the CAA
+// records may name, for a later one. Only where its file stands in the way of the row's own does it end it.
+func TestTlsCustomAccountFromTheLocalCopyOutlivesALostCreation(t *testing.T) {
+	world := newTlsCustomAccountWorld(t)
+	first, err := world.create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(world.keys.files, world.repoId)
+	_, thumbprint := tlsCustomAccountTestKey(t)
+	other := &TlsCustomAccount{Domain: tlsCustomAccountTestDomain, AccountUri: "https://ca.example/acct/other", KeySeq: 1, KeyThumbprint: thumbprint, KeyRepoId: NewId()}
+	world.ca.accounts[other.AccountUri] = thumbprint
+	world.api.row, world.repoId = other, NewId()
+	for range 2 {
+		if _, err := world.create(); !errors.Is(err, ErrTlsCustomAccountExists) || 0 < len(world.ca.deactivated) {
+			t.Fatalf("a lost race: %v, deactivated %q", err, world.ca.deactivated)
+		}
+	}
+	other.KeyRepoId = world.repoId
+	if _, err := world.create(); !errors.Is(err, ErrTlsCustomAccountExists) || !slices.Equal(world.ca.deactivated, []string{first.AccountUri}) {
+		t.Errorf("a lost race in the row's own repo: %v, deactivated %q", err, world.ca.deactivated)
+	}
+}
+
+// A run of the admin's other desktop ended before its account was named, and its key is in the repo. No CAA record names
+// that account, so a creation goes on from the local copy of the domain's own while the CA takes its key, and else from
+// the repo's.
+func TestTlsCustomAccountOfTheLocalCopyGoesBeforeOneNotYetNamed(t *testing.T) {
+	for _, ended := range []bool{false, true} {
+		world := newTlsCustomAccountWorld(t)
+		first, err := world.create()
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, thumbprint := tlsCustomAccountTestKey(t)
+		world.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", KeySeq: 1, Key: der, ShrunkAt: 1})
+		world.api.row = nil
+		if ended {
+			world.ca.accounts[first.AccountUri] = nil
+		}
+		account, err := world.create()
+		if err != nil || (account.AccountUri == first.AccountUri) == ended || bytes.Equal(account.KeyThumbprint, thumbprint) != ended {
+			t.Fatalf("the domain's account ended %t: %+v, %v", ended, account, err)
+		}
+		if key, _ := world.file(t).KeyFor(account); key == nil {
+			t.Errorf("the domain's account ended %t: the repo's file does not hold the row's key", ended)
+		}
+	}
+}
+
 // A creation from the file of the domain's row before it ends between the new row, at key sequence 1, and the file's own
 // new number, where the file is at another: the file still orders for the account, since its key is the row's, and the
 // next run numbers it. A key the row does not name is none of its keys at any number.
@@ -459,8 +706,11 @@ func TestTlsCustomKeyFileLeftAtAnotherSequenceStillOrders(t *testing.T) {
 			t.Fatalf("the file is at key sequence %d before the row is known", held.KeySeq)
 		}
 		file, key, keySeq, err := world.orderer.accountKey(ctx, world.api.row)
-		if err != nil || keySeq != 1 || file.KeySeq != 1 || file.Next != nil || !bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), thumbprint) {
+		if err != nil || keySeq != 1 || file.KeySeq != 1 || (file.Next == nil) != moved || !bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), thumbprint) {
 			t.Fatalf("next made %t: the file answers key sequence %d, %v", moved, keySeq, err)
+		}
+		if !bytes.Equal(world.keys.LocalKeyFile(tlsCustomAccountTestDomain), world.keys.files[world.repoId]) {
+			t.Errorf("next made %t: the local copy is not the file as it was read", moved)
 		}
 		if account, err := world.create(); err != nil || account.AccountUri != uri {
 			t.Fatalf("next made %t: the next run %+v, %v", moved, account, err)
@@ -493,6 +743,13 @@ func TestTlsCustomKeyChangeIsNotLostWhileTheNextKeyIsUnread(t *testing.T) {
 		t.Fatalf("with the repo away: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
 	}
 	world.keys.unread = nil
+	// the repo's file is an older one too, and the keychain, which may hold the key, is locked
+	whole := world.keys.files[world.repoId]
+	world.keys.files[world.repoId], world.keys.localUnread = data, ErrSidecarStoreLocked
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); !errors.Is(err, ErrSidecarStoreLocked) || 0 < len(world.alarms) {
+		t.Fatalf("with the keychain locked: %v, alarms %q", err, world.alarms)
+	}
+	world.keys.files[world.repoId], world.keys.localUnread = whole, nil
 	world.keys.locals = map[string][]byte{}
 	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err != nil || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollEnd}) {
 		t.Fatalf("with the repo back: %v, account operations %q", err, world.api.ops)
@@ -526,13 +783,43 @@ func TestTlsCustomKeyChangeIsNotLostOverALaterBuildsKeyFile(t *testing.T) {
 	}
 }
 
+// A secret repo put back from a backup holds the key file from before a change that was made at the CA, and this desktop's
+// copy alone holds the key the CA takes. A pass leaves that copy, and one that a later build wrote, and calls no account
+// lost over either.
+func TestTlsCustomPassLeavesTheLocalCopyThatHoldsTheNextKey(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomKeyChangeWorld(t)
+	whole := world.keys.files[world.repoId]
+	older := world.file(t)
+	older.Next = nil
+	world.put(t, older)
+	world.ca.accounts[world.api.row.AccountUri] = world.api.row.NextKeyThumbprint
+	later := []byte(`{"format":2,"domain":"customer.example"}`)
+	world.keys.locals[tlsCustomAccountTestDomain] = later
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err == nil || 0 < len(world.alarms) || 0 < len(world.api.ops) {
+		t.Fatalf("with a later build's copy: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+	if !bytes.Equal(world.keys.locals[tlsCustomAccountTestDomain], later) {
+		t.Fatal("a later build's copy was written over")
+	}
+	world.keys.locals[tlsCustomAccountTestDomain] = whole
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err != nil || 0 < len(world.alarms) || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollEnd}) {
+		t.Fatalf("with the copy that holds the next key: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+	if held := world.file(t); held.KeySeq != 2 || held.Next != nil {
+		t.Errorf("the repo's file ended at key sequence %d", held.KeySeq)
+	}
+}
+
 // Key repos of this user's own, with no change due.
 type tlsCustomOwnRepos struct{}
 
+// Never due, and known to be.
 func (self tlsCustomOwnRepos) RolloverDue(repoId Id, shrunkAt uint64) (bool, bool) {
 	return false, true
 }
 
+// The repo itself, at its first generation.
 func (self tlsCustomOwnRepos) RollTarget(ctx context.Context, repoId Id) (Id, uint64, error) {
 	return repoId, 1, nil
 }
@@ -620,4 +907,11 @@ func TestTlsCustomAccountKeyFileIsPutBackOverALostCreations(t *testing.T) {
 	pass(other, "no answer from the CA")
 	world.ca.outage = nil
 	pass(made, "the other account ended")
+	// the other creation ended before the CA named its account
+	world.put(t, &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: tlsCustomAccountTestDomain, Ca: "letsencrypt", KeySeq: 1, Key: der})
+	unnamed := slices.Clone(world.keys.files[world.repoId])
+	world.ca.outage = context.DeadlineExceeded
+	pass(unnamed, "no account named, and no answer from the CA")
+	world.ca.outage = nil
+	pass(made, "no account named")
 }

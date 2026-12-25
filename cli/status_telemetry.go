@@ -80,13 +80,13 @@ func printUrTelemetryStatus(cli *urCli, status *mcp.IngestTelemetryStatus) {
 	case !status.ModelCalls && status.Port == 0:
 		return
 	case status.Serving:
-		fmt.Fprintf(cli.stdout, "telemetry:  serving on %s, model calls alone%s\n", status.Address, urTelemetryCountsText(status.Counts))
+		cli.printf("telemetry:  serving on %s, model calls alone%s\n", status.Address, urTelemetryCountsText(status.Counts))
 	case status.Port != 0:
 		cli.statusNeedsDoctor = true
-		fmt.Fprintf(cli.stdout, "telemetry:  port %d not serving: %s\n", status.Port, status.Reason)
+		cli.printf("telemetry:  port %d not serving: %s\n", status.Port, status.Reason)
 	default:
 		cli.statusNeedsDoctor = true
-		fmt.Fprintf(cli.stdout, "telemetry:  not serving: %s\n", status.Reason)
+		cli.printf("telemetry:  not serving: %s\n", status.Reason)
 	}
 }
 

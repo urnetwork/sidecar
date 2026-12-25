@@ -296,7 +296,7 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 			}
 		}
 		// a call after its idle coverage opens it again, and its next coverage supersedes
-		run.state.Covered = false
+		self.reopenWithLock(run)
 		defer self.armIdleWithLock(run)
 	}
 	input := self.redact(ctx, run, redactor, arguments)

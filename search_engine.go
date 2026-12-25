@@ -460,6 +460,8 @@ type searchEngineStream struct {
 	held []SearchHit
 	// The calling page's progress report, set for that call alone (nextReporting).
 	report func(progress SearchProgress)
+	// the call the page under way answers, which outlasts the page's own time; under pageLock
+	callCtx context.Context
 	// The running counts of the phases given, and of the one in progress; whether the phase in progress is counted
 	// among those given already, so a page that finds it done again counts nothing twice.
 	finished     SearchHitCounts
@@ -752,9 +754,9 @@ func (self *searchEngineStream) NextContext(ctx context.Context) ([]SearchHit, S
 func (self *searchEngineStream) nextReporting(ctx context.Context, report func(progress SearchProgress)) ([]SearchHit, SearchProgress, bool, error) {
 	self.pageLock.Lock()
 	defer self.pageLock.Unlock()
-	self.report = report
+	self.report, self.callCtx = report, ctx
 	defer func() {
-		self.report = nil
+		self.report, self.callCtx = nil, nil
 	}()
 	if self.isClosed() {
 		return nil, self.progressNow(), true, ErrSearchCursorExpired

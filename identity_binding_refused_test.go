@@ -503,3 +503,138 @@ func TestLogoutSignsOutWithABindingThatDoesNotFinish(t *testing.T) {
 		}
 	}
 }
+
+// Leaves the device with a pairing whose bind got no answer, and starts it again on its files with settings and
+// transport, nil for the world's api. Answers the child of the pairing.
+func (self *testEnrollWorld) startWithPendingPairing(t *testing.T, settings *SidecarSettings, transport http.RoundTripper) Id {
+	t.Helper()
+	childId := NewId()
+	self.loseBind(false)
+	if err := self.sidecar.Pair(t.Context(), testPairChildToken(self.api.networkId, childId, true)); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	self.startAgain(t, settings, transport)
+	return childId
+}
+
+// An api that never answers a bind, until its request ends.
+type testHangingBinds struct {
+	http.RoundTripper
+}
+
+func (self testHangingBinds) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path != "/sidecar/bind" {
+		return self.RoundTripper.RoundTrip(request)
+	}
+	<-request.Context().Done()
+	return nil, request.Context().Err()
+}
+
+// A start whose pending binding api never answers doesn't wait for it without end, which held up a lock, a logout and an
+// enrollment, and it asks again by itself: once api answers, the device runs on the child with nobody's help.
+func TestAStartTriesItsPendingBindingAgainByItself(t *testing.T) {
+	world := newPairTestWorld(t)
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.PendingBindingTimeout = testScaled(200 * time.Millisecond)
+	settings.PendingBindingRetryInterval = testScaled(50 * time.Millisecond)
+	childId := world.startWithPendingPairing(t, settings, testHangingBinds{world.api})
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+	world.bindAgain(false, "")
+	world.sidecar.sidecarApi.setTransport(world.api)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 2))
+	if identity := world.sidecar.Identity(); identity == nil || identity.ClientId != childId {
+		t.Errorf("the device runs as %+v, not on the child %s", identity, childId)
+	}
+}
+
+// Settings that leave the pending binding's times out take the defaults' own, so the two never differ.
+func TestPendingBindingTimesLeftOutAreTheDefaults(t *testing.T) {
+	defaults := DefaultSidecarSettings()
+	left := &SidecarSettings{}
+	if left.pendingBindingTimeout() != defaults.PendingBindingTimeout || defaults.PendingBindingTimeout <= 0 {
+		t.Errorf("a start's try at a pending binding has %s, by default %s", left.pendingBindingTimeout(), defaults.PendingBindingTimeout)
+	}
+	if left.pendingBindingRetryInterval() != defaults.PendingBindingRetryInterval || defaults.PendingBindingRetryInterval <= 0 {
+		t.Errorf("a pending binding goes again after %s, by default %s", left.pendingBindingRetryInterval(), defaults.PendingBindingRetryInterval)
+	}
+}
+
+// A start whose pending binding api refuses for good, as for a generation that another copy of the device bound, goes on
+// with the client it has in the same pass. It ran none until something else woke the loop, which could take an hour.
+func TestAStartGoesOnWhereApiRefusesItsPendingBindingForGood(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.PendingBindingRetryInterval = time.Hour
+	conflict := testRefusingBinds{RoundTripper: world.api, refusal: &testApiRefusal{status: http.StatusConflict, code: SidecarApiCodeGenerationConflict}}
+	childId := world.startWithPendingPairing(t, settings, conflict)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if identity := world.sidecar.Identity(); identity == nil || identity.ClientId != first.ClientId || world.sidecar.Paired() {
+		t.Errorf("the device runs as %+v, not as %+v", identity, first)
+	}
+	if removed := world.api.removedSoFar(); !slices.Equal(removed, []Id{childId}) {
+		t.Errorf("removed %v, want the child %s alone", removed, childId)
+	}
+}
+
+// An api that answers every bind with refusal.
+type testRefusingBinds struct {
+	http.RoundTripper
+	refusal *testApiRefusal
+}
+
+func (self testRefusingBinds) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path != "/sidecar/bind" {
+		return self.RoundTripper.RoundTrip(request)
+	}
+	return testApiAnswer(self.refusal.status, map[string]string{"error": "synthetic refusal", "code": self.refusal.code})
+}
+
+// No network: every request ends unanswered.
+type testNoNetwork struct{}
+
+func (testNoNetwork) RoundTrip(request *http.Request) (*http.Response, error) {
+	return nil, errors.New("synthetic: no route to api")
+}
+
+// A device that api let go on beside a pairing whose child it refuses goes on after a start with no network too: api said
+// that the old client is the device's, and such a start hears nothing else. It ran no client then. Once api names the
+// child's binding as the newest, the device waits for the person, also at a start with no network after that.
+func TestAStartWithNoNetworkRunsBesideARefusedCandidate(t *testing.T) {
+	world := newPairTestWorld(t)
+	first := world.sidecar.currentIdentity()
+	settingsOf := func() *SidecarSettings {
+		settings := testSidecarSettings(newTestSidecarPlatform())
+		settings.PendingBindingRetryInterval = time.Hour
+		return settings
+	}
+	childByJwt := testPairChildToken(world.api.networkId, NewId(), true)
+	world.loseBind(false)
+	if err := world.sidecar.Pair(t.Context(), childByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	world.bindAgain(true, childByJwt)
+	for _, transport := range []http.RoundTripper{nil, testNoNetwork{}} {
+		world.startAgain(t, settingsOf(), transport)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+		if identity := world.sidecar.Identity(); identity == nil || identity.ClientId != first.ClientId {
+			t.Fatalf("with the network %t the device runs as %+v, not as %+v", transport == nil, identity, first)
+		}
+	}
+	pending, err := loadSidecarPendingBinding(world.instance.secrets(first.NetworkId, sidecarCoreSecretsNamespace))
+	if err != nil || pending == nil {
+		t.Fatalf("the candidate was not kept: %v", err)
+	}
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.bindingsBy[first.SidecarId] = pending.Signed
+	}()
+	for _, transport := range []http.RoundTripper{nil, testNoNetwork{}} {
+		world.startAgain(t, settingsOf(), transport)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+		if world.sidecar.runningGeneration() != nil {
+			t.Errorf("with the network %t the client that a bound child replaced runs", transport == nil)
+		}
+	}
+}

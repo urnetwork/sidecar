@@ -941,7 +941,7 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 		if err != nil {
 			return nil, err
 		}
-		changed.Overrides = read.Overrides
+		calendarSeriesMove(read, changed, NewCalendarIcsCaps(self.settings, 0, 0))
 		changed.Ref, changed.Revision = read.Ref, read.Revision
 		return client.Update(ctx, changed, expected, nil)
 	}

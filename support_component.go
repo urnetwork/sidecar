@@ -53,6 +53,8 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 			Person: &memberSupportPersonSource{sidecar: sidecar},
 			// their grants of automatic reports, beside them (support_sources_auto.go)
 			Auto: &memberSupportAutoSource{sidecar: sidecar},
+			// the network's grant of its indexer enclave's, in the compute block (support_sources_indexer.go)
+			Indexer: &networkSupportIndexerSource{sidecar: sidecar},
 			// the feedback audience's token from this Sidecar's exchange, for the line's host (SUP-M13-08)
 			Tokens: newSidecarSupportTokenSource(sidecar, policy),
 		},

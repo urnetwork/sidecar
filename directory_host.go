@@ -365,7 +365,12 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 		return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, offline)
 	}
 	if errors.Is(err, ErrSidecarActRefused) {
-		if position := self.landedAt(pending); position != 0 {
+		position, readErr := self.landedAt(ctx, pending)
+		switch {
+		case readErr != nil:
+			// the log may hold it all the same: the journal files it again, and is told then
+			return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, readErr)
+		case position != 0:
 			return position, nil
 		}
 		return 0, err
@@ -377,23 +382,36 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 	return pin.GetVersion(), nil
 }
 
-// Where the log holds a statement that this device could post no more, 0 for nowhere it knows of: one that landed while
-// its answer was lost is refused past its not_after, and is a grant all the same.
-func (self *directoryHost) landedAt(pending *sidecarPendingStatement) uint64 {
-	statements, ok := self.sidecar.authority().(SidecarStatementAuthority)
+// Where the log holds a statement that this device could post no more, 0 for nowhere: one that landed while its answer was
+// lost is refused past its not_after, and is a grant all the same. A device that was away since knows the log only as far
+// as it has read it, so one it does not know of is looked for at the log's end, and a log that can't be read that far is an
+// error, never a no.
+func (self *directoryHost) landedAt(ctx context.Context, pending *sidecarPendingStatement) (uint64, error) {
+	authority := self.sidecar.authority()
+	statements, ok := authority.(SidecarStatementAuthority)
 	if !ok {
-		return 0
+		return 0, nil
 	}
 	id, err := pending.id()
 	if err != nil {
-		return 0
+		return 0, nil
 	}
 	statementId, err := hex.DecodeString(id)
 	if err != nil {
-		return 0
+		return 0, nil
+	}
+	if position, held := statements.StatementPosition(statementId); held {
+		return position, nil
+	}
+	if follower, ok := authority.(interface {
+		newestState(ctx context.Context) (*ConfigState, error)
+	}); ok {
+		if _, err := follower.newestState(ctx); err != nil {
+			return 0, err
+		}
 	}
 	position, _ := statements.StatementPosition(statementId)
-	return position
+	return position, nil
 }
 
 // See DirectoryStatements: this device's approval of the grant the request carries, on channel device, or presence for

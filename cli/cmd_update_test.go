@@ -366,16 +366,31 @@ func TestUpdateCtrlCGoesBack(t *testing.T) {
 }
 
 // UPD-4's Also: Ctrl-C at sudo's first question for the password. Nothing was made, so nothing is taken back, and sudo,
-// which would ask for the password again, does not run a second time.
+// which would ask for the password again, does not run a second time, for what an update cut off before it left there
+// either: the next ur update removes that first.
 func TestUpdateCtrlCAtTheFirstPasswordAsksForNoOther(t *testing.T) {
-	for _, packaged := range []bool{false, true} {
+	for _, testCase := range []struct{ packaged, left bool }{{}, {left: true}, {packaged: true}, {packaged: true, left: true}} {
+		packaged := testCase.packaged
 		world := newTestUpdateWorld(t, testUpdateOld)
+		leftovers := []string{
+			filepath.Join(world.settings.ScriptLibDirectory, ".incoming", "ur-"+testUpdateNew+"-linux-amd64.tar.gz"),
+			filepath.Join(world.settings.ScriptLibDirectory, testUpdateNew, "ur"),
+		}
 		if packaged {
+			leftovers = []string{filepath.Join(world.settings.PackageCacheDirectory, "ur_"+testUpdateNew+"_amd64.deb")}
 			world.installPackage(testUpdateOld)
 			world.runner.tools["dpkg"] = true
 			world.runner.dpkgOwner = "ur\tURnetwork <support@ur.io>"
 		} else {
 			world.installScript(testUpdateOld)
+		}
+		for _, path := range leftovers {
+			if !testCase.left {
+				break
+			}
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte("cut off"), 0o644)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -392,10 +407,10 @@ func TestUpdateCtrlCAtTheFirstPasswordAsksForNoOther(t *testing.T) {
 		before := world.snapshot()
 		code, stdout, stderr := world.updateIn(ctx, &testTty{lines: []string{"y"}})
 		if code != urExitFailed || asked != 1 || strings.Contains(stderr, "cleaning up failed") {
-			t.Errorf("packaged %t: sudo asked %d times: %d %q %q", packaged, asked, code, stdout, stderr)
+			t.Errorf("%+v: sudo asked %d times: %d %q %q", testCase, asked, code, stdout, stderr)
 		}
 		if !maps.Equal(before, world.snapshot()) {
-			t.Errorf("packaged %t: something changed", packaged)
+			t.Errorf("%+v: something changed", testCase)
 		}
 	}
 }

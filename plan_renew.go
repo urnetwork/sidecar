@@ -23,15 +23,16 @@
 //	           the login for a lost renewal, refresh kept, so the attempt's own answer, should it still come, restores
 //	           it
 //	unsent     a request that never left this device, no exit, name or company answering, presented nothing: its note
-//	           goes, then the attempt, the login as it stood before it, though another device gave the answer up
-//	           meanwhile
+//	           says so, then the attempt goes and the note with it, the login as it stood before it, though another device
+//	           gave the answer up meanwhile. Where the record cannot take that yet, the note stays, and this device's next
+//	           call puts back by it a login given up since
 //	call ends  a renewal goes on to its answer's write without the call that asked for it, and an answer the store does
 //	           not take yet is offered it again until StrictPresentTimeout (oauth_present.go), so a run the person
 //	           stopped never costs them a sign-in
 //	another's  a device that finds another device's attempt and no current access token presents nothing: it waits for
 //	           the attempt's write, reading the record at each change its watch reports and at least every
-//	           StrictAttemptPollInterval, up to StrictAttemptWait (30 s) from the attempt's time, past which it rejects
-//	           the login for a lost renewal
+//	           StrictAttemptPollInterval, up to StrictAttemptWait (30 s) from the attempt's time, or from now where
+//	           that device's clock runs ahead, past which it rejects the login for a lost renewal
 //	401        a call's 401 with the shared token makes that token stale, so the next call renews once; a 401 with a
 //	           token this call's own renewal brought rejects the login (§30.6, §30.7)
 //	idle       nothing renews a plan no call is using: a renewal runs only inside a call's PlanToken
@@ -245,7 +246,15 @@ func (self *PlanRenewer) PlanToken(ctx context.Context, planId string) (*PlanAcc
 			return nil, err
 		}
 		if refusal := self.standing(entry); refusal != nil {
-			return nil, refusal
+			attempt := self.unspentAttempt(entry)
+			if attempt == nil {
+				return nil, refusal
+			}
+			// given up over this device's own renewal, which spent nothing: put back, and read again
+			if err := self.clearAttempt(ctx, attempt); err != nil {
+				return nil, planRefusal(PlanCodeUnreachable, planId, err, "a renewal that spent nothing could not be put back yet")
+			}
+			continue
 		}
 		if self.choice != nil {
 			choice, err := self.choice(ctx, planId)
@@ -266,6 +275,24 @@ func (self *PlanRenewer) PlanToken(ctx context.Context, planId string) (*PlanAcc
 		return access, err
 	}
 	return nil, planRefusal(PlanCodeUnreachable, planId, nil, "the login kept changing under the renewal")
+}
+
+// This device's attempt that entry's login was given up over with its renewal token unspent (the file header's unsent
+// row); nil for none.
+func (self *PlanRenewer) unspentAttempt(entry *ConnectionEntry) *ConnectionRefreshAttempt {
+	me, _, err := self.store.member(false)
+	if err != nil {
+		return nil
+	}
+	notes, err := self.notes()
+	if err != nil || notes == nil {
+		return nil
+	}
+	attempt := &ConnectionRefreshAttempt{store: self.store.connections, notes: notes, repoId: entry.RepoId, Refresh: entry.Connection.Refresh}
+	if !attempt.givenUpUnspent(entry.Connection, me) {
+		return nil
+	}
+	return attempt
 }
 
 // The refusal entry's state answers, nil where the login may serve.
@@ -329,8 +356,8 @@ func (self *PlanRenewer) access(ctx context.Context, entry *ConnectionEntry, def
 		if err != nil {
 			return nil, false, err
 		}
-		if note == nil {
-			// never presented: the device stopped between the attempt's write and its note
+		if note == nil || note.Unspent {
+			// never presented: the device stopped between the attempt's write and its note, or the request did not leave
 			if err := attempt.writeNote(&connectionStrictNote{Format: connectionStrictNoteFormat, RepoId: entry.RepoId,
 				AttemptId: refresh.AttemptId, ClientId: refresh.ClientId, Generation: refresh.Generation}); err != nil {
 				return nil, false, err
@@ -478,11 +505,12 @@ func (self *PlanRenewer) presentAttempt(ctx context.Context, attempt *Connection
 	return nil, false, self.unsent(ctx, attempt, definition.Id, err)
 }
 
-// The attempt's token never left this device for cause (see the file header): its note gone, the attempt cleared, the
+// The attempt's token never left this device for cause (see the file header): its note says so, the attempt cleared, the
 // refusal the caller answers.
 func (self *PlanRenewer) unsent(ctx context.Context, attempt *ConnectionRefreshAttempt, planId string, cause error) error {
-	attempt.forget()
-	// where the record cannot take it now, the attempt stands with no note, and this device's next call presents it
+	attempt.keepUnspent()
+	// where the record cannot take it now, the attempt stands with that note: this device's next call presents it, or puts
+	// back a login given up since
 	self.clearAttempt(ctx, attempt)
 	if errors.Is(cause, errConnectTokenUnsent) {
 		return planRefusal(PlanCodeUnreachable, planId, cause, "the company was not reached to renew the login")
@@ -553,20 +581,22 @@ func planErrorCode(code string, codes []string, also ...string) bool {
 // The attempt's refusal: a revoked login rejected, a tier not let in turned off, anything else the attempt cleared,
 // each only while the record names the attempt.
 func (self *PlanRenewer) refused(ctx context.Context, attempt *ConnectionRefreshAttempt, definition *PlanDefinition, refusal *connectTokenRefusal) error {
-	defer attempt.forget()
 	planId := definition.Id
 	switch {
 	case planErrorCode(refusal.code, definition.Errors.Revoked, connectErrorInvalidGrant):
+		defer attempt.forget()
 		if err := self.mark(ctx, attempt, ConnectionStateRejected, ConnectionReasonInvalidGrant); err != nil {
 			return err
 		}
 		return planRefusal(PlanCodeSignInRequired, planId, refusal, "the company ended the login: sign in again")
 	case refusal.status == http.StatusForbidden || planErrorCode(refusal.code, definition.Errors.NotAllowed):
+		defer attempt.forget()
 		if err := self.mark(ctx, attempt, ConnectionStateOff, ConnectionReasonNotAllowed); err != nil {
 			return err
 		}
 		return planRefusal(PlanCodeNotAllowed, planId, refusal, "the company does not let this plan's tier in")
 	}
+	attempt.keepUnspent()
 	if err := self.clearAttempt(ctx, attempt); err != nil {
 		return err
 	}
@@ -635,7 +665,7 @@ func (self *PlanRenewer) lost(ctx context.Context, attempt *ConnectionRefreshAtt
 // from the attempt's time has passed (rejected for a lost renewal).
 func (self *PlanRenewer) await(ctx context.Context, notes SidecarStore, entry *ConnectionEntry, definition *PlanDefinition) (*PlanAccess, bool, error) {
 	attempt := &ConnectionRefreshAttempt{store: self.store.connections, notes: notes, repoId: entry.RepoId, Refresh: entry.Connection.Refresh}
-	lostAt := time.UnixMilli(attempt.Refresh.AtMs).Add(self.oauth().StrictAttemptWait)
+	lostAt := attempt.Refresh.lostAt(self.clock.Now(), self.oauth().StrictAttemptWait)
 	notify := make(chan struct{}, 1)
 	if self.watch != nil {
 		remove := self.watch(entry.RepoId, func() {
