@@ -8577,3 +8577,21 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1344. **What does a page say when the program behind the app is too old for an act?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - Answer: That it needs a newer version, in every app. It doesn’t say “Coming soon”.
+
+1345. **How long does an iPhone go on sending a mail after the person has left the app?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: A mail to an outside address that the person has already sent goes on for as long as iOS allows, at most 170 seconds, on iPhone and iPad. Everything else stays paused, as 1097 has it.
+
+1346. **Which network’s run does a call to the daemon mark where a computer has two networks?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: The run of the network it works for, in every method of the daemon that marks a run, as `files.find` does. It is in the first release. Being built (2026-12-25).
+
+1347. **How does a second device’s storage come into the Team?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1339, and it holds the release.
+    - Answer: The Team’s settings count. The second device’s own rules, tags and groups don’t come over; they stay readable in a file. Agents that only it had let in are listed and connected again. Where two have the same name both stay, the second as “notes (Laptop)”. What was deleted on that device in the last 7 days can’t be restored after the change-over, and the page says so.
+    - Planned; no code yet (2026-12-25).
+
+1348. **Does the page “Move storage” send anything before the person’s tap?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: No. The device checks its log itself first. Our server checks it after the tap.
