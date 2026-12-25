@@ -32,6 +32,8 @@ type evsImportedTestSite struct {
 	askCount  int
 	// what each ask for the import gets in place of its answer, nil for the answer
 	unanswered func(writer http.ResponseWriter, request *http.Request)
+	// whether the store is one from before imports, which serves an ask as any read and says nothing of an import
+	untold bool
 	// each ERASE's keys and statement, in the order taken, and whether the next is refused
 	erased  [][]*EvsErasedKey
 	stated  []*EvsStatement
@@ -136,6 +138,13 @@ func (self *evsImportedTestSite) leaveUnanswered(unanswered func(writer http.Res
 	self.unanswered = unanswered
 }
 
+// Makes the store one from before imports, or one that knows them again.
+func (self *evsImportedTestSite) leaveUntold(untold bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.untold = untold
+}
+
 func (self *evsImportedTestSite) asks() int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -168,11 +177,9 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 	}
 	if read.GetImported() {
 		self.askCount += 1
-		object := &protocol.EvsReadObject{Kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, Id: self.world.repoId.Bytes(), Missing: self.imported == nil}
-		if self.imported != nil {
-			object.Body, _ = proto.Marshal(self.imported)
+		if !self.untold {
+			extra = append(extra, evsTestImportedFrame(self.world.repoId, self.imported))
 		}
-		extra = append(extra, &protocol.EvsReadFrame{Object: object})
 	}
 	unanswered := self.unanswered
 	self.stateLock.Unlock()
@@ -197,6 +204,10 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 			self.world.t.Error(err)
 			return
 		}
+		if frame.GetObject().GetKind() == protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED {
+			// the site's own word of the import stands for the world's
+			continue
+		}
 		if frame.GetEnd() {
 			for _, one := range extra {
 				encoded, err := EncodeEvsReadFrame(one)
@@ -214,6 +225,15 @@ func (self *evsImportedTestSite) ServeHTTP(writer http.ResponseWriter, request *
 		}
 		writer.Write(encoded)
 	}
+}
+
+// What evs gives a reader that asks for the repo's import: imported, or with nil the word that there is none.
+func evsTestImportedFrame(repoId Id, imported *protocol.EvsImported) *protocol.EvsReadFrame {
+	object := &protocol.EvsReadObject{Kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, Id: repoId.Bytes(), Missing: imported == nil}
+	if imported != nil {
+		object.Body, _ = proto.Marshal(imported)
+	}
+	return &protocol.EvsReadFrame{Object: object}
 }
 
 // EvsImported.refs over the refs given.
@@ -464,6 +484,39 @@ func TestEvsImportAskWithNoAnswerLeavesTheAlarm(t *testing.T) {
 			if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" {
 				t.Errorf("%s, merged %t, once the ask is answered: %q %v", label, merged, got, err)
 			}
+		}
+	}
+}
+
+// A store from before imports serves the ask for one as any read, with neither an import nor the word that there is none.
+// That is no word that the repo came by none: the head is the fork it is for now, nothing is settled, and once the store
+// knows imports the device takes this one as ever, whether or not the store shows a merge beside the head.
+func TestEvsImportIsAskedForAgainOfAStoreFromBeforeImports(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		check := newEvsImportedTestCase(t)
+		world := check.world
+		device := check.device(t, newEvsTestStore(t))
+		check.bringBack(t, check.admin)
+		moved := check.site.moved
+		if !merged {
+			check.site.serve(nil, check.site.imported)
+		}
+		check.site.leaveUntold(true)
+		if _, _, err := evsTestRead(t, device, world, "a.txt"); !errors.Is(err, ErrEvsHeadForked) || !strings.Contains(err.Error(), "the ask for an import") {
+			t.Errorf("merged %t, of a store from before imports: %v", merged, err)
+		}
+		if check.site.asks() == 0 {
+			t.Fatalf("merged %t: the device asked for no import", merged)
+		}
+		if imports, err := device.client.pins.Imports(world.repoId); err != nil || len(imports) != 0 {
+			t.Errorf("merged %t: a store that said nothing of an import settled %+v %v", merged, imports, err)
+		}
+
+		check.site.serve(moved, check.site.imported)
+		check.site.leaveUntold(false)
+		device.clock.advance(device.client.settings.ImportAskAgainInterval)
+		if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" {
+			t.Errorf("merged %t, once the store knows imports: %q %v", merged, got, err)
 		}
 	}
 }

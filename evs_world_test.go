@@ -1218,6 +1218,10 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		for _, readRange := range read.GetRanges() {
 			locators = append(locators, &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: readRange.GetSegmentId(), Offset: readRange.GetOffset(), Length: readRange.GetLength()})
 		}
+		if read.GetImported() {
+			// the word that the repo came by none, as evs gives it
+			frames = append(frames, evsTestImportedFrame(self.repoId, nil))
+		}
 		for _, locator := range locators {
 			if protocol.EvsLocatorKind(locator.GetKind()) != protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
 				continue

@@ -13,9 +13,11 @@
 //	         not settled, the EvsMoved served with a head naming its migration, or a head below its pin
 //	unanswered an ask that is refused, cut, held open or answered with junk explains nothing, whoever makes it fail: the
 //	         head is judged as with no import, so one below its pin is the fork it was, alarmed, and the refusal says
-//	         what became of the ask. An ask ends within ImportAskTimeout, and with half of what its caller has left; the
-//	         next is made ImportAskAgainInterval later. A statement signed at a pin above this device's log may be a true
-//	         one, so the read is withheld with no alarm, but no longer than AuthPinWaitTimeout from the first time
+//	         what became of the ask. So does a reply that names no import, neither one nor none, as an evs from before
+//	         imports answers: that is no word that the merge has none, and settles nothing. An ask ends within
+//	         ImportAskTimeout, and with half of what its caller has left; the next is made ImportAskAgainInterval later.
+//	         A statement signed at a pin above this device's log may be a true one, so the read is withheld with no
+//	         alarm, but no longer than AuthPinWaitTimeout from the first time
 //	verify   the statement's signer a repo admin at its signed pin, or now once the device no longer retains that pin,
 //	         as an EvsMoved is judged; its signature; its migration the EvsMoved's; its refs the ones signed; and no pin
 //	         of the repo at a moved head's version with another chain, which is another history and lowers nothing
@@ -79,6 +81,9 @@ var evsImportedSettled func(client *EvsClient, repoId Id, taken *EvsImportTaken)
 type evsImportSettlingKey struct{}
 
 var errEvsImportSettling = errors.New("evs: a read of the store in use while a repo's import is settled")
+
+// A reply to an ask for a repo's import that names neither one nor none.
+var errEvsImportUntold = errors.New("evs: the reply does not say whether the repo came by an import")
 
 // What this run knows of a repo's due ERASEs, under the pins' stateLock.
 type evsDueErasures struct {
@@ -306,7 +311,7 @@ func (self *EvsRepo) FileImported(ctx context.Context, args *EvsImportedArgs) er
 	}, &protocol.EvsPushReply{})
 }
 
-// What evs keeps of the repo's import, nil where it keeps none.
+// What evs keeps of the repo's import, nil where it says it keeps none, errEvsImportUntold where it says neither.
 func (self *EvsClient) readImported(ctx context.Context, repoId Id, refId Id) (*protocol.EvsImported, error) {
 	_, objects, err := self.sendReadResumed(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
@@ -320,8 +325,12 @@ func (self *EvsClient) readImported(ctx context.Context, repoId Id, refId Id) (*
 		return nil, err
 	}
 	defer objects.close()
-	blob := objects.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, id: hex.EncodeToString(repoId.Bytes())}]
+	id := hex.EncodeToString(repoId.Bytes())
+	blob := objects.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, id: id}]
 	if blob == nil {
+		if !objects.missing[id] {
+			return nil, errEvsImportUntold
+		}
 		return nil, nil
 	}
 	if self.settings.ImportedMaxByteCount < blob.Size() {
