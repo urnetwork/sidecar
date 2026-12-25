@@ -76,6 +76,8 @@ type serviceCallArguments struct {
 	human bool
 	// the run's private values once the call was given one, by which its answer is looked at again
 	given *humanValues
+	// the body a private input filled before the call's approval was spent, until the request takes it
+	asked *serviceAskedBody
 	// what the rates counted for this call, once they did
 	taken      *serviceRateTaken
 	connection string
@@ -586,12 +588,8 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		return nil, false, err
 	}
 	filled, values, err := self.humanBody(ctx, call, target, arguments)
-	if errors.Is(err, ErrHumanInputRepeated) {
-		// no dialog opened this time, and the agent must read why, so that it stops asking (§37.20)
-		return nil, false, serviceRefusal(ServiceCodeRefused, err, "declined twice")
-	}
 	if err != nil {
-		return nil, false, serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
+		return nil, false, serviceHumanRefusal(err)
 	}
 	defer clear(filled)
 	wait := &HarnessWait{Row: "K-78", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
@@ -997,6 +995,7 @@ func (self *ServiceComponent) writeOutward(ctx context.Context, env *ServiceTool
 		risk = SidecarRiskHigh
 	}
 	effect := &serviceWriteEffect{component: self, env: env, judgment: judgment, arguments: arguments}
+	defer arguments.forgetAsked()
 	outcome, err := env.Authorize(ctx, &HarnessAuthorizeRequest{
 		Kind:           SidecarActionServiceWrite,
 		Action:         stored,
@@ -1005,6 +1004,10 @@ func (self *ServiceComponent) writeOutward(ctx context.Context, env *ServiceTool
 		Effect:         effect,
 	})
 	if err != nil {
+		if unanswered := effect.unanswered(); unanswered != nil {
+			// the person's private input is what the call waits for or was refused, not its approval
+			return nil, unanswered
+		}
 		return nil, serviceAuthorizeRefusal(err, call.Label)
 	}
 	result, effectErr := effect.outcome()

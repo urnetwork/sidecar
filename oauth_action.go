@@ -16,6 +16,7 @@
 //	         retry could rest on (§25.10). Otherwise the call is judged again, since the decision took its time: the
 //	         connection, its definition's rules, the policy and the disclosure, and any difference is not_done; the rates
 //	         are taken; and the sending is noted, committed durably in this device's state, before the request leaves. A
+//	         stand-in of a call of the native loop was filled before the use was reserved (human_service.go's Ask). A
 //	         request no byte of which left takes its note back, and is not_done; one that may have left with no answer is
 //	         uncertain, its note kept; an answer is kept under the key before the effect answers. A 401 applied nothing
 //	         (RFC 9110 section 15.5.2): its note is taken back, the token refreshed or the connection rejected, and the
@@ -327,9 +328,11 @@ type serviceWriteEffect struct {
 	stateLock sync.Mutex
 	result    *ServiceWriteResult
 	err       error
+	// why the private input the call asks for ahead of its use was not given (human_service.go)
+	askErr error
 }
 
-var _ SidecarEffect = (*serviceWriteEffect)(nil)
+var _ SidecarAskingEffect = (*serviceWriteEffect)(nil)
 
 // See SidecarEffect and the file header's effect row.
 func (self *serviceWriteEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {

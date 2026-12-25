@@ -210,6 +210,9 @@ func (self *HarnessRun) authorize(ctx context.Context, request *HarnessAuthorize
 				self.emitGateDecisions(action.Outcome, announcedIds)
 			} else if self.emitApprovalGateRefusals(err, announcedIds) {
 				err = fmt.Errorf("%w: %w", ErrHarnessApprovalRefused, err)
+			} else if errors.Is(err, errApprovalInputOwed) {
+				// the person decided the card: what the call lacks now is asked for elsewhere, or was refused
+				self.emitGateDecisions(nil, announcedIds)
 			}
 			return action.Outcome, err
 		}
