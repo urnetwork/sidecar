@@ -12,8 +12,8 @@ import (
 )
 
 // A deposit into a log whose drop key waits for a rotation answers so at once: the record's one pump carries the
-// vault's pushes too, a person's request to approve among them, and a deposit that waited in it held them for minutes
-// (START-4). The same deposit goes once a rotation stands.
+// vault's pushes too, a person's request to approve among them, and a deposit that waited in it would hold them for
+// minutes (START-4). The same deposit goes once a rotation stands.
 func TestRecordEvsDepositDoesNotWaitForARotation(t *testing.T) {
 	world := newRecordEvsWorld(t)
 	repoId, err := world.NewRepo(t.Context())
