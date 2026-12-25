@@ -140,10 +140,11 @@ func tlsEdgeLoginPreBinding(audience protocol.AclAudience, inviteDigest [tlsInvi
 	return ""
 }
 
-// A login against issuerUrl, through client or a client of its own.
+// A login against issuerUrl, through client or a client of its own, its TLS held to §6.9's rule, as the issuer is
+// URnetwork's and what goes to it signs a visitor in.
 func newTlsEdgeLogin(front *TlsFront, issuerUrl string, client *http.Client) *tlsEdgeLogin {
 	if client == nil {
-		client = &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true}}
+		client = &http.Client{Transport: newServiceHttpTransport(serviceKeyExchangeGroups(nil))}
 	}
 	return &tlsEdgeLogin{
 		front:         front,
