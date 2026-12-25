@@ -331,7 +331,14 @@ func (self *urFileEditor) export(ctx context.Context) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	answer, err := self.call(ctx, "files.export", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Choice: "export"})
+	prepare := func() (*sidecar.FileEditorAnswer, error) {
+		return self.call(ctx, "files.export", &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Choice: "export"})
+	}
+	answer, err := prepare()
+	if err != nil && self.reattach(ctx) {
+		// the daemon restarted while the person named the copy
+		answer, err = prepare()
+	}
 	if err != nil {
 		return "", err
 	}

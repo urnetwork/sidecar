@@ -29,6 +29,8 @@ type testUrFileDaemon struct {
 	left      []string
 	// The draft files.open finds, "" for none.
 	draft string
+	// Why files.open shows the file and edits it not, "" where it can be edited.
+	readOnly string
 	// What files.status answers about the session, whatever it is. Nil asks the daemon's own state.
 	status func() (*sidecar.FileEditorAnswer, error)
 	// Each draft the daemon took.
@@ -44,7 +46,7 @@ func (self *testUrFileDaemon) call(_ context.Context, method string, args *sidec
 	case "files.open":
 		self.opens += 1
 		self.session = fmt.Sprintf("editor-%d", self.opens)
-		opened := &sidecar.FileEditorResult{SessionId: self.session, Path: args.Path, Version: self.version, State: "opened"}
+		opened := &sidecar.FileEditorResult{SessionId: self.session, Path: args.Path, Version: self.version, State: "opened", ReadOnly: self.readOnly}
 		if self.draft != "" {
 			opened.State, opened.DraftId, opened.Text = "draft", "draft-id", self.draft
 		}
@@ -66,6 +68,8 @@ func (self *testUrFileDaemon) call(_ context.Context, method string, args *sidec
 	case "files.save":
 		self.saves = append(self.saves, args.Text)
 		return &sidecar.FileEditorAnswer{Editor: &sidecar.FileEditorResult{SessionId: args.SessionId, Path: "notes.md", State: "saved"}}, nil
+	case "files.export":
+		return &sidecar.FileEditorAnswer{Export: &sidecar.FileExportData{Ticket: "ticket", Content: []byte("a copy")}}, nil
 	}
 	return &sidecar.FileEditorAnswer{Editor: &sidecar.FileEditorResult{SessionId: args.SessionId, State: "draft"}}, nil
 }
@@ -239,5 +243,24 @@ func TestUrOpenSavesAfterTheDaemonRestarts(t *testing.T) {
 		opened: &sidecar.FileEditorResult{SessionId: "before", Path: "notes.md", Version: "one", State: "opened"}}
 	if err := editor.save(t.Context(), "mine", ""); err == nil || len(daemon.saves) != 0 {
 		t.Errorf("over a later version: %v, saved %q", err, daemon.saves)
+	}
+}
+
+// The daemon can restart while the person types the copy's name. The file is opened again then, one that is only shown or
+// has a card alone too, and the copy is made where nothing about the file changed.
+func TestUrOpenExportsAfterTheDaemonRestarts(t *testing.T) {
+	for _, c := range []struct {
+		opened, now string
+		handOver    bool
+		exported    bool
+	}{{exported: true}, {opened: "Can't be edited here yet", now: "Can't be edited here yet", handOver: true, exported: true}, {now: "Read only: past 4 MiB"}} {
+		t.Chdir(t.TempDir())
+		daemon := &testUrFileDaemon{version: "one", readOnly: c.now}
+		editor := &urFileEditor{call: daemon.call, tty: &testUrDisplacedTty{}, selection: sidecar.FileOpenArgs{Path: "notes.md", HandOver: c.handOver},
+			opened: &sidecar.FileEditorResult{SessionId: "before", Path: "notes.md", Version: "one", State: "opened", ReadOnly: c.opened}}
+		name, err := editor.export(t.Context())
+		if holds, _ := os.ReadFile("notes.md"); (err == nil) != c.exported || (name != "") != c.exported || (string(holds) == "a copy") != c.exported {
+			t.Errorf("%+v: %q, %v, the copy holds %q", c, name, err, holds)
+		}
 	}
 }

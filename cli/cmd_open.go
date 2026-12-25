@@ -445,7 +445,7 @@ func (self *urFileEditor) reattach(ctx context.Context) bool {
 	}
 	next := answer.Editor
 	others := next.DraftId != "" && next.Text != current.Text && !self.given.holds(next.Text)
-	if next.Path != current.Path || next.Version != current.Version || next.ReadOnly != "" || others {
+	if next.Path != current.Path || next.Version != current.Version || next.ReadOnly != current.ReadOnly || others {
 		self.apart = true
 		self.call(ctx, "files.leave", &sidecar.FileEditorCall{SessionId: next.SessionId})
 		return false
