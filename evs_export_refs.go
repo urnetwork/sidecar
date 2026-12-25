@@ -28,13 +28,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One ref an export did not write, and why, in words a person reads.
-type EvsExportLeftOut struct {
-	// Its git name, refs/heads/<b> or refs/tags/<t>; its ref id's hex where no key opens its name.
-	GitRef string
-	Reason string
-}
-
 // Whether git takes a full ref name (git check-ref-format's rules): one it does not would be a line git misreads in
 // packed-refs.
 func evsExportGitTakes(gitRef string) bool {
