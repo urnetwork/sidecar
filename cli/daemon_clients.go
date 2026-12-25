@@ -911,8 +911,8 @@ func (self *urNetworkClientsComponent) Name() string {
 
 // One generation: the intake is built if it is not, now that the Sidecar knows its network and identity, the group
 // client too where a verified state names this sidecar already, as at a restart, and the generation's gkm and gkm:
-// notices go to the hint intake until it ends. A generation whose dispatcher has no push client yet attaches without
-// hints, which the intake's resync covers.
+// notices go to the hint intake until it ends. A notice of the generation's start may have come before this attached,
+// and a dispatcher that has no push client yet gives none, so everything is asked for once here, as at a reconnect.
 func (self *urNetworkClientsComponent) Attach(env *sidecar.SidecarEnv) error {
 	_, hints, err := self.clients.intake()
 	if err != nil {
@@ -934,6 +934,7 @@ func (self *urNetworkClientsComponent) Attach(env *sidecar.SidecarEnv) error {
 			unsubscribe()
 		}()
 	}
+	hints.Resync()
 	return nil
 }
 
