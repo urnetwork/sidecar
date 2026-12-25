@@ -24,17 +24,9 @@ type sshCommandRoute struct {
 	lock  sync.Mutex
 }
 
-// The member's scope a route is pinned to. This device's own work may hold
-// what the capture reads for a moment, as following a new repo does. That
-// says nothing of the enclave, so it is waited out as in each later check.
+// The member's scope a route is pinned to, waited for as in each later check.
 func (self *Sidecar) sshCommandScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
-	settings := DefaultSshSettings()
-	if held := self.settings; held != nil && held.Ssh != nil {
-		settings = held.Ssh
-	}
-	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
-	defer cancel()
-	scope, err := self.captureSettledMemberTeamScope(ctx, memberId)
+	scope, err := self.settledMemberScope(ctx, memberId)
 	if err != nil && self.log != nil {
 		self.log.Infof("[ssh]no route for a command: %v", err)
 	}
