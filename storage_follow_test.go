@@ -1529,6 +1529,46 @@ func TestStorageMovedAnswersForItsTime(t *testing.T) {
 	}
 }
 
+// A holder whose clock was behind the log as its move ended, by more than the time its answers last, answers for that time
+// from the log's newest entry then, and with its clock set right as well.
+func TestStorageMovedAnswersForItsTimeThoughItsClockWasBehind(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	device := newTestStorageSidecar(t, instance, thisId)
+	network := newTestConfigNet(t)
+	age := device.movedAnswerTime()
+	behind := age + 10*24*time.Hour
+	clock := &identityTestClock{current: time.UnixMilli(network.timeMs).Add(-behind)}
+	device.clock = clock
+	device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	held := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: storageCurrentTestGenesis("network store")}
+	_, movedUp := storageStoreLeftFor(device, held, StorageStoreRef{Mode: StorageModeHosted}, storageSwitchComplete)
+	if movedUp == nil {
+		t.Fatal("a store this device moved up is not answered for")
+	}
+	if err := device.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreMovedUp = movedUp }); err != nil {
+		t.Fatal(err)
+	}
+	answers := func() bool {
+		device.boundStoreMovedUp(time.Minute)
+		_, answers := device.storeMovedUp()
+		return answers
+	}
+	if !answers() {
+		t.Fatalf("no answer right after the move, by a clock %s behind the log", behind)
+	}
+	// the clock is set right, a day after the log's newest entry
+	clock.advance(behind + 24*time.Hour)
+	if !answers() {
+		t.Fatal("no answer a day after the move")
+	}
+	clock.advance(age - 24*time.Hour)
+	if answers() {
+		t.Fatalf("%s after the log's newest entry at the end of the move it still answers", age)
+	}
+}
+
 // A holder whose clock was ahead as its move ended answers for the time it is given and not for as much longer as the clock
 // was ahead: the log's newest entry then says how late it can have been.
 func TestStorageMovedAnswersNoLongerThoughItsClockWasAhead(t *testing.T) {

@@ -1241,7 +1241,8 @@ func (self *Sidecar) logClockMs() int64 {
 
 // Holds the end of this device's move up to the log's time where the clock that stamped it was ahead: with it set right, the
 // answers would go on for as long as it was ahead beside their own time. A clock behind by less than tolerance comes up to
-// the stamp by itself.
+// the stamp by itself. Where the clock that stamped it was behind the log, the move ended no earlier than the log's newest
+// entry then: storeMovedUp counts by the later of the two, and would have the answers end by as much too soon, or at once.
 func (self *Sidecar) boundStoreMovedUp(tolerance time.Duration) {
 	record, err := self.storageStateRecord()
 	if err != nil || record.StoreMovedUp == nil {
@@ -1254,6 +1255,9 @@ func (self *Sidecar) boundStoreMovedUp(tolerance time.Duration) {
 	bounded := *record.StoreMovedUp
 	if bounded.LogTimeMs == 0 {
 		bounded.LogTimeMs = state.timeMs
+		if self.clock.Now().UnixMilli() < state.timeMs {
+			bounded.TimeMs = max(bounded.TimeMs, state.timeMs)
+		}
 	}
 	if tolerance.Milliseconds() < bounded.TimeMs-self.logClockMs() {
 		bounded.TimeMs = bounded.LogTimeMs

@@ -4020,7 +4020,8 @@ over      the holder says it for Migrate.MovedAnswerTime, 30 days, after its cli
           the mark moved. There it answers an admitted Owner's device, judged by the log that went on, with the
           whole move of that store alone; every other route, act and hint stream is refused. A refusal under that mark
           says that the move is over as well. The 30 days run by the holder's clock, or by the log's newest entry where
-          that is later; a clock found ahead since the move's end has them run from the log's newest entry at that end.
+          that is later; a clock found ahead since the move's end, or behind the log at it, has them run from the log's
+          newest entry at that end.
           A device that the holder refuses under the mark network, as one of no Owner's, or that hears nothing from it
           for a HolderRetryInterval reads the end from the hosted store: it is over once each repo of the log that this
           device reads stands there, and shown Done as last listed, or once the log no longer has the old holder. A repo
