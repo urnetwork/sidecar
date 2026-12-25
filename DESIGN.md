@@ -5225,7 +5225,9 @@ func (self *Sidecar) AcknowledgeSearchIndexer(memberId *Id, allow bool) error //
 // the engine host interfaces (host_*.go), as §4.4 says; the sidecar_http leg declares SidecarConnectSettings
 // empty and NewSidecar without components.
 type SidecarConnectSettings struct {
-	ClientStrategySettings    *connect.ClientStrategySettings
+	ClientStrategySettings    *connect.ClientStrategySettings // connect's default; in an app its network space's, so its
+	                                                          // Sidecar dials as the app does (extenders, VLESS, DoH, proxy)
+	ClientStrategyOpened      func(strategy *connect.ClientStrategy) // a host puts later changes of its dialing on it
 	ClientSettings            *connect.ClientSettings // Required, no P2P; provides Network, plus Service while on tls/ or smtp/ (§13.6) and FriendsAndFamily while sharing (§8.11); never Public (§6)
 	PlatformTransportSettings *connect.PlatformTransportSettings
 	StorageEngines            SidecarStorageEngines // §4.5's seam: set by cli/ for ur daemon, sdk's app host and,

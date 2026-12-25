@@ -314,6 +314,9 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 		strategy.Close()
 		strategyCancel()
 	}
+	if opened := settings.Connect.ClientStrategyOpened; opened != nil {
+		opened(strategy)
+	}
 	platform := settings.Connect.Platform
 	if platform == nil {
 		platform = connectSidecarPlatform{}
