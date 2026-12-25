@@ -32,7 +32,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -230,7 +229,8 @@ func (self *Sidecar) SetStorageCap(choice string, byteCount int64, origin Sideca
 // Sets a phone's switch for its island in its iCloud or Google backup (§18.5's SetBackup; §18.7's storage hosts): a
 // person's confirmed act alone, kept in storage.state over Storage.OsBackup, a storage event carrying the new Backup.
 // Refused, as a *StorageRefusalError, on any host but a phone and on a phone whose network's store is not its own
-// island. The app applies the switch to the island's directory; nothing here moves a file.
+// island, given to another device that has yet to take it or not. The app applies the switch to the island's directory;
+// nothing here moves a file.
 func (self *Sidecar) SetStorageBackup(enabled bool, origin SidecarActOrigin) error {
 	return self.setStorageBackup(enabled, origin, self.storagePhone())
 }
@@ -243,7 +243,7 @@ func (self *Sidecar) setStorageBackup(enabled bool, origin SidecarActOrigin, pho
 	if !phone {
 		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedBackupHost}
 	}
-	if state := self.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis {
+	if state := self.StorageStatus(); state.Mode == string(StorageModeHosted) || !state.HolderThis {
 		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedBackupIsland}
 	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
@@ -340,9 +340,9 @@ func (self *Sidecar) endsNewerStoreNaming(ctx context.Context, pending *sidecarP
 		}
 		return false, nil
 	}
-	return slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
-		return indexer.Store && indexer.SidecarId == subjectId && set.GetHeader().GetAt().GetVersion() < indexer.At
-	}), nil
+	// read from its row, for a device that is suspended or parked now holds the store again once that ends
+	row := state.indexers[configIndexerKey{sidecarId: subjectId, scope: set.GetScope()}]
+	return row.GetStore() && set.GetHeader().GetAt().GetVersion() < row.GetAt(), nil
 }
 
 // A store designation the signer refused, as its refusal: the signer's reason without the sentinel's own words.

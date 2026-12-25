@@ -228,6 +228,10 @@ var storageFollowedHandle func(sidecar *Sidecar, handle *StorageStoreHandle)
 // Tells the storage join that this device's clients left a network store for the hosted one (storage_follow.go).
 var storageStoreLeft func(sidecar *Sidecar)
 
+// Whether the island in use, becoming the network's store in place, is another device's to take over
+// (storage_give_island.go); nil on a leg that holds none.
+var storageIslandGiven func(sidecar *Sidecar) bool
+
 // The handle for ref: hosted's for hosted, the device's own service for a store this device holds, the holder's
 // evs/store for a network store another device holds, and an unreachable handle for any store this device cannot
 // reach: another device's island, which admits no other member device's storage calls (§11.13.1's caller row), and
@@ -668,6 +672,8 @@ func (self *storageStoreTracker) move(current *StorageStoreRef, genesisSha256 []
 
 // Applies a selection while publication is serialized with its caller's source and destination checks.
 func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, genesisSha256 []byte, reason storageSwitchReason, known bool) (StorageStoreRef, bool, error) {
+	// before stateLock, which the log's own callbacks take
+	given := current.Mode == StorageModeNetwork && storageIslandGiven != nil && storageIslandGiven(self.sidecar.Value())
 	self.stateLock.Lock()
 	sidecar := self.sidecar.Value()
 	initialized, previous, wasProvisional := self.initialized, self.inUse, self.provisional
@@ -746,6 +752,7 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 					begun.GenesisSha256 = bytes.Clone(kept.GenesisSha256)
 				}
 				record.StoreInUse = &kept
+				record.noteIslandGiven(storageStateStoreRef(previous), kept, given)
 			}
 			if keepSelection && moved {
 				record.StoreFollowed, record.StoreMovedUp = followed, movedUp

@@ -10,7 +10,8 @@
 //	<repo>     id:<repo_id>, the id dashed or as 32 hex digits, or the display name the network's config gives a repo
 //	           (config_repo_names.go), as it is or percent-encoded as in a URL. A name two repos have is refused, the
 //	           message naming both ids: a name decides nothing, so git is never given one of them by a guess
-//	fronts     a mount's own http and ssh fronts replay the same before git reads it (replayForFront)
+//	fronts     a mount's own http and ssh fronts replay the same before git reads it (replayForFront), and serve nothing
+//	           either on a device that knows it is out of the network and cannot read the store
 //	mount      the first use creates an implicit mount under <state>, with no working directory and no listener, and
 //	           replays the repo's followed refs, and the refs the store lists that it does not follow yet, before
 //	           the service starts, so a clone needs no prior mount and a fetch shows another device's new branch
@@ -188,7 +189,7 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 		self.log.Warningf("[evs]git is served nothing of repo %s: %v", repoId, err)
 		words := evsGitReadRefusal(err)
 		if self.checkNotOut() != nil {
-			words = "this computer is no longer one of the network's devices"
+			words = evsGitOutRefusal
 		}
 		return refuseDaemonGit(session.Stream, "ur: "+words)
 	}
@@ -262,6 +263,10 @@ func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
 	return err == nil && slices.ContainsFunc(refs, func(ref *EvsGitRef) bool { return ref.Version != 0 })
 }
 
+// What git hears on a device that knows it is out of the network and cannot read the store: it shows nothing of what it
+// holds (owner decision 816).
+const evsGitOutRefusal = "this computer is no longer one of the network's devices"
+
 // Why git is served nothing where the repo's newest history could not be read: what no later try mends by itself, and
 // anything else, evs out of reach above all, as what may pass.
 func evsGitReadRefusal(err error) string {
@@ -319,15 +324,19 @@ func (self *EvsGitSyncEngine) replayForGit(ctx context.Context) error {
 
 // Brings the mount up to the store before one of its own fronts, http or ssh, serves git, so a fetch there shows
 // another device's new branch as one over ur:// does. The person bound this mount to its folder, which was read from evs
-// then, so where evs is not read now git is served what the mount holds, and the answer says why that may be old, empty
-// for what is new.
-func (self *EvsGitSyncEngine) replayForFront(ctx context.Context) string {
+// then, so where evs is not read now git is served what the mount holds, and words says why that may be old, empty for
+// what is new. A device that knows it is out of the network serves nothing then, as over ur://: refused, words saying why.
+func (self *EvsGitSyncEngine) replayForFront(ctx context.Context) (words string, refused bool) {
 	err := self.replayForGit(ctx)
 	if err == nil || ctx.Err() != nil {
-		return ""
+		return "", false
+	}
+	if self.client.checkNotOut() != nil {
+		self.client.log.Warningf("[evs]a front of repo %s serves git nothing on a device that is out of the network: %v", self.mount.RepoId, err)
+		return evsGitOutRefusal, true
 	}
 	self.client.log.Warningf("[evs]a front of repo %s serves git what this device last read: %v", self.mount.RepoId, err)
-	return "served as this computer last read it: " + evsGitReadRefusal(err)
+	return "served as this computer last read it: " + evsGitReadRefusal(err), false
 }
 
 // Replays the refs the store lists as moved since the engine's last listing, less those in replayed. A listing the

@@ -669,7 +669,7 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	storedSigned, err := self.signDecision(authority, identity, own, pin, request, &protocol.ApprovalDecision{
 		Decision: uint32(verdict), Uses: uses, Channel: uint32(channel), Version: version, Selected: selected,
-	}, check)
+	}, presenceCheckWithin(ctx, check))
 	if err != nil {
 		return err
 	}

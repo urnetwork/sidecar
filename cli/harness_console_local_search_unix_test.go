@@ -60,6 +60,7 @@ func testUrHarnessConsoleMemberDaemon(t *testing.T) (*urCli, string, sidecar.Id)
 // A daemon hosting one member's device, whose vault holds a run of one prompt.
 type testUrHarnessMember struct {
 	cli      *urCli
+	daemon   *sidecar.Daemon
 	world    *testUrFollowWorld
 	running  *sidecar.Sidecar
 	record   *sidecar.SidecarRecord
@@ -112,7 +113,7 @@ func newTestUrHarnessMember(t *testing.T) *testUrHarnessMember {
 		}
 	})
 	cli, _, _ := newTestUrCli(started.socketPath)
-	return &testUrHarnessMember{cli: cli, world: world, running: running, record: record, vaultId: vault, runId: run.RunId,
+	return &testUrHarnessMember{cli: cli, daemon: started.daemon, world: world, running: running, record: record, vaultId: vault, runId: run.RunId,
 		memberId: world.networks[0].Owner().MemberId}
 }
 

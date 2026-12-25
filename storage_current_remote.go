@@ -168,21 +168,26 @@ func (self *storageStoreTracker) fillRemoteStatus(state *SidecarStorageState) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	// the store in use where two of the holder's are dialed, as under its anchor's Genesis and the one a join read
-	var found *storageRemoteStore
-	for _, remote := range self.remotes {
-		store, ok := remote.(*storageRemoteStore)
-		if !ok || store.holder.SidecarId != *state.HolderId {
-			continue
-		}
-		if found == nil || (self.initialized && store.serves(self.inUse)) {
-			found = store
-		}
-	}
-	if found != nil {
+	if found := self.holderStoreWithLock(*state.HolderId); found != nil {
 		state.HolderReachable = found.reachable()
 		found.fillReport(state)
 	}
+}
+
+// The store by which this device knows how holderId stands, nil where it dials none of that holder's: the store in use
+// where two are dialed, as under its anchor's Genesis and the one a join read, and one still dialed before one closed.
+func (self *storageStoreTracker) holderStoreWithLock(holderId Id) *storageRemoteStore {
+	var found *storageRemoteStore
+	for _, remote := range self.remotes {
+		store, ok := remote.(*storageRemoteStore)
+		if !ok || store.holder.SidecarId != holderId {
+			continue
+		}
+		if found == nil || found.isClosed() || (self.initialized && !store.isClosed() && store.serves(self.inUse)) {
+			found = store
+		}
+	}
+	return found
 }
 
 // The remote store InUse names, nil where the store in use is hosted or this device's own, or was not dialed yet.

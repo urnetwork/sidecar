@@ -4,7 +4,9 @@
 // under the member in its core answer, and this device checks each against the log it follows: one that log does not
 // admit opens an admission item, which `ur approve` and an app's approvals list show with its safety number, once,
 // whatever the person then decides, and once more where the approval they signed never landed
-// (askAgainAfter). Api's list is only where to look. The key an approval admits is the one the number
+// (askAgainAfter). A device paired for reach alone waits too once the log names it to take the network's store over
+// (storage_give_island.go): it can do so only as a device of the network, and the one that named it may be a phone, which
+// has no `ur approve`. Api's list is only where to look. The key an approval admits is the one the number
 // covers, read and verified as `ur approve device` reads it (identity_approve_device.go), so a device api makes up is
 // one whose number no screen of the person's shows.
 //
@@ -81,7 +83,7 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 	}
 	var errs []error
 	for _, device := range devices {
-		if device.SidecarId == identity.SidecarId || authority.Admission(device.SidecarId) != nil {
+		if device.SidecarId == identity.SidecarId || authority.Admission(device.SidecarId) != nil && !self.takesStorePaired(authority, device.SidecarId) {
 			continue
 		}
 		asks := (device.MemberId == own.MemberId || !sidecarSelfAdmits(authority)) && self.admitsFor(authority, device.SidecarId, device.MemberId, nil)
@@ -121,6 +123,20 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: &itemId})
 	}
 	return errors.Join(errs...)
+}
+
+// Whether sidecarId, paired with this device for reach alone, is the one the log names to take the network's store over.
+func (self *Sidecar) takesStorePaired(authority SidecarAuthority, sidecarId Id) bool {
+	admission := authority.Admission(sidecarId)
+	if admission == nil || admission.Row == nil || !configRowPaired(admission.Row) || self.StorageMode() != StorageModeNetwork {
+		return false
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return false
+	}
+	indexer, named := state.StoreIndexer()
+	return named && indexer.SidecarId == sidecarId
 }
 
 // Whether an admission of sidecarId was asked about here before, decided or not.

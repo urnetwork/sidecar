@@ -38,8 +38,11 @@
 //	removal  the network's store into one device's island (store_removed) is the move across to that device, where it
 //	         does not stand there yet, and then that device's own last step (storage_migrate_keep.go)
 //
-// Incomplete: an island's whole move into another device's store (storage_migrate_whole_across.go's header). A move up of a store another device holds waits for that holder's key
-// objects and freeze over its routes.
+// An island moves into another device's store by the move across: it becomes the network's store in place first
+// (storage_give_island.go).
+//
+// Incomplete: an island's whole move into the indexer enclave, which pulls no store. A move up of a store another device
+// holds waits for that holder's key objects and freeze over its routes.
 
 package sidecar
 

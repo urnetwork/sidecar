@@ -358,7 +358,7 @@ func TestMovedKeysAreVouchedForWhateverBecomesOfTheHistory(t *testing.T) {
 		keys := &testMovedKeys{repoId: repoId, owed: true}
 		client := (&testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State, signErr: signErr}).client(net.owner.sidecarId)
 		client.args = &EvsClientArgs{Gkm: keys}
-		client.movedAgain.seenTime(state, repoId, state.movedNewestEnd(repoId), now)
+		client.movedAgain.seenTime(state, repoId, nil, state.movedNewestEnd(repoId), true, now)
 		client.movedAgain.seenKeysTime(repoId, now)
 		for range 2 {
 			if _, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, turned, false); !errors.Is(err, signErr) || keys.vouchCount != 1 {
