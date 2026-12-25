@@ -196,19 +196,63 @@ func testMailRemoteProverOutcomes(result *MailSendResult) map[string]MailSendOut
 	return outcomes
 }
 
-// mailRemoteSendModeFor is the one choice: a receiver that proves queues every paired send, a phone receiver has a
-// proving desktop prove its own, and with neither proving the send fails closed.
+// mailRemoteSendModeFor is the one choice: a receiver that proves and stays on queues every paired send, one that is a
+// phone has a proving desktop prove its own and queues the rest, and with neither proving the send fails closed.
 func TestMailRemoteProverSendModeForAnswersOneRoute(t *testing.T) {
-	for _, paired := range []bool{false, true} {
-		if mode, err := mailRemoteSendModeFor(true, paired); err != nil || mode != MailRemoteSendReceiverOutbox {
-			t.Fatalf("a proving receiver, paired proving %v: %q %v", paired, mode, err)
+	for _, vector := range []struct {
+		receiverProves, receiverAlwaysOn, pairedProves bool
+		mode                                           MailRemoteSendMode
+	}{
+		{receiverProves: true, receiverAlwaysOn: true, pairedProves: true, mode: MailRemoteSendReceiverOutbox},
+		{receiverProves: true, receiverAlwaysOn: true, mode: MailRemoteSendReceiverOutbox},
+		{receiverProves: true, pairedProves: true, mode: MailRemoteSendPairedProves},
+		{receiverProves: true, mode: MailRemoteSendReceiverOutbox},
+		{receiverAlwaysOn: true, pairedProves: true, mode: MailRemoteSendPairedProves},
+		{pairedProves: true, mode: MailRemoteSendPairedProves},
+		{receiverAlwaysOn: true},
+		{},
+	} {
+		mode, err := mailRemoteSendModeFor(vector.receiverProves, vector.receiverAlwaysOn, vector.pairedProves)
+		if mode != vector.mode || (err == nil) != (mode != "") || err != nil && !errors.Is(err, ErrMailRemoteSendInternet) {
+			t.Errorf("%+v: %q %v", vector, mode, err)
 		}
 	}
-	if mode, err := mailRemoteSendModeFor(false, true); err != nil || mode != MailRemoteSendPairedProves {
-		t.Fatalf("a phone receiver and a proving desktop: %q %v", mode, err)
-	}
-	if mode, err := mailRemoteSendModeFor(false, false); !errors.Is(err, ErrMailRemoteSendInternet) || mode != "" {
-		t.Fatalf("neither proving: %q %v", mode, err)
+}
+
+// A phone that receives proves too (owner decision 1214), and still leaves a paired computer's send to that computer
+// (owner decision 1090): the phone would send it only while its app is open. A paired phone's send waits in the
+// receiver's outbox, whichever of them the receiver is, and nobody is told to keep an app open that doesn't send.
+func TestMailRemoteProverPhonesProveTheirOwnMailAlone(t *testing.T) {
+	ctx := context.Background()
+	for _, vector := range []struct {
+		name             string
+		receiver, paired MailHostProfile
+		mode             MailRemoteSendMode
+		sender           MailOutsideSender
+	}{
+		{name: "a phone receives, a computer sends", receiver: MailHostProfileIos, paired: MailHostProfileDaemon,
+			mode: MailRemoteSendPairedProves, sender: MailOutsideSenderHere},
+		{name: "a page receives, a computer sends", receiver: MailHostProfilePage, paired: MailHostProfileDaemon,
+			mode: MailRemoteSendPairedProves, sender: MailOutsideSenderHere},
+		{name: "a computer receives, a phone sends", receiver: MailHostProfileDaemon, paired: MailHostProfileAndroid,
+			mode: MailRemoteSendReceiverOutbox, sender: MailOutsideSenderComputer},
+		{name: "two phones", receiver: MailHostProfileAndroid, paired: MailHostProfileIos,
+			mode: MailRemoteSendReceiverOutbox, sender: MailOutsideSenderComputer},
+	} {
+		t.Run(vector.name, func(t *testing.T) {
+			pair := newMailRemoteProverTestPair(t, true, true)
+			pair.receiver.client.settings.Profile, pair.paired.client.settings.Profile = vector.receiver, vector.paired
+			remote, err := pair.paired.client.remoteFor(ctx)
+			if err != nil || remote == nil {
+				t.Fatalf("no receiver to ask: %v", err)
+			}
+			if mode, err := remote.sendMode(ctx); err != nil || mode != vector.mode {
+				t.Errorf("the route is %q: %v", mode, err)
+			}
+			if sender, err := pair.paired.client.OutsideSender(ctx); err != nil || sender != vector.sender {
+				t.Errorf("%q sends: %v", sender, err)
+			}
+		})
 	}
 }
 
@@ -287,7 +331,7 @@ func TestMailRemoteProverReceiverOutboxQueuesTheSend(t *testing.T) {
 	}
 }
 
-// FS-148's phone-receiver case, ungated (QD-1683): R proves nothing, so E proves its own send. R files the sent copy,
+// FS-148's phone-receiver case, ungated (QD-1683): R doesn't send, so E proves its own send. R files the sent copy,
 // the member part and or/ queued under E's key naming the send, and no o/ entry; E proves the message R answered, Bcc
 // gone, from R's bounce address, its first attempt reading R's filing's queued outcomes as none (no attempt's live
 // claim), its outcomes filed at R; E and R read sent at each domain by send_result. A retry proves nothing again.

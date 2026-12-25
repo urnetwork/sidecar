@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
 // A prover host's own record, p/<sidecar_id> (§15.7, D-SMTP-18, D-SMTP-20; DESIGN-DETAILS 3.7's SMTP-M9-09): what
-// SmtpProver.Measure found, so a phone's composer shows the DATA cap of the hosts that send for it and prices a send
-// in units (3.2.6), and which key set the host proves under with its ready suites. MailProverRecord is its bytes
+// SmtpProver.Measure found, so another device's composer shows the DATA cap of the hosts that send for it and prices a
+// send in units (3.2.6), and which key set the host proves under with its ready suites. MailProverRecord is its bytes
 // (plan-MAIL-format-bytes#5), which SmtpMailbox's implementations encode through MailProverRecord and
 // SmtpProverRecordFromMail, so a record means the same on every device.
 //
@@ -100,6 +100,8 @@ type SmtpProverHostArgs struct {
 	// (mail_grace.go; D-SMTP-24): the host measures as ever but writes no p/ record, the newest measure written at the
 	// first idle step after. nil is never.
 	Waits func() bool
+	// Called after each measure that follows none, from the idle work: mail may wait for it. nil is none.
+	Measured func()
 	// Must have passed validate.
 	Settings *SmtpSenderSettings
 	Clock    Clock
@@ -113,10 +115,11 @@ type SmtpProverHostArgs struct {
 // and p/<sidecar_id> rewritten after each measure, with the key set and its ready suites. A host with no ready
 // family, or whose Measure fails, only queues. Once measured, a send's HoldForSend cancels idle work and keeps it
 // off until the send ends, so a send never waits on a shape check. A host that starts again takes the measure it
-// recorded before, while it is not due again: an app is opened many times a day, and a measure costs a proof. A measure
-// whose record was not written, in a
-// grace that holds the hosted mailbox read-only (SmtpProverHostArgs.Waits) or for a write that failed, is written at
-// the next idle step that may write. Safe for concurrent use.
+// recorded before, while it is not due again: an app is opened many times a day, and a measure costs a proof. With
+// ProverMeasureOnSend a due measure waits until a mail of this host's own asks for it (AskMeasure) or one was just
+// sent. A measure whose record was not written, in a grace that holds the hosted mailbox read-only
+// (SmtpProverHostArgs.Waits) or for a write that failed, is written at the next idle step that may write. Safe for
+// concurrent use.
 type SmtpProverHost struct {
 	args     *SmtpProverHostArgs
 	settings *SmtpSenderSettings
@@ -135,8 +138,10 @@ type SmtpProverHost struct {
 	sendCount int
 	// cancels the idle work running now, nil when none runs
 	idleCancel context.CancelFunc
-	// rises at each send's release, so Run resumes the idle work
+	// rises at each send's release and at a measure asked for, so Run resumes the idle work
 	released chan struct{}
+	// a send asked for a measure, or ended, since the last idle step
+	measureAsked bool
 }
 
 // A host over args.
@@ -168,11 +173,24 @@ func (self *SmtpProverHost) HoldForSend() (release func()) {
 			defer self.stateLock.Unlock()
 			self.sendCount -= 1
 			if self.sendCount == 0 {
+				self.measureAsked = true
 				close(self.released)
 				self.released = make(chan struct{})
 			}
 		})
 	}
+}
+
+// A mail of this host's own waits for its first measure, which ProverMeasureOnSend otherwise leaves for later.
+func (self *SmtpProverHost) AskMeasure() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.measure != nil || self.measureAsked || !self.settings.ProverMeasureOnSend {
+		return
+	}
+	self.measureAsked = true
+	close(self.released)
+	self.released = make(chan struct{})
 }
 
 // The last measure, a copy, nil before one.
@@ -265,20 +283,25 @@ func (self *SmtpProverHost) Idle(ctx context.Context) error {
 			break
 		}
 	}
-	due, keySet, suites := func() (bool, []byte, []uint16) {
+	due, asked, keySet, suites := func() (bool, bool, []byte, []uint16) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		asked := self.measureAsked || !self.settings.ProverMeasureOnSend
+		self.measureAsked = false
 		if !self.measureDueWithLock(self.clock.Now()) {
-			return false, nil, nil
+			return false, asked, nil, nil
 		}
 		newest := self.readiness.KeySets[0]
-		return true, bytes.Clone(newest.Id), slices.Clone(newest.ReadySuites)
+		return true, asked, bytes.Clone(newest.Id), slices.Clone(newest.ReadySuites)
 	}()
 	if !due {
 		return self.record(idleCtx)
 	}
 	if taken, err := self.takeRecorded(idleCtx, keySet, suites); taken || err != nil {
 		return err
+	}
+	if !asked {
+		return self.record(idleCtx)
 	}
 	measure, err := self.args.Prover.Measure(idleCtx)
 	if err != nil {
@@ -289,14 +312,19 @@ func (self *SmtpProverHost) Idle(ctx context.Context) error {
 		}
 		return err
 	}
-	func() {
+	first := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		first := self.measure == nil
 		self.measure = measure
 		self.measuredKeySet = keySet
 		self.measuredSuites = suites
 		self.unrecorded = true
+		return first
 	}()
+	if first && self.args.Measured != nil {
+		self.args.Measured()
+	}
 	return self.record(idleCtx)
 }
 
@@ -358,18 +386,19 @@ func (self *SmtpProverHost) record(ctx context.Context) error {
 	return nil
 }
 
-// Runs idle steps until ctx ends: one at once, then each ProverIdleInterval and after each send. Called once, by
-// the daemon's composition.
+// Runs idle steps until ctx ends: one at once, then each ProverIdleInterval, after each send and as AskMeasure asks.
+// Called once, by the daemon's composition.
 func (self *SmtpProverHost) Run(ctx context.Context) {
 	for {
-		if err := self.Idle(ctx); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
-			self.log.Infof("[smtp]prover host idle: %v\n", err)
-		}
+		// read before the step, so that what ends or asks during it has another at once
 		released := func() chan struct{} {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			return self.released
 		}()
+		if err := self.Idle(ctx); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+			self.log.Infof("[smtp]prover host idle: %v\n", err)
+		}
 		select {
 		case <-ctx.Done():
 			return

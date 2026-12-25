@@ -115,9 +115,16 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	}
 	// a downgrade's or a lapse's grace holds the hosted mailbox read-only: no p/, or/ or o/ write until the mail repos
 	// move or the network pays (mail_grace.go; D-SMTP-24)
+	wake := make(chan struct{}, 1)
+	wakeOutbox := func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
 	host, err := NewSmtpProverHost(&SmtpProverHostArgs{
 		Prover: prover, Mailbox: mailbox, SidecarId: client.sidecarId, MailEnabled: consented, Waits: client.mailWaits,
-		Settings: settings, Clock: clock, Log: client.log,
+		Measured: wakeOutbox, Settings: settings, Clock: clock, Log: client.log,
 	})
 	if err != nil {
 		return nil, err
@@ -167,19 +174,16 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	hold := NewSmtpStatusHold(settings, clock)
 	runner, err := NewSmtpOutboxRunner(&SmtpOutboxRunnerArgs{
 		Sender: sender, Mailbox: mailbox, SidecarId: client.sidecarId, MemberDeviceKey: memberKey,
-		Consented: consented, OwnCap: host.Cap, Hold: hold, Waits: client.mailWaits, Settings: settings, Clock: clock, Log: client.log,
+		Consented: consented, OwnCap: host.Cap, AskMeasure: host.AskMeasure, Hold: hold, Waits: client.mailWaits,
+		Settings: settings, Clock: clock, Log: client.log,
 	})
 	if err != nil {
 		sender.Close()
 		return nil, err
 	}
-	wake := make(chan struct{}, 1)
 	remove, err := env.Subprotocol.Subscribe(PushTopicMail, func(notice PushNotice) {
 		hold.Notice(notice)
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
+		wakeOutbox()
 	})
 	if err != nil {
 		sender.Close()
