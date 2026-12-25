@@ -144,7 +144,9 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	binding, public := bindGkmMovedRecoveryMember(t, world, recovering, member, "before rotation")
 	world.recoveryKeys[memberId] = public
 	destView := world.stateFor()
-	carried, _ := stageMovedGkmGroup(t, world, destView, driver, true, driver, writer)
+	source := newGkmMovedSource(t, world)
+	source.admitAlso(driver.gkmWorldDevice)
+	carried, _ := stageMovedGkmGroupFrom(t, source, world, destView, driver, true, driver, writer)
 	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("the driver takes its carried generation: %v", err)
 	}
@@ -159,7 +161,10 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 		t.Helper()
 		recovering.secrets = newGkmFakeSecrets()
 		recovering.restart()
+		recovering.sourceAuth = nil
 		if pinned != nil {
+			// it was in the source's log too, and holds a key of the ladder that the driver carried from there
+			recovering.sourceAuth = func([]byte) sidecar.GkmAuthView { return source.log.Tip() }
 			if err := recovering.client.TestHoldGeneration(world.repoId, world.groupId, pinned.generation, pinned.key); err != nil {
 				t.Fatal(err)
 			}

@@ -417,6 +417,14 @@ type testConfigClientWorld struct {
 	stateLock sync.Mutex
 	events    []SidecarEvent
 	forks     []HeadFork
+	// what a client's own follower waits for, nothing where nil (testConfigNoFollower)
+	beforeWork sidecarWorkWait
+}
+
+// Holds a client's own follower until the client is closed, so that a test's CatchUp is its only follow.
+func testConfigNoFollower(ctx context.Context) (func(), error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 func newTestConfigClientWorld(t *testing.T) *testConfigClientWorld {
