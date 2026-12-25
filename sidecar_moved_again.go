@@ -21,7 +21,7 @@
 //	         person's change or a removal waits for it. A repo this device does not read holds the loop's alone. A base
 //	         goes on where nobody may sign or the store is an older one, which no wait would change, and where a store
 //	         that is away hides only what nothing tells of. What a held base was for is saved again MovedAgainRetryWait
-//	         after it was held (runHeldBase)
+//	         after it was held (runHeldBase). A vault's merge streams hold none: the keep row signs for them
 //	time     the repos an act or a base concerns are looked at together within MovedAgainWait, those that lose the most
 //	         likely first; what is owed is then signed for as long as the store answers
 
@@ -59,6 +59,11 @@ func (self *EvsClient) lookMovedAgain(ctx context.Context, state *ConfigState, r
 	}
 	self.movedAgain.keep(repoId, look, state.Pin().GetVersion())
 	return look.owed, nil
+}
+
+// Whether a base waits for any of owed: not for a vault's merge streams.
+func evsMovedHoldsBase(owed []*EvsMovedOwed) bool {
+	return slices.ContainsFunc(owed, func(ref *EvsMovedOwed) bool { return ref.vouch == nil })
 }
 
 // A look at one repo of several, and what it answered.
@@ -243,7 +248,7 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			continue
 		}
 		if ask.err != nil {
-			owing = true
+			owing = owing || !self.movedAgain.streamsAlone(repoId)
 			fail(ask, ask.err)
 			continue
 		}
@@ -260,7 +265,7 @@ func (self *EvsClient) signMovedAgainPass(ctx context.Context, state *ConfigStat
 			}
 			fail(ask, err)
 		}
-		owing = true
+		owing = owing || evsMovedHoldsBase(owed)
 	}
 	// after every history, since bases wait for those and for no keys
 	for _, ask := range asks {
@@ -460,7 +465,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			}
 			continue
 		}
-		if looked, due := self.movedAgain.due(state, repoId); due && (looked || rowGone) {
+		if looked, due := self.movedAgain.due(state, repoId); due && (looked || rowGone) && !self.movedAgain.streamsAlone(repoId) {
 			asks = append(asks, &evsMovedAsk{repoId: repoId})
 		}
 	}
@@ -481,7 +486,7 @@ func (self *EvsClient) holdBaseMovedOwed(ctx context.Context, state *ConfigState
 			// a base that passed the end already leaves nothing to hold
 			owed = slices.DeleteFunc(owed, func(ref *EvsMovedOwed) bool {
 				end := state.movedAdminEnd(repoId, ref.SignerId)
-				return end != 0 && end <= passed
+				return ref.vouch != nil || end != 0 && end <= passed
 			})
 			if len(owed) == 0 {
 				continue
@@ -570,7 +575,7 @@ func (self *EvsClient) notUnmerged(repoIds []Id) []Id {
 		self.movedAgain.stateLock.Lock()
 		defer self.movedAgain.stateLock.Unlock()
 		known := self.movedAgain.known[repoId]
-		return known != nil && !known.merged
+		return known != nil && !known.merged && !known.vault
 	})
 }
 

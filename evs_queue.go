@@ -444,6 +444,8 @@ type evsQueue struct {
 	// the changes that wait by the store they are for, none an import set aside among them, for the status source: each
 	// change of it is a new map (countSourceWithLock)
 	waitingBySource atomic.Pointer[map[[sha256.Size]byte]int]
+	// those among keptCount that waited for a store, by that store: they go there should the network use it again
+	keptBySource atomic.Pointer[map[[sha256.Size]byte]int]
 	// the highest seq kept, waiting or ended
 	lastSeq uint64
 	// the holder the newest change was made away from
@@ -459,6 +461,9 @@ type evsQueue struct {
 	// does (release)
 	picked     *Id
 	pickedDone chan struct{}
+
+	// the store had no room for the oldest change at its last try (noteRoom)
+	waitsForRoom atomic.Bool
 
 	// a change was queued, or the holder's state moved: the delivery loop's wake
 	wake chan struct{}
@@ -595,6 +600,12 @@ func (self *evsQueue) wakeDelivery() {
 	}
 }
 
+// Notes how the oldest change's delivery ended: a git ref behind one the store has no room for asks for no try of it.
+func (self *evsQueue) noteRoom(err error) {
+	refusal, ok := EvsErrorOf(err)
+	self.waitsForRoom.Store(ok && refusal.storeFull())
+}
+
 // Raises the queue's change to the composition, never under a lock.
 func (self *evsQueue) changed() {
 	if changed := self.client.args.QueueChanged; changed != nil {
@@ -632,7 +643,7 @@ func (self *evsQueue) loadWithLock() error {
 	}
 	waiting, kept := int64(0), int64(0)
 	pendingBySource := map[[sha256.Size]byte]int{}
-	waitingBySource := map[[sha256.Size]byte]int{}
+	waitingBySource, keptBySource := map[[sha256.Size]byte]int{}, map[[sha256.Size]byte]int{}
 	recordSeqs := map[Id]uint64{}
 	lastSeq := uint64(0)
 	var holderId *Id
@@ -678,9 +689,11 @@ func (self *evsQueue) loadWithLock() error {
 		}
 		if record.Source != nil && !record.setAside() {
 			pendingBySource[record.Source.GenesisSha256] += 1
-		}
-		if record.Source != nil && record.Kept == nil {
-			waitingBySource[record.Source.GenesisSha256] += 1
+			if record.Kept == nil {
+				waitingBySource[record.Source.GenesisSha256] += 1
+			} else {
+				keptBySource[record.Source.GenesisSha256] += 1
+			}
 		}
 		if record.Kind == EvsQueueKindRecord {
 			if _, exists := recordSeqs[record.QueueId]; exists || record.Record == nil || record.Source == nil {
@@ -750,6 +763,7 @@ func (self *evsQueue) loadWithLock() error {
 		self.lastSeq = lastSeq
 		self.pendingBySource = pendingBySource
 		self.waitingBySource.Store(&waitingBySource)
+		self.keptBySource.Store(&keptBySource)
 		self.recordSeqs = recordSeqs
 		self.waitingCount.Store(waiting)
 		self.keptCount.Store(kept)
@@ -802,6 +816,7 @@ func (self *evsQueue) loadWithLock() error {
 	self.refusals.Store(&refusals)
 	self.pendingBySource = pendingBySource
 	self.waitingBySource.Store(&waitingBySource)
+	self.keptBySource.Store(&keptBySource)
 	self.recordSeqs = recordSeqs
 	self.waitingCount.Store(waiting)
 	self.keptCount.Store(kept)
@@ -1659,17 +1674,22 @@ func (self *evsQueue) keep(record *evsQueueRecord) error {
 	return self.writeRecord(store, record)
 }
 
-// Counts one change more or fewer that waits for the store record is for. The caller holds the queue's lock.
+// Counts one change more or fewer that waits for the store record is for, apart from the others where an import set it
+// aside. The caller holds the queue's lock.
 func (self *evsQueue) countSourceWithLock(record *evsQueueRecord, change int) {
-	if record.Source == nil || record.Kept != nil {
+	if record.Source == nil || record.setAside() {
 		return
 	}
+	bySource := &self.waitingBySource
+	if record.Kept != nil {
+		bySource = &self.keptBySource
+	}
 	sources := map[[sha256.Size]byte]int{}
-	if counted := self.waitingBySource.Load(); counted != nil {
+	if counted := bySource.Load(); counted != nil {
 		maps.Copy(sources, *counted)
 	}
 	sources[record.Source.GenesisSha256] += change
-	self.waitingBySource.Store(&sources)
+	bySource.Store(&sources)
 }
 
 // How many changes wait for another store than the one with genesis.
@@ -1685,13 +1705,23 @@ func (self *evsQueue) waitElsewhere(genesis [sha256.Size]byte) int {
 	return count
 }
 
+// How many of the changes waiting an import set aside that go to no store in use: a change that had waited for the one
+// with genesis goes there.
+func (self *evsQueue) asideCount(genesis [sha256.Size]byte) int {
+	count := int(self.keptCount.Load())
+	if sources := self.keptBySource.Load(); sources != nil {
+		count -= (*sources)[genesis]
+	}
+	return max(0, count)
+}
+
 // How many of the changes waiting wait for no holder the network has now: a version or change an import set aside
 // (evs_imported_aside.go), and one for a store that left this device before it came to this one. It takes no lock.
 func (self *evsQueue) leftCount() int {
 	left := int(self.keptCount.Load())
 	if view, err := self.client.verifier.config(); err == nil {
 		if config, ok := view.(*ConfigState); ok {
-			left += self.waitElsewhere(config.genesisChain)
+			left = self.asideCount(config.genesisChain) + self.waitElsewhere(config.genesisChain)
 		}
 	}
 	return min(int(self.waitingCount.Load()), left)

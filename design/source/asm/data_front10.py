@@ -3568,8 +3568,8 @@ STATUS = STATUS.replace(_S820, "820, recurd.dev and the root redirecting to ur.i
                         "ur.io/app/, and on 2026-12-03 with owner decision 821, double signatures. ")
 
 # Id families after owner decision 821 (2026-12-03): FS-150 (double signatures) and connect's C24 and C25; C26 is
-# WEB-4's (2026-12-24).
-for _a, _b in [("FS-1 to FS-149 (", "FS-1 to FS-150 ("), ("C1-C23 (connect changes", "C1-C26 (connect changes")]:
+# WEB-4's and C27 the sealed receipts' (2026-12-24).
+for _a, _b in [("FS-1 to FS-149 (", "FS-1 to FS-150 ("), ("C1-C23 (connect changes", "C1-C27 (connect changes")]:
     assert HOW.count(_a) == 1, _a
     HOW = HOW.replace(_a, _b)
 

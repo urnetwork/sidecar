@@ -6771,6 +6771,9 @@ queue(r):               QueueFirstDelay after a LOCAL update, then at most once 
    tip moved            replay and settle: the rule keeps, follows or conflicts; then again
    a final refusal      (REF_MODE, SCOPE, a limit, VERSIONING): hold {code}: `ur status` shows it and the queue
                         waits for the local ref to move or `ur evs retry`; the commits stay on the local ref
+   no room              (the store's device at its cap or its disk's reserve): nothing held; pushed again every
+                        QueueRetryInterval, a push of the device's write queue (§11.11) as its oldest change, with no
+                        attempt left open, so that the removals which make room go past it
    offline              the queue waits for the connection; at reconnect it builds on the generation then current
    an import's helper   a ref under ur/<this sidecar>/import/ takes no client update but its deletion, refused
                         before the journal (`ng <r> import helper`); a deletion is queued as any other
@@ -6929,7 +6932,7 @@ stopped   went on: until then a writer may re-create it at a pin below the set a
 
 #### 8.2.11 The bare repository's upkeep
 
-`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
+`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`, `HEAD.lock` and `config.lock`, and `EvsMounts.Add` does first where the repo is not mounted yet, for a stop during an earlier Add leaves no mount to start; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
 
 ### 8.3 Invariants and why they hold
 
@@ -10705,6 +10708,8 @@ BridgeComponent's states, per client generation
   closed        the generation's context ended: its NAT, provider and flows are gone; the sink stays
 a compile       idle -> wanted (for CompileDelay) -> running -> idle, or wanted again if something arrived
                 meanwhile; an error -> idle, retried at CompileRetryInterval, doubling
+                a state or an anchor the sink's store did not keep, as on a full disk, is an error too; one the sink
+                refused waits for the next state
 ```
 
 Three rules make that order safe against everything that runs beside it.
@@ -10729,7 +10734,7 @@ Attach(env)                                     -- CORE-M1-08, per client genera
                reach the NAT
 ```
 
-Step 3 needs one rule of `ConfigClient`, which this section states and TEAM-M2-10's code is checked against: an entry is in the client's store before any entry callback runs. As landed it is the other way round (`publish` calls back, and its caller keeps the log after), which 12.7 names as a change. With it the catch-up reads only local stores and takes milliseconds. It waits for no follow, so it may run while one applies a page: the tip it reads through and compiles at is the newest state the client kept (`ConfigClient.KeptState`), never one the log has reached inside that page, since the posture keeps its pin and a client that restarts there comes back below it, with no provider until a follow reaches the holder. A state between a refused recovery's activation and its reversal (DESIGN 7.9) is kept nowhere, so no bridge is compiled at it and its entries reach the posture with the reversal's. An app's VPN component has no resident judge, so its catch-up is step 1 alone: every denial its posture applied is in the posture's store, and what the posture could not check waits for a compile, as section 4 has it (QD-621).
+Step 3 needs one rule of `ConfigClient`, which this section states and TEAM-M2-10's code is checked against: an entry is in the client's store before any entry callback runs. As landed it is the other way round (`publish` calls back, and its caller keeps the log after), which 12.7 names as a change. With it the catch-up reads only local stores and takes milliseconds. It waits for no follow, so it may run while one applies a page: the tip it reads through and compiles at is the newest state the client kept (`ConfigClient.KeptState`), never one the log has reached inside that page, since the posture keeps its pin and a client that restarts there comes back below it, with no provider until a follow reaches the holder. A state between a refused recovery's activation and its reversal (DESIGN 7.9) is kept nowhere, so no bridge is compiled at it and its entries reach the posture with the reversal's. A rule whose key comes after its entry (12.2.3) is judged again in the kept state too, at the pin it had, and the component compiles then: the network may add no entry for days, and no bridge would route the rule until one. An app's VPN component has no resident judge, so its catch-up is step 1 alone: every denial its posture applied is in the posture's store, and what the posture could not check waits for a compile, as section 4 has it (QD-621).
 
 A new client generation keeps the sink: the old generation's NAT ends with its context, which ends its flows and unbinds its closer, and the new NAT is bound when its hook is set. While both exist a close reaches both.
 
@@ -15165,14 +15170,15 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
     K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a
-        repo the row names does not read, and only once both read and hold no K' is the account lost
+        repo the row names does not read, or holds a key file its build does not, and only once both read and hold
+        no K' is the account lost
 ```
 
 Under the claim the desktop reads the row again, since the work list it began from may be older than another's `roll_begin`. A change that ends on an error, the CA not answering or T not this user's say, sends `release`: no order goes under a held rollover lock, and a change tried again each poll would otherwise hold it for good. Only a KeyChange the CA did not answer keeps the claim until its lease ends, since the CA may make it yet.
 
 The order is the point. K' is durable in a repo the remaining holders read (R3) before the CA is asked to require it (R5), so at every instant some holder can read whichever key the CA accepts. The row's `key_seq` moves last (R7), so a desktop that reads `s + 1` finds a file with `s + 1` in the repo the row names. Between R5 and R6 an orderer's key file still passes 17.2.3's check, at `s`, and 17.2.7's table sends its request again under `next`; between R6 and R7 the file passes at `s + 1`. Either way an order in flight resumes under the new key, since orders belong to the account (A12). Two rollers cannot both reach R5: the lock admits one, and `roll_begin` refuses a second `next`.
 
-A desktop that reads the row at a `key_seq` above its file's reads the file again from the row's `key_repo_id`. One that is no longer a holder deletes its local copy.
+A desktop that reads the row at a `key_seq` above its file's reads the file again from the row's `key_repo_id`. One that is no longer a holder deletes its local copy. No read or write of a key file waits for a store whose holder is away (section 11.11): the desktop orders with its local copy meanwhile, and a key change waits for the holder, with nothing left in the write queue.
 
 #### 17.2.14 Warnings
 

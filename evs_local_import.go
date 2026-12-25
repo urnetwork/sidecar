@@ -201,10 +201,11 @@ func (self *EvsMounts) gitSync() EvsGitSync {
 }
 
 // The ref of refId as sync applied it. A mount follows main, the refs it holds a record of and what changes while it runs, so
-// a ref that it holds nothing of, which another device may have made while this one was off, is replayed first.
+// a ref that it holds nothing of, or whose deletion is the last it heard of, is replayed first: another device may have made
+// it while this one was off.
 func evsGitRefNow(ctx context.Context, sync EvsGitSync, refId Id) (*EvsGitRefState, error) {
 	state, err := sync.Ref(ctx, refId)
-	if err != nil || state.Version != 0 || state.Files {
+	if err != nil || state.Tip != nil || state.Files {
 		return state, err
 	}
 	if err := sync.Replay(ctx, refId); err != nil {

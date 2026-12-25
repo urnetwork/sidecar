@@ -564,7 +564,7 @@ func planTeamRole(change *TeamRoleChange, state *ConfigState, tip *ConfigHeadTip
 	case moves.On:
 	case len(settings.GetTeamRoles()) == 0:
 		// the last role goes, so the save turns nothing on and its plan says nothing of moves: a person confirms nothing
-		// this change does not do
+		// the change does not do
 		moves = nil
 	case moves.Ready:
 		// the bit and the role land in one head, so no base holds the role's new devices with moves off
