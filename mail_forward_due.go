@@ -172,6 +172,10 @@ func (self *MailClient) passForwardDue(ctx context.Context) (int, error) {
 			}
 			continue
 		}
+		if now.Before(due.Time) {
+			// the device's clock ran ahead when it was noted and was set back: its times count from now
+			due.Time, due.NextTime = now, now
+		}
 		if now.Before(due.NextTime) {
 			continue
 		}
