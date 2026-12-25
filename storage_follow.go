@@ -8,8 +8,8 @@
 //	kept     storage.state names the store left (StoreFollowed), from the switch until the move is over
 //	joined   a device that joined the network in the middle of the move never used that store. The log names its holder, the
 //	         store indexer, for as long as nobody designates another: at the first call on a repo of the log that the
-//	         hosted store does not hold, it follows that store as one that went over does, unless its move is known to be
-//	         over. The holder judges by its own log, which stopped as the move began, so it refuses a device admitted
+//	         hosted store does not hold, 404 or arriving there, it follows that store as one that went over does, unless its
+//	         move is known to be over. The holder judges by its own log, which stopped as the move began, so it refuses a device admitted
 //	         since, its evs with 401: such a call, one on a repo's keys too, says that the repo is still moving, and not that
 //	         it does not exist, nor that this device's token or right is refused
 //	reads    a call on a repo or a key group that the hosted store does not hold yet, 404, arriving, or moved there since an
@@ -666,7 +666,8 @@ func (self *storageFollowTransport) beginsToFollow(sidecar *Sidecar, key string,
 		// see askHostedLanded
 		return false, false, sidecar.stillMoving(store)
 	}
-	if !keys && response.StatusCode == http.StatusConflict {
+	// one that is arriving is no more there yet than one that is not there
+	if !keys && !arriving && response.StatusCode == http.StatusConflict {
 		// what moved down once and is to come back, whatever is known of the move up before that
 		if code, err := self.refusal(response); err != nil || code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVED {
 			return false, false, err

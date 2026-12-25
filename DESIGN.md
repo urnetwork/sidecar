@@ -16095,8 +16095,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           until the move is over, so it hears at once what others write there
 joined    a device that joined the network in the middle of the move never used the old store. The log goes on naming its
           holder as the store indexer: at the first call on a repo of the log, or on its keys, that the hosted store does
-          not hold, the device keeps that store in its storage.state and goes on as one that went over, unless it knows
-          that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
+          not hold, 404 or arriving there, the device keeps that store in its storage.state and goes on as one that went
+          over, unless it knows that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
           still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
           an island moves up is still told that a repo to come is not there

@@ -1370,6 +1370,56 @@ func TestStorageFollowSaysThatARepoStillMovesToADeviceItsHolderDoesNotAdmit(t *t
 	}
 }
 
+// A device that joined while the one repo it calls is arriving follows the move too, or it would read and write nothing there
+// until all of it came. A repo made since, whose first keys are on their way, is none of the holder's, and once the move is
+// known to be over no holder is asked.
+func TestStorageFollowIsBegunByADeviceThatJoinsWhileItsRepoArrives(t *testing.T) {
+	const arriving = protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+	for _, c := range []struct {
+		name       string
+		held, over bool
+	}{
+		{name: "the holder has it", held: true},
+		{name: "a repo made since"},
+		{name: "the move is over", held: true, over: true},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			world := newStorageFollowTestWorld(t)
+			path := "/evs/v1/repos/" + evsUrlId(world.named(t, newTestConfigNet(t)))
+			ended := storageStateStoreRef(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &world.holder.holderId})
+			world.record(t, func(record *StorageStateRecord) {
+				record.StoreFollowed, record.StoreFollowedHeardMs = nil, 0
+				if c.over {
+					record.StoreFollowOver = &ended
+				}
+			})
+			world.device.storageFollow().beginAgain()
+			world.hosted.set(path, arriving)
+			if c.held {
+				world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
+			}
+			status, answer, err := world.call(t, http.MethodPost, path+"/push", "what is written")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.held && !c.over {
+				if status != http.StatusOK || answer != "left" {
+					t.Fatalf("a repo that is arriving: %d %q", status, answer)
+				}
+			} else if reply := (&protocol.EvsRefusalReply{}); status != http.StatusConflict || proto.Unmarshal([]byte(answer), reply) != nil || reply.GetCode() != arriving {
+				t.Fatalf("the hosted store's answer: %d %v", status, reply.GetCode())
+			}
+			if asked := len(world.left.took()) != 0; asked == c.over {
+				t.Fatalf("the old holder was asked %t", asked)
+			}
+			if _, followed := world.device.storeFollowed(); followed == c.over {
+				t.Fatalf("the move is followed %t", followed)
+			}
+		}()
+	}
+}
+
 // Once the move is known to be over, what the hosted store does not have is nowhere: no holder is looked for, but for a
 // repo that the store says is to come back up.
 func TestStorageFollowIsNotBegunOnceItsMoveIsOver(t *testing.T) {
