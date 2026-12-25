@@ -160,8 +160,34 @@ func TestPushFeedAsksASilentServiceEverLess(t *testing.T) {
 			requireUnhintedAsks(t, "to", world.setUnhinted(false))
 			requireUnhintedAsks(t, "fro", world.setUnhinted(true))
 		}
+		requireUnhintedAsks(t, "looking on", world.pass(20*time.Second), at(1215)...)
 		world.versions = map[string]uint64{PushTopicCore: 1}
-		requireUnhintedAsks(t, "answered again", world.pass(330*time.Second), at(1500, 1515, 1530)...)
+		requireUnhintedAsks(t, "answered again", world.pass(330*time.Second), at(1515, 1530, 1545)...)
+	})
+}
+
+// A person who turns to the page soon after a request failed, or while one fails, is asked for when the interval since that
+// request is over, not at the end of a backoff that grew to minutes before they came. One who looked away again is not.
+func TestPushFeedAsksForAPersonWhoTurnedSoonAfterAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newUnhintedTestWorld(t, 15*time.Second, nil)
+		defer world.feed.close()
+		// asked last at 511 s, and next at 811 s
+		world.pass(516 * time.Second)
+		requireUnhintedAsks(t, "they turn to the page", world.setUnhinted(true))
+		requireUnhintedAsks(t, "soon after a failure", world.pass(10*time.Second), 526*time.Second)
+
+		for _, unhinted := range []bool{false, true, false} {
+			requireUnhintedAsks(t, "to and fro", world.setUnhinted(unhinted))
+		}
+		requireUnhintedAsks(t, "they look away", world.pass(20*time.Second))
+		requireUnhintedAsks(t, "they turn back", world.setUnhinted(true), 546*time.Second)
+
+		world.hold = 5 * time.Second
+		requireUnhintedAsks(t, "a request under way", world.pass(302*time.Second), 846*time.Second)
+		requireUnhintedAsks(t, "away", world.setUnhinted(false))
+		requireUnhintedAsks(t, "they turn back while it runs", world.setUnhinted(true))
+		requireUnhintedAsks(t, "it fails", world.pass(18*time.Second), 861*time.Second)
 	})
 }
 

@@ -10,6 +10,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -185,5 +187,54 @@ func TestEvsLocalReplayHoldsBackOnlyTheRefGitCannotName(t *testing.T) {
 	device.replay("feature/a")
 	if local := device.local("refs/heads/feature/a"); local == nil || *local != c1 {
 		t.Fatalf("feature/a is at %v once its name is free", local)
+	}
+}
+
+// The lock a git stopped in the middle of an update left on a branch holds the branch back only as long as a git that
+// runs may hold it: past that it is removed and the branch follows evs, with no restart of the daemon.
+func TestEvsLocalUpdatePastALockAStoppedGitLeft(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	c1 := publisher.commit(map[string]string{"a.txt": "one\n"})
+	if _, err := publisher.publish("main", &c1); err != nil {
+		t.Fatal(err)
+	}
+	device := newEvsTestDevice(t, publisher, "device b")
+	device.replay("main")
+	c2 := publisher.commit(map[string]string{"a.txt": "two\n"}, c1)
+	if _, err := publisher.publish("main", &c2); err != nil {
+		t.Fatal(err)
+	}
+	git := device.mount.git
+	for _, name := range []string{filepath.Join("refs", "heads", "main.lock"), "packed-refs.lock"} {
+		lock := filepath.Join(device.mount.BareDir, name)
+		if err := os.WriteFile(lock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bound := git.settings.GitCommandTimeout + git.settings.GitLockMargin
+		young := git.clock.Now().Add(-bound / 2)
+		if err := os.Chtimes(lock, young, young); err != nil {
+			t.Fatal(err)
+		}
+		if removed, err := device.mount.removeOldRefLocks(); err != nil || removed {
+			t.Fatalf("%s, which a git may still hold, is removed: %v %v", name, removed, err)
+		}
+		old := git.clock.Now().Add(-2 * bound)
+		if err := os.Chtimes(lock, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if name == "packed-refs.lock" {
+			// git takes it only to delete a ref
+			if err := device.mount.updateRefs(context.Background(), []string{evsUpdateRefLine("refs/heads/main", nil, &c2)}); err != nil {
+				t.Fatalf("a deletion past an old %s: %v", name, err)
+			}
+		} else {
+			device.replay("main")
+			if local := device.local("refs/heads/main"); local == nil || *local != c2 {
+				t.Fatalf("main past an old %s is %v", name, local)
+			}
+		}
+		if _, err := os.Stat(lock); !os.IsNotExist(err) {
+			t.Fatalf("%s is still there: %v", name, err)
+		}
 	}
 }

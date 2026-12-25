@@ -145,7 +145,12 @@ func urSayWhyUnread(target urDaemonTarget, methods []*sidecar.DaemonMethod) []*s
 // name and no entry to read. One that will not stand is the record's to say (ErrRecordLogUnread), and why urSayWhyUnread's.
 // A caller that left while it waited is answered an error, so a confirmed act it stopped is not carried out.
 func (self *urDaemonNetwork) standingRecord(ctx context.Context) (*sidecar.Sidecar, *sidecar.SidecarRecord, error) {
-	running, err := self.onlySidecar()
+	return self.standingRecordOf(ctx, "")
+}
+
+// standingRecord for the network a command names.
+func (self *urDaemonNetwork) standingRecordOf(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.SidecarRecord, error) {
+	running, err := self.mailSidecar(network)
 	if err != nil {
 		return nil, nil, err
 	}
