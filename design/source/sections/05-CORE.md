@@ -1140,7 +1140,9 @@ delete    at once, on an ERASE or CLOSURE hint (§11.12, §16.8): every cached v
           files a newer ref version no longer names,
           except a dropped bucket held as above; every file of a repo this sidecar no longer reads (a removal,
           a generation not wrapped to it, a revoked EvsShare or grant) or that is deleted, shredded or has its
-          index turned off; ur search sync --evict; Locked drops the decoded state and open cursors
+          index turned off, looked at with each entry of the config log and once a start, whether or not anybody
+          searches (a grant that ends by its time alone is found at the next of these); ur search sync --evict;
+          Locked drops the decoded state and open cursors
 dropped   applying an executed drop (its window passed with no cancel, evs not reporting it refused; §11.7)
           deletes what only listed versions name wherever this device holds it: segments, inline records and
           slot copies in its sealed mirror, any copy in this cache, and every decrypted local copy of a listed
