@@ -145,6 +145,18 @@ func (self *StorageMergeResult) leaveBehind(name string) {
 	}
 }
 
+// Whether a read found nothing to carry: content that an erasure destroyed, or a path where nothing stands.
+func storageMergeGone(err error) bool {
+	return errors.Is(err, ErrEvsErased) || errors.Is(err, ErrEvsPathAbsent)
+}
+
+// Whether a read failed for content that is damaged, lost or withheld with no erasure naming it. It isn't gone: a merge
+// that may leave things behind names it, so its store is not freed, and never counts it as carried.
+func storageMergeUnreadable(err error) bool {
+	return !storageMergeGone(err) &&
+		(errors.Is(err, ErrEvsObjectMissing) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsEntryRefused))
+}
+
 // A merge of one kind: see the file header's contract.
 type StorageMergeFunc func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error)
 

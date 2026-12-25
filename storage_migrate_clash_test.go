@@ -150,6 +150,10 @@ func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination 
 	next := &StorageConfigState{Policy: bytes.Clone(policy)}
 	if held := self.configs[destination.repoId]; held != nil {
 		next.Names = slices.Clone(held.Names)
+		if policy == nil {
+			// the policy left as it stands
+			next.Policy = bytes.Clone(held.Policy)
+		}
 	}
 	next.Names = append(next.Names, names...)
 	self.configs[destination.repoId] = next
