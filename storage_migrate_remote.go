@@ -16,8 +16,9 @@
 //	          {migration_id}, approve {migration_id} (the inventory's review) and resolve {migration_id, repo_id,
 //	          resolution} or {clash_id, resolution} run as jobs, answered at once with the record as it stands, the run
 //	          going on under the store's lifetime and ending at its close as a kill would, the next call resuming it
-//	          from the record; pause {migration_id} answers its record; move {move} records a store move the driver
-//	          asked of this holder (ProposeStoreMove's)
+//	          from the record; pause {migration_id} answers its record, that of a move paused already too; move {move}
+//	          records a store move the driver asked of this holder (ProposeStoreMove's). An act that comes again is
+//	          answered with the record as it stands
 //	answers   200 {migrations} or {migration}, or {refusal} naming the engine's refusal: refused, unknown, state,
 //	          running, incomplete, clash_open, clash_choice, not_held, destination, invalid; the driver's client turns
 //	          each back into the engine's error, so a remote act fails as a local one does
@@ -307,9 +308,15 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 		return answer, err
 	}
 	answer.Migration = migration
+	if self.tookAct(call) {
+		// taken as it first came, whatever stands since: a clash it resolved is gone, and a pause made since stays
+		return answer, nil
+	}
 	switch call.Method {
 	case StorageMigrateDriverPause:
-		if self.tookAct(call) {
+		if migration.State == SidecarMigrationPaused {
+			// as the person asked, perhaps by this very act, which a holder that restarted since knows no more
+			self.takeAct(call)
 			return answer, nil
 		}
 		migration, err := engine.Pause(migrationId, SidecarActConfirmed)
