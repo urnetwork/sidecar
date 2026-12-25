@@ -162,8 +162,9 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	client := &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
 		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1),
 		outboxLanding: map[AgentMessageId]int{}, outboxUndropped: map[string]bool{}, outboxWake: make(chan struct{}, 1),
-		outboxAnswered: make(chan struct{}, 1), retireWake: make(chan struct{}, 1), statusCardsToken: make(chan struct{}, 1)}
-	client.parentCards, client.statusCards = newAgentCardsKept(client), newAgentCardsKept(client)
+		outboxAnswered: make(chan struct{}, 1), retireWake: make(chan struct{}, 1)}
+	client.parentCards = newAgentCardsKept(client)
+	client.statusCards, client.statusCardsToken = newAgentCardsKept(client), make(chan struct{}, 1)
 	client.statusCards.lasting = true
 	return client, nil
 }
