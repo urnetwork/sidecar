@@ -765,8 +765,7 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 }
 
 // SidecarAuthorityCatchUp: one follow now, answering once it ran, and as ctx ends where another follow has the log. One
-// that ended because its call did says nothing of the log. One that failed after a follow that ended well has the
-// follower follow again: it ended the coverage, and the follower would wait out its hour before the next.
+// that ended because its call did says nothing of the log.
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
@@ -775,10 +774,16 @@ func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	if err == nil || ctx.Err() == nil {
 		self.noteFollowed(err)
 	}
+	self.followAfterCall(err, stood)
+	return err
+}
+
+// Has the follower follow again after a call's own follow that failed, where the last one noted ended well: the failed
+// one ended the coverage, and the follower would wait out its hour before the next.
+func (self *ConfigClient) followAfterCall(err error, stood bool) {
 	if err != nil && stood && !errors.Is(err, errConfigFollowBusy) {
 		self.requestFollow()
 	}
-	return err
 }
 
 // The verified state once a follow found nothing after it, neither served nor named by a hint or a held pin: a row it
@@ -2358,10 +2363,13 @@ func (self *ConfigClient) ChainAt(version uint64) ([]byte, bool) {
 	return bytes.Clone(chain[:]), true
 }
 
-// HeadCheckAuthSource's FetchAuth: a follow through through's position.
+// HeadCheckAuthSource's FetchAuth: a follow through through's position. The follower may have applied that position
+// while this one waited for it, and then no hint has it follow again where this one fails.
 func (self *ConfigClient) FetchAuth(ctx context.Context, through *bridge.AuthPin) error {
 	self.noteHint(through.GetVersion())
-	return self.follow(ctx)
+	err := self.follow(ctx)
+	self.followAfterCall(err, self.FollowError() == nil)
+	return err
 }
 
 // HeadCheckAuthSource's AuthProof: the entries after position after through this device's pin, verbatim, a base as its
