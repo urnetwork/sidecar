@@ -417,9 +417,12 @@ func (self *evsQueue) leftBehind(genesis [sha256.Size]byte, island bool) ([]*evs
 	return records, names, err
 }
 
-// Where the queue notes which version of path it wrote last in repoId, a repo of the island with genesis.
+// Where the queue notes which version of path it wrote last in repoId, a repo of the island with genesis. Apart from the
+// notes of what this device wrote away from a store's holder (pathName), for the island may become the network's store,
+// which another device holds: what the person wrote on it meanwhile is newer than the queue's last, and no later write is to
+// be held to that.
 func (self *evsQueue) islandPathName(genesis [sha256.Size]byte, repoId Id, path string) string {
-	return self.pathName(&evsCacheStoreRef{GenesisSha256: genesis}, repoId, EvsMainRefName, path)
+	return evsQueuePathPrefix + self.keyed("evs queue island path", genesis[:], repoId[:], EvsMainRefName, []byte(path))
 }
 
 // Holds write to the version of its path that the queue wrote last on the island, 0 for one it has not written there.

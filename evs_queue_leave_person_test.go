@@ -163,3 +163,24 @@ func TestEvsQueueKeepsAChangeTheIslandTakesAtNoTry(t *testing.T) {
 		t.Errorf("what the change that stays holds does not read: %v", err)
 	}
 }
+
+// The island becomes the network's store, which another device holds, and this device writes away from it: what the queue
+// brought there once is no base of that write, for the person has written the file on the island since.
+func TestEvsQueueBasesNoWriteOnWhatItBroughtOntoTheIslandOnce(t *testing.T) {
+	device := newEvsQueueTestIsland(t)
+	device.waits(t, "notes.txt", []byte("the older line"))
+	device.leave(t, device.left)
+	device.start(t)
+	device.take(t, "", 0)
+	device.commit(t, "notes.txt", []byte("the person's line"))
+
+	device.holder.genesis = device.own
+	device.holder.comeBack()
+	device.hold(t)
+	device.holder.goAway()
+	change := device.queue(t, "notes.txt", []byte("a line made away"), 1, nil)
+	device.holder.comeBack()
+	device.deliverAll(t, 4, true)
+	device.requireCommitted(t, change)
+	device.requireRead(t, "notes.txt", []byte("a line made away"))
+}
