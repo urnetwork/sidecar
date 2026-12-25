@@ -1,11 +1,13 @@
 //go:build !ios_extension && !sidecar_http
 
-// The cards a watch keeps from one pass to the next, and a client from one child's registration to the next
-// (DESIGN-COMPUTE §20.4, §20.5, §20.7).
+// The cards a watch keeps from one pass to the next, and a client from one child's registration to the next and from one
+// status it writes to the next (DESIGN-COMPUTE §20.4, §20.5, §20.6, §20.7).
 //
 // A watch passes over the cards of every agent it serves at each change of a repo it leases, and each new agent's card is
 // such a change. Reading every card anew at each pass made a run of 500 helpers read its cards some hundred thousand
-// times, from evs and through every check, for the one card a pass that had changed.
+// times, from evs and through every check, for the one card a pass that had changed. A status write reads its agent's
+// card alone, and each of the run's writes moves the repo: with none kept, a card's read went through every push since
+// that card's last, hundreds for each helper.
 //
 //	kept     what evs gave for a card's path and the reader verified: its history and its versions' bytes, never what
 //	         became of them. Who may write a card and what has expired are judged at each pass, at that pass's state
@@ -13,7 +15,9 @@
 //	moved    a pass begins at the ref's verified head and lets go of each card the pushes since the last pass's head
 //	         touched, read from evs's log and chained from the one head to the other, so evs can leave none out
 //	         (evs_touched.go). Where the device cannot tell, it lets go of all of them and reads them
-//	bound    SkillSettings.CardKeptByteCount, and the cards the last pass read: a card past either is read at each pass
+//	bound    SkillSettings.CardKeptByteCount, and the cards the last pass read: a card past either is read at each pass.
+//	         A status write is a pass that reads one card of many, so its client keeps the others too, until one it reads
+//	         needs their room
 
 package sidecar
 
@@ -24,9 +28,12 @@ import (
 	"maps"
 )
 
-// One watch's kept cards, of its passes' goroutine alone, or a client's own under its parentCardsToken.
+// One watch's kept cards, of its passes' goroutine alone, or a client's own under its parentCardsToken or its
+// statusCardsToken.
 type agentCardsKept struct {
 	client *AgentsClient
+	// a card that a pass did not read stays, until it moves or its room is needed
+	lasting bool
 	// the head of the agents repo's main ref the last pass began at, nil for one that nothing leads on from
 	mark      *evsHeadMark
 	answers   map[agentCardQuestion]*agentCardAnswer
@@ -80,7 +87,7 @@ func (self *agentCardsKept) cardReader(ctx context.Context, place *agentsPlace) 
 	})
 }
 
-// Lets go of what moved since the last pass, and of what that pass did not read.
+// Lets go of what moved since the last pass, and of what that pass did not read unless the cards are lasting.
 func (self *agentCardsKept) begin(ctx context.Context, repo *EvsRepo) {
 	var mark *evsHeadMark
 	if refId, err := repo.resolveRefId(ctx, nil, nil); err == nil {
@@ -95,7 +102,7 @@ func (self *agentCardsKept) begin(ctx context.Context, repo *EvsRepo) {
 		if _, ok := moved[question.path]; !ok {
 			moved[question.path] = touched.touches(question.path)
 		}
-		if answer.asked && !moved[question.path] {
+		if (answer.asked || self.lasting) && !moved[question.path] {
 			answer.asked = false
 			return false
 		}
@@ -115,7 +122,20 @@ func (self *agentCardsKept) answer(question agentCardQuestion) *agentCardAnswer 
 
 // Keeps answer, read by the pass under way, where the pass knows its head and the bound leaves room.
 func (self *agentCardsKept) keep(question agentCardQuestion, answer *agentCardAnswer) {
-	if self.mark == nil || self.answers[question] != nil || self.client.settings.CardKeptByteCount < self.byteCount+answer.byteCount() {
+	if self.mark == nil || self.answers[question] != nil {
+		return
+	}
+	full := func() bool { return self.client.settings.CardKeptByteCount < self.byteCount+answer.byteCount() }
+	if full() && self.lasting {
+		// the cards that this pass has not read make room
+		maps.DeleteFunc(self.answers, func(_ agentCardQuestion, held *agentCardAnswer) bool {
+			if !held.asked {
+				self.byteCount -= held.byteCount()
+			}
+			return !held.asked
+		})
+	}
+	if full() {
 		return
 	}
 	answer.asked = true

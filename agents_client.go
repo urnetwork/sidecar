@@ -133,6 +133,9 @@ type AgentsClient struct {
 	outboxWake chan struct{}
 	// Has runRetire make a pass (agents_retire.go).
 	retireWake chan struct{}
+	// Held by the status write that reads its agent's card through statusCards (statusCard).
+	statusCardsToken chan struct{}
+	statusCards      *agentCardsKept
 }
 
 // A client over args: Self, Authority and Repo are required.
@@ -154,8 +157,9 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	client := &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
 		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1),
 		outboxLanding: map[AgentMessageId]int{}, outboxWake: make(chan struct{}, 1),
-		retireWake: make(chan struct{}, 1)}
-	client.parentCards = newAgentCardsKept(client)
+		retireWake: make(chan struct{}, 1), statusCardsToken: make(chan struct{}, 1)}
+	client.parentCards, client.statusCards = newAgentCardsKept(client), newAgentCardsKept(client)
+	client.statusCards.lasting = true
 	return client, nil
 }
 
